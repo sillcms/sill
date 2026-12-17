@@ -68,12 +68,25 @@ const SitemapIndexPath = "/sitemap-index.xml"
 // RobotsPath is the address web/src/pages/robots.txt.ts serves.
 const RobotsPath = "/robots.txt"
 
-// RendererOwnedFilePath reports whether path is a feed, sitemap or robots.txt
-// address the public renderer serves for langs. The comparison is exact, like
-// the redirect matcher's, apart from one tolerated trailing slash.
+// rootFilePaths are the fixed files web/src/pages and web/astro.config.mjs
+// serve at the site root, independent of language.
+var rootFilePaths = map[string]bool{
+	SitemapIndexPath:           true,
+	RobotsPath:                 true,
+	"/sitemap.md":              true,
+	"/llms.txt":                true,
+	"/llms-full.txt":           true,
+	"/AGENTS.md":               true,
+	"/speculationrules.json":   true,
+	"/.well-known/tdmrep.json": true,
+}
+
+// RendererOwnedFilePath reports whether path is a feed, sitemap, robots.txt or
+// other root file the public renderer serves for langs. The comparison is
+// exact, like the redirect matcher's, apart from one tolerated trailing slash.
 func RendererOwnedFilePath(path string, langs []Language) bool {
 	path = strings.TrimSuffix(path, "/")
-	if path == SitemapIndexPath || path == RobotsPath {
+	if rootFilePaths[path] {
 		return true
 	}
 	for _, l := range langs {
