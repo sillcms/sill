@@ -51,7 +51,7 @@ func openEvents(t *testing.T, base string, header http.Header) (*http.Response, 
 	if err != nil {
 		t.Fatalf("connect event stream: %v", err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("event stream status = %d, want 200", resp.StatusCode)
 	}
@@ -124,7 +124,7 @@ func TestEventStreamRequiresEventStreamAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNotAcceptable {
 		t.Fatalf("status = %d, want 406", resp.StatusCode)
 	}
@@ -144,10 +144,10 @@ func TestEventStreamForbidsCrossSiteCookieAuth(t *testing.T) {
 			t.Fatal(err)
 		}
 		if resp.StatusCode != http.StatusForbidden {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			t.Fatalf("Sec-Fetch-Site %s status = %d, want 403", site, resp.StatusCode)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 }
 

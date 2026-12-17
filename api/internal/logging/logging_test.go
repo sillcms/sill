@@ -136,7 +136,7 @@ func request(t *testing.T, app *fiber.App, path string, headers map[string]strin
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 }
 
 func TestRequestLogNoSecrets(t *testing.T) {
@@ -347,7 +347,7 @@ func TestFromContextCarriesRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	for _, line := range jsonLines(t, &buf) {
 		if line["msg"] == "inside handler" {
 			if line["request_id"] != "ctx-request-1" {
@@ -425,7 +425,7 @@ func TestRequestLogKeepsStreamedResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get stream: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	reader := bufio.NewReader(resp.Body)
 	line, err := reader.ReadString('\n')
