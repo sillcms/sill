@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -31,16 +32,8 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 		SecureCookie: secureCookie,
 		Passive:      true,
 	})
-	app.Get("/api/v1/admin/events", passiveAuth, auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+	app.Get("/api/v1/admin/events", sameOriginEventStream, passiveAuth, auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		bearer, hasBearer := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
-		if !hasBearer {
-			// Browser EventSource cannot attach X-CMS-CSRF, so cookie-authenticated
-			// streams reject cross-site and sibling-subdomain requests.
-			secFetchSite := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site")))
-			if secFetchSite != "" && secFetchSite != "same-origin" {
-				return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
-			}
-		}
 		if !acceptsEventStream(c.Get(fiber.HeaderAccept)) {
 			return fiber.NewError(fiber.StatusNotAcceptable, "Accept header must include text/event-stream")
 		}
@@ -119,11 +112,35 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 						return
 					}
 				case <-lifetime.C:
+					// rotate marks a planned close, so the client reconnects
+					// without refetching every open screen.
+					_ = writeSSEEvent(w, adminevents.WireEvent{Type: adminevents.TypeRotate})
 					return
 				}
 			}
 		})
 	})
+}
+
+// sameOriginEventStream rejects cookie-authenticated cross-origin requests
+// before session lookup, so a rejected request never rotates the cookie.
+// Browser EventSource cannot attach X-CMS-CSRF; this check replaces it. Origin
+// is the fallback for browsers that send no fetch metadata.
+func sameOriginEventStream(c fiber.Ctx) error {
+	if strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") {
+		return c.Next()
+	}
+	secFetchSite := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site")))
+	if secFetchSite != "" && secFetchSite != "same-origin" {
+		return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
+	}
+	if origin := c.Get(fiber.HeaderOrigin); secFetchSite == "" && origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, c.Host()) {
+			return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
+		}
+	}
+	return c.Next()
 }
 
 func acceptsEventStream(accept string) bool {
@@ -215,13 +232,13 @@ func canReceiveEvent(u *auth.User, ev adminevents.Event) bool {
 	}
 	switch ev.Type {
 	case adminevents.TypeNotification:
-		return ev.UserID != nil && *ev.UserID == u.ID
+		return ev.UserID != nil && *ev.UserID == u.ID && u.Has(auth.CapPreferencesManageOwn)
 	case adminevents.TypeEntryChanged, adminevents.TypeReviewChanged:
 		return auth.CanAccessEntry(u, ev.AuthorID)
 	case adminevents.TypeJobChanged:
 		switch ev.Kind {
 		case adminevents.JobDeploy:
-			return u.Has(auth.CapDeploysManage) || u.Has(auth.CapSettingsManage) || u.Has(auth.CapDeploysRun)
+			return u.Has(auth.CapDeploysManage)
 		case adminevents.JobImport:
 			return u.Has(auth.CapImportsManage)
 		case adminevents.JobExport:

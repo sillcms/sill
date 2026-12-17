@@ -2843,7 +2843,7 @@ export interface paths {
         };
         /**
          * Stream live admin invalidation events over Server-Sent Events
-         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject cross-site Sec-Fetch-Site headers. Streams close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity.
+         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin from another host. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity; a reconnect without a preceding rotate means events may have been missed.
          */
         get: operations["streamAdminEvents"];
         put?: never;
@@ -5270,7 +5270,7 @@ export interface components {
         };
         AdminEvent: {
             /** @enum {string} */
-            type: "connected" | "heartbeat" | "notification" | "entry.changed" | "review.changed" | "job.changed";
+            type: "connected" | "heartbeat" | "rotate" | "notification" | "entry.changed" | "review.changed" | "job.changed";
             /** Format: uuid */
             actor_id?: string;
             /** Format: uuid */

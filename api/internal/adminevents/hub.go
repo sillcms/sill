@@ -14,6 +14,7 @@ import (
 const (
 	TypeConnected     = "connected"
 	TypeHeartbeat     = "heartbeat"
+	TypeRotate        = "rotate"
 	TypeNotification  = "notification"
 	TypeEntryChanged  = "entry.changed"
 	TypeReviewChanged = "review.changed"

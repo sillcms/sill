@@ -151,6 +151,27 @@ func TestEventStreamForbidsCrossSiteCookieAuth(t *testing.T) {
 	}
 }
 
+func TestEventStreamForbidsCrossOriginWithoutFetchMetadata(t *testing.T) {
+	app, pool := newApp(t)
+	_, _, session := passwordUser(t, app, pool, auth.RoleAdministrator)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/events", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Origin", "https://evil.example")
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin Origin status = %d, want 403", resp.StatusCode)
+	}
+	if len(resp.Cookies()) != 0 {
+		t.Fatalf("rejected request set cookies %v; the origin check must run before session lookup", resp.Cookies())
+	}
+}
+
 func TestEventStreamDeliversBroadcastsHeartbeatsAndLifetimeClose(t *testing.T) {
 	hub := adminevents.NewHub()
 	app, _ := newApp(t, func(d *httpapi.Deps) {
@@ -212,14 +233,20 @@ func TestEventStreamDeliversBroadcastsHeartbeatsAndLifetimeClose(t *testing.T) {
 		t.Fatal("no heartbeat event received")
 	}
 
-	// EventMaxLifetime must end the stream so clients reconnect and re-auth.
+	// EventMaxLifetime must end the stream so clients reconnect and re-auth,
+	// and the last event must be rotate so the client skips the refetch.
+	last := ""
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
-		case _, ok := <-msgs:
+		case m, ok := <-msgs:
 			if !ok {
-				return // stream closed by the lifetime timer
+				if last != adminevents.TypeRotate {
+					t.Fatalf("last event before lifetime close = %q, want %q", last, adminevents.TypeRotate)
+				}
+				return
 			}
+			last = m.event
 		case <-deadlineAfter(deadline):
 		}
 	}
