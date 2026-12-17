@@ -434,8 +434,8 @@ func TestPublishReportsAnAddressConflictBeforeWriting(t *testing.T) {
 	}
 }
 
-// releaseWithBlocked returns a release holding one ready and one trashed
-// (blocked) entry, both authored by the fixture editor.
+// releaseWithBlocked returns a release holding two ready entries, both
+// authored by the fixture editor; callers trash the second to block it.
 func (f releaseFixture) releaseWithBlocked(t *testing.T, name string) (releases.Release, content.Entry, content.Entry) {
 	t.Helper()
 	suffix := uuid.NewString()[:8]
