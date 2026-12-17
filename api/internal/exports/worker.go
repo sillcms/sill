@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/content"
 	"gocms/api/internal/storage"
 )
@@ -58,6 +59,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	if err != nil {
 		return err
 	}
+	notifyExport(ctx, w.pool, job.Args.RunID.String(), "running")
 	key, size, written, err := w.write(ctx, job.Args.RunID.String(), format, f, func(n int) error {
 		_, err := w.pool.Exec(ctx, `UPDATE export_runs SET progress = $2 WHERE id = $1`, job.Args.RunID, n)
 		return err
@@ -72,6 +74,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	if err != nil {
 		return w.fail(ctx, job, key, stageError{"could not record the finished export", err})
 	}
+	notifyExport(ctx, w.pool, job.Args.RunID.String(), "succeeded")
 	return nil
 }
 
@@ -139,5 +142,16 @@ func (w *Worker) fail(ctx context.Context, job *river.Job[RunArgs], key string, 
 		WHERE id = $1`, job.Args.RunID, status, reason, finished, key); uerr != nil {
 		return fmt.Errorf("record export failure: %w (after %w)", uerr, err)
 	}
+	notifyExport(ctx, w.pool, job.Args.RunID.String(), status)
 	return err
+}
+
+func notifyExport(ctx context.Context, pool *pgxpool.Pool, id, status string) {
+	// Live UI hint; River must not retry a committed export state on a notify error.
+	_ = adminevents.Publish(ctx, pool, adminevents.Event{
+		Type:   adminevents.TypeJobChanged,
+		Kind:   adminevents.JobExport,
+		JobID:  id,
+		Status: status,
+	})
 }

@@ -1,0 +1,427 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
+import { ChevronDown, ExternalLink, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { ApiError, errorText, type Profile } from './api';
+import { can } from './capabilities';
+import { canPickTags, entryStage } from './editor/view';
+import { type Entry, entryKeys, entryQuery } from './entries';
+import { saveEntry, StaleVersionError } from './entry-save';
+import { applyServerErrors } from './form-errors';
+import { shellKeys, siteQuery } from './nav';
+import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEditValues, quickEditValues, sameIds } from './quick-edit';
+import { showToast } from './toast';
+import { createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, replaceEntryTerms, type Term, termKeys } from './terms';
+import { translationKeys } from './translations';
+import { peopleQuery, type Person } from './users';
+import { Avatar } from './ui/Avatar';
+import { Button, IconButton } from './ui/Button';
+import { Combobox } from './ui/Combobox';
+import { Field, FormAlert, Input, Textarea } from './ui/Field';
+import { Dialog, DialogClose, Popover } from './ui/Overlay';
+
+export function QuickEditDrawer({
+  entry,
+  open,
+  profile,
+  onOpenChange,
+}: {
+  entry: Entry;
+  open: boolean;
+  profile: Profile | undefined;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const navigate = useNavigate();
+  const detail = useQuery({ ...entryQuery(entry.id), enabled: open });
+  const terms = useQuery({ ...entryTermsQuery(entry.id), enabled: open });
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [openEditorNext, setOpenEditorNext] = useState(false);
+
+  function requestClose() {
+    if (saving) return;
+    if (dirty) setConfirmClose(true);
+    else onOpenChange(false);
+  }
+
+  function requestEditor() {
+    if (dirty) {
+      setOpenEditorNext(true);
+      setConfirmClose(true);
+    } else {
+      void navigate({ to: '/entries/$id', params: { id: entry.id } });
+    }
+  }
+
+  return (
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) requestClose();
+        }}
+        placement="end"
+        title="Quick edit"
+        description={<bdi>{entry.title || 'Untitled'}</bdi>}
+        actions={
+          <>
+            <Button size="sm" type="button" onClick={requestEditor} disabled={detail.isPending || saving}>
+              <ExternalLink size={14} aria-hidden />
+              Open editor
+            </Button>
+            <DialogClose>
+              <IconButton label="Close quick edit" disabled={saving}>
+                <X size={16} aria-hidden />
+              </IconButton>
+            </DialogClose>
+          </>
+        }
+        footer={
+          <>
+            <span className="qe-note">Nothing goes live from here.</span>
+            <Button type="button" onClick={requestClose} disabled={detail.isPending || saving}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" form="quick-edit" disabled={!detail.data || !canQuickEdit(entry, profile) || saving}>
+              {saving ? 'Saving…' : 'Save to draft'}
+            </Button>
+          </>
+        }
+      >
+        {detail.isPending ? (
+          <div className="qe-skel" aria-label="Loading entry">
+            <span className="el-bone el-bone-title" />
+            <span className="el-bone" />
+            <span className="el-bone" />
+          </div>
+        ) : detail.isError ? (
+          <div className="el-state" role="alert">
+            <p>{errorText(detail.error)}</p>
+            <Button size="sm" onClick={() => void detail.refetch()}>Try again</Button>
+          </div>
+        ) : open ? (
+          <QuickEditForm
+            entry={detail.data}
+            profile={profile}
+            terms={terms.data}
+            termsPending={terms.isPending}
+            termsError={terms.isError ? errorText(terms.error) : undefined}
+            onRetryTerms={() => void terms.refetch()}
+            onDirty={setDirty}
+            onBusy={setSaving}
+            onSaved={() => {
+              setDirty(false);
+              onOpenChange(false);
+            }}
+          />
+        ) : null}
+      </Dialog>
+      <Dialog
+        open={confirmClose}
+        onOpenChange={setConfirmClose}
+        size="sm"
+        role="alertdialog"
+        title="Discard quick edit changes?"
+        description="Your changes have not been saved."
+        footer={
+          <>
+            <Button onClick={() => { setConfirmClose(false); setOpenEditorNext(false); }}>Keep editing</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirmClose(false);
+                setDirty(false);
+                onOpenChange(false);
+                if (openEditorNext) void navigate({ to: '/entries/$id', params: { id: entry.id } });
+                setOpenEditorNext(false);
+              }}
+            >
+              Discard changes
+            </Button>
+          </>
+        }
+      />
+    </>
+  );
+}
+
+function QuickEditForm({
+  entry,
+  profile,
+  terms,
+  termsPending,
+  termsError,
+  onRetryTerms,
+  onDirty,
+  onBusy,
+  onSaved,
+}: {
+  entry: Entry;
+  profile: Profile | undefined;
+  terms: Term[] | undefined;
+  termsPending: boolean;
+  termsError: string | undefined;
+  onRetryTerms: () => void;
+  onDirty: (dirty: boolean) => void;
+  onBusy: (busy: boolean) => void;
+  onSaved: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const { register, handleSubmit, setError, setValue, watch, formState: { errors, isDirty } } = useForm<QuickEditValues>({
+    resolver: zodResolver(QuickEditSchema),
+    defaultValues: quickEditValues(entry),
+  });
+  const canReassign = profile ? can(profile.role, 'entries:edit_any') : false;
+  const canTag = profile ? canPickTags(profile.role) : false;
+  const site = useQuery(siteQuery);
+  const allTags = useQuery({ ...everyTermQuery('tag', entry.lang), enabled: canTag });
+  const loadedTagIds = useMemo(
+    () => (terms ?? entry.tags ?? []).filter((t) => t.taxonomy === 'tag').map((t) => t.id),
+    [entry.tags, terms],
+  );
+  const [tagIds, setTagIds] = useState<string[] | undefined>();
+  const chosenTagIds = tagIds ?? loadedTagIds;
+  const [createdTags, setCreatedTags] = useState<Pick<Term, 'id' | 'taxonomy' | 'name'>[]>([]);
+  // The detail query refetches after a failed save while these inputs keep
+  // their text, so saves send the version the form opened with: a stale form
+  // keeps answering 409 instead of overwriting the newer entry.
+  const [openedVersion] = useState(entry.version);
+
+  const save = useMutation({
+    mutationFn: async (values: QuickEditValues) => {
+      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: openedVersion, autosave: false });
+      if (!sameIds(chosenTagIds, loadedTagIds)) await replaceEntryTerms(entry.id, 'tag', chosenTagIds);
+      return saved;
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(entryKeys.detail(saved.id), saved);
+      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      void queryClient.invalidateQueries({ queryKey: entryTermsKey(saved.id) });
+      void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
+      void queryClient.invalidateQueries({ queryKey: translationKeys.all });
+      showToast(saved.has_draft ? 'Saved to the working draft.' : 'Entry saved.');
+      onSaved();
+    },
+    meta: { errorToast: false },
+    onError: (err) => {
+      if (err instanceof StaleVersionError) {
+        setError('root.server', { message: `${err.message} Reload the entry and try again.` });
+      } else if (err instanceof ApiError) {
+        applyServerErrors(err, setError, ['title', 'slug', 'excerpt', 'author_id']);
+      } else {
+        setError('root.server', { message: errorText(err) });
+      }
+      void queryClient.invalidateQueries({ queryKey: entryKeys.detail(entry.id) });
+      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+    },
+  });
+  useEffect(() => {
+    onDirty(isDirty || tagIds !== undefined);
+  }, [isDirty, onDirty, tagIds]);
+  useEffect(() => {
+    onBusy(save.isPending);
+  }, [onBusy, save.isPending]);
+
+  const createTag = useMutation({
+    mutationFn: (name: string) => createTerm(newTermInput('tag', entry.lang, name)),
+    onSuccess: (term) => {
+      setCreatedTags((all) => [...all, term]);
+      setTagIds((ids) => [...(ids ?? loadedTagIds), term.id]);
+      void queryClient.invalidateQueries({ queryKey: termKeys.lists() });
+    },
+    meta: { errorToast: false },
+    onError: (err) => showToast(`Could not create the tag: ${errorText(err)}`),
+  });
+
+  const stage = entryStage(entry.status);
+  const titleValue = watch('title');
+  const slugValue = watch('slug');
+  const excerptValue = watch('excerpt');
+  const addressPrefix = entry.type === 'post' ? '/posts/' : '/';
+  const siteUrl = (site.data?.site_url ?? '').replace(/\/$/, '');
+  const address = `${siteUrl}${addressPrefix}${slugValue}`;
+
+  return (
+    <form id="quick-edit" className="qe-form" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
+      <FormAlert errors={errors} />
+      <div className="qe-stage">
+        <span className="ui-label">Stage</span>
+        <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>
+      </div>
+      {entry.status === 'published' && (
+        <p className="ui-help">Title, slug and excerpt are saved to the working draft. Author and tag changes can take effect immediately.</p>
+      )}
+      <Field label="Title" error={errors.title?.message} count={{ length: byteLength(titleValue ?? ''), max: 500, unit: 'bytes' }}>
+        <Input maxLength={500} {...register('title')} />
+      </Field>
+      <Field label="Address" description={address} error={errors.slug?.message}>
+        <div className="qe-address">
+          <span>{addressPrefix}</span>
+          <Input className="ui-mono" dir="ltr" maxLength={200} {...register('slug')} />
+        </div>
+      </Field>
+      <Field label="Excerpt" description="Shown in lists, feeds and previews." error={errors.excerpt?.message} count={{ length: excerptValue?.length ?? 0, max: 1000 }}>
+        <Textarea rows={4} maxLength={1000} {...register('excerpt')} />
+      </Field>
+      <section className="qe-terms" aria-busy={termsPending}>
+        <TagPicker
+          canPick={canTag}
+          pending={termsPending || (canTag && allTags.isPending)}
+          items={[...(allTags.data ?? terms ?? entry.tags ?? []), ...createdTags]}
+          value={chosenTagIds}
+          disabled={save.isPending}
+          onChange={(ids) => setTagIds(ids)}
+          onCreate={(name) => createTag.mutate(name)}
+        />
+        {(termsError || allTags.isError) && (
+          <p className="ui-error" role="alert">
+            {termsError ?? errorText(allTags.error)}{' '}
+            <Button size="sm" onClick={() => { onRetryTerms(); if (allTags.isError) void allTags.refetch(); }}>Try again</Button>
+          </p>
+        )}
+      </section>
+      <input type="hidden" {...register('author_id')} />
+      <AuthorField
+        entry={entry}
+        editable={canReassign}
+        value={watch('author_id')}
+        disabled={save.isPending}
+        error={errors.author_id?.message}
+        onPick={(person) => setValue('author_id', person.id, { shouldDirty: true })}
+      />
+    </form>
+  );
+}
+
+function AuthorField({
+  entry,
+  editable,
+  value,
+  disabled,
+  error,
+  onPick,
+}: {
+  entry: Entry;
+  editable: boolean;
+  value: string | undefined;
+  disabled: boolean;
+  error: string | undefined;
+  onPick: (person: Person) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  // Kept because closing the picker clears the search, and the unfiltered
+  // list may not include the person found by it.
+  const [picked, setPicked] = useState<Person>();
+  const people = useQuery({ ...peopleQuery(q.trim()), enabled: editable && open, placeholderData: keepPreviousData });
+  const current = entry.author;
+  const selected =
+    value === current?.id || !value ? current : picked?.id === value ? picked : people.data?.find((p) => p.id === value);
+  const chosen = selected ? { id: selected.id, name: selected.name, avatar_url: 'avatar_url' in selected ? selected.avatar_url : undefined } : undefined;
+
+  if (!editable) {
+    return (
+      <Field label="Author" description="Only someone who can edit every entry can change this.">
+        <Input readOnly value={chosen?.name ?? 'No author'} />
+      </Field>
+    );
+  }
+
+  const options = people.data ?? [];
+  const rows = chosen && !options.some((p) => p.id === chosen.id) ? [{ id: chosen.id, name: chosen.name }, ...options] : options;
+  return (
+    <Field label="Author" description="A different author takes effect immediately." error={error}>
+      <Popover
+        label="Choose an author"
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setQ('');
+        }}
+        trigger={
+          <button type="button" className="ui-inp ui-selb qe-author" disabled={disabled}>
+            <span className="el-person">
+              {chosen && <Avatar name={chosen.name} {...(chosen.avatar_url && { src: chosen.avatar_url })} />}
+              {chosen?.name ?? 'No author'}
+            </span>
+            <ChevronDown size={14} className="ui-icon" aria-hidden />
+          </button>
+        }
+      >
+        <div className="el-tag-pop">
+          <input className="ui-inp" aria-label="Find a person" placeholder="Find a person" value={q} onChange={(e) => setQ(e.target.value)} />
+          {people.isPending ? (
+            <p>Loading…</p>
+          ) : people.isError ? (
+            <p>Could not load people.</p>
+          ) : rows.length === 0 ? (
+            <p>No matches.</p>
+          ) : (
+            <ul>
+              {rows.map((person) => (
+                <li key={person.id}>
+                  <button
+                    type="button"
+                    className="ui-mi"
+                    onClick={() => {
+                      setPicked(person);
+                      onPick(person);
+                      setOpen(false);
+                      setQ('');
+                    }}
+                  >
+                    <span className="el-person">
+                      <Avatar name={person.name} />
+                      {person.name}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Popover>
+    </Field>
+  );
+}
+
+function TagPicker({
+  canPick,
+  pending,
+  items,
+  value,
+  disabled,
+  onChange,
+  onCreate,
+}: {
+  canPick: boolean;
+  pending: boolean;
+  items: readonly Pick<Term, 'id' | 'taxonomy' | 'name'>[];
+  value: string[];
+  disabled: boolean;
+  onChange: (ids: string[]) => void;
+  onCreate: (name: string) => void;
+}) {
+  const seen = new Set<string>();
+  const options = items
+    .filter((t) => t.taxonomy === 'tag')
+    .filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)))
+    .map((t) => ({ value: t.id, label: t.name }));
+  return (
+    <div aria-busy={pending}>
+      <Combobox
+        label="Tags"
+        items={options}
+        value={value}
+        onValueChange={disabled ? () => undefined : onChange}
+        {...(canPick && { onCreate, createNoun: 'tag' })}
+        placeholder={canPick ? 'Find or create a tag' : 'No tags'}
+        emptyText={pending ? 'Loading…' : 'No matches.'}
+      />
+      {!canPick && <p className="ui-help">You can remove tags here. Ask an editor or administrator to add tags.</p>}
+    </div>
+  );
+}

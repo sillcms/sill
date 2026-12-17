@@ -3,24 +3,26 @@ import { Image as ImageIcon } from 'lucide-react';
 import { Link, useMatch, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useController, useFormContext } from 'react-hook-form';
+import { sessionQuery } from '../api';
+import { can } from '../capabilities';
 import {
   type Entry,
   entryKeys,
   restoreRevision,
   revisionQuery,
   revisionsQuery,
-  translationsQuery,
+  entryQuery,
 } from '../entries';
 import { formatDateTime } from '../format';
-import { languageList, languagesQuery } from '../languages';
 import { settingsQuery } from '../settings';
 import { invalidateEntryWrites, siteQuery } from '../nav';
 import type { PTObject } from '../pt/convert';
 import { bodyLines, diffLines } from '../pt/diff';
-import { createTranslation, entryTranslationsQuery, STATUS_LABELS } from '../translations';
+import { createTranslation, entryTranslationsQuery, STATUS_LABELS, translationKeys } from '../translations';
 import { Button } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { Select } from '../ui/Select';
+import { Dialog } from '../ui/Overlay';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
@@ -38,7 +40,11 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
     setValue,
     formState: { errors },
   } = useFormContext<EntryFormValues>();
-  const settings = useQuery(settingsQuery);
+  const session = useQuery(sessionQuery);
+  const settings = useQuery({
+    ...settingsQuery,
+    enabled: session.data ? can(session.data.role, 'settings:manage') : false,
+  });
   const site = useQuery(siteQuery);
   const [picking, setPicking] = useState(false);
   const tagline = settings.data?.languages[entry.lang]?.tagline ?? '';
@@ -156,22 +162,29 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
   );
 }
 
-export function LanguagePanel({ entry }: { entry: Entry }) {
+export function LanguagePanel({ entry, onBeforeTranslate, onMarkUpToDate, markingUpToDate }: {
+  entry: Entry;
+  onBeforeTranslate: () => Promise<unknown>;
+  onMarkUpToDate: () => void;
+  markingUpToDate: boolean;
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const group = useQuery(translationsQuery(entry.translation_group));
-  const siteLanguages = useQuery(languagesQuery);
-  const members = group.data ?? [];
-  const languages = languageList(siteLanguages.data, members.map((m) => m.lang).concat(entry.lang));
-  const missing = languages.filter((l) => !members.some((m) => m.lang === l) && l !== entry.lang).sort();
-  const statuses = useQuery(entryTranslationsQuery(entry.id));
-  const sourceLang = statuses.data?.[0]?.lang;
-  const isTranslation = sourceLang !== undefined && sourceLang !== entry.lang;
+  const group = useQuery(entryTranslationsQuery(entry.id));
+  const members = (group.data ?? []).filter((member) => member.entry_exists && member.entry_id !== entry.id);
+  const missing = (group.data ?? []).filter((member) => !member.entry_exists);
+  const source = group.data?.[0];
+  const isTranslation = source !== undefined && source.lang !== entry.lang;
 
   const translate = useMutation({
-    mutationFn: (lang: string) => createTranslation(entry, lang),
+    mutationFn: async (lang: string) => {
+      await onBeforeTranslate();
+      const fresh = await queryClient.fetchQuery({ ...entryQuery(entry.id), staleTime: 0 });
+      return createTranslation(fresh, lang);
+    },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(entry.translation_group) });
+      void queryClient.invalidateQueries({ queryKey: translationKeys.all });
       invalidateEntryWrites(queryClient);
       void navigate({ to: '/entries/$id', params: { id: created.id } });
     },
@@ -180,39 +193,38 @@ export function LanguagePanel({ entry }: { entry: Entry }) {
   return (
     <section className="panel" aria-labelledby="language-title">
       <h2 id="language-title">Language</h2>
-      <p>
-        This entry: <strong>{entry.lang}</strong>
-      </p>
+      <p>This entry: <strong>{entry.lang.toUpperCase()}</strong></p>
       {isTranslation && <TranslationStatusField entry={entry} />}
+      {isTranslation && source.entry_id && entry.source_changed && <Button
+        disabled={markingUpToDate || translate.isPending} onClick={onMarkUpToDate}>
+        {markingUpToDate ? 'Updating…' : 'Mark as up to date'}
+      </Button>}
       <h3>Translations</h3>
-      {group.isPending ? (
-        <p>Loading…</p>
+      {group.isPending ? <p>Loading…</p> : group.isError ? (
+        <div role="alert"><p>Could not load translations.</p><Button size="sm" onClick={() => void group.refetch()}>Try again</Button></div>
       ) : (
         <ul>
-          {members
-            .filter((m) => m.id !== entry.id)
-            .map((m) => (
-              <li key={m.id}>
-                <Link to="/entries/$id" params={{ id: m.id }}>
-                  {m.lang}: {m.title}
-                </Link>{' '}
-                <span className="hint">({m.status})</span>
-              </li>
-            ))}
-          {members.filter((m) => m.id !== entry.id).length === 0 && <li>None yet.</li>}
+          {members.map((member) => (
+            <li key={member.lang}>
+              {member.entry_id ? <Link to="/entries/$id" params={{ id: member.entry_id }}>
+                {member.name || member.lang.toUpperCase()}: <bdi>{member.title}</bdi>
+              </Link> : <span>{member.name || member.lang.toUpperCase()}: Restricted</span>}
+              {' '}<span className="hint">({member.source_changed ? 'Source changed' : member.lang === source?.lang ? 'Source' : STATUS_LABELS[member.translation_status ?? 'not_started']})</span>
+            </li>
+          ))}
+          {members.length === 0 && <li>None yet.</li>}
         </ul>
       )}
-      {missing.length > 0 && (
-        <>
-          <h3>Translate</h3>
-          <p className="hint">Starts a draft copy in the other language, linked to this one.</p>
-          {missing.map((lang) => (
-            <button key={lang} type="button" disabled={translate.isPending} onClick={() => translate.mutate(lang)}>
-              Create {lang} translation
-            </button>
-          ))}
-        </>
-      )}
+      {missing.length > 0 && <>
+        <h3>Translate</h3>
+        <p className="hint">Starts a draft copy of your saved content in the other language, linked to this entry.</p>
+        {missing.map((member) => (
+          <Button key={member.lang} disabled={translate.isPending || markingUpToDate} onClick={() => translate.mutate(member.lang)}>
+            Create {member.name || member.lang.toUpperCase()} translation
+          </Button>
+        ))}
+      </>}
+      {translate.isError && <p role="alert">Could not create the translation. Check the language and slug, then try again.</p>}
     </section>
   );
 }
@@ -231,10 +243,12 @@ export function RevisionsPanel({
   const queryClient = useQueryClient();
   const list = useQuery(revisionsQuery(entry.id));
   const [selected, setSelected] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<string | null>(null);
   const revision = useQuery({ ...revisionQuery(entry.id, selected ?? ''), enabled: selected !== null });
   const restore = useMutation({
     mutationFn: (rev: string) => restoreRevision(entry.id, rev),
     onSuccess: (saved) => {
+      setRestoring(null);
       setSelected(null);
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
       onRestored(saved);
@@ -295,20 +309,35 @@ export function RevisionsPanel({
                   </li>
                 ))}
               </ul>
-              <button
-                type="button"
+              <Button
                 disabled={restore.isPending}
                 onClick={() => {
-                  if (dirty && !window.confirm('Restoring replaces your unsaved changes. Restore anyway?')) return;
-                  restore.mutate(selected);
+                  if (dirty) setRestoring(selected);
+                  else restore.mutate(selected);
                 }}
               >
                 Restore this revision
-              </button>
+              </Button>
             </>
           )}
         </div>
       )}
+      <Dialog
+        open={restoring !== null}
+        onOpenChange={(open) => { if (!open && !restore.isPending) setRestoring(null); }}
+        size="sm"
+        role="alertdialog"
+        title="Replace unsaved changes?"
+        description="Restoring this revision will replace your unsaved edits. Keep editing to return without changing your work."
+        footer={
+          <>
+            <Button onClick={() => setRestoring(null)} disabled={restore.isPending}>Keep editing</Button>
+            <Button variant="primary" onClick={() => { if (restoring) restore.mutate(restoring); }} disabled={restore.isPending} aria-busy={restore.isPending}>
+              {restore.isPending ? 'Restoring…' : 'Restore revision'}
+            </Button>
+          </>
+        }
+      />
     </section>
   );
 }
@@ -331,7 +360,7 @@ function TranslationStatusField({ entry }: { entry: Entry }) {
         ]}
         description={
           entry.source_changed
-            ? 'The source changed since this translation was marked done. Pick Done again once it is up to date.'
+            ? 'The source changed. Review its changes before marking this translation as up to date.'
             : 'Saved with the entry.'
         }
       />

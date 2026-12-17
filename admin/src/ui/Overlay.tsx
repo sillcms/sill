@@ -1,7 +1,7 @@
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement, ReactNode, RefObject } from 'react';
 import { cx } from './cx';
 
 export type DialogSize = 'sm' | 'md' | 'lg';
@@ -12,9 +12,11 @@ export function Dialog({
   onOpenChange,
   trigger,
   size = 'md',
+  placement = 'center',
   role = 'dialog',
   title,
   description,
+  actions,
   footer,
   children,
 }: {
@@ -22,10 +24,12 @@ export function Dialog({
   onOpenChange?: (open: boolean) => void;
   trigger?: ReactElement;
   size?: DialogSize;
+  placement?: 'center' | 'end';
   // alertdialog for a question that needs an answer before the editor goes on.
   role?: 'dialog' | 'alertdialog';
   title: ReactNode;
   description?: ReactNode;
+  actions?: ReactNode;
   footer?: ReactNode;
   children?: ReactNode;
 }) {
@@ -39,10 +43,13 @@ export function Dialog({
         <BaseDialog.Backdrop className="ui-scrim" />
         {/* The popup leaves the page's DOM but not its React tree, so without the stop a
             submit in a dialog form would also reach an enclosing form, such as the entry editor's save. */}
-        <BaseDialog.Popup className={`ui-dlg ui-dlg-${size}`} role={role} onSubmit={(e) => e.stopPropagation()}>
-          <div className="ui-dlg-h">
-            <BaseDialog.Title className="ui-dlg-title">{title}</BaseDialog.Title>
-            {description && <BaseDialog.Description className="ui-dlg-desc">{description}</BaseDialog.Description>}
+        <BaseDialog.Popup className={`ui-dlg ui-dlg-${size} ui-dlg-${placement}`} role={role} onSubmit={(e) => e.stopPropagation()}>
+          <div className="ui-dlg-top">
+            <div className="ui-dlg-h">
+              <BaseDialog.Title className="ui-dlg-title">{title}</BaseDialog.Title>
+              {description && <BaseDialog.Description className="ui-dlg-desc">{description}</BaseDialog.Description>}
+            </div>
+            {actions && <div className="ui-dlg-actions">{actions}</div>}
           </div>
           {children && <div className="ui-dlg-b">{children}</div>}
           {footer && <div className="ui-dlg-f">{footer}</div>}
@@ -64,6 +71,7 @@ export function Popover({
   onOpenChange,
   align = 'start',
   className,
+  initialFocus,
   children,
 }: {
   trigger: ReactElement;
@@ -72,6 +80,7 @@ export function Popover({
   onOpenChange?: (open: boolean) => void;
   align?: 'start' | 'end';
   className?: string;
+  initialFocus?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   return (
@@ -82,7 +91,7 @@ export function Popover({
       <BasePopover.Trigger render={trigger} />
       <BasePopover.Portal>
         <BasePopover.Positioner sideOffset={6} align={align}>
-          <BasePopover.Popup className={cx('ui-pop', className)} aria-label={label}>
+          <BasePopover.Popup className={cx('ui-pop', className)} aria-label={label} {...(initialFocus && { initialFocus })}>
             {children}
           </BasePopover.Popup>
         </BasePopover.Positioner>

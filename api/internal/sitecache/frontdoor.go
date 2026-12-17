@@ -550,11 +550,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	if d.servesStatic(c) {
 		path := c.Path()
-		if d.redirects != nil {
-			redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
-			if err == nil {
-				return d.serveRedirect(c, redirect)
-			}
+		rule, found := d.findRedirect(c, path)
+		if found && !rule.OnlyWhenMissing {
+			return d.serveRedirect(c, rule)
 		}
 		if method != http.MethodGet && method != http.MethodHead {
 			c.Set(fiber.HeaderAllow, "GET, HEAD")
@@ -563,7 +561,12 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		// Static files have no content tags; their address tags let an address
 		// purge reach them, while every content publish still purges site.
 		d.setCDNTags(c, append([]string{"site"}, addressTags(path, path)...))
-		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
+		var missing func() error
+		if found {
+			// A new build can put a file at path, and every build purges site.
+			missing = func() error { return d.serveFallbackRedirect(c, rule, path, "site") }
+		}
+		return d.static.serve(c, path, method == http.MethodHead, d.notFound, missing)
 	}
 	if otherImagePath(string(c.Request().URI().PathOriginal())) {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
@@ -583,11 +586,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	path := c.Path()
 	upstreamPath, cacheKey := markdownPaths(path, c.Get(fiber.HeaderAccept))
-	if d.redirects != nil {
-		redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
-		if err == nil {
-			return d.serveRedirect(c, redirect)
-		}
+	rule, found := d.findRedirect(c, path)
+	if found && !rule.OnlyWhenMissing {
+		return d.serveRedirect(c, rule)
 	}
 	if isSearchPagePath(path) && len(c.Request().URI().QueryString()) > 0 {
 		// The renderer gets the normalised query too, so the page always matches
@@ -620,6 +621,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		})
 		if err != nil || resp == nil {
 			return badGateway(c)
+		}
+		if resp.status == http.StatusNotFound && found {
+			return d.serveFallbackRedirect(c, rule, path)
 		}
 		d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 		return writeOriginResponse(c, resp, method == http.MethodHead)
@@ -664,6 +668,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	if resp.status == http.StatusNotFound || resp.status == http.StatusGone {
 		_ = d.cache.Delete(requestContext(c), cacheKey)
+	}
+	if resp.status == http.StatusNotFound && found {
+		return d.serveFallbackRedirect(c, rule, path)
 	}
 	if resp.status == http.StatusNotFound && d.notFound != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -899,6 +906,32 @@ func (d *frontDoor) serveRedirect(c fiber.Ctx, redirect redirects.Redirect) erro
 		d.redirectHits.RecordHit(redirect.ID)
 	}
 	d.setCDNTags(c, []string{"redirects"})
+	return writeRedirect(c, redirect)
+}
+
+// findRedirect returns the redirect rule for path, if any. Callers serve a
+// rule ahead of the site, except one marked OnlyWhenMissing, which waits for
+// the site to answer 404 (see serveFallbackRedirect).
+func (d *frontDoor) findRedirect(c fiber.Ctx, path string) (redirects.Redirect, bool) {
+	if d.redirects == nil {
+		return redirects.Redirect{}, false
+	}
+	redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
+	return redirect, err == nil
+}
+
+// serveFallbackRedirect serves an OnlyWhenMissing rule in place of a 404,
+// filed under path's address tags as well as redirects: a later publish at
+// path then purges the CDN's copy and the page takes over.
+func (d *frontDoor) serveFallbackRedirect(c fiber.Ctx, redirect redirects.Redirect, path string, extraTags ...string) error {
+	if d.redirectHits != nil {
+		d.redirectHits.RecordHit(redirect.ID)
+	}
+	tags := append(append([]string{"redirects"}, extraTags...), addressTags(path, path)...)
+	d.setCDNTags(c, tags)
+	// A browser keeps a 301 without asking again, and no purge reaches it:
+	// once a page is published at path, the visitor must get the page.
+	c.Set(fiber.HeaderCacheControl, "no-store")
 	return writeRedirect(c, redirect)
 }
 

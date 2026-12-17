@@ -210,7 +210,10 @@ func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) 
 		if err := SaveDraftTermsTx(ctx, tx, id, append(ids, termID), editorID(u)); err != nil {
 			return err
 		}
-		return tagAddedTx(ctx, tx, id, u)
+		if err := tagAddedTx(ctx, tx, id, u); err != nil {
+			return err
+		}
+		return publishEntryChangedTx(ctx, tx, before, u)
 	})
 }
 

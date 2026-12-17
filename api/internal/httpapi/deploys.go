@@ -6,12 +6,41 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/settings"
 )
+
+func registerDeployHookRoutes(adm fiber.Router, d Deps) {
+	adm.Get("/deploy-hooks", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+		list, err := d.DeployHooks.List(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Patch("/deploy-hooks/:name", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+		in, err := bindBody[deploy.HookInput](c)
+		if err != nil {
+			return err
+		}
+		hook, err := d.DeployHooks.Update(c.Context(), c.Params("name"), in)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, hook)
+	})
+	adm.Post("/deploy-hooks/:name/run", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		if err := d.DeployHooks.Run(c.Context(), c.Params("name"), &u.ID); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusAccepted)
+	})
+}
 
 func registerDeployRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/deploys", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
@@ -63,14 +92,21 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 			return fiber.NewError(fiber.StatusConflict, "deploy run is still running")
 		}
 		u, _ := auth.UserFromContext(c)
+		summary := "Retried run " + strconv.FormatInt(run.ID, 10)
+		if run.Summary != "" {
+			summary += " (" + run.Summary + ")"
+		}
 		switch run.Kind {
 		case deploy.KindPublish, deploy.KindRepublish:
-			err = d.Deploys.Retry(c.Context(), run.ID, run.Kind)
+			err = pgx.BeginFunc(c.Context(), d.Pool, func(tx pgx.Tx) error {
+				return d.Deploys.TriggerTx(c.Context(), tx, deploy.Change{Kind: run.Kind, ActorID: &u.ID, Summary: summary})
+			})
 		case deploy.KindCacheClear:
+			// The same guard as POST /cache/clear: a token scoped to deploys:manage must not clear the cache.
 			if !u.Has(auth.CapSettingsManage) {
 				return auth.MissingCapabilityError{Capability: auth.CapSettingsManage}
 			}
-			_, err = d.Settings.ClearCache(c.Context(), u.ID)
+			_, err = d.Settings.ClearCache(c.Context(), u.ID, summary)
 			if rl, ok := errors.AsType[settings.CacheClearRateLimitError](err); ok {
 				return tooManyRequests(c, 1, rl.RetryAfter, rl.Error())
 			}
@@ -96,13 +132,17 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.Next()
 	}, idempotentCreate(d), func(c fiber.Ctx) error {
-		if err := d.Deploys.Trigger(c.Context()); err != nil {
-			if errors.Is(err, deploy.ErrHookNotConfigured) {
-				return fiber.NewError(fiber.StatusConflict, err.Error())
-			}
+		u, _ := auth.UserFromContext(c)
+		err := pgx.BeginFunc(c.Context(), d.Pool, func(tx pgx.Tx) error {
+			return d.Deploys.TriggerTx(c.Context(), tx, deploy.Change{
+				Kind:    deploy.KindRepublish,
+				ActorID: &u.ID,
+				Summary: "Republished the site",
+			})
+		})
+		if err != nil {
 			return err
 		}
-		u, _ := auth.UserFromContext(c)
 		logging.FromContext(c.Context()).InfoContext(c.Context(), "deploy started", "event", "deploy.triggered", "actor_id", u.ID)
 		return c.SendStatus(fiber.StatusAccepted)
 	})

@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -17,10 +16,132 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/testdb"
 )
+
+func TestPublishEntryRecordsActorAndSummary(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 5 * time.Second})
+	authStore := auth.NewStore(pool)
+	app := New(Deps{Pool: pool, Store: content.NewStore(pool, notifier), Auth: authStore, Deploys: notifier})
+	editor, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Ed Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	editorTok, _, err := authStore.CreateToken(ctx, editor.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create editor token: %v", err)
+	}
+	admin, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Alice Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	adminTok, _, err := authStore.CreateToken(ctx, admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create administrator token: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editorTok, map[string]any{
+		"type": "post", "slug": "hello", "lang": "en", "title": "Hello", "body": []any{},
+	})
+	if status != fiber.StatusCreated {
+		t.Fatalf("POST /entries = %d %s, want 201", status, raw)
+	}
+	entry := decodeData[content.Entry](t, raw)
+	status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+entry.ID.String()+"/status", editorTok, map[string]any{"status": "published"})
+	if status != fiber.StatusOK {
+		t.Fatalf("POST /entries/%s/status = %d %s, want 200", entry.ID, status, raw)
+	}
+
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return nil }))
+	if err := worker.Work(ctx, &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed"}}); err != nil {
+		t.Fatalf("deploy worker: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys", adminTok, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("GET /deploys = %d %s, want 200", status, raw)
+	}
+	runs := decodeData[[]deploy.Run](t, raw)
+	if len(runs) != 1 || runs[0].Actor == nil || runs[0].Actor.Name != "Ed Editor" || runs[0].Summary != "Published 'Hello'" {
+		t.Fatalf("deploy runs = %+v, want Ed Editor's Published 'Hello' run", runs)
+	}
+}
+
+func TestManualDeployRecordsActorAndSummary(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 5 * time.Second})
+	authStore := auth.NewStore(pool)
+	app := New(Deps{Pool: pool, Auth: authStore, Deploys: notifier})
+	admin, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Alice Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	adminTok, _, err := authStore.CreateToken(ctx, admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create administrator token: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/deploys", adminTok, nil)
+	if status != fiber.StatusAccepted {
+		t.Fatalf("POST /deploys = %d %s, want 202", status, raw)
+	}
+	var pendingActor *uuid.UUID
+	var pendingKind, pendingSummary string
+	if err := pool.QueryRow(ctx, `SELECT kind, actor_id, summary FROM pending_publish_changes`).Scan(&pendingKind, &pendingActor, &pendingSummary); err != nil {
+		t.Fatalf("read pending republish: %v", err)
+	}
+	if pendingKind != deploy.KindRepublish || pendingActor == nil || *pendingActor != admin.ID || pendingSummary != "Republished the site" {
+		t.Fatalf("pending republish = (%q, %v, %q), want Alice Admin's republish", pendingKind, pendingActor, pendingSummary)
+	}
+
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return nil }))
+	if err := worker.Work(ctx, &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "manual"}}); err != nil {
+		t.Fatalf("deploy worker: %v", err)
+	}
+	runs, err := deploy.ListRuns(ctx, pool, 10, 0)
+	if err != nil {
+		t.Fatalf("list runs: %v", err)
+	}
+	if len(runs) != 1 || runs[0].Kind != deploy.KindRepublish || runs[0].Summary != "Republished the site" ||
+		runs[0].Actor == nil || runs[0].Actor.Name != "Alice Admin" {
+		t.Fatalf("runs = %+v, want Alice Admin's republish", runs)
+	}
+
+	// Deleting the user leaves the row readable and its actor null.
+	other, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Other Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create other administrator: %v", err)
+	}
+	otherTok, _, err := authStore.CreateToken(ctx, other.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create other administrator token: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodDelete, "/api/v1/admin/users/"+admin.ID.String(), otherTok, nil)
+	if status != fiber.StatusNoContent && status != fiber.StatusOK {
+		t.Fatalf("DELETE /users/%s = %d %s, want success", admin.ID, status, raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys", otherTok, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("GET /deploys after user delete = %d %s, want 200", status, raw)
+	}
+	runs = decodeData[[]deploy.Run](t, raw)
+	if len(runs) != 1 || runs[0].Actor != nil {
+		t.Fatalf("runs after user delete = %+v, want actor null", runs)
+	}
+}
 
 func TestDeployHistoryAPI(t *testing.T) {
 	pool := testdb.Open(t)
@@ -180,8 +301,8 @@ func deployRetryToken(t *testing.T, store *auth.Store, role auth.Role, scopes []
 func insertDeployRun(t *testing.T, pool *pgxpool.Pool, status, kind string) int64 {
 	t.Helper()
 	var id int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, finished_at)
-		VALUES ($1, $2, CASE WHEN $1 = 'running' THEN NULL ELSE now() END) RETURNING id`, status, kind).Scan(&id); err != nil {
+	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, summary, finished_at)
+		VALUES ($1, $2, 'Edited the page "About"', CASE WHEN $1 = 'running' THEN NULL ELSE now() END) RETURNING id`, status, kind).Scan(&id); err != nil {
 		t.Fatalf("insert %s %s run: %v", status, kind, err)
 	}
 	return id
@@ -196,11 +317,11 @@ func countRows(t *testing.T, pool *pgxpool.Pool, query string) int {
 	return n
 }
 
-func TestDeployRetryQueuesTheSamePublishKind(t *testing.T) {
+func TestDeployRetryRunsAgainCreditedToTheCaller(t *testing.T) {
 	for _, kind := range []string{deploy.KindPublish, deploy.KindRepublish} {
 		t.Run(kind, func(t *testing.T) {
 			app, pool, authStore := newDeployRetryApp(t)
-			_, adminTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+			adminID, adminTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
 			runID := insertDeployRun(t, pool, "failed", kind)
 
 			status, raw := apiRequest(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", runID), adminTok, nil)
@@ -210,30 +331,23 @@ func TestDeployRetryQueuesTheSamePublishKind(t *testing.T) {
 			if jobs := countRows(t, pool, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`); jobs != 1 {
 				t.Fatalf("static deploy jobs = %d, want 1", jobs)
 			}
-			var rawArgs []byte
-			if err := pool.QueryRow(t.Context(), `SELECT args FROM river_job WHERE kind = 'static_deploy'`).Scan(&rawArgs); err != nil {
-				t.Fatalf("read queued args: %v", err)
-			}
-			var args deploy.StaticDeployArgs
-			if err := json.Unmarshal(rawArgs, &args); err != nil {
-				t.Fatalf("decode queued args: %v", err)
-			}
-			if args.RunKind != kind || args.RetryOf != runID {
-				t.Fatalf("queued run kind/retry = %q/%d, want %q/%d", args.RunKind, args.RetryOf, kind, runID)
-			}
-
 			worker := deploy.NewWorker(pool, deploy.Settings{Debounce: 5 * time.Second}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error {
 				return nil
 			}))
-			if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: args}); err != nil {
+			if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "manual"}}); err != nil {
 				t.Fatalf("run queued deploy: %v", err)
 			}
 			runs, err := deploy.ListRuns(t.Context(), pool, 2, 0)
 			if err != nil {
 				t.Fatalf("list runs: %v", err)
 			}
-			if len(runs) != 2 || runs[0].Kind != kind || runs[0].Status != "succeeded" || runs[1].ID != runID {
-				t.Fatalf("runs = %+v, want a succeeded %s retry after original run %d", runs, kind, runID)
+			if len(runs) != 2 || runs[1].ID != runID {
+				t.Fatalf("runs = %+v, want a new run after original run %d", runs, runID)
+			}
+			got := runs[0]
+			want := fmt.Sprintf(`Retried run %d (Edited the page "About")`, runID)
+			if got.Kind != kind || got.Status != "succeeded" || got.Summary != want || got.Actor == nil || got.Actor.ID != adminID {
+				t.Fatalf("retry run = %+v, want a succeeded %s run %q credited to %s", got, kind, want, adminID)
 			}
 		})
 	}
@@ -311,6 +425,14 @@ func TestDeployRetryCacheClearNeedsSettingsAndKeepsTheCooldown(t *testing.T) {
 	if rows := countRows(t, pool, `SELECT count(*) FROM deploys WHERE kind = 'cache_clear'`); rows != 2 {
 		t.Fatalf("cache_clear rows after retry = %d, want 2", rows)
 	}
+	var summary string
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT summary, actor_id FROM deploys WHERE kind = 'cache_clear' AND id <> $1`, runID).Scan(&summary, &actor); err != nil {
+		t.Fatalf("read retried run: %v", err)
+	}
+	if want := fmt.Sprintf(`Retried run %d (Edited the page "About")`, runID); summary != want || actor != adminID {
+		t.Fatalf("retried cache clear = %q by %s, want %q by %s", summary, actor, want, adminID)
+	}
 	var clearedBy uuid.UUID
 	if err := pool.QueryRow(t.Context(), `SELECT cleared_by FROM cache_clear_state WHERE id = true`).Scan(&clearedBy); err != nil {
 		t.Fatalf("read cleared_by: %v", err)
@@ -325,26 +447,6 @@ func TestDeployRetryCacheClearNeedsSettingsAndKeepsTheCooldown(t *testing.T) {
 	}
 	if rows := countRows(t, pool, `SELECT count(*) FROM deploys WHERE kind = 'cache_clear'`); rows != 2 {
 		t.Fatalf("cache_clear rows after rate-limited retry = %d, want 2", rows)
-	}
-}
-
-func TestDeployRetryDeduplicatesRepeatsButNotAnOrdinaryPublish(t *testing.T) {
-	app, pool, authStore := newDeployRetryApp(t)
-	_, adminTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
-	runID := insertDeployRun(t, pool, "failed", deploy.KindPublish)
-	path := fmt.Sprintf("/api/v1/admin/deploys/%d/retry", runID)
-
-	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/deploys", adminTok, nil); status != fiber.StatusAccepted {
-		t.Fatalf("ordinary deploy = %d %s, want 202", status, raw)
-	}
-	for i := range 2 {
-		status, raw := apiRequest(t, app, http.MethodPost, path, adminTok, nil)
-		if status != fiber.StatusAccepted {
-			t.Fatalf("retry %d = %d %s, want 202", i+1, status, raw)
-		}
-	}
-	if jobs := countRows(t, pool, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`); jobs != 2 {
-		t.Fatalf("static deploy jobs after an ordinary publish and repeated retries = %d, want 2", jobs)
 	}
 }
 

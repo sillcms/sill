@@ -38,16 +38,26 @@ type draft struct {
 // working draft, when there is one, overlaid on the entry.
 func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
-		e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
-		if err != nil {
-			return Entry{}, err
-		}
-		d, ok, err := draftTx(ctx, tx, id, "")
-		if err != nil || !ok {
-			return e, err
-		}
-		return overlay(e, d), nil
+		return getForEditTx(ctx, tx, id, "", "")
 	})
+}
+
+// GetForEditTx is GetForEdit inside the caller's transaction, locking the
+// entry and its working draft.
+func (s *Store) GetForEditTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) {
+	return getForEditTx(ctx, tx, id, "FOR UPDATE", "FOR UPDATE")
+}
+
+func getForEditTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, entryLock, draftLock string) (Entry, error) {
+	e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 `+entryLock, id))
+	if err != nil {
+		return Entry{}, err
+	}
+	d, ok, err := draftTx(ctx, tx, id, draftLock)
+	if err != nil || !ok {
+		return e, err
+	}
+	return overlay(e, d), nil
 }
 
 const draftCols = `type, slug, lang, title, body, seo, cover_media_id, excerpt, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`
@@ -70,6 +80,14 @@ func scanDraft(row pgx.Row) (draft, bool, error) {
 }
 
 func overlay(e Entry, d draft) Entry {
+	e.Live = &EntryLive{
+		Title:        e.Title,
+		Slug:         e.Slug,
+		Body:         e.Body,
+		SEO:          e.SEO,
+		CoverMediaID: e.CoverMediaID,
+		Excerpt:      e.Excerpt,
+	}
 	e.Type, e.Slug, e.Lang, e.Title, e.Body, e.SEO = d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO
 	e.CoverMediaID, e.Excerpt = d.in.CoverMediaID.ID, *d.in.Excerpt
 	e.HasDraft = true
@@ -217,6 +235,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err != nil {
 			return Entry{}, err
 		}
+		if err := publishEntryChangedTx(ctx, tx, e, editor); err != nil {
+			return Entry{}, err
+		}
 		return overlay(e, d), nil
 	})
 }
@@ -323,7 +344,11 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if _, err := tx.Exec(ctx, `DELETE FROM entry_drafts WHERE entry_id = $1`, id); err != nil {
 			return Entry{}, err
 		}
-		return bumpVersionTx(ctx, tx, id)
+		e, err := bumpVersionTx(ctx, tx, id)
+		if err != nil {
+			return Entry{}, err
+		}
+		return e, publishEntryChangedTx(ctx, tx, e, u)
 	})
 }
 

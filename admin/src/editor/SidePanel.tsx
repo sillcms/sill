@@ -1,3 +1,5 @@
+import { Dialog as BaseDialog } from '@base-ui/react/dialog';
+import { useRef, useSyncExternalStore } from 'react';
 import { PanelRight, X } from 'lucide-react';
 import type { Entry } from '../entries';
 import type { PTObject } from '../pt/convert';
@@ -20,6 +22,14 @@ const TABS = [
 ];
 
 const isTab = (v: string): v is PanelTab => v === 'seo' || v === 'history' || v === 'comments' || v === 'language';
+const PHONE = '(max-width: 767px)';
+const phoneLayout = () => window.matchMedia(PHONE).matches;
+const serverLayout = () => false;
+function subscribeLayout(onChange: () => void) {
+  const media = window.matchMedia(PHONE);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
 
 // The right panel on a desktop, a full-screen sheet on a phone. Publishing
 // lives in the top bar; outline and content analysis sit under SEO, revisions
@@ -28,6 +38,7 @@ export function SidePanel({
   entry,
   tab,
   onTab,
+  open,
   sheet,
   onClose,
   title,
@@ -39,10 +50,14 @@ export function SidePanel({
   activeThread,
   onThreadSelect,
   onAnnounce,
+  onBeforeTranslate,
+  onMarkUpToDate,
+  markingUpToDate,
 }: {
   entry: Entry;
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
+  open: boolean;
   sheet: boolean;
   onClose: () => void;
   title: string;
@@ -54,35 +69,50 @@ export function SidePanel({
   activeThread: string | null;
   onThreadSelect: (thread: ReviewThread) => void;
   onAnnounce: (text: string) => void;
+  onBeforeTranslate: () => Promise<unknown>;
+  onMarkUpToDate: () => void;
+  markingUpToDate: boolean;
 }) {
+  const phone = useSyncExternalStore(subscribeLayout, phoneLayout, serverLayout);
+  const host = useRef<HTMLDivElement>(null);
   return (
-    <aside className="ed-side" aria-label="Entry details" data-sheet={sheet || undefined}>
-      <div className="ed-side-tabs">
-        <Tabs label="Panels" variant="panel" tabs={TABS} value={tab} onValueChange={(v) => isTab(v) && onTab(v)}>
-          <IconButton label="Close panel" className="ed-side-close" onClick={onClose}>
-            <PanelRight size={16} aria-hidden className="ed-desk" />
-            <X size={18} aria-hidden className="ed-phone" />
-          </IconButton>
-          <div className="ed-side-body">
-            <TabPanel value="seo">
-              <SeoPanel entry={entry} defaultTitle={title} />
-              <div className="ed-side-extra">
-                <OutlinePanel headings={outline} onSelect={onOutlineSelect} />
-                <AnalysisPanel />
-              </div>
-            </TabPanel>
-            <TabPanel value="history">
-              <RevisionsPanel entry={entry} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
-            </TabPanel>
-            <TabPanel value="comments">
-              <CommentsPanel entryId={entry.id} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
-            </TabPanel>
-            <TabPanel value="language">
-              <LanguagePanel entry={entry} />
-            </TabPanel>
-          </div>
-        </Tabs>
-      </div>
-    </aside>
+    <>
+      <div ref={host} className="ed-side-host" />
+      <BaseDialog.Root open={phone ? sheet : open} modal={phone} disablePointerDismissal={!phone}
+        onOpenChange={(next) => { if (phone && !next) onClose(); }}>
+        <BaseDialog.Portal container={host} keepMounted className="ed-side-host">
+          <BaseDialog.Popup render={<aside />} className="ed-side" aria-label="Entry details"
+            role={phone ? 'dialog' : 'complementary'} aria-modal={phone || undefined} data-sheet={(phone && sheet) || undefined}
+            initialFocus={phone} finalFocus={phone} onSubmit={(event) => event.stopPropagation()}>
+            <div className="ed-side-tabs">
+              <Tabs label="Panels" variant="panel" tabs={TABS} value={tab} onValueChange={(v) => isTab(v) && onTab(v)}>
+                <IconButton label="Close panel" className="ed-side-close" onClick={onClose}>
+                  <PanelRight size={16} aria-hidden className="ed-desk" />
+                  <X size={18} aria-hidden className="ed-phone" />
+                </IconButton>
+                <div className="ed-side-body">
+                  <TabPanel value="seo">
+                    <SeoPanel entry={entry} defaultTitle={title} />
+                    <div className="ed-side-extra">
+                      <OutlinePanel headings={outline} onSelect={onOutlineSelect} />
+                      <AnalysisPanel />
+                    </div>
+                  </TabPanel>
+                  <TabPanel value="history">
+                    <RevisionsPanel entry={entry} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
+                  </TabPanel>
+                  <TabPanel value="comments">
+                    <CommentsPanel entryId={entry.id} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
+                  </TabPanel>
+                  <TabPanel value="language">
+                    <LanguagePanel entry={entry} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
+                  </TabPanel>
+                </div>
+              </Tabs>
+            </div>
+          </BaseDialog.Popup>
+        </BaseDialog.Portal>
+      </BaseDialog.Root>
+    </>
   );
 }

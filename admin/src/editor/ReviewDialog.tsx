@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { CircleAlert } from 'lucide-react';
+import { CircleAlert, Search, UsersRound } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -8,10 +8,11 @@ import { applyServerErrors } from '../form-errors';
 import { REVIEW_NOTE_MAX } from '../review';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
-import { Radio, RadioGroup } from '../ui/Choice';
+import { RadioCard, RadioGroup } from '../ui/Choice';
 import { Field, FormAlert, Input, Textarea } from '../ui/Field';
 import { Dialog } from '../ui/Overlay';
-import { peopleQuery, type Person } from '../users';
+import { peopleQuery, type Person, ROLES } from '../users';
+import './review-dialog.css';
 
 const SendSchema = z.object({
   reviewer_id: z.string(),
@@ -34,22 +35,26 @@ export function SendForReviewDialog({
   current: Person | null;
   onSend: (values: SendValues) => Promise<unknown>;
 }) {
+  const [sending, setSending] = useState(false);
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => { if (!sending) onOpenChange(next); }}
       title="Send for review"
       description="The reviewer approves the entry or asks for changes."
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form="review-send-form" variant="primary">
-            Send for review
+          <Button disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button type="submit" form="review-send-form" variant="primary" disabled={sending} aria-busy={sending}>
+            {sending ? 'Sending…' : 'Send for review'}
           </Button>
         </>
       }
     >
-      {open && <SendForm current={current} onSend={onSend} />}
+      {open && <SendForm current={current} onSend={async (values) => {
+        setSending(true);
+        try { await onSend(values); } finally { setSending(false); }
+      }} />}
     </Dialog>
   );
 }
@@ -72,12 +77,13 @@ export function SendForm({ current, onSend }: { current: Person | null; onSend: 
   });
   const note = watch('note');
   // The chosen person stays a choice while a new search leaves them out.
-  const options = [...(picked ? [picked] : []), ...(people.data ?? []).filter((p) => p.id !== picked?.id)];
+  const selected = people.data?.find((person) => person.id === picked?.id) ?? picked;
+  const options = [...(selected ? [selected] : []), ...(people.data ?? []).filter((p) => p.id !== selected?.id)];
 
   return (
     <form
       id="review-send-form"
-      className="rd-form"
+      className="rd-form review-send-form"
       noValidate
       onSubmit={handleSubmit(async (values) => {
         try {
@@ -89,9 +95,12 @@ export function SendForm({ current, onSend }: { current: Person | null; onSend: 
       aria-busy={isSubmitting}
     >
       <FormAlert errors={errors} />
-      <div className="ed-reviewer">
+      <div className="ed-reviewer review-picker">
         <Field label="Find a reviewer">
-          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name" autoComplete="off" />
+          <div className="review-picker-search">
+            <Search size={16} aria-hidden />
+            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name" autoComplete="off" disabled={isSubmitting} />
+          </div>
         </Field>
         <Controller
           control={control}
@@ -99,7 +108,7 @@ export function SendForm({ current, onSend }: { current: Person | null; onSend: 
           render={({ field }) => (
             <RadioGroup
               label="Reviewer"
-              className="ed-reviewer-list"
+              className="review-picker-list"
               value={field.value}
               onValueChange={(v) => {
                 field.onChange(v);
@@ -110,19 +119,22 @@ export function SendForm({ current, onSend }: { current: Person | null; onSend: 
             >
               {/* The API keeps an assigned reviewer when none is sent, so
                   "no one" is offered only while nobody is assigned. */}
-              {!current && <Radio value="">No one in particular</Radio>}
+              {!current && <RadioCard value="" disabled={isSubmitting}
+                title={<span className="review-picker-person"><span className="review-picker-anyone"><UsersRound size={16} aria-hidden /></span>No one in particular</span>}
+                description="Any eligible reviewer can respond." />}
               {options.map((p) => (
-                <Radio key={p.id} value={p.id}>
-                  <span className="ed-person">
-                    <Avatar name={p.name} />
-                    {p.name}
-                  </span>
-                </Radio>
+                <RadioCard key={p.id} value={p.id} disabled={isSubmitting}
+                  title={<span className="review-picker-person"><Avatar name={p.name} /><bdi>{p.name}</bdi></span>}
+                  description={p.id === current?.id ? 'Currently assigned reviewer' : p.role ? ROLES[p.role].label : undefined} />
               ))}
-              {people.isError && <p className="ui-help">Could not load people.</p>}
             </RadioGroup>
           )}
         />
+        {people.isFetching && <p className="ui-help" role="status">Finding reviewers…</p>}
+        {people.isError && <div className="review-picker-message" role="alert"><p>Could not load reviewers.</p><Button size="sm" onClick={() => void people.refetch()}>Try again</Button></div>}
+        {people.isSuccess && !people.isPlaceholderData && people.data.length === 0 && <p className="ui-help" role="status">
+          {picked ? 'No other matches. Your selected reviewer is kept above.' : 'No matching people. Try another name.'}
+        </p>}
         {errors.reviewer_id?.message && (
           <p id={errorId} className="ui-error" role="alert">
             <CircleAlert size={14} className="ui-icon" aria-hidden />
@@ -131,7 +143,7 @@ export function SendForm({ current, onSend }: { current: Person | null; onSend: 
         )}
       </div>
       <Field label="Note" description="Optional, for the reviewer." error={errors.note?.message} count={{ length: note.length, max: REVIEW_NOTE_MAX }}>
-        <Textarea rows={3} {...register('note')} />
+        <Textarea rows={3} placeholder="Add context or explain what needs checking." disabled={isSubmitting} {...register('note')} />
       </Field>
     </form>
   );

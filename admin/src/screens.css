@@ -354,6 +354,28 @@
   }
 }
 
+/* Account security */
+
+.auth-qr {
+  display: block;
+  width: 192px;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: #fff;
+}
+
+.pg-tbl .pg-act.auth-act {
+  width: auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .auth-qr {
+    width: 160px;
+  }
+}
+
 /* Site settings */
 
 .st-group {
@@ -369,4 +391,14 @@
   font-size: var(--text-base);
   font-weight: 600;
   color: var(--ink);
+}
+
+.sec-time-row {
+  display: flex;
+  gap: var(--sp-8);
+  align-items: center;
+}
+
+.sec-time-row .ui-inp {
+  width: 7rem;
 }

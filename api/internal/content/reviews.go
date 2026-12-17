@@ -243,7 +243,11 @@ func (s *Store) SubmitForReview(ctx context.Context, entryID uuid.UUID, in Revie
 				overridden_by = NULL, overridden_at = NULL, updated_at = now()`, entryID, u.ID, note); err != nil {
 			return Review{}, err
 		}
-		return reviewTx(ctx, tx, entryID)
+		r, err := reviewTx(ctx, tx, entryID)
+		if err != nil {
+			return Review{}, err
+		}
+		return r, publishReviewChangedTx(ctx, tx, entryID, l.authorID, u)
 	})
 }
 
@@ -309,7 +313,11 @@ func (s *Store) decideReview(ctx context.Context, entryID uuid.UUID, u *auth.Use
 		if err := apply(tx, l); err != nil {
 			return Review{}, err
 		}
-		return reviewTx(ctx, tx, entryID)
+		r, err := reviewTx(ctx, tx, entryID)
+		if err != nil {
+			return Review{}, err
+		}
+		return r, publishReviewChangedTx(ctx, tx, entryID, l.authorID, u)
 	})
 }
 
@@ -331,7 +339,11 @@ func (s *Store) WithdrawReview(ctx context.Context, entryID uuid.UUID, u *auth.U
 		if err := endReviewTx(ctx, tx, entryID, &u.ID); err != nil {
 			return Review{}, err
 		}
-		return reviewTx(ctx, tx, entryID)
+		r, err := reviewTx(ctx, tx, entryID)
+		if err != nil {
+			return Review{}, err
+		}
+		return r, publishReviewChangedTx(ctx, tx, entryID, l.authorID, u)
 	})
 }
 

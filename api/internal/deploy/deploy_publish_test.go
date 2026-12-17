@@ -24,9 +24,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/logging"
 )
 
 var (
@@ -288,7 +290,22 @@ func TestWorkerSnoozesWhenTagsArriveDuringRun(t *testing.T) {
 	}
 }
 
-func TestWebhookPublisherSendsSignedTags(t *testing.T) {
+func workTestHook(t *testing.T, pool *pgxpool.Pool, hookURL, secret string, signer *botauth.Signer, args HookArgs) error {
+	t.Helper()
+	var runID int64
+	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, hook_name) VALUES ('running', 'hook', 'backup') RETURNING id`).Scan(&runID); err != nil {
+		t.Fatalf("insert hook run: %v", err)
+	}
+	args.RunID = runID
+	args.Name = "backup"
+	worker := NewHookWorker(pool, []HookConfig{{Name: "backup", URL: logging.Secret(hookURL)}}, logging.Secret(secret), signer)
+	return worker.Work(context.Background(), &river.Job[HookArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 3},
+		Args:   args,
+	})
+}
+
+func TestHookWorkerSendsSignedTags(t *testing.T) {
 	type call struct {
 		body      map[string]any
 		signature string
@@ -298,38 +315,37 @@ func TestWebhookPublisherSendsSignedTags(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		var decoded map[string]any
 		if err := json.Unmarshal(body, &decoded); err != nil {
-			t.Errorf("decode webhook body: %v", err)
+			t.Errorf("decode hook body: %v", err)
 		}
 		mac := hmac.New(sha256.New, []byte("secret"))
 		mac.Write(body)
 		calls <- call{body: decoded, signature: r.Header.Get("X-CMS-Signature")}
 		if r.Header.Get("X-CMS-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) {
-			t.Errorf("bad webhook signature %q", r.Header.Get("X-CMS-Signature"))
+			t.Errorf("bad hook signature %q", r.Header.Get("X-CMS-Signature"))
 		}
 		if r.Header.Get("Signature") != "" || r.Header.Get("Signature-Input") != "" || r.Header.Get("Signature-Agent") != "" {
-			t.Errorf("webhook carries Web Bot Auth headers without a signing key")
+			t.Errorf("hook carries Web Bot Auth headers without a signing key")
 		}
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer server.Close()
 
-	publisher := NewWebhookPublisher(Settings{HookURL: server.URL, HookSecret: "secret"})
-	event := PublishEvent{Reason: "content_changed", Tags: []string{"entry:1", "site"}, ChangedAt: time.Now()}
-	if err := publisher.Publish(context.Background(), event); err != nil {
-		t.Fatalf("publish webhook: %v", err)
+	args := HookArgs{Reason: "content_changed", Tags: []string{"entry:1", "site"}, ChangedAt: time.Now()}
+	if err := workTestHook(t, testPool(t), server.URL, "secret", nil, args); err != nil {
+		t.Fatalf("work hook: %v", err)
 	}
 	select {
 	case got := <-calls:
 		tags, ok := got.body["tags"].([]any)
 		if !ok || len(tags) != 2 || tags[0] != "entry:1" || tags[1] != "site" {
-			t.Fatalf("webhook tags = %#v, want entry:1 and site", got.body["tags"])
+			t.Fatalf("hook tags = %#v, want entry:1 and site", got.body["tags"])
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("webhook was not called")
+		t.Fatal("hook was not called")
 	}
 }
 
-func TestWebhookPublisherSignsWebBotAuth(t *testing.T) {
+func TestHookWorkerSignsWebBotAuth(t *testing.T) {
 	seed := make([]byte, ed25519.SeedSize)
 	for i := range seed {
 		seed[i] = byte(0x70 + i)
@@ -353,9 +369,8 @@ func TestWebhookPublisherSignsWebBotAuth(t *testing.T) {
 	}))
 	defer server.Close()
 
-	publisher := NewWebhookPublisher(Settings{HookURL: server.URL, Signer: signer})
-	if err := publisher.Publish(context.Background(), PublishEvent{Reason: "manual", ChangedAt: time.Now()}); err != nil {
-		t.Fatalf("publish webhook: %v", err)
+	if err := workTestHook(t, testPool(t), server.URL, "", signer, HookArgs{Reason: "manual", ChangedAt: time.Now()}); err != nil {
+		t.Fatalf("work hook: %v", err)
 	}
 
 	wantAgent := `sig1="https://site.example/.well-known/http-message-signatures-directory"`
@@ -551,7 +566,7 @@ func TestWorkerRecordsStaticBuilds(t *testing.T) {
 	}
 }
 
-func TestWebhookPublisherSignsTimestamp(t *testing.T) {
+func TestHookWorkerSignsTimestamp(t *testing.T) {
 	type call struct {
 		body                 []byte
 		timestamp, signature string
@@ -564,9 +579,8 @@ func TestWebhookPublisherSignsTimestamp(t *testing.T) {
 	}))
 	defer server.Close()
 
-	publisher := NewWebhookPublisher(Settings{HookURL: server.URL, HookSecret: "secret"})
-	if err := publisher.Publish(context.Background(), PublishEvent{Reason: "manual", ChangedAt: time.Now()}); err != nil {
-		t.Fatalf("publish webhook: %v", err)
+	if err := workTestHook(t, testPool(t), server.URL, "secret", nil, HookArgs{Reason: "manual", ChangedAt: time.Now()}); err != nil {
+		t.Fatalf("work hook: %v", err)
 	}
 	got := <-calls
 	sent, err := strconv.ParseInt(got.timestamp, 10, 64)

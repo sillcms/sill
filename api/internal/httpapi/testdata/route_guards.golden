@@ -11,6 +11,8 @@ DELETE /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 
 DELETE /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/oauth/grants/:clientID none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
+DELETE /api/v1/admin/releases/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+DELETE /api/v1/admin/releases/:id/entries/:entryId none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -33,6 +35,7 @@ GET /api/v1/admin/backups/drills/:id none=401 administrator=passed author=403 co
 GET /api/v1/admin/backups/status none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/cache none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/counts none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/deploy-hooks none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/deploys/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/deploys/live none=401 administrator=passed author=403 contributor=403 editor=403
@@ -46,6 +49,7 @@ GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed 
 GET /api/v1/admin/entries/:id/translation/progress none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/counts none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/events none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id/download none=401 administrator=passed author=403 contributor=403 editor=403
@@ -77,6 +81,8 @@ GET /api/v1/admin/redirects none=401 administrator=passed author=403 contributor
 GET /api/v1/admin/redirects/counts none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects/export none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/releases none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/releases/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/search none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/oidc-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403
@@ -103,10 +109,12 @@ GET /api/v1/admin/users none=401 administrator=passed author=passed contributor=
 GET /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/users/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
+PATCH /api/v1/admin/deploy-hooks/:name none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/languages/:code none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 PATCH /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PATCH /api/v1/admin/notifications none=401 administrator=passed author=passed contributor=passed editor=passed
+PATCH /api/v1/admin/releases/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
 PATCH /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/tokens/:id none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -117,6 +125,7 @@ POST /api/v1/admin/backups/drills none=401 administrator=passed author=403 contr
 POST /api/v1/admin/cache/cdn/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/clear none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/purge none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/deploy-hooks/:name/run none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/deploys/:id/retry none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/email-change/confirm none=403 administrator=403 author=403 contributor=403 editor=403
@@ -163,6 +172,9 @@ POST /api/v1/admin/redirects none=401 administrator=passed author=403 contributo
 POST /api/v1/admin/redirects/bulk none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/redirects/import none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/redirects/test none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/releases none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/releases/:id/entries none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/releases/:id/publish none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/security/passkeys/register/begin none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/passkeys/register/finish none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403

@@ -1,0 +1,222 @@
+/* Review screen: the draft as it will read, with live-only text struck through
+   and draft-only text underlined. */
+
+.rv-title {
+  overflow-wrap: anywhere;
+}
+
+.rv-edit {
+  text-decoration: none;
+}
+
+.rv-actions {
+  display: contents;
+}
+
+.rv-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8) var(--sp-12);
+  color: var(--sub);
+  font-size: var(--text-base);
+  min-width: 0;
+}
+
+.rv-state-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rv-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.rv-stale p {
+  margin: 0;
+  flex: 1 1 220px;
+}
+
+.rv-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-12);
+}
+
+.rv-field {
+  min-width: 0;
+  padding: var(--sp-12);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-md);
+  background: var(--bg);
+}
+
+.rv-field-changed {
+  border-color: var(--rev-bd);
+  background: var(--rev-bg);
+}
+
+.rv-field-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-6);
+}
+
+.rv-field-h h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--mut);
+}
+
+.rv-changed {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--rev-bd);
+  border-radius: var(--r-full);
+  color: var(--rev-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.rv-value {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-base);
+  line-height: var(--leading);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rv-empty {
+  color: var(--mut);
+}
+
+.rv-diff ins,
+.rv-diff del {
+  border-radius: 3px;
+  padding-inline: 1px;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
+.rv-diff ins {
+  background: var(--ins-bg);
+  color: var(--ins-fg);
+  text-decoration-line: underline;
+}
+
+.rv-diff del {
+  background: var(--del-bg);
+  color: var(--del-fg);
+  text-decoration-line: line-through;
+}
+
+.rv-cover-one,
+.rv-cover-grid {
+  min-width: 0;
+}
+
+.rv-cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--sp-12);
+}
+
+.rv-cover-label {
+  display: block;
+  margin-bottom: var(--sp-6);
+  color: var(--mut);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.rv-cover {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.rv-cover img {
+  width: 72px;
+  height: 54px;
+  flex: none;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--muted);
+  filter: var(--thumb-filter);
+}
+
+.rv-cover-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rv-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  min-width: 0;
+}
+
+.rv-body p {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-base);
+  line-height: var(--leading);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rv-body-add,
+.rv-body-del,
+.rv-body-change {
+  padding: var(--sp-8);
+  border-radius: var(--r-md);
+}
+
+.rv-body-change {
+  background: var(--rev-bg);
+  box-shadow: inset 3px 0 0 var(--rev-mark);
+}
+
+.rv-block-flag {
+  margin-left: var(--sp-8);
+  vertical-align: middle;
+}
+
+.rv-body-add {
+  background: var(--ins-bg);
+}
+
+.rv-body-del {
+  background: var(--del-bg);
+}
+
+@media (max-width: 767px) {
+  .pg-h:has(.rv-actions) {
+    flex-wrap: wrap;
+  }
+
+  .pg-h-actions:has(.rv-actions) {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+
+  .rv-fields,
+  .rv-cover-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .rv-cover img {
+    width: 64px;
+    height: 48px;
+  }
+}
