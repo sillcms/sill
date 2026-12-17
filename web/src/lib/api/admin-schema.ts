@@ -300,6 +300,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/deploys/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a past deploy again
+         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
+         */
+        post: operations["retryDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries": {
         parameters: {
             query?: never;
@@ -6242,6 +6262,35 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    retryDeploy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retry accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

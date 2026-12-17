@@ -735,3 +735,34 @@ func fullPublishCounter(calls *atomic.Int32) Publisher {
 		return nil
 	})
 }
+
+func TestRecoveredRetryRowKeepsItsCallerWhenWorkerStopsAfterRowCreated(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	actor := createEditor(t, pool, "Retry Caller")
+	summary := "Retried run " + uuid.NewString()[:8]
+	jobID := time.Now().UnixNano()
+	retryJob := func() *river.Job[StaticDeployArgs] {
+		job := staticJob(jobID, "manual")
+		job.Args.Retry = &RetryRun{ID: uuid.New(), Kind: KindRepublish, ActorID: &actor.ID, Summary: summary}
+		return job
+	}
+	first := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	first.retryStartedHook = func(context.Context, int64) error { return errors.New("worker stopped") }
+	if _, err := first.startRun(ctx, retryJob(), true); err == nil {
+		t.Fatal("startRun succeeded, want the simulated stop")
+	}
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	if _, err := second.startRun(ctx, retryJob(), true); err != nil {
+		t.Fatalf("start the retried attempt: %v", err)
+	}
+	var status string
+	var callerID *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT status, actor_id FROM deploys WHERE job_id = $1 ORDER BY id LIMIT 1`, jobID).Scan(&status, &callerID); err != nil {
+		t.Fatalf("read the interrupted row: %v", err)
+	}
+	if status != "failed" || callerID == nil || *callerID != actor.ID {
+		t.Fatalf("interrupted row status = %q, caller = %v, want failed and %v", status, callerID, actor.ID)
+	}
+}

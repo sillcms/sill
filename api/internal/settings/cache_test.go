@@ -40,7 +40,7 @@ func TestClearCachePublishesSiteTagRecordsActorAndRateLimits(t *testing.T) {
 		t.Fatalf("insert alice: %v", err)
 	}
 
-	got, err := store.ClearCache(ctx, aliceID)
+	got, err := store.ClearCache(ctx, aliceID, "Cleared the page cache")
 	if err != nil {
 		t.Fatalf("ClearCache: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestClearCachePublishesSiteTagRecordsActorAndRateLimits(t *testing.T) {
 		bobID, "bob@example.test", "Bob Admin"); err != nil {
 		t.Fatalf("insert bob: %v", err)
 	}
-	_, err = store.ClearCache(ctx, bobID)
+	_, err = store.ClearCache(ctx, bobID, "Cleared the page cache")
 	rl, ok := errors.AsType[CacheClearRateLimitError](err)
 	if !ok {
 		t.Fatalf("second ClearCache err = %v, want CacheClearRateLimitError", err)
@@ -89,7 +89,7 @@ func TestClearCachePublishesSiteTagRecordsActorAndRateLimits(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE cache_clear_state SET cleared_at = now() - interval '2 minutes' WHERE id = true`); err != nil {
 		t.Fatalf("age cleared_at: %v", err)
 	}
-	afterCooldown, err := store.ClearCache(ctx, bobID)
+	afterCooldown, err := store.ClearCache(ctx, bobID, "Cleared the page cache")
 	if err != nil {
 		t.Fatalf("ClearCache after cooldown: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestClearCacheRollsBackOnPublishFailure(t *testing.T) {
 		return boom
 	}))
 
-	_, err := store.ClearCache(ctx, actorID)
+	_, err := store.ClearCache(ctx, actorID, "Cleared the page cache")
 	if !errors.Is(err, boom) {
 		t.Fatalf("ClearCache err = %v, want %v", err, boom)
 	}
@@ -168,7 +168,7 @@ func TestClearCacheConcurrentRateLimit(t *testing.T) {
 	errs := make(chan error, 2)
 	for range 2 {
 		wg.Go(func() {
-			_, err := store.ClearCache(ctx, actorID)
+			_, err := store.ClearCache(ctx, actorID, "Cleared the page cache")
 			errs <- err
 		})
 	}
