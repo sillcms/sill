@@ -38,16 +38,26 @@ type draft struct {
 // working draft, when there is one, overlaid on the entry.
 func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
-		e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
-		if err != nil {
-			return Entry{}, err
-		}
-		d, ok, err := draftTx(ctx, tx, id, "")
-		if err != nil || !ok {
-			return e, err
-		}
-		return overlay(e, d), nil
+		return getForEditTx(ctx, tx, id, "", "")
 	})
+}
+
+// GetForEditTx is GetForEdit inside the caller's transaction, locking the
+// entry and its working draft.
+func (s *Store) GetForEditTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) {
+	return getForEditTx(ctx, tx, id, "FOR UPDATE", "FOR UPDATE")
+}
+
+func getForEditTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, entryLock, draftLock string) (Entry, error) {
+	e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 `+entryLock, id))
+	if err != nil {
+		return Entry{}, err
+	}
+	d, ok, err := draftTx(ctx, tx, id, draftLock)
+	if err != nil || !ok {
+		return e, err
+	}
+	return overlay(e, d), nil
 }
 
 const draftCols = `type, slug, lang, title, body, seo, cover_media_id, excerpt, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`

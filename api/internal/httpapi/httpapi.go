@@ -29,6 +29,7 @@ import (
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/releases"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
@@ -38,6 +39,7 @@ import (
 type Deps struct {
 	Pool          *pgxpool.Pool
 	Store         *content.Store
+	Releases      *releases.Store
 	Redirects     *redirects.Store
 	Auth          *auth.Store
 	Deploys       *deploy.Notifier
@@ -184,6 +186,7 @@ func New(d Deps) *fiber.App {
 	registerWebhookRoutes(adm, d)
 	registerHomeRoutes(adm, d)
 	registerEntryRoutes(adm, d)
+	registerReleaseRoutes(adm, d)
 	registerReviewRoutes(adm, d)
 	registerReviewThreadRoutes(adm, d)
 	registerDeployRoutes(adm, d)
