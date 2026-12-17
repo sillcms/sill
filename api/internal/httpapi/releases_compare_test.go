@@ -212,3 +212,242 @@ func TestReleaseComparePinAndPreviewNeedAccessToTheEntry(t *testing.T) {
 	compareEntry(t, app, author.token, release.ID, own.ID)
 	chooseVersion(t, app, author.token, release.ID, own.ID, "latest", http.StatusOK)
 }
+
+func openReleaseLink(t *testing.T, app *fiber.App, token string) (int, []byte) {
+	t.Helper()
+	return opsJSON(t, app, http.MethodPost, "/api/public/v1/preview", "", map[string]any{"token": token})
+}
+
+func openedEntryIDs(t *testing.T, raw []byte) map[uuid.UUID]bool {
+	t.Helper()
+	var opened struct {
+		Entries []struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(raw, &opened); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[uuid.UUID]bool{}
+	for _, e := range opened.Entries {
+		ids[e.ID] = true
+	}
+	return ids
+}
+
+func createReleaseLink(t *testing.T, app *fiber.App, token string, releaseID uuid.UUID) releaseLinkResponse {
+	t.Helper()
+	status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/releases/"+releaseID.String()+"/preview", token, nil)
+	if status != http.StatusCreated {
+		t.Fatalf("create release link = %d %s", status, raw)
+	}
+	return decodeData[releaseLinkResponse](t, raw)
+}
+
+func TestReleaseLinkShowsOnlyWhatItsCreatorMayStillPreview(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, _ := releaseUser(t, pool, auth.RoleEditor)
+	author, authorUser := releaseUser(t, pool, auth.RoleAuthor)
+	_, otherUser := releaseUser(t, pool, auth.RoleAuthor)
+	suffix := uuid.NewString()[:8]
+
+	own := createReleaseEntry(t, pool, authorUser, "post", "scope-own-"+suffix, "Own draft")
+	foreign := createReleaseEntry(t, pool, otherUser, "post", "scope-foreign-"+suffix, "Foreign draft")
+	release := releaseByPOST(t, app, editor.token, "Scope release")
+	addToRelease(t, app, editor.token, release.ID, own.ID, http.StatusOK)
+	link := createReleaseLink(t, app, author.token, release.ID)
+
+	// An editor adds another author's draft after the link was made.
+	addToRelease(t, app, editor.token, release.ID, foreign.ID, http.StatusOK)
+
+	status, raw := openReleaseLink(t, app, link.Token)
+	if status != http.StatusOK {
+		t.Fatalf("open = %d %s", status, raw)
+	}
+	if ids := openedEntryIDs(t, raw); !ids[own.ID] || ids[foreign.ID] || len(ids) != 1 {
+		t.Fatalf("link shows %v, want only the creator's own draft %s", ids, own.ID)
+	}
+
+	// A creator who is deactivated, or deleted, opens nothing.
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET deactivated_at = now() WHERE id = $1`, authorUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw = openReleaseLink(t, app, link.Token); status != http.StatusNotFound {
+		t.Fatalf("open after the creator was deactivated = %d %s, want 404", status, raw)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET deactivated_at = NULL WHERE id = $1`, authorUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE preview_links SET created_by = NULL WHERE id = $1`, link.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw = openReleaseLink(t, app, link.Token); status != http.StatusNotFound {
+		t.Fatalf("open a link with no creator = %d %s, want 404", status, raw)
+	}
+}
+
+func TestReleaseLinksCanBeListedAndTurnedOff(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
+	author, authorUser := releaseUser(t, pool, auth.RoleAuthor)
+	suffix := uuid.NewString()[:8]
+
+	own := createReleaseEntry(t, pool, authorUser, "post", "links-own-"+suffix, "Own")
+	other := createReleaseEntry(t, pool, editorUser, "post", "links-other-"+suffix, "Other")
+	release := releaseByPOST(t, app, editor.token, "Links release")
+	addToRelease(t, app, editor.token, release.ID, own.ID, http.StatusOK)
+	base := "/api/v1/admin/releases/" + release.ID.String() + "/preview-links"
+	// An entry link must not show up in a release's list.
+	entryLink := decodeData[releaseLinkResponse](t, mustStatus(t, http.StatusCreated)(opsJSON(t, app, http.MethodPost,
+		"/api/v1/admin/entries/"+other.ID.String()+"/preview-links", editor.token, nil)))
+
+	byAuthor := createReleaseLink(t, app, author.token, release.ID)
+	byEditor := createReleaseLink(t, app, editor.token, release.ID)
+
+	list := decodeData[[]previews.Link](t, mustStatus(t, http.StatusOK)(opsJSON(t, app, http.MethodGet, base, editor.token, nil)))
+	if len(list) != 2 || list[0].ID != byEditor.ID || list[1].ID != byAuthor.ID {
+		t.Fatalf("list = %+v, want the two release links, newest first", list)
+	}
+	for _, l := range list {
+		if l.ID == entryLink.ID {
+			t.Fatalf("the entry's link is in the release's list")
+		}
+	}
+
+	// An author, who is not the release's owner, cannot turn off another's link.
+	if status, raw := opsJSON(t, app, http.MethodDelete, base+"/"+byEditor.ID.String(), author.token, nil); status != http.StatusNotFound {
+		t.Fatalf("author revokes the editor's link = %d %s, want 404", status, raw)
+	}
+	// An entry link cannot be revoked through the release route.
+	if status, raw := opsJSON(t, app, http.MethodDelete, base+"/"+entryLink.ID.String(), editor.token, nil); status != http.StatusNotFound {
+		t.Fatalf("revoke an entry link through the release = %d %s, want 404", status, raw)
+	}
+	if status, raw := openReleaseLink(t, app, byEditor.Token); status != http.StatusOK {
+		t.Fatalf("open before revoking = %d %s", status, raw)
+	}
+
+	for _, c := range []struct {
+		caller opsCaller
+		link   releaseLinkResponse
+	}{{author, byAuthor}, {editor, byEditor}} {
+		revoked := decodeData[previews.Link](t, mustStatus(t, http.StatusOK)(opsJSON(t, app, http.MethodDelete, base+"/"+c.link.ID.String(), c.caller.token, nil)))
+		if revoked.Status != "revoked" || revoked.RevokedAt == nil {
+			t.Fatalf("revoked link = %+v", revoked)
+		}
+		if status, raw := openReleaseLink(t, app, c.link.Token); status != http.StatusGone {
+			t.Fatalf("open a revoked release link = %d %s, want 410", status, raw)
+		}
+	}
+	list = decodeData[[]previews.Link](t, mustStatus(t, http.StatusOK)(opsJSON(t, app, http.MethodGet, base, editor.token, nil)))
+	if len(list) != 2 || list[0].Status != "revoked" || list[1].Status != "revoked" {
+		t.Fatalf("list after revoking = %+v", list)
+	}
+	if status, raw := opsJSON(t, app, http.MethodGet, "/api/v1/admin/releases/"+uuid.NewString()+"/preview-links", editor.token, nil); status != http.StatusNotFound {
+		t.Fatalf("list links of an unknown release = %d %s, want 404", status, raw)
+	}
+}
+
+// mustStatus returns a function that fails the test unless a response has the
+// wanted status, and otherwise passes the body on.
+func mustStatus(t *testing.T, want int) func(int, []byte) []byte {
+	t.Helper()
+	return func(status int, raw []byte) []byte {
+		t.Helper()
+		if status != want {
+			t.Fatalf("status = %d %s, want %d", status, raw, want)
+		}
+		return raw
+	}
+}
+
+func TestReleasePinnedFirstPublicationKeepsNewerContentAsDraft(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
+	store := content.NewStore(pool, &testdb.Notifier{})
+
+	entry := createReleaseEntry(t, pool, editorUser, "post", "first-pin-"+uuid.NewString()[:8], "Pinned title")
+	release := releaseByPOST(t, app, editor.token, "First publication")
+	addToRelease(t, app, editor.token, release.ID, entry.ID, http.StatusOK)
+	saveTitle(t, store, entry, "Newer title", editorUser)
+	chooseVersion(t, app, editor.token, release.ID, entry.ID, "pinned", http.StatusOK)
+
+	if status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/releases/"+release.ID.String()+"/publish", editor.token, nil); status != http.StatusOK {
+		t.Fatalf("publish = %d %s", status, raw)
+	}
+	var liveTitle, status string
+	if err := pool.QueryRow(t.Context(), `SELECT title, status FROM entries WHERE id = $1`, entry.ID).Scan(&liveTitle, &status); err != nil {
+		t.Fatal(err)
+	}
+	if liveTitle != "Pinned title" || status != "published" {
+		t.Fatalf("live = %q %s, want the pinned title, published", liveTitle, status)
+	}
+	working, err := store.GetForEdit(t.Context(), entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !working.HasDraft || working.Title != "Newer title" {
+		t.Fatalf("working draft = %v %q, want the newer title kept", working.HasDraft, working.Title)
+	}
+}
+
+func TestReleaseCompareChecksAccessBeforeMembership(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, _ := releaseUser(t, pool, auth.RoleEditor)
+	author, authorUser := releaseUser(t, pool, auth.RoleAuthor)
+	_, otherUser := releaseUser(t, pool, auth.RoleAuthor)
+	suffix := uuid.NewString()[:8]
+
+	inRelease := createReleaseEntry(t, pool, otherUser, "post", "member-"+suffix, "In")
+	outside := createReleaseEntry(t, pool, otherUser, "post", "outside-"+suffix, "Out")
+	mine := createReleaseEntry(t, pool, authorUser, "post", "mine-"+suffix, "Mine")
+	release := releaseByPOST(t, app, editor.token, "Membership release")
+	addToRelease(t, app, editor.token, release.ID, inRelease.ID, http.StatusOK)
+
+	for name, id := range map[string]uuid.UUID{"member": inRelease.ID, "non-member": outside.ID} {
+		if status, raw := opsJSON(t, app, http.MethodGet, releaseEntryURL(release.ID, id, "/compare"), author.token, nil); status != http.StatusForbidden {
+			t.Fatalf("compare of another author's %s entry = %d %s, want 403 either way", name, status, raw)
+		}
+	}
+	if status, raw := opsJSON(t, app, http.MethodGet, releaseEntryURL(release.ID, mine.ID, "/compare"), author.token, nil); status != http.StatusNotFound {
+		t.Fatalf("compare of an own entry outside the release = %d %s, want 404", status, raw)
+	}
+}
+
+func TestReleaseCompareReportsExcerptAndBodyChanges(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
+	store := content.NewStore(pool, &testdb.Notifier{})
+
+	page := createReleaseEntry(t, pool, editorUser, "page", "body-"+uuid.NewString()[:8], "Same title")
+	page, err := store.SetStatus(t.Context(), page.ID, "published")
+	if err != nil {
+		t.Fatal(err)
+	}
+	excerpt := "Same excerpt"
+	save := func(body, excerpt string) {
+		t.Helper()
+		in := content.Input{Type: page.Type, Slug: page.Slug, Lang: "en", Title: "Same title", Excerpt: &excerpt,
+			Body: json.RawMessage(`[{"_type":"block","children":[{"_type":"span","text":"` + body + `"}]}]`)}
+		if _, err := store.Save(t.Context(), page.ID, in, editorUser, content.SaveOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("First body", excerpt)
+	release := releaseByPOST(t, app, editor.token, "Body release")
+	addToRelease(t, app, editor.token, release.ID, page.ID, http.StatusOK)
+	if cmp := compareEntry(t, app, editor.token, release.ID, page.ID); cmp.TitleChanged || cmp.ExcerptChanged || cmp.BodyChanged {
+		t.Fatalf("compare before any change = %+v, want nothing changed", cmp)
+	}
+
+	save("Second body", excerpt)
+	cmp := compareEntry(t, app, editor.token, release.ID, page.ID)
+	if cmp.TitleChanged || cmp.ExcerptChanged || !cmp.BodyChanged || !cmp.ChangedSincePin {
+		t.Fatalf("compare after a body-only change = %+v, want only the body changed", cmp)
+	}
+
+	save("Second body", "Other excerpt")
+	cmp = compareEntry(t, app, editor.token, release.ID, page.ID)
+	if cmp.TitleChanged || !cmp.ExcerptChanged || !cmp.BodyChanged {
+		t.Fatalf("compare after an excerpt change = %+v, want excerpt and body changed", cmp)
+	}
+}

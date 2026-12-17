@@ -179,6 +179,50 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		url := absolutePublicURL(publicAPISiteURL(d.SiteURL), "/preview/"+token+"/")
 		return sendData(c, fiber.StatusCreated, createdPreviewLink{Link: link, Token: token, URL: url})
 	})
+	adm.Get("/releases/:id/preview-links", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if _, err := d.Releases.Get(c.Context(), id, u); err != nil {
+			return err
+		}
+		limit, err := listLimit(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Previews.ListForRelease(c.Context(), id, limit)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Delete("/releases/:id/preview-links/:linkId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		linkID, err := uuidParam(c, "linkId")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		manager, err := d.Releases.CanManageLinks(c.Context(), id, u)
+		if err != nil {
+			return err
+		}
+		// Anyone else may turn off only the links they made.
+		var only *uuid.UUID
+		if !manager {
+			only = &u.ID
+		}
+		link, err := d.Previews.RevokeForRelease(c.Context(), id, linkID, only)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, link)
+	})
 	adm.Post("/releases/:id/publish", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {

@@ -2940,7 +2940,7 @@ export interface paths {
         };
         /**
          * Compare an entry's pinned version with its latest
-         * @description Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry). The caller must be able to read the entry, or the call is a 403. Requires entries:read.
+         * @description Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.
          */
         get: operations["compareReleaseEntry"];
         put?: never;
@@ -2962,10 +2962,50 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for a whole release
-         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409.
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
          */
         post: operations["createReleasePreviewLink"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a release's preview share links, newest first
+         * @description Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.
+         */
+        get: operations["listReleasePreviewLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Turn a release preview share link off
+         * @description Needs entries:edit_own. The release's owner, or a user who may edit any entry, may turn off any of its links; anyone else only the links they made (404 for another's). The link stays listed with status revoked, and opening it answers 410; turning it off again keeps the first revoked_at.
+         */
+        delete: operations["revokeReleasePreviewLink"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5810,6 +5850,12 @@ export interface components {
             changed_since_pin: boolean;
             pinned: components["schemas"]["ReleaseVersion"];
             latest: components["schemas"]["ReleaseVersion"];
+            /** @description The pinned and latest titles differ. */
+            title_changed: boolean;
+            /** @description The pinned and latest excerpts differ. */
+            excerpt_changed: boolean;
+            /** @description The pinned and latest bodies differ. */
+            body_changed: boolean;
         };
         ReleaseEntryInput: {
             /** Format: uuid */
@@ -12489,6 +12535,68 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listReleasePreviewLinks: {
+        parameters: {
+            query?: {
+                /** @description Default 50, at most 100 */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    revokeReleasePreviewLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

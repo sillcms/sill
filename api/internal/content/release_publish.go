@@ -284,11 +284,34 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 		if err != nil {
 			return Entry{}, err
 		}
+		// The entry was edited in place after the pin, and that newer content
+		// is about to be overwritten: it goes live as the pin and the newer
+		// content stays as the working draft.
+		current := entryInput(before)
+		if !sameContent(in, current) {
+			if err := restoreDraftTx(ctx, tx, before.ID, draft{in: current, updatedAt: before.UpdatedAt}, u); err != nil {
+				return Entry{}, err
+			}
+		}
 		if err := recordChangeTx(ctx, tx, before.ID, u, nil); err != nil {
 			return Entry{}, err
 		}
 		return e, wentLiveTx(ctx, tx, before.ID, editorID(u))
 	})
+}
+
+// entryInput is the content of e as an Input.
+func entryInput(e Entry) Input {
+	return Input{
+		Type:         e.Type,
+		Slug:         e.Slug,
+		Lang:         e.Lang,
+		Title:        e.Title,
+		Body:         e.Body,
+		SEO:          e.SEO,
+		CoverMediaID: OptionalID{Set: true, ID: e.CoverMediaID},
+		Excerpt:      &e.Excerpt,
+	}
 }
 
 // sameContent reports whether two inputs hold the same published fields.

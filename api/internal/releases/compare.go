@@ -1,9 +1,11 @@
 package releases
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,6 +29,21 @@ type Comparison struct {
 	ChangedSincePin bool      `json:"changed_since_pin"`
 	Pinned          Version   `json:"pinned"`
 	Latest          Version   `json:"latest"`
+	// TitleChanged, ExcerptChanged and BodyChanged say which text differs
+	// between the two versions.
+	TitleChanged   bool `json:"title_changed"`
+	ExcerptChanged bool `json:"excerpt_changed"`
+	BodyChanged    bool `json:"body_changed"`
+}
+
+// jsonEqual reports whether a and b hold the same JSON value, whatever their
+// spacing or key order.
+func jsonEqual(a, b json.RawMessage) bool {
+	var av, bv any
+	if json.Unmarshal(a, &av) != nil || json.Unmarshal(b, &bv) != nil {
+		return bytes.Equal(a, b)
+	}
+	return reflect.DeepEqual(av, bv)
 }
 
 // Compare returns the pinned and latest text of entryID in the release. u must
@@ -40,7 +57,9 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 		WHERE re.release_id = $1 AND re.entry_id = $2`, releaseID, entryID).
 		Scan(&authorID, &c.Pinned.Title, &c.Pinned.Excerpt, &c.Pinned.Body, &c.ChangedSincePin)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Comparison{}, ErrNotFound
+		// Access comes first, so a 403 or 404 does not say whether the entry
+		// is in the release.
+		return Comparison{}, s.notInRelease(ctx, entryID, u)
 	}
 	if err != nil {
 		return Comparison{}, err
@@ -54,7 +73,28 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 	}
 	c.EntryID = entryID
 	c.Latest = Version{Title: latest.Title, Excerpt: latest.Excerpt, Body: latest.Body}
+	c.TitleChanged = c.Pinned.Title != c.Latest.Title
+	c.ExcerptChanged = c.Pinned.Excerpt != c.Latest.Excerpt
+	c.BodyChanged = !jsonEqual(c.Pinned.Body, c.Latest.Body)
 	return c, nil
+}
+
+// notInRelease is the error for an entry that is not in the release: forbidden
+// when u may not read the entry, so that the answer is the same whether or not
+// it is a member.
+func (s *Store) notInRelease(ctx context.Context, entryID uuid.UUID, u *auth.User) error {
+	var authorID *uuid.UUID
+	err := s.pool.QueryRow(ctx, `SELECT author_id FROM entries WHERE id = $1`, entryID).Scan(&authorID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !auth.CanAccessEntry(u, authorID) {
+		return content.ErrForbidden
+	}
+	return ErrNotFound
 }
 
 // Use chooses which version of an entry the release publishes. "latest"
@@ -143,8 +183,7 @@ func (s *Store) CheckPreview(ctx context.Context, releaseID uuid.UUID, u *auth.U
 			return err
 		}
 		n++
-		isAuthor := u != nil && authorID != nil && *authorID == u.ID
-		if !auth.CanPublishEntry(u, authorID) && (!isAuthor || !auth.CanEditEntry(u, authorID, status)) {
+		if !mayPreview(u, authorID, status) {
 			return content.ErrForbidden
 		}
 	}
@@ -157,9 +196,41 @@ func (s *Store) CheckPreview(ctx context.Context, releaseID uuid.UUID, u *auth.U
 	return nil
 }
 
+// mayPreview is the rule for sharing one entry: u can publish it, or is its
+// author and can edit it.
+func mayPreview(u *auth.User, authorID *uuid.UUID, status string) bool {
+	isAuthor := u != nil && authorID != nil && *authorID == u.ID
+	return auth.CanPublishEntry(u, authorID) || (isAuthor && auth.CanEditEntry(u, authorID, status))
+}
+
+// linkCreator loads the user a release link was made by, as they are now. It
+// returns nil when they are gone or deactivated.
+func (s *Store) linkCreator(ctx context.Context, id uuid.UUID) (*auth.User, error) {
+	var role string
+	var withdrawn bool
+	err := s.pool.QueryRow(ctx, `SELECT role, NOT can_publish FROM users WHERE id = $1 AND deactivated_at IS NULL`, id).Scan(&role, &withdrawn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &auth.User{ID: id, Role: auth.Role(role), PublishingWithdrawn: withdrawn}, nil
+}
+
 // PreviewEntries returns every entry in the release as it will look once the
-// release is published: the pinned content over the entry.
-func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID) ([]content.Entry, error) {
+// release is published: the pinned content over the entry. Only entries that
+// creator, the user whose link this is, may still preview as they are now are
+// returned, so an entry added to the release later and out of their reach stays
+// out. It returns none when creator is nil or no longer exists.
+func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator *uuid.UUID) ([]content.Entry, error) {
+	if creator == nil {
+		return nil, nil
+	}
+	u, err := s.linkCreator(ctx, *creator)
+	if err != nil || u == nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt
 		FROM release_entries re WHERE re.release_id = $1 ORDER BY re.added_at, re.entry_id`, releaseID)
 	if err != nil {
@@ -191,11 +262,26 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID) ([]cont
 		if err != nil {
 			return nil, err
 		}
-		if e.Status == "trash" {
+		if e.Status == "trash" || !mayPreview(u, e.AuthorID, e.Status) {
 			continue
 		}
 		e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt = p.title, p.slug, p.body, p.seo, p.cover, p.excerpt
 		entries = append(entries, e)
 	}
 	return entries, nil
+}
+
+// CanManageLinks reports whether u may turn off any preview link of the
+// release: its owner, or a user who may edit any entry. It is ErrNotFound for
+// an unknown release.
+func (s *Store) CanManageLinks(ctx context.Context, releaseID uuid.UUID, u *auth.User) (bool, error) {
+	var ownerID *uuid.UUID
+	err := s.pool.QueryRow(ctx, `SELECT owner_id FROM releases WHERE id = $1`, releaseID).Scan(&ownerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	return canManageRelease(u, ownerID), nil
 }

@@ -11100,7 +11100,7 @@
       "get": {
         "operationId": "compareReleaseEntry",
         "summary": "Compare an entry's pinned version with its latest",
-        "description": "Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry). The caller must be able to read the entry, or the call is a 403. Requires entries:read.",
+        "description": "Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.",
         "tags": [
           "releases"
         ],
@@ -11159,7 +11159,7 @@
       "post": {
         "operationId": "createReleasePreviewLink",
         "summary": "Create a preview share link for a whole release",
-        "description": "The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409.",
+        "description": "The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.",
         "tags": [
           "releases"
         ],
@@ -11230,6 +11230,127 @@
         }
       }
     },
+  "/api/v1/admin/releases/{id}/preview-links": {
+    "get": {
+      "operationId": "listReleasePreviewLinks",
+      "summary": "List a release's preview share links, newest first",
+      "description": "Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.",
+      "tags": [
+        "releases"
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Default 50, at most 100",
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PreviewLink"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/BadRequest"
+        },
+        "401": {
+          "$ref": "#/components/responses/Unauthorized"
+        },
+        "403": {
+          "$ref": "#/components/responses/Forbidden"
+        },
+        "404": {
+          "$ref": "#/components/responses/NotFound"
+        },
+        "500": {
+          "$ref": "#/components/responses/InternalError"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/releases/{id}/preview-links/{linkId}": {
+    "delete": {
+      "operationId": "revokeReleasePreviewLink",
+      "summary": "Turn a release preview share link off",
+      "description": "Needs entries:edit_own. The release's owner, or a user who may edit any entry, may turn off any of its links; anyone else only the links they made (404 for another's). The link stays listed with status revoked, and opening it answers 410; turning it off again keeps the first revoked_at.",
+      "tags": [
+        "releases"
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "linkId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/PreviewLink"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/BadRequest"
+        },
+        "401": {
+          "$ref": "#/components/responses/Unauthorized"
+        },
+        "403": {
+          "$ref": "#/components/responses/Forbidden"
+        },
+        "404": {
+          "$ref": "#/components/responses/NotFound"
+        },
+        "500": {
+          "$ref": "#/components/responses/InternalError"
+        }
+      }
+    }
+  },
     "/api/v1/admin/releases/{id}/publish": {
       "post": {
         "operationId": "publishRelease",
@@ -19855,7 +19976,10 @@
           "entry_id",
           "changed_since_pin",
           "pinned",
-          "latest"
+          "latest",
+          "title_changed",
+          "excerpt_changed",
+          "body_changed"
         ],
         "properties": {
           "entry_id": {
@@ -19870,6 +19994,18 @@
           },
           "latest": {
             "$ref": "#/components/schemas/ReleaseVersion"
+          },
+          "title_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest titles differ."
+          },
+          "excerpt_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest excerpts differ."
+          },
+          "body_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest bodies differ."
           }
         }
       },

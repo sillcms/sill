@@ -89,6 +89,7 @@ GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/releases 2
 GET /api/v1/admin/releases/:id 2
 GET /api/v1/admin/releases/:id/entries/:entryId/compare 2
+GET /api/v1/admin/releases/:id/preview-links 2
 GET /api/v1/admin/entries/:id/review/threads 2
 GET /api/v1/admin/deploys 2
 GET /api/v1/admin/deploys/live 2
@@ -268,6 +269,7 @@ DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2
 DELETE /api/v1/admin/releases/:id 2
 DELETE /api/v1/admin/releases/:id/entries/:entryId 2
+DELETE /api/v1/admin/releases/:id/preview-links/:linkId 2
 DELETE /api/v1/admin/entries/:id/review 2
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2

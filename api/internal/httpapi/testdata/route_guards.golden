@@ -13,6 +13,7 @@ DELETE /api/v1/admin/oauth/grants/:clientID none=401 administrator=passed author
 DELETE /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/releases/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/releases/:id/entries/:entryId none=401 administrator=passed author=passed contributor=passed editor=passed
+DELETE /api/v1/admin/releases/:id/preview-links/:linkId none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -88,6 +89,7 @@ GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403
 GET /api/v1/admin/releases none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/releases/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/releases/:id/entries/:entryId/compare none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/releases/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/search none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/oidc-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403

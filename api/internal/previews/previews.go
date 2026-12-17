@@ -154,6 +154,24 @@ func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int) ([]Link,
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
 }
 
+// ListForRelease returns the release's links, newest first, at most limit of them.
+func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit int) ([]Link, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+linkCols+` FROM preview_links
+		WHERE release_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, releaseID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
+}
+
+// RevokeForRelease turns the release's link off and returns it, as Revoke does
+// for an entry. A non-nil only restricts it to links that user created.
+// ErrNotFound means the release has no such link.
+func (s *Store) RevokeForRelease(ctx context.Context, releaseID, linkID uuid.UUID, only *uuid.UUID) (Link, error) {
+	return scanLink(s.pool.QueryRow(ctx, `UPDATE preview_links SET revoked_at = COALESCE(revoked_at, now())
+		WHERE id = $1 AND release_id = $2 AND ($3::uuid IS NULL OR created_by = $3) RETURNING `+linkCols, linkID, releaseID, only))
+}
+
 // Revoke turns the entry's link off and returns it. Turning off a link that is
 // already off keeps its first revoked_at. ErrNotFound means the entry has no
 // such link.
@@ -166,6 +184,8 @@ func (s *Store) Revoke(ctx context.Context, entryID, linkID uuid.UUID) (Link, er
 type Target struct {
 	EntryID   *uuid.UUID
 	ReleaseID *uuid.UUID
+	// CreatedBy is the user who made the link, or nil once they are deleted.
+	CreatedBy *uuid.UUID
 }
 
 // Open counts one visit through the token's link and returns what it shows. It
@@ -178,7 +198,7 @@ func (s *Store) Open(ctx context.Context, token string) (Target, error) {
 	hash := hashToken(token)
 	var t Target
 	err := s.pool.QueryRow(ctx, `UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
-		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id`, hash).Scan(&t.EntryID, &t.ReleaseID)
+		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id, created_by`, hash).Scan(&t.EntryID, &t.ReleaseID, &t.CreatedBy)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return t, err
 	}

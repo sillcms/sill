@@ -119,7 +119,7 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 			return err
 		}
 		if target.ReleaseID != nil {
-			return releasePreview(c, d, *target.ReleaseID)
+			return releasePreview(c, d, *target.ReleaseID, target.CreatedBy)
 		}
 		entryID := *target.EntryID
 		entry, err := d.Store.GetForEdit(c.Context(), entryID)
@@ -147,9 +147,10 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 
 // releasePreview answers a release link: data is the first entry, as for an
 // entry link, and entries lists every entry in the release with its pinned
-// content, as it will look once the release is published.
-func releasePreview(c fiber.Ctx, d Deps, releaseID uuid.UUID) error {
-	list, err := d.Releases.PreviewEntries(c.Context(), releaseID)
+// content, as it will look once the release is published. It lists only what
+// the link's creator may still preview.
+func releasePreview(c fiber.Ctx, d Deps, releaseID uuid.UUID, creator *uuid.UUID) error {
+	list, err := d.Releases.PreviewEntries(c.Context(), releaseID, creator)
 	if err != nil {
 		return err
 	}
