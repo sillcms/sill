@@ -225,7 +225,7 @@ func TestStaticMediaRouteStillUsesMediaDriver(t *testing.T) {
 	if status != http.StatusOK || string(body) != "media file" {
 		t.Fatalf("static media response = %d %q", status, body)
 	}
-	if got := header.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+	if got := header.Get("Cache-Control"); got != "public, max-age=0, must-revalidate" {
 		t.Fatalf("media Cache-Control = %q", got)
 	}
 }
