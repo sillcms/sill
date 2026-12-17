@@ -33,6 +33,7 @@ GET /api/v1/admin/backups/drills/:id none=401 administrator=passed author=403 co
 GET /api/v1/admin/backups/status none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/cache none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/counts none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/deploy-hooks none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/deploys/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/deploys/live none=401 administrator=passed author=403 contributor=403 editor=403
@@ -103,6 +104,7 @@ GET /api/v1/admin/users none=401 administrator=passed author=passed contributor=
 GET /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/users/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
+PATCH /api/v1/admin/deploy-hooks/:name none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/languages/:code none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 PATCH /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -117,6 +119,7 @@ POST /api/v1/admin/backups/drills none=401 administrator=passed author=403 contr
 POST /api/v1/admin/cache/cdn/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/clear none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/purge none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/deploy-hooks/:name/run none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/email-change/confirm none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed

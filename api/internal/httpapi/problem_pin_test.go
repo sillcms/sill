@@ -11,6 +11,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
@@ -51,6 +52,7 @@ func TestProblemBodiesPerPackage(t *testing.T) {
 		{"media validation", media.ValidationError{Msg: "file is too large", Field: "file"}, invalid("file is too large", "file")},
 		{"settings validation", settings.ValidationError{Msg: "unknown language", Field: "languages"}, invalid("unknown language", "languages")},
 		{"webhooks validation", webhooks.ValidationError{Msg: "url is required", Field: "url"}, invalid("url is required", "url")},
+		{"deploy validation", deploy.ValidationError{Msg: "runs must be publish or manual", Field: "runs"}, invalid("runs must be publish or manual", "runs")},
 		{"content block validation", content.ValidationError{Msg: "body[1]: video url must be an absolute https URL", Field: "body", Path: "body[1].url", BlockType: "video"},
 			`{"type":"about:blank","title":"Unprocessable Entity","status":422,"detail":"body[1]: video url must be an absolute https URL","error":"body[1]: video url must be an absolute https URL","instance":"/fail","code":"validation","request_id":"pin-1","errors":[{"field":"body","message":"body[1]: video url must be an absolute https URL","path":"body[1].url","block_type":"video"}]}`},
 		{"wrapped validation", fmt.Errorf("save: %w", terms.ValidationError{Msg: "name is required", Field: "name"}), invalid("name is required", "name")},
@@ -62,6 +64,7 @@ func TestProblemBodiesPerPackage(t *testing.T) {
 		{"menus not found", menus.ErrNotFound, notFound},
 		{"terms not found", terms.ErrNotFound, notFound},
 		{"webhooks not found", webhooks.ErrNotFound, notFound},
+		{"deploy hook not found", deploy.ErrHookNotFound, notFound},
 		{"wrapped not found", fmt.Errorf("load: %w", menus.ErrNotFound), notFound},
 
 		{"content conflict", content.ErrConflict, conflict("an entry with this type, language and slug already exists")},
@@ -70,6 +73,7 @@ func TestProblemBodiesPerPackage(t *testing.T) {
 		{"menus conflict", menus.ErrConflict, conflict("a menu with this location and language already exists")},
 		{"terms conflict", terms.ErrConflict, conflict("a term with this taxonomy, language and slug already exists")},
 		{"wrapped conflict", fmt.Errorf("create: %w", terms.ErrConflict), conflict("create: a term with this taxonomy, language and slug already exists")},
+		{"deploy hook disabled", deploy.ErrHookDisabled, conflict("deploy hook is disabled")},
 
 		{"content forbidden", content.ErrForbidden, forbidden},
 		{"media forbidden", media.ErrForbidden, forbidden},

@@ -14,6 +14,7 @@ const (
 	KindUnknown    = "unknown"
 	KindPublish    = "publish"
 	KindRepublish  = "republish"
+	KindHook       = "hook"
 	KindCacheClear = "cache_clear"
 )
 
@@ -30,6 +31,8 @@ type Run struct {
 	PagesDone     *int       `json:"pages_done"`
 	FailedPage    string     `json:"failed_page"`
 	FailureReason string     `json:"failure_reason"`
+	HookName      string     `json:"hook_name"`
+	HTTPStatus    *int       `json:"http_status"`
 }
 
 // LiveState is the run visitors see and, when newer, the run that failed
@@ -44,12 +47,12 @@ var ErrRunNotFound = errors.New("deploy run not found")
 
 const runColumns = `id, kind, status, started_at, finished_at,
 	floor(extract(epoch FROM finished_at - started_at) * 1000)::bigint,
-	pages_total, pages_done, failed_page, failure_reason`
+	pages_total, pages_done, failed_page, failure_reason, hook_name, hook_http_status`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
 	err := row.Scan(&r.ID, &r.Kind, &r.Status, &r.StartedAt, &r.FinishedAt, &r.DurationMS,
-		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason)
+		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason, &r.HookName, &r.HTTPStatus)
 	return r, err
 }
 

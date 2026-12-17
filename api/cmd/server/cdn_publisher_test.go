@@ -46,7 +46,7 @@ func purgedTagsFor(t *testing.T, publishers []string, staticActive func(context.
 	list := newPublishers(config.Config{
 		PageCache: "memory", Publishers: publishers,
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags", CDNTagHeader: "Cache-Tag",
-	}, nil, deploy.Settings{}, staticActive)
+	}, nil, staticActive, nil)
 	if err := list[len(list)-1].Publish(t.Context(), event); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestCDNPublisherPurgesPathTagsAndFallbackForAddressPurge(t *testing.T) {
 }
 
 func TestCDNPublisherRunsAfterStaticAndPurgesSiteInStaticMode(t *testing.T) {
-	list := newPublishers(config.Config{Publishers: []string{"cdn", "static"}, CDNPurgeURL: "https://cdn.example/purge"}, nil, deploy.Settings{}, nil)
+	list := newPublishers(config.Config{Publishers: []string{"cdn", "static"}, CDNPurgeURL: "https://cdn.example/purge"}, nil, nil, nil)
 	if _, ok := list[1].(*deploy.StaticPublisher); !ok || len(list) != 3 {
 		t.Fatalf("publishers = %T, want cache, static, then cdn last", list)
 	}
@@ -135,7 +135,7 @@ func TestCDNPublisherPurgesEntryURLsInURLMode(t *testing.T) {
 		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:" + id.String()}}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestCDNPublisherKeepsTaggedEntryWhenCapped(t *testing.T) {
 		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 10,
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	tags := []string{"entry:" + last.String(), "term:" + news.String(), "list:post:en", "lang:en"}
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
@@ -207,7 +207,7 @@ func TestCDNPublisherSkipsPurgeWhenTurnedOff(t *testing.T) {
 	list := newPublishers(config.Config{
 		Publishers: []string{"cache", "cdn"}, CDNPurgeURL: logging.Secret(server.URL),
 		CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags",
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	publish := func() {
 		t.Helper()
 		if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1"}}); err != nil {
@@ -312,7 +312,7 @@ func TestCDNPublisherPurgesDeletedImageURLsInURLMode(t *testing.T) {
 		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -340,7 +340,7 @@ func TestCDNPublisherPurgesPublicMediaURLsInURLMode(t *testing.T) {
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
 		MediaDriver: "s3", MediaPublicURL: "https://www.example.com/files/", MediaS3Prefix: "site",
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestCDNPublisherTagModeIgnoresMediaFileTags(t *testing.T) {
 	list := newPublishers(config.Config{
 		Publishers:  []string{"cache", "cdn"},
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags",
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}

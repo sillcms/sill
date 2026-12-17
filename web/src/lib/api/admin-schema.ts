@@ -179,6 +179,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/deploy-hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Configured deploy hooks
+         * @description Lists the hooks named in server configuration. url is masked; the full URL is never stored in the database or returned.
+         */
+        get: operations["listDeployHooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploy-hooks/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Turn a deploy hook on or off, or choose when it runs
+         * @description Omitted fields keep their values. runs is publish for automatic delivery on publish, or manual for manual runs only. A name missing from server configuration is a 404.
+         */
+        patch: operations["updateDeployHook"];
+        trace?: never;
+    };
+    "/api/v1/admin/deploy-hooks/{name}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue one manual deploy hook run
+         * @description Queues one retrying delivery of an enabled hook. A disabled hook is a 409; a name missing from server configuration is a 404.
+         */
+        post: operations["runDeployHook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/deploys": {
         parameters: {
             query?: never;
@@ -4449,6 +4509,28 @@ export interface components {
             failed_page: string;
             /** @description Empty unless the run failed. */
             failure_reason: string;
+            /** @description The configured hook name for a hook run, or empty. */
+            hook_name: string;
+            /** @description The hook endpoint's final HTTP status for a hook run; null when no response arrived or the run is not a hook. */
+            http_status: number | null;
+        };
+        /** @description One deploy hook named in server configuration. url is masked; the full URL is a secret and is never stored in the database. */
+        DeployHook: {
+            name: string;
+            /** @description The masked configured URL: the final path segment is hidden except its last four characters, and userinfo and the query never appear. */
+            url: string;
+            enabled: boolean;
+            /**
+             * @description publish also delivers the hook on every publish; manual delivers it only from its run action.
+             * @enum {string}
+             */
+            runs: "publish" | "manual";
+            last_run: components["schemas"]["Deploy"] | null;
+        };
+        DeployHookInput: {
+            enabled?: boolean;
+            /** @enum {string} */
+            runs?: "publish" | "manual";
         };
         DeployLiveState: {
             live: components["schemas"]["Deploy"] | null;
@@ -5729,6 +5811,90 @@ export interface operations {
                     };
                 };
             };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listDeployHooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeployHook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateDeployHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployHookInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeployHook"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    runDeployHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hook run queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };
