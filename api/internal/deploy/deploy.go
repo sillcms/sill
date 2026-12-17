@@ -604,14 +604,9 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
 	}
 	err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
-		if jobID != nil {
-			if _, err := tx.Exec(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL
-				WHERE job_id = $2 AND status = 'running'`, interruptedReason, *jobID); err != nil {
-				return err
-			}
-		}
 		// The caller is written with the row, after locking the user the way
-		// creditRunActor does, so no stop can leave the row without it.
+		// creditRunActor does, so no stop can leave the row without it. The user
+		// is locked before any deploy row, the order DeleteUser takes them in.
 		var actor *uuid.UUID
 		if retry.ActorID != nil {
 			if err := setLockTimeoutTx(ctx, tx); err != nil {
@@ -623,6 +618,12 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 			case err == nil:
 				actor = &id
 			case !errors.Is(err, pgx.ErrNoRows):
+				return err
+			}
+		}
+		if jobID != nil {
+			if _, err := tx.Exec(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL
+				WHERE job_id = $2 AND status = 'running'`, interruptedReason, *jobID); err != nil {
 				return err
 			}
 		}
