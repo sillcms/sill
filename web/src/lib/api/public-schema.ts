@@ -349,6 +349,11 @@ export interface components {
                 message: string;
             }[];
         };
+        PublicAnalytics: {
+            /** @enum {string} */
+            provider: "plausible";
+            site_id: string;
+        };
         PublicSiteSettings: {
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
             default_share_image?: string;
@@ -371,6 +376,8 @@ export interface components {
             maintenance_mode?: boolean;
             robots_txt?: string;
             language_fallback?: components["schemas"]["LanguageFallback"];
+            /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
+            analytics: components["schemas"]["PublicAnalytics"] | null;
         };
         TermTranslation: {
             /** Format: uuid */

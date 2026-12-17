@@ -1983,6 +1983,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/integrations/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analytics connection settings
+         * @description The saved analytics provider connection. Credentials are operator configuration and never appear here. Needs settings:manage (administrators).
+         */
+        get: operations["getAnalyticsConnection"];
+        /**
+         * Connect or disconnect analytics
+         * @description Connects Plausible analytics for a lowercase domain without a scheme or path, or disconnects analytics when provider is null. A successful save republishes the public pages that carry the analytics script. Needs settings:manage (administrators).
+         */
+        put: operations["putAnalyticsConnection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/analytics/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analytics connection status
+         * @description Last known analytics connection status. api_key_set only reports whether ANALYTICS_API_KEY is configured; the key itself is never exposed. last_visit_at is null until analytics reporting is synced. Needs integrations:read (editors and administrators).
+         */
+        get: operations["getAnalyticsConnectionStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/exports": {
         parameters: {
             query?: never;
@@ -3435,6 +3479,36 @@ export interface components {
             active?: boolean;
             /** @description Only true is accepted on a language that is not the default */
             is_default?: boolean;
+        };
+        AnalyticsConnection: {
+            /**
+             * @description Connected analytics provider; null when disconnected
+             * @enum {string|null}
+             */
+            provider: "plausible" | null;
+            /** @description Provider site identifier, a lowercase domain such as example.com; null when disconnected */
+            site_id: string | null;
+            /** @description Whether the admin Home dashboard may show the analytics card */
+            show_home_card: boolean;
+        };
+        AnalyticsConnectionInput: {
+            /** @enum {string|null} */
+            provider: "plausible" | null;
+            /** @description Lowercase domain without a scheme or path, required when provider is plausible */
+            site_id?: string;
+            show_home_card?: boolean;
+        };
+        AnalyticsConnectionStatus: {
+            connected: boolean;
+            /** @enum {string|null} */
+            provider: "plausible" | null;
+            /** @description True only says ANALYTICS_API_KEY is configured; the key is never exposed */
+            api_key_set: boolean;
+            /**
+             * Format: date-time
+             * @description Last visit known to the CMS; null until analytics reporting is synced
+             */
+            last_visit_at: string | null;
         };
         Integration: {
             provider: string;
@@ -5185,7 +5259,14 @@ export interface components {
             /** @enum {string} */
             page: "hide" | "default";
         };
+        PublicAnalytics: {
+            /** @enum {string} */
+            provider: "plausible";
+            site_id: string;
+        };
         PublicSiteSettings: {
+            /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
+            analytics: components["schemas"]["PublicAnalytics"] | null;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
             default_share_image?: string;
             google_site_verification?: string;
@@ -10014,6 +10095,86 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getAnalyticsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AnalyticsConnection"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putAnalyticsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyticsConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AnalyticsConnection"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getAnalyticsConnectionStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AnalyticsConnectionStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

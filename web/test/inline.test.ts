@@ -57,6 +57,7 @@ const entries = [
   },
 ];
 const settings = {
+  analytics: { provider: "plausible", site_id: "example.com" },
   languages: {
     en: { site_name: "Fixture", home: { type: "page", slug: "home" } },
   },
@@ -113,6 +114,17 @@ function walkFiles(dir: string, suffix: string): string[] {
 
 function astroSources(): string[] {
   return walkFiles(join(webRoot, "src"), ".astro");
+}
+
+// externalScriptOrigins lists the origins of <script src> tags that load from
+// another origin; a host CSP's script-src must allow each of them.
+export function externalScriptOrigins(html: string): string[] {
+  const origins: string[] = [];
+  for (const match of html.matchAll(/<script\b[^>]*\bsrc="(https?:\/\/[^"]+)"/gi)) {
+    const src = match[1];
+    if (src) origins.push(new URL(src).origin);
+  }
+  return origins;
 }
 
 export function inlineHTMLProblems(html: string, label: string): string[] {
@@ -275,6 +287,16 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));
   }
   expect(problems).toEqual([]);
+  // Analytics is the only third-party script, so a host CSP allows one extra origin.
+  const scriptOrigins = new Set(externalScriptOrigins(serverHTML));
+  for (const file of walkFiles(staticOut, ".html")) {
+    for (const origin of externalScriptOrigins(readFileSync(file, "utf8"))) scriptOrigins.add(origin);
+  }
+  expect([...scriptOrigins]).toEqual(["https://plausible.io"]);
+  expect(serverHTML).toContain('<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>');
+  expect(readFileSync(join(staticOut, "index.html"), "utf8")).toContain(
+    '<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>',
+  );
   expect(speculationRules).toBe('"/speculationrules.json"');
   // The front door logs server-rendered 404s itself; only the static export reports them.
   expect(serverNotFoundHTML).toContain("Page not found");
