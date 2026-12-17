@@ -2915,13 +2915,57 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Choose the pinned or the latest version of an entry in a release
+         * @description use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.
+         */
+        put: operations["chooseReleaseEntryVersion"];
         post?: never;
         /**
          * Remove an entry from a release
          * @description Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.
          */
         delete: operations["removeReleaseEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/entries/{entryId}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare an entry's pinned version with its latest
+         * @description Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry). The caller must be able to read the entry, or the call is a 403. Requires entries:read.
+         */
+        get: operations["compareReleaseEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a preview share link for a whole release
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409.
+         */
+        post: operations["createReleasePreviewLink"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4966,8 +5010,16 @@ export interface components {
         PreviewLink: {
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            entry_id: string;
+            /**
+             * Format: uuid
+             * @description The entry the link shows; null for a release link
+             */
+            entry_id: string | null;
+            /**
+             * Format: uuid
+             * @description The release the link shows; absent for an entry link
+             */
+            release_id?: string;
             /** Format: uuid */
             created_by: string | null;
             /** Format: date-time */
@@ -5741,6 +5793,23 @@ export interface components {
         };
         ReleaseInput: {
             name: string;
+        };
+        ReleaseVersionChoice: {
+            /** @enum {string} */
+            use: "latest" | "pinned";
+        };
+        ReleaseVersion: {
+            title: string;
+            excerpt: string;
+            /** @description The entry body blocks */
+            body: unknown;
+        };
+        ReleaseComparison: {
+            /** Format: uuid */
+            entry_id: string;
+            changed_since_pin: boolean;
+            pinned: components["schemas"]["ReleaseVersion"];
+            latest: components["schemas"]["ReleaseVersion"];
         };
         ReleaseEntryInput: {
             /** Format: uuid */
@@ -12289,6 +12358,42 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    chooseReleaseEntryVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseVersionChoice"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     removeReleaseEntry: {
         parameters: {
             query?: never;
@@ -12313,6 +12418,77 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    compareReleaseEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReleaseComparison"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createReleasePreviewLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    expires_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedPreviewLink"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

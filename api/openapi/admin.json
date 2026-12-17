@@ -10977,6 +10977,79 @@
       }
     },
     "/api/v1/admin/releases/{id}/entries/{entryId}": {
+      "put": {
+        "operationId": "chooseReleaseEntryVersion",
+        "summary": "Choose the pinned or the latest version of an entry in a release",
+        "description": "use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseVersionChoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "delete": {
         "operationId": "removeReleaseEntry",
         "summary": "Remove an entry from a release",
@@ -11016,6 +11089,140 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/entries/{entryId}/compare": {
+      "get": {
+        "operationId": "compareReleaseEntry",
+        "summary": "Compare an entry's pinned version with its latest",
+        "description": "Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry). The caller must be able to read the entry, or the call is a 403. Requires entries:read.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ReleaseComparison"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/preview": {
+      "post": {
+        "operationId": "createReleasePreviewLink",
+        "summary": "Create a preview share link for a whole release",
+        "description": "The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CreatedPreviewLink"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -17406,8 +17613,17 @@
             "format": "uuid"
           },
           "entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The entry the link shows; null for a release link"
+          },
+          "release_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "The release the link shows; absent for an entry link"
           },
           "created_by": {
             "type": [
@@ -19596,6 +19812,64 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
+          }
+        }
+      },
+      "ReleaseVersionChoice": {
+        "type": "object",
+        "required": [
+          "use"
+        ],
+        "properties": {
+          "use": {
+            "type": "string",
+            "enum": [
+              "latest",
+              "pinned"
+            ]
+          }
+        }
+      },
+      "ReleaseVersion": {
+        "type": "object",
+        "required": [
+          "title",
+          "excerpt",
+          "body"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "body": {
+            "description": "The entry body blocks"
+          }
+        }
+      },
+      "ReleaseComparison": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "changed_since_pin",
+          "pinned",
+          "latest"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "changed_since_pin": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "$ref": "#/components/schemas/ReleaseVersion"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/ReleaseVersion"
           }
         }
       },

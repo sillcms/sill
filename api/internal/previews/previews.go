@@ -1,7 +1,8 @@
 // Package previews manages share links: unguessable URLs that show an entry's
 // working copy, unpublished draft included, to someone without an admin
-// account. A link belongs to one entry, expires, can be turned off, and counts
-// how often it was opened.
+// account. A link belongs to one entry, or to a release and then shows each of
+// its entries as pinned. It expires, can be turned off, and counts how often it
+// was opened.
 package previews
 
 import (
@@ -51,8 +52,10 @@ func (e ValidationError) ValidationField() string { return e.Field }
 // Link is a share link as the admin sees it. The token is never stored, so it
 // is not part of a Link.
 type Link struct {
-	ID           uuid.UUID  `json:"id"`
-	EntryID      uuid.UUID  `json:"entry_id"`
+	ID uuid.UUID `json:"id"`
+	// EntryID is set for a link to one entry, ReleaseID for a link to a release.
+	EntryID      *uuid.UUID `json:"entry_id"`
+	ReleaseID    *uuid.UUID `json:"release_id,omitempty"`
 	CreatedBy    *uuid.UUID `json:"created_by"`
 	CreatedAt    time.Time  `json:"created_at"`
 	ExpiresAt    time.Time  `json:"expires_at"`
@@ -63,12 +66,12 @@ type Link struct {
 	Status string `json:"status"`
 }
 
-const linkCols = `id, entry_id, created_by, created_at, expires_at, open_count, last_opened_at, revoked_at,
+const linkCols = `id, entry_id, release_id, created_by, created_at, expires_at, open_count, last_opened_at, revoked_at,
 	CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at <= now() THEN 'expired' ELSE 'active' END`
 
 func scanLink(row pgx.Row) (Link, error) {
 	var l Link
-	err := row.Scan(&l.ID, &l.EntryID, &l.CreatedBy, &l.CreatedAt, &l.ExpiresAt, &l.OpenCount, &l.LastOpenedAt, &l.RevokedAt, &l.Status)
+	err := row.Scan(&l.ID, &l.EntryID, &l.ReleaseID, &l.CreatedBy, &l.CreatedAt, &l.ExpiresAt, &l.OpenCount, &l.LastOpenedAt, &l.RevokedAt, &l.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, ErrNotFound
 	}
@@ -93,6 +96,29 @@ func hashToken(token string) []byte {
 // one in the past or beyond MaxLifetime is a ValidationError. The caller
 // checks that createdBy may see the entry.
 func (s *Store) Create(ctx context.Context, entryID, createdBy uuid.UUID, expiresAt *time.Time) (Link, string, error) {
+	link, token, err := s.create(ctx, "entry_id", entryID, createdBy, expiresAt)
+	if db.SQLState(err) == "23503" {
+		return Link{}, "", db.NotFound("entry not found")
+	}
+	return link, token, err
+}
+
+// CreateForRelease makes a link to the release, with the same lifetime rules
+// as Create. The caller checks that createdBy may preview every entry in it.
+func (s *Store) CreateForRelease(ctx context.Context, releaseID, createdBy uuid.UUID, expiresAt *time.Time) (Link, string, error) {
+	link, token, err := s.create(ctx, "release_id", releaseID, createdBy, expiresAt)
+	if db.SQLState(err) == "23503" {
+		return Link{}, "", db.NotFound("release not found")
+	}
+	return link, token, err
+}
+
+// create inserts a link to the row targetID in the column target, which is one
+// of the two fixed column names below, never input.
+func (s *Store) create(ctx context.Context, target string, targetID, createdBy uuid.UUID, expiresAt *time.Time) (Link, string, error) {
+	if target != "entry_id" && target != "release_id" {
+		return Link{}, "", errors.New("unknown preview link target")
+	}
 	now := time.Now()
 	expiry := now.Add(DefaultLifetime)
 	if expiresAt != nil {
@@ -113,11 +139,8 @@ func (s *Store) Create(ctx context.Context, entryID, createdBy uuid.UUID, expire
 	if err != nil {
 		return Link{}, "", err
 	}
-	link, err := scanLink(s.pool.QueryRow(ctx, `INSERT INTO preview_links (id, entry_id, token_hash, created_by, expires_at)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+linkCols, id, entryID, hashToken(token), createdBy, expiry))
-	if db.SQLState(err) == "23503" {
-		return Link{}, "", db.NotFound("entry not found")
-	}
+	link, err := scanLink(s.pool.QueryRow(ctx, `INSERT INTO preview_links (id, `+target+`, token_hash, created_by, expires_at)
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+linkCols, id, targetID, hashToken(token), createdBy, expiry))
 	return link, token, err
 }
 
@@ -139,26 +162,32 @@ func (s *Store) Revoke(ctx context.Context, entryID, linkID uuid.UUID) (Link, er
 		WHERE id = $1 AND entry_id = $2 RETURNING `+linkCols, linkID, entryID))
 }
 
-// Open counts one visit through the token's link and returns the entry it
-// shows. It returns ErrExpired for a link that expired or was turned off, and
+// Target is what a share link shows: one entry, or every entry in a release.
+type Target struct {
+	EntryID   *uuid.UUID
+	ReleaseID *uuid.UUID
+}
+
+// Open counts one visit through the token's link and returns what it shows. It
+// returns ErrExpired for a link that expired or was turned off, and
 // ErrNotFound for a token no link has.
-func (s *Store) Open(ctx context.Context, token string) (uuid.UUID, error) {
+func (s *Store) Open(ctx context.Context, token string) (Target, error) {
 	if !strings.HasPrefix(token, TokenPrefix) {
-		return uuid.Nil, ErrNotFound
+		return Target{}, ErrNotFound
 	}
 	hash := hashToken(token)
-	var entryID uuid.UUID
+	var t Target
 	err := s.pool.QueryRow(ctx, `UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
-		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id`, hash).Scan(&entryID)
+		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id`, hash).Scan(&t.EntryID, &t.ReleaseID)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return entryID, err
+		return t, err
 	}
 	var exists bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM preview_links WHERE token_hash = $1)`, hash).Scan(&exists); err != nil {
-		return uuid.Nil, err
+		return Target{}, err
 	}
 	if exists {
-		return uuid.Nil, ErrExpired
+		return Target{}, ErrExpired
 	}
-	return uuid.Nil, ErrNotFound
+	return Target{}, ErrNotFound
 }

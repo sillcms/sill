@@ -87,6 +87,7 @@ GET /api/v1/admin/redirects/export none=401 administrator=passed author=403 cont
 GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/releases none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/releases/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/releases/:id/entries/:entryId/compare none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/search none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/oidc-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403
@@ -178,6 +179,7 @@ POST /api/v1/admin/redirects/import none=401 administrator=passed author=403 con
 POST /api/v1/admin/redirects/test none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/releases none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/releases/:id/entries none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/releases/:id/preview none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/releases/:id/publish none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/releases/:id/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/releases/:id/unschedule none=401 administrator=passed author=passed contributor=403 editor=passed
@@ -216,6 +218,7 @@ PUT /api/v1/admin/media/:id/file none=401 administrator=passed author=passed con
 PUT /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
 PUT /api/v1/admin/menus/:location/:lang none=401 administrator=passed author=403 contributor=403 editor=passed
 PUT /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
+PUT /api/v1/admin/releases/:id/entries/:entryId none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/security/oidc-policy none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/security/password-policy none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403

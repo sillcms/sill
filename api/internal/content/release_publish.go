@@ -248,7 +248,7 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 			if err := applyDraftTermsTx(ctx, tx, before.ID); err != nil {
 				return Entry{}, err
 			}
-			_, ok, err := takeDraftTx(ctx, tx, before.ID)
+			taken, ok, err := takeDraftTx(ctx, tx, before.ID)
 			if err != nil {
 				return Entry{}, err
 			}
@@ -261,6 +261,13 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 			e, err := applyTx(ctx, tx, before.ID, in)
 			if err != nil {
 				return Entry{}, err
+			}
+			// The editor kept the pin while the draft moved on: the pin goes
+			// live and the newer draft stays as the working draft.
+			if !sameContent(in, taken.in) {
+				if err := restoreDraftTx(ctx, tx, before.ID, taken, u); err != nil {
+					return Entry{}, err
+				}
 			}
 			if err := recordChangeTx(ctx, tx, before.ID, u, nil); err != nil {
 				return Entry{}, err
@@ -282,4 +289,21 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 		}
 		return e, wentLiveTx(ctx, tx, before.ID, editorID(u))
 	})
+}
+
+// sameContent reports whether two inputs hold the same published fields.
+func sameContent(a, b Input) bool {
+	return a.Type == b.Type && a.Slug == b.Slug && a.Lang == b.Lang && a.Title == b.Title &&
+		*a.Excerpt == *b.Excerpt && sameID(a.CoverMediaID.ID, b.CoverMediaID.ID) &&
+		bytes.Equal(a.Body, b.Body) && bytes.Equal(a.SEO, b.SEO)
+}
+
+// restoreDraftTx puts a draft that publishing took back as the entry's working
+// draft. Its schedule is not kept: the draft is no longer the one that was
+// scheduled once its base went live.
+func restoreDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, d draft, u *auth.User) error {
+	_, err := tx.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		id, d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO, editorID(u), d.in.CoverMediaID.ID, *d.in.Excerpt, d.updatedAt)
+	return err
 }
