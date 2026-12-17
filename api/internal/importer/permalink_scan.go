@@ -368,11 +368,19 @@ func wordpressTermDestinationPath(kind, sourceID, nicename string) string {
 // path holds its whole parent chain; a chain that loops, or is deeper or longer
 // than the bounds above, gets a reason instead of a path.
 func wordpressTermSourcePath(t permalinkTerm, terms map[string]*permalinkTerm) (string, string) {
+	tooLong := fmt.Sprintf("the category's path is longer than %d bytes", maxPermalinkSourceLen)
 	if t.kind == "tag" {
-		return "/tag/" + t.nicename + "/", ""
+		path := "/tag/" + t.nicename + "/"
+		if len(path) > maxPermalinkSourceLen {
+			return "", fmt.Sprintf("the tag's path is longer than %d bytes", maxPermalinkSourceLen)
+		}
+		return path, ""
 	}
 	parts := []string{t.nicename}
 	size := len("/category/") + len(t.nicename) + 1
+	if size > maxPermalinkSourceLen {
+		return "", tooLong
+	}
 	seen := map[string]bool{termRefKey(t.kind, t.nicename): true}
 	parent := t.parentNicename
 	for parent != "" {
@@ -385,7 +393,7 @@ func wordpressTermSourcePath(t permalinkTerm, terms map[string]*permalinkTerm) (
 		}
 		size += len(parent) + 1
 		if size > maxPermalinkSourceLen {
-			return "", fmt.Sprintf("the category's path is longer than %d bytes", maxPermalinkSourceLen)
+			return "", tooLong
 		}
 		seen[key] = true
 		parts = append(parts, parent)

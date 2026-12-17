@@ -340,3 +340,25 @@ func TestPermalinkNoticesForSubfolderSite(t *testing.T) {
 		t.Fatalf("subfolder site notices = %q, want one naming the folder", got)
 	}
 }
+
+func TestWordpressTermSourcePathLengthLimit(t *testing.T) {
+	for _, tc := range []struct {
+		kind string
+		n    int // nicename length
+		ok   bool
+	}{
+		{"category", maxPermalinkSourceLen - len("/category/") - 1, true},
+		{"category", maxPermalinkSourceLen - len("/category/"), false},
+		{"tag", maxPermalinkSourceLen - len("/tag/") - 1, true},
+		{"tag", maxPermalinkSourceLen - len("/tag/"), false},
+	} {
+		term := permalinkTerm{kind: tc.kind, nicename: strings.Repeat("a", tc.n)}
+		path, reason := wordpressTermSourcePath(term, map[string]*permalinkTerm{})
+		if tc.ok && (reason != "" || len(path) != maxPermalinkSourceLen) {
+			t.Errorf("%s with a %d-byte name: path length %d, reason %q; want a %d-byte path", tc.kind, tc.n, len(path), reason, maxPermalinkSourceLen)
+		}
+		if !tc.ok && (path != "" || reason == "") {
+			t.Errorf("%s with a %d-byte name: path length %d, reason %q; want it refused", tc.kind, tc.n, len(path), reason)
+		}
+	}
+}
