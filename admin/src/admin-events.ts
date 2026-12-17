@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { components } from '../../web/src/lib/api/admin-schema';
+import { deployKeys } from './deploys';
 import { entryKeys } from './entries';
 import { homeKeys } from './home';
 import { shellKeys } from './nav';
@@ -77,7 +78,10 @@ function invalidate(queryClient: QueryClient, event: AdminEvent) {
       break;
     case 'job.changed':
       void queryClient.invalidateQueries({ queryKey: toolKeys.all });
-      if (event.kind === 'deploy') void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
+      if (event.kind === 'deploy') {
+        void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
+        void queryClient.invalidateQueries({ queryKey: deployKeys.all });
+      }
       break;
   }
 }
@@ -91,6 +95,7 @@ function reconcile(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: homeKeys.all });
   void queryClient.invalidateQueries({ queryKey: toolKeys.all });
   void queryClient.invalidateQueries({ queryKey: translationKeys.all });
+  void queryClient.invalidateQueries({ queryKey: deployKeys.all });
 }
 
 const HANDLED_TYPES = ['notification', 'entry.changed', 'review.changed', 'job.changed'] as const;

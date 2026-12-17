@@ -26,15 +26,20 @@ describe('navGroups', () => {
     expect(ids('administrator')).toContain('redirects');
   });
 
-  test('only an administrator sees language, security and cache settings', () => {
+  test('only an administrator sees language and security settings', () => {
     expect(ids('administrator')).toContain('settings');
     expect(ids('administrator')).toContain('languages');
     expect(ids('administrator')).toContain('security');
-    expect(ids('administrator')).toContain('cache');
     expect(ids('editor')).not.toContain('settings');
     expect(ids('editor')).not.toContain('languages');
     expect(ids('editor')).not.toContain('security');
-    expect(ids('editor')).not.toContain('cache');
+  });
+
+  test('editors and administrators see Publishing; authors and contributors do not', () => {
+    expect(ids('administrator')).toContain('publishing');
+    expect(ids('editor')).toContain('publishing');
+    expect(ids('author')).not.toContain('publishing');
+    expect(ids('contributor')).not.toContain('publishing');
   });
 
   test('an author sees neither users nor redirects', () => {
@@ -43,7 +48,7 @@ describe('navGroups', () => {
   });
 
   test('an editor sees every content screen but not users', () => {
-    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations']);
+    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations', 'publishing']);
   });
 
   // Each hidden item's screen reads an endpoint the role is refused:

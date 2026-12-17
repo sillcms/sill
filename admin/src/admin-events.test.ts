@@ -2,6 +2,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { type AdminEvent, adminEventsLive, attachAdminEvents, onAdminEvent } from './admin-events';
+import { deployKeys } from './deploys';
 import { entryKeys } from './entries';
 import { homeKeys } from './home';
 import { shellKeys } from './nav';
@@ -71,12 +72,12 @@ test('notification invalidates the notification queries', () => {
   detach();
 });
 
-test('job.changed invalidates tool queries, and deploy also the live deploy state', () => {
+test('job.changed invalidates tool queries, and deploy also the live state and the publishing history', () => {
   const { source, detach, keys } = setup();
   source.emit('job.changed', { type: 'job.changed', kind: 'import', job_id: 'j1', status: 'running' });
   expect(keys()).toEqual([toolKeys.all]);
   source.emit('job.changed', { type: 'job.changed', kind: 'deploy', job_id: 'j2', status: 'done' });
-  expect(keys()).toEqual([toolKeys.all, toolKeys.all, homeKeys.live()]);
+  expect(keys()).toEqual([toolKeys.all, toolKeys.all, homeKeys.live(), deployKeys.all]);
   detach();
 });
 
@@ -112,6 +113,7 @@ const reconcileKeys = [
   homeKeys.all,
   toolKeys.all,
   translationKeys.all,
+  deployKeys.all,
 ];
 
 test('only a reconnect reconciles missed updates', () => {

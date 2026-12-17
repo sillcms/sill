@@ -45,7 +45,7 @@ export type NavItem = {
     | '/users'
     | '/tokens'
     | '/security'
-    | '/cache'
+    | '/publishing'
     | '/settings'
     | '/settings/languages'
     | '/calendar'
@@ -93,7 +93,13 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
         { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(role, 'settings:manage') },
         { id: 'integrations', label: 'Integrations', icon: 'integrations', to: '/integrations', show: can(role, 'integrations:read') },
-        { id: 'cache', label: 'Cache', icon: 'refresh', to: '/cache', show: can(role, 'settings:manage') },
+        {
+          id: 'publishing',
+          label: 'Publishing',
+          icon: 'refresh',
+          to: '/publishing',
+          show: can(role, 'deploys:run') || can(role, 'cache:purge_paths'),
+        },
         { id: 'tools', label: 'Tools', icon: 'tools', to: '/tools', show: toolSections(role).length > 0 },
       ],
     },
@@ -127,7 +133,7 @@ const SECTION_LABELS: Record<string, string> = {
   users: 'Users',
   tokens: 'API tokens',
   security: 'Security',
-  cache: 'Cache',
+  publishing: 'Publishing',
   settings: 'Settings',
   account: 'Your profile',
   notifications: 'Notifications',
