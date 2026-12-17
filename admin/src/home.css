@@ -12,8 +12,6 @@
 .hm-hero h1 {
   margin: 0;
   font-size: clamp(22px, 2.4vw, 28px);
-  font-weight: 600;
-  letter-spacing: -0.02em;
 }
 
 .hm-hero p {
