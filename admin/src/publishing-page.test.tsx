@@ -2,19 +2,20 @@
 import './test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  createMemoryHistory,
-  createRootRouteWithContext,
-  createRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router';
+import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
-import { Route as CacheRoute } from './routes/_app/cache';
-import { Route as PublishingRoute } from './routes/_app/publishing';
+import { routeTree } from './routeTree.gen';
+
+// The real route tree mounts the shell, which opens the admin event stream.
+// This one never connects, which is the "event stream down" case.
+class SilentEventSource {
+  addEventListener() {}
+  close() {}
+}
+Object.assign(globalThis, { EventSource: SilentEventSource });
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -82,23 +83,8 @@ function fakeApi(handler: Handler) {
 async function mount(role: Profile['role'], start: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData(sessionQuery.queryKey, profile(role));
-  const root = createRootRouteWithContext<{ queryClient: QueryClient }>()();
-  const app = createRoute({ getParentRoute: () => root, id: '_app' });
-  const cache = createRoute({
-    getParentRoute: () => app,
-    path: 'cache',
-    beforeLoad: CacheRoute.options.beforeLoad,
-  });
-  const publishing = createRoute({
-    getParentRoute: () => app,
-    path: 'publishing',
-    validateSearch: PublishingRoute.options.validateSearch,
-    loaderDeps: PublishingRoute.options.loaderDeps,
-    loader: PublishingRoute.options.loader,
-    component: PublishingRoute.options.component,
-  });
   const router = createRouter({
-    routeTree: root.addChildren([app.addChildren([cache, publishing])]),
+    routeTree,
     history: createMemoryHistory({ initialEntries: [start] }),
     context: { queryClient },
     origin: 'http://admin.test',
@@ -137,6 +123,7 @@ test('with the event stream down, polling that sees a run finish also refreshes 
     if (url.pathname.endsWith('/deploys/live')) return json({ live, latest_failed: null });
     if (url.pathname.endsWith('/deploys')) return json(history);
     if (url.pathname.endsWith('/deploy-hooks')) return json([{ ...hook, last_run: hookRun }]);
+    return undefined;
   });
   const { host, queryClient } = await mount('administrator', '/publishing');
   expect(host.textContent).toContain('Old Publisher');
@@ -171,6 +158,7 @@ test('Run again from history page 2 goes to page 1', async () => {
     if (url.pathname.endsWith('/deploy-hooks')) return json([]);
     if (init?.method === 'POST' && url.pathname.endsWith('/retry')) return new Response('Accepted', { status: 202 });
     if (url.pathname.endsWith('/deploys')) return json(rows.slice(Number(url.searchParams.get('offset'))));
+    return undefined;
   });
   const { host, router } = await mount('administrator', '/publishing?page=2');
   expect(router.state.location.search).toEqual({ page: 2 });
@@ -194,6 +182,7 @@ test('a failed cache status load shows an error with Try again on the CDN card',
         ? new Response('{"detail":"down"}', { status: 500, headers: { 'Content-Type': 'application/problem+json' } })
         : json({ last_cleared_at: null, last_cleared_by: null, cdn: { configured: false, enabled: false, last_purge: null } });
     }
+    return undefined;
   });
   const { host } = await mount('administrator', '/publishing');
   expect(host.textContent).toContain('CDN purging');
@@ -222,5 +211,6 @@ test('an editor following /cache lands on Publishing with republish and addresse
   expect(text).not.toContain('Deploy hooks');
   expect(text).not.toContain('CDN purging');
   expect(button(host, 'Clear everything')).toBeUndefined();
-  expect(calls).toEqual([]);
+  // The shell loads its own site, counts and notifications; the page itself asks for nothing.
+  expect(calls.filter((c) => /\/(deploys|deploy-hooks|cache)\b/.test(c))).toEqual([]);
 });
