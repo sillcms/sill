@@ -1,0 +1,152 @@
+/* Editorial board: three workflow columns on desktop, stacked on narrow screens. */
+
+.bd-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-16);
+  align-items: start;
+}
+
+.bd-col {
+  min-width: 0;
+  padding: var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--sheet);
+  box-sizing: border-box;
+}
+
+.bd-col-over {
+  outline: 2px solid var(--rev-dot);
+  outline-offset: 2px;
+}
+
+.bd-col-h {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-4) var(--sp-4) var(--sp-8);
+}
+
+.bd-col-h h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.bd-count {
+  margin-left: auto;
+  color: var(--mut);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.bd-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.bd-card {
+  min-width: 0;
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  box-sizing: border-box;
+}
+
+.bd-card-movable {
+  cursor: grab;
+}
+
+.bd-card-movable:active {
+  cursor: grabbing;
+}
+
+.bd-card-dragging {
+  opacity: 0.55;
+}
+
+.bd-card-h {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+}
+
+.bd-card-h h3 {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.bd-card-h a {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.bd-card-h a:hover {
+  text-decoration: underline;
+}
+
+.bd-move {
+  flex: none;
+  color: var(--mut);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.bd-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+  margin-top: var(--sp-8);
+}
+
+.bd-lang {
+  color: var(--mut);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.bd-facts {
+  display: grid;
+  gap: var(--sp-6);
+  margin: var(--sp-12) 0 0;
+  font-size: var(--text-sm);
+}
+
+.bd-facts div {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr);
+  gap: var(--sp-8);
+}
+
+.bd-facts dt {
+  color: var(--mut);
+}
+
+.bd-facts dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.bd-state {
+  margin: 0;
+  padding: var(--sp-24) var(--sp-8);
+  color: var(--mut);
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .bd-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

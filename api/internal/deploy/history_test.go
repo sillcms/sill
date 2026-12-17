@@ -3,6 +3,7 @@ package deploy_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -111,13 +112,15 @@ func TestWorkerReasonForOtherPublishers(t *testing.T) {
 		deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error {
 			return errors.New("dial tcp 10.0.0.5:5432: connection refused")
 		}),
-		deploy.NewWebhookPublisher(deploy.Settings{}))
-	if err := worker.Work(t.Context(), staticJob("content_changed")); err == nil {
+		deploy.NewCDNPurgePublisher(deploy.CDNPurgeSettings{Method: http.MethodPost, Field: "tags"}))
+	job := staticJob("content_changed")
+	job.Args.Tags = []string{"entry:1"}
+	if err := worker.Work(t.Context(), job); err == nil {
 		t.Fatal("Work succeeded, want the publishers' errors")
 	}
-	// The hook failure is the first classed failure; the other has no class.
-	if run := lastRun(t, pool); run.FailureReason != deploy.ReasonHookFailed || run.FailedPage != "" || run.PagesDone != nil {
-		t.Fatalf("run = %+v, want the hook reason", run)
+	// The CDN failure is the first classed failure; the other has no class.
+	if run := lastRun(t, pool); run.FailureReason != deploy.ReasonCDNFailed || run.FailedPage != "" || run.PagesDone != nil {
+		t.Fatalf("run = %+v, want the CDN reason", run)
 	}
 
 	worker = deploy.NewWorker(pool, deploy.Settings{Debounce: time.Second},

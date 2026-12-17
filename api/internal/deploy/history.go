@@ -15,6 +15,7 @@ const (
 	KindUnknown    = "unknown"
 	KindPublish    = "publish"
 	KindRepublish  = "republish"
+	KindHook       = "hook"
 	KindCacheClear = "cache_clear"
 )
 
@@ -40,6 +41,8 @@ type Run struct {
 	PagesDone     *int       `json:"pages_done"`
 	FailedPage    string     `json:"failed_page"`
 	FailureReason string     `json:"failure_reason"`
+	HookName      string     `json:"hook_name"`
+	HTTPStatus    *int       `json:"http_status"`
 }
 
 // LiveState is the run visitors see and, when newer, the run that failed
@@ -59,7 +62,8 @@ const runFrom = ` FROM deploys LEFT JOIN users ON users.id = ` + actorExpr
 const runColumns = `deploys.id, deploys.kind, deploys.status, ` + actorExpr + `, users.name, deploys.summary,
 	deploys.started_at, deploys.finished_at,
 	floor(extract(epoch FROM deploys.finished_at - deploys.started_at) * 1000)::bigint,
-	deploys.pages_total, deploys.pages_done, deploys.failed_page, deploys.failure_reason`
+	deploys.pages_total, deploys.pages_done, deploys.failed_page, deploys.failure_reason,
+	deploys.hook_name, deploys.hook_http_status`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
@@ -67,7 +71,7 @@ func scanRun(row pgx.Row) (Run, error) {
 	var actorName *string
 	err := row.Scan(&r.ID, &r.Kind, &r.Status, &actorID, &actorName, &r.Summary,
 		&r.StartedAt, &r.FinishedAt, &r.DurationMS,
-		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason)
+		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason, &r.HookName, &r.HTTPStatus)
 	if actorID != nil && actorName != nil {
 		r.Actor = &RunActor{ID: *actorID, Name: *actorName}
 	}

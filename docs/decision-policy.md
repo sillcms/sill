@@ -136,8 +136,10 @@ Every merge, whatever the tier, needs:
 2. A head branch in this repository. A pull request from a fork goes to the owner.
 3. A review posted on the pull request by a member of the `sillcms` organization, from a model
    family other than the builder's. Process text (skills, agents, `AGENTS.md`, `CONTRIBUTING.md`,
-   this file) is the exception: Opus builds it and Fable reviews it. A pull request that mixes
-   process text with code gets both reviews: Fable on the text, another family on the code.
+   this file) follows the same rule: Opus builds it and GPT-6.2 Astra reviews it. A Fable review
+   the owner asks for adds to that review and never replaces it. A pull request that mixes process
+   text with code needs, for each part, a reviewer from a family other than that part's builder;
+   one review covers both parts when its reviewer qualifies for both.
 4. The tier and the review are for the commit that merges. The merger records the head commit
    (`gh pr view <N> --json headRefOid`) when tiering and checks that the review names that commit
    (a short SHA is enough), then merges with
@@ -153,20 +155,43 @@ Every merge, whatever the tier, needs:
    - it resolved nothing: `git merge-tree --write-tree <first parent> <second parent>` exits 0 and
      prints the same tree as `git rev-parse <c>^{tree}`.
 
-   Anything else needs a new review, including a merge made the other way round, with `main` as
-   its first parent. The tier is still taken at the new head.
-5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
+   A second exception: after a review with blocking findings, a re-review may cover only the fix,
+   the range from the head commit the last counting review names (`<reviewed>`; for a fix-only
+   review, the end of its range) to the head. It counts
+   for the head when `git merge-base --is-ancestor <reviewed> <head>` succeeds, the review names
+   both commits, says for each earlier blocking finding whether it is resolved, and comes from the
+   reviewer rule 3 would require if whoever wrote the fix were the builder. A merge of `main`
+   inside the range must pass the clean-merge tests above; the re-review covers the other commits.
+
+   Anything else under these exceptions needs a new review of the whole pull request, including a
+   rebase, a merge made the other way round, with `main` as its first parent, and a merge of `main`
+   that resolved a conflict. The tier is still taken at the new head, and a tier there higher
+   than at the reviewed commit means a full review.
+5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug and
+   the answer accepted in the next counting review (for a security-check finding, the next
+   security check). A finding
+   counts as blocking unless the reviewer marked it minor (`suggestion` in
+   `skills/reviewing-changes`). A minor finding never needs another round: it is fixed in the pull
+   request or goes into one follow-up issue per pull request, linked on the pull request before it
+   merges.
 
 A sensitive pull request also needs a security check that names the head commit (or an earlier one
-under rule 4's clean-merge exception) and is posted on the pull request by a member of the `sillcms`
-organization (`gh api orgs/sillcms/members/<login>` succeeds): the "Security check:" block from the
-`security-lead` subagent, or a review under rule 3 that says it checked security. Rule 5 covers the
-check's blocking findings. The `security-lead` check adds to the review in rule 3 and never replaces
-it, whoever built the code. As with owner decisions, a member's account that an agent uses can post
-or trim a block; the policy doesn't guard against that.
+under rule 4's clean-merge exception; the fix-only exception does not apply to it) and is posted on
+the pull request by a member of the `sillcms` organization (`gh api orgs/sillcms/members/<login>`
+succeeds): the "Security check:" block from the `security-lead` subagent, or a review under rule 3
+that says its security check covered the whole pull request at the commit it names (a fix-only
+review never does). Rule 5 covers the check's blocking findings. The `security-lead` check adds to
+the review in rule 3 and never replaces it, whoever built the code. As with owner decisions, a
+member's account that an agent uses can post or trim a block; the policy doesn't guard against that.
 
-After three review rounds that still leave blocking findings, the pull request goes to the owner as
-a decision, whatever its tier.
+A fix round is a fix push, or a reply to the findings, followed by its re-review. After the first
+review and two fix rounds that still leave blocking findings (three reviews in all), the `cto`
+subagent decides. It sends the work back with a narrower scope, which does not start the count
+again; raises it to the owner as a decision; or, for a low or medium pull request, merges after
+writing on the pull request why each open finding is not a bug or can wait, with a follow-up issue
+for each one that can wait. This is the one case where rule 5 is met without the reviewer's
+agreement. An open blocking finding on a sensitive pull request, or from the security check, is
+never merged this way. A review with no verdict, or one that could not finish, is not a round.
 
 `main` has a merge queue, so `gh pr merge` may only queue the pull request. It is merged when
 `gh pr view <N> --json state` says `MERGED`.
@@ -222,6 +247,12 @@ The `cto` subagent's own picks are added marked "(cto)" once they apply: at once
 "now", after the two hours without an overrule for an unsure pick. A "(cto)" line sets direction
 only, and an owner line outranks it.
 
+- 2026-12-16, #519: a re-review after blocking findings covers only the fix, minor findings go to a
+  follow-up issue, and after two fix rounds the `cto` subagent decides instead of a third round,
+  because re-reviewing whole pull requests round after round was a large share of the build
+  effort: from 2026-12-12 to 2026-12-15, 30 of 66 pull requests had four or more review comments.
+  Process text is reviewed by GPT-6.2 Astra instead of Fable, which also makes it a review from
+  another model family.
 - 2026-12-11, #336: the merge queue, not an up-to-date branch, tests a pull request on the latest
   `main`, because merging `main` into each branch and waiting for CI before every merge
   cost about ten minutes a merge and kept merges one at a time.

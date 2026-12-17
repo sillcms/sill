@@ -10,6 +10,7 @@ export type AdminSite = components['schemas']['AdminSite'];
 
 export type NavIcon =
   | 'home'
+  | 'board'
   | 'page'
   | 'post'
   | 'image'
@@ -29,6 +30,7 @@ export type NavItem = {
   icon: NavIcon;
   to:
     | '/'
+    | '/board'
     | '/entries'
     | '/media'
     | '/menus'
@@ -54,6 +56,7 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
       label: 'Content',
       items: [
         { id: 'home', label: 'Home', icon: 'home', to: '/' },
+        { id: 'board', label: 'Board', icon: 'board', to: '/board' },
         { id: 'pages', label: 'Pages', icon: 'page', to: '/entries', type: 'page', count: counts?.pages },
         { id: 'posts', label: 'Posts', icon: 'post', to: '/entries', type: 'post', count: counts?.posts },
         { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(role, 'media:upload') },
@@ -101,6 +104,7 @@ export function activeItem(groups: readonly NavGroup[], pathname: string, type: 
 
 const PATH_LABELS: Record<string, string> = {
   'settings/languages': 'Languages',
+  'account/security': 'Account security',
 };
 
 const SECTION_LABELS: Record<string, string> = {
@@ -130,12 +134,15 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   const label = item?.label ?? SECTION_LABELS[section] ?? section;
   if (rest.length === 0) return [{ label }];
   const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;
+  if (section === 'entries' && rest[1] === 'review') {
+    return [{ label, to }, { label: here || 'Edit', to: `/entries/${rest[0]}` }, { label: 'Review' }];
+  }
   return [{ label, to }, { label: here || 'Edit' }];
 }
 
-// The entry editor's URL has no type, so the shell reads it from the loaded entry.
+// The entry editor and review URLs have no type, so the shell reads it from the loaded entry.
 export function entryIdFromPath(pathname: string): string | undefined {
-  return /^\/entries\/([^/]+)$/.exec(pathname)?.[1];
+  return /^\/entries\/([^/]+)(?:\/review)?$/.exec(pathname)?.[1];
 }
 
 export const shellKeys = {

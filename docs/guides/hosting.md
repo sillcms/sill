@@ -28,7 +28,7 @@ Draft previews need the live renderer. In static mode the front door answers `/p
 
 ### Static mode on other hosts
 
-A static export can also be served by another host: a CI build with `OUTPUT=static` triggered by the `webhook` publisher, uploaded to Netlify, Cloudflare Pages or a plain file host. The front door then no longer sees visitors' page requests, so some features depend on the host:
+A static export can also be served by another host: a CI build with `OUTPUT=static` triggered by a deploy hook from `DEPLOY_HOOKS` or the legacy `DEPLOY_HOOK_URL`, uploaded to Netlify, Cloudflare Pages or a plain file host. The front door then no longer sees visitors' page requests, so some features depend on the host:
 
 | Feature | Go front door (static mode) | Netlify | Cloudflare Pages | Plain file host (nginx, S3, GitHub Pages) |
 | --- | --- | --- | --- | --- |

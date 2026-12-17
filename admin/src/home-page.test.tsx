@@ -1,0 +1,130 @@
+/// <reference types="bun" />
+import { expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { type Profile, sessionQuery } from './api';
+import { homeKeys, type MyAssignments } from './home';
+import { Route as HomeRoute } from './routes/_app/index';
+import { ContentLanguage } from './shell/Shell';
+
+function profile(role: Profile['role']): Profile {
+  return {
+    id: 'u1',
+    email: 'a@example.com',
+    name: 'Admin',
+    role,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    display_name: '',
+    time_zone: '',
+    theme: 'system',
+    avatar_media_id: null,
+    avatar_url: null,
+    email_managed_by: null,
+    password_change_due: false,
+    password_age_days: null,
+  };
+}
+
+function assignments(): MyAssignments {
+  return {
+    overdue_drafts: [
+      {
+        id: 'e1',
+        type: 'post',
+        lang: 'he',
+        title: 'כותרת בעברית',
+        status: 'draft',
+        due_at: '2026-01-01T10:00:00Z',
+      },
+    ],
+    due_this_week: [],
+    reviews_waiting: [
+      { id: 'r1', type: 'post', lang: 'en', title: 'Review me', status: 'draft', submitted_at: '2026-01-02T10:00:00Z' },
+    ],
+    missing_alt: { count: 0, items: [] },
+  };
+}
+
+async function renderHome(role: Profile['role'], waiting?: MyAssignments): Promise<string> {
+  const client = new QueryClient();
+  client.setQueryData(sessionQuery.queryKey, profile(role));
+  client.setQueryData(homeKeys.setup(), { items: [], complete: true, dismissed: false });
+  client.setQueryData(homeKeys.live(), { live: null, latest_failed: null });
+  client.setQueryData(homeKeys.assignments(), waiting ?? assignments());
+  client.setQueryData(homeKeys.pipeline('en'), {
+    lang: 'en',
+    drafts: 1,
+    overdue: 0,
+    scheduled: 0,
+    published_this_week: 3,
+    in_review: 4,
+    changes_requested: 2,
+    by_agent: { 'Claude bot': 5 },
+  });
+  client.setQueryData(homeKeys.metrics(), { days: 7, total: { current: 0, previous: 0 }, languages: [] });
+  client.setQueryData(homeKeys.health(), { checks: [] });
+  const component = HomeRoute.options.component;
+  if (!component) throw new Error('the home route has no component');
+  const root = createRootRoute();
+  const page = createRoute({ getParentRoute: () => root, path: '/', component });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+    isServer: true,
+    origin: 'http://admin.test',
+  });
+  await router.load();
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <ContentLanguage.Provider value="en">
+        <RouterProvider router={router} />
+      </ContentLanguage.Provider>
+    </QueryClientProvider>,
+  );
+}
+
+test('an administrator sees the live site card and Hebrew entry titles keep their direction', async () => {
+  const html = await renderHome('administrator');
+  expect(html).toContain('Live site');
+  expect(html).toContain('No publish has run yet.');
+  expect(html).toContain('dir="auto" lang="he"');
+  expect(html).toContain('כותרת בעברית');
+});
+
+test('an editor does not see the live site card', async () => {
+  const html = await renderHome('editor');
+  expect(html).not.toContain('Live site');
+  expect(html).not.toContain('Could not load the live site state');
+  expect(html).toContain('Needs you');
+});
+
+test('Needs you lists the reviews waiting on the user', async () => {
+  const html = await renderHome('editor');
+  expect(html).toContain('Reviews waiting');
+  expect(html).toContain('Review me');
+});
+
+test('the pipeline shows review counts and drafts per agent', async () => {
+  const html = await renderHome('administrator');
+  expect(html).toContain('In review');
+  expect(html).toContain('Changes requested');
+  expect(html).toContain('Agent drafts');
+  expect(html).toContain('Claude bot');
+});
+
+test('a list at the 20-entry cap shows 20+ instead of a total', async () => {
+  const data = assignments();
+  data.reviews_waiting = Array.from({ length: 21 }, (_, i) => ({
+    id: `r${i}`,
+    type: 'post' as const,
+    lang: 'en',
+    title: `Review ${i}`,
+    status: 'draft' as const,
+    submitted_at: '2026-01-02T10:00:00Z',
+  }));
+  const html = await renderHome('editor', data);
+  expect(html).toContain('20+');
+  expect(html).not.toContain('>21<');
+});

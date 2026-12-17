@@ -38,8 +38,14 @@ const maxTagCounts = 100
 
 // ListSorts are the sort values an admin entry list accepts; a leading - sorts
 // newest or last first. publish_date is the published date, or the scheduled
-// one for an entry not yet published.
-var ListSorts = []string{"-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date"}
+// one for an entry not yet published. scheduled_at is the instant an entry
+// will next go live: a live entry's scheduled change, else its own schedule.
+var ListSorts = []string{"-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"}
+
+// scheduledAtSQL is the effective scheduled instant: the working draft's
+// publish_at for a live entry, the entry's own publish_at otherwise.
+const scheduledAtSQL = `CASE WHEN status IN ('published', 'private')
+	THEN (SELECT d.publish_at FROM entry_drafts d WHERE d.entry_id = entries.id) ELSE publish_at END`
 
 // listOrders maps each sort value to its fixed ORDER BY clause, so no input
 // ever reaches the SQL text.
@@ -53,6 +59,7 @@ var listOrders = map[string]string{
 	"-title":        "title DESC, id",
 	"-publish_date": "coalesce(published_at, publish_at) DESC NULLS LAST, id",
 	"publish_date":  "coalesce(published_at, publish_at) NULLS LAST, id",
+	"scheduled_at":  scheduledAtSQL + " NULLS LAST, id",
 }
 
 func (f ListFilter) args() []any {

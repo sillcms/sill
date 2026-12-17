@@ -424,14 +424,12 @@ func TestWorkerRecoversManualRepublishAsFullPublish(t *testing.T) {
 	recordPublicChange(t, pool, PathTag("/recovered-manual"), Change{Kind: KindPublish})
 
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
-	defer server.Close()
-	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, fullPublishCounter(&calls))
 	if err := second.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
 		t.Fatalf("recover manual republish from an address purge: %v", err)
 	}
 	if got := calls.Load(); got != 1 {
-		t.Fatalf("deploy hook called %d times for a recovered manual republish, want 1", got)
+		t.Fatalf("full publish seen %d times for a recovered manual republish, want 1", got)
 	}
 }
 
@@ -447,14 +445,12 @@ func TestWorkerRecoversFullRunOfPathTagsAsFullPublish(t *testing.T) {
 	}
 
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
-	defer server.Close()
-	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, fullPublishCounter(&calls))
 	if err := second.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
 		t.Fatalf("recover full publish from an address purge: %v", err)
 	}
 	if got := calls.Load(); got != 1 {
-		t.Fatalf("deploy hook called %d times for a recovered full publish, want 1", got)
+		t.Fatalf("full publish seen %d times for a recovered full publish, want 1", got)
 	}
 }
 
@@ -474,14 +470,12 @@ func TestWorkerTreatsUnclassifiedRecoveredPayloadAsFullPublish(t *testing.T) {
 	}
 
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
-	defer server.Close()
-	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, fullPublishCounter(&calls))
 	if err := second.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
 		t.Fatalf("recover unclassified payload: %v", err)
 	}
 	if got := calls.Load(); got != 1 {
-		t.Fatalf("deploy hook called %d times for an unclassified recovered payload, want 1", got)
+		t.Fatalf("full publish seen %d times for an unclassified recovered payload, want 1", got)
 	}
 }
 
@@ -506,14 +500,12 @@ func TestWorkerRestoredManualRepublishStaysFullPublish(t *testing.T) {
 	recordPublicChange(t, pool, PathTag("/restored-manual"), Change{Kind: KindPublish})
 
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
-	defer server.Close()
-	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, fullPublishCounter(&calls))
 	if err := second.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
 		t.Fatalf("drain restored manual republish from an address purge: %v", err)
 	}
 	if got := calls.Load(); got != 1 {
-		t.Fatalf("deploy hook called %d times for a restored manual republish, want 1", got)
+		t.Fatalf("full publish seen %d times for a restored manual republish, want 1", got)
 	}
 }
 
@@ -525,14 +517,12 @@ func TestWorkerAddressPurgeStaysCheap(t *testing.T) {
 	recordPublicChange(t, pool, PathTag("/cheap-purge"), Change{Kind: KindPublish})
 
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
-	defer server.Close()
-	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, fullPublishCounter(&calls))
 	if err := worker.Work(ctx, addressPurgeJob(time.Now().UnixNano())); err != nil {
 		t.Fatalf("address purge: %v", err)
 	}
 	if got := calls.Load(); got != 0 {
-		t.Fatalf("deploy hook called %d times for a genuine address purge, want 0", got)
+		t.Fatalf("full publish seen %d times for a genuine address purge, want 0", got)
 	}
 }
 
@@ -591,12 +581,12 @@ func TestRetriedAddressPurgeStaysCheap(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
 			defer server.Close()
-			worker = NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+			worker = NewWorker(pool, Settings{Debounce: time.Millisecond}, fullPublishCounter(&calls))
 			if err := worker.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
 				t.Fatalf("retry address purge: %v", err)
 			}
 			if got := calls.Load(); got != 0 {
-				t.Fatalf("deploy hook called %d times for a retried address purge, want 0", got)
+				t.Fatalf("full publish seen %d times for a retried address purge, want 0", got)
 			}
 		})
 	}
@@ -664,4 +654,15 @@ func TestWorkerPendingLockWaitIsBoundedAndRetriable(t *testing.T) {
 	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}}); err != nil {
 		t.Fatalf("retry after the lock was released: %v", err)
 	}
+}
+
+// fullPublishCounter counts the events a deploy hook would act on: the hook
+// store skips an address purge, which names paths only.
+func fullPublishCounter(calls *atomic.Int32) Publisher {
+	return PublisherFunc(func(_ context.Context, event PublishEvent) error {
+		if !event.PathsOnly() {
+			calls.Add(1)
+		}
+		return nil
+	})
 }
