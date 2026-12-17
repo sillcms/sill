@@ -70,6 +70,10 @@ describe("redactValue", () => {
     expect(redactValue({ _key: "s1", text: "hi" })).toEqual({ _key: "s1", text: "hi" });
   });
 
+  test("a single recovery code sent to sign in is redacted", () => {
+    expect(redactValue({ recovery_code: "abcd-efgh" })).toEqual({ recovery_code: "[redacted]" });
+  });
+
   test("an evidence file from the recovery-codes call holds no code", () => {
     const codes = ["abcdefghijkl", "mnopqrstuvwx"];
     const result = { status: 200, body: { data: { recovery_codes: codes } } };
