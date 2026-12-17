@@ -3,7 +3,7 @@ name: verify-sill
 description: >-
   Start an isolated Sill stack for one checkout (its own database and ports, no image builds), drive the
   admin and the public front door with exact recipes from a feature map, and keep the evidence. Use to
-  prove a change to a mapped admin screen (entries, media, menus, terms, users, redirects, cache) or to
+  prove a change to a mapped admin screen (home, entries, media, menus, terms, users, redirects, cache) or to
   the front door's cache and redirects works before a pull request, to walk those acceptance checks, to
   reproduce an admin bug on a known baseline, or to get a dev database for a worktree (`vs env`). Do NOT
   use for black-box editor journeys run by a separate tester (ux-acceptance-coordinator), for rendering

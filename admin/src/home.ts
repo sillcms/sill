@@ -68,16 +68,12 @@ export const liveDeployQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: DeployLiveState }>('/deploys/live', { signal })).data,
 });
 
-// The shell's site response does not carry the site's zone, so the dashboard
-// week follows the browser's zone.
-export function weekWindow(now: Date): { from: string; to: string } {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-  const end = new Date(start);
-  end.setDate(end.getDate() + 6);
-  end.setHours(23, 59, 59, 999);
-  return { from: start.toISOString(), to: end.toISOString() };
+// The site's time zone is readable only with settings:manage, so the window
+// does not depend on any zone: it runs from now to seven days ahead. The
+// calendar-week count lives in the pipeline, where the server computes it in
+// the site's zone.
+export function upcomingWindow(now: Date): { from: string; to: string } {
+  return { from: now.toISOString(), to: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString() };
 }
 
 export function scheduledTime(entry: Entry): string | undefined {

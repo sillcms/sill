@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { type Profile, sessionQuery } from './api';
 import { homeKeys, type MyAssignments } from './home';
 import { Route as HomeRoute } from './routes/_app/index';
+import { ContentLanguage } from './shell/Shell';
 
 function profile(role: Profile['role']): Profile {
   return {
@@ -39,6 +40,9 @@ function assignments(): MyAssignments {
       },
     ],
     due_this_week: [],
+    reviews_waiting: [
+      { id: 'r1', type: 'post', lang: 'en', title: 'Review me', status: 'draft', submitted_at: '2026-01-02T10:00:00Z' },
+    ],
     missing_alt: { count: 0, items: [] },
   };
 }
@@ -49,6 +53,16 @@ async function renderHome(role: Profile['role']): Promise<string> {
   client.setQueryData(homeKeys.setup(), { items: [], complete: true, dismissed: false });
   client.setQueryData(homeKeys.live(), { live: null, latest_failed: null });
   client.setQueryData(homeKeys.assignments(), assignments());
+  client.setQueryData(homeKeys.pipeline('en'), {
+    lang: 'en',
+    drafts: 1,
+    overdue: 0,
+    scheduled: 0,
+    published_this_week: 3,
+    in_review: 4,
+    changes_requested: 2,
+    by_agent: { 'Claude bot': 5 },
+  });
   client.setQueryData(homeKeys.metrics(), { days: 7, total: { current: 0, previous: 0 }, languages: [] });
   client.setQueryData(homeKeys.health(), { checks: [] });
   const component = HomeRoute.options.component;
@@ -64,7 +78,9 @@ async function renderHome(role: Profile['role']): Promise<string> {
   await router.load();
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
+      <ContentLanguage.Provider value="en">
+        <RouterProvider router={router} />
+      </ContentLanguage.Provider>
     </QueryClientProvider>,
   );
 }
@@ -82,4 +98,18 @@ test('an editor does not see the live site card', async () => {
   expect(html).not.toContain('Live site');
   expect(html).not.toContain('Could not load the live site state');
   expect(html).toContain('Needs you');
+});
+
+test('Needs you lists the reviews waiting on the user', async () => {
+  const html = await renderHome('editor');
+  expect(html).toContain('Reviews waiting');
+  expect(html).toContain('Review me');
+});
+
+test('the pipeline shows review counts and drafts per agent', async () => {
+  const html = await renderHome('administrator');
+  expect(html).toContain('In review');
+  expect(html).toContain('Changes requested');
+  expect(html).toContain('Agent drafts');
+  expect(html).toContain('Claude bot');
 });

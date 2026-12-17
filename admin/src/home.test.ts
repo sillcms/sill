@@ -1,18 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from './api';
-import { durationText, isForbidden, weekWindow } from './home';
+import { durationText, isForbidden, upcomingWindow } from './home';
 
-describe('weekWindow', () => {
-  test('returns Monday through Sunday of the current week', () => {
-    expect(weekWindow(new Date(2026, 0, 14, 15, 20))).toEqual({
-      from: new Date(2026, 0, 12, 0, 0, 0, 0).toISOString(),
-      to: new Date(2026, 0, 18, 23, 59, 59, 999).toISOString(),
-    });
-  });
-
-  test('keeps Monday as the first day of the week', () => {
-    expect(weekWindow(new Date(2026, 0, 12, 9, 0)).from).toBe(new Date(2026, 0, 12, 0, 0, 0, 0).toISOString());
-    expect(weekWindow(new Date(2026, 0, 18, 9, 0)).from).toBe(new Date(2026, 0, 12, 0, 0, 0, 0).toISOString());
+describe('upcomingWindow', () => {
+  test('runs from now to seven days ahead, whatever the browser zone', () => {
+    const now = new Date('2026-01-14T15:20:00Z');
+    expect(upcomingWindow(now)).toEqual({ from: '2026-01-14T15:20:00.000Z', to: '2026-01-21T15:20:00.000Z' });
   });
 });
 

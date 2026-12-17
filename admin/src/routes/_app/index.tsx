@@ -18,7 +18,7 @@ import {
   publishingSummaryQuery,
   scheduledTime,
   setupChecklistQuery,
-  weekWindow,
+  upcomingWindow,
   type DeployLiveState,
   type DeployRun,
   type MyAssignments,
@@ -241,20 +241,25 @@ function NeedsYouCard() {
   if (!query.data) return <LoadingCard title="Needs you" />;
 
   const empty =
-    query.data.overdue_drafts.length === 0 && query.data.due_this_week.length === 0 && query.data.missing_alt.count === 0;
+    query.data.overdue_drafts.length === 0 &&
+    query.data.due_this_week.length === 0 &&
+    query.data.reviews_waiting.length === 0 &&
+    query.data.missing_alt.count === 0;
   return (
     <Card title="Needs you" description="Work assigned to you, oldest first.">
       {empty ? (
         <p className="hm-empty">Nothing is waiting on you.</p>
       ) : (
         <>
-          <div className="hm-stats hm-stats-three">
+          <div className="hm-stats">
             <Stat label="Overdue drafts" value={query.data.overdue_drafts.length} />
             <Stat label="Due this week" value={query.data.due_this_week.length} />
+            <Stat label="Reviews waiting" value={query.data.reviews_waiting.length} />
             <Stat label="Missing alt text" value={query.data.missing_alt.count} />
           </div>
           <AssignedList title="Overdue drafts" entries={query.data.overdue_drafts} />
           <AssignedList title="Due this week" entries={query.data.due_this_week} />
+          <ReviewList entries={query.data.reviews_waiting} />
           {query.data.missing_alt.items.length > 0 && (
             <section className="hm-section" aria-label="Missing alt text">
               <h3>Missing alt text</h3>
@@ -297,6 +302,27 @@ function AssignedList({ title, entries }: { title: string; entries: MyAssignment
   );
 }
 
+function ReviewList({ entries }: { entries: MyAssignments['reviews_waiting'] }) {
+  if (entries.length === 0) return null;
+  return (
+    <section className="hm-section" aria-label="Reviews waiting">
+      <h3>Reviews waiting</h3>
+      <ul className="hm-list">
+        {entries.map((entry) => (
+          <li key={entry.id}>
+            <Link className="hm-entry-title" dir="auto" lang={entry.lang} to="/entries/$id" params={{ id: entry.id }}>
+              {entry.title}
+            </Link>
+            <span className="hm-meta">
+              {entry.status} · sent <time dateTime={entry.submitted_at}>{formatDateTime(entry.submitted_at)}</time>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function PipelineCard({ lang }: { lang: string | undefined }) {
   const query = useQuery({ ...pipelineCountsQuery(lang), enabled: lang !== undefined });
   if (query.isError) {
@@ -310,37 +336,54 @@ function PipelineCard({ lang }: { lang: string | undefined }) {
   if (!query.data) return <LoadingCard title="Content pipeline" />;
 
   const counts = query.data;
-  const empty = counts.drafts + counts.overdue + counts.scheduled + counts.published_this_week === 0;
+  const agents = Object.entries(counts.by_agent);
+  const empty =
+    counts.drafts + counts.overdue + counts.scheduled + counts.published_this_week + counts.in_review + counts.changes_requested === 0;
   return (
     <Card title="Content pipeline" description={`Language: ${counts.lang}`}>
       <div className="hm-stats">
         <Stat label="Drafts" value={counts.drafts} />
         <Stat label="Overdue" value={counts.overdue} />
         <Stat label="Scheduled" value={counts.scheduled} />
+        <Stat label="In review" value={counts.in_review} />
+        <Stat label="Changes requested" value={counts.changes_requested} />
         <Stat label="Published this week" value={counts.published_this_week} />
       </div>
+      {agents.length > 0 && (
+        <section className="hm-section" aria-label="Agent drafts">
+          <h3>Agent drafts</h3>
+          <dl className="pg-dl">
+            {agents.map(([name, count]) => (
+              <div className="pg-dl-row" key={name}>
+                <dt>{name}</dt>
+                <dd className="ui-num">{count}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
       {empty && <p className="hm-empty">Nothing is in the pipeline yet.</p>}
     </Card>
   );
 }
 
 function ThisWeekCard({ lang }: { lang: string | undefined }) {
-  const week = useMemo(() => weekWindow(new Date()), []);
-  const query = useQuery({ ...publishWindowQuery(lang, week.from, week.to), enabled: lang !== undefined });
+  const window = useMemo(() => upcomingWindow(new Date()), []);
+  const query = useQuery({ ...publishWindowQuery(lang, window.from, window.to), enabled: lang !== undefined });
   if (query.isError) {
     if (isForbidden(query.error)) return null;
     return (
-      <Card title="This week">
-        <LoadError what="this week's schedule" onRetry={() => void query.refetch()} />
+      <Card title="Next 7 days">
+        <LoadError what="the next 7 days' schedule" onRetry={() => void query.refetch()} />
       </Card>
     );
   }
-  if (!query.data) return <LoadingCard title="This week" />;
+  if (!query.data) return <LoadingCard title="Next 7 days" />;
 
   return (
-    <Card title="This week" description="Scheduled new posts and changes to live posts.">
+    <Card title="Next 7 days" description="Scheduled new posts and changes to live posts.">
       {query.data.data.length === 0 ? (
-        <p className="hm-empty">Nothing is scheduled this week.</p>
+        <p className="hm-empty">Nothing is scheduled in the next 7 days.</p>
       ) : (
         <>
           <ul className="hm-list">
@@ -364,7 +407,7 @@ function ThisWeekCard({ lang }: { lang: string | undefined }) {
               );
             })}
           </ul>
-          {query.data.total > query.data.data.length && <p className="hm-empty">And {query.data.total - query.data.data.length} more this week.</p>}
+          {query.data.total > query.data.data.length && <p className="hm-empty">And {query.data.total - query.data.data.length} more in the next 7 days.</p>}
         </>
       )}
     </Card>
