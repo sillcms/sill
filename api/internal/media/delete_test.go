@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
@@ -93,5 +94,76 @@ func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
 	calls := notify.Calls()
 	if len(calls) <= purgesBefore || !slices.Contains(calls[len(calls)-1], "media:"+id.String()) || !slices.Contains(calls[len(calls)-1], FileTagPrefix+"2026/12/a.png") || !slices.Contains(calls[len(calls)-1], FileVersionTagPrefix+"0123abcd:2026/12/a.png") {
 		t.Fatalf("purges = %v, %d of them before the object was deleted; want a media and media-file purge after", calls, purgesBefore)
+	}
+}
+
+// drainingDriver stands in for a deploy worker that wakes while the object is
+// being deleted: when the object goes, it takes whatever is pending as a run.
+type drainingDriver struct {
+	memoryDriver
+	drain func() drainedRun
+	runs  []drainedRun
+}
+
+type drainedRun struct {
+	tags      []string
+	summaries []string
+}
+
+func (d *drainingDriver) Delete(ctx context.Context, key string) error {
+	d.runs = append(d.runs, d.drain())
+	return d.memoryDriver.Delete(ctx, key)
+}
+
+// A deploy run drains the tags and changes pending when it starts. A delete
+// must reach history as one named run however the worker interleaves with it.
+func TestDeleteYieldsOneNamedRunWhenTheWorkerDrainsDuringTheObjectDelete(t *testing.T) {
+	pool := testdb.Open(t)
+	drain := func() drainedRun {
+		var run drainedRun
+		rows, err := pool.Query(t.Context(), `DELETE FROM pending_publish_tags RETURNING tag`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.tags, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			t.Fatal(err)
+		}
+		rows, err = pool.Query(t.Context(), `DELETE FROM pending_publish_changes RETURNING summary`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.summaries, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	driver := &drainingDriver{memoryDriver: memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}, drain: drain}
+	store := NewStore(pool, driver, &testdb.Notifier{})
+	userID := testdb.User(t, pool, "author")
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+		t.Fatal(err)
+	}
+	driver.runs = append(driver.runs, drain())
+
+	var runs []drainedRun
+	for _, r := range driver.runs {
+		if len(r.tags) > 0 || len(r.summaries) > 0 {
+			runs = append(runs, r)
+		}
+	}
+	if len(runs) != 1 {
+		t.Fatalf("a delete produced %d runs, want 1: %+v", len(runs), runs)
+	}
+	if want := []string{"Deleted file 'a.png'"}; !slices.Equal(runs[0].summaries, want) {
+		t.Fatalf("run changes = %v, want %v", runs[0].summaries, want)
+	}
+	for _, tag := range []string{"media:" + id.String(), FileTagPrefix + "2026/12/a.png", FileVersionTagPrefix + "0123abcd:2026/12/a.png"} {
+		if !slices.Contains(runs[0].tags, tag) {
+			t.Fatalf("run tags = %v, want %q purged", runs[0].tags, tag)
+		}
 	}
 }

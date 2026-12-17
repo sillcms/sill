@@ -429,14 +429,16 @@ func addTool[In, Out any](server *mcp.Server, tools *[]toolMetadata, name, descr
 		Annotations:  annotations,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, toolOutput[Out], error) {
 		if annotations == nil || !annotations.ReadOnlyHint {
-			if u, err := userFromRequest(req); err == nil {
-				if u.ReadOnly {
-					return nil, toolOutput[Out]{}, safeToolError(ctx, name, errForbidden)
-				}
-				// /mcp sits outside the admin group that credits the signed-in
-				// user, so a write names the token's user here.
-				ctx = deploy.WithActor(ctx, u.ID)
+			u, err := userFromRequest(req)
+			if err != nil {
+				return nil, toolOutput[Out]{}, safeToolError(ctx, name, errUnauthenticated)
 			}
+			if u.ReadOnly {
+				return nil, toolOutput[Out]{}, safeToolError(ctx, name, errForbidden)
+			}
+			// /mcp sits outside the admin group that credits the signed-in
+			// user, so a write names the token's user here.
+			ctx = deploy.WithActor(ctx, u.ID)
 		}
 		out, err := handler(ctx, req, in)
 		if err != nil {

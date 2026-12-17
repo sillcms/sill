@@ -15,6 +15,9 @@ import (
 
 var errForbidden = errors.New("forbidden")
 
+// errUnauthenticated is a write that reached a tool with no token user.
+var errUnauthenticated = safeError("authentication required")
+
 type safeError string
 
 func (e safeError) Error() string { return string(e) }

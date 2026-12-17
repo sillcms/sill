@@ -135,13 +135,17 @@ func TestMenuPutNamesTheEditorAndTheMenu(t *testing.T) {
 
 func TestTwoMenuEditsInTheDebounceWindowCountOnce(t *testing.T) {
 	f := newDeployNamesApp(t)
-	for _, name := range []string{"Header", "Header again"} {
-		body := map[string]any{"name": name, "items": []any{}}
+	// The name stays fixed, so both summaries read the same; only the items change.
+	for _, items := range [][]any{
+		{},
+		{map[string]any{"label": "Docs", "url": "https://example.com/docs"}},
+	} {
+		body := map[string]any{"name": "Header", "items": items}
 		if status, raw := apiRequest(t, f.app, http.MethodPut, "/api/v1/admin/menus/header/en", f.editorTok, body); status != fiber.StatusOK {
 			t.Fatalf("PUT menu = %d %s, want 200", status, raw)
 		}
 	}
-	wantRun(t, f.onlyRun(t), "Ed Editor", "Saved menu 'Header again' and 1 more change")
+	wantRun(t, f.onlyRun(t), "Ed Editor", "Saved menu 'Header' and 1 more change")
 }
 
 func uploadAs(t *testing.T, app *fiber.App, token, filename string, data []byte) (int, []byte) {
@@ -220,6 +224,45 @@ func TestTermRedirectLanguageAndSettingWritesNameThemselves(t *testing.T) {
 			status, raw := apiRequest(t, f.app, c.method, c.path, c.tok, c.body)
 			if status/100 != 2 {
 				t.Fatalf("%s %s = %d %s, want 2xx", c.method, c.path, status, raw)
+			}
+			wantRun(t, f.runs(t)[0], c.actor, c.summary)
+		})
+	}
+}
+
+func TestTermRedirectAndLanguageEditsNameThemselves(t *testing.T) {
+	f := newDeployNamesApp(t)
+	testdb.RemoveLanguages(t, f.pool, "sv")
+	t.Cleanup(func() { testdb.RemoveLanguages(t, f.pool, "sv") })
+	cases := []struct {
+		name, createPath, editMethod, editPath, tok, summary, actor string
+		create, edit                                                any
+	}{
+		{"term", "/api/v1/admin/terms", http.MethodPut, "/api/v1/admin/terms/", f.editorTok, "Updated term 'Headlines'", "Ed Editor",
+			map[string]any{"taxonomy": "category", "lang": "en", "slug": "news", "name": "News"},
+			map[string]any{"taxonomy": "category", "lang": "en", "slug": "news", "name": "Headlines"}},
+		{"redirect", "/api/v1/admin/redirects", http.MethodPut, "/api/v1/admin/redirects/", f.editorTok, "Updated redirect '/old'", "Ed Editor",
+			map[string]any{"source_path": "/old", "target": "/new/", "status": 301},
+			map[string]any{"source_path": "/old", "target": "/newer/", "status": 302}},
+		{"language", "/api/v1/admin/languages", http.MethodPatch, "/api/v1/admin/languages/sv", f.adminTok, "Updated language 'sv'", "Alice Admin",
+			map[string]any{"code": "sv", "name": "Svenska"},
+			map[string]any{"name": "Svenska (Sverige)"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			status, raw := apiRequest(t, f.app, http.MethodPost, c.createPath, c.tok, c.create)
+			if status != fiber.StatusCreated {
+				t.Fatalf("POST %s = %d %s, want 201", c.createPath, status, raw)
+			}
+			f.runs(t) // the creation's own run
+			path := c.editPath
+			if c.name != "language" {
+				path += decodeData[struct {
+					ID uuid.UUID `json:"id"`
+				}](t, raw).ID.String()
+			}
+			if status, raw := apiRequest(t, f.app, c.editMethod, path, c.tok, c.edit); status != fiber.StatusOK {
+				t.Fatalf("%s %s = %d %s, want 200", c.editMethod, path, status, raw)
 			}
 			wantRun(t, f.runs(t)[0], c.actor, c.summary)
 		})
