@@ -26,6 +26,9 @@
       "name": "entries"
     },
     {
+      "name": "releases"
+    },
+    {
       "name": "terms"
     },
     {
@@ -10292,6 +10295,434 @@
         }
       }
     },
+    "/api/v1/admin/releases": {
+      "get": {
+        "operationId": "listReleases",
+        "summary": "List releases, newest first",
+        "description": "Each row carries its entry count, how many entries are ready, status, publish time and owner. counts holds the number of releases in every status. Requires entries:read.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "counts"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Release"
+                      }
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/ReleaseCounts"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRelease",
+        "summary": "Create an open release",
+        "description": "The caller becomes the release owner. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}": {
+      "get": {
+        "operationId": "getRelease",
+        "summary": "One release with its entries",
+        "description": "Entries carry their language, stage, kind, readiness and whether the entry changed after it was pinned. Requires entries:read.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "renameRelease",
+        "summary": "Rename a release",
+        "description": "The owner or a user who may edit any entry may rename it. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRelease",
+        "summary": "Delete an open release",
+        "description": "Only an open release can be deleted. The entries in it are unchanged. The owner or a user who may edit any entry may delete it. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/entries": {
+      "post": {
+        "operationId": "addReleaseEntry",
+        "summary": "Pin an entry in a release",
+        "description": "Pins the working draft of a live entry, or the entry itself before it is live. Posting the same entry to the release again re-pins its latest version. An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseEntryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/entries/{entryId}": {
+      "delete": {
+        "operationId": "removeReleaseEntry",
+        "summary": "Remove an entry from a release",
+        "description": "Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/publish": {
+      "post": {
+        "operationId": "publishRelease",
+        "summary": "Publish every entry in a release",
+        "description": "Applies every pinned entry in one transaction and queues one deploy. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. Requires entries:publish_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/{id}/draft": {
       "delete": {
         "operationId": "discardEntryDraft",
@@ -18384,6 +18815,219 @@
               "unreachable"
             ],
             "description": "Why the test failed; absent when ok"
+          }
+        }
+      },
+      "ReleaseInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "ReleaseEntryInput": {
+        "type": "object",
+        "required": [
+          "entry_id"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ReleaseCounts": {
+        "type": "object",
+        "required": [
+          "open",
+          "scheduled",
+          "publishing",
+          "published",
+          "failed"
+        ],
+        "properties": {
+          "open": {
+            "type": "integer"
+          },
+          "scheduled": {
+            "type": "integer"
+          },
+          "publishing": {
+            "type": "integer"
+          },
+          "published": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Release": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "entry_count",
+          "ready_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Absent when the owner was deleted."
+          },
+          "owner": {
+            "type": "object",
+            "description": "Present when the owner still exists.",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "avatar_url": {
+                "type": "string"
+              }
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "scheduled",
+              "publishing",
+              "published",
+              "failed"
+            ]
+          },
+          "publish_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Present when the release is scheduled."
+          },
+          "failure_reason": {
+            "type": "string",
+            "description": "Present when a scheduled publish failed."
+          },
+          "entry_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ready_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "entries": {
+            "type": "array",
+            "description": "Present on the release detail, not on the list.",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseEntry"
+            }
+          }
+        }
+      },
+      "ReleaseEntry": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "title",
+          "slug",
+          "lang",
+          "stage",
+          "kind",
+          "ready",
+          "changed_since_pin",
+          "pinned_version",
+          "added_at"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "description": "The working draft title for a live entry, otherwise the entry title."
+          },
+          "slug": {
+            "type": "string",
+            "description": "The working draft slug for a live entry, otherwise the entry slug."
+          },
+          "lang": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "scheduled",
+              "published",
+              "private",
+              "trash"
+            ],
+            "description": "The entry's current status."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "new",
+              "update"
+            ],
+            "description": "new for an entry that was not live when pinned; update for the working draft of a live entry."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "False when the entry is in the trash, an update no longer has a working draft, or the site requires approval the current version does not have."
+          },
+          "changed_since_pin": {
+            "type": "boolean",
+            "description": "True when the entry version moved after the pin."
+          },
+          "pinned_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "added_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Absent when the user who added the entry was deleted."
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       }

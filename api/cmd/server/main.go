@@ -37,6 +37,7 @@ import (
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/releases"
 	"gocms/api/internal/scheduler"
 	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
@@ -351,6 +352,7 @@ func main() {
 	app := httpapi.New(httpapi.Deps{
 		Pool:             pool,
 		Store:            contentStore,
+		Releases:         releases.NewStore(pool, contentStore),
 		Redirects:        redirectStore,
 		Auth:             authStore,
 		TwoFactorEnabled: cfg.TwoFactorEnabled,
