@@ -427,7 +427,7 @@ func (s *Store) resolveSession(ctx context.Context, plaintext string, touch bool
 		}
 	}
 	if s.sessionSealer != nil && time.Since(tokenCreatedAt) >= SessionRotationInterval {
-		rotated, err := s.rotateSession(ctx, &sess)
+		rotated, err := s.rotateSession(ctx, &sess, touch)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -483,7 +483,9 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 // rotateSession replaces the token hash and stores the old hash's sealed
 // successor for a short grace period. The one statement rechecks the session's
 // idle and absolute lifetimes, so a concurrent revocation cannot be undone.
-func (s *Store) rotateSession(ctx context.Context, sess *Session) (string, error) {
+// last_seen_at moves only when touch is set, so a passive caller that rotates
+// the token still lets the session reach its idle timeout.
+func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (string, error) {
 	if sess == nil || sess.grace || s.sessionSealer == nil {
 		return "", nil
 	}
@@ -498,7 +500,8 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session) (string, error
 	newHash := HashToken(raw)
 	res, err := s.pool.Exec(ctx, `
 		WITH rotated AS (
-			UPDATE admin_sessions s SET token_hash = $3, token_created_at = now(), last_seen_at = now()
+			UPDATE admin_sessions s SET token_hash = $3, token_created_at = now(),
+				last_seen_at = CASE WHEN $7 THEN now() ELSE s.last_seen_at END
 			FROM session_policy p
 			WHERE s.id = $1 AND s.token_hash = $2
 				AND s.expires_at > now()
@@ -515,7 +518,7 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session) (string, error
 		SELECT $2, id, $4, now() + make_interval(secs => $5) FROM rotated
 		ON CONFLICT (token_hash) DO UPDATE
 		SET session_id = EXCLUDED.session_id, successor = EXCLUDED.successor, expires_at = EXCLUDED.expires_at`,
-		sess.ID, sess.tokenHash[:], newHash[:], sealed, SessionRotationGrace.Seconds(), SessionRotationInterval.Seconds())
+		sess.ID, sess.tokenHash[:], newHash[:], sealed, SessionRotationGrace.Seconds(), SessionRotationInterval.Seconds(), touch)
 	if err != nil {
 		return "", fmt.Errorf("rotate session: %w", err)
 	}
