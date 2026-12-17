@@ -43,21 +43,21 @@ describe('navGroups', () => {
   });
 
   test('an editor sees every content screen but not users', () => {
-    expect(ids('editor')).toEqual(['home', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens']);
+    expect(ids('editor')).toEqual(['home', 'board', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens']);
   });
 
   // Each hidden item's screen reads an endpoint the role is refused:
   // menus:manage, terms:manage, entries:edit_any (translations), media:upload.
   test('an author sees media but no site screens', () => {
-    expect(ids('author')).toEqual(['home', 'pages', 'posts', 'media', 'tokens']);
+    expect(ids('author')).toEqual(['home', 'board', 'pages', 'posts', 'media', 'tokens']);
   });
 
   test('a contributor sees only entries and tokens', () => {
-    expect(ids('contributor')).toEqual(['home', 'pages', 'posts', 'tokens']);
+    expect(ids('contributor')).toEqual(['home', 'board', 'pages', 'posts', 'tokens']);
   });
 
   test('an unknown role sees nothing it would need a capability for', () => {
-    expect(ids('subscriber')).toEqual(['home', 'pages', 'posts', 'tokens']);
+    expect(ids('subscriber')).toEqual(['home', 'board', 'pages', 'posts', 'tokens']);
   });
 
   test('pages and posts carry their counts', () => {
@@ -101,6 +101,7 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
     expect(crumbs(navGroups('editor', counts), '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
     expect(crumbs(navGroups('editor', counts), '/settings', undefined)).toEqual([{ label: 'Settings' }]);
+    expect(crumbs(navGroups('author', counts), '/account/security', undefined)).toEqual([{ label: 'Account security' }]);
   });
 
   test('a detail page links back to its section', () => {

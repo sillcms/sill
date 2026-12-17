@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  Columns3,
   ExternalLink,
   FileText,
   Forward,
@@ -56,6 +57,7 @@ import './shell.css';
 
 const ICONS: Record<NavIcon, LucideIcon> = {
   home: House,
+  board: Columns3,
   page: FileText,
   post: Newspaper,
   image: Image,
@@ -286,6 +288,9 @@ function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
       }
     >
       <MenuGroup label={user.email}>
+        <MenuItem icon={<ShieldCheck size={16} aria-hidden />} onClick={() => void navigate({ to: '/account/security' })}>
+          Account security
+        </MenuItem>
         <MenuItem icon={<LogOut size={16} aria-hidden />} onClick={() => signOut.mutate()} disabled={signOut.isPending}>
           Sign out
         </MenuItem>

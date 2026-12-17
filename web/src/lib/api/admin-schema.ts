@@ -1034,8 +1034,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Home pipeline counts: drafts, overdue, scheduled and published this week
-         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.
+         * Home pipeline counts: drafts, overdue, review states, agent drafts, scheduled and published this week
+         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. in_review and changes_requested count entries in those review states. by_agent counts drafts whose last change came through an API token or OAuth app, keyed by that token or client's recorded name. Callers without entries:edit_any count only their own entries.
          */
         get: operations["adminPipelineCounts"];
         put?: never;
@@ -1054,8 +1054,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Work waiting on the caller: overdue drafts, due this week and missing alt text
-         * @description overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any both keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.
+         * Work waiting on the caller: reviews, overdue drafts, due this week and missing alt text
+         * @description reviews_waiting lists entries in review with the caller as reviewer, oldest submitted first and at most 20. overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any the entry lists keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.
          */
         get: operations["adminMyAssignments"];
         put?: never;
@@ -4555,6 +4555,12 @@ export interface components {
             overdue: number;
             scheduled: number;
             published_this_week: number;
+            in_review: number;
+            changes_requested: number;
+            /** @description Draft counts keyed by the API token or OAuth client name recorded for the draft's last change */
+            by_agent: {
+                [key: string]: number;
+            };
         };
         AssignedEntry: {
             /** Format: uuid */
@@ -4567,9 +4573,21 @@ export interface components {
             /** Format: date-time */
             due_at: string;
         };
+        ReviewWaitingEntry: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "post" | "page";
+            lang: string;
+            title: string;
+            status: string;
+            /** Format: date-time */
+            submitted_at: string;
+        };
         MyAssignments: {
             overdue_drafts: components["schemas"]["AssignedEntry"][];
             due_this_week: components["schemas"]["AssignedEntry"][];
+            reviews_waiting: components["schemas"]["ReviewWaitingEntry"][];
             missing_alt: {
                 count: number;
                 items: {
@@ -4944,14 +4962,42 @@ export interface components {
         PasskeyCreationOptions: {
             /** @description WebAuthn publicKey creation options for navigator.credentials.create(); challenge and credential IDs are base64url strings */
             publicKey: {
+                /** @description Base64url-encoded challenge */
                 challenge?: string;
-                rp?: Record<string, never>;
-                user?: Record<string, never>;
-                pubKeyCredParams?: Record<string, never>[];
+                rp?: {
+                    id: string;
+                    name: string;
+                };
+                user?: {
+                    /** @description Base64url-encoded user handle */
+                    id: string;
+                    name: string;
+                    displayName: string;
+                };
+                pubKeyCredParams?: {
+                    /** @constant */
+                    type: "public-key";
+                    alg: number;
+                }[];
                 timeout?: number;
-                excludeCredentials?: Record<string, never>[];
-                authenticatorSelection?: Record<string, never>;
-                attestation?: string;
+                excludeCredentials?: {
+                    /** @constant */
+                    type: "public-key";
+                    /** @description Base64url-encoded credential ID */
+                    id: string;
+                    transports?: string[];
+                }[];
+                authenticatorSelection?: {
+                    /** @enum {string} */
+                    authenticatorAttachment?: "platform" | "cross-platform";
+                    requireResidentKey?: boolean;
+                    /** @enum {string} */
+                    residentKey?: "discouraged" | "preferred" | "required";
+                    /** @enum {string} */
+                    userVerification?: "required" | "preferred" | "discouraged";
+                };
+                /** @enum {string} */
+                attestation?: "none" | "indirect" | "direct" | "enterprise";
             };
         };
         PasskeyAssertionOptions: {
@@ -4969,7 +5015,19 @@ export interface components {
             rawId: string;
             /** @constant */
             type: "public-key";
-            response: Record<string, never>;
+            response: {
+                /** @description Base64url-encoded attestation object, during registration */
+                attestationObject?: string;
+                /** @description Base64url-encoded collected client data */
+                clientDataJSON: string;
+                transports?: string[];
+                /** @description Base64url-encoded authenticator data, during sign-in */
+                authenticatorData?: string;
+                /** @description Base64url-encoded assertion signature, during sign-in */
+                signature?: string;
+                /** @description Base64url-encoded user handle, during sign-in */
+                userHandle?: string;
+            };
             clientExtensionResults?: Record<string, never>;
         };
         TwoFactorChallenge: {
