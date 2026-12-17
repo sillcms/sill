@@ -78,10 +78,14 @@ func (w *SyncWorker) Work(ctx context.Context, _ *river.Job[SyncArgs]) error {
 		}
 		pe, _ := errors.AsType[*ProviderError](err)
 		slog.WarnContext(ctx, "analytics sync failed", "event", "analytics.sync_failed", "status", pe.Status)
-		return w.store.MarkAttention(ctx)
+		return w.store.MarkAttention(ctx, siteID)
 	}
-	if err := w.store.Save(ctx, siteID, from, days, pages); err != nil {
+	saved, err := w.store.Save(ctx, siteID, from, days, pages)
+	if err != nil {
 		return err
+	}
+	if !saved {
+		return nil
 	}
 	slog.InfoContext(ctx, "analytics synced", "event", "analytics.synced", "days", len(days), "pages", len(pages))
 	return nil

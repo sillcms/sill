@@ -91,10 +91,29 @@ func (s *Store) Site(ctx context.Context) (string, error) {
 	return *site, nil
 }
 
+// lockConnection locks the site settings row and reports whether siteID is
+// still the connected Plausible site. Called first in the transaction that
+// applies a sync result, it makes a switch or disconnect made while the
+// provider calls were pending win over the stale result.
+func lockConnection(ctx context.Context, tx pgx.Tx, siteID string) (bool, error) {
+	var provider, site *string
+	err := tx.QueryRow(ctx, `SELECT analytics_provider, analytics_site_id FROM site_settings FOR UPDATE`).Scan(&provider, &site)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock analytics connection: %w", err)
+	}
+	return provider != nil && *provider == settings.AnalyticsProviderPlausible && site != nil && *site == siteID, nil
+}
+
 // Save replaces the site's stored reports with a finished sync. days covers
-// the 14-day window starting on from. last_visit_at moves to the end of the
-// newest day with a visit, and stays put when the window had none.
-func (s *Store) Save(ctx context.Context, siteID string, from time.Time, days []Day, pages []Page) error {
+// the 14-day window starting on from and replaces every stored day, so a day
+// the provider now leaves out loses its old counts. last_visit_at moves to the
+// end of the newest day with a visit, and stays put when the window had none.
+// The result is dropped, and Save returns false, when siteID is no longer the
+// connected site.
+func (s *Store) Save(ctx context.Context, siteID string, from time.Time, days []Day, pages []Page) (bool, error) {
 	now := s.now().UTC()
 	var lastVisit *time.Time
 	for _, d := range days {
@@ -108,8 +127,14 @@ func (s *Store) Save(ctx context.Context, siteID string, from time.Time, days []
 			}
 		}
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM analytics_daily WHERE site_id <> $1 OR day < $2`, siteID, from); err != nil {
+	saved := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		current, err := lockConnection(ctx, tx, siteID)
+		if err != nil || !current {
+			return err
+		}
+		saved = true
+		if _, err := tx.Exec(ctx, `DELETE FROM analytics_daily`); err != nil {
 			return fmt.Errorf("prune daily totals: %w", err)
 		}
 		for _, d := range days {
@@ -144,15 +169,23 @@ func (s *Store) Save(ctx context.Context, siteID string, from time.Time, days []
 		}
 		return nil
 	})
+	return saved, err
 }
 
-// MarkAttention sets the analytics status to attention with the fixed sentence.
-func (s *Store) MarkAttention(ctx context.Context) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE integrations SET status = $1, summary = $2, last_checked_at = $3, updated_at = $3
-		WHERE provider = 'analytics'`, integrations.StatusAttention, AttentionSummary, s.now().UTC()); err != nil {
-		return fmt.Errorf("mark analytics attention: %w", err)
-	}
-	return nil
+// MarkAttention sets the analytics status to attention with the fixed
+// sentence, unless siteID is no longer the connected site.
+func (s *Store) MarkAttention(ctx context.Context, siteID string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		current, err := lockConnection(ctx, tx, siteID)
+		if err != nil || !current {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE integrations SET status = $1, summary = $2, last_checked_at = $3, updated_at = $3
+			WHERE provider = 'analytics'`, integrations.StatusAttention, AttentionSummary, s.now().UTC()); err != nil {
+			return fmt.Errorf("mark analytics attention: %w", err)
+		}
+		return nil
+	})
 }
 
 // LastVisitAt returns the end of the newest period with a visit that a sync

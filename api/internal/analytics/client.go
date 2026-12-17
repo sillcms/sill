@@ -85,7 +85,8 @@ type queryBody struct {
 }
 
 type queryResult struct {
-	Results []struct {
+	// Results is nil when the answer has no results member or it is null.
+	Results *[]struct {
 		Dimensions []string  `json:"dimensions"`
 		Metrics    []float64 `json:"metrics"`
 	} `json:"results"`
@@ -114,14 +115,17 @@ func (c *Client) query(ctx context.Context, body queryBody) (queryResult, error)
 	if resp.StatusCode != http.StatusOK {
 		return out, &ProviderError{Status: resp.StatusCode}
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 	if err != nil {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
 		return out, &ProviderError{}
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if len(raw) > maxResponseSize {
+		return out, &ProviderError{}
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Results == nil {
 		return queryResult{}, &ProviderError{}
 	}
 	return out, nil
@@ -137,8 +141,8 @@ func (c *Client) Daily(ctx context.Context, siteID string, from, to time.Time) (
 	if err != nil {
 		return nil, err
 	}
-	days := make([]Day, 0, len(res.Results))
-	for _, r := range res.Results {
+	days := make([]Day, 0, len(*res.Results))
+	for _, r := range *res.Results {
 		if len(r.Dimensions) != 1 || len(r.Metrics) != 2 {
 			return nil, &ProviderError{}
 		}
@@ -166,9 +170,13 @@ func (c *Client) TopPages(ctx context.Context, siteID string, from, to time.Time
 	if err != nil {
 		return nil, err
 	}
-	pages := make([]Page, 0, len(res.Results))
-	for _, r := range res.Results {
+	pages := make([]Page, 0, len(*res.Results))
+	for _, r := range *res.Results {
 		if len(r.Dimensions) != 1 || len(r.Metrics) != 1 {
+			return nil, &ProviderError{}
+		}
+		// A path that holds the key would be stored and shown to editors.
+		if c.key != "" && strings.Contains(r.Dimensions[0], string(c.key)) {
 			return nil, &ProviderError{}
 		}
 		pages = append(pages, Page{Path: r.Dimensions[0], Views: int(r.Metrics[0])})

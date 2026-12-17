@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,14 +38,37 @@ type fakePlausible struct {
 	status int
 	auth   string
 	site   string
+
+	// Test knobs, set before a sync. raw replaces the answer with a 200 body;
+	// pagePath replaces the first ranked path; omitDay drops one day from the
+	// daily answer; gate, when set, makes a request signal entered and wait
+	// for the test to close gate.
+	raw      string
+	pagePath string
+	omitDay  string
+	gate     chan struct{}
+	entered  chan struct{}
+	t        *testing.T
+}
+
+func (f *fakePlausible) fail(format string, args ...any) {
+	f.t.Helper()
+	f.t.Errorf("provider request: "+format, args...)
 }
 
 func (f *fakePlausible) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.hits++
-	status := f.status
+	status, raw, gate := f.status, f.raw, f.gate
 	f.auth = r.Header.Get("Authorization")
 	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case f.entered <- struct{}{}:
+		default:
+		}
+		<-gate
+	}
 	if status != 0 {
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, providerSecret)
@@ -52,12 +76,19 @@ func (f *fakePlausible) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var q struct {
 		SiteID     string              `json:"site_id"`
+		Metrics    []string            `json:"metrics"`
 		DateRange  [2]string           `json:"date_range"`
 		Dimensions []string            `json:"dimensions"`
+		OrderBy    [][]string          `json:"order_by"`
 		Pagination struct{ Limit int } `json:"pagination"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&q); err != nil || r.URL.Path != "/api/v2/query" {
+	if err := json.NewDecoder(r.Body).Decode(&q); err != nil || r.URL.Path != "/api/v2/query" || r.Method != http.MethodPost || len(q.Dimensions) != 1 {
+		f.fail("%s %s with dimensions %v is not a POST /api/v2/query with one dimension", r.Method, r.URL.Path, q.Dimensions)
 		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if raw != "" {
+		_, _ = io.WriteString(w, raw)
 		return
 	}
 	f.mu.Lock()
@@ -68,20 +99,38 @@ func (f *fakePlausible) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Metrics    []int    `json:"metrics"`
 	}
 	var results []row
-	if q.Dimensions[0] == "time:day" {
+	switch q.Dimensions[0] {
+	case "time:day":
+		if !slices.Equal(q.Metrics, []string{"visitors", "pageviews"}) || q.DateRange != [2]string{"2026-12-04", "2026-12-17"} || len(q.OrderBy) != 0 {
+			f.fail("daily query has metrics %v range %v order %v", q.Metrics, q.DateRange, q.OrderBy)
+		}
 		from, _ := time.Parse(time.DateOnly, q.DateRange[0])
 		to, _ := time.Parse(time.DateOnly, q.DateRange[1])
 		for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+			if d.Format(time.DateOnly) == f.omitDay {
+				continue
+			}
 			if d.Before(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)) {
 				results = append(results, row{[]string{d.Format(time.DateOnly)}, []int{5, 8}})
 			} else {
 				results = append(results, row{[]string{d.Format(time.DateOnly)}, []int{10, 20}})
 			}
 		}
-	} else {
+	case "event:page":
+		if !slices.Equal(q.Metrics, []string{"pageviews"}) || q.DateRange != [2]string{"2026-12-11", "2026-12-17"} ||
+			len(q.OrderBy) != 1 || !slices.Equal(q.OrderBy[0], []string{"pageviews", "desc"}) || q.Pagination.Limit != 100 {
+			f.fail("top pages query has metrics %v range %v order %v limit %d", q.Metrics, q.DateRange, q.OrderBy, q.Pagination.Limit)
+		}
 		for i := range min(150, q.Pagination.Limit) {
 			results = append(results, row{[]string{fmt.Sprintf("/page-%03d", i)}, []int{1000 - i}})
 		}
+		if f.pagePath != "" {
+			results[0].Dimensions[0] = f.pagePath
+		}
+	default:
+		f.fail("unexpected dimension %v", q.Dimensions)
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
 }
@@ -96,7 +145,7 @@ type reportEnv struct {
 
 func newReportEnv(t *testing.T, key string) reportEnv {
 	t.Helper()
-	fake := &fakePlausible{}
+	fake := &fakePlausible{t: t}
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 	logs := &lockedBuffer{}
@@ -211,6 +260,12 @@ func TestAnalyticsTopPagesLimitClamped(t *testing.T) {
 	e := newReportEnv(t, reportKey)
 	e.connect(t)
 	e.sync(t)
+	// The sync stores 100 pages, so seed 50 more ranked rows: only the
+	// handler's clamp keeps limit=500 at 100.
+	if _, err := e.pool.Exec(t.Context(), `INSERT INTO analytics_top_pages (site_id, position, path, views)
+		SELECT 'example.com', n, '/extra-' || n, 1 FROM generate_series(100, 149) AS n`); err != nil {
+		t.Fatal(err)
+	}
 	for path, want := range map[string]int{
 		"/api/v1/admin/analytics/top-pages?limit=500": 100,
 		"/api/v1/admin/analytics/top-pages":           50,
@@ -319,5 +374,150 @@ func TestAnalyticsReportsCapabilities(t *testing.T) {
 		if status, raw := request(t, e.app, http.MethodGet, path, editor, ""); status != http.StatusOK {
 			t.Fatalf("editor GET %s = %d %s, want 200", path, status, raw)
 		}
+	}
+}
+
+func (e reportEnv) counts(t *testing.T) (days, tops int) {
+	t.Helper()
+	if err := e.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM analytics_daily), (SELECT count(*) FROM analytics_top_pages)`).Scan(&days, &tops); err != nil {
+		t.Fatal(err)
+	}
+	return days, tops
+}
+
+func (e reportEnv) integration(t *testing.T) (status, summary string, found bool) {
+	t.Helper()
+	err := e.pool.QueryRow(t.Context(), `SELECT status, summary FROM integrations WHERE provider = 'analytics'`).Scan(&status, &summary)
+	return status, summary, err == nil
+}
+
+func (e reportEnv) setProvider(fn func(f *fakePlausible)) {
+	e.fake.mu.Lock()
+	defer e.fake.mu.Unlock()
+	fn(e.fake)
+}
+
+// A provider answer that is unusable keeps the previous snapshot and sets
+// attention: a path holding the key, a body with no results array, a null
+// results array and a body over the size cap.
+func TestAnalyticsBadAnswerKeepsPreviousReport(t *testing.T) {
+	tooBig := `{"results":[]}` + strings.Repeat(" ", 4<<20)
+	for name, set := range map[string]func(f *fakePlausible){
+		"key in a path":   func(f *fakePlausible) { f.pagePath = "/leak?k=" + reportKey },
+		"no results":      func(f *fakePlausible) { f.raw = `{}` },
+		"null results":    func(f *fakePlausible) { f.raw = `{"results":null}` },
+		"body over a cap": func(f *fakePlausible) { f.raw = tooBig },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newReportEnv(t, reportKey)
+			e.connect(t)
+			e.sync(t)
+			before := time.Now()
+			e.setProvider(set)
+			e.sync(t)
+
+			if days, tops := e.counts(t); days != 14 || tops != 100 {
+				t.Fatalf("stored %d days and %d pages after a bad answer, want the previous 14 and 100", days, tops)
+			}
+			var leaked int
+			if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM analytics_top_pages WHERE path LIKE '%' || $1 || '%'`, reportKey).Scan(&leaked); err != nil || leaked != 0 {
+				t.Fatalf("%d stored paths hold the key (%v)", leaked, err)
+			}
+			if status, summary, _ := e.integration(t); status != "attention" || summary != analytics.AttentionSummary {
+				t.Fatalf("status %q summary %q, want attention with the fixed sentence", status, summary)
+			}
+			_, raw := request(t, e.app, http.MethodGet, "/api/v1/admin/analytics/top-pages?limit=100", adminToken, "")
+			if pages := dataOf[[]analytics.TopPage](t, raw); len(pages) != 100 || pages[0].Path != "/page-000" {
+				t.Fatalf("top pages after a bad answer = %d rows, first %+v", len(pages), pages[0])
+			}
+			_, raw = request(t, e.app, http.MethodGet, "/api/v1/admin/analytics/summary", adminToken, "")
+			if s := dataOf[summaryBody](t, raw); s.Current.Visitors != 70 || s.SyncedAt == nil || s.SyncedAt.After(before) {
+				t.Fatalf("summary after a bad answer = %+v, want the previous snapshot", s)
+			}
+			for _, text := range []string{string(raw), e.logs.String()} {
+				if strings.Contains(text, reportKey) {
+					t.Fatalf("output holds the key: %s", text)
+				}
+			}
+		})
+	}
+}
+
+// An empty results array is a valid answer: nothing was recorded.
+func TestAnalyticsEmptyResultsIsValid(t *testing.T) {
+	e := newReportEnv(t, reportKey)
+	e.connect(t)
+	e.sync(t)
+	e.setProvider(func(f *fakePlausible) { f.raw = `{"results":[]}` })
+	e.sync(t)
+	if days, tops := e.counts(t); days != 0 || tops != 0 {
+		t.Fatalf("stored %d days and %d pages after an empty answer, want 0 and 0", days, tops)
+	}
+	if status, _, _ := e.integration(t); status != "connected" {
+		t.Fatalf("status = %q after an empty answer, want connected", status)
+	}
+}
+
+// A day the provider drops from a later answer loses its old counts.
+func TestAnalyticsSyncReplacesOmittedDay(t *testing.T) {
+	e := newReportEnv(t, reportKey)
+	e.connect(t)
+	e.sync(t)
+	e.setProvider(func(f *fakePlausible) { f.omitDay = "2026-12-16" })
+	e.sync(t)
+	_, raw := request(t, e.app, http.MethodGet, "/api/v1/admin/analytics/summary", adminToken, "")
+	if s := dataOf[summaryBody](t, raw); s.Current.Visitors != 60 || s.Current.Pageviews != 120 {
+		t.Fatalf("summary = %+v, want 60/120 without the omitted day", s.Current)
+	}
+	if days, _ := e.counts(t); days != 13 {
+		t.Fatalf("stored %d days, want 13", days)
+	}
+}
+
+// A sync that was pending while the connection changed must not write over
+// the new connection, whether it succeeds or fails.
+func TestAnalyticsStaleSyncDiscarded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		change string
+	}{
+		"success, switched site": {0, `{"provider":"plausible","site_id":"other.com"}`},
+		"success, disconnected":  {0, `{"provider":null}`},
+		"failure, switched site": {http.StatusInternalServerError, `{"provider":"plausible","site_id":"other.com"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newReportEnv(t, reportKey)
+			e.connect(t)
+			gate := make(chan struct{})
+			e.setProvider(func(f *fakePlausible) {
+				f.gate, f.entered, f.status = gate, make(chan struct{}, 1), tc.status
+			})
+			done := make(chan error, 1)
+			go func() { done <- e.worker.Work(t.Context(), nil) }()
+			<-e.fake.entered
+
+			if status, raw := request(t, e.app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, tc.change); status != http.StatusOK {
+				t.Fatalf("change connection = %d %s", status, raw)
+			}
+			close(gate)
+			if err := <-done; err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+
+			if days, tops := e.counts(t); days != 0 || tops != 0 {
+				t.Fatalf("stale sync stored %d days and %d pages", days, tops)
+			}
+			var synced int
+			if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM analytics_sync`).Scan(&synced); err != nil || synced != 0 {
+				t.Fatalf("stale sync stored %d sync rows (%v)", synced, err)
+			}
+			status, summary, found := e.integration(t)
+			if strings.Contains(tc.change, "other.com") && (!found || status != "connected" || summary != "Plausible site other.com") {
+				t.Fatalf("integration = %q %q (found %v), want connected to other.com", status, summary, found)
+			}
+			if strings.Contains(tc.change, "null") && found {
+				t.Fatalf("integration row %q %q exists after a disconnect", status, summary)
+			}
+		})
 	}
 }
