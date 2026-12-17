@@ -10,10 +10,11 @@ import { canPickTags, entryStage } from './editor/view';
 import { type Entry, entryKeys, entryQuery } from './entries';
 import { saveEntry, StaleVersionError } from './entry-save';
 import { applyServerErrors } from './form-errors';
-import { siteQuery } from './nav';
+import { shellKeys, siteQuery } from './nav';
 import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEditValues, quickEditValues, sameIds } from './quick-edit';
 import { showToast } from './toast';
-import { createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, replaceEntryTerms, type Term } from './terms';
+import { createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, replaceEntryTerms, type Term, termKeys } from './terms';
+import { translationKeys } from './translations';
 import { peopleQuery, type Person } from './users';
 import { Avatar } from './ui/Avatar';
 import { Button, IconButton } from './ui/Button';
@@ -184,10 +185,14 @@ function QuickEditForm({
   const [tagIds, setTagIds] = useState<string[] | undefined>();
   const chosenTagIds = tagIds ?? loadedTagIds;
   const [createdTags, setCreatedTags] = useState<Pick<Term, 'id' | 'taxonomy' | 'name'>[]>([]);
+  // The detail query refetches after a failed save while these inputs keep
+  // their text, so saves send the version the form opened with: a stale form
+  // keeps answering 409 instead of overwriting the newer entry.
+  const [openedVersion] = useState(entry.version);
 
   const save = useMutation({
     mutationFn: async (values: QuickEditValues) => {
-      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: entry.version, autosave: false });
+      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: openedVersion, autosave: false });
       if (!sameIds(chosenTagIds, loadedTagIds)) await replaceEntryTerms(entry.id, 'tag', chosenTagIds);
       return saved;
     },
@@ -195,9 +200,12 @@ function QuickEditForm({
       queryClient.setQueryData(entryKeys.detail(saved.id), saved);
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
       void queryClient.invalidateQueries({ queryKey: entryTermsKey(saved.id) });
+      void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
+      void queryClient.invalidateQueries({ queryKey: translationKeys.all });
       showToast(saved.has_draft ? 'Saved to the working draft.' : 'Entry saved.');
       onSaved();
     },
+    meta: { errorToast: false },
     onError: (err) => {
       if (err instanceof StaleVersionError) {
         setError('root.server', { message: `${err.message} Reload the entry and try again.` });
@@ -222,7 +230,9 @@ function QuickEditForm({
     onSuccess: (term) => {
       setCreatedTags((all) => [...all, term]);
       setTagIds((ids) => [...(ids ?? loadedTagIds), term.id]);
+      void queryClient.invalidateQueries({ queryKey: termKeys.lists() });
     },
+    meta: { errorToast: false },
     onError: (err) => showToast(`Could not create the tag: ${errorText(err)}`),
   });
 
@@ -303,9 +313,13 @@ function AuthorField({
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  // Kept because closing the picker clears the search, and the unfiltered
+  // list may not include the person found by it.
+  const [picked, setPicked] = useState<Person>();
   const people = useQuery({ ...peopleQuery(q.trim()), enabled: editable && open, placeholderData: keepPreviousData });
   const current = entry.author;
-  const selected = value === current?.id || !value ? current : people.data?.find((p) => p.id === value);
+  const selected =
+    value === current?.id || !value ? current : picked?.id === value ? picked : people.data?.find((p) => p.id === value);
   const chosen = selected ? { id: selected.id, name: selected.name, avatar_url: 'avatar_url' in selected ? selected.avatar_url : undefined } : undefined;
 
   if (!editable) {
@@ -353,6 +367,7 @@ function AuthorField({
                     type="button"
                     className="ui-mi"
                     onClick={() => {
+                      setPicked(person);
                       onPick(person);
                       setOpen(false);
                       setQ('');
