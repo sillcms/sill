@@ -17180,18 +17180,35 @@
             "description": "WebAuthn publicKey creation options for navigator.credentials.create(); challenge and credential IDs are base64url strings",
             "properties": {
               "challenge": {
-                "type": "string"
+                "type": "string",
+                "description": "Base64url-encoded challenge"
               },
               "rp": {
-                "type": "object"
+                "type": "object",
+                "required": ["id", "name"],
+                "properties": {
+                  "id": {"type": "string"},
+                  "name": {"type": "string"}
+                }
               },
               "user": {
-                "type": "object"
+                "type": "object",
+                "required": ["id", "name", "displayName"],
+                "properties": {
+                  "id": {"type": "string", "description": "Base64url-encoded user handle"},
+                  "name": {"type": "string"},
+                  "displayName": {"type": "string"}
+                }
               },
               "pubKeyCredParams": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": ["type", "alg"],
+                  "properties": {
+                    "type": {"type": "string", "const": "public-key"},
+                    "alg": {"type": "integer"}
+                  }
                 }
               },
               "timeout": {
@@ -17200,14 +17217,27 @@
               "excludeCredentials": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": ["type", "id"],
+                  "properties": {
+                    "type": {"type": "string", "const": "public-key"},
+                    "id": {"type": "string", "description": "Base64url-encoded credential ID"},
+                    "transports": {"type": "array", "items": {"type": "string"}}
+                  }
                 }
               },
               "authenticatorSelection": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "authenticatorAttachment": {"type": "string", "enum": ["platform", "cross-platform"]},
+                  "requireResidentKey": {"type": "boolean"},
+                  "residentKey": {"type": "string", "enum": ["discouraged", "preferred", "required"]},
+                  "userVerification": {"type": "string", "enum": ["required", "preferred", "discouraged"]}
+                }
               },
               "attestation": {
-                "type": "string"
+                "type": "string",
+                "enum": ["none", "indirect", "direct", "enterprise"]
               }
             }
           }
@@ -17260,7 +17290,16 @@
             "const": "public-key"
           },
           "response": {
-            "type": "object"
+            "type": "object",
+            "required": ["clientDataJSON"],
+            "properties": {
+              "attestationObject": {"type": "string", "description": "Base64url-encoded attestation object, during registration"},
+              "clientDataJSON": {"type": "string", "description": "Base64url-encoded collected client data"},
+              "transports": {"type": "array", "items": {"type": "string"}},
+              "authenticatorData": {"type": "string", "description": "Base64url-encoded authenticator data, during sign-in"},
+              "signature": {"type": "string", "description": "Base64url-encoded assertion signature, during sign-in"},
+              "userHandle": {"type": "string", "description": "Base64url-encoded user handle, during sign-in"}
+            }
           },
           "clientExtensionResults": {
             "type": "object"

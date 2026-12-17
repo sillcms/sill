@@ -1,9 +1,10 @@
 // Browser and HTTP commands for `vs drive`, run by Node (Bun's WebSocket cannot hold a CDP connection).
 // Each call attaches to the stack's long-lived Chromium, acts on its one page and detaches, so the page and
 // its session cookie carry over to the next call. Every call appends a redacted line to <evidence>/steps.log.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { evidenceFile, redactArgs, redactValue } from "./evidence.ts";
+import { evidenceFile, privateDir, redactArgs, redactValue, writePrivate } from "./evidence.ts";
+import { totpCode } from "./totp.ts";
 
 const password = "verify-sill-password";
 
@@ -50,26 +51,48 @@ async function session(run: Run, stackDir: string, role: string): Promise<string
   });
   if (!res.ok) throw new Error(`sign-in as ${role}: ${res.status}${res.status === 429 ? " (login rate limit; wait a minute)" : ""}`);
   // Sign-in also expires a cookie of the same name on an old path; keep only the live one.
-  const cookie = res.headers
-    .getSetCookie()
-    .filter((c) => !/max-age=0|expires=thu, 01 jan 1970/i.test(c) && !/^[^=]+=;/.test(c))
-    .map((c) => c.split(";")[0])
-    .join("; ");
-  writeFileSync(file, cookie, { mode: 0o600 });
+  const cookies = (r: Response) =>
+    r.headers
+      .getSetCookie()
+      .filter((c) => !/max-age=0|expires=thu, 01 jan 1970/i.test(c) && !/^[^=]+=;/.test(c))
+      .map((c) => c.split(";")[0])
+      .join("; ");
+  let cookie = cookies(res);
+  if (res.status === 202) {
+    const secretFile = join(stackDir, "totp-secret.txt");
+    if (!existsSync(secretFile)) throw new Error(`sign-in as ${role}: two-step is on, but no setup key was saved`);
+    const secret = readFileSync(secretFile, "utf8");
+    const finish = () =>
+      fetch(`${run.api_url}/api/v1/admin/session/two-factor`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json", "x-cms-csrf": "1" },
+        body: JSON.stringify({ code: totpCode(secret) }),
+      });
+    let complete = await finish();
+    if (complete.status === 401) {
+      // A UI sign-in or proof may already have used this time step; the server never accepts it twice.
+      await new Promise((resolve) => setTimeout(resolve, 30_000 - (Date.now() % 30_000) + 200));
+      complete = await finish();
+    }
+    if (!complete.ok) throw new Error(`two-step sign-in as ${role}: ${complete.status}`);
+    cookie = cookies(complete);
+  }
+  writePrivate(file, cookie);
   return cookie;
 }
 
 const usage =
   "commands: open <path> [--as admin|editor|author|signed-out] [--site]; click|fill|select|expect --role <role> [--name <name>] " +
   "[--value <text>|--option <label>|--text <text>|--absent] [--nth <n>]; expect --text <text> [--absent]; upload --label <name> --file <path>; " +
-  "press --key <key>; snapshot|shot --path <file> [--mobile] [--dark]; api <method> <path> [--as <role>] [--body <json>]; http GET|HEAD <path>";
+  "press --key <key>; snapshot|shot --path <file> [--mobile] [--dark]; api <method> <path> [--as <role>] [--body <json>]; http GET|HEAD <path>; " +
+  "totp; passkey-register --name <name>; save-session --as <role>";
 
 async function drive(run: Run, stackDir: string, args: string[]): Promise<Record<string, unknown>> {
   const [command, ...rest] = args;
   const { pos, flags } = parse(rest);
   const evidencePath = (p: string) => {
     const full = evidenceFile(run.evidence, p);
-    mkdirSync(dirname(full), { recursive: true });
+    privateDir(dirname(full));
     return full;
   };
 
@@ -163,6 +186,60 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
     case "press":
       await page.keyboard.press(str(flags, "key"));
       break;
+    case "totp": {
+      const file = join(stackDir, "totp-secret.txt");
+      const shown = page.locator(".auth-key").first();
+      let secret = "";
+      if ((await shown.count()) > 0) {
+        secret = (await shown.innerText()).replaceAll(/\s/g, "");
+        writePrivate(file, secret);
+      } else if (existsSync(file)) {
+        secret = readFileSync(file, "utf8");
+      }
+      if (!secret) throw new Error("no setup key is visible and none was saved during enrollment");
+      // The server refuses a time step it has already accepted for this account, so never fill the same step twice.
+      const stepFile = join(stackDir, "totp-last-step.txt");
+      const last = existsSync(stepFile) ? Number(readFileSync(stepFile, "utf8")) : -1;
+      if (Math.floor(Date.now() / 30_000) <= last) await page.waitForTimeout((last + 1) * 30_000 - Date.now() + 250);
+      const at = Date.now();
+      await page.getByRole("textbox", { name: /^(Authenticator code|Code)$/ }).fill(totpCode(secret, at));
+      writePrivate(stepFile, String(Math.floor(at / 30_000)));
+      result.ok = true;
+      break;
+    }
+    case "save-session": {
+      const role = str(flags, "as");
+      const cookie = (await context.cookies(run.admin_url)).find((c) => c.name === "cms_session");
+      if (!cookie) throw new Error("the browser has no admin session cookie");
+      writePrivate(join(stackDir, `session-${role}.txt`), `cms_session=${cookie.value}`);
+      result.role = role;
+      break;
+    }
+    case "passkey-register": {
+      const name = str(flags, "name");
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("WebAuthn.enable");
+      await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      });
+      await page.getByRole("button", { name: "Add a passkey", exact: true }).click();
+      await page.getByRole("textbox", { name: "Password", exact: true }).fill(password);
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      const box = page.getByRole("textbox", { name: "Name", exact: true });
+      await box.waitFor({ state: "visible" });
+      await box.fill(name);
+      await page.getByRole("button", { name: "Add passkey", exact: true }).click();
+      await page.getByText(name, { exact: true }).first().waitFor({ state: "visible" });
+      result.name = name;
+      break;
+    }
     case "upload": {
       const file = resolve(str(flags, "file"));
       const label = str(flags, "label");
@@ -193,7 +270,8 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
     }
     case "snapshot": {
       const out = evidencePath(str(flags, "path"));
-      writeFileSync(out, await page.locator("body").ariaSnapshot());
+      // Enrollment and recovery snapshots hold the throwaway account's setup key and codes.
+      writePrivate(out, await page.locator("body").ariaSnapshot());
       result.path = out;
       break;
     }
@@ -232,7 +310,7 @@ try {
   line.error = redactValue(error);
   process.exitCode = 1;
 } finally {
-  mkdirSync(run.evidence, { recursive: true });
+  privateDir(run.evidence);
   appendFileSync(join(run.evidence, "steps.log"), `${JSON.stringify(line)}\n`);
 }
 // Exit without closing the browser: the page stays open for the next command.
