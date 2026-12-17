@@ -51,7 +51,8 @@ export const entryKeys = {
   detail: (id: string) => [...entryKeys.all, 'detail', id] as const,
   revisions: (id: string) => [...entryKeys.detail(id), 'revisions'] as const,
   revision: (id: string, rev: string) => [...entryKeys.revisions(id), rev] as const,
-  group: (group: string) => [...entryKeys.all, 'group', group] as const,
+  groups: () => [...entryKeys.all, 'group'] as const,
+  group: (group: string) => [...entryKeys.groups(), group] as const,
   threads: (id: string) => [...entryKeys.detail(id), 'threads'] as const,
 };
 

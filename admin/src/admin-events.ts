@@ -6,6 +6,7 @@ import { homeKeys } from './home';
 import { shellKeys } from './nav';
 import { notificationKeys } from './notifications';
 import { toolKeys } from './tools';
+import { translationKeys } from './translations';
 
 export type AdminEvent = components['schemas']['AdminEvent'];
 
@@ -62,6 +63,10 @@ function invalidate(queryClient: QueryClient, event: AdminEvent) {
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       void queryClient.invalidateQueries({ queryKey: homeKeys.all });
+      // The event carries no translation group, so every group and
+      // translation view refetches.
+      void queryClient.invalidateQueries({ queryKey: entryKeys.groups() });
+      void queryClient.invalidateQueries({ queryKey: translationKeys.all });
       // detail covers the open entry, its revisions and review threads.
       if (event.entry_id) void queryClient.invalidateQueries({ queryKey: entryKeys.detail(event.entry_id) });
       break;
@@ -85,6 +90,7 @@ function reconcile(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
   void queryClient.invalidateQueries({ queryKey: homeKeys.all });
   void queryClient.invalidateQueries({ queryKey: toolKeys.all });
+  void queryClient.invalidateQueries({ queryKey: translationKeys.all });
 }
 
 const HANDLED_TYPES = ['notification', 'entry.changed', 'review.changed', 'job.changed'] as const;
@@ -96,14 +102,24 @@ export function attachAdminEvents(
   queryClient: QueryClient,
 ): () => void {
   let connectedOnce = false;
+  // The server sends rotate before its planned close. The close then fires one
+  // error; a second error before the next connected is a failed reconnect.
+  let planned: 'no' | 'rotate' | 'closed' = 'no';
   addEventListener('connected', () => {
     setLive(true);
     // The first connected event opens the stream; a later one means a
-    // reconnect, whose gap reconciles.
-    if (connectedOnce) reconcile(queryClient);
+    // reconnect, which reconciles unless it followed a planned close.
+    if (connectedOnce && planned !== 'closed') reconcile(queryClient);
     connectedOnce = true;
+    planned = 'no';
   });
-  addEventListener('error', () => setLive(false));
+  addEventListener('rotate', () => {
+    planned = 'rotate';
+  });
+  addEventListener('error', () => {
+    setLive(false);
+    planned = planned === 'rotate' ? 'closed' : 'no';
+  });
   for (const type of HANDLED_TYPES) {
     addEventListener(type, (message) => {
       let event: AdminEvent;
@@ -121,8 +137,8 @@ export function attachAdminEvents(
 
 // Mounted once in the shell: opens the admin event stream and turns each
 // event into the query invalidations for what it changed. EventSource
-// reconnects itself (the server asks for a 2s retry) and a reconnect
-// reconciles what was missed.
+// reconnects itself (the server asks for a 2s retry) and a reconnect that
+// did not follow a rotate event reconciles what was missed.
 export function useAdminEvents() {
   const queryClient = useQueryClient();
   useEffect(() => {

@@ -7,6 +7,7 @@ import { homeKeys } from './home';
 import { shellKeys } from './nav';
 import { notificationKeys } from './notifications';
 import { toolKeys } from './tools';
+import { translationKeys } from './translations';
 
 type Handler = (event: MessageEvent) => void;
 
@@ -38,14 +39,21 @@ function setup() {
 test('entry.changed invalidates lists, sidebar counts, home and the entry detail', () => {
   const { source, detach, keys } = setup();
   source.emit('entry.changed', { type: 'entry.changed', entry_id: 'e1', version: 4 });
-  expect(keys()).toEqual([entryKeys.lists(), shellKeys.countsAll(), homeKeys.all, entryKeys.detail('e1')]);
+  expect(keys()).toEqual([
+    entryKeys.lists(),
+    shellKeys.countsAll(),
+    homeKeys.all,
+    entryKeys.groups(),
+    translationKeys.all,
+    entryKeys.detail('e1'),
+  ]);
   detach();
 });
 
 test('entry.changed without an entry id skips the detail refetch', () => {
   const { source, detach, keys } = setup();
   source.emit('entry.changed', { type: 'entry.changed' });
-  expect(keys()).toEqual([entryKeys.lists(), shellKeys.countsAll(), homeKeys.all]);
+  expect(keys()).toEqual([entryKeys.lists(), shellKeys.countsAll(), homeKeys.all, entryKeys.groups(), translationKeys.all]);
   detach();
 });
 
@@ -97,13 +105,47 @@ test('the live flag follows connected and error events', () => {
   expect(adminEventsLive()).toBe(false);
 });
 
+const reconcileKeys = [
+  notificationKeys.all,
+  entryKeys.all,
+  shellKeys.countsAll(),
+  homeKeys.all,
+  toolKeys.all,
+  translationKeys.all,
+];
+
 test('only a reconnect reconciles missed updates', () => {
   const { source, detach, keys } = setup();
   source.emit('connected');
   expect(keys()).toEqual([]);
   source.emit('error');
   source.emit('connected');
-  expect(keys()).toEqual([notificationKeys.all, entryKeys.all, shellKeys.countsAll(), homeKeys.all, toolKeys.all]);
+  expect(keys()).toEqual(reconcileKeys);
+  detach();
+});
+
+test('a reconnect after a rotate event does not reconcile', () => {
+  const { source, detach, keys } = setup();
+  source.emit('connected');
+  source.emit('rotate');
+  source.emit('error');
+  source.emit('connected');
+  expect(keys()).toEqual([]);
+  // The next close has no rotate, so its reconnect reconciles.
+  source.emit('error');
+  source.emit('connected');
+  expect(keys()).toEqual(reconcileKeys);
+  detach();
+});
+
+test('a failed reconnect after a rotate still reconciles', () => {
+  const { source, detach, keys } = setup();
+  source.emit('connected');
+  source.emit('rotate');
+  source.emit('error');
+  source.emit('error');
+  source.emit('connected');
+  expect(keys()).toEqual(reconcileKeys);
   detach();
 });
 
