@@ -29,7 +29,7 @@ fi
   bun install --frozen-lockfile >/dev/null
   bun run typecheck >/dev/null
   bun run build >/dev/null
-  bun test
+  bun test --isolate
 )
 scripts/react-doctor.sh
 scripts/ts-suppressions.sh

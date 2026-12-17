@@ -15,6 +15,7 @@ import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppBoardRouteImport } from './routes/_app/board'
 import { Route as AppCacheRouteImport } from './routes/_app/cache'
 import { Route as AppMediaRouteImport } from './routes/_app/media'
 import { Route as AppRedirectsRouteImport } from './routes/_app/redirects'
@@ -58,6 +59,11 @@ const ResetPasswordRoute = ResetPasswordRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppBoardRoute = AppBoardRouteImport.update({
+  id: '/board',
+  path: '/board',
   getParentRoute: () => AppRoute,
 } as any)
 const AppCacheRoute = AppCacheRouteImport.update({
@@ -142,6 +148,7 @@ export interface FileRoutesByFullPath {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/board': typeof AppBoardRoute
   '/cache': typeof AppCacheRoute
   '/media': typeof AppMediaRoute
   '/redirects': typeof AppRedirectsRoute
@@ -163,6 +170,7 @@ export interface FileRoutesByTo {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/board': typeof AppBoardRoute
   '/cache': typeof AppCacheRoute
   '/media': typeof AppMediaRoute
   '/redirects': typeof AppRedirectsRoute
@@ -187,6 +195,7 @@ export interface FileRoutesById {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/_app/board': typeof AppBoardRoute
   '/_app/cache': typeof AppCacheRoute
   '/_app/media': typeof AppMediaRoute
   '/_app/redirects': typeof AppRedirectsRoute
@@ -212,6 +221,7 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
+    | '/board'
     | '/cache'
     | '/media'
     | '/redirects'
@@ -233,6 +243,7 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
+    | '/board'
     | '/cache'
     | '/media'
     | '/redirects'
@@ -256,6 +267,7 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
+    | '/_app/board'
     | '/_app/cache'
     | '/_app/media'
     | '/_app/redirects'
@@ -324,6 +336,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/board': {
+      id: '/_app/board'
+      path: '/board'
+      fullPath: '/board'
+      preLoaderRoute: typeof AppBoardRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/cache': {
@@ -435,6 +454,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppBoardRoute: typeof AppBoardRoute
   AppCacheRoute: typeof AppCacheRoute
   AppMediaRoute: typeof AppMediaRoute
   AppRedirectsRoute: typeof AppRedirectsRoute
@@ -454,6 +474,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppBoardRoute: AppBoardRoute,
   AppCacheRoute: AppCacheRoute,
   AppMediaRoute: AppMediaRoute,
   AppRedirectsRoute: AppRedirectsRoute,
