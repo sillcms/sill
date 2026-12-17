@@ -8,21 +8,21 @@
 
   /* Neutrals, from the Sill design system (tokens.json): cream page, white or plum cards,
      warm tints, ink text and violet as the one accent. */
-  --page: light-dark(#faf7f2, #1c1538);
-  --bg: light-dark(#ffffff, #251d47);
-  --side: light-dark(#f6f2ec, #17112f);
-  --muted: light-dark(#f1ece3, #2e2559);
-  --fill: light-dark(#faf7f2, #2a2150);
-  --sheet: light-dark(#f3efe8, #1a1435);
-  --line: light-dark(#e7e1ea, #372d63);
-  --line2: light-dark(#f0ecef, #2f2659);
+  --page: light-dark(#faf7f2, #1e1e1f);
+  --bg: light-dark(#ffffff, #262628);
+  --side: light-dark(#f6f2ec, #1b1b1c);
+  --muted: light-dark(#f1ece3, #2f2f31);
+  --fill: light-dark(#faf7f2, #2a2a2c);
+  --sheet: light-dark(#f3efe8, #19191a);
+  --line: light-dark(#e7e1ea, #343436);
+  --line2: light-dark(#f0ecef, #2e2e30);
   /* Control edges: input borders, dashed drop zones, the off switch track. */
-  --line3: light-dark(#cfc8d6, #5e5590);
-  --icon: light-dark(#8a84a3, #7c739f);
-  --mut: light-dark(#6b6489, #a9a0cc);
-  --sub: light-dark(#4e4670, #cfc7ec);
-  --ink2: light-dark(#3a3070, #e2dcf7);
-  --ink: light-dark(#241c4a, #f3efff);
+  --line3: light-dark(#cfc8d6, #77756e);
+  --icon: light-dark(#8a84a3, #8f8d88);
+  --mut: light-dark(#6b6489, #a8a6a1);
+  --sub: light-dark(#4e4670, #c0beb9);
+  --ink2: light-dark(#3a3070, #d6d4cf);
+  --ink: light-dark(#241c4a, #eceae6);
   --pri: light-dark(#6347e0, #6347e0);
   --pri-ink: light-dark(#ffffff, #ffffff);
   --pri-hover: light-dark(#4b31c4, #7a62ee);
@@ -32,17 +32,17 @@
   --link: light-dark(#4b31c4, #b3a3ff);
   --ring: light-dark(#6347e0, #b3a3ff);
   --logo: light-dark(#241c4a, #ffffff);
-  --scrim: light-dark(rgb(36 28 74 / 0.4), rgb(10 6 26 / 0.6));
+  --scrim: light-dark(rgb(36 28 74 / 0.4), rgb(10 10 10 / 0.55));
 
   /* Workflow stages */
   --idea-bg: light-dark(#fdf1e3, #3a2a26);
   --idea-bd: light-dark(#f6d2ac, #5a3d2e);
   --idea-dot: light-dark(#b4500f, #d9823f);
   --idea-fg: light-dark(#8a3d0b, #f3cfaf);
-  --draft-bg: light-dark(#f1eef5, #2e2852);
-  --draft-bd: light-dark(#dedae6, #423a6e);
-  --draft-dot: light-dark(#8a84a3, #8a84a3);
-  --draft-fg: light-dark(#4e4670, #d6d0ec);
+  --draft-bg: light-dark(#f1eef5, #2f2f31);
+  --draft-bd: light-dark(#dedae6, #45454a);
+  --draft-dot: light-dark(#8a84a3, #8f8d88);
+  --draft-fg: light-dark(#4e4670, #d6d4cf);
   --rev-bg: light-dark(#efeaff, #33296b);
   --rev-bd: light-dark(#e2d9ff, #4a3d94);
   --rev-dot: light-dark(#6347e0, #9c88ff);
@@ -56,8 +56,8 @@
 
   /* Status */
   --err: light-dark(#b91c1c, #f5c6ce);
-  --err-bg: light-dark(#fef2f2, #3a2240);
-  --err-bd: light-dark(#fecaca, #5a2f4e);
+  --err-bg: light-dark(#fef2f2, #3a2f34);
+  --err-bd: light-dark(#fecaca, #573d44);
   --err-dot: light-dark(#dc2626, #e07a8f);
   --err-fill: light-dark(#b91c1c, #e07a8f);
   --warn: light-dark(#8a3d0b, #f5b98a);
@@ -69,23 +69,23 @@
   --ok-bd: light-dark(#b5e2c7, #24573b);
   --ok-dot: light-dark(#1f7a4f, #6fd49a);
   --ok-fill: light-dark(#1f7a4f, #6fd49a);
-  --fill-ink: light-dark(#ffffff, #1c1538);
+  --fill-ink: light-dark(#ffffff, #1b1b1c);
   --info: light-dark(#2f5fd0, #9db8ff);
-  --info-bg: light-dark(#eef2fc, #1c2b57);
-  --info-bd: light-dark(#c9d6f5, #2d4380);
+  --info-bg: light-dark(#eef2fc, #2c323f);
+  --info-bd: light-dark(#c9d6f5, #354461);
   --info-dot: light-dark(#2f5fd0, #9db8ff);
   --ins-bg: light-dark(#dcfce7, #163a27);
   --ins-fg: light-dark(#14532d, #a8e9c2);
-  --del-bg: light-dark(#ffe4e6, #45263f);
+  --del-bg: light-dark(#ffe4e6, #45353a);
   --del-fg: light-dark(#9f1239, #f5c6ce);
-  --sw-thumb: light-dark(#ffffff, #f3efff);
+  --sw-thumb: light-dark(#ffffff, #eceae6);
   /* On the light dark-mode track, the thumb turns dark so it stays visible. */
   --sw-thumb-on: light-dark(#ffffff, #ffffff);
   --hl: light-dark(rgb(99 71 224 / 0.16), rgb(179 163 255 / 0.22));
   --violet: light-dark(#6347e0, #6347e0);
 
   /* People and agents */
-  --av-ink: light-dark(#241c4a, #f3efff);
+  --av-ink: light-dark(#241c4a, #eceae6);
   --av1: light-dark(#e6eefb, #27486b);
   --av2: light-dark(#fdebd9, #5b4630);
   --av3: light-dark(#efeaff, #3f3470);
@@ -96,16 +96,16 @@
 
   /* Toasts sit dark on the light theme and raised, with a hairline, on the dark one. */
   --toast-bw: 0px;
-  --toast-bg: light-dark(#241c4a, #2e2559);
-  --toast-fg: light-dark(#faf7f2, #f3efff);
-  --toast-bd: light-dark(#3a3070, #3a2f6e);
-  --toast-act-bd: light-dark(#6b6489, #7c739f);
+  --toast-bg: light-dark(#241c4a, #2f2f31);
+  --toast-fg: light-dark(#faf7f2, #eceae6);
+  --toast-bd: light-dark(#3a3070, #3e3e41);
+  --toast-act-bd: light-dark(#6b6489, #8f8d88);
 
   /* Home greeting and sparklines */
-  --greet-from: light-dark(#ffffff, #2a2150);
-  --greet-mid: light-dark(#ffffff, #251d47);
-  --greet-to: light-dark(#ffffff, #2e2559);
-  --spark: light-dark(#8a84a3, #a9a0cc);
+  --greet-from: light-dark(#ffffff, #2a2a2c);
+  --greet-mid: light-dark(#ffffff, #262628);
+  --greet-to: light-dark(#ffffff, #2f2f31);
+  --spark: light-dark(#8a84a3, #a8a6a1);
 
   /* Shadows. Cards keep their 1px border in --line; --hairline is the design system's inset edge
      for a surface that has no border. --float is for floating surfaces only (menus, popovers,
@@ -174,7 +174,7 @@
 /* Non-colour tokens have no light-dark(), so the theme selectors set them. */
 [data-theme='dark'] {
   color-scheme: dark;
-  --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(243 239 255 / 0.08);
+  --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(236 234 230 / 0.08);
   --raised: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.5);
   --thumb-filter: brightness(0.9);
   --toast-bw: 1px;
@@ -190,7 +190,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(243 239 255 / 0.08);
+    --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(236 234 230 / 0.08);
     --raised: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.5);
     --thumb-filter: brightness(0.9);
     --toast-bw: 1px;
