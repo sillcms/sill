@@ -308,6 +308,28 @@ func insertDeployRun(t *testing.T, pool *pgxpool.Pool, status, kind string) int6
 	return id
 }
 
+// workQueuedDeploys runs every queued static deploy job once, oldest first,
+// with the arguments it was queued with.
+func workQueuedDeploys(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `SELECT args FROM river_job WHERE kind = 'static_deploy' ORDER BY id`)
+	if err != nil {
+		t.Fatalf("read queued deploys: %v", err)
+	}
+	queued, err := pgx.CollectRows(rows, pgx.RowTo[deploy.StaticDeployArgs])
+	if err != nil {
+		t.Fatalf("read queued deploys: %v", err)
+	}
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: 5 * time.Second}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error {
+		return nil
+	}))
+	for _, args := range queued {
+		if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: args}); err != nil {
+			t.Fatalf("run queued deploy %+v: %v", args, err)
+		}
+	}
+}
+
 func countRows(t *testing.T, pool *pgxpool.Pool, query string) int {
 	t.Helper()
 	var n int
@@ -331,12 +353,7 @@ func TestDeployRetryRunsAgainCreditedToTheCaller(t *testing.T) {
 			if jobs := countRows(t, pool, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`); jobs != 1 {
 				t.Fatalf("static deploy jobs = %d, want 1", jobs)
 			}
-			worker := deploy.NewWorker(pool, deploy.Settings{Debounce: 5 * time.Second}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error {
-				return nil
-			}))
-			if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "manual"}}); err != nil {
-				t.Fatalf("run queued deploy: %v", err)
-			}
+			workQueuedDeploys(t, pool)
 			runs, err := deploy.ListRuns(t.Context(), pool, 2, 0)
 			if err != nil {
 				t.Fatalf("list runs: %v", err)
@@ -463,7 +480,99 @@ func TestDeployRetryAcceptsIdempotencyKey(t *testing.T) {
 			t.Fatalf("retry %d = %d %s, want 202", i+1, status, raw)
 		}
 	}
-	if jobs := countRows(t, pool, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`); jobs != 1 {
-		t.Fatalf("static deploy jobs after keyed retries = %d, want 1", jobs)
+	// Retries never share a job, so a second accepted request would queue a second one.
+	if jobs := countRows(t, pool, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy' AND args ? 'retry'`); jobs != 1 {
+		t.Fatalf("retry jobs after keyed retries = %d, want 1", jobs)
+	}
+}
+
+func TestDeployRetryKeyedCacheClearIsNotReplayedToAScopedToken(t *testing.T) {
+	app, pool, authStore := newDeployRetryApp(t)
+	adminID, fullTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+	scopedTok, _, err := authStore.IssueToken(t.Context(), adminID, auth.Credential{}, auth.NewToken{Name: "deploys only", Scopes: []string{string(auth.CapDeploysManage)}})
+	if err != nil {
+		t.Fatalf("issue scoped token: %v", err)
+	}
+	runID := insertDeployRun(t, pool, "succeeded", deploy.KindCacheClear)
+	path := fmt.Sprintf("/api/v1/admin/deploys/%d/retry", runID)
+	header := http.Header{"Idempotency-Key": []string{"retry-cache-clear"}}
+
+	if status, raw, _ := apiRequestHeader(t, app, http.MethodPost, path, fullTok, nil, header); status != fiber.StatusAccepted {
+		t.Fatalf("full token cache clear retry = %d %s, want 202", status, raw)
+	}
+	if status, raw, _ := apiRequestHeader(t, app, http.MethodPost, path, scopedTok, nil, header); status != fiber.StatusForbidden {
+		t.Fatalf("deploys:manage-only token with the same key = %d %s, want 403", status, raw)
+	}
+}
+
+func TestDeployRetryKeepsItsOwnRunBesideOtherChanges(t *testing.T) {
+	app, pool, authStore := newDeployRetryApp(t)
+	firstID, firstTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+	secondID, secondTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+	editorID, _ := deployRetryToken(t, authStore, auth.RoleEditor, nil)
+	republishID := insertDeployRun(t, pool, "failed", deploy.KindRepublish)
+	publishID := insertDeployRun(t, pool, "succeeded", deploy.KindPublish)
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 5 * time.Second})
+
+	if status, raw := apiRequest(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", republishID), firstTok, nil); status != fiber.StatusAccepted {
+		t.Fatalf("first retry = %d %s, want 202", status, raw)
+	}
+	// An editor publishes before the worker runs.
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		return notifier.PublicContentChangedTx(t.Context(), tx, []string{"page:home"},
+			deploy.Change{Kind: deploy.KindPublish, ActorID: &editorID, Summary: `Edited the page "Home"`})
+	}); err != nil {
+		t.Fatalf("editor publish: %v", err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", publishID), secondTok, nil); status != fiber.StatusAccepted {
+		t.Fatalf("second retry = %d %s, want 202", status, raw)
+	}
+	workQueuedDeploys(t, pool)
+
+	rows, err := pool.Query(t.Context(), `SELECT kind, actor_id, summary FROM deploys WHERE id > $1 ORDER BY id`, publishID)
+	if err != nil {
+		t.Fatalf("read runs: %v", err)
+	}
+	type run struct {
+		Kind    string
+		ActorID uuid.UUID
+		Summary string
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[run])
+	if err != nil {
+		t.Fatalf("read runs: %v", err)
+	}
+	want := []run{
+		{deploy.KindRepublish, firstID, fmt.Sprintf(`Retried run %d (Edited the page "About")`, republishID)},
+		{deploy.KindPublish, editorID, `Edited the page "Home"`},
+		{deploy.KindPublish, secondID, fmt.Sprintf(`Retried run %d (Edited the page "About")`, publishID)},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("runs after two retries and an edit =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+func TestDeployRetryOfARunWithoutSummary(t *testing.T) {
+	app, pool, authStore := newDeployRetryApp(t)
+	_, adminTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+	var runID int64
+	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, summary, finished_at)
+		VALUES ('failed', 'republish', '', now()) RETURNING id`).Scan(&runID); err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", runID), adminTok, nil); status != fiber.StatusAccepted {
+		t.Fatalf("retry = %d %s, want 202", status, raw)
+	}
+	workQueuedDeploys(t, pool)
+	var summary string
+	if err := pool.QueryRow(t.Context(), `SELECT summary FROM deploys WHERE id > $1`, runID).Scan(&summary); err != nil {
+		t.Fatalf("read retried run: %v", err)
+	}
+	if want := fmt.Sprintf("Retried run %d ()", runID); summary != want {
+		t.Fatalf("summary = %q, want %q", summary, want)
 	}
 }

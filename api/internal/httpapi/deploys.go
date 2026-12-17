@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -76,36 +77,20 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, run)
 	})
-	adm.Post("/deploys/:id/retry", auth.Require(auth.CapDeploysManage), idempotentCreate(d), func(c fiber.Ctx) error {
-		id, err := strconv.ParseInt(c.Params("id"), 10, 64)
-		if err != nil {
-			return fiber.NewError(fiber.StatusNotFound, "not found")
-		}
-		run, err := deploy.GetRun(c.Context(), d.Pool, id)
-		if errors.Is(err, deploy.ErrRunNotFound) {
-			return fiber.NewError(fiber.StatusNotFound, "not found")
-		}
-		if err != nil {
-			return err
-		}
+	adm.Post("/deploys/:id/retry", auth.Require(auth.CapDeploysManage), retryableRun(d), idempotentCreate(d), func(c fiber.Ctx) error {
+		run := fiber.Locals[deploy.Run](c, retryRunKey{})
 		if run.Status == "running" {
 			return fiber.NewError(fiber.StatusConflict, "deploy run is still running")
 		}
 		u, _ := auth.UserFromContext(c)
-		summary := "Retried run " + strconv.FormatInt(run.ID, 10)
-		if run.Summary != "" {
-			summary += " (" + run.Summary + ")"
-		}
+		summary := fmt.Sprintf("Retried run %d (%s)", run.ID, run.Summary)
+		var err error
 		switch run.Kind {
 		case deploy.KindPublish, deploy.KindRepublish:
 			err = pgx.BeginFunc(c.Context(), d.Pool, func(tx pgx.Tx) error {
-				return d.Deploys.TriggerTx(c.Context(), tx, deploy.Change{Kind: run.Kind, ActorID: &u.ID, Summary: summary})
+				return d.Deploys.RetryTx(c.Context(), tx, deploy.Change{Kind: run.Kind, ActorID: &u.ID, Summary: summary})
 			})
 		case deploy.KindCacheClear:
-			// The same guard as POST /cache/clear: a token scoped to deploys:manage must not clear the cache.
-			if !u.Has(auth.CapSettingsManage) {
-				return auth.MissingCapabilityError{Capability: auth.CapSettingsManage}
-			}
 			_, err = d.Settings.ClearCache(c.Context(), u.ID, summary)
 			if rl, ok := errors.AsType[settings.CacheClearRateLimitError](err); ok {
 				return tooManyRequests(c, 1, rl.RetryAfter, rl.Error())
@@ -146,4 +131,32 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		logging.FromContext(c.Context()).InfoContext(c.Context(), "deploy started", "event", "deploy.triggered", "actor_id", u.ID)
 		return c.SendStatus(fiber.StatusAccepted)
 	})
+}
+
+type retryRunKey struct{}
+
+// retryableRun loads the run to retry and checks the permission its kind
+// needs. It runs before idempotentCreate, which would otherwise replay a
+// cache clear accepted for a full token to the same user's token scoped to
+// deploys:manage. POST /cache/clear needs settings:manage, so a retried clear
+// does too.
+func retryableRun(d Deps) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+		if err != nil {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		run, err := deploy.GetRun(c.Context(), d.Pool, id)
+		if errors.Is(err, deploy.ErrRunNotFound) {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		if err != nil {
+			return err
+		}
+		if u, _ := auth.UserFromContext(c); run.Kind == deploy.KindCacheClear && !u.Has(auth.CapSettingsManage) {
+			return auth.MissingCapabilityError{Capability: auth.CapSettingsManage}
+		}
+		fiber.Locals(c, retryRunKey{}, run)
+		return c.Next()
+	}
 }

@@ -39,6 +39,19 @@ type StaticDeployArgs struct {
 	// publishes absorb one another and address purges absorb one another,
 	// but neither kind absorbs the other.
 	AddressPurge bool `json:"address_purge" river:"unique"`
+	// Retry is set on a retried run's own job. Its ID makes every retry a
+	// separate job, so it never absorbs or is absorbed by another publish.
+	Retry *RetryRun `json:"retry,omitempty" river:"unique"`
+}
+
+// RetryRun is a past run queued again under the caller's name. It travels in
+// its job rather than in pending_publish_changes, because the worker folds
+// every pending change into one run credited to the newest.
+type RetryRun struct {
+	ID      uuid.UUID  `json:"id"`
+	Kind    string     `json:"kind"`
+	ActorID *uuid.UUID `json:"actor_id"`
+	Summary string     `json:"summary"`
 }
 
 func (StaticDeployArgs) Kind() string { return "static_deploy" }
@@ -322,6 +335,14 @@ func (n *Notifier) TriggerTx(ctx context.Context, tx pgx.Tx, change Change) erro
 	return err
 }
 
+// RetryTx queues change as a run of its own in tx. The worker records it as
+// one history row with exactly this kind, actor and summary.
+func (n *Notifier) RetryTx(ctx context.Context, tx pgx.Tx, change Change) error {
+	retry := &RetryRun{ID: uuid.New(), Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary}
+	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual", Retry: retry}, nil)
+	return err
+}
+
 type Worker struct {
 	river.WorkerDefaults[StaticDeployArgs]
 	pool       *pgxpool.Pool
@@ -386,6 +407,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		return publishErr
 	}
 	slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", run.id)
+	if job.Args.Retry != nil {
+		// Pending work has its own job; snoozing would run the retry twice.
+		return nil
+	}
 
 	// A publish that landed while this job ran was deduplicated into it; run again for it.
 	pending, err := pendingWork(ctx, w.pool)
@@ -495,6 +520,9 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	if job.JobRow != nil {
 		jobID = &job.ID
 	}
+	if job.Args.Retry != nil {
+		return w.startRetryRun(ctx, job.Args.Retry, jobID, buildsStatic)
+	}
 	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		if err := lockPendingTx(ctx, tx); err != nil {
 			return err
@@ -555,6 +583,37 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	})
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start deploy run: %w", err)
+	}
+	if r.actorID != nil {
+		if err := creditRunActor(ctx, w.pool, r.id, *r.actorID); err != nil {
+			return startedRun{}, fmt.Errorf("credit deploy actor: %w", err)
+		}
+	}
+	return r, nil
+}
+
+// startRetryRun records a retried run as running without draining pending
+// work, which stays with the jobs that queued it. The payload lets a later run
+// mark this one failed if its worker dies; it holds no work to take over.
+func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int64, buildsStatic bool) (startedRun, error) {
+	r := startedRun{actorID: retry.ActorID, summary: retry.Summary}
+	payload, err := json.Marshal(newRunPayload(r))
+	if err != nil {
+		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
+	}
+	err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		if jobID != nil {
+			if _, err := tx.Exec(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL
+				WHERE job_id = $2 AND status = 'running'`, interruptedReason, *jobID); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, summary, job_id, payload)
+			VALUES ('running', $1, $2, $3, $4, $5) RETURNING id`,
+			buildsStatic, retry.Kind, retry.Summary, jobID, payload).Scan(&r.id)
+	})
+	if err != nil {
+		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
 	}
 	if r.actorID != nil {
 		if err := creditRunActor(ctx, w.pool, r.id, *r.actorID); err != nil {
