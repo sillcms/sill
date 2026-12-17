@@ -78,8 +78,10 @@ export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetc
     }
     throw new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
   }
-  // A 202 from c.SendStatus carries the status text, not JSON.
-  if (res.status === 204 || (res.status === 202 && !res.headers.get('Content-Type')?.includes('json'))) {
+  // A 202 from c.SendStatus carries the status text, or no body at all, whatever
+  // Content-Type it claims; a 202 with a JSON body (the two-step sign-in) decodes.
+  const noBody = res.status === 202 && ['', 'Accepted'].includes((await res.clone().text()).trim());
+  if (res.status === 204 || noBody) {
     return undefined as T;
   }
   return res.json() as Promise<T>;

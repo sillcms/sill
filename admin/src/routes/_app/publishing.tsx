@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { useAdminEventsLive } from '../../admin-events';
@@ -210,6 +210,8 @@ function HistoryCard({ role, watchUntil, onQueued }: { role: string; watchUntil:
     meta: { errorMessage: (err) => publishingErrorMessage(err, 'Run again') },
     onSuccess: () => {
       showToast('Run queued.');
+      // The queued run is the newest row, so it shows on the first page only.
+      if (page > 1) void navigate({ search: { page: 1 } });
       onQueued();
       void queryClient.invalidateQueries({ queryKey: deployKeys.all });
       void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
@@ -220,6 +222,17 @@ function HistoryCard({ role, watchUntil, onQueued }: { role: string; watchUntil:
   });
 
   const runs = query.data?.runs;
+  // Without the event stream nothing else says a run finished, so the live
+  // card and each hook's last run refresh when polling sees the run end.
+  const running = runs ? hasRunningRun(runs) : false;
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !running && !eventsLive) {
+      void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
+      void queryClient.invalidateQueries({ queryKey: deployKeys.hooks() });
+    }
+    wasRunning.current = running;
+  }, [running, eventsLive, queryClient]);
   return (
     <Card title="History" description="Every publish, republish, cache clear and hook run, newest first.">
       {query.isError && !runs ? (
@@ -518,7 +531,7 @@ function HookRow({ hook, onQueued }: { hook: DeployHook; onQueued: () => void })
 
 function CDNCard() {
   const queryClient = useQueryClient();
-  const { data } = useQuery(cacheStatusQuery);
+  const { data, isError, refetch } = useQuery(cacheStatusQuery);
 
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => setCDNPurge(enabled),
@@ -533,6 +546,13 @@ function CDNCard() {
     meta: { errorToast: false },
   });
 
+  if (isError && !data) {
+    return (
+      <Card title="CDN purging">
+        <LoadError what="the CDN status" onRetry={() => void refetch()} />
+      </Card>
+    );
+  }
   if (!data) return null;
   return (
     <Card
