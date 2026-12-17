@@ -37,7 +37,7 @@ a:hover {
 }
 
 /* A link in running text is violet; nav items, buttons and rows set their own colour. */
-:where(a:not([class])) {
+a:where(:not([class])) {
   color: var(--link);
 }
 

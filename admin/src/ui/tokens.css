@@ -78,7 +78,7 @@
   --del-fg: light-dark(#9f1239, #f5c6ce);
   --sw-thumb: light-dark(#ffffff, #f3efff);
   /* On the light dark-mode track, the thumb turns dark so it stays visible. */
-  --sw-thumb-on: light-dark(#ffffff, #1c1538);
+  --sw-thumb-on: light-dark(#ffffff, #ffffff);
   --hl: light-dark(rgb(220 249 134 / 0.6), rgb(214 196 120 / 0.22));
   --violet: light-dark(#6347e0, #6347e0);
 

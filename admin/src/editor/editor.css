@@ -93,7 +93,7 @@
 }
 
 .ed-title::placeholder {
-  color: var(--icon);
+  color: var(--mut);
 }
 
 .ed-title:focus {
