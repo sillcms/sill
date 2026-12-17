@@ -74,6 +74,10 @@ describe("redactValue", () => {
     expect(redactValue({ recovery_code: "abcd-efgh" })).toEqual({ recovery_code: "[redacted]" });
   });
 
+  test("a field that only ends in recovery_code is kept", () => {
+    expect(redactValue({ disaster_recovery_code: "tier-2" })).toEqual({ disaster_recovery_code: "tier-2" });
+  });
+
   test("an evidence file from the recovery-codes call holds no code", () => {
     const codes = ["abcdefghijkl", "mnopqrstuvwx"];
     const result = { status: 200, body: { data: { recovery_codes: codes } } };

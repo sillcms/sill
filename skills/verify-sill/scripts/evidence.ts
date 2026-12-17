@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 
 const redacted = "[redacted]";
-const sensitiveName = /password|passwd|secret|token|api[_-]?key|private[_-]?key|^key$|cookie|authorization|session|recovery[_-]?codes?$/i;
+const sensitiveName = /password|passwd|secret|token|api[_-]?key|private[_-]?key|^key$|cookie|authorization|session|^recovery[_-]?codes?$/i;
 // A query or fragment parameter with a sensitive name, such as the token in a password reset link.
 const sensitiveParam = /([?&#;][^=&#;\s"']*(?:password|passwd|secret|token|key|code|sig)[^=&#;\s"']*=)[^&#;\s"']+/gi;
 
