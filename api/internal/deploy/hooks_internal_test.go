@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/logging"
 )
 
 // openHookTestDB mirrors the small part of testdb.Open this package can use
@@ -69,7 +70,7 @@ func TestPostDeployHookMalformedRedirectOmitsHookURL(t *testing.T) {
 	target := server.URL + "/synthetic-hook-secret?token=synthetic-query-secret"
 	client := server.Client()
 	client.Timeout = 5 * time.Second
-	_, err := postDeployHook(t.Context(), client, target, "", nil, []byte("{}"))
+	_, err := postDeployHook(t.Context(), client, logging.Secret(target), "", nil, []byte("{}"))
 	if err == nil {
 		t.Fatal("malformed redirect returned no error")
 	}

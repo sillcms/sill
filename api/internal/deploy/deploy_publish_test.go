@@ -28,6 +28,7 @@ import (
 
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/logging"
 )
 
 var (
@@ -297,7 +298,7 @@ func workTestHook(t *testing.T, pool *pgxpool.Pool, hookURL, secret string, sign
 	}
 	args.RunID = runID
 	args.Name = "backup"
-	worker := NewHookWorker(pool, []HookConfig{{Name: "backup", URL: hookURL}}, secret, signer)
+	worker := NewHookWorker(pool, []HookConfig{{Name: "backup", URL: logging.Secret(hookURL)}}, logging.Secret(secret), signer)
 	return worker.Work(context.Background(), &river.Job[HookArgs]{
 		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 3},
 		Args:   args,

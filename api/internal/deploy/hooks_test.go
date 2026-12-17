@@ -18,6 +18,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/testdb"
 )
 
@@ -33,7 +34,7 @@ func hookJobsClient(t *testing.T, pool *pgxpool.Pool) *river.Client[pgx.Tx] {
 func hookConfigs(backupURL string) []deploy.HookConfig {
 	return []deploy.HookConfig{
 		{Name: "netlify", URL: "https://api.netlify.com/build_hooks/abc1234"},
-		{Name: "backup", URL: backupURL},
+		{Name: "backup", URL: logging.Secret(backupURL)},
 	}
 }
 
@@ -250,7 +251,7 @@ func TestHookWorkerErrorOmitsHookURL(t *testing.T) {
 	hookURL := server.URL + "/secret-hook-path?token=secret-token"
 	server.Close()
 
-	configs := []deploy.HookConfig{{Name: "backup", URL: hookURL}}
+	configs := []deploy.HookConfig{{Name: "backup", URL: logging.Secret(hookURL)}}
 	store := deploy.NewHookStore(pool, hookJobsClient(t, pool), configs)
 	if err := store.Run(ctx, "backup"); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -277,7 +278,7 @@ func TestHookWorkerMalformedURLErrorOmitsHookURL(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	hookURL := "http://example.com/%zz/secret-hook-path?token=secret-token"
-	configs := []deploy.HookConfig{{Name: "backup", URL: hookURL}}
+	configs := []deploy.HookConfig{{Name: "backup", URL: logging.Secret(hookURL)}}
 	store := deploy.NewHookStore(pool, hookJobsClient(t, pool), configs)
 	if err := store.Run(ctx, "backup"); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -290,5 +291,77 @@ func TestHookWorkerMalformedURLErrorOmitsHookURL(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), hookURL) || strings.Contains(err.Error(), "secret-hook-path") || strings.Contains(err.Error(), "secret-token") {
 		t.Fatalf("malformed URL error leaks its URL: %v", err)
+	}
+}
+
+func TestHookWorkerDoesNotFollowRedirects(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere.Add(1)
+	}))
+	defer other.Close()
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Redirect(w, r, other.URL+"/landing", http.StatusFound)
+	}))
+	defer server.Close()
+
+	configs := []deploy.HookConfig{{Name: "backup", URL: logging.Secret(server.URL + "/secret-hook-path?token=secret-token")}}
+	store := deploy.NewHookStore(pool, hookJobsClient(t, pool), configs)
+	if err := store.Run(ctx, "backup"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	runID := queuedHookRunID(t, pool, "backup")
+	worker := deploy.NewHookWorker(pool, configs, "signing-secret", nil)
+	if err := worker.Work(ctx, hookJob(runID, "backup", 3)); err == nil {
+		t.Fatal("Work error = nil, want the redirect to count as a failed delivery")
+	}
+	if elsewhere.Load() != 0 || hits.Load() != 1 {
+		t.Fatalf("redirect target hits = %d, hook hits = %d; want 0 and 1", elsewhere.Load(), hits.Load())
+	}
+	run, err := deploy.GetRun(ctx, pool, runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.Status != "failed" || run.HTTPStatus == nil || *run.HTTPStatus != http.StatusFound {
+		t.Fatalf("run = %+v, want failed with status 302", run)
+	}
+}
+
+func TestHookWorkerSkipsHookDisabledAfterQueueing(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+	}))
+	defer server.Close()
+
+	configs := []deploy.HookConfig{{Name: "backup", URL: logging.Secret(server.URL + "/hook")}}
+	store := deploy.NewHookStore(pool, hookJobsClient(t, pool), configs)
+	if err := store.Run(ctx, "backup"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	runID := queuedHookRunID(t, pool, "backup")
+	off := false
+	if _, err := store.Update(ctx, "backup", deploy.HookInput{Enabled: &off}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	worker := deploy.NewHookWorker(pool, configs, "", nil)
+	if err := worker.Work(ctx, hookJob(runID, "backup", 1)); err != nil {
+		t.Fatalf("Work: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("disabled hook was called %d times, want 0", hits.Load())
+	}
+	run, err := deploy.GetRun(ctx, pool, runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.Status != "failed" || run.FinishedAt == nil {
+		t.Fatalf("run = %+v, want finished as failed", run)
 	}
 }

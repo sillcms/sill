@@ -19,6 +19,7 @@ import (
 
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/logging"
 )
 
 const (
@@ -52,7 +53,7 @@ var (
 // leaves the process except in the POST to the hook itself.
 type HookConfig struct {
 	Name string
-	URL  string
+	URL  logging.Secret
 }
 
 // Hook is the admin view of a configured hook. URL is masked.
@@ -113,7 +114,7 @@ func (s *HookStore) List(ctx context.Context) ([]Hook, error) {
 		if row, ok := settings[name]; ok {
 			state = row
 		}
-		hook := Hook{Name: name, URL: maskHookURL(s.hooks[name].URL), Enabled: state.enabled, Runs: state.runs}
+		hook := Hook{Name: name, URL: maskHookURL(string(s.hooks[name].URL)), Enabled: state.enabled, Runs: state.runs}
 		if run, ok := last[name]; ok {
 			runCopy := run
 			hook.LastRun = &runCopy
@@ -146,7 +147,7 @@ func (s *HookStore) Update(ctx context.Context, name string, in HookInput) (Hook
 		return Hook{}, err
 	}
 	state := settings[name]
-	hook := Hook{Name: name, URL: maskHookURL(s.hooks[name].URL), Enabled: state.enabled, Runs: state.runs}
+	hook := Hook{Name: name, URL: maskHookURL(string(s.hooks[name].URL)), Enabled: state.enabled, Runs: state.runs}
 	if run, ok := last[name]; ok {
 		runCopy := run
 		hook.LastRun = &runCopy
@@ -244,7 +245,7 @@ func (s *HookStore) lastRuns(ctx context.Context, names []string) (map[string]Ru
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (hook_name) `+runColumns+` FROM deploys
-		WHERE hook_name = ANY($1) ORDER BY hook_name, id DESC`, names)
+		WHERE hook_name <> '' AND hook_name = ANY($1) ORDER BY hook_name, id DESC`, names)
 	if err != nil {
 		return nil, fmt.Errorf("read deploy hook runs: %w", err)
 	}
@@ -316,20 +317,25 @@ func (HookArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: "deploy", MaxAttempts: 3}
 }
 
-// HookWorker POSTs one configured hook. Its client has no redirect or address
-// restrictions because the URL is operator configuration and local build hooks
-// are supported.
+// HookWorker POSTs one configured hook. Its client has no address restrictions
+// because the URL is operator configuration and local build hooks are
+// supported. It never follows a redirect: the hook URL carries a credential
+// that Go would otherwise forward in Referer, along with the signature headers,
+// to wherever the endpoint points.
 type HookWorker struct {
 	river.WorkerDefaults[HookArgs]
 	pool   *pgxpool.Pool
 	hooks  map[string]HookConfig
 	http   *http.Client
-	secret string
+	secret logging.Secret
 	signer *botauth.Signer
 }
 
-func NewHookWorker(pool *pgxpool.Pool, configs []HookConfig, secret string, signer *botauth.Signer) *HookWorker {
-	w := &HookWorker{pool: pool, hooks: make(map[string]HookConfig, len(configs)), http: &http.Client{Timeout: 30 * time.Second}, secret: secret, signer: signer}
+func NewHookWorker(pool *pgxpool.Pool, configs []HookConfig, secret logging.Secret, signer *botauth.Signer) *HookWorker {
+	w := &HookWorker{pool: pool, hooks: make(map[string]HookConfig, len(configs)), http: &http.Client{
+		Timeout:       30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, secret: secret, signer: signer}
 	for _, hook := range configs {
 		w.hooks[hook.Name] = hook
 	}
@@ -355,9 +361,19 @@ func (w *HookWorker) Work(ctx context.Context, job *river.Job[HookArgs]) error {
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
+	// Outcomes are written on a context that survives job cancellation, so a
+	// shutdown right after the POST still records what happened.
+	done := context.WithoutCancel(ctx)
 	hook, ok := w.hooks[job.Args.Name]
 	if !ok {
-		return w.finish(ctx, job.Args.RunID, "failed", nil)
+		return w.finishWithin(done, job.Args.RunID, "failed", nil)
+	}
+	enabled, err := w.enabled(ctx, job.Args.Name)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return w.finishWithin(done, job.Args.RunID, "failed", nil)
 	}
 
 	statusCode, sendErr := w.send(ctx, hook, job.Args)
@@ -366,7 +382,7 @@ func (w *HookWorker) Work(ctx context.Context, job *river.Job[HookArgs]) error {
 		status = &statusCode
 	}
 	if sendErr == nil {
-		if err := w.finish(ctx, job.Args.RunID, "succeeded", status); err != nil {
+		if err := w.finishWithin(done, job.Args.RunID, "succeeded", status); err != nil {
 			return err
 		}
 		slog.InfoContext(ctx, "deploy hook succeeded", "event", "deploy.hook_succeeded", "deploy_id", job.Args.RunID, "hook", job.Args.Name)
@@ -375,9 +391,30 @@ func (w *HookWorker) Work(ctx context.Context, job *river.Job[HookArgs]) error {
 	if job.Attempt < job.MaxAttempts {
 		return sendErr
 	}
-	finishErr := w.finish(context.WithoutCancel(ctx), job.Args.RunID, "failed", status)
+	finishErr := w.finishWithin(done, job.Args.RunID, "failed", status)
 	slog.ErrorContext(ctx, "deploy hook failed", "event", "deploy.hook_failed", "deploy_id", job.Args.RunID, "hook", job.Args.Name, "err", sendErr)
 	return errors.Join(sendErr, finishErr)
+}
+
+// enabled reports whether the hook is still switched on. A hook with no
+// settings row is enabled.
+func (w *HookWorker) enabled(ctx context.Context, name string) (bool, error) {
+	var on bool
+	err := w.pool.QueryRow(ctx, `SELECT enabled FROM deploy_hook_settings WHERE name = $1`, name).Scan(&on)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read deploy hook %s setting: %w", name, err)
+	}
+	return on, nil
+}
+
+// finishWithin records an outcome under its own deadline.
+func (w *HookWorker) finishWithin(ctx context.Context, runID int64, statusText string, httpStatus *int) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return w.finish(ctx, runID, statusText, httpStatus)
 }
 
 func (w *HookWorker) finish(ctx context.Context, runID int64, statusText string, httpStatus *int) error {
@@ -407,15 +444,15 @@ func (w *HookWorker) send(ctx context.Context, hook HookConfig, args HookArgs) (
 	return postDeployHook(ctx, w.http, hook.URL, w.secret, w.signer, body)
 }
 
-func postDeployHook(ctx context.Context, client *http.Client, target, secret string, signer *botauth.Signer, body []byte) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+func postDeployHook(ctx context.Context, client *http.Client, target, secret logging.Secret, signer *botauth.Signer, body []byte) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, string(target), bytes.NewReader(body))
 	if err != nil {
 		// The parse error quotes the URL, which carries a secret.
 		return 0, errors.New("deploy hook: invalid hook URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if secret != "" {
-		SignHook(req, secret, body, time.Now())
+		SignHook(req, string(secret), body, time.Now())
 	}
 	if signer != nil {
 		signer.SignRequest(req)

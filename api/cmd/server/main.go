@@ -165,12 +165,12 @@ func main() {
 	}
 	hookConfigs := make([]deploy.HookConfig, 0, len(cfg.DeployHooks))
 	for _, hook := range cfg.DeployHooks {
-		hookConfigs = append(hookConfigs, deploy.HookConfig{Name: hook.Name, URL: string(hook.URL)})
+		hookConfigs = append(hookConfigs, deploy.HookConfig{Name: hook.Name, URL: hook.URL})
 	}
 	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
 	publishers := newPublishers(cfg, pool, staticActive, hookStore)
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
-	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, string(cfg.DeployHookSecret), signer))
+	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer))
 	if mailer != nil {
 		notificationStore.SetEmailJobs(jobs)
 	}
