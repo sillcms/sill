@@ -4168,6 +4168,8 @@ export interface components {
              * @description Set when an entry's URL change created the redirect and no editor has changed it since
              */
             entry_id: string | null;
+            /** @description Set on a redirect a WordPress import wrote: it applies only where the site would otherwise answer 404. An editor's change clears it */
+            only_when_missing: boolean;
             /** Format: uuid */
             created_by: string | null;
             created_by_name: string | null;

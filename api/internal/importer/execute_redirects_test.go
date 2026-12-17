@@ -220,6 +220,13 @@ func TestExecuteWorkerCreatesOnlyNeededPermalinkRedirects(t *testing.T) {
 	if _, exists := rows["/about/"]; exists {
 		t.Fatalf("kept page gained a redundant redirect: %+v", rows)
 	}
+	var unflagged int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM redirects WHERE NOT only_when_missing`).Scan(&unflagged); err != nil {
+		t.Fatal(err)
+	}
+	if unflagged != 0 {
+		t.Fatalf("%d imported redirects lack only_when_missing, want every import rule to yield to the live site", unflagged)
+	}
 }
 
 func TestExecuteWorkerNestedCategoryPermalinkRedirectsToFlatArchive(t *testing.T) {
@@ -613,6 +620,13 @@ func TestExecuteWorkerEditedImportRedirectIsNotOverwritten(t *testing.T) {
 	}
 	if _, err := redirects.NewStore(pool, notify).Update(t.Context(), redirectID, redirects.Input{SourcePath: "/2024/01/post-10/", Target: "/editor-choice/", Status: 301}); err != nil {
 		t.Fatalf("editor update: %v", err)
+	}
+	var onlyWhenMissing bool
+	if err := pool.QueryRow(t.Context(), `SELECT only_when_missing FROM redirects WHERE id = $1`, redirectID).Scan(&onlyWhenMissing); err != nil {
+		t.Fatal(err)
+	}
+	if onlyWhenMissing {
+		t.Fatal("an editor-changed import redirect still yields to the live site, want the editor's rule to win")
 	}
 
 	var done, mappingUnits int

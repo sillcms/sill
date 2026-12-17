@@ -13,7 +13,10 @@ ALTER TABLE wordpress_import_map DROP CONSTRAINT IF EXISTS wordpress_import_map_
 ALTER TABLE wordpress_import_map ADD CONSTRAINT wordpress_import_map_permalink_outcome_check
     CHECK (permalink_outcome IN ('', 'kept', 'redirect', 'unavailable'));
 
+ALTER TABLE redirects ADD COLUMN IF NOT EXISTS only_when_missing boolean NOT NULL DEFAULT false;
+
 -- +goose Down
+ALTER TABLE redirects DROP COLUMN IF EXISTS only_when_missing;
 ALTER TABLE wordpress_import_map DROP CONSTRAINT IF EXISTS wordpress_import_map_permalink_outcome_check;
 ALTER TABLE wordpress_import_map DROP COLUMN IF EXISTS permalink_outcome;
 DROP INDEX IF EXISTS wordpress_import_map_permalink_scan_run_idx;

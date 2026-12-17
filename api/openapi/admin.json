@@ -14890,6 +14890,10 @@
             "format": "uuid",
             "description": "Set when an entry's URL change created the redirect and no editor has changed it since"
           },
+          "only_when_missing": {
+            "type": "boolean",
+            "description": "Set on a redirect a WordPress import wrote: it applies only where the site would otherwise answer 404. An editor's change clears it"
+          },
           "created_by": {
             "type": [
               "string",
@@ -14925,6 +14929,7 @@
           "match_kind",
           "params",
           "entry_id",
+          "only_when_missing",
           "created_by",
           "created_by_name",
           "hits_30d",
