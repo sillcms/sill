@@ -69,6 +69,22 @@ describe("redactValue", () => {
   test("leaves portable text keys alone", () => {
     expect(redactValue({ _key: "s1", text: "hi" })).toEqual({ _key: "s1", text: "hi" });
   });
+
+  test("an evidence file from the recovery-codes call holds no code", () => {
+    const codes = ["abcdefghijkl", "mnopqrstuvwx"];
+    const result = { status: 200, body: { data: { recovery_codes: codes } } };
+    const dir = mkdtempSync(join(tmpdir(), "vs-evidence-"));
+    try {
+      const file = join(dir, "recovery-codes.json");
+      writeFileSync(file, JSON.stringify(redactValue(result), null, 2));
+      const evidence = readFileSync(file, "utf8");
+      expect(JSON.parse(evidence)).toEqual({ status: 200, body: { data: { recovery_codes: "[redacted]" } } });
+      expect(evidence).not.toContain(codes[0]);
+      expect(evidence).not.toContain(codes[1]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("evidenceFile", () => {
