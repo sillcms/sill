@@ -237,14 +237,13 @@ function FoundationsSheet({ theme }: { theme: KitTheme }) {
       </section>
       <section className="kit-fsec kit-type">
         <h2 className="kit-fcap">Type</h2>
-        <div className="kit-serif-xl">Your words, in serif</div>
-        <div className="kit-serif-body">
-          Newsreader for page titles, and for entry titles and body text in the editor and review, so writers always know which part is
-          the page.
+        <div className="kit-display-xl">Your words, set large</div>
+        <div className="kit-display-body">
+          Schibsted Grotesk throughout: bold for page and entry titles, regular at 19 px for entry text in the editor and review.
         </div>
-        <div className="kit-page-title">Page title · Newsreader 22 regular</div>
-        <div className="kit-ink2">Interface text · Geist 14 regular, 12 px is the floor</div>
-        <div className="kit-mono kit-ink2">/posts/winter-menu · Geist Mono for slugs and paths</div>
+        <div className="kit-page-title">Page title · Schibsted Grotesk 22 bold</div>
+        <div className="kit-ink2">Interface text · Schibsted Grotesk 14 regular, 12 px is the floor</div>
+        <div className="kit-mono kit-ink2">/posts/winter-menu · Fragment Mono for slugs and paths</div>
       </section>
       <section className="kit-fsec">
         <h2 className="kit-fcap">Controls</h2>

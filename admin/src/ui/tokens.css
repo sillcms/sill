@@ -134,10 +134,10 @@
   --sp-48: 48px;
 
   /* Type */
-  /* Newsreader for display headings, Geist for UI, Geist Mono for code, paths and eyebrows. */
-  --font-sans: Geist, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-serif: 'Newsreader Variable', 'Iowan Old Style', Georgia, serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  /* Schibsted Grotesk for display headings and UI, Fragment Mono for code and paths. */
+  --font-sans: 'Schibsted Grotesk Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: 'Fragment Mono', ui-monospace, 'SF Mono', Menlo, monospace;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
