@@ -76,6 +76,10 @@ type Text struct {
 	// FocalX and FocalY are set only by TextsForStorageKeys, like Blurhash.
 	FocalX *float64 `json:"-"`
 	FocalY *float64 `json:"-"`
+	// Width and Height are set only by TextsForStorageKeys; zero when the
+	// file's dimensions are unknown.
+	Width  int `json:"-"`
+	Height int `json:"-"`
 }
 
 type Store struct {
@@ -292,7 +296,7 @@ func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang str
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),
-		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,''),m.focal_x,m.focal_y
+		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,''),m.focal_x,m.focal_y,m.width,m.height
 		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
 		WHERE m.status='live' AND m.storage_key = ANY($1::text[])`, keys, lang, defaultLang)
 	if err != nil {
@@ -302,8 +306,12 @@ func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang str
 	for rows.Next() {
 		var key string
 		var text Text
-		if err := rows.Scan(&key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor, &text.FocalX, &text.FocalY); err != nil {
+		var width, height *int
+		if err := rows.Scan(&key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor, &text.FocalX, &text.FocalY, &width, &height); err != nil {
 			return nil, err
+		}
+		if width != nil && height != nil {
+			text.Width, text.Height = *width, *height
 		}
 		text.Lang = lang
 		out[key] = text

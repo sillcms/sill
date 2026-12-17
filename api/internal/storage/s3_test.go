@@ -132,7 +132,7 @@ func TestS3RoundTripPrefixAndMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prefixed StatObject: %v", err)
 	}
-	if got := object.Metadata.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+	if got := object.Metadata.Get("Cache-Control"); got != "public, max-age=0, must-revalidate" {
 		t.Fatalf("Cache-Control = %q", got)
 	}
 	if object.ContentType != "text/plain" {
@@ -158,7 +158,7 @@ func TestS3RoundTripPrefixAndMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if stat.Size != int64(len(body)) || stat.CacheControl != "public, max-age=31536000, immutable" {
+	if stat.Size != int64(len(body)) || stat.CacheControl != "public, max-age=0, must-revalidate" {
 		t.Fatalf("Stat = %+v", stat)
 	}
 	if err := d.Delete(ctx, "2026/12/file.txt"); err != nil {

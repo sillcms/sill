@@ -1,10 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Copy, Crosshair, Download, FileText, Trash2, X } from 'lucide-react';
+import { Copy, Crosshair, Download, FileText, RefreshCw, Trash2, X } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { errorText } from './api';
 import { applyServerErrors } from './form-errors';
 import { formatShortDate } from './format';
 import {
@@ -18,6 +19,8 @@ import {
   mediaKeys,
   mediaTextQuery,
   mediaUsageQuery,
+  previewURL,
+  replaceMediaFile,
   saveMediaText,
   setFocalPoint,
 } from './media';
@@ -127,6 +130,7 @@ function DetailsBody({
     register,
     handleSubmit,
     reset,
+    resetField,
     setError,
     watch,
     formState: { errors, isDirty, dirtyFields },
@@ -158,13 +162,25 @@ function DetailsBody({
     onError: (err) => applyServerErrors(err, setError, ['alt', 'caption']),
   });
 
+  const fileInput = useRef<HTMLInputElement>(null);
+  const replace = useMutation({
+    meta: { errorToast: false },
+    mutationFn: (file: File) => replaceMediaFile(item.id, file),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(mediaKeys.detail(item.id), { ...item, ...saved });
+      // The replace clears the focal point; unsaved text edits stay.
+      resetField('focal', { defaultValue: focalOf(saved) });
+      void queryClient.invalidateQueries({ queryKey: mediaKeys.lists() });
+    },
+  });
+
   return (
     <form className="ml-panel-b" onSubmit={handleSubmit((values) => save.mutate(values))}>
       {image ? (
         <Controller
           control={control}
           name="focal"
-          render={({ field }) => <FocalPicker src={item.url} value={field.value} onChange={field.onChange} />}
+          render={({ field }) => <FocalPicker src={previewURL(item)} value={field.value} onChange={field.onChange} />}
         />
       ) : (
         <div className="ml-preview ml-preview-doc">
@@ -231,8 +247,35 @@ function DetailsBody({
           <Download size={14} className="ui-icon" aria-hidden />
           Download
         </a>
+        <Button size="sm" disabled={replace.isPending} onClick={() => fileInput.current?.click()}>
+          <RefreshCw size={14} className="ui-icon" aria-hidden />
+          {replace.isPending ? 'Replacing…' : 'Replace file'}
+        </Button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept={item.mime}
+          className="ui-sr"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (file) replace.mutate(file);
+          }}
+        />
         <DeleteFile item={item} usage={usage} onDeleted={onDeleted} />
       </div>
+      {replace.isError && (
+        <p role="alert" className="pg-alert">
+          {errorText(replace.error)}
+        </p>
+      )}
+      {replace.isSuccess && (
+        <p role="status" className="ml-fallback">
+          Pages show the new file once their caches refresh.
+        </p>
+      )}
     </form>
   );
 }

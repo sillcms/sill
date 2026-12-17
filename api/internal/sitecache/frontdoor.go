@@ -46,8 +46,12 @@ const (
 )
 const imageCacheControl = "public, max-age=31536000"
 
-// imageCacheTTL matches the browser's year. It holds because the bytes at a
-// media storage key never change: an upload always gets a new key.
+// mediaCacheControl makes browsers and CDNs revalidate an original, because a
+// replace overwrites the bytes at its key; the ETag keeps that a 304.
+const mediaCacheControl = "public, max-age=0, must-revalidate"
+
+// imageCacheTTL matches the browser's year. A replace overwrites the bytes at
+// a media storage key, and its media:<id> purge drops the cached copies.
 const imageCacheTTL = 365 * 24 * time.Hour
 
 // stale-if-error lets a CDN in front keep serving its copy while the front
@@ -429,7 +433,7 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	mimeType := storage.Sniff(head)
 	c.Set(fiber.HeaderContentType, mimeType)
 	c.Set("X-Content-Type-Options", "nosniff")
-	c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
+	c.Set(fiber.HeaderCacheControl, mediaCacheControl)
 	if mimeType == "application/pdf" {
 		c.Set(fiber.HeaderContentDisposition, "attachment")
 	}

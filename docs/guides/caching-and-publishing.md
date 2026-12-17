@@ -27,8 +27,7 @@ there. For each HTML request the front door:
 Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in
 the page store by their full URL, including the query string that identifies the transformation, and
 serves them with `Cache-Control: public, max-age=31536000`. It keeps each one fresh for that same
-year, because an upload never reuses a file name: changed bytes always get a new `/media/` path and
-so new image URLs. Deleting a media item, or changing its text, still purges its images at once. It passes on only the URLs the site's
+year. Replacing a media file's bytes, deleting the item or changing its text purges its images at once. It passes on only the URLs the site's
 images use: an uploaded media file named by its `/media/` path (the renderer reads it from its
 `CMS_MEDIA_URL`) or a URL under `MEDIA_PUBLIC_URL`, written exactly as the site writes it; one of the
 widths 640, 750, 828, 960, 1080, 1280, 1600 or 1920; WebP at quality 85; and no height. Anything else

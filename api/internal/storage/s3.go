@@ -16,7 +16,10 @@ import (
 )
 
 const s3PartSize = 16 << 20
-const s3CacheControl = "public, max-age=31536000, immutable"
+
+// s3CacheControl makes a public bucket's readers revalidate, because a media
+// replace overwrites the object at the same key.
+const s3CacheControl = "public, max-age=0, must-revalidate"
 
 // S3Config configures one S3-compatible bucket.
 type S3Config struct {
