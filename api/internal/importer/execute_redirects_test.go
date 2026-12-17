@@ -924,3 +924,90 @@ func TestExecuteWorkerAttachmentPermalinkRedirectsToParent(t *testing.T) {
 		t.Fatalf("import report = %+v, want no permalink conflicts", done.ImportReport)
 	}
 }
+
+func TestScanWithEscapedNulPermalinkFinishesAndImportReportsIt(t *testing.T) {
+	s, pool, driver := newStore(t)
+	scan, run := startPermalinkImport(t, s, pool, driver, wxrTestDocument(
+		wxrLinkedPost(10, "post-10", "http://wp.example.com/nul%00/"),
+	))
+	scanned, err := s.Get(t.Context(), scan.ID)
+	if err != nil {
+		t.Fatalf("Get scan: %v", err)
+	}
+	if scanned.Status != "scanned" || len(scanned.Report.Permalinks.Objects) != 1 || scanned.Report.Permalinks.Objects[0].Outcome != "unavailable" {
+		t.Fatalf("scan = %s %+v, want a finished scan with one unavailable mapping", scanned.Status, scanned.Report)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	done, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import: %v", err)
+	}
+	if len(done.ImportReport.PermalinkConflicts) != 1 || !strings.Contains(done.ImportReport.PermalinkConflicts[0].Reason, "escaped character") {
+		t.Fatalf("import report = %+v, want the escaped permalink as a conflict", done.ImportReport)
+	}
+}
+
+func TestSubfolderSiteNoticeReachesScanAndImportReports(t *testing.T) {
+	s, pool, driver := newStore(t)
+	wxr := strings.Replace(wxrTestDocument(wxrAuthorDef(5, "alice", "alice@example.com")),
+		"<wp:base_site_url>http://wp.example.com</wp:base_site_url>", "<wp:base_site_url>http://wp.example.com/news</wp:base_site_url>", 1)
+	scan, run := startPermalinkImport(t, s, pool, driver, wxr)
+	scanned, err := s.Get(t.Context(), scan.ID)
+	if err != nil {
+		t.Fatalf("Get scan: %v", err)
+	}
+	if notices := scanned.Report.Permalinks.Notices; len(notices) != 1 || !strings.Contains(notices[0], "/news/") {
+		t.Fatalf("scan notices = %q, want one naming the folder", notices)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	done, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import: %v", err)
+	}
+	if notices := done.ImportReport.PermalinkNotices; len(notices) != 1 || !strings.Contains(notices[0], "by hand") {
+		t.Fatalf("import notices = %q, want the scan's notice", notices)
+	}
+}
+
+func TestImportFromPreUpgradeScanAsksForRescan(t *testing.T) {
+	s, pool, driver := newStore(t)
+	scan, run := startPermalinkImport(t, s, pool, driver, simplePermalinkWXR())
+	// A scan finished before this upgrade has counts but no objects or notices.
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_runs
+		SET report = report #- '{permalinks,objects}' #- '{permalinks,notices}' WHERE id = $1`, scan.ID); err != nil {
+		t.Fatal(err)
+	}
+	scanned, err := s.Get(t.Context(), scan.ID)
+	if err != nil {
+		t.Fatalf("Get scan: %v", err)
+	}
+	if raw, _ := json.Marshal(scanned.Report.Permalinks); !strings.Contains(string(raw), `"objects":[]`) || !strings.Contains(string(raw), `"notices":[]`) {
+		t.Fatalf("historical scan permalinks = %s, want empty arrays", raw)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	done, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import: %v", err)
+	}
+	if notices := done.ImportReport.PermalinkNotices; len(notices) != 1 || !strings.Contains(notices[0], "scan the export again") {
+		t.Fatalf("import notices = %q, want a rescan notice", notices)
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_runs
+		SET report = report #- '{permalink_conflicts}' #- '{permalink_notices}' WHERE id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	historical, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get historical import: %v", err)
+	}
+	if raw, _ := json.Marshal(historical.ImportReport); !strings.Contains(string(raw), `"permalink_conflicts":[]`) || !strings.Contains(string(raw), `"permalink_notices":[]`) {
+		t.Fatalf("historical import report = %s, want empty arrays", raw)
+	}
+}

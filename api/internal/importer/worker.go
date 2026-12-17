@@ -102,6 +102,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	}
 	report := state.report()
 	report.Permalinks.Objects = mappings
+	report.Permalinks.Notices = permalinkNotices(sourceRef)
 	report.Permalinks.Kept, report.Permalinks.NeedRedirect = permalinkEntryCounts(mappings)
 	if err := w.finishScan(ctx, job.Args.RunID, sourceRef, report, mappings); err != nil {
 		return w.fail(ctx, job, stageError{"could not record the scan report", err})

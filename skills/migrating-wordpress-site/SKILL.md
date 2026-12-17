@@ -232,3 +232,9 @@ The sitemap index must list each language sitemap, and the language sitemap must
 - Comments do not carry over until Sill has a native comment model and [#474](https://github.com/sillcms/sill/issues/474) lands.
 - Custom post types do not carry over until [#6](https://github.com/sillcms/sill/issues/6) ships per-type tables and their importer lands in [#475](https://github.com/sillcms/sill/issues/475). Do not fold them into posts or pages.
 - Plugin behavior without a shipped Sill equivalent does not carry over. `wordpress-plugin-port` either maps it to a native boundary or records the gap; installing the WordPress plugin on Sill is not possible.
+
+## Known limits
+
+- **Escaped permalinks.** A WordPress link whose path escapes a separator, a percent sign, a query or fragment mark, a control character or an invalid byte (for example `%2F` or `%00`) is reported `unavailable` with that reason, and no redirect is written for it. Escaped UTF-8 letters in slugs are fine. Check each such address on the old site and add a redirect by hand if it matters.
+- **WordPress in a subfolder.** When the exported site lives below the domain root (for example `https://example.com/news`), author, category and tag archive sources are still mapped as if the site were at the root. The scan report's `permalinks.notices` and the import report's `permalink_notices` say so; check those archive redirects by hand. Post, page and attachment sources come from each object's own link and keep the folder.
+- **Scans made before permalink mappings.** A scan finished before Sill kept WordPress permalinks has no `permalinks.objects`, so an import started from it writes no redirects. Its import report says so in `permalink_notices`; scan the export again and import from the new scan. Older reports answer empty arrays for the newer fields.

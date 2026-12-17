@@ -2,9 +2,13 @@ package importer
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestInferPermalinkCommonStructures(t *testing.T) {
@@ -224,5 +228,115 @@ func TestScanPermalinkMappingsUnsafeAndPlainSources(t *testing.T) {
 	}
 	if got := bySource["41"]; got.Outcome != "unavailable" || got.SourcePath != "//unsafe/" || !strings.Contains(got.Reason, "safe site path") {
 		t.Fatalf("unsafe mapping = %+v", got)
+	}
+}
+
+func categoryMappings(t *testing.T, defs ...string) map[string]PermalinkMapping {
+	t.Helper()
+	mappings, err := scanPermalinkMappings(context.Background(), strings.NewReader(wxrTestDocument(defs...)), "http://wp.example.com")
+	if err != nil {
+		t.Fatalf("scanPermalinkMappings: %v", err)
+	}
+	out := map[string]PermalinkMapping{}
+	for _, m := range mappings {
+		out[m.SourceID] = m
+	}
+	return out
+}
+
+func TestScanPermalinkMappingsBoundsCategoryAncestry(t *testing.T) {
+	var deep []string
+	for i := range maxCategoryAncestry + 2 {
+		parent := ""
+		if i > 0 {
+			parent = fmt.Sprintf("c%d", i-1)
+		}
+		deep = append(deep, wxrCategoryDef(100+i, fmt.Sprintf("c%d", i), parent))
+	}
+	byID := categoryMappings(t, deep...)
+	if got := byID[strconv.Itoa(100+maxCategoryAncestry-1)]; got.Outcome != permalinkRedirectOutcome || strings.Count(got.SourcePath, "/") != maxCategoryAncestry+2 {
+		t.Fatalf("category %d levels deep = %+v, want a redirect from its full path", maxCategoryAncestry, got)
+	}
+	for _, id := range []int{100 + maxCategoryAncestry, 100 + maxCategoryAncestry + 1} {
+		if got := byID[strconv.Itoa(id)]; got.Outcome != permalinkUnavailableOutcome || got.SourcePath != "" || !strings.Contains(got.Reason, "nested more than") {
+			t.Fatalf("category beyond the depth bound = %+v, want unavailable with a reason", got)
+		}
+	}
+
+	long := strings.Repeat("x", 200)
+	var wide []string
+	for i := range 12 {
+		parent := ""
+		if i > 0 {
+			parent = fmt.Sprintf("%s%d", long, i-1)
+		}
+		wide = append(wide, wxrCategoryDef(200+i, fmt.Sprintf("%s%d", long, i), parent))
+	}
+	byID = categoryMappings(t, wide...)
+	if got := byID["211"]; got.Outcome != permalinkUnavailableOutcome || !strings.Contains(got.Reason, "longer than") {
+		t.Fatalf("category with an over-long path = %+v, want unavailable with a reason", got)
+	}
+
+	byID = categoryMappings(t, wxrCategoryDef(301, "a", "b"), wxrCategoryDef(302, "b", "c"), wxrCategoryDef(303, "c", "b"))
+	for _, id := range []string{"301", "302", "303"} {
+		if got := byID[id]; got.Outcome != permalinkUnavailableOutcome || !strings.Contains(got.Reason, "loops") {
+			t.Fatalf("category %s in a parent cycle = %+v, want unavailable with a reason", id, got)
+		}
+	}
+}
+
+func TestPermalinkMappingsStopOnCancel(t *testing.T) {
+	data := newPermalinkScanData()
+	data.addTerm(permalinkTerm{kind: "category", sourceID: "1", nicename: "news", defined: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := data.mappings(ctx, "http://wp.example.com"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("mappings after cancel = %v, want context.Canceled", err)
+	}
+}
+
+func TestScanPermalinkMappingsEscapedSources(t *testing.T) {
+	links := map[int]string{
+		50: "http://wp.example.com/a%2Fb/",
+		51: "http://wp.example.com/nul%00/",
+		52: "http://wp.example.com/bad%FF/",
+		53: "http://wp.example.com/pct%25/",
+		54: "http://wp.example.com/2024/01/%d7%a9%d7%9c%d7%95%d7%9d/",
+	}
+	var items []string
+	for id, link := range links {
+		items = append(items, wxrLinkedPost(id, fmt.Sprintf("post-%d", id), link))
+	}
+	byID := categoryMappings(t, items...)
+	for _, id := range []string{"50", "51", "52", "53"} {
+		got := byID[id]
+		if got.Outcome != permalinkUnavailableOutcome || !strings.Contains(got.Reason, "escaped character") {
+			t.Errorf("escaped link %s = %+v, want unavailable with a reason", links[mustAtoi(t, id)], got)
+		}
+		if strings.ContainsRune(got.SourcePath, 0) || !utf8.ValidString(got.SourcePath) {
+			t.Errorf("escaped link %s kept source path %q, which PostgreSQL text refuses", id, got.SourcePath)
+		}
+	}
+	if got := byID["54"]; got.Outcome != permalinkRedirectOutcome || got.SourcePath != "/2024/01/שלום/" {
+		t.Errorf("escaped UTF-8 slug = %+v, want a redirect from the decoded path", got)
+	}
+}
+
+func mustAtoi(t *testing.T, s string) int {
+	t.Helper()
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestPermalinkNoticesForSubfolderSite(t *testing.T) {
+	if got := permalinkNotices("https://example.com"); len(got) != 0 {
+		t.Fatalf("root site notices = %q, want none", got)
+	}
+	got := permalinkNotices("https://example.com/news")
+	if len(got) != 1 || !strings.Contains(got[0], "/news/") || !strings.Contains(got[0], "by hand") {
+		t.Fatalf("subfolder site notices = %q, want one naming the folder", got)
 	}
 }

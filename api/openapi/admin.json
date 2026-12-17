@@ -12758,7 +12758,8 @@
                 "required": [
                   "kept",
                   "need_redirect",
-                  "objects"
+                  "objects",
+                  "notices"
                 ],
                 "properties": {
                   "kept": {
@@ -12823,6 +12824,13 @@
                         }
                       }
                     }
+                  },
+                  "notices": {
+                    "type": "array",
+                    "description": "Cautions about the whole mapping to check by hand, such as a site exported from a folder below the domain root, whose author, category and tag archive addresses are mapped as if at the root",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               }
@@ -12835,6 +12843,7 @@
               "redirects_created",
               "redirects_skipped",
               "permalink_conflicts",
+              "permalink_notices",
               "users_created",
               "users_existing",
               "account_follow_up",
@@ -12861,6 +12870,13 @@
               "redirects_skipped": {
                 "type": "integer",
                 "description": "Moved permalinks whose exact redirect already existed and was left unchanged"
+              },
+              "permalink_notices": {
+                "type": "array",
+                "description": "Cautions about the permalink redirects to act on: the scan's own notices, and a request to scan again when the scan was made before Sill kept WordPress permalinks and so gave the import no redirects to write",
+                "items": {
+                  "type": "string"
+                }
               },
               "permalink_conflicts": {
                 "type": "array",

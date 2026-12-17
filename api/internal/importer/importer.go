@@ -78,11 +78,13 @@ type UnsupportedItem struct {
 // permalink either matches the path Sill would serve them at (kept) or does
 // not (need_redirect). Objects carries the exact mapping for every public
 // object class the import knows: entries, categories, tags, authors and
-// attachments.
+// attachments. Notices are cautions about the whole mapping that an
+// administrator should check by hand.
 type PermalinkReport struct {
 	Kept         int                `json:"kept"`
 	NeedRedirect int                `json:"need_redirect"`
 	Objects      []PermalinkMapping `json:"objects"`
+	Notices      []string           `json:"notices"`
 }
 
 // Report is what a finished scan counted. UnsupportedPostTypes maps each
@@ -158,6 +160,7 @@ type ImportReport struct {
 	RedirectsCreated   int                 `json:"redirects_created"`
 	RedirectsSkipped   int                 `json:"redirects_skipped"`
 	PermalinkConflicts []PermalinkConflict `json:"permalink_conflicts"`
+	PermalinkNotices   []string            `json:"permalink_notices"`
 	UsersCreated       int                 `json:"users_created"`
 	UsersExisting      int                 `json:"users_existing"`
 	AccountFollowUp    []AccountFollowUp   `json:"account_follow_up"`

@@ -174,7 +174,7 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	units, refs := prepareImportUnits(doc, lang)
 	refs.languages = langs
 	refs.uploadedBy = createdBy
-	redirectMappings, err := loadImportRedirectMappings(ctx, w.pool, scanRunID)
+	redirectMappings, permalinkNotices, err := loadImportRedirectMappings(ctx, w.pool, scanRunID)
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not load the permalink mappings", err})
 	}
@@ -185,6 +185,7 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not load the import checkpoint", err})
 	}
+	state.report.PermalinkNotices = permalinkNotices
 	if err := w.hydrateImportTargets(ctx, sourceRef, refs); err != nil {
 		return w.fail(ctx, job, stageError{"could not load the WordPress-ID map", err})
 	}
@@ -286,7 +287,7 @@ func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef stri
 }
 
 func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UUID) (*executeState, error) {
-	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}, MenuErrors: []MenuError{}, MenuItemErrors: []MenuItemError{}, PermalinkConflicts: []PermalinkConflict{}}}
+	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}, MenuErrors: []MenuError{}, MenuItemErrors: []MenuItemError{}, PermalinkConflicts: []PermalinkConflict{}, PermalinkNotices: []string{}}}
 	var raw []byte
 	err := w.pool.QueryRow(ctx, `SELECT elements_done, state FROM wordpress_import_checkpoints WHERE run_id = $1`, runID).
 		Scan(&state.done, &raw)
@@ -687,20 +688,25 @@ func (w *ExecuteWorker) processUnit(ctx context.Context, tx pgx.Tx, runID uuid.U
 // loadImportRedirectMappings reads the frozen report of the scan this import
 // was started from. The import map also records each object's latest mapping,
 // but a newer scan of the same site must not change the mapping an older,
-// already queued import executes.
-func loadImportRedirectMappings(ctx context.Context, pool *pgxpool.Pool, scanRunID *uuid.UUID) ([]importRedirectMapping, error) {
+// already queued import executes. It also returns the notices the import
+// report carries about those mappings.
+func loadImportRedirectMappings(ctx context.Context, pool *pgxpool.Pool, scanRunID *uuid.UUID) ([]importRedirectMapping, []string, error) {
 	out := []importRedirectMapping{}
 	if scanRunID == nil {
-		return out, nil
+		return out, []string{}, nil
 	}
 	var raw json.RawMessage
 	err := pool.QueryRow(ctx, `SELECT report FROM wordpress_import_runs WHERE id = $1 AND mode = 'scan'`, *scanRunID).Scan(&raw)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var report Report
 	if err := json.Unmarshal(raw, &report); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	notices := append([]string{}, report.Permalinks.Notices...)
+	if report.Permalinks.Objects == nil {
+		notices = append(notices, rescanNotice)
 	}
 	for _, object := range report.Permalinks.Objects {
 		objectKind, objectSourceID, ok := permalinkMappingObject(object)
@@ -718,8 +724,12 @@ func loadImportRedirectMappings(ctx context.Context, pool *pgxpool.Pool, scanRun
 			objectSourceID: objectSourceID,
 		})
 	}
-	return out, nil
+	return out, notices, nil
 }
+
+// rescanNotice is the import report's note for a scan made before Sill
+// recorded permalink mappings: its report has counts but nothing to write.
+const rescanNotice = "this scan was made before Sill kept WordPress permalinks, so the import wrote no redirects; scan the export again and import from the new scan to get them"
 
 func permalinkMappingObject(object PermalinkMapping) (kind, sourceID string, ok bool) {
 	switch object.Kind {

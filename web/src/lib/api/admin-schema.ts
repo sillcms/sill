@@ -3346,6 +3346,8 @@ export interface components {
                         /** @description The WordPress post permalink structure inferred from this link, using tokens such as %year% and %postname% */
                         structure?: string;
                     }[];
+                    /** @description Cautions about the whole mapping to check by hand, such as a site exported from a folder below the domain root, whose author, category and tag archive addresses are mapped as if at the root */
+                    notices: string[];
                 };
             };
             /** @description What an import run wrote; present once it has finished */
@@ -3354,6 +3356,8 @@ export interface components {
                 redirects_created: number;
                 /** @description Moved permalinks whose exact redirect already existed and was left unchanged */
                 redirects_skipped: number;
+                /** @description Cautions about the permalink redirects to act on: the scan's own notices, and a request to scan again when the scan was made before Sill kept WordPress permalinks and so gave the import no redirects to write */
+                permalink_notices: string[];
                 /** @description Permalinks the import deliberately did not write because the mapping was unsafe, unavailable, collided with an existing redirect, or had no public imported destination */
                 permalink_conflicts: {
                     /** @enum {string} */

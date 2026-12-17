@@ -6,10 +6,20 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gocms/api/internal/redirects"
+)
+
+// Bounds on a category's parent chain. WordPress itself puts no limit on
+// nesting, so an export could otherwise make the scan walk and copy chains
+// of any depth for every category.
+const (
+	maxCategoryAncestry   = 64
+	maxPermalinkSourceLen = 2048
 )
 
 const (
@@ -148,7 +158,7 @@ func scanPermalinkMappings(ctx context.Context, r io.Reader, sourceRef string) (
 			}
 		case xml.EndElement:
 			if t.Name.Local == "channel" {
-				return data.mappings(sourceRef), nil
+				return data.mappings(ctx, sourceRef)
 			}
 		}
 	}
@@ -241,7 +251,7 @@ func (d *permalinkScanData) addItem(item wxrItem) {
 	}
 }
 
-func (d *permalinkScanData) mappings(sourceRef string) []PermalinkMapping {
+func (d *permalinkScanData) mappings(ctx context.Context, sourceRef string) ([]PermalinkMapping, error) {
 	siteHost := ""
 	if u, err := url.Parse(sourceRef); err == nil {
 		siteHost = strings.ToLower(u.Hostname())
@@ -264,11 +274,16 @@ func (d *permalinkScanData) mappings(sourceRef string) []PermalinkMapping {
 			ObjectSourceID:  a.sourceID,
 		})
 	}
-	for _, key := range d.termOrder {
+	for i, key := range d.termOrder {
+		if i%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		t := d.terms[key]
-		sourcePath := wordpressTermSourcePath(*t, d.terms)
+		sourcePath, reason := wordpressTermSourcePath(*t, d.terms)
 		destination := wordpressTermDestinationPath(t.kind, t.sourceID, t.nicename)
-		outcome, reason := permalinkScanOutcome(sourcePath, destination, "")
+		outcome, reason := permalinkScanOutcome(sourcePath, destination, reason)
 		out = append(out, PermalinkMapping{
 			Kind:            t.kind,
 			SourceID:        t.sourceID,
@@ -286,7 +301,7 @@ func (d *permalinkScanData) mappings(sourceRef string) []PermalinkMapping {
 	for _, attachment := range d.attachments {
 		out = append(out, d.wordpressAttachmentMapping(attachment, siteHost))
 	}
-	return out
+	return out, nil
 }
 
 func wordpressEntryMapping(entry permalinkEntry, siteHost string) PermalinkMapping {
@@ -349,27 +364,39 @@ func wordpressTermDestinationPath(kind, sourceID, nicename string) string {
 	return "/" + kind + "/" + importSlug(nicename, "term-"+sourceID) + "/"
 }
 
-func wordpressTermSourcePath(t permalinkTerm, terms map[string]*permalinkTerm) string {
+// wordpressTermSourcePath returns a term's WordPress archive path. A category's
+// path holds its whole parent chain; a chain that loops, or is deeper or longer
+// than the bounds above, gets a reason instead of a path.
+func wordpressTermSourcePath(t permalinkTerm, terms map[string]*permalinkTerm) (string, string) {
 	if t.kind == "tag" {
-		return "/tag/" + t.nicename + "/"
+		return "/tag/" + t.nicename + "/", ""
 	}
 	parts := []string{t.nicename}
+	size := len("/category/") + len(t.nicename) + 1
 	seen := map[string]bool{termRefKey(t.kind, t.nicename): true}
 	parent := t.parentNicename
 	for parent != "" {
 		key := termRefKey(t.kind, parent)
 		if seen[key] {
-			break
+			return "", "the category's parent chain loops back to itself"
+		}
+		if len(parts) == maxCategoryAncestry {
+			return "", fmt.Sprintf("the category is nested more than %d levels deep", maxCategoryAncestry)
+		}
+		size += len(parent) + 1
+		if size > maxPermalinkSourceLen {
+			return "", fmt.Sprintf("the category's path is longer than %d bytes", maxPermalinkSourceLen)
 		}
 		seen[key] = true
-		parts = append([]string{parent}, parts...)
+		parts = append(parts, parent)
 		parentTerm, ok := terms[key]
 		if !ok {
 			break
 		}
 		parent = parentTerm.parentNicename
 	}
-	return "/category/" + strings.Join(parts, "/") + "/"
+	slices.Reverse(parts)
+	return "/category/" + strings.Join(parts, "/") + "/", ""
 }
 
 func permalinkEntryCounts(mappings []PermalinkMapping) (kept, needRedirect int) {
@@ -387,6 +414,9 @@ func permalinkEntryCounts(mappings []PermalinkMapping) (kept, needRedirect int) 
 }
 
 func permalinkScanOutcome(sourcePath, destinationPath, reason string) (string, string) {
+	if reason == "" && hasUnmatchableEscape(sourcePath) {
+		reason = escapedPermalinkReason
+	}
 	if reason == "" && !redirects.ValidExactSitePath(sourcePath) {
 		reason = "the permalink path cannot be represented as an exact redirect"
 	}
@@ -411,6 +441,11 @@ func wordpressSourcePath(raw, siteHost string) (string, string) {
 	if u.Host != "" && siteHost != "" && !strings.EqualFold(u.Hostname(), siteHost) {
 		return "", "the permalink is not on the exported site"
 	}
+	if escaped := u.EscapedPath(); hasUnmatchableEscape(escaped) || !utf8.ValidString(u.Path) {
+		// The decoded path would name a different address, or hold bytes
+		// PostgreSQL text refuses, so the report keeps the escaped form.
+		return escaped, escapedPermalinkReason
+	}
 	path := u.Path
 	if path == "" {
 		path = "/"
@@ -422,4 +457,49 @@ func wordpressSourcePath(raw, siteHost string) (string, string) {
 		return path, "the permalink path is not a safe site path"
 	}
 	return path, ""
+}
+
+const escapedPermalinkReason = "the permalink has an escaped character (such as %2F or %00) that a redirect cannot match; add a redirect by hand if the address matters"
+
+// hasUnmatchableEscape reports whether path has a %XX escape for a byte that
+// changes the path's meaning once decoded: a separator, a percent sign, a
+// query or fragment mark, or a control character. Escaped UTF-8 letters,
+// common in WordPress slugs, are fine.
+func hasUnmatchableEscape(path string) bool {
+	for i := 0; i+2 < len(path); i++ {
+		if path[i] != '%' || !isHex(path[i+1]) || !isHex(path[i+2]) {
+			continue
+		}
+		b := unhex(path[i+1])<<4 | unhex(path[i+2])
+		if b < 0x20 || b == 0x7f || strings.IndexByte("/\\%?#", b) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+func unhex(c byte) byte {
+	switch {
+	case c <= '9':
+		return c - '0'
+	case c <= 'F':
+		return c - 'A' + 10
+	default:
+		return c - 'a' + 10
+	}
+}
+
+// permalinkNotices returns the scan report's cautions for the exported site
+// at sourceRef. Author and taxonomy archive paths are built at the site root,
+// so a site under a path (https://example.com/news) needs them checked.
+func permalinkNotices(sourceRef string) []string {
+	notices := []string{}
+	if u, err := url.Parse(sourceRef); err == nil && strings.Trim(u.Path, "/") != "" {
+		notices = append(notices, "the WordPress site is under "+u.EscapedPath()+"/: author, category and tag archive addresses are mapped as if the site were at the domain root, so check those redirects by hand")
+	}
+	return notices
 }
