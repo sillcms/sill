@@ -62,7 +62,10 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 
 These admin routes have no feature file. Add one before relying on the map for them.
 
-- `admin/src/routes/_app/account.tsx` (profile and appearance)
+- `admin/src/routes/_app/account/index.tsx` (profile and appearance)
+- `admin/src/routes/_app/account/sessions.tsx` (signed-in devices)
+- `admin/src/routes/_app/account/login-history.tsx` (sign-in history)
+- `admin/src/routes/_app/account/sign-in.tsx` (password)
 - `admin/src/routes/_app/notifications.tsx` (inbox and email preferences)
 - `admin/src/routes/_app/calendar.tsx` (publishing calendar)
 - `admin/src/routes/_app/integrations.tsx` (integration directory)
