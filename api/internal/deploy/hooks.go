@@ -295,7 +295,7 @@ func (s *HookStore) insertRunAndJob(ctx context.Context, tx pgx.Tx, in hookEnque
 	}
 	var runID int64
 	err := tx.QueryRow(ctx, `INSERT INTO deploys (status, kind, hook_name, actor_id, summary)
-		VALUES ('running', $1, $2, (SELECT id FROM users WHERE id = $3), $4) RETURNING id`,
+		VALUES ('running', $1, $2, (SELECT id FROM users WHERE id = $3 FOR KEY SHARE), $4) RETURNING id`,
 		KindHook, in.name, in.actorID, in.summary).Scan(&runID)
 	if err != nil {
 		return fmt.Errorf("record deploy hook %s run: %w", in.name, err)

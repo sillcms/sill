@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/testdb"
@@ -363,5 +364,51 @@ func TestHookWorkerSkipsHookDisabledAfterQueueing(t *testing.T) {
 	}
 	if run.Status != "failed" || run.FinishedAt == nil {
 		t.Fatalf("run = %+v, want finished as failed", run)
+	}
+}
+
+func TestHookRunQueuesWhenActorIsDeletedConcurrently(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	editor, err := auth.NewStore(pool).CreateUser(ctx, "hook-actor-"+time.Now().Format("150405.000000000")+"@example.test", "Leaving Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	store := deploy.NewHookStore(pool, hookJobsClient(t, pool), hookConfigs("http://127.0.0.1:1/hook"))
+	var before int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM deploys WHERE kind = 'hook' AND hook_name = 'backup'`).Scan(&before); err != nil {
+		t.Fatalf("count hook rows: %v", err)
+	}
+
+	del, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin deletion: %v", err)
+	}
+	defer func() { _ = del.Rollback(ctx) }()
+	if _, err := del.Exec(ctx, `DELETE FROM users WHERE id = $1`, editor.ID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- store.Run(ctx, "backup", &editor.ID) }()
+	time.Sleep(300 * time.Millisecond)
+	if err := del.Commit(ctx); err != nil {
+		t.Fatalf("commit deletion: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run after concurrent user deletion: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not finish after the deletion committed")
+	}
+	var rows, jobs int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM deploys WHERE kind = 'hook' AND hook_name = 'backup'),
+		(SELECT count(*) FROM river_job WHERE kind = 'deploy_hook')`).Scan(&rows, &jobs); err != nil {
+		t.Fatalf("count rows and jobs: %v", err)
+	}
+	if rows-before != 1 || jobs < 1 {
+		t.Fatalf("hook rows added = %d, hook jobs = %d, want 1 row and a queued job", rows-before, jobs)
 	}
 }
