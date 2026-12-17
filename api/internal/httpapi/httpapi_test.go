@@ -14,6 +14,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"gocms/api/internal/analytics"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
@@ -65,6 +66,7 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 		Previews:     previews.NewStore(pool),
 		Integrations: integrations.NewStore(pool),
 		Settings:     settingsStore,
+		Analytics:    analytics.NewStore(pool),
 		SiteSettings: settingsStore,
 	}
 	for _, opt := range opts {

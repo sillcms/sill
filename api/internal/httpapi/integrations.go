@@ -74,10 +74,16 @@ func registerIntegrationRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, analyticsStatus{
+		status := analyticsStatus{
 			Connected: analytics.Provider != nil,
 			Provider:  analytics.Provider,
 			APIKeySet: d.AnalyticsAPIKeySet,
-		})
+		}
+		if analytics.Provider != nil && analytics.SiteID != nil {
+			if status.LastVisitAt, err = d.Analytics.LastVisitAt(c.Context(), *analytics.SiteID); err != nil {
+				return err
+			}
+		}
+		return sendData(c, fiber.StatusOK, status)
 	})
 }
