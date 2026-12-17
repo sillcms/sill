@@ -979,10 +979,13 @@ func publicSitePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *i
 			break
 		}
 	}
+	if redirects.RendererOwnedFilePath(path, refs.languages) {
+		return true, nil
+	}
 	for _, language := range refs.languages {
 		home := redirects.HomePath(language.Code, refs.languages)
 		blog := redirects.BlogPath(language.Code, refs.languages)
-		if path == home || path == blog || path == redirects.FirstPageAliasPath(blog) {
+		if path == home || strings.TrimSuffix(path, "/") == home+"search" || path == blog || path == strings.TrimSuffix(blog, "/") || path == redirects.FirstPageAliasPath(blog) {
 			return true, nil
 		}
 		served, err := blogArchivePageServedTx(ctx, tx, path, blog, language.Code, defaultLang)

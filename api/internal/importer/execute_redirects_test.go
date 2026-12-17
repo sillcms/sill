@@ -720,6 +720,94 @@ func TestExecuteWorkerPermalinkLiveArchiveCollisionIsReported(t *testing.T) {
 	}
 }
 
+func TestExecuteWorkerPermalinkSearchCollisionIsReported(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+	}{
+		{name: "default language", source: "/search/"},
+		{name: "localized search", source: "/zz/search/"},
+		{name: "default canonical alias", source: "/search"},
+		{name: "localized canonical alias", source: "/zz/search"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, pool, driver := newStore(t)
+			if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, is_default) VALUES ('zz', 'zz', false)`); err != nil {
+				t.Fatalf("insert language: %v", err)
+			}
+			t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "zz") })
+			scan, run := startPermalinkImport(t, s, pool, driver, wxrTestDocument(
+				wxrLinkedPost(10, "search", "http://wp.example.com"+tc.source),
+			))
+			scanned, err := s.Get(t.Context(), scan.ID)
+			if err != nil {
+				t.Fatalf("Get scan: %v", err)
+			}
+			if scanned.Report == nil || len(scanned.Report.Permalinks.Objects) != 1 {
+				t.Fatalf("scan report = %+v, want one post mapping", scanned.Report)
+			}
+			mapping := scanned.Report.Permalinks.Objects[0]
+			if mapping.Outcome != "redirect" || mapping.SourcePath != tc.source || mapping.DestinationPath != "/blog/search/" {
+				t.Fatalf("post mapping = %+v, want %s -> /blog/search/", mapping, tc.source)
+			}
+			if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+				t.Fatalf("execute job: %v", err)
+			}
+			if target, exists := redirectRows(t, pool)[tc.source]; exists {
+				t.Errorf("redirect %s -> %s shadows the public search page", tc.source, target)
+			}
+			done, err := s.Get(t.Context(), run.ID)
+			if err != nil {
+				t.Fatalf("Get import: %v", err)
+			}
+			if done.ImportReport == nil || len(done.ImportReport.PermalinkConflicts) != 1 {
+				t.Fatalf("import report = %+v, want one search collision", done.ImportReport)
+			}
+			conflict := done.ImportReport.PermalinkConflicts[0]
+			if conflict.SourcePath != tc.source || conflict.DestinationPath != "/blog/search/" || !strings.Contains(conflict.Reason, "already served") {
+				t.Fatalf("search conflict = %+v", conflict)
+			}
+		})
+	}
+}
+
+func TestExecuteWorkerPermalinkRendererOwnedPathsAreReported(t *testing.T) {
+	s, pool, driver := newStore(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, is_default) VALUES ('zz', 'zz', false)`); err != nil {
+		t.Fatalf("insert language: %v", err)
+	}
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "zz") })
+	sources := []string{"/blog", "/zz/blog", "/rss-en.xml", "/rss-zz.xml", "/sitemap-en.xml", "/sitemap-index.xml", "/robots.txt"}
+	items := make([]string, len(sources))
+	for i, source := range sources {
+		items[i] = wxrLinkedPost(10+i, fmt.Sprintf("owned-%d", i), "http://wp.example.com"+source)
+	}
+	_, run := startPermalinkImport(t, s, pool, driver, wxrTestDocument(items...))
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	rows := redirectRows(t, pool)
+	done, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import: %v", err)
+	}
+	if done.ImportReport == nil {
+		t.Fatal("import report is missing")
+	}
+	reported := map[string]bool{}
+	for _, conflict := range done.ImportReport.PermalinkConflicts {
+		reported[conflict.SourcePath] = true
+	}
+	for _, source := range sources {
+		if target, exists := rows[source]; exists {
+			t.Errorf("redirect %s -> %s shadows a path the renderer owns", source, target)
+		}
+		if !reported[source] {
+			t.Errorf("%s is not listed in permalink_conflicts", source)
+		}
+	}
+}
+
 func TestExecuteWorkerPasswordProtectedPermalinkIsAnUnavailableConflict(t *testing.T) {
 	s, pool, driver := newStore(t)
 	scan, run := startPermalinkImport(t, s, pool, driver, wxrTestDocument(

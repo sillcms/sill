@@ -61,3 +61,25 @@ func FeedPath(lang string) string {
 func SitemapPath(lang string) string {
 	return "/sitemap-" + lang + ".xml"
 }
+
+// SitemapIndexPath is the address web/src/pages/sitemap-index.xml.ts serves.
+const SitemapIndexPath = "/sitemap-index.xml"
+
+// RobotsPath is the address web/src/pages/robots.txt.ts serves.
+const RobotsPath = "/robots.txt"
+
+// RendererOwnedFilePath reports whether path is a feed, sitemap or robots.txt
+// address the public renderer serves for langs. The comparison is exact, like
+// the redirect matcher's, apart from one tolerated trailing slash.
+func RendererOwnedFilePath(path string, langs []Language) bool {
+	path = strings.TrimSuffix(path, "/")
+	if path == SitemapIndexPath || path == RobotsPath {
+		return true
+	}
+	for _, l := range langs {
+		if path == FeedPath(l.Code) || path == SitemapPath(l.Code) {
+			return true
+		}
+	}
+	return false
+}
