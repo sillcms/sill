@@ -189,14 +189,14 @@ const neutrals: Record<KitTheme, Array<{ name: string; hex: string; swatch: stri
     { name: 'Foreground', hex: '#241c4a', swatch: 'ink' },
   ],
   dark: [
-    { name: 'Page', hex: '#1c1538', swatch: 'page' },
-    { name: 'Panel', hex: '#251d47', swatch: 'bg' },
-    { name: 'Sidebar', hex: '#17112f', swatch: 'side' },
-    { name: 'Raised', hex: '#2e2559', swatch: 'muted' },
-    { name: 'Icon', hex: '#7c739f', swatch: 'icon' },
-    { name: 'Muted text', hex: '#a9a0cc', swatch: 'mut' },
-    { name: 'Body', hex: '#e2dcf7', swatch: 'ink2' },
-    { name: 'Foreground', hex: '#f3efff', swatch: 'ink' },
+    { name: 'Page', hex: '#1e1e1f', swatch: 'page' },
+    { name: 'Panel', hex: '#262628', swatch: 'bg' },
+    { name: 'Sidebar', hex: '#1b1b1c', swatch: 'side' },
+    { name: 'Raised', hex: '#2f2f31', swatch: 'muted' },
+    { name: 'Icon', hex: '#8f8d88', swatch: 'icon' },
+    { name: 'Muted text', hex: '#a8a6a1', swatch: 'mut' },
+    { name: 'Body', hex: '#d6d4cf', swatch: 'ink2' },
+    { name: 'Foreground', hex: '#eceae6', swatch: 'ink' },
   ],
 };
 
