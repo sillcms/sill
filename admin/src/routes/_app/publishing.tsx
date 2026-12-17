@@ -222,17 +222,22 @@ function HistoryCard({ role, watchUntil, onQueued }: { role: string; watchUntil:
   });
 
   const runs = query.data?.runs;
-  // Without the event stream nothing else says a run finished, so the live
-  // card and each hook's last run refresh when polling sees the run end.
-  const running = runs ? hasRunningRun(runs) : false;
-  const wasRunning = useRef(false);
+  // Without the event stream nothing else says a run finished. A run that
+  // starts and ends between polls never appears as running, so the live card
+  // and each hook's last run refresh when the newest finished run changes.
+  const newestFinished = runs?.find((run) => run.status !== 'running')?.id;
+  const seenHistory = useRef(false);
+  const lastFinished = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (wasRunning.current && !running && !eventsLive) {
+    if (!runs) return;
+    if (!seenHistory.current) {
+      seenHistory.current = true;
+    } else if (newestFinished !== lastFinished.current && !eventsLive) {
       void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
       void queryClient.invalidateQueries({ queryKey: deployKeys.hooks() });
     }
-    wasRunning.current = running;
-  }, [running, eventsLive, queryClient]);
+    lastFinished.current = newestFinished;
+  }, [runs, newestFinished, eventsLive, queryClient]);
   return (
     <Card title="History" description="Every publish, republish, cache clear and hook run, newest first.">
       {query.isError && !runs ? (
