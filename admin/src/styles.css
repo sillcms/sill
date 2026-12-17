@@ -133,8 +133,6 @@ a:where(:not([class])) {
 .auth-card h1 {
   margin: 0;
   font-size: 20px;
-  font-weight: 600;
-  letter-spacing: 0;
 }
 
 .auth-card p {

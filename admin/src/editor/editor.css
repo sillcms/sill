@@ -73,7 +73,7 @@
   display: none;
 }
 
-/* Title: borderless serif, one line that wraps as it grows. */
+/* Title: borderless, one line that wraps as it grows. */
 .ed-title {
   display: block;
   width: 100%;
@@ -263,7 +263,7 @@
   background: var(--line);
 }
 
-/* Body: serif, no frame; the formatting bar floats in only while writing. */
+/* Body: no frame; the formatting bar floats in only while writing. */
 .ed .body-editor {
   border: 0;
   background: transparent;
@@ -1025,6 +1025,7 @@
 
 .ed-thread-state {
   font-size: var(--text-xs);
+  font-weight: 600;
   color: var(--sub);
   text-transform: uppercase;
   letter-spacing: 0.04em;
