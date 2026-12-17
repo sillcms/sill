@@ -78,7 +78,7 @@ func TestSiteServesMediaWithRevalidatingHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}

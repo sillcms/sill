@@ -265,7 +265,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		defer in.Close()
+		defer func() { _ = in.Close() }()
 		u, _ := auth.UserFromContext(c)
 		item, err := d.Media.Replace(c.Context(), id, in, d.MediaMaxBytes, u)
 		var validation media.ValidationError

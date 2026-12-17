@@ -50,7 +50,7 @@ func storedSum(t *testing.T, driver storage.Driver, key string) string {
 	if err != nil {
 		t.Fatalf("open %s: %v", key, err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	data, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatal(err)
@@ -408,7 +408,7 @@ func TestReplaceSanitizesTheNewFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	stored, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatal(err)

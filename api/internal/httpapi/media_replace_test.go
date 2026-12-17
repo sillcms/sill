@@ -36,7 +36,7 @@ func replaceFile(t *testing.T, app *fiber.App, token, id, filename string, data 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, out
 }
@@ -144,7 +144,7 @@ func TestReplacedBodyImageTakesTheNewSize(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, raw
 	}
