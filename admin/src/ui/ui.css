@@ -84,8 +84,8 @@
 }
 
 .ui-btn-primary:hover:not(:disabled) {
-  background: var(--pri-line);
-  border-color: var(--pri-line);
+  background: var(--pri-hover);
+  border-color: var(--pri-hover);
 }
 
 .ui-btn-ghost {

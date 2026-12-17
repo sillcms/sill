@@ -180,13 +180,13 @@ const tick = (
 const neutrals: Record<KitTheme, Array<{ name: string; hex: string; swatch: string }>> = {
   light: [
     { name: 'Background', hex: '#ffffff', swatch: 'bg' },
-    { name: 'Sidebar', hex: '#fafafa', swatch: 'side' },
-    { name: 'Muted', hex: '#f5f5f5', swatch: 'muted' },
-    { name: 'Border', hex: '#e5e5e5', swatch: 'line' },
-    { name: 'Icon', hex: '#a3a3a3', swatch: 'icon' },
-    { name: 'Muted text', hex: '#737373', swatch: 'mut' },
-    { name: 'Body', hex: '#404040', swatch: 'ink2' },
-    { name: 'Foreground', hex: '#171717', swatch: 'ink' },
+    { name: 'Sidebar', hex: '#f6f2ec', swatch: 'side' },
+    { name: 'Muted', hex: '#f1ece3', swatch: 'muted' },
+    { name: 'Border', hex: '#e7e1ea', swatch: 'line' },
+    { name: 'Icon', hex: '#8a84a3', swatch: 'icon' },
+    { name: 'Muted text', hex: '#6b6489', swatch: 'mut' },
+    { name: 'Body', hex: '#3a3070', swatch: 'ink2' },
+    { name: 'Foreground', hex: '#241c4a', swatch: 'ink' },
   ],
   dark: [
     { name: 'Page', hex: '#1e1e1f', swatch: 'page' },
@@ -200,7 +200,7 @@ const neutrals: Record<KitTheme, Array<{ name: string; hex: string; swatch: stri
   ],
 };
 
-const ringHex: Record<KitTheme, string> = { light: '#737373', dark: '#c0beb9' };
+const ringHex: Record<KitTheme, string> = { light: '#6347e0', dark: '#b3a3ff' };
 
 function FoundationsSheet({ theme }: { theme: KitTheme }) {
   return (
