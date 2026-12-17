@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -37,15 +38,22 @@ func TestWriteToolWithoutAPrincipalNeverReachesItsHandler(t *testing.T) {
 	t.Cleanup(func() { _ = session.Close() })
 
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "probe_write", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("call tool: %v", err)
+	}
 	if reached {
 		t.Fatal("the handler ran with no principal")
 	}
-	if err == nil && (result == nil || !result.IsError) {
-		t.Fatalf("result = %+v, want an authentication error", result)
+	if !result.IsError {
+		t.Fatalf("result = %+v, want a tool error", result)
 	}
-	if err == nil && len(result.Content) > 0 {
-		if text, ok := result.Content[0].(*mcp.TextContent); ok && text.Text != "authentication required" {
-			t.Fatalf("error text = %q, want %q", text.Text, "authentication required")
+	var text string
+	for _, c := range result.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text += tc.Text
 		}
+	}
+	if !strings.Contains(text, "authentication required") {
+		t.Fatalf("tool error = %q, want it to contain %q", text, "authentication required")
 	}
 }

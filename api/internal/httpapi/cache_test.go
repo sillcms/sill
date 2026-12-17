@@ -144,12 +144,17 @@ func TestCacheClearAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deploy.ListRuns: %v", err)
 	}
-	if len(runs) != 2 || runs[0].Kind != deploy.KindPublish || runs[0].Status != "succeeded" ||
-		runs[1].Kind != deploy.KindCacheClear || runs[1].Status != "succeeded" {
-		t.Fatalf("deploy runs = %+v, want a succeeded publish after a succeeded cache_clear", runs)
+	// The purge run repeats the clear the history already lists, so only a
+	// failed one would be listed.
+	if len(runs) != 1 || runs[0].Kind != deploy.KindCacheClear || runs[0].Status != "succeeded" {
+		t.Fatalf("deploy runs = %+v, want the succeeded cache_clear alone", runs)
 	}
-	if runs[1].Actor == nil || runs[1].Actor.Name != "Alice Admin" || runs[1].Summary != "Cleared the page cache" {
-		t.Fatalf("cache clear run = %+v, want Alice Admin's cache clear summary", runs[1])
+	if runs[0].Actor == nil || runs[0].Actor.Name != "Alice Admin" || runs[0].Summary != "Cleared the page cache" {
+		t.Fatalf("cache clear run = %+v, want Alice Admin's cache clear summary", runs[0])
+	}
+	var purgeStatus string
+	if err := pool.QueryRow(ctx, `SELECT status FROM deploys WHERE kind = $1`, deploy.KindCachePurge).Scan(&purgeStatus); err != nil || purgeStatus != "succeeded" {
+		t.Fatalf("cache purge run status = %q, %v; want succeeded", purgeStatus, err)
 	}
 
 	// A second clear within the minute is rate-limited with 429 and Retry-After.

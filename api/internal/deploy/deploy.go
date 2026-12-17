@@ -152,7 +152,10 @@ func (f PublisherFunc) Publish(ctx context.Context, event PublishEvent) error { 
 
 // KindTagsOnly, as the Kind of the Change a write passes, records the tags
 // without a change of their own. A follow-up purge of a write that already
-// named its change uses it, so the write is not counted twice.
+// named its change uses it, so the write is not counted twice. It is recorded
+// as a marker change that no run counts or names. A run that drains only
+// markers repeats the purge of a change an earlier run took, so the worker
+// records it as KindCachePurge, which history lists only when it fails.
 const KindTagsOnly = "tags_only"
 
 // Change is the write a pending publish records. A nil ActorID is the system;
@@ -247,10 +250,10 @@ func RecordPublicChangeTx(ctx context.Context, tx pgx.Tx, tags []string, changes
 	}
 	change := Change{Kind: KindPublish}
 	if len(changes) > 0 {
-		if changes[0].Kind == KindTagsOnly {
-			return nil
-		}
 		change = changes[0]
+		if change.Kind == KindTagsOnly {
+			change = Change{Kind: KindTagsOnly}
+		}
 		if change.Kind == "" {
 			change.Kind = KindPublish
 		}
@@ -791,8 +794,19 @@ func payloadTagsOnly(addressPurge bool, tags []payloadTag) bool {
 
 // describeRun picks a run's kind, actor and summary from its changes. The
 // newest change names them; an unnamed newest change becomes a count because
-// writes that cannot name themselves yet still count once each.
+// writes that cannot name themselves yet still count once each. KindTagsOnly
+// markers are left out; a run of nothing else is a cache purge.
 func describeRun(reason string, changes []pendingChange, tags []payloadTag) Change {
+	counted := make([]pendingChange, 0, len(changes))
+	for _, c := range changes {
+		if c.Kind != KindTagsOnly {
+			counted = append(counted, c)
+		}
+	}
+	if len(counted) == 0 && len(changes) != 0 && reason != "manual" {
+		return Change{Kind: KindCachePurge, Summary: "Purged cached pages again"}
+	}
+	changes = counted
 	if len(changes) == 0 {
 		if reason == "manual" {
 			return Change{Kind: KindRepublish, Summary: "Republished the site"}
