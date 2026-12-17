@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	pathpkg "path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -816,11 +817,26 @@ func ImagePaths(href string) []string {
 	return paths
 }
 
+// imageVersion is the optional v parameter: the first 8 hex characters of the
+// file's sha256, which the site adds so a replaced file gets new URLs.
+var imageVersion = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
-// sorted order, so the same transform always has one cache key.
+// sorted order, so the same transform always has one cache key. The version v
+// is checked for its shape only and left out of the result: every v shares the
+// one cache entry and the renderer never sees it.
 func canonicalImageQuery(raw, publicBase string) (string, bool) {
 	values, err := url.ParseQuery(raw)
-	if err != nil || len(values) != 4 {
+	if err != nil {
+		return "", false
+	}
+	if version, ok := values["v"]; ok {
+		if len(version) != 1 || !imageVersion.MatchString(version[0]) {
+			return "", false
+		}
+		values.Del("v")
+	}
+	if len(values) != 4 {
 		return "", false
 	}
 	for _, list := range values {

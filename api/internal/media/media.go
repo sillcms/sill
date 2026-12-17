@@ -80,6 +80,9 @@ type Text struct {
 	// file's dimensions are unknown.
 	Width  int `json:"-"`
 	Height int `json:"-"`
+	// Version is the first 8 hex characters of the file's sha256, set only by
+	// TextsForStorageKeys.
+	Version string `json:"-"`
 }
 
 type Store struct {
@@ -296,7 +299,7 @@ func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang str
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),
-		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,''),m.focal_x,m.focal_y,m.width,m.height
+		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,''),m.focal_x,m.focal_y,m.width,m.height,left(m.sha256,8)
 		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
 		WHERE m.status='live' AND m.storage_key = ANY($1::text[])`, keys, lang, defaultLang)
 	if err != nil {
@@ -307,7 +310,7 @@ func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang str
 		var key string
 		var text Text
 		var width, height *int
-		if err := rows.Scan(&key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor, &text.FocalX, &text.FocalY, &width, &height); err != nil {
+		if err := rows.Scan(&key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor, &text.FocalX, &text.FocalY, &width, &height, &text.Version); err != nil {
 			return nil, err
 		}
 		if width != nil && height != nil {

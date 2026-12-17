@@ -129,6 +129,10 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 			block["height"] = text.Height
 			changed = true
 		}
+		if text.Version != "" {
+			block["version"] = text.Version
+			changed = true
+		}
 		if text.FocalX != nil && text.FocalY != nil {
 			block["focal_x"] = *text.FocalX
 			block["focal_y"] = *text.FocalY

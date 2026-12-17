@@ -19,7 +19,7 @@ export type Entry = {
   translations?: TranslationRef[];
   terms?: EntryTerm[];
 };
-export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string; focal_x?: number; focal_y?: number };
+export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string; focal_x?: number; focal_y?: number; version?: string };
 export type SearchHit = {
   type: "post" | "page";
   slug: string;
@@ -71,6 +71,7 @@ export type PTBlock = {
   height?: number;
   blurhash?: string;
   dominant_color?: string;
+  version?: string;
   style?: string;
   listItem?: "bullet" | "number";
   level?: number;

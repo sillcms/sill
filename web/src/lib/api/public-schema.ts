@@ -238,6 +238,8 @@ export interface components {
                 focal_x?: number;
                 /** @description Down, from 0 at the top to 1 at the bottom. Absent when focal_x is. */
                 focal_y?: number;
+                /** @description First 8 hex characters of the file's sha256. The site adds it to resized image URLs, so replacing the file changes them. */
+                version?: string;
             } | null;
             /** Format: date-time */
             published_at: string | null;

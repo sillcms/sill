@@ -32,7 +32,7 @@ flush();
   // A placeholder adds a second <img>, which <picture> may not hold, so those
   // images sit in a span that themes style like <picture>.
   const Frame = placeholderSrc(item.image) ? "span" : "picture";
-  const frame = <Frame class={Frame === "span" ? "cms-picture" : undefined}><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} placeholder={item.image} /></Frame>;
+  const frame = <Frame class={Frame === "span" ? "cms-picture" : undefined}><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} placeholder={item.image} version={item.image.version} /></Frame>;
   return item.image.caption
     ? <figure>
         {frame}

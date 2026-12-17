@@ -491,7 +491,7 @@ func TestPublicAPIMediaTextKeepsDecorativeImageAltEmpty(t *testing.T) {
 	lang := publicAPILanguage(t, pool)
 	key := "2026/12/" + uuid.NewString() + ".png"
 	if _, err := pool.Exec(context.Background(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,status,blurhash,dominant_color,focal_x,focal_y)
-		VALUES ($1,$2,'image.png','image/png',1,'library alt','library caption','sha','live','LEHV6nWB2yk8pyo0adR*.7kCMdnj','#336699',0.25,0.75)`, uuid.New(), key); err != nil {
+		VALUES ($1,$2,'image.png','image/png',1,'library alt','library caption','a1b2c3d4e5f60718','live','LEHV6nWB2yk8pyo0adR*.7kCMdnj','#336699',0.25,0.75)`, uuid.New(), key); err != nil {
 		t.Fatalf("insert media: %v", err)
 	}
 	published := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -537,6 +537,9 @@ func assertDecorativeLibraryImage(t *testing.T, image map[string]any) {
 	}
 	if image["focal_x"] != 0.25 || image["focal_y"] != 0.75 {
 		t.Fatalf("image focal point = %v %v, want the library's 0.25 0.75", image["focal_x"], image["focal_y"])
+	}
+	if image["version"] != "a1b2c3d4" {
+		t.Fatalf("image version = %v, want the first 8 hex of the file's sha256", image["version"])
 	}
 }
 

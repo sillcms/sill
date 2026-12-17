@@ -22,11 +22,18 @@ export function mediaHref(href: string, publicBase: string): boolean {
   return segments.every((s) => s !== "" && s !== "." && s !== ".." && s.toLowerCase() !== "pending");
 }
 
+// The first 8 hex characters of the file's sha256. It only makes a replaced
+// file's copies new URLs; the front door ignores its value.
+const versionPattern = /^[0-9a-f]{8}$/;
+
 // The transforms the site's images use, as the front door checks them. The
 // endpoint applies the same rule itself, whatever path reached it.
 export function allowedTransform(params: URLSearchParams, publicBase = mediaPublicBase): boolean {
   const names = [...params.keys()];
-  if (names.length !== 4 || new Set(names).size !== 4) return false;
+  const version = params.get("v");
+  const expected = version === null ? 4 : 5;
+  if (names.length !== expected || new Set(names).size !== expected) return false;
+  if (version !== null && !versionPattern.test(version)) return false;
   const width = params.get("w") ?? "";
   return (
     mediaHref(params.get("href") ?? "", publicBase) &&
@@ -49,6 +56,7 @@ const service: LocalImageService = {
     const [path = "", query = ""] = url.split("?", 2);
     const params = new URLSearchParams(query);
     params.set("href", options.src.slice(mediaOrigin.length));
+    if (typeof options.version === "string" && versionPattern.test(options.version)) params.set("v", options.version);
     return `${path}?${params}`;
   },
   parseURL(url, imageConfig, logger) {
