@@ -65,6 +65,8 @@ GET /api/v1/admin/translations/summary 2
 GET /api/v1/admin/translations 2
 GET /api/v1/admin/entries/:id/translation/progress 2
 GET /api/v1/admin/integrations 2
+GET /api/v1/admin/integrations/analytics 2
+GET /api/v1/admin/integrations/analytics/status 2
 GET /api/v1/admin/backups 2
 GET /api/v1/admin/backups/status 2
 GET /api/v1/admin/backups/drills 2
@@ -228,6 +230,7 @@ PUT /api/v1/admin/terms/:id 2
 PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
 PUT /api/v1/admin/cache/cdn 2
+PUT /api/v1/admin/integrations/analytics 2
 PUT /api/v1/admin/entries/:id 2
 PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/users/:id/role 2

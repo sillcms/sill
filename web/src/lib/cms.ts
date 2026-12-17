@@ -257,7 +257,9 @@ export type TermSeoTemplates = {
   page?: SeoTypeDefaults;
 };
 export type LanguageFallback = { post: "hide" | "default"; page: "hide" | "default" };
+export type AnalyticsSettings = { provider: string; site_id: string };
 export type SiteSettings = {
+  analytics?: AnalyticsSettings | null;
   google_site_verification?: string;
   bing_site_verification?: string;
   seo_templates?: TermSeoTemplates;

@@ -87,6 +87,9 @@ type Deps struct {
 	// CacheOff is set when PAGE_CACHE=off, so the health check reports no
 	// cache instead of an in-memory one.
 	CacheOff bool
+	// AnalyticsAPIKeySet is true when the operator configured ANALYTICS_API_KEY.
+	// The key itself is never handed to the API.
+	AnalyticsAPIKeySet bool
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits

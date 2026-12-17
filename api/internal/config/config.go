@@ -58,6 +58,7 @@ type Config struct {
 	CDNPurgeMaxURLs        int
 	CDNPurgeAllURL         logging.Secret
 	CDNPurgeAllBody        string
+	AnalyticsAPIKey        logging.Secret
 	MediaDriver            string
 	MediaDir               string
 	MediaMaxMB             int
@@ -128,6 +129,7 @@ func Load() (Config, error) {
 		CDNPurgeMaxURLs:        1000,
 		CDNPurgeAllURL:         logging.Secret(os.Getenv("CDN_PURGE_ALL_URL")),
 		CDNPurgeAllBody:        os.Getenv("CDN_PURGE_ALL_BODY"),
+		AnalyticsAPIKey:        logging.Secret(os.Getenv("ANALYTICS_API_KEY")),
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
 		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:             10,

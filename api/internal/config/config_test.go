@@ -43,6 +43,21 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadReadsAnalyticsAPIKeyAsSecret(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ANALYTICS_API_KEY", "pm-check-key-123")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.AnalyticsAPIKey != "pm-check-key-123" {
+		t.Fatalf("AnalyticsAPIKey = %q, want the environment value", cfg.AnalyticsAPIKey)
+	}
+	if cfg.AnalyticsAPIKey.String() != "[redacted]" {
+		t.Fatalf("AnalyticsAPIKey prints as %q, want redacted", cfg.AnalyticsAPIKey.String())
+	}
+}
+
 func TestLoadReadsBackupSettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	cfg, err := Load()
