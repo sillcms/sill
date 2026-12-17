@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
+import { can } from './capabilities';
 
 export type Backup = components['schemas']['Backup'];
 export type BackupStatus = components['schemas']['BackupStatus'];
@@ -10,6 +11,19 @@ export type ExportInput = components['schemas']['ExportInput'];
 export type ExportRun = components['schemas']['ExportRun'];
 export type ImportRun = components['schemas']['ImportRun'];
 export const TOOL_PAGE_SIZE = 20;
+
+// Each panel shows only with the capability its API routes require.
+const TOOL_SECTIONS = [
+  { value: 'backups', label: 'Backups and restore', capability: 'backups:manage' },
+  { value: 'exports', label: 'Export', capability: 'exports:manage' },
+  { value: 'wordpress', label: 'WordPress import', capability: 'imports:manage' },
+  { value: 'webhooks', label: 'Webhooks', capability: 'webhooks:manage' },
+] as const;
+export type ToolView = (typeof TOOL_SECTIONS)[number]['value'];
+
+export function toolSections(role: string) {
+  return TOOL_SECTIONS.filter((section) => can(role, section.capability));
+}
 export const toolKeys = { all: ['tools'] as const };
 export const operationActive = (run: { status: string } | null | undefined) => run?.status === 'queued' || run?.status === 'running';
 export const backupsQuery = (page: number) => queryOptions({

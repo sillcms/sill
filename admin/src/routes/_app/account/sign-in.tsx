@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
+  accountSecurityKeys,
   changePassword,
   oauthGrantsQuery,
   revokeOAuthGrant,
@@ -17,6 +18,7 @@ import { AccountSecurityPage } from '../../../account-security-layout';
 import { sessionQuery } from '../../../api';
 import { applyServerErrors } from '../../../form-errors';
 import { showToast } from '../../../toast';
+import { tokenKeys } from '../../../users';
 import { Badge } from '../../../ui/Badge';
 import { Button } from '../../../ui/Button';
 import { Field, FormAlert, Input } from '../../../ui/Field';
@@ -68,14 +70,26 @@ function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     resolver: zodResolver(PasswordSchema),
     defaultValues: { current_password: '', new_password: '', confirm_password: '' },
   });
+  const queryClient = useQueryClient();
+  // gcTime 0 and reset() keep the passwords out of the mutation cache.
   const save = useMutation({
     mutationFn: (values: PasswordValues) => changePassword(values.current_password, values.new_password),
+    gcTime: 0,
     onSuccess: () => {
       reset();
+      save.reset();
       onOpenChange(false);
+      // The change removes other sessions, passkeys and personal tokens.
+      void queryClient.invalidateQueries({ queryKey: securityKeys.sessions });
+      void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.passkeys() });
+      void queryClient.invalidateQueries({ queryKey: tokenKeys.all });
       showToast('Password changed. Other sessions were signed out.');
     },
-    onError: (err) => applyServerErrors(err, setError, ['current_password', 'new_password']),
+    meta: { errorToast: false },
+    onError: (err) => {
+      applyServerErrors(err, setError, ['current_password', 'new_password']);
+      save.reset();
+    },
   });
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Change password" description="Your other sessions, passkeys and personal API tokens are removed. This device stays signed in."

@@ -1,8 +1,9 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowRight, FileText, Plus, TriangleAlert } from 'lucide-react';
 import { z } from 'zod';
-import { ApiError } from '../../../api';
+import { ApiError, sessionQuery } from '../../../api';
+import { can } from '../../../capabilities';
 import { entryKeys, entryQuery } from '../../../entries';
 import { invalidateEntryWrites } from '../../../nav';
 import {
@@ -52,11 +53,15 @@ const TONES: Record<TranslationState, BadgeTone> = {
 };
 
 function TranslationsPage() {
-  const summary = useQuery(translationSummaryQuery);
+  const { data: me } = useSuspenseQuery(sessionQuery);
+  const allowed = can(me.role, 'entries:edit_any');
+  const summary = useQuery({ ...translationSummaryQuery, enabled: allowed });
   return (
     <Page className="tl-page">
       <PageHeader title="Translations" sub="Track each language and find translations that need attention." />
-      {summary.isPending ? (
+      {!allowed ? (
+        <p role="alert" className="pg-alert">The translation overview is for editors and administrators. Open an entry to see its translations.</p>
+      ) : summary.isPending ? (
         <div className="pg-tbl" aria-busy="true">
           <Table label="Loading translation progress"><tbody><SkeletonRows cols={3} rows={3} /></tbody></Table>
         </div>

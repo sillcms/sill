@@ -4,6 +4,7 @@ import { api } from './api';
 import { can } from './capabilities';
 import { entryKeys } from './entries';
 import { settingsSections } from './settings-sections';
+import { toolSections } from './tools';
 
 export type ShellCounts = components['schemas']['AdminShellCounts'];
 export type NotificationPage = components['schemas']['NotificationPage'];
@@ -93,7 +94,7 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
         { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(role, 'settings:manage') },
         { id: 'integrations', label: 'Integrations', icon: 'integrations', to: '/integrations', show: can(role, 'integrations:read') },
         { id: 'cache', label: 'Cache', icon: 'refresh', to: '/cache', show: can(role, 'settings:manage') },
-        { id: 'tools', label: 'Tools', icon: 'tools', to: '/tools', show: can(role, 'backups:manage') },
+        { id: 'tools', label: 'Tools', icon: 'tools', to: '/tools', show: toolSections(role).length > 0 },
       ],
     },
   ];

@@ -1,6 +1,13 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
-import { arrayBufferToBase64url, base64urlToArrayBuffer, creationOptionsFromJSON, qrPicture, securityErrorText } from './account-security';
+import {
+  arrayBufferToBase64url,
+  base64urlToArrayBuffer,
+  creationOptionsFromJSON,
+  qrPicture,
+  revokeOAuthGrant,
+  securityErrorText,
+} from './account-security';
 import { ApiError } from './api';
 import { mustAt } from './test-utils';
 
@@ -91,4 +98,22 @@ describe('securityErrorText', () => {
       ),
     ).toBe('Wrong code');
   });
+});
+
+test('revoking a grant encodes the client id into one path segment', async () => {
+  const realFetch = globalThis.fetch;
+  let url = '';
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      url = String(input);
+      return new Response(null, { status: 204 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  try {
+    await revokeOAuthGrant('app/../x?y');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  expect(url).toBe('/api/v1/admin/oauth/grants/app%2F..%2Fx%3Fy');
 });

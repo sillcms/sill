@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { createExport, restoreBackup, scanWordPress, startWordPressImport } from './tools';
+import { createExport, restoreBackup, scanWordPress, startWordPressImport, toolSections } from './tools';
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -45,4 +45,9 @@ test('restore sends the confirmation phrase and never bypasses compatibility che
   expect(calls).toHaveLength(1);
   expect(calls[0]?.init?.body).toBe(JSON.stringify({ confirm: 'RESTORE SITE' }));
   expect(calls[0]?.url).toBe('/api/v1/admin/backups/00000000-0000-4000-8000-000000000002/restore');
+});
+
+test('each tools panel follows its own capability', () => {
+  expect(toolSections('editor')).toEqual([]);
+  expect(toolSections('administrator').map((section) => section.value)).toEqual(['backups', 'exports', 'wordpress', 'webhooks']);
 });

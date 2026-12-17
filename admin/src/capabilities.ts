@@ -14,13 +14,14 @@ export type Capability =
   | 'backups:manage'
   | 'exports:manage'
   | 'imports:manage'
-  | 'tokens:manage_any';
+  | 'tokens:manage_any'
+  | 'webhooks:manage';
 
 const ROLE_CAPABILITIES: Record<string, readonly Capability[]> = {
   contributor: [],
   author: ['media:upload'],
   editor: ['media:upload', 'menus:manage', 'terms:manage', 'entries:edit_any', 'redirects:manage', 'integrations:read'],
-  administrator: ['media:upload', 'menus:manage', 'terms:manage', 'entries:edit_any', 'redirects:manage', 'users:manage', 'settings:manage', 'deploys:manage', 'integrations:read', 'backups:manage', 'exports:manage', 'imports:manage', 'tokens:manage_any'],
+  administrator: ['media:upload', 'menus:manage', 'terms:manage', 'entries:edit_any', 'redirects:manage', 'users:manage', 'settings:manage', 'deploys:manage', 'integrations:read', 'backups:manage', 'exports:manage', 'imports:manage', 'tokens:manage_any', 'webhooks:manage'],
 };
 
 export function can(role: string, capability: Capability): boolean {

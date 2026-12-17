@@ -26,7 +26,7 @@ function IntegrationsPage() {
   const counts = directory.data?.counts;
   const count = (value: number | undefined) => value === undefined ? '' : ` (${value})`;
   return <Page label="Integrations" className="integration-page">
-    <PageHeader title="Integrations" sub="Connection status for the services your site uses. Provider setup is managed outside this screen." actions={<>{profile.role === 'administrator' && <Link className="ui-btn" to="/tools" search={{ view: 'webhooks', page: 1 }}>Manage webhooks</Link>}<Button disabled={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button></>} />
+    <PageHeader title="Integrations" sub="Connection status for the services your site uses. Provider setup is managed outside this screen." actions={<>{can(profile.role, 'webhooks:manage') && <Link className="ui-btn" to="/tools" search={{ view: 'webhooks', page: 1 }}>Manage webhooks</Link>}<Button disabled={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button></>} />
     <Toolbar>
       <Segmented label="Connection status" value={filters.status ?? 'all'} onValueChange={(status) => void navigate({ search: { ...filters, status: status === 'connected' || status === 'attention' || status === 'not_connected' ? status : undefined } })} options={[
         { value: 'all', label: `All${count(counts?.total)}` }, { value: 'connected', label: `Connected${count(counts?.connected)}` },

@@ -269,7 +269,7 @@ export function cancelEmailChange() {
 }
 
 export function revokeOAuthGrant(clientID: string) {
-  return api<void>(`/oauth/grants/${clientID}`, { method: 'DELETE' });
+  return api<void>(`/oauth/grants/${encodeURIComponent(clientID)}`, { method: 'DELETE' });
 }
 
 export function deleteAccount(current_password: string) {
