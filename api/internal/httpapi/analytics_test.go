@@ -1,18 +1,23 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/config"
 	"gocms/api/internal/httpapi"
-	"gocms/api/internal/logging"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/testdb"
 )
@@ -89,6 +94,27 @@ func TestAnalyticsConnectionAPI(t *testing.T) {
 	status, raw = request(t, app, http.MethodGet, "/api/v1/admin/integrations/analytics", adminToken, "")
 	if got := dataOf[settings.Analytics](t, raw); got.Provider == nil || *got.Provider != "plausible" || got.SiteID == nil || *got.SiteID != "example.com" || !got.ShowHomeCard {
 		t.Fatalf("get after connect = %d %+v, want the saved connection", status, got)
+	}
+
+	// Valid JSON of the wrong type is a validation error naming the field, not
+	// a malformed body, and it leaves the saved connection alone.
+	for _, c := range []struct{ body, field string }{
+		{`{"provider":"plausible","site_id":42}`, "site_id"},
+		{`{"provider":"plausible","site_id":"example.com","show_home_card":"yes"}`, "show_home_card"},
+		{`{"provider":7,"site_id":"example.com"}`, "provider"},
+	} {
+		status, raw = request(t, app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, c.body)
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"field":"`+c.field+`"`) {
+			t.Fatalf("put %s = %d %s, want 422 naming %s", c.body, status, raw, c.field)
+		}
+	}
+	status, raw = request(t, app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, `{"provider":`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("put malformed JSON = %d %s, want 400", status, raw)
+	}
+	_, raw = request(t, app, http.MethodGet, "/api/v1/admin/integrations/analytics", adminToken, "")
+	if kept := dataOf[settings.Analytics](t, raw); kept.Provider == nil || *kept.Provider != "plausible" || kept.SiteID == nil || *kept.SiteID != "example.com" || !kept.ShowHomeCard {
+		t.Fatalf("rejected puts changed the connection to %+v", kept)
 	}
 
 	var integrationStatus string
@@ -212,11 +238,44 @@ func TestPublicAnalyticsServedFromSettingsCache(t *testing.T) {
 	}
 }
 
-// The API key is configuration only: no response and no table holds it.
+// lockedBuffer is a log sink the server goroutines can write to concurrently.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// The API key is configuration only: it is read once by config.Load and no
+// response, log line or text column holds it. The sentinel goes in through the
+// environment, as in production, so code that reads it elsewhere is caught.
 func TestAnalyticsAPIKeyNeverStoredOrReturned(t *testing.T) {
-	const key = "pm-check-key-123"
-	cfgKey := logging.Secret(key)
-	app, pool := newApp(t, func(d *httpapi.Deps) { d.AnalyticsAPIKeySet = cfgKey != "" })
+	const key = "pm-check-key-123-sentinel"
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ANALYTICS_API_KEY", key)
+
+	logs := &lockedBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	slog.Info("config loaded", "event", "test.startup", "analytics_api_key", cfg.AnalyticsAPIKey, "listen", cfg.ListenAddr)
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.AnalyticsAPIKeySet = cfg.AnalyticsAPIKey != "" })
+
 	var bodies []string
 	for _, r := range []struct{ method, path, body string }{
 		{http.MethodPut, "/api/v1/admin/integrations/analytics", `{"provider":"plausible","site_id":"example.com","show_home_card":true}`},
@@ -239,12 +298,40 @@ func TestAnalyticsAPIKeyNeverStoredOrReturned(t *testing.T) {
 	if !strings.Contains(bodies[2], `"api_key_set":true`) {
 		t.Fatalf("status = %s, want api_key_set true", bodies[2])
 	}
-	var dump string
-	if err := pool.QueryRow(t.Context(), `SELECT concat_ws(' ', (SELECT row_to_json(s)::text FROM site_settings s),
-		(SELECT string_agg(row_to_json(i)::text, ' ') FROM integrations i))`).Scan(&dump); err != nil {
-		t.Fatalf("read rows: %v", err)
+	if strings.Contains(logs.String(), key) {
+		t.Fatalf("log output leaks the API key: %s", logs.String())
 	}
-	if strings.Contains(dump, key) || !strings.Contains(dump, "example.com") {
-		t.Fatalf("stored rows = %s, want the site id and no key", dump)
+
+	rows, err := pool.Query(t.Context(), `SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = 'public' AND data_type IN ('text', 'character varying', 'jsonb', 'json')`)
+	if err != nil {
+		t.Fatalf("list text columns: %v", err)
+	}
+	type column struct{ table, name string }
+	var columns []column
+	for rows.Next() {
+		var c column
+		if err := rows.Scan(&c.table, &c.name); err != nil {
+			t.Fatalf("scan column: %v", err)
+		}
+		columns = append(columns, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("list text columns: %v", err)
+	}
+	if len(columns) == 0 {
+		t.Fatal("found no text columns to scan")
+	}
+	for _, c := range columns {
+		query := fmt.Sprintf(`SELECT count(*) FROM %s WHERE %s::text LIKE '%%' || $1 || '%%'`,
+			pgx.Identifier{c.table}.Sanitize(), pgx.Identifier{c.name}.Sanitize())
+		var n int
+		if err := pool.QueryRow(t.Context(), query, key).Scan(&n); err != nil {
+			t.Fatalf("scan %s.%s: %v", c.table, c.name, err)
+		}
+		if n != 0 {
+			t.Fatalf("%s.%s holds the API key in %d rows", c.table, c.name, n)
+		}
 	}
 }

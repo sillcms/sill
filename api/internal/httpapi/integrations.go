@@ -36,8 +36,8 @@ func registerIntegrationRoutes(adm fiber.Router, d Deps) {
 	adm.Put("/integrations/analytics", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		var body struct {
 			Provider     json.RawMessage `json:"provider"`
-			SiteID       string          `json:"site_id"`
-			ShowHomeCard bool            `json:"show_home_card"`
+			SiteID       json.RawMessage `json:"site_id"`
+			ShowHomeCard json.RawMessage `json:"show_home_card"`
 		}
 		if err := json.Unmarshal(c.Body(), &body); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
@@ -45,13 +45,23 @@ func registerIntegrationRoutes(adm fiber.Router, d Deps) {
 		if body.Provider == nil {
 			return settings.ValidationError{Msg: "provider is required", Field: "provider"}
 		}
-		in := settings.AnalyticsInput{SiteID: body.SiteID, ShowHomeCard: body.ShowHomeCard}
+		var in settings.AnalyticsInput
 		if string(body.Provider) != "null" {
 			var provider string
 			if err := json.Unmarshal(body.Provider, &provider); err != nil {
-				return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+				return settings.ValidationError{Msg: "provider must be a string", Field: "provider"}
 			}
 			in.Provider = &provider
+		}
+		if body.SiteID != nil {
+			if err := json.Unmarshal(body.SiteID, &in.SiteID); err != nil {
+				return settings.ValidationError{Msg: "site_id must be a string", Field: "site_id"}
+			}
+		}
+		if body.ShowHomeCard != nil {
+			if err := json.Unmarshal(body.ShowHomeCard, &in.ShowHomeCard); err != nil {
+				return settings.ValidationError{Msg: "show_home_card must be true or false", Field: "show_home_card"}
+			}
 		}
 		analytics, err := d.Settings.PutAnalytics(c.Context(), in)
 		if err != nil {

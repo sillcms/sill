@@ -119,10 +119,14 @@ function astroSources(): string[] {
 // externalScriptOrigins lists the origins of <script src> tags that load from
 // another origin; a host CSP's script-src must allow each of them.
 export function externalScriptOrigins(html: string): string[] {
+  const fixtureOrigin = "http://fixture.invalid";
   const origins: string[] = [];
-  for (const match of html.matchAll(/<script\b[^>]*\bsrc="(https?:\/\/[^"]+)"/gi)) {
+  for (const match of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)) {
     const src = match[1];
-    if (src) origins.push(new URL(src).origin);
+    if (!src) continue;
+    // Resolving against a fixture origin catches protocol-relative src values.
+    const origin = new URL(src, fixtureOrigin).origin;
+    if (origin !== fixtureOrigin) origins.push(origin);
   }
   return origins;
 }
