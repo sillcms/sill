@@ -191,6 +191,8 @@ POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/releases 3
 POST /api/v1/admin/releases/:id/entries 2
 POST /api/v1/admin/releases/:id/publish 2
+POST /api/v1/admin/releases/:id/schedule 2
+POST /api/v1/admin/releases/:id/unschedule 2
 POST /api/v1/admin/entries/:id/review 2
 POST /api/v1/admin/entries/:id/review/approve 2
 POST /api/v1/admin/entries/:id/review/request-changes 2

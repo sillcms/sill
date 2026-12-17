@@ -2938,9 +2938,49 @@ export interface paths {
         put?: never;
         /**
          * Publish every entry in a release
-         * @description Applies every pinned entry in one transaction and queues one deploy. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. Requires entries:publish_own.
+         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.
          */
         post: operations["publishRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Schedule a release
+         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. Requires entries:publish_own.
+         */
+        post: operations["scheduleRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/unschedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unschedule a release
+         * @description Returns a scheduled release to open and clears its time. The caller must be able to publish every entry. Requires entries:publish_own.
+         */
+        post: operations["unscheduleRelease"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5736,7 +5776,12 @@ export interface components {
              * @description Present when the release is scheduled.
              */
             publish_at?: string;
-            /** @description Present when a scheduled publish failed. */
+            /**
+             * Format: uuid
+             * @description The user a scheduled run publishes as. Absent before the release is scheduled, after it is unscheduled, or when that user was deleted.
+             */
+            scheduled_by?: string;
+            /** @description Present when a scheduled run failed, such as "the user who scheduled it can no longer publish". Each entry that blocked it carries its own failure_reason. */
             failure_reason?: string;
             entry_count: number;
             ready_count: number;
@@ -5777,6 +5822,21 @@ export interface components {
             added_by?: string;
             /** Format: date-time */
             added_at: string;
+            /** @description Why this entry kept a scheduled run, or a publish with skip_failed, from publishing it, such as "entry is in the trash". */
+            failure_reason?: string;
+        };
+        ReleaseSkippedEntry: {
+            /** Format: uuid */
+            entry_id: string;
+            title: string;
+            reason: string;
+        };
+        ReleaseScheduleInput: {
+            /**
+             * Format: date-time
+             * @description Must be in the future.
+             */
+            publish_at: string;
         };
         AdminEvent: {
             /** @enum {string} */
@@ -12265,9 +12325,86 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Publish the entries that can go and leave the others in the release.
+                     * @default false
+                     */
+                    skip_failed?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description Published */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                        /** @description Present with skip_failed: the entries left in the release. */
+                        skipped?: components["schemas"]["ReleaseSkippedEntry"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    scheduleRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseScheduleInput"];
+            };
+        };
+        responses: {
+            /** @description The release */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    unscheduleRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The release */
             200: {
                 headers: {
                     [name: string]: unknown;

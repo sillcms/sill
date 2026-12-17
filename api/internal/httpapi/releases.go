@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"time"
+
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 
@@ -118,8 +120,58 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		type input struct {
+			SkipFailed bool `json:"skip_failed"`
+		}
+		var in input
+		if len(c.Body()) > 0 {
+			if in, err = bindBody[input](c); err != nil {
+				return err
+			}
+		}
 		u, _ := auth.UserFromContext(c)
-		release, err := d.Releases.Publish(c.Context(), id, u)
+		if !in.SkipFailed {
+			release, err := d.Releases.Publish(c.Context(), id, u)
+			if err != nil {
+				return err
+			}
+			return sendData(c, fiber.StatusOK, release)
+		}
+		release, skipped, err := d.Releases.PublishAvailable(c.Context(), id, u)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": release, "skipped": skipped})
+	})
+	adm.Post("/releases/:id/schedule", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type input struct {
+			PublishAt *time.Time `json:"publish_at"`
+		}
+		in, err := bindBody[input](c)
+		if err != nil {
+			return err
+		}
+		if in.PublishAt == nil {
+			return releases.ValidationError{Msg: "publish_at is required", Field: "publish_at"}
+		}
+		u, _ := auth.UserFromContext(c)
+		release, err := d.Releases.Schedule(c.Context(), id, *in.PublishAt, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, release)
+	})
+	adm.Post("/releases/:id/unschedule", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		release, err := d.Releases.Unschedule(c.Context(), id, u)
 		if err != nil {
 			return err
 		}

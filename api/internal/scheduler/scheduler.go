@@ -17,6 +17,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/releases"
 )
 
 // Queue keeps scheduled publishing off the deploy queue, where one static
@@ -39,15 +40,17 @@ func (PublishDueArgs) InsertOpts() river.InsertOpts {
 
 type Worker struct {
 	river.WorkerDefaults[PublishDueArgs]
-	pool   *pgxpool.Pool
-	notify deploy.PublicChangeNotifier
-	store  *content.Store
-	events content.EntryEventNotifier
+	pool     *pgxpool.Pool
+	notify   deploy.PublicChangeNotifier
+	store    *content.Store
+	releases *releases.Store
+	events   content.EntryEventNotifier
 }
 
 func NewWorker(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Worker {
 	n := deploy.RequireNotifier(notify)
-	return &Worker{pool: pool, notify: n, store: content.NewStore(pool, n)}
+	store := content.NewStore(pool, n)
+	return &Worker{pool: pool, notify: n, store: store, releases: releases.NewStore(pool, store)}
 }
 
 // WithEntryEvents makes the worker announce each entry it publishes to n.
@@ -57,9 +60,10 @@ func (w *Worker) WithEntryEvents(n content.EntryEventNotifier) *Worker {
 	return w
 }
 
-// Work publishes due entries and applies due scheduled changes. While the
-// scheduled_publishing site setting is off it does nothing, so everything that
-// fell due meanwhile goes out on the first run after it is turned back on.
+// Work publishes due entries, applies due scheduled changes and publishes due
+// releases. While the scheduled_publishing site setting is off it does
+// nothing, so everything that fell due meanwhile goes out on the first run
+// after it is turned back on.
 func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 	var enabled bool
 	if err := w.pool.QueryRow(ctx, `SELECT COALESCE((SELECT scheduled_publishing FROM site_settings), true)`).Scan(&enabled); err != nil {
@@ -71,7 +75,7 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 	if err := w.publishDueEntries(ctx); err != nil {
 		return err
 	}
-	return w.applyDueDrafts(ctx)
+	return errors.Join(w.applyDueDrafts(ctx), w.releases.PublishDue(ctx))
 }
 
 func (w *Worker) publishDueEntries(ctx context.Context) error {

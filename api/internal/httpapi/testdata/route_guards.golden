@@ -179,6 +179,8 @@ POST /api/v1/admin/redirects/test none=401 administrator=passed author=403 contr
 POST /api/v1/admin/releases none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/releases/:id/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/releases/:id/publish none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/releases/:id/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/releases/:id/unschedule none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/security/passkeys/register/begin none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/passkeys/register/finish none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
