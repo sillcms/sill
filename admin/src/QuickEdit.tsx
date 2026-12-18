@@ -174,8 +174,8 @@ function QuickEditForm({
     resolver: zodResolver(QuickEditSchema),
     defaultValues: quickEditValues(entry),
   });
-  const canReassign = profile ? can(profile.role, 'entries:edit_any') : false;
-  const canTag = profile ? canPickTags(profile.role) : false;
+  const canReassign = profile ? can(profile, 'entries:edit_any') : false;
+  const canTag = profile ? canPickTags(profile) : false;
   const site = useQuery(siteQuery);
   const allTags = useQuery({ ...everyTermQuery('tag', entry.lang), enabled: canTag });
   const loadedTagIds = useMemo(

@@ -33,7 +33,7 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminEvents, useAdminEventsLive } from '../admin-events';
-import { logout, type Profile, type User } from '../api';
+import { logout, type Profile } from '../api';
 import { leaveAfterSignOut } from '../auth';
 import { notificationKeys } from '../notifications';
 import { entryQuery } from '../entries';
@@ -122,7 +122,7 @@ export function PageAction({ children }: { children: ReactNode }) {
   return <PageSlot name="action">{children}</PageSlot>;
 }
 
-export function Shell({ user, children }: { user: User; children: ReactNode }) {
+export function Shell({ user, children }: { user: Profile; children: ReactNode }) {
   useAdminEvents();
   const [sidebar, setSidebar] = useStoredState('sill.sidebar', 'full');
   const [storedLang, setLang] = useStoredState('sill.lang', '');
@@ -136,7 +136,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   const counts = useQuery({ ...countsQuery(requestedLang), enabled: !site.isPending });
   const lang = shellLanguage(storedLang, site.data, counts.data?.lang);
   const location = useRouterState({ select: (s) => s.location });
-  const groups = navGroups(user.role, counts.data);
+  const groups = navGroups(user, counts.data);
   const entryId = entryIdFromPath(location.pathname);
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
@@ -214,7 +214,7 @@ function Sidebar({
   type,
 }: {
   groups: NavGroup[];
-  user: User;
+  user: Profile;
   slim: boolean;
   pathname: string;
   type: unknown;
@@ -272,7 +272,7 @@ function useSite() {
   return { site, name: site?.name || 'Site' };
 }
 
-function AccountMenu({ user, slim }: { user: User & Partial<Pick<Profile, 'avatar_url' | 'display_name'>>; slim: boolean }) {
+function AccountMenu({ user, slim }: { user: Profile; slim: boolean }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { name: site } = useSite();

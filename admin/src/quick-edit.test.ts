@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { holder } from './test-capabilities';
 import { describe, expect, test } from 'bun:test';
 import { canQuickEdit, quickEditInput, quickEditValues, sameIds } from './quick-edit';
 
@@ -38,12 +39,12 @@ describe('quickEditInput', () => {
 
 describe('canQuickEdit', () => {
   test('matches entry edit access and stays out of the trash', () => {
-    expect(canQuickEdit({ status: 'published', author: entry.author }, { id: 'u2', role: 'editor' })).toBe(true);
-    expect(canQuickEdit({ status: 'draft', author: entry.author }, { id: 'u1', role: 'contributor' })).toBe(true);
-    expect(canQuickEdit({ status: 'draft', author: entry.author }, { id: 'u2', role: 'contributor' })).toBe(false);
-    expect(canQuickEdit({ status: 'published', author: entry.author }, { id: 'u1', role: 'contributor' })).toBe(false);
-    expect(canQuickEdit({ status: 'scheduled', author: entry.author }, { id: 'u1', role: 'author' })).toBe(true);
-    expect(canQuickEdit({ status: 'trash', author: entry.author }, { id: 'u2', role: 'administrator' })).toBe(false);
+    expect(canQuickEdit({ status: 'published', author: entry.author }, { id: 'u2', ...holder('editor') })).toBe(true);
+    expect(canQuickEdit({ status: 'draft', author: entry.author }, { id: 'u1', ...holder('contributor') })).toBe(true);
+    expect(canQuickEdit({ status: 'draft', author: entry.author }, { id: 'u2', ...holder('contributor') })).toBe(false);
+    expect(canQuickEdit({ status: 'published', author: entry.author }, { id: 'u1', ...holder('contributor') })).toBe(false);
+    expect(canQuickEdit({ status: 'scheduled', author: entry.author }, { id: 'u1', ...holder('author') })).toBe(true);
+    expect(canQuickEdit({ status: 'trash', author: entry.author }, { id: 'u2', ...holder('administrator') })).toBe(false);
   });
 });
 

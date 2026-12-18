@@ -5027,6 +5027,10 @@ export interface components {
             theme: "system" | "light" | "dark";
             /** @description The caller's effective permission to publish: true when the user holds entries:publish_any or entries:publish_own once a withdrawal of publishing is applied. Administrators are always true. The users list returns the stored flag instead. */
             can_publish: boolean;
+            /** @description The caller's effective capabilities, sorted: the role's, narrowed by the token's scopes and by withdrawn publishing. A token scoped to entries:read lists only that. */
+            capabilities: string[];
+            /** @description True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own as any role but contributor. Contributors may edit only their own drafts. Follows token scopes. */
+            edits_own_published: boolean;
             /** Format: uuid */
             avatar_media_id: string | null;
             avatar_url: string | null;

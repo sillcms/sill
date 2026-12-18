@@ -1,3 +1,4 @@
+import { can } from '../../capabilities';
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
@@ -17,7 +18,7 @@ import { Select } from '../../ui/Select';
 import { Table } from '../../ui/Table';
 import { TabPanel, Tabs } from '../../ui/Tabs';
 import {
-  canManageUsers,
+  publishingIsWithdrawable,
   deactivateUser,
   deleteUser,
   type DirectoryUser,
@@ -50,7 +51,7 @@ export const Route = createFileRoute('/_app/users')({
   loaderDeps: ({ search }) => search,
   loader: ({ context, deps }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
-    if (!me || !canManageUsers(me.role)) return;
+    if (!me || !can(me, 'users:manage')) return;
     if (deps.tab === 'people') {
       void context.queryClient.query(directoryQuery(deps.page, { q: deps.q, role: deps.role, status: deps.status })).catch(noop);
       void context.queryClient.query(pendingInvitesQuery).catch(noop);
@@ -67,7 +68,7 @@ function UsersPage() {
   const { tab, page, q, role, status } = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
-  const allowed = canManageUsers(me.role);
+  const allowed = can(me, 'users:manage');
   const { data: directory, isPending, isError, isPlaceholderData, refetch } = useQuery({
     ...directoryQuery(page, { q, role, status }),
     placeholderData: keepPreviousData,
@@ -258,7 +259,7 @@ function UsersPage() {
                             }}
                           />
                         )}
-                        {(user.role === 'author' || user.role === 'editor') && !user.can_publish && (
+                        {publishingIsWithdrawable(user.role) && !user.can_publish && (
                           <span className="pg-sub">Cannot publish</span>
                         )}
                       </td>
@@ -279,7 +280,7 @@ function UsersPage() {
                               </IconButton>
                             }
                           >
-                            {(user.role === 'author' || user.role === 'editor') && !user.deactivated_at && (
+                            {publishingIsWithdrawable(user.role) && !user.deactivated_at && (
                               user.can_publish ? (
                                 <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
                               ) : (

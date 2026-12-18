@@ -43,7 +43,7 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
   const session = useQuery(sessionQuery);
   const settings = useQuery({
     ...settingsQuery,
-    enabled: session.data ? can(session.data.role, 'settings:manage') : false,
+    enabled: session.data ? can(session.data, 'settings:manage') : false,
   });
   const site = useQuery(siteQuery);
   const [picking, setPicking] = useState(false);

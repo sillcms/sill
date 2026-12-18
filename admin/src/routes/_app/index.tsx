@@ -44,7 +44,7 @@ function Home() {
       </header>
       <div className="hm-grid">
         <SetupCard />
-        <LiveSiteCard allowed={can(user.role, 'deploys:manage')} />
+        <LiveSiteCard allowed={can(user, 'deploys:manage')} />
         <NeedsYouCard />
         <PipelineCard lang={lang} />
         <ThisWeekCard lang={lang} />
@@ -85,7 +85,7 @@ function SetupCard() {
   if (!query.data) return <LoadingCard title="Setup checklist" />;
   if (query.data.complete || query.data.dismissed) return null;
 
-  const mayDismiss = can(user.role, 'settings:manage');
+  const mayDismiss = can(user, 'settings:manage');
   return (
     <Card
       title="Finish setting up your site"

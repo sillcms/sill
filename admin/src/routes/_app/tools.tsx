@@ -20,7 +20,7 @@ function ToolsPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const sections = toolSections(profile.role);
+  const sections = toolSections(profile);
   const first = sections[0];
   if (!first) return <Page><PageHeader title="Tools" /><EmptyState title="Your role cannot manage site operations" /></Page>;
   const view: ToolView = sections.some((section) => section.value === search.view) ? search.view : first.value;

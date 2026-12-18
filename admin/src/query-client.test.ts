@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { focusManager, type MutationOptions, type QueryClient, QueryObserver } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
@@ -32,6 +33,8 @@ const user: Profile = {
   password_change_due: false,
   password_age_days: null,
   can_publish: true,
+  capabilities: capabilitiesFor('editor'),
+  edits_own_published: editsOwnPublished('editor'),
 };
 
 // Every request answers 401, as after the session was revoked server-side;

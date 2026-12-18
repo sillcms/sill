@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -39,6 +40,8 @@ test('an author sees the translations notice without a request the API would ref
     password_change_due: false,
     password_age_days: null,
     can_publish: true,
+    capabilities: capabilitiesFor('author'),
+    edits_own_published: editsOwnPublished('author'),
   });
   const component = TranslationsRoute.options.component;
   if (!component) throw new Error('the translations route has no component');

@@ -33,7 +33,7 @@ import '../../../screens.css';
 export const Route = createFileRoute('/_app/settings/languages')({
   loader: ({ context }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
-    if (me && can(me.role, 'settings:manage')) void context.queryClient.query(languagesQuery).catch(noop);
+    if (me && can(me, 'settings:manage')) void context.queryClient.query(languagesQuery).catch(noop);
   },
   component: LanguagesPage,
 });
@@ -42,7 +42,7 @@ type DefaultMove = { language: AdminLanguage; current: AdminLanguage };
 
 function LanguagesPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const allowed = can(me.role, 'settings:manage');
+  const allowed = can(me, 'settings:manage');
   const queryClient = useQueryClient();
   const { data, isPending, isError, refetch } = useQuery({ ...languagesQuery, enabled: allowed });
   const [adding, setAdding] = useState(false);

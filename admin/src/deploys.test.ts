@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { holder } from './test-capabilities';
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from './api';
 import {
@@ -46,7 +47,7 @@ const accepted = () => new Response('Accepted', { status: 202 });
 
 describe('publishingAccess', () => {
   test('an editor republishes and clears addresses but sees no history, hooks or clear everything', () => {
-    expect(publishingAccess('editor')).toEqual({
+    expect(publishingAccess(holder('editor'))).toEqual({
       page: true,
       republish: true,
       purge: true,
@@ -56,33 +57,42 @@ describe('publishingAccess', () => {
     });
   });
 
+  test.each([
+    ['deploys:run', { page: true, republish: true, purge: false, history: false, hooks: false, clearAll: false }],
+    ['deploys:manage', { page: true, republish: true, purge: false, history: true, hooks: true, clearAll: false }],
+    ['cache:purge_paths', { page: true, republish: false, purge: true, history: false, hooks: false, clearAll: false }],
+    ['settings:manage', { page: true, republish: false, purge: false, history: false, hooks: false, clearAll: true }],
+  ])('a token with only %s gets just the sections its routes allow', (capability, want) => {
+    expect(publishingAccess({ capabilities: [capability] })).toEqual(want);
+  });
+
   test('an administrator sees every section', () => {
-    expect(Object.values(publishingAccess('administrator')).every(Boolean)).toBe(true);
+    expect(Object.values(publishingAccess(holder('administrator'))).every(Boolean)).toBe(true);
   });
 
   test('authors and contributors cannot open the page', () => {
-    expect(publishingAccess('author').page).toBe(false);
-    expect(publishingAccess('contributor').page).toBe(false);
-    expect(publishingAccess('nobody').page).toBe(false);
+    expect(publishingAccess(holder('author')).page).toBe(false);
+    expect(publishingAccess(holder('contributor')).page).toBe(false);
+    expect(publishingAccess({ capabilities: [] }).page).toBe(false);
   });
 });
 
 describe('canRunAgain', () => {
   test('an administrator runs a finished publish, republish or cache clear again', () => {
-    expect(canRunAgain(run({ kind: 'publish' }), 'administrator')).toBe(true);
-    expect(canRunAgain(run({ kind: 'republish', status: 'failed' }), 'administrator')).toBe(true);
-    expect(canRunAgain(run({ kind: 'cache_clear' }), 'administrator')).toBe(true);
+    expect(canRunAgain(run({ kind: 'publish' }), holder('administrator'))).toBe(true);
+    expect(canRunAgain(run({ kind: 'republish', status: 'failed' }), holder('administrator'))).toBe(true);
+    expect(canRunAgain(run({ kind: 'cache_clear' }), holder('administrator'))).toBe(true);
   });
 
   test('runs the API refuses get no Run again', () => {
-    expect(canRunAgain(run({ status: 'running' }), 'administrator')).toBe(false);
-    expect(canRunAgain(run({ kind: 'hook' }), 'administrator')).toBe(false);
-    expect(canRunAgain(run({ kind: 'cache_purge' }), 'administrator')).toBe(false);
-    expect(canRunAgain(run({ kind: 'unknown' }), 'administrator')).toBe(false);
+    expect(canRunAgain(run({ status: 'running' }), holder('administrator'))).toBe(false);
+    expect(canRunAgain(run({ kind: 'hook' }), holder('administrator'))).toBe(false);
+    expect(canRunAgain(run({ kind: 'cache_purge' }), holder('administrator'))).toBe(false);
+    expect(canRunAgain(run({ kind: 'unknown' }), holder('administrator'))).toBe(false);
   });
 
   test('an editor never gets Run again', () => {
-    expect(canRunAgain(run(), 'editor')).toBe(false);
+    expect(canRunAgain(run(), holder('editor'))).toBe(false);
   });
 });
 

@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import { expect, test } from 'bun:test';
 import type { Profile } from './api';
 import { dismissPasswordReminder, mountPasswordReminder, passwordReminder, passwordReminderId } from './password-reminder';
@@ -28,6 +29,8 @@ function profile(due: boolean, ageDays: number | null, id = 'u1'): Profile {
     password_change_due: due,
     password_age_days: ageDays,
     can_publish: true,
+    capabilities: capabilitiesFor('editor'),
+    edits_own_published: editsOwnPublished('editor'),
   };
 }
 

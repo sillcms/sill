@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Profile } from './api';
-import { can } from './capabilities';
+import { can, mayEditOwn } from './capabilities';
 import type { Entry, EntryInput } from './entries';
 
 export const byteLength = (s: string) => new TextEncoder().encode(s).length;
@@ -50,12 +50,11 @@ export function quickEditInput(entry: QuickEditEntry, values: QuickEditValues): 
 
 export function canQuickEdit(
   entry: Pick<Entry, 'status' | 'author'>,
-  profile: Pick<Profile, 'id' | 'role'> | undefined,
+  profile: Pick<Profile, 'id' | 'capabilities' | 'edits_own_published'> | undefined,
 ): boolean {
   if (!profile || entry.status === 'trash') return false;
-  if (can(profile.role, 'entries:edit_any')) return true;
-  // Contributors edit only their own drafts, as auth.CanEditEntry does.
-  return entry.author?.id === profile.id && (profile.role !== 'contributor' || entry.status === 'draft');
+  if (can(profile, 'entries:edit_any')) return true;
+  return entry.author?.id === profile.id && mayEditOwn(profile, entry.status);
 }
 
 export function sameIds(a: readonly string[], b: readonly string[]): boolean {

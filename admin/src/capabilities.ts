@@ -1,11 +1,15 @@
-// Mirrors auth.RoleCapabilities in api/internal/auth/auth.go for the
-// capabilities the admin hides screens by; the session carries the role but
-// not its capabilities.
+// The session's `capabilities` are the API's own answer to what the caller may
+// do: the role's capabilities narrowed by token scopes and withdrawn
+// publishing (auth.User.Has). The admin reads them and never re-derives them
+// from the role name.
 export type Capability =
+  | 'entries:edit_own'
+  | 'entries:edit_any'
+  | 'entries:publish_any'
+  | 'entries:publish_own'
   | 'media:upload'
   | 'menus:manage'
   | 'terms:manage'
-  | 'entries:edit_any'
   | 'redirects:manage'
   | 'users:manage'
   | 'settings:manage'
@@ -19,13 +23,20 @@ export type Capability =
   | 'tokens:manage_any'
   | 'webhooks:manage';
 
-const ROLE_CAPABILITIES: Record<string, readonly Capability[]> = {
-  contributor: [],
-  author: ['media:upload'],
-  editor: ['media:upload', 'menus:manage', 'terms:manage', 'entries:edit_any', 'redirects:manage', 'integrations:read', 'deploys:run', 'cache:purge_paths'],
-  administrator: ['media:upload', 'menus:manage', 'terms:manage', 'entries:edit_any', 'redirects:manage', 'users:manage', 'settings:manage', 'deploys:manage', 'deploys:run', 'cache:purge_paths', 'integrations:read', 'backups:manage', 'exports:manage', 'imports:manage', 'tokens:manage_any', 'webhooks:manage'],
-};
+export type HasCapabilities = { readonly capabilities: readonly string[] };
 
-export function can(role: string, capability: Capability): boolean {
-  return ROLE_CAPABILITIES[role]?.includes(capability) ?? false;
+// auth.CanEditEntry lets edit_any through, and otherwise an owner with
+// edit_own, except that a contributor may edit only drafts. The session's
+// `edits_own_published` is the server's answer for the non-draft case; the
+// admin does not work it out from the capabilities. Callers check ownership
+// themselves: this answers for an entry the user owns.
+export type HasEditOwn = HasCapabilities & { readonly edits_own_published: boolean };
+
+export function mayEditOwn(who: HasEditOwn, status: string): boolean {
+  if (can(who, 'entries:edit_any')) return true;
+  return can(who, 'entries:edit_own') && (status === 'draft' || who.edits_own_published);
+}
+
+export function can(who: HasCapabilities | null | undefined, capability: Capability): boolean {
+  return who?.capabilities.includes(capability) ?? false;
 }

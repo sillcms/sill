@@ -24,8 +24,14 @@ type Profile struct {
 	// CanPublish is the effective permission: true when the user holds
 	// entries:publish_any or entries:publish_own after the withdrawal rule. It
 	// differs from the stored flag the users list returns.
-	CanPublish bool    `json:"can_publish"`
-	AvatarURL  *string `json:"avatar_url"`
+	CanPublish bool `json:"can_publish"`
+	// Capabilities are the caller's effective capabilities, so the admin shows
+	// only the actions the API would allow.
+	Capabilities []Capability `json:"capabilities"`
+	// EditsOwnPublished is true when the caller may edit their own entry after
+	// it left draft (auth.CanEditEntry), which a contributor may not.
+	EditsOwnPublished bool    `json:"edits_own_published"`
+	AvatarURL         *string `json:"avatar_url"`
 	// EmailManagedBy names the identity provider that owns the address; the
 	// user cannot change it here while it is set.
 	EmailManagedBy *string `json:"email_managed_by"`
@@ -82,6 +88,8 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 	}
 	p.Role = Role(role)
 	p.CanPublish = p.Has(CapEntriesPublishAny) || p.Has(CapEntriesPublishOwn)
+	p.Capabilities = p.EffectiveCapabilities()
+	p.EditsOwnPublished = p.User.EditsOwnPublished()
 	if due, days := PasswordChangeDue(passwordChangedAt, changeEveryDays, now); due {
 		p.PasswordChangeDue = true
 		p.PasswordAgeDays = &days

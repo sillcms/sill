@@ -1,6 +1,7 @@
 /// <reference types="bun" />
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ApiError } from './api';
+import { capabilitiesFor } from './test-capabilities';
 import { mustAt } from './test-utils';
 import {
   acceptInvite,
@@ -10,7 +11,6 @@ import {
   inviteLookupQuery,
   publishingFor,
   resendQueuedMessage,
-  canManageUsers,
   createInvite,
   createToken,
   expiresAt,
@@ -142,16 +142,20 @@ describe('roleChangeSummary', () => {
   });
 });
 
-// canManageUsers mirrors the server; this reads auth.RoleCapabilities so the
-// test fails when a role gains or loses users:manage there.
-describe('canManageUsers', () => {
+// The fixtures every admin test uses for a role's capabilities must equal
+// auth.RoleCapabilities, so this fails when a role gains or loses one there.
+describe('capabilitiesFor', () => {
   test('matches auth.RoleCapabilities', async () => {
-    const src = await Bun.file(new URL('../../api/internal/auth/auth.go', import.meta.url)).text();
+    const dir = new URL('../../api/internal/auth/', import.meta.url);
+    const src = (await Bun.file(new URL('auth.go', dir)).text()) + (await Bun.file(new URL('preferences.go', dir)).text());
+    const names = new Map<string, string>();
+    for (const m of src.matchAll(/\t?(?:const )?(Cap\w+)\s+Capability\s*=\s*"([^"]+)"/g)) names.set(m[1] ?? '', m[2] ?? '');
     for (const role of ROLE_NAMES) {
       const constName = `Role${role[0]?.toUpperCase()}${role.slice(1)}`;
       const block = new RegExp(`\\t${constName}: capabilitySet\\(([^)]*)\\)`).exec(src)?.[1];
       expect(block, `${constName} block in auth.go`).toBeDefined();
-      expect(canManageUsers(role)).toBe(block?.includes('CapUsersManage') ?? false);
+      const want = [...(block ?? '').matchAll(/Cap\w+/g)].map((m) => names.get(m[0]) ?? `unknown ${m[0]}`).sort();
+      expect(capabilitiesFor(role), role).toEqual(want);
     }
   });
 });

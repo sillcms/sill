@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -34,6 +35,8 @@ test('a failed dismiss tells the user and leaves the checklist for another try',
     password_change_due: false,
     password_age_days: null,
     can_publish: true,
+    capabilities: capabilitiesFor('administrator'),
+    edits_own_published: editsOwnPublished('administrator'),
   } satisfies Profile);
   client.setQueryData(homeKeys.setup(), {
     items: [{ key: 'invite', done: false, link: null }],

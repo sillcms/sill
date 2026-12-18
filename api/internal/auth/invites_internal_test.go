@@ -126,6 +126,53 @@ func TestADeactivatedInviterCannotCreateAnInvite(t *testing.T) {
 	}
 }
 
+func TestDemotingAnAdministratorRevokesTheirPendingInvites(t *testing.T) {
+	store := NewStore(testdb.Open(t))
+	ctx := t.Context()
+	if _, err := store.CreateUser(ctx, "demote-keeper@example.test", "Keeper", RoleAdministrator); err != nil {
+		t.Fatal(err)
+	}
+	sender, err := store.CreateUser(ctx, "demote-sender@example.test", "Sender", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := copiedInvite(t, store, sender.ID, "invited-by-demoted@example.test")
+	if _, err := store.UpdateUserRole(ctx, sender.ID, RoleEditor); err != nil {
+		t.Fatalf("demote: %v", err)
+	}
+	var gone InviteGoneError
+	if _, err := store.LookupInvite(ctx, token); !errors.As(err, &gone) || gone.State != "revoked" {
+		t.Fatalf("lookup after the inviter was demoted = %v, want revoked", err)
+	}
+	if _, err := store.AcceptInvite(ctx, AcceptInput{Token: token, Name: "Late", Password: "a strong passphrase 42"}); !errors.As(err, &gone) {
+		t.Fatalf("accept after the inviter was demoted = %v, want gone", err)
+	}
+}
+
+func TestChangingBetweenNonAdministratorRolesLeavesInvitesAlone(t *testing.T) {
+	store := NewStore(testdb.Open(t))
+	ctx := t.Context()
+	if _, err := store.CreateUser(ctx, "keep-keeper@example.test", "Keeper", RoleAdministrator); err != nil {
+		t.Fatal(err)
+	}
+	sender, err := store.CreateUser(ctx, "keep-sender@example.test", "Sender", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := copiedInvite(t, store, sender.ID, "invited-by-editor@example.test")
+	// A non-administrator has no invites in normal use; the role is changed
+	// underneath to leave one behind.
+	if _, err := store.pool.Exec(ctx, `UPDATE users SET role = 'editor' WHERE id = $1`, sender.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateUserRole(ctx, sender.ID, RoleAuthor); err != nil {
+		t.Fatalf("change role: %v", err)
+	}
+	if _, err := store.LookupInvite(ctx, token); err != nil {
+		t.Fatalf("lookup after an editor became an author = %v, want the invite still pending", err)
+	}
+}
+
 func TestADemotedInviterCannotCreateAnInvite(t *testing.T) {
 	store := NewStore(testdb.Open(t))
 	ctx := t.Context()

@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -32,6 +33,8 @@ test('deleting the account clears the cache and reaches /login', async () => {
     password_change_due: false,
     password_age_days: null,
     can_publish: true,
+    capabilities: capabilitiesFor('author'),
+    edits_own_published: editsOwnPublished('author'),
   });
   const root = createRootRoute();
   const account = createRoute({ getParentRoute: () => root, path: '/account', component: DeleteAccountSection });

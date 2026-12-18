@@ -1,3 +1,4 @@
+import { holder } from '../test-capabilities';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { navGroups } from '../nav';
@@ -21,25 +22,25 @@ test('search results preserve entry language, group order and safe destinations'
 });
 
 test('navigation results reuse role permissions and preserve page/post filters', () => {
-  const admin = navGroups('administrator', undefined);
+  const admin = navGroups(holder('administrator'), undefined);
   expect(searchItems(undefined, admin, '  POSTS ').map((item) => item.href)).toEqual(['/entries?type=post']);
   expect(searchItems(undefined, admin, 'pages').map((item) => item.href)).toEqual(['/entries?type=page']);
-  expect(searchItems(undefined, navGroups('author', undefined), 'users')).toEqual([]);
+  expect(searchItems(undefined, navGroups(holder('author'), undefined), 'users')).toEqual([]);
   expect(searchItems(undefined, admin, 'users').map((item) => item.href)).toEqual(['/users']);
 });
 
 test('settings navigation includes new sections only for permitted roles and avoids duplicate language links', () => {
-  const admin = navGroups('administrator', undefined);
+  const admin = navGroups(holder('administrator'), undefined);
   expect(searchItems(undefined, admin, 'editorial').map((item) => item.href)).toEqual(['/settings/editorial']);
   expect(searchItems(undefined, admin, 'seo defaults').map((item) => item.href)).toEqual(['/settings/seo']);
   expect(searchItems(undefined, admin, '').filter((item) => item.href === '/settings/languages')).toHaveLength(1);
-  expect(searchItems(undefined, navGroups('editor', undefined), 'editorial')).toEqual([]);
+  expect(searchItems(undefined, navGroups(holder('editor'), undefined), 'editorial')).toEqual([]);
   const hits = searchItems({ ...data, entries: [], media: [], settings: [{ key: 'robots_txt', label: 'robots.txt' }] }, [], 'robots');
   expect(hits.map((item) => item.href)).toEqual(['/settings/seo']);
 });
 
 test('a blank query offers permitted navigation without fabricated API results', () => {
-  const groups = navGroups('author', undefined);
+  const groups = navGroups(holder('author'), undefined);
   expect(searchItems(undefined, groups, '').every((item) => item.group === 'Navigation')).toBe(true);
   expect(searchItems(undefined, groups, 'no such section')).toEqual([]);
   expect(searchKeys.results('winter', 'he')).not.toEqual(searchKeys.results('winter', 'en'));

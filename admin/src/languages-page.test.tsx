@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import { expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
@@ -24,6 +25,8 @@ function profile(role: Profile['role']): Profile {
     password_change_due: false,
     password_age_days: null,
     can_publish: true,
+    capabilities: capabilitiesFor(role),
+    edits_own_published: editsOwnPublished(role),
   };
 }
 

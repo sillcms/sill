@@ -1,3 +1,4 @@
+import { holder } from './test-capabilities';
 import { afterEach, expect, test } from 'bun:test';
 import { createExport, restoreBackup, scanWordPress, startWordPressImport, toolSections } from './tools';
 
@@ -48,6 +49,6 @@ test('restore sends the confirmation phrase and never bypasses compatibility che
 });
 
 test('each tools panel follows its own capability', () => {
-  expect(toolSections('editor')).toEqual([]);
-  expect(toolSections('administrator').map((section) => section.value)).toEqual(['backups', 'exports', 'wordpress', 'webhooks']);
+  expect(toolSections(holder('editor'))).toEqual([]);
+  expect(toolSections(holder('administrator')).map((section) => section.value)).toEqual(['backups', 'exports', 'wordpress', 'webhooks']);
 });

@@ -179,6 +179,20 @@ func (u *User) Has(c Capability) bool {
 	return u.Scopes == nil || u.Scopes[c]
 }
 
+// EffectiveCapabilities lists, sorted, every capability the user holds: the
+// role's, narrowed by a token's scopes and by withdrawn publishing. It is what
+// Has answers for each capability.
+func (u *User) EffectiveCapabilities() []Capability {
+	held := []Capability{}
+	for c := range RoleCapabilities[RoleAdministrator] {
+		if u.Has(c) {
+			held = append(held, c)
+		}
+	}
+	sort.Slice(held, func(i, j int) bool { return held[i] < held[j] })
+	return held
+}
+
 func ScopeNames() []string {
 	scopes := make([]string, 0, len(RoleCapabilities[RoleAdministrator]))
 	for capability := range RoleCapabilities[RoleAdministrator] {
@@ -213,6 +227,16 @@ func CanEditEntry(u *User, authorID *uuid.UUID, status string) bool {
 		return false
 	}
 	return u.Role != RoleContributor || status == "draft"
+}
+
+// EditsOwnPublished reports whether the user may edit their own entry once it
+// is no longer a draft: the rule CanEditEntry applies to an entry they own. The
+// admin session carries it so the admin need not guess it from the role.
+func (u *User) EditsOwnPublished() bool {
+	if u == nil {
+		return false
+	}
+	return u.Has(CapEntriesEditAny) || (u.Has(CapEntriesEditOwn) && u.Role != RoleContributor)
 }
 
 func CanPublishEntry(u *User, authorID *uuid.UUID) bool {

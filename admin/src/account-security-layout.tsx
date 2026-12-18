@@ -20,7 +20,7 @@ export function AccountSecurityPage({
   className?: string;
   children: ReactNode;
 }) {
-  const isAdmin = profile ? can(profile.role, 'settings:manage') : false;
+  const isAdmin = profile ? can(profile, 'settings:manage') : false;
   return (
     <Page className={`security-page ${className ?? ''}`}>
       <PageHeader title={title} sub={sub} actions={actions} />
