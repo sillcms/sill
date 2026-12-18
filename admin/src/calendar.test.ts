@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
-import { calendarDay, calendarDays, calendarWindow, isCalendarDate, moveCalendar, scheduledTime, scheduleTimeZone } from './calendar';
+import { calendarDay, calendarLoad, calendarDays, calendarItems, calendarWindow, isCalendarDate, moveCalendar, scheduledTime, scheduleTimeZone } from './calendar';
 import type { Entry } from './entries';
+import type { Release } from './releases';
 
 test('invalid date links are rejected without throwing', () => {
   expect(isCalendarDate('not-a-date')).toBe(false);
@@ -39,4 +40,23 @@ test('the calendar uses the site time zone before the profile one, as the editor
   expect(scheduleTimeZone('Asia/Tokyo', 'Europe/London')).toBe('Asia/Tokyo');
   expect(scheduleTimeZone('', 'Europe/London')).toBe('Europe/London');
   expect(scheduleTimeZone(undefined, '')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+});
+test('releases and entries share a day in time order, and move days with the site zone', () => {
+  const entry: Entry = { id: 'entry', type: 'post', lang: 'en', slug: 'news', title: 'News', body: [], seo: {}, status: 'scheduled', version: 1, translation_status: 'in_progress', source_changed: false, excerpt: '', has_draft: false, translation_group: 'group', created_at: '', updated_at: '', publish_at: '2026-12-16T22:30:00Z' };
+  const open: Release = { id: 'open', name: 'Later', status: 'open', entry_count: 1, ready_count: 0, created_at: '', updated_at: '' };
+  const release: Release = { ...open, id: 'release', status: 'scheduled', publish_at: '2026-12-16T22:00:00Z' };
+  const days = calendarDays('2026-12-15', 'week');
+  const utc = calendarItems([entry], [release, open], days, 'UTC');
+  expect(utc.get('2026-12-16')?.map((item) => item.kind)).toEqual(['release', 'entry']);
+  expect(utc.size).toBe(1);
+  const jerusalem = calendarItems([entry], [release], days, 'Asia/Jerusalem');
+  expect(jerusalem.has('2026-12-16')).toBe(false);
+  expect(jerusalem.get('2026-12-17')?.map((item) => item.at)).toEqual(['2026-12-16T22:00:00Z', '2026-12-16T22:30:00Z']);
+});
+test('a failed or slow release request does not hide the entries, and the empty state waits for both', () => {
+  expect(calendarLoad('success', 'error')).toEqual({ grid: true, empty: false, missing: { releases: 'error' } });
+  expect(calendarLoad('success', 'pending')).toEqual({ grid: true, empty: false, missing: { releases: 'pending' } });
+  expect(calendarLoad('error', 'success')).toEqual({ grid: true, empty: false, missing: { entries: 'error' } });
+  expect(calendarLoad('success', 'success')).toEqual({ grid: true, empty: true, missing: {} });
+  expect(calendarLoad('pending', 'error')).toEqual({ grid: false, empty: false, missing: {} });
 });

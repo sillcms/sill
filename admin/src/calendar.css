@@ -91,6 +91,20 @@
   color: var(--warn);
 }
 
+.calendar-event[data-kind="release"] {
+  border: 1px solid var(--rev-bd);
+  background: var(--rev-bg);
+  color: var(--rev-fg);
+}
+
+.calendar-event[data-kind="release"]:hover {
+  border-color: var(--rev-dot);
+}
+
+.calendar-legend [data-kind="release"] svg {
+  color: var(--rev-fg);
+}
+
 .calendar-event time {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
