@@ -85,7 +85,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 | **Agents** | MCP server with per-user API tokens, OAuth 2.1 sign-in for the admin API, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
 | **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `sill` CLI for users and JSON Lines import and export |
 
-Coming next: passkeys, plugins, the WordPress importer and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
+Coming next: plugins, one table per content type, WPML and Rank Math import, and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
 
 ## Themes
 
