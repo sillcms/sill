@@ -207,6 +207,13 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 			return User{}, err
 		}
 	}
+	if previous == RoleAdministrator && role != RoleAdministrator {
+		// Only administrators send invites, so a link must not outlive the role.
+		if _, err := tx.Exec(ctx, `UPDATE user_invites SET revoked_at = now()
+			WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, id); err != nil {
+			return User{}, err
+		}
+	}
 	if roleRank(role) < roleRank(previous) {
 		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, id); err != nil {
 			return User{}, err
