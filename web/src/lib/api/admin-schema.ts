@@ -5957,6 +5957,8 @@ export interface components {
             updated_at: string;
             /** @description Present on the release detail, not on the list. */
             entries?: components["schemas"]["ReleaseEntry"][];
+            /** @description Present on the release detail and on the release a write returns, not on the list. True when the release has entries and the caller may publish every one of them, including entries the caller cannot see: the check publish, schedule and unschedule make. */
+            can_publish?: boolean;
         };
         ReleaseEntry: {
             /** Format: uuid */

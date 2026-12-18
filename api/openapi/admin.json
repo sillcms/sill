@@ -20337,6 +20337,10 @@
             "items": {
               "$ref": "#/components/schemas/ReleaseEntry"
             }
+          },
+          "can_publish": {
+            "type": "boolean",
+            "description": "Present on the release detail and on the release a write returns, not on the list. True when the release has entries and the caller may publish every one of them, including entries the caller cannot see: the check publish, schedule and unschedule make."
           }
         }
       },

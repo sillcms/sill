@@ -113,19 +113,28 @@ func (s *Store) lockForPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID,
 	if err != nil {
 		return "", err
 	}
-	authors, err := entryAuthorsTx(ctx, tx, id)
+	authors, err := entryAuthors(ctx, tx, id)
 	if err != nil {
 		return "", err
 	}
 	if len(authors) == 0 {
 		return "", db.Conflict("the release has no entries")
 	}
-	for _, a := range authors {
-		if !auth.CanPublishEntry(u, a.authorID) {
-			return "", content.ErrForbidden
-		}
+	if !mayPublishAll(u, authors) {
+		return "", content.ErrForbidden
 	}
 	return status, nil
+}
+
+// mayPublishAll is the permission Schedule, Unschedule and Publish need: u
+// may publish every entry in the release, including ones u cannot see.
+func mayPublishAll(u *auth.User, authors []entryAuthor) bool {
+	for _, a := range authors {
+		if !auth.CanPublishEntry(u, a.authorID) {
+			return false
+		}
+	}
+	return true
 }
 
 type entryAuthor struct {
@@ -133,8 +142,12 @@ type entryAuthor struct {
 	authorID *uuid.UUID
 }
 
-func entryAuthorsTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]entryAuthor, error) {
-	rows, err := tx.Query(ctx, `SELECT e.id, e.author_id FROM release_entries re JOIN entries e ON e.id = re.entry_id
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func entryAuthors(ctx context.Context, q querier, releaseID uuid.UUID) ([]entryAuthor, error) {
+	rows, err := q.Query(ctx, `SELECT e.id, e.author_id FROM release_entries re JOIN entries e ON e.id = re.entry_id
 		WHERE re.release_id = $1 ORDER BY e.id`, releaseID)
 	if err != nil {
 		return nil, err
@@ -231,7 +244,7 @@ func (s *Store) publishScheduled(ctx context.Context, id uuid.UUID) error {
 // A nil u is a scheduling user who is gone or deactivated and blocks every
 // entry.
 func (s *Store) failForPermissionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) error {
-	authors, err := entryAuthorsTx(ctx, tx, id)
+	authors, err := entryAuthors(ctx, tx, id)
 	if err != nil {
 		return err
 	}

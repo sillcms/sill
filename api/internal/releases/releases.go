@@ -37,7 +37,7 @@ func (e ValidationError) ValidationField() string { return e.Field }
 var statuses = []string{"open", "scheduled", "publishing", "published", "failed"}
 
 // Release is one group of pinned entries. EntryCount and ReadyCount are set
-// on list and detail reads; Entries is set only on a detail read.
+// on list and detail reads; Entries and CanPublish only on a detail read.
 type Release struct {
 	ID            uuid.UUID       `json:"id"`
 	Name          string          `json:"name"`
@@ -52,6 +52,9 @@ type Release struct {
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
 	Entries       []Entry         `json:"entries,omitempty"`
+	// CanPublish says whether the caller may publish, schedule and unschedule
+	// the release: it has entries and the caller may publish every one.
+	CanPublish *bool `json:"can_publish,omitempty"`
 }
 
 // Entry is one pinned entry as a release detail lists it. Stage is the
@@ -209,6 +212,12 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID, u *auth.User) (Release, e
 	if err != nil {
 		return Release{}, err
 	}
+	authors, err := entryAuthors(ctx, s.pool, id)
+	if err != nil {
+		return Release{}, err
+	}
+	canPublish := len(authors) > 0 && mayPublishAll(u, authors)
+	r.CanPublish = &canPublish
 	r.Entries = entries
 	r.EntryCount = int64(len(entries))
 	for _, entry := range entries {

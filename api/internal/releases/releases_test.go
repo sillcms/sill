@@ -645,3 +645,45 @@ func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
 		t.Fatalf("release status = %q, want published", got.Status)
 	}
 }
+
+func TestCanPublishCoversEntriesTheCallerCannotSee(t *testing.T) {
+	f := newReleaseFixture(t)
+	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
+	suffix := uuid.NewString()[:8]
+	own, err := f.content.Create(t.Context(), content.Input{Type: "post", Slug: "can-own-" + suffix, Lang: "en", Title: "Own"}, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Mine", author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.CanPublish == nil || *release.CanPublish {
+		t.Fatalf("empty release can_publish = %v, want false", release.CanPublish)
+	}
+	release, err = f.store.AddEntry(t.Context(), release.ID, own.ID, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.CanPublish == nil || !*release.CanPublish {
+		t.Fatalf("own entries only: can_publish = %v, want true", release.CanPublish)
+	}
+
+	others := f.entry(t, "can-other-"+suffix, "Someone else's")
+	if _, err := f.store.AddEntry(t.Context(), release.ID, others.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	release, err = f.store.Get(t.Context(), release.ID, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(release.Entries) != 1 {
+		t.Fatalf("author sees %d entries, want 1", len(release.Entries))
+	}
+	if release.CanPublish == nil || *release.CanPublish {
+		t.Fatalf("with someone else's entry: can_publish = %v, want false", release.CanPublish)
+	}
+	if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Hour), author); !errors.Is(err, content.ErrForbidden) {
+		t.Fatalf("author schedule error = %v, want forbidden", err)
+	}
+}
