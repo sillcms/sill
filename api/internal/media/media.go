@@ -214,7 +214,11 @@ func (s *Store) create(ctx context.Context, id uuid.UUID, filename, alt, caption
 		return Item{}, err
 	}
 	now := time.Now().UTC()
-	key := storageKey(id, now, ext)
+	attempt, err := db.NewID()
+	if err != nil {
+		return Item{}, err
+	}
+	key := attemptKey(id, attempt, now, ext)
 	var width, height *int
 	if widthValue > 0 {
 		width, height = &widthValue, &heightValue
@@ -235,11 +239,7 @@ func (s *Store) create(ctx context.Context, id uuid.UUID, filename, alt, caption
 			mediaChangeBy(ctx, uploadedBy, "Uploaded file '"+item.Filename+"'"))
 	})
 	if err != nil {
-		// A duplicate id or key can mean the row this write raced already owns
-		// the object at this key; deleting it would break that row.
-		if !db.IsUniqueViolation(err) {
-			_ = s.driver.Delete(ctx, key)
-		}
+		_ = s.driver.Delete(ctx, key)
 		return Item{}, err
 	}
 	item.URL = "/media/" + key

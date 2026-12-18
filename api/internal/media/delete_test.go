@@ -257,14 +257,28 @@ func TestDeleteRetriesTheCleanupWhenTheObjectDeleteFails(t *testing.T) {
 	}
 }
 
-// A WordPress import retry recreates the media row under its stable id, so
-// under the key the deleted row had. The delayed cleanup must leave that
-// object alone.
-func TestDeleteCleanupKeepsTheObjectOfARecreatedRow(t *testing.T) {
+// pausedDeleteDriver holds each Delete until release is closed, after telling
+// entered it has started.
+type pausedDeleteDriver struct {
+	*memoryDriver
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (d *pausedDeleteDriver) Delete(ctx context.Context, key string) error {
+	d.entered <- struct{}{}
+	<-d.release
+	return d.memoryDriver.Delete(ctx, key)
+}
+
+// A WordPress import retry recreates the media row under its stable id. The
+// deleted row's cleanup job, paused just before its object delete while the
+// retry stores its file and commits its row, must not remove the new file.
+func TestDeleteCleanupKeepsTheObjectOfARowRecreatedMidJob(t *testing.T) {
 	pool := testdb.Open(t)
-	driver := &memoryDriver{objects: map[string][]byte{}}
+	objects := &memoryDriver{objects: map[string][]byte{}}
 	notify := deploy.NotifierFunc(deploy.RecordTagsTx)
-	store := NewStore(pool, driver, notify, deleteJobs(t, pool))
+	store := NewStore(pool, objects, notify, deleteJobs(t, pool))
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
 	input := pngWithText(t)
@@ -275,18 +289,44 @@ func TestDeleteCleanupKeepsTheObjectOfARecreatedRow(t *testing.T) {
 	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
 		t.Fatal(err)
 	}
+
+	var args PurgeDeletedArgs
+	if err := pool.QueryRow(t.Context(), `SELECT args FROM river_job WHERE kind = 'purge_deleted_media'`).Scan(&args); err != nil {
+		t.Fatal(err)
+	}
+	paused := &pausedDeleteDriver{memoryDriver: objects, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	worker := NewPurgeWorker(pool, paused, notify)
+	jobDone := make(chan error, 1)
+	go func() { jobDone <- worker.Work(t.Context(), &river.Job[PurgeDeletedArgs]{Args: args}) }()
+	released := false
+	defer func() {
+		if !released {
+			close(paused.release)
+			<-jobDone
+		}
+	}()
+	select {
+	case <-paused.entered:
+	case err := <-jobDone:
+		t.Fatalf("cleanup job ended before its object delete: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("cleanup job never reached its object delete")
+	}
+
 	second, err := store.CreateWithID(t.Context(), id, "photo.png", "", "", nil, bytes.NewReader(input), 1<<20, &userID)
 	if err != nil {
 		t.Fatalf("recreate: %v", err)
 	}
-	if second.StorageKey != first.StorageKey {
-		t.Fatalf("recreated key = %q, want the deleted row's key %q for this test to apply", second.StorageKey, first.StorageKey)
-	}
-	if err := workPurgeJobs(t, pool, NewPurgeWorker(pool, driver, notify)); err != nil {
+	released = true
+	close(paused.release)
+	if err := <-jobDone; err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := driver.objects[second.StorageKey]; !ok {
-		t.Fatal("the old cleanup job deleted the recreated row's object")
+	if _, ok := objects.objects[second.StorageKey]; !ok {
+		t.Fatalf("the cleanup job deleted the recreated row's object %s", second.StorageKey)
+	}
+	if _, ok := objects.objects[first.StorageKey]; ok {
+		t.Fatalf("the cleanup job left the deleted row's object %s", first.StorageKey)
 	}
 }
 

@@ -110,7 +110,7 @@ func TestReferenceKeysFindEveryKeyShape(t *testing.T) {
 	pool := testdb.Open(t)
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for _, ext := range allowed {
-		for _, key := range []string{storageKey(uuid.New(), at, ext), signedFinalKey(uuid.New(), uuid.New(), at, ext)} {
+		for _, key := range []string{storageKey(uuid.New(), at, ext), attemptKey(uuid.New(), uuid.New(), at, ext)} {
 			var found bool
 			if err := pool.QueryRow(t.Context(), `SELECT $1 = ANY (media_reference_keys($2))`, key, "see /media/"+key+"?w=1").Scan(&found); err != nil {
 				t.Fatal(err)

@@ -189,6 +189,9 @@ func TestCreateWithIDDuplicateKeepsTheFirstObject(t *testing.T) {
 	if _, err := driver.Open(t.Context(), first.StorageKey); err != nil {
 		t.Fatalf("duplicate write removed the first object: %v", err)
 	}
+	if len(driver.objects) != 1 {
+		t.Fatalf("stored objects = %d, want the duplicate's own object removed", len(driver.objects))
+	}
 }
 
 func TestCreateStoresSanitizedSizeAndChecksum(t *testing.T) {
