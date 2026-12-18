@@ -50,7 +50,7 @@ func (f releaseFixture) entry(t *testing.T, slug, title string) content.Entry {
 	return entry
 }
 
-func TestAddEntryRepinAndSecondOpenReleaseConflict(t *testing.T) {
+func TestAddEntryKeepsPinAndSecondOpenReleaseConflict(t *testing.T) {
 	f := newReleaseFixture(t)
 	entry := f.entry(t, "repin-"+uuid.NewString()[:8], "Before")
 	first, err := f.store.Create(t.Context(), "First", f.editor)
@@ -62,29 +62,45 @@ func TestAddEntryRepinAndSecondOpenReleaseConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := f.store.AddEntry(t.Context(), first.ID, entry.ID, f.editor); err != nil {
+	added, created, err := f.store.AddEntry(t.Context(), first.ID, entry.ID, f.editor)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if !created {
+		t.Fatal("first add created = false, want true")
+	}
+	pinnedVersion := added.Entries[0].PinnedVersion
 	updated, err := f.content.Save(t.Context(), entry.ID, content.Input{Type: "post", Slug: entry.Slug, Lang: "en", Title: "After"}, f.editor, content.SaveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	middle, err := f.store.Get(t.Context(), first.ID, f.editor)
+	// Adding a member again reports it was not created and keeps the pin.
+	again, created, err := f.store.AddEntry(t.Context(), first.ID, entry.ID, f.editor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !middle.Entries[0].ChangedSincePin {
-		t.Fatalf("entry after edit = %+v, want changed_since_pin true", middle.Entries[0])
+	if created {
+		t.Fatal("second add created = true, want false")
 	}
-	repinned, err := f.store.AddEntry(t.Context(), first.ID, entry.ID, f.editor)
+	if !again.Entries[0].ChangedSincePin || again.Entries[0].PinnedVersion != pinnedVersion {
+		t.Fatalf("entry after second add = %+v, want pin %d kept and changed_since_pin true", again.Entries[0], pinnedVersion)
+	}
+	repinned, err := f.store.Use(t.Context(), first.ID, entry.ID, "latest", f.editor)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if repinned.Entries[0].ChangedSincePin || repinned.Entries[0].PinnedVersion != updated.Version {
 		t.Fatalf("repinned entry = %+v, want version %d and unchanged", repinned.Entries[0], updated.Version)
 	}
-	if _, err := f.store.AddEntry(t.Context(), second.ID, entry.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+	if _, _, err := f.store.AddEntry(t.Context(), second.ID, entry.ID, f.editor); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("add to second release error = %v, want conflict", err)
+	}
+	holding, err := f.store.ForEntry(t.Context(), entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(holding) != 1 || holding[0].ID != first.ID || holding[0].EntryCount != 1 {
+		t.Fatalf("releases for entry = %+v, want only %s with one entry", holding, first.ID)
 	}
 }
 
@@ -98,7 +114,7 @@ func TestPublishValidationIsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range []content.Entry{trashed, kept} {
-		if _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -147,7 +163,7 @@ func TestApprovalIsPartOfReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err = f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor)
+	release, _, err = f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +243,7 @@ func TestAddEntryChecksTheEditRightWhenThePinCommits(t *testing.T) {
 	}
 	pinned := make(chan error, 1)
 	go func() {
-		_, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, author)
+		_, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, author)
 		pinned <- err
 	}()
 	waitForReleaseLockWaiter(t, f.pool, pinned)
@@ -263,7 +279,7 @@ func TestRemoveEntryChecksTheEditRightUnderTheEntryLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 
@@ -330,7 +346,7 @@ func TestTermChangeAfterPinIsStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	if err := termStore.SetEntryTerms(t.Context(), entry.ID, []uuid.UUID{term.ID}); err != nil {
@@ -413,7 +429,7 @@ func TestPublishReportsAnAddressConflictBeforeWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.AddEntry(t.Context(), release.ID, page.ID, f.editor); err != nil {
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, page.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.content.Create(t.Context(), content.Input{Type: "page", Slug: newSlug, Lang: "en", Title: "Conflicting page"}, f.editor); err != nil {
@@ -446,7 +462,7 @@ func (f releaseFixture) releaseWithBlocked(t *testing.T, name string) (releases.
 		t.Fatal(err)
 	}
 	for _, e := range []content.Entry{ready, blocked} {
-		if release, err = f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
+		if release, _, err = f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -530,7 +546,7 @@ func TestSkipFailedChecksPermissionForEveryPinBeforeSkipping(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range []content.Entry{own, others} {
-		if _, err := f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
+		if _, _, err := f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -599,7 +615,7 @@ func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
 	}
 	for i, title := range []string{"One", "Two"} {
 		entry := f.entry(t, "overlap-"+suffix+"-"+string(rune('a'+i)), title)
-		if _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -643,5 +659,47 @@ func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
 	}
 	if got.Status != "published" {
 		t.Fatalf("release status = %q, want published", got.Status)
+	}
+}
+
+func TestCanPublishCoversEntriesTheCallerCannotSee(t *testing.T) {
+	f := newReleaseFixture(t)
+	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
+	suffix := uuid.NewString()[:8]
+	own, err := f.content.Create(t.Context(), content.Input{Type: "post", Slug: "can-own-" + suffix, Lang: "en", Title: "Own"}, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Mine", author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.CanPublish == nil || *release.CanPublish {
+		t.Fatalf("empty release can_publish = %v, want false", release.CanPublish)
+	}
+	release, _, err = f.store.AddEntry(t.Context(), release.ID, own.ID, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.CanPublish == nil || !*release.CanPublish {
+		t.Fatalf("own entries only: can_publish = %v, want true", release.CanPublish)
+	}
+
+	others := f.entry(t, "can-other-"+suffix, "Someone else's")
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, others.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	release, err = f.store.Get(t.Context(), release.ID, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(release.Entries) != 1 {
+		t.Fatalf("author sees %d entries, want 1", len(release.Entries))
+	}
+	if release.CanPublish == nil || *release.CanPublish {
+		t.Fatalf("with someone else's entry: can_publish = %v, want false", release.CanPublish)
+	}
+	if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Hour), author); !errors.Is(err, content.ErrForbidden) {
+		t.Fatalf("author schedule error = %v, want forbidden", err)
 	}
 }

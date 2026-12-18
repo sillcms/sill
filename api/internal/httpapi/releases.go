@@ -94,11 +94,11 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 			return releases.ValidationError{Msg: "entry_id is required", Field: "entry_id"}
 		}
 		u, _ := auth.UserFromContext(c)
-		release, err := d.Releases.AddEntry(c.Context(), id, in.EntryID, u)
+		release, created, err := d.Releases.AddEntry(c.Context(), id, in.EntryID, u)
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, release)
+		return c.JSON(fiber.Map{"data": release, "created": created})
 	})
 	adm.Delete("/releases/:id/entries/:entryId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

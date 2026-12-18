@@ -10,6 +10,7 @@ import {
   Eye,
   History,
   Languages,
+  Layers,
   Loader,
   MessageSquare,
   MessageSquareShare,
@@ -55,10 +56,12 @@ import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { ScheduledChange } from './ScheduledChange';
 import { SharePreviewDialog } from './ShareLink';
+import { AddToReleaseDialog } from './AddToRelease';
 import { type PanelTab, SidePanel } from './SidePanel';
 import {
   afterWrite,
   CHANGED_ELSEWHERE,
+  canAddToRelease,
   canPickTags,
   canPublish,
   canSharePreview,
@@ -116,6 +119,7 @@ export function EntryEditor({
   const bodyEditorRef = useRef<BodyEditorHandle>(null);
   const [sending, setSending] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [releasing, setReleasing] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
   const [activeThread, setActiveThread] = useState<string | null>(null);
@@ -392,6 +396,16 @@ export function EntryEditor({
     publish.mutate(entry.status === 'published' ? 'draft' : { status: 'published' });
   }
 
+  // The release pins the saved version, so unsaved edits are saved first.
+  async function startAddToRelease() {
+    try {
+      await flush();
+      setReleasing(true);
+    } catch (err) {
+      showToast(`Not added to a release: ${failText(err)}`);
+    }
+  }
+
   // The reviewer reviews the stored entry, so edits are saved before the
   // dialog opens.
   async function startReview() {
@@ -559,6 +573,11 @@ export function EntryEditor({
       {session.data && canSharePreview(entry, session.data) && (
         <MenuItem icon={<Share2 size={16} />} onClick={() => setSharing(true)} disabled={conflict}>
           Share preview…
+        </MenuItem>
+      )}
+      {session.data && canAddToRelease(entry, session.data) && (
+        <MenuItem icon={<Layers size={16} />} onClick={() => void startAddToRelease()} disabled={conflict}>
+          Add to release…
         </MenuItem>
       )}
       <MenuSeparator />
@@ -856,6 +875,7 @@ export function EntryEditor({
       />
       <RequestChangesDialog open={requesting} onOpenChange={setRequesting} onSend={sendChanges} />
       <SharePreviewDialog entryId={entry.id} open={sharing} onOpenChange={setSharing} />
+      <AddToReleaseDialog entryId={entry.id} title={entry.title} open={releasing} onOpenChange={setReleasing} />
       <NewCommentDialog
         quote={commentDraft?.quote ?? null}
         onOpenChange={(open) => {

@@ -369,6 +369,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the open and scheduled releases that hold an entry
+         * @description An entry is in at most one open or scheduled release, so the list has zero or one release. entry_count and ready_count cover the entries the caller may see. Requires entries:read and read access to the entry.
+         */
+        get: operations["listEntryReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/translations": {
         parameters: {
             query?: never;
@@ -2941,7 +2961,7 @@ export interface paths {
         put?: never;
         /**
          * Pin an entry in a release
-         * @description Pins the working draft of a live entry, or the entry itself before it is live. Posting the same entry to the release again re-pins its latest version. An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.
+         * @description Pins the working draft of a live entry, or the entry itself before it is live. The response's created is true when this call added the entry and false when the entry was already in the release; an entry already in the release keeps its pin (PUT /api/v1/admin/releases/{id}/entries/{entryId} with use latest re-pins it). An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.
          */
         post: operations["addReleaseEntry"];
         delete?: never;
@@ -5957,6 +5977,8 @@ export interface components {
             updated_at: string;
             /** @description Present on the release detail, not on the list. */
             entries?: components["schemas"]["ReleaseEntry"][];
+            /** @description Present on the release detail and on the release a write returns, not on the list. True when the release has entries and the caller may publish every one of them, including entries the caller cannot see: the check publish, schedule and unschedule make. */
+            can_publish?: boolean;
         };
         ReleaseEntry: {
             /** Format: uuid */
@@ -6930,6 +6952,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"][];
+                    };
+                };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
@@ -12541,6 +12592,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Release"];
+                        /** @description True when this call added the entry; false when it was already in the release and its pin was left unchanged. */
+                        created: boolean;
                     };
                 };
             };

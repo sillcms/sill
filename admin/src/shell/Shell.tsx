@@ -17,6 +17,7 @@ import {
   House,
   Image,
   KeyRound,
+  Layers,
   Languages,
   LogOut,
   type LucideIcon,
@@ -37,6 +38,7 @@ import { logout, type Profile } from '../api';
 import { leaveAfterSignOut } from '../auth';
 import { notificationKeys } from '../notifications';
 import { entryQuery } from '../entries';
+import { releaseQuery } from '../releases';
 import {
   type AdminSite,
   activeItem,
@@ -80,6 +82,7 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   refresh: RotateCw,
   settings: Settings,
   calendar: CalendarDays,
+  release: Layers,
   integrations: Plug,
   tools: Wrench,
 };
@@ -140,6 +143,8 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
   const entryId = entryIdFromPath(location.pathname);
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
+  const releaseId = /^\/releases\/([^/]+)$/.exec(location.pathname)?.[1];
+  const release = useQuery({ ...releaseQuery(releaseId ?? ''), enabled: false });
   const type = entryId ? entry.data?.type : location.search.type;
   const slots = useMemo(
     () => ({ lead: leadSlot, crumb: crumbSlot, status: statusSlot, action: actionSlot }),
@@ -185,7 +190,7 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
                 groups={groups}
                 pathname={location.pathname}
                 type={type}
-                here={entryId ? entry.data?.title : undefined}
+                here={entryId ? entry.data?.title : releaseId ? release.data?.name : undefined}
                 slot={setCrumbSlot}
               />
               <div className="shell-tools">

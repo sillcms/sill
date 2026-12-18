@@ -62,21 +62,21 @@ describe('navGroups', () => {
   });
 
   test('an editor sees every content screen but not users', () => {
-    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations', 'publishing']);
+    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'releases', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations', 'publishing']);
   });
 
   // Each hidden item's screen reads an endpoint the role is refused:
   // menus:manage, terms:manage, entries:edit_any (translations), media:upload.
   test('an author sees media but no site screens', () => {
-    expect(ids('author')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'media', 'tokens']);
+    expect(ids('author')).toEqual(['home', 'board', 'calendar', 'releases', 'pages', 'posts', 'media', 'tokens']);
   });
 
   test('a contributor sees only entries and tokens', () => {
-    expect(ids('contributor')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'tokens']);
+    expect(ids('contributor')).toEqual(['home', 'board', 'calendar', 'releases', 'pages', 'posts', 'tokens']);
   });
 
   test('an unknown role sees nothing it would need a capability for', () => {
-    expect(ids('subscriber')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'tokens']);
+    expect(ids('subscriber')).toEqual(['home', 'board', 'calendar', 'releases', 'pages', 'posts', 'tokens']);
   });
 
   test('operational tools remain administrator-only while editors can read integrations', () => {

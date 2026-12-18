@@ -86,6 +86,7 @@ GET /api/v1/admin/me/assignments 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2
+GET /api/v1/admin/entries/:id/releases 2
 GET /api/v1/admin/releases 2
 GET /api/v1/admin/releases/:id 2
 GET /api/v1/admin/releases/:id/entries/:entryId/compare 2

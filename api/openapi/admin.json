@@ -1308,6 +1308,60 @@
         }
       }
     },
+    "/api/v1/admin/entries/{id}/releases": {
+      "get": {
+        "operationId": "listEntryReleases",
+        "summary": "List the open and scheduled releases that hold an entry",
+        "tags": [
+          "entries",
+          "releases"
+        ],
+        "description": "An entry is in at most one open or scheduled release, so the list has zero or one release. entry_count and ready_count cover the entries the caller may see. Requires entries:read and read access to the entry.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Release"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/{id}/translations": {
       "get": {
         "operationId": "listEntryTranslations",
@@ -11089,7 +11143,7 @@
       "post": {
         "operationId": "addReleaseEntry",
         "summary": "Pin an entry in a release",
-        "description": "Pins the working draft of a live entry, or the entry itself before it is live. Posting the same entry to the release again re-pins its latest version. An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.",
+        "description": "Pins the working draft of a live entry, or the entry itself before it is live. The response's created is true when this call added the entry and false when the entry was already in the release; an entry already in the release keeps its pin (PUT /api/v1/admin/releases/{id}/entries/{entryId} with use latest re-pins it). An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.",
         "tags": [
           "releases"
         ],
@@ -11116,11 +11170,16 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "created"
                   ],
                   "properties": {
                     "data": {
                       "$ref": "#/components/schemas/Release"
+                    },
+                    "created": {
+                      "type": "boolean",
+                      "description": "True when this call added the entry; false when it was already in the release and its pin was left unchanged."
                     }
                   }
                 }
@@ -20337,6 +20396,10 @@
             "items": {
               "$ref": "#/components/schemas/ReleaseEntry"
             }
+          },
+          "can_publish": {
+            "type": "boolean",
+            "description": "Present on the release detail and on the release a write returns, not on the list. True when the release has entries and the caller may publish every one of them, including entries the caller cannot see: the check publish, schedule and unschedule make."
           }
         }
       },

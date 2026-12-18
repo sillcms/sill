@@ -1,0 +1,100 @@
+/// <reference types="bun" />
+import { describe, expect, test } from 'bun:test';
+import { canAddToRelease } from './editor/view';
+import { NameSchema } from './release-ui';
+import { fetchReleases, inTab, mayChooseVersion, mayManage, mayRemove, readiness, type Release, tabCount } from './releases';
+import { holder } from './test-capabilities';
+
+const ME = 'me';
+const as = (role: string) => ({ ...holder(role), id: ME });
+
+describe('mayRemove and mayManage', () => {
+  const mine = { owner_id: ME };
+  const theirs = { owner_id: 'someone' };
+  test('the owner and an editor may remove any entry; an author an entry they may still edit', () => {
+    expect(mayRemove(as('contributor'), mine, 'published')).toBe(true);
+    expect(mayRemove(as('editor'), theirs, 'published')).toBe(true);
+    expect(mayRemove(as('author'), theirs, 'published')).toBe(true);
+    expect(mayRemove(as('contributor'), theirs, 'draft')).toBe(true);
+    expect(mayRemove(as('contributor'), theirs, 'published')).toBe(false);
+  });
+  test('owning the release does not let a contributor choose the version of a published entry', () => {
+    expect(mayRemove(as('contributor'), mine, 'published')).toBe(true);
+    expect(mayChooseVersion(as('contributor'), 'published')).toBe(false);
+    expect(mayChooseVersion(as('contributor'), 'draft')).toBe(true);
+    expect(mayChooseVersion(as('editor'), 'published')).toBe(true);
+  });
+  test('only the owner or an editor may rename or delete', () => {
+    expect(mayManage(as('author'), mine)).toBe(true);
+    expect(mayManage(as('author'), theirs)).toBe(false);
+    expect(mayManage(as('editor'), theirs)).toBe(true);
+  });
+});
+
+test('Add to release shows on the author’s own entry, not on someone else’s', () => {
+  expect(canAddToRelease({ author_id: ME, status: 'draft' }, as('author'))).toBe(true);
+  expect(canAddToRelease({ author_id: 'someone', status: 'draft' }, as('author'))).toBe(false);
+  expect(canAddToRelease({ author_id: 'someone', status: 'published' }, as('editor'))).toBe(true);
+  expect(canAddToRelease({ author_id: ME, status: 'published' }, as('contributor'))).toBe(false);
+});
+
+describe('list tabs', () => {
+  const counts = { open: 2, scheduled: 1, publishing: 1, published: 4, failed: 1 };
+  test('a publishing release sits under Scheduled, and All counts every status', () => {
+    expect(inTab({ status: 'publishing' }, 'scheduled')).toBe(true);
+    expect(inTab({ status: 'scheduled' }, 'open')).toBe(false);
+    expect(inTab({ status: 'failed' }, 'all')).toBe(true);
+    expect(tabCount(counts, 'scheduled')).toBe(2);
+    expect(tabCount(counts, 'all')).toBe(9);
+    expect(tabCount(undefined, 'open')).toBeUndefined();
+  });
+  test('only open and scheduled releases take new entries', () => {
+    const all: Array<Pick<Release, 'status'>> = (['open', 'scheduled', 'publishing', 'published', 'failed'] as const).map((status) => ({ status }));
+    expect(all.filter((r) => inTab(r, 'joinable')).map((x) => x.status)).toEqual(['open', 'scheduled']);
+  });
+});
+
+describe('fetchReleases', () => {
+  const release = (n: number, status: Release['status']): Release => ({
+    id: `r${n}`,
+    name: `R${n}`,
+    status,
+    entry_count: 0,
+    ready_count: 0,
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+  });
+  // 100 newer published releases, then the one open release.
+  const all = [...Array.from({ length: 100 }, (_, i) => release(i, 'published')), release(100, 'open')];
+  const counts = { open: 1, scheduled: 0, publishing: 0, published: 100, failed: 0 };
+  const pages = (offsets: number[]) => async (offset: number) => {
+    offsets.push(offset);
+    return { data: all.slice(offset, offset + 100), counts };
+  };
+  test('an open release behind 100 newer ones is reached on the next page', async () => {
+    const offsets: number[] = [];
+    const open = await fetchReleases('open', pages(offsets));
+    expect(open.data.map((r) => r.id)).toEqual(['r100']);
+    expect(offsets).toEqual([0, 100]);
+    expect((await fetchReleases('joinable', pages([]))).data.map((r) => r.id)).toEqual(['r100']);
+  });
+  test('stops once the tab holds every release counts names', async () => {
+    const offsets: number[] = [];
+    const published = await fetchReleases('published', pages(offsets));
+    expect(published.data).toHaveLength(100);
+    expect(offsets).toEqual([0]);
+  });
+});
+
+test('a release name counts emoji as one character each, as the API does', () => {
+  expect(NameSchema.safeParse({ name: '🎉'.repeat(200) }).success).toBe(true);
+  expect(NameSchema.safeParse({ name: '🎉'.repeat(201) }).success).toBe(false);
+  expect(NameSchema.safeParse({ name: '   ' }).success).toBe(false);
+});
+
+test('readiness reads as the list shows it', () => {
+  expect(readiness({ status: 'open', entry_count: 0, ready_count: 0 })).toBe('No entries yet');
+  expect(readiness({ status: 'open', entry_count: 5, ready_count: 4 })).toBe('4 of 5 ready');
+  expect(readiness({ status: 'scheduled', entry_count: 3, ready_count: 3 })).toBe('All 3 ready');
+  expect(readiness({ status: 'published', entry_count: 3, ready_count: 2 })).toBe('3 entries');
+});

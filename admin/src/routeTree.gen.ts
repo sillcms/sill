@@ -36,6 +36,8 @@ import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
 import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
+import { Route as AppReleasesIndexRouteImport } from './routes/_app/releases/index'
+import { Route as AppReleasesIdRouteImport } from './routes/_app/releases/$id'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsEditorialRouteImport } from './routes/_app/settings/editorial'
 import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings/languages'
@@ -180,6 +182,16 @@ const AppMenusIdRoute = AppMenusIdRouteImport.update({
   path: '/menus/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppReleasesIndexRoute = AppReleasesIndexRouteImport.update({
+  id: '/releases/',
+  path: '/releases/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppReleasesIdRoute = AppReleasesIdRouteImport.update({
+  id: '/releases/$id',
+  path: '/releases/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   id: '/settings/',
   path: '/settings/',
@@ -250,6 +262,7 @@ export interface FileRoutesByFullPath {
   '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
+  '/releases/$id': typeof AppReleasesIdRoute
   '/settings/editorial': typeof AppSettingsEditorialRoute
   '/settings/languages': typeof AppSettingsLanguagesRoute
   '/settings/publishing': typeof AppSettingsPublishingRoute
@@ -258,6 +271,7 @@ export interface FileRoutesByFullPath {
   '/account/': typeof AppAccountIndexRoute
   '/entries/': typeof AppEntriesIndexRoute
   '/menus/': typeof AppMenusIndexRoute
+  '/releases/': typeof AppReleasesIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
   '/terms/': typeof AppTermsIndexRoute
   '/translations/': typeof AppTranslationsIndexRoute
@@ -287,6 +301,7 @@ export interface FileRoutesByTo {
   '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
+  '/releases/$id': typeof AppReleasesIdRoute
   '/settings/editorial': typeof AppSettingsEditorialRoute
   '/settings/languages': typeof AppSettingsLanguagesRoute
   '/settings/publishing': typeof AppSettingsPublishingRoute
@@ -295,6 +310,7 @@ export interface FileRoutesByTo {
   '/account': typeof AppAccountIndexRoute
   '/entries': typeof AppEntriesIndexRoute
   '/menus': typeof AppMenusIndexRoute
+  '/releases': typeof AppReleasesIndexRoute
   '/settings': typeof AppSettingsIndexRoute
   '/terms': typeof AppTermsIndexRoute
   '/translations': typeof AppTranslationsIndexRoute
@@ -326,6 +342,7 @@ export interface FileRoutesById {
   '/_app/account/sign-in': typeof AppAccountSignInRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
+  '/_app/releases/$id': typeof AppReleasesIdRoute
   '/_app/settings/editorial': typeof AppSettingsEditorialRoute
   '/_app/settings/languages': typeof AppSettingsLanguagesRoute
   '/_app/settings/publishing': typeof AppSettingsPublishingRoute
@@ -334,6 +351,7 @@ export interface FileRoutesById {
   '/_app/account/': typeof AppAccountIndexRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
   '/_app/menus/': typeof AppMenusIndexRoute
+  '/_app/releases/': typeof AppReleasesIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/terms/': typeof AppTermsIndexRoute
   '/_app/translations/': typeof AppTranslationsIndexRoute
@@ -365,6 +383,7 @@ export interface FileRouteTypes {
     | '/account/sign-in'
     | '/entries/$id'
     | '/menus/$id'
+    | '/releases/$id'
     | '/settings/editorial'
     | '/settings/languages'
     | '/settings/publishing'
@@ -373,6 +392,7 @@ export interface FileRouteTypes {
     | '/account/'
     | '/entries/'
     | '/menus/'
+    | '/releases/'
     | '/settings/'
     | '/terms/'
     | '/translations/'
@@ -402,6 +422,7 @@ export interface FileRouteTypes {
     | '/account/sign-in'
     | '/entries/$id'
     | '/menus/$id'
+    | '/releases/$id'
     | '/settings/editorial'
     | '/settings/languages'
     | '/settings/publishing'
@@ -410,6 +431,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/entries'
     | '/menus'
+    | '/releases'
     | '/settings'
     | '/terms'
     | '/translations'
@@ -440,6 +462,7 @@ export interface FileRouteTypes {
     | '/_app/account/sign-in'
     | '/_app/entries/$id'
     | '/_app/menus/$id'
+    | '/_app/releases/$id'
     | '/_app/settings/editorial'
     | '/_app/settings/languages'
     | '/_app/settings/publishing'
@@ -448,6 +471,7 @@ export interface FileRouteTypes {
     | '/_app/account/'
     | '/_app/entries/'
     | '/_app/menus/'
+    | '/_app/releases/'
     | '/_app/settings/'
     | '/_app/terms/'
     | '/_app/translations/'
@@ -653,6 +677,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMenusIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/releases/': {
+      id: '/_app/releases/'
+      path: '/releases'
+      fullPath: '/releases/'
+      preLoaderRoute: typeof AppReleasesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/releases/$id': {
+      id: '/_app/releases/$id'
+      path: '/releases/$id'
+      fullPath: '/releases/$id'
+      preLoaderRoute: typeof AppReleasesIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings/': {
       id: '/_app/settings/'
       path: '/settings'
@@ -739,6 +777,7 @@ interface AppRouteChildren {
   AppAccountSignInRoute: typeof AppAccountSignInRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
+  AppReleasesIdRoute: typeof AppReleasesIdRoute
   AppSettingsEditorialRoute: typeof AppSettingsEditorialRoute
   AppSettingsLanguagesRoute: typeof AppSettingsLanguagesRoute
   AppSettingsPublishingRoute: typeof AppSettingsPublishingRoute
@@ -747,6 +786,7 @@ interface AppRouteChildren {
   AppAccountIndexRoute: typeof AppAccountIndexRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
   AppMenusIndexRoute: typeof AppMenusIndexRoute
+  AppReleasesIndexRoute: typeof AppReleasesIndexRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppTermsIndexRoute: typeof AppTermsIndexRoute
   AppTranslationsIndexRoute: typeof AppTranslationsIndexRoute
@@ -773,6 +813,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountSignInRoute: AppAccountSignInRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppMenusIdRoute: AppMenusIdRoute,
+  AppReleasesIdRoute: AppReleasesIdRoute,
   AppSettingsEditorialRoute: AppSettingsEditorialRoute,
   AppSettingsLanguagesRoute: AppSettingsLanguagesRoute,
   AppSettingsPublishingRoute: AppSettingsPublishingRoute,
@@ -781,6 +822,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountIndexRoute: AppAccountIndexRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
   AppMenusIndexRoute: AppMenusIndexRoute,
+  AppReleasesIndexRoute: AppReleasesIndexRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppTermsIndexRoute: AppTermsIndexRoute,
   AppTranslationsIndexRoute: AppTranslationsIndexRoute,

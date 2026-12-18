@@ -214,6 +214,25 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, redactTranslationProgress(u, list))
 	})
+	adm.Get("/entries/:id/releases", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		e, err := d.Store.Get(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if !auth.CanAccessEntry(u, e.AuthorID) {
+			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+		}
+		list, err := d.Releases.ForEntry(c.Context(), id, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
 	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindEntryInput(c)
 		if err != nil {
