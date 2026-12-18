@@ -2,7 +2,7 @@
 
 Run the CMS on Railway in live mode with three resources: PostgreSQL, the Go API/front door, and the Astro renderer. Only the front door gets a public domain.
 
-The CMS is early and not ready for production. This guide deploys the running system; it does not make the admin API public. The admin listener stays on Railway's private network.
+Sill is in early access; check the [changelog](../../CHANGELOG.md) before you upgrade. This guide deploys the running system; it does not make the admin API public. The admin listener stays on Railway's private network.
 
 ## What runs
 

@@ -15,8 +15,8 @@ Publishing refreshes only the pages that changed, so there is no rebuild. No plu
 
 </div>
 
-> [!WARNING]
-> Sill is **early and not ready for production**. The API, the front door, the public site and the core of the admin app work end to end and are covered by tests, but the API can still change without notice. The project was called Go CMS until December 2026.
+> [!NOTE]
+> Sill is in **early access**. The API, the front door, the public site and the core of the admin app work end to end and are covered by tests. The API can still change: notable changes are listed in [CHANGELOG.md](CHANGELOG.md), and breaking changes come with [upgrade notes](docs/api/upgrading.md). The project was called Go CMS until December 2026.
 
 ## Quick start
 
