@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/storage"
 )
@@ -260,6 +263,9 @@ func TestRenderPausedAcrossTheMediaPurgeDoesNotRefillTheCache(t *testing.T) {
 	var renders atomic.Int64
 	read := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRender := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseRender)
 	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if renders.Add(1) > 1 {
 			w.WriteHeader(http.StatusNotFound)
@@ -275,21 +281,38 @@ func TestRenderPausedAcrossTheMediaPurgeDoesNotRefillTheCache(t *testing.T) {
 	app := newImageTestDoor(t, origin, cache)
 	path := "/_image/?href=%2Fmedia%2F2026%2F12%2F" + id + ".png&w=640&f=webp&q=85"
 
-	paused := make(chan string, 1)
+	type pausedResult struct {
+		body string
+		err  error
+	}
+	paused := make(chan pausedResult, 1)
 	go func() {
-		_, _, body := request(t, app, http.MethodGet, path, nil)
-		paused <- string(body)
+		// Not request(): t.Fatalf must not run off the test goroutine.
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 3 * time.Second})
+		if err != nil {
+			paused <- pausedResult{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		paused <- pausedResult{body: string(body), err: err}
 	}()
-	<-read
+	select {
+	case <-read:
+	case res := <-paused:
+		t.Fatalf("the first request ended before it reached the origin: %q, %v", res.body, res.err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the first request never reached the origin")
+	}
 	// The delete's purge, then the one after the object delete.
 	for range 2 {
 		if err := cache.PurgeTags(context.Background(), []string{"media:" + id}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	close(release)
-	if body := <-paused; body != "old image bytes" {
-		t.Fatalf("paused render body = %q, want the bytes it read", body)
+	releaseRender()
+	if res := <-paused; res.err != nil || res.body != "old image bytes" {
+		t.Fatalf("paused render body = %q, %v; want the bytes it read", res.body, res.err)
 	}
 
 	status, _, body := request(t, app, http.MethodGet, path, nil)
