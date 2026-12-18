@@ -39,11 +39,22 @@ type Comparison struct {
 // jsonEqual reports whether a and b hold the same JSON value, whatever their
 // spacing or key order.
 func jsonEqual(a, b json.RawMessage) bool {
-	var av, bv any
-	if json.Unmarshal(a, &av) != nil || json.Unmarshal(b, &bv) != nil {
+	av, aerr := decodeJSON(a)
+	bv, berr := decodeJSON(b)
+	if aerr != nil || berr != nil {
 		return bytes.Equal(a, b)
 	}
 	return reflect.DeepEqual(av, bv)
+}
+
+// decodeJSON keeps numbers as their text, so two integers past float64's
+// precision still compare as different.
+func decodeJSON(raw json.RawMessage) (any, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	err := d.Decode(&v)
+	return v, err
 }
 
 // Compare returns the pinned and latest text of entryID in the release. u must
