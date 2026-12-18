@@ -102,7 +102,7 @@ func newReplaceFixture(t *testing.T, wrap func(storage.Driver) storage.Driver) r
 	}
 	notify := &testdb.Notifier{}
 	owner := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
-	return replaceFixture{pool: pool, root: root, driver: local, notify: notify, store: NewStore(pool, driver, notify), owner: owner}
+	return replaceFixture{pool: pool, root: root, driver: local, notify: notify, store: NewStore(pool, driver, notify, deleteJobs(t, pool)), owner: owner}
 }
 
 func (f replaceFixture) upload(t *testing.T, name string, data []byte) Item {
@@ -383,6 +383,9 @@ func TestDeleteDuringReplaceLeavesNoObject(t *testing.T) {
 	}
 	if err := <-deleted; err != nil {
 		t.Fatalf("delete: %v", err)
+	}
+	if err := workPurgeJobs(t, f.pool, NewPurgeWorker(f.pool, f.driver, f.notify)); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := f.store.Get(t.Context(), item.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get after delete = %v, want ErrNotFound", err)

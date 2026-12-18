@@ -27,7 +27,7 @@ func (d *writeOnceDriver) Put(ctx context.Context, key string, r io.Reader, size
 func TestUploadNeverReusesAStorageKey(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &writeOnceDriver{memoryDriver{objects: map[string][]byte{}}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 	body := pngWithText(t)
 

@@ -1,6 +1,7 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -9,17 +10,49 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
 
+func deleteJobs(t *testing.T, pool *pgxpool.Pool) *river.Client[pgx.Tx] {
+	t.Helper()
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	return jobs
+}
+
+// workPurgeJobs runs each queued purge job once, as River would, and returns
+// the first error.
+func workPurgeJobs(t *testing.T, pool *pgxpool.Pool, worker *PurgeWorker) error {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `SELECT args FROM river_job WHERE kind = 'purge_deleted_media' AND state = 'available' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := pgx.CollectRows(rows, pgx.RowTo[PurgeDeletedArgs])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range queued {
+		if err := worker.Work(t.Context(), &river.Job[PurgeDeletedArgs]{Args: args}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func TestDeleteRemovesTheKeyTheRowHasWhenDeleted(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &memoryDriver{objects: map[string][]byte{"pending/2026/12/a.png": {1}, "2026/12/a.png": {1}}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	notify := deploy.NotifierFunc(deploy.RecordTagsTx)
+	store := NewStore(pool, driver, notify, deleteJobs(t, pool))
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'pending/2026/12/a.png','a.png','image/png',1,'','x',$2,'pending')`, id, userID); err != nil {
@@ -57,6 +90,9 @@ func TestDeleteRemovesTheKeyTheRowHasWhenDeleted(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
+	if err := workPurgeJobs(t, pool, NewPurgeWorker(pool, driver, notify)); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := driver.objects["2026/12/a.png"]; ok {
 		t.Fatal("the live object of the deleted row is still stored")
 	}
@@ -80,13 +116,16 @@ func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}
 	driver := &purgeLogDriver{memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}, notify, map[string]int{}}
-	store := NewStore(pool, driver, notify)
+	store := NewStore(pool, driver, notify, deleteJobs(t, pool))
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+		t.Fatal(err)
+	}
+	if err := workPurgeJobs(t, pool, NewPurgeWorker(pool, driver, notify)); err != nil {
 		t.Fatal(err)
 	}
 	purgesBefore, ok := driver.deletedAt["2026/12/a.png"]
@@ -128,13 +167,17 @@ func TestDeleteRepurgesWithoutASecondRunWhenTheWorkerRunsDuringTheObjectDelete(t
 		}
 	}
 	driver := &workerDriver{memoryDriver: memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}, duringDelete: work}
-	store := NewStore(pool, driver, &testdb.Notifier{})
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, driver, notify, deleteJobs(t, pool))
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+		t.Fatal(err)
+	}
+	if err := workPurgeJobs(t, pool, NewPurgeWorker(pool, driver, notify)); err != nil {
 		t.Fatal(err)
 	}
 	work()
@@ -158,43 +201,160 @@ func TestDeleteRepurgesWithoutASecondRunWhenTheWorkerRunsDuringTheObjectDelete(t
 	}
 }
 
-type failingDeleteDriver struct{ memoryDriver }
+// failOnceDriver fails its first object delete, as a storage outage would.
+type failOnceDriver struct {
+	memoryDriver
+	failed bool
+}
 
 var errStorageDown = errors.New("storage down")
 
-func (*failingDeleteDriver) Delete(context.Context, string) error { return errStorageDown }
+func (d *failOnceDriver) Delete(ctx context.Context, key string) error {
+	if !d.failed {
+		d.failed = true
+		return errStorageDown
+	}
+	return d.memoryDriver.Delete(ctx, key)
+}
 
-// The row deletion and its named purge commit before the object is deleted,
-// so a failed object delete leaves no live row pointing at the object. The
-// error goes back to the caller, whose request log records it.
-func TestDeleteKeepsTheRowDeletedWhenTheObjectDeleteFails(t *testing.T) {
+// The row deletion, its named purge and the cleanup job commit together, so a
+// failed object delete leaves no live row and a job to run again. The rerun
+// removes the object and queues the final purge.
+func TestDeleteRetriesTheCleanupWhenTheObjectDeleteFails(t *testing.T) {
 	pool := testdb.Open(t)
-	driver := &failingDeleteDriver{memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}}
-	store := NewStore(pool, driver, &testdb.Notifier{})
+	driver := &failOnceDriver{memoryDriver: memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}}
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, driver, notify, deleteJobs(t, pool))
+	worker := NewPurgeWorker(pool, driver, notify)
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); !errors.Is(err, errStorageDown) {
-		t.Fatalf("Delete error = %v, want %v", err, errStorageDown)
+	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+		t.Fatal(err)
 	}
 	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media WHERE id=$1`, id).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("live rows = %d, %v; want the row deleted", rows, err)
+	}
+	if err := workPurgeJobs(t, pool, worker); !errors.Is(err, errStorageDown) {
+		t.Fatalf("first attempt error = %v, want %v", err, errStorageDown)
+	}
+	if _, ok := driver.objects["2026/12/a.png"]; !ok || len(notify.Calls()) != 1 {
+		t.Fatalf("after the failed attempt the object is stored = %v and purges = %d, want stored and only the delete's purge", ok, len(notify.Calls()))
+	}
+	// The job is still queued, with the key and version it needs.
+	if err := workPurgeJobs(t, pool, worker); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if _, ok := driver.objects["2026/12/a.png"]; ok {
+		t.Fatal("the object is still stored after the retry")
+	}
+	calls := notify.Calls()
+	if len(calls) != 2 || !slices.Contains(calls[1], FileVersionTagPrefix+"0123abcd:2026/12/a.png") {
+		t.Fatalf("purges = %v, want the final purge queued by the retry", calls)
+	}
+}
+
+// pausedDeleteDriver holds each Delete until release is closed, after telling
+// entered it has started.
+type pausedDeleteDriver struct {
+	*memoryDriver
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (d *pausedDeleteDriver) Delete(ctx context.Context, key string) error {
+	d.entered <- struct{}{}
+	<-d.release
+	return d.memoryDriver.Delete(ctx, key)
+}
+
+// A WordPress import retry recreates the media row under its stable id. The
+// deleted row's cleanup job, paused just before its object delete while the
+// retry stores its file and commits its row, must not remove the new file.
+func TestDeleteCleanupKeepsTheObjectOfARowRecreatedMidJob(t *testing.T) {
+	pool := testdb.Open(t)
+	objects := &memoryDriver{objects: map[string][]byte{}}
+	notify := deploy.NotifierFunc(deploy.RecordTagsTx)
+	store := NewStore(pool, objects, notify, deleteJobs(t, pool))
+	userID := testdb.User(t, pool, "author")
+	id := uuid.New()
+	input := pngWithText(t)
+	first, err := store.CreateWithID(t.Context(), id, "photo.png", "", "", nil, bytes.NewReader(input), 1<<20, &userID)
+	if err != nil {
+		t.Fatalf("CreateWithID: %v", err)
+	}
+	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+		t.Fatal(err)
+	}
+
+	var args PurgeDeletedArgs
+	if err := pool.QueryRow(t.Context(), `SELECT args FROM river_job WHERE kind = 'purge_deleted_media'`).Scan(&args); err != nil {
+		t.Fatal(err)
+	}
+	paused := &pausedDeleteDriver{memoryDriver: objects, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	worker := NewPurgeWorker(pool, paused, notify)
+	jobDone := make(chan error, 1)
+	go func() { jobDone <- worker.Work(t.Context(), &river.Job[PurgeDeletedArgs]{Args: args}) }()
+	released := false
+	defer func() {
+		if !released {
+			close(paused.release)
+			if err := <-jobDone; err != nil {
+				t.Errorf("cleanup job: %v", err)
+			}
+		}
+	}()
+	select {
+	case <-paused.entered:
+	case err := <-jobDone:
+		released = true // jobDone's only result is consumed here.
+		t.Fatalf("cleanup job ended before its object delete: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("cleanup job never reached its object delete")
+	}
+
+	second, err := store.CreateWithID(t.Context(), id, "photo.png", "", "", nil, bytes.NewReader(input), 1<<20, &userID)
+	if err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	released = true
+	close(paused.release)
+	if err := <-jobDone; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := objects.objects[second.StorageKey]; !ok {
+		t.Fatalf("the cleanup job deleted the recreated row's object %s", second.StorageKey)
+	}
+	if _, ok := objects.objects[first.StorageKey]; ok {
+		t.Fatalf("the cleanup job left the deleted row's object %s", first.StorageKey)
+	}
+}
+
+// A delete that rolls back queues no cleanup.
+func TestDeleteQueuesNoCleanupWhenItRollsBack(t *testing.T) {
+	pool := testdb.Open(t)
+	driver := &memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}
+	store := NewStore(pool, driver, &testdb.Notifier{}, deleteJobs(t, pool))
+	ownerID := testdb.User(t, pool, "author")
+	otherID := testdb.User(t, pool, "author")
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), id, &auth.User{ID: otherID, Role: auth.RoleAuthor}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("Delete error = %v, want %v", err, ErrForbidden)
+	}
+	var jobs, rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'purge_deleted_media'`).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media WHERE id=$1`, id).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 0 {
-		t.Fatal("the media row is still live after its object delete failed")
-	}
-	var summaries []string
-	rs, err := pool.Query(t.Context(), `SELECT summary FROM pending_publish_changes`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if summaries, err = pgx.CollectRows(rs, pgx.RowTo[string]); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(summaries, []string{"Deleted file 'a.png'"}) {
-		t.Fatalf("pending changes = %v, want the committed deletion", summaries)
+	if jobs != 0 || rows != 1 {
+		t.Fatalf("cleanup jobs = %d, live rows = %d; want 0 and 1", jobs, rows)
 	}
 }

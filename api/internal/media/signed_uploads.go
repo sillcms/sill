@@ -70,11 +70,12 @@ func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType st
 	return SignedUpload{ID: id, UploadURL: grant.URL, Method: grant.Method, Headers: grant.Headers, ExpiresAt: grant.ExpiresAt}, nil
 }
 
-// signedFinalKey names a completed signed upload YYYY/MM/<attempt>/<id>.<ext>.
-// The file name stays the media id, because the front door and the site take
-// an image's media:<id> cache tag from it; the attempt segment gives every
-// completion attempt its own key.
-func signedFinalKey(id, attempt uuid.UUID, at time.Time, ext string) string {
+// attemptKey names a stored upload YYYY/MM/<attempt>/<id>.<ext>. The file
+// name stays the media id, because the front door and the site take an
+// image's media:<id> cache tag from it; the attempt segment gives every write
+// its own key, so a row recreated under a deleted row's id never shares the
+// key that row's cleanup job deletes.
+func attemptKey(id, attempt uuid.UUID, at time.Time, ext string) string {
 	return fmt.Sprintf("%04d/%02d/%s/%s%s", at.Year(), at.Month(), attempt, id, ext)
 }
 
@@ -167,7 +168,7 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 		if !strings.HasPrefix(pendingKey, pendingKeyPrefix) {
 			return Item{}, ValidationError{Msg: "upload is not pending"}
 		}
-		key := signedFinalKey(id, uuid.New(), time.Now().UTC(), path.Ext(pendingKey))
+		key := attemptKey(id, uuid.New(), time.Now().UTC(), path.Ext(pendingKey))
 		if err := s.driver.Put(ctx, key, bytes.NewReader(data), item.Size, item.MIME); err != nil {
 			return Item{}, err
 		}

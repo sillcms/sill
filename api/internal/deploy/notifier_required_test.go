@@ -23,7 +23,7 @@ func TestStoresRejectANilNotifier(t *testing.T) {
 		"menus":     func() { menus.NewStore(nil, nil) },
 		"redirects": func() { redirects.NewStore(nil, nil) },
 		"settings":  func() { settings.NewStore(nil, nil) },
-		"media":     func() { media.NewStore(nil, nil, nil) },
+		"media":     func() { media.NewStore(nil, nil, nil, nil) },
 		"scheduler": func() { scheduler.NewWorker(nil, nil) },
 	}
 	for name, construct := range constructors {

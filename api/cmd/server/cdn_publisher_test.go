@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/config"
@@ -276,9 +277,16 @@ func deletedMediaTagsWithHash(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, ke
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,status) VALUES ($1,$2,'a.png','image/png',3,'',$3,'live')`, id, key, sha); err != nil {
 		t.Fatal(err)
 	}
-	store := media.NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
+	store := media.NewStore(pool, driver, notifier, testdb.Jobs(t, pool))
 	if err := store.Delete(t.Context(), id, &auth.User{Role: auth.RoleAdministrator}); err != nil {
 		t.Fatalf("Delete: %v", err)
+	}
+	purge := media.NewPurgeWorker(pool, driver, notifier)
+	for _, args := range testdb.QueuedArgs[media.PurgeDeletedArgs](t, pool, "purge_deleted_media") {
+		if err := purge.Work(t.Context(), &river.Job[media.PurgeDeletedArgs]{Args: args}); err != nil {
+			t.Fatalf("purge deleted media: %v", err)
+		}
 	}
 	rows, err := pool.Query(t.Context(), `DELETE FROM pending_publish_tags RETURNING tag`)
 	if err != nil {

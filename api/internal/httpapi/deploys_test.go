@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -599,5 +600,105 @@ func TestDeployRetryAcceptsAFailedCacheClearPurge(t *testing.T) {
 	}
 	if status, raw := apiRequest(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", runID), adminTok, nil); status != fiber.StatusAccepted {
 		t.Fatalf("retry = %d %s, want 202", status, raw)
+	}
+}
+
+// A cache clear records its tags without naming a change, and a media delete's
+// re-purge records a marker. Drained together they must still be a publish the
+// retry route accepts, not a cache purge it refuses.
+func TestFailedRunOfAClearBatchedWithARepurgeRetriesAndPurgesTheAddressesAgain(t *testing.T) {
+	app, pool, authStore := newDeployRetryApp(t)
+	_, adminTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 5 * time.Second})
+	about := deploy.PathTag("/about")
+	for _, write := range []struct {
+		tag    string
+		change deploy.Change
+	}{
+		{about, deploy.Change{Kind: deploy.KindTagsOnly}},
+		{"media:gone", deploy.Change{Kind: deploy.KindRepurge}},
+	} {
+		if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+			return notifier.PublicContentChangedTx(t.Context(), tx, []string{write.tag}, write.change)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fail := true
+	var purged [][]string
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(_ context.Context, e deploy.PublishEvent) error {
+		if fail {
+			return errors.New("publish failed")
+		}
+		purged = append(purged, e.Tags)
+		return nil
+	}))
+	if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed"}}); err == nil {
+		t.Fatal("Work succeeded, want the publish failure")
+	}
+	runs, err := deploy.ListRuns(t.Context(), pool, 10, 0)
+	if err != nil || len(runs) != 1 || runs[0].Status != "failed" {
+		t.Fatalf("history = %+v, %v; want the one failed run listed", runs, err)
+	}
+	if runs[0].Kind != deploy.KindPublish {
+		t.Fatalf("run kind = %q, want %q so the retry route takes it", runs[0].Kind, deploy.KindPublish)
+	}
+
+	fail = false
+	retry := fmt.Sprintf("/api/v1/admin/deploys/%d/retry", runs[0].ID)
+	if status, raw := apiRequest(t, app, http.MethodPost, retry, adminTok, nil); status != fiber.StatusAccepted {
+		t.Fatalf("retry = %d %s, want 202", status, raw)
+	}
+	// The first publish's own job is still queued, so only the job the POST
+	// created, marked as a retry, may be worked here.
+	rows, err := pool.Query(t.Context(), `SELECT args FROM river_job WHERE kind = 'static_deploy' AND args ? 'retry' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := pgx.CollectRows(rows, pgx.RowTo[deploy.StaticDeployArgs])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queued) != 1 || queued[0].Retry == nil || queued[0].Retry.Kind != deploy.KindPublish {
+		t.Fatalf("retry jobs = %+v, want the one the POST queued for a %q run", queued, deploy.KindPublish)
+	}
+	if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: queued[0]}); err != nil {
+		t.Fatalf("run the retry job: %v", err)
+	}
+	// The retry job is a run of its own and takes no pending work.
+	runs, err = deploy.ListRuns(t.Context(), pool, 10, 0)
+	if err != nil || len(runs) != 2 || runs[0].Status != "succeeded" || runs[0].Kind != deploy.KindPublish {
+		t.Fatalf("history = %+v, %v; want the retry's succeeded publish run after the failed one", runs, err)
+	}
+	if len(purged) != 1 || len(purged[0]) != 0 {
+		t.Fatalf("purged = %v, want the retry job to purge no pending tags", purged)
+	}
+
+	// The restored tags are purged by the job that queued them, which River
+	// runs next.
+	rows, err = pool.Query(t.Context(), `SELECT args FROM river_job WHERE kind = 'static_deploy' AND NOT args ? 'retry' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := pgx.CollectRows(rows, pgx.RowTo[deploy.StaticDeployArgs])
+	if err != nil || len(pending) == 0 {
+		t.Fatalf("pending jobs = %+v, %v; want the original publish job", pending, err)
+	}
+	for _, args := range pending {
+		if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: args}); err != nil {
+			t.Fatalf("run pending deploy %+v: %v", args, err)
+		}
+	}
+	found := false
+	for _, tags := range purged {
+		found = found || slices.Contains(tags, about)
+	}
+	if !found {
+		t.Fatalf("purged = %v, want the cleared address %s purged again", purged, about)
 	}
 }

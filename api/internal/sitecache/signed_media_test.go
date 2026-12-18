@@ -72,7 +72,7 @@ func TestSignedUploadKeyCarriesTheMediaTag(t *testing.T) {
 		}
 		return deploy.RecordTagsTx(ctx, tx, tags)
 	})
-	store := media.NewStore(pool, driver, notify)
+	store := media.NewStore(pool, driver, notify, testdb.Jobs(t, pool))
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 
 	var buf bytes.Buffer

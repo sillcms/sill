@@ -106,7 +106,7 @@ func TestMigration083MatchesTheBodyScan(t *testing.T) {
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	store := media.NewStore(pool, nil, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := media.NewStore(pool, nil, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	editor := &auth.User{ID: uuid.New(), Role: auth.RoleEditor}
 	page, err := store.ListPage(ctx, media.ListFilter{Limit: 100})
 	if err != nil {

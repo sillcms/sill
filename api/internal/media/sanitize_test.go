@@ -174,7 +174,7 @@ func TestUnreadableImageHeaderRejected(t *testing.T) {
 func TestCreateWithIDDuplicateKeepsTheFirstObject(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &memoryDriver{objects: map[string][]byte{}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
 	input := pngWithText(t)
@@ -189,12 +189,15 @@ func TestCreateWithIDDuplicateKeepsTheFirstObject(t *testing.T) {
 	if _, err := driver.Open(t.Context(), first.StorageKey); err != nil {
 		t.Fatalf("duplicate write removed the first object: %v", err)
 	}
+	if len(driver.objects) != 1 {
+		t.Fatalf("stored objects = %d, want the duplicate's own object removed", len(driver.objects))
+	}
 }
 
 func TestCreateStoresSanitizedSizeAndChecksum(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &memoryDriver{objects: map[string][]byte{}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	userID := testdb.User(t, pool, "author")
 
 	input := pngWithText(t)

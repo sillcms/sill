@@ -35,7 +35,7 @@ func fallbackApp(pool *pgxpool.Pool, rules settings.LanguageFallback) *fiber.App
 		Redirects:     redirects.NewStore(pool, notifier),
 		Menus:         menus.NewStore(pool, notifier),
 		Terms:         terms.NewStore(pool, notifier),
-		Media:         media.NewStore(pool, nil, notifier),
+		Media:         media.NewStore(pool, nil, notifier, nil),
 		Auth:          auth.NewStore(pool),
 		SiteURL:       "https://example.test",
 		SettingsCache: fixedSettings{LanguageFallback: rules},

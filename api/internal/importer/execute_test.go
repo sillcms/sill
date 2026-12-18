@@ -51,7 +51,7 @@ func unavailableTestMediaFetcher() *mediaFetcher {
 }
 
 func newExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, notify *testdb.Notifier) *ExecuteWorker {
-	w := NewExecuteWorker(pool, driver, auth.NewStore(pool), content.NewStore(pool, notify), termspkg.NewStore(pool, notify), menus.NewStore(pool, notify), media.NewStore(pool, driver, notify), redirects.NewStore(pool, notify), 10<<20)
+	w := NewExecuteWorker(pool, driver, auth.NewStore(pool), content.NewStore(pool, notify), termspkg.NewStore(pool, notify), menus.NewStore(pool, notify), media.NewStore(pool, driver, notify, nil), redirects.NewStore(pool, notify), 10<<20)
 	w.fetcher = unavailableTestMediaFetcher()
 	return w
 }
