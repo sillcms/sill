@@ -132,8 +132,8 @@ function EntriesPage() {
   // The status each entry had when selected, for entries no longer on the page.
   const statusOf = useRef<Record<string, EntryStatus>>({});
   const session = useQuery(sessionQuery);
-  const canTag = session.data ? canPickTags(session.data.role) : false;
-  const canReassign = session.data ? can(session.data.role, 'entries:edit_any') : false;
+  const canTag = session.data ? canPickTags(session.data) : false;
+  const canReassign = session.data ? can(session.data, 'entries:edit_any') : false;
   useEffect(() => {
     if (!list.data || list.isPlaceholderData) return;
     const clamped = clampPage(search.page, list.data.total, perPage);

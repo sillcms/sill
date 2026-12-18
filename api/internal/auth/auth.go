@@ -179,6 +179,20 @@ func (u *User) Has(c Capability) bool {
 	return u.Scopes == nil || u.Scopes[c]
 }
 
+// EffectiveCapabilities lists, sorted, every capability the user holds: the
+// role's, narrowed by a token's scopes and by withdrawn publishing. It is what
+// Has answers for each capability.
+func (u *User) EffectiveCapabilities() []Capability {
+	held := []Capability{}
+	for c := range RoleCapabilities[RoleAdministrator] {
+		if u.Has(c) {
+			held = append(held, c)
+		}
+	}
+	sort.Slice(held, func(i, j int) bool { return held[i] < held[j] })
+	return held
+}
+
 func ScopeNames() []string {
 	scopes := make([]string, 0, len(RoleCapabilities[RoleAdministrator]))
 	for capability := range RoleCapabilities[RoleAdministrator] {

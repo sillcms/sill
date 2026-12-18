@@ -99,7 +99,7 @@ function AccountPage() {
           <h2>Profile photo</h2>
           <div className="account-identity"><Avatar name={profile.name} {...(profile.avatar_url ? { src: profile.avatar_url } : {})} size="xl" /><div><strong><bdi>{profile.display_name || profile.name}</bdi></strong><Badge>{ROLES[profile.role].label}</Badge></div></div>
           <div className="account-actions">
-            {can(profile.role, 'media:upload') && <Button disabled={photo.isPending || isSubmitting} onClick={() => setPicking(true)}>Choose photo</Button>}
+            {can(profile, 'media:upload') && <Button disabled={photo.isPending || isSubmitting} onClick={() => setPicking(true)}>Choose photo</Button>}
             {profile.avatar_media_id && <Button disabled={photo.isPending || isSubmitting} onClick={() => photo.mutate(null)}>Remove photo</Button>}
           </div>
           <p className="ui-help">Your initials appear when no photo is set.</p>

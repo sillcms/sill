@@ -21,14 +21,14 @@ function IntegrationsPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
   const filters = Route.useSearch();
   const navigate = Route.useNavigate();
-  const allowed = can(profile.role, 'integrations:read');
+  const allowed = can(profile, 'integrations:read');
   const directory = useQuery({ ...integrationsQuery(filters), enabled: allowed });
   if (!allowed) return <Page><PageHeader title="Integrations" /><EmptyState title="Your role cannot view integrations" /></Page>;
   const counts = directory.data?.counts;
   const count = (value: number | undefined) => value === undefined ? '' : ` (${value})`;
   return <Page label="Integrations" className="integration-page">
-    <PageHeader title="Integrations" sub="Connect analytics and see the connection status of the services your site uses." actions={<>{can(profile.role, 'webhooks:manage') && <Link className="ui-btn" to="/tools" search={{ view: 'webhooks', page: 1 }}>Manage webhooks</Link>}<Button disabled={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button></>} />
-    <AnalyticsCard role={profile.role} />
+    <PageHeader title="Integrations" sub="Connect analytics and see the connection status of the services your site uses." actions={<>{can(profile, 'webhooks:manage') && <Link className="ui-btn" to="/tools" search={{ view: 'webhooks', page: 1 }}>Manage webhooks</Link>}<Button disabled={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button></>} />
+    <AnalyticsCard profile={profile} />
     <Toolbar>
       <Segmented label="Connection status" value={filters.status ?? 'all'} onValueChange={(status) => void navigate({ search: { ...filters, status: status === 'connected' || status === 'attention' || status === 'not_connected' ? status : undefined } })} options={[
         { value: 'all', label: `All${count(counts?.total)}` }, { value: 'connected', label: `Connected${count(counts?.connected)}` },

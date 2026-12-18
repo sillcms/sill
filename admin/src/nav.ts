@@ -1,7 +1,7 @@
 import { type QueryClient, type QueryKey, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
-import { can } from './capabilities';
+import { can, type HasCapabilities } from './capabilities';
 import { entryKeys } from './entries';
 import { settingsSections } from './settings-sections';
 import { toolSections } from './tools';
@@ -62,7 +62,7 @@ export function navHref(item: Pick<NavItem, 'to' | 'type'>): string {
 }
 
 // Only screens that exist are listed; the boards' other items arrive with their screens.
-export function navGroups(role: string, counts: ShellCounts | undefined): NavGroup[] {
+export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined): NavGroup[] {
   const groups: Array<{ label: string; items: Array<NavItem & { show?: boolean }> }> = [
     {
       label: 'Content',
@@ -72,35 +72,35 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
         { id: 'calendar', label: 'Calendar', icon: 'calendar', to: '/calendar' },
         { id: 'pages', label: 'Pages', icon: 'page', to: '/entries', type: 'page', count: counts?.pages },
         { id: 'posts', label: 'Posts', icon: 'post', to: '/entries', type: 'post', count: counts?.posts },
-        { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(role, 'media:upload') },
+        { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(who, 'media:upload') },
       ],
     },
     {
       label: 'Site',
       items: [
-        { id: 'menus', label: 'Menus', icon: 'menu', to: '/menus', show: can(role, 'menus:manage') },
-        { id: 'terms', label: 'Categories and tags', icon: 'tag', to: '/terms', show: can(role, 'terms:manage') },
-        { id: 'redirects', label: 'Redirects', icon: 'redirect', to: '/redirects', show: can(role, 'redirects:manage') },
-        { id: 'translations', label: 'Translations', icon: 'lang', to: '/translations', show: can(role, 'entries:edit_any') },
+        { id: 'menus', label: 'Menus', icon: 'menu', to: '/menus', show: can(who, 'menus:manage') },
+        { id: 'terms', label: 'Categories and tags', icon: 'tag', to: '/terms', show: can(who, 'terms:manage') },
+        { id: 'redirects', label: 'Redirects', icon: 'redirect', to: '/redirects', show: can(who, 'redirects:manage') },
+        { id: 'translations', label: 'Translations', icon: 'lang', to: '/translations', show: can(who, 'entries:edit_any') },
       ],
     },
     {
       label: 'Settings',
       items: [
-        { id: 'settings', label: 'Settings', icon: 'settings', to: '/settings', show: can(role, 'settings:manage') },
-        { id: 'languages', label: 'Languages', icon: 'lang', to: '/settings/languages', show: can(role, 'settings:manage') },
-        { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(role, 'users:manage') },
+        { id: 'settings', label: 'Settings', icon: 'settings', to: '/settings', show: can(who, 'settings:manage') },
+        { id: 'languages', label: 'Languages', icon: 'lang', to: '/settings/languages', show: can(who, 'settings:manage') },
+        { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(who, 'users:manage') },
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
-        { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(role, 'settings:manage') },
-        { id: 'integrations', label: 'Integrations', icon: 'integrations', to: '/integrations', show: can(role, 'integrations:read') },
+        { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(who, 'settings:manage') },
+        { id: 'integrations', label: 'Integrations', icon: 'integrations', to: '/integrations', show: can(who, 'integrations:read') },
         {
           id: 'publishing',
           label: 'Publishing',
           icon: 'refresh',
           to: '/publishing',
-          show: can(role, 'deploys:run') || can(role, 'cache:purge_paths'),
+          show: can(who, 'deploys:run') || can(who, 'cache:purge_paths'),
         },
-        { id: 'tools', label: 'Tools', icon: 'tools', to: '/tools', show: toolSections(role).length > 0 },
+        { id: 'tools', label: 'Tools', icon: 'tools', to: '/tools', show: toolSections(who).length > 0 },
       ],
     },
   ];

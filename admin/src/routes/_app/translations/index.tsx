@@ -54,7 +54,7 @@ const TONES: Record<TranslationState, BadgeTone> = {
 
 function TranslationsPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const allowed = can(me.role, 'entries:edit_any');
+  const allowed = can(me, 'entries:edit_any');
   const summary = useQuery({ ...translationSummaryQuery, enabled: allowed });
   return (
     <Page className="tl-page">

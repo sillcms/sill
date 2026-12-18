@@ -5027,6 +5027,8 @@ export interface components {
             theme: "system" | "light" | "dark";
             /** @description The caller's effective permission to publish: true when the user holds entries:publish_any or entries:publish_own once a withdrawal of publishing is applied. Administrators are always true. The users list returns the stored flag instead. */
             can_publish: boolean;
+            /** @description The caller's effective capabilities, sorted: the role's, narrowed by the token's scopes and by withdrawn publishing. A token scoped to entries:read lists only that. */
+            capabilities: string[];
             /** Format: uuid */
             avatar_media_id: string | null;
             avatar_url: string | null;

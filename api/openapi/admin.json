@@ -17639,6 +17639,13 @@
                 "type": "boolean",
                 "description": "The caller's effective permission to publish: true when the user holds entries:publish_any or entries:publish_own once a withdrawal of publishing is applied. Administrators are always true. The users list returns the stored flag instead."
               },
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The caller's effective capabilities, sorted: the role's, narrowed by the token's scopes and by withdrawn publishing. A token scoped to entries:read lists only that."
+              },
               "avatar_media_id": {
                 "type": [
                   "string",
@@ -17676,6 +17683,7 @@
               "time_zone",
               "theme",
               "can_publish",
+              "capabilities",
               "avatar_media_id",
               "avatar_url",
               "email_managed_by",

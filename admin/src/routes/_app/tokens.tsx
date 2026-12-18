@@ -46,7 +46,7 @@ export const Route = createFileRoute('/_app/tokens')({
 export function tokensLoader({ context, deps }: { context: { queryClient: QueryClient }; deps: { page: number } }) {
   void context.queryClient.query(myTokensQuery).catch(noop);
   const me = context.queryClient.getQueryData(sessionQuery.queryKey);
-  if (me && can(me.role, 'tokens:manage_any')) void context.queryClient.query(allTokensQuery(deps.page)).catch(noop);
+  if (me && can(me, 'tokens:manage_any')) void context.queryClient.query(allTokensQuery(deps.page)).catch(noop);
 }
 
 const TokenSchema = z.object({
@@ -246,7 +246,7 @@ function TokensPage() {
           {data?.length === 0 && <EmptyState title="You have no tokens." />}
         </div>
       )}
-      {can(me.role, 'tokens:manage_any') && <EveryoneTokens />}
+      {can(me, 'tokens:manage_any') && <EveryoneTokens />}
 
       {renaming && (
         <RenameDialog

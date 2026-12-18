@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { ApiError, api, type Fetcher } from './api';
-import { can } from './capabilities';
+import { can, type HasCapabilities } from './capabilities';
 import type { BadgeTone } from './ui/Badge';
 
 export type DeployRun = components['schemas']['Deploy'];
@@ -65,23 +65,23 @@ export function runDeployHook(name: string, fetcher?: Fetcher) {
 // What each part of the Publishing page needs, mirroring the API's checks:
 // editors may republish and clear single addresses; reading the history and
 // the live state, hooks, and clearing everything stay with administrators.
-export function publishingAccess(role: string) {
+export function publishingAccess(who: HasCapabilities) {
   return {
-    page: can(role, 'deploys:run') || can(role, 'cache:purge_paths'),
-    republish: can(role, 'deploys:run'),
-    purge: can(role, 'cache:purge_paths'),
-    history: can(role, 'deploys:manage'),
-    hooks: can(role, 'deploys:manage'),
-    clearAll: can(role, 'settings:manage'),
+    page: can(who, 'deploys:run') || can(who, 'cache:purge_paths'),
+    republish: can(who, 'deploys:run'),
+    purge: can(who, 'cache:purge_paths'),
+    history: can(who, 'deploys:manage'),
+    hooks: can(who, 'deploys:manage'),
+    clearAll: can(who, 'settings:manage'),
   };
 }
 
 // POST /deploys/:id/retry refuses hook, cache_purge and unknown runs and runs
 // still going, and a cache clear also needs settings:manage.
-export function canRunAgain(run: DeployRun, role: string): boolean {
-  if (run.status === 'running' || !can(role, 'deploys:manage')) return false;
+export function canRunAgain(run: DeployRun, who: HasCapabilities): boolean {
+  if (run.status === 'running' || !can(who, 'deploys:manage')) return false;
   if (run.kind === 'publish' || run.kind === 'republish') return true;
-  return run.kind === 'cache_clear' && can(role, 'settings:manage');
+  return run.kind === 'cache_clear' && can(who, 'settings:manage');
 }
 
 export function hasRunningRun(runs: readonly DeployRun[]): boolean {

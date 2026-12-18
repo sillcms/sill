@@ -21,9 +21,23 @@ export const ROLES: Record<Role, { label: string; description: string }> = {
 };
 export const ROLE_NAMES: readonly Role[] = ['administrator', 'editor', 'author', 'contributor'];
 
-// Mirrors auth.RoleCapabilities: only administrators hold users:manage.
-export function canManageUsers(role: string): boolean {
-  return role === 'administrator';
+// Whether a role's publishing can be switched, as the API validates it:
+// contributors never publish, administrators always do, authors and editors
+// can have it withdrawn. This describes the role being picked for someone else,
+// not what the signed-in user may do (that is the session's capabilities).
+const PUBLISHING: Record<Role, 'never' | 'always' | 'withdrawable'> = {
+  administrator: 'always',
+  editor: 'withdrawable',
+  author: 'withdrawable',
+  contributor: 'never',
+};
+
+export function publishingIsWithdrawable(role: Role): boolean {
+  return PUBLISHING[role] === 'withdrawable';
+}
+
+export function publishingIsFixed(role: Role): boolean {
+  return PUBLISHING[role] !== 'withdrawable';
 }
 
 export function roleChangeSummary(name: string, from: Role, to: Role): string {
@@ -195,9 +209,8 @@ export const pendingInvitesQuery = queryOptions({
 // Contributors cannot publish and administrators always can; the server
 // rejects any other pairing, so the form follows the role.
 export function publishingFor(role: Role, canPublish: boolean): boolean {
-  if (role === 'contributor') return false;
-  if (role === 'administrator') return true;
-  return canPublish;
+  if (publishingIsWithdrawable(role)) return canPublish;
+  return PUBLISHING[role] === 'always';
 }
 
 // The resend endpoint only queues the mail job; delivery can still fail and

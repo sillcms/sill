@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
-import { can } from './capabilities';
+import { can, type HasCapabilities } from './capabilities';
 
 export type Backup = components['schemas']['Backup'];
 export type BackupStatus = components['schemas']['BackupStatus'];
@@ -21,8 +21,8 @@ const TOOL_SECTIONS = [
 ] as const;
 export type ToolView = (typeof TOOL_SECTIONS)[number]['value'];
 
-export function toolSections(role: string) {
-  return TOOL_SECTIONS.filter((section) => can(role, section.capability));
+export function toolSections(who: HasCapabilities) {
+  return TOOL_SECTIONS.filter((section) => can(who, section.capability));
 }
 export const toolKeys = { all: ['tools'] as const };
 export const operationActive = (run: { status: string } | null | undefined) => run?.status === 'queued' || run?.status === 'running';

@@ -42,8 +42,8 @@ function connectionChanged(queryClient: QueryClient, saved: AnalyticsConnection)
   void queryClient.invalidateQueries({ queryKey: homeKeys.setup() });
 }
 
-export function AnalyticsCard({ role }: { role: Profile['role'] }) {
-  const manage = can(role, 'settings:manage');
+export function AnalyticsCard({ profile }: { profile: Profile }) {
+  const manage = can(profile, 'settings:manage');
   const status = useQuery(analyticsStatusQuery);
   const connection = useQuery({ ...analyticsConnectionQuery, enabled: manage });
   return (

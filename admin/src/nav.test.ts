@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { holder } from './test-capabilities';
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
 import { entryKeys } from './entries';
@@ -17,7 +18,7 @@ import {
 const counts = { lang: 'en', pages: 12, posts: 48, assigned_to_me: null, open_comments: null };
 
 function ids(role: string) {
-  return navGroups(role, counts).flatMap((g) => g.items.map((i) => i.id));
+  return navGroups(holder(role), counts).flatMap((g) => g.items.map((i) => i.id));
 }
 
 describe('navGroups', () => {
@@ -73,14 +74,14 @@ describe('navGroups', () => {
   });
 
   test('pages and posts carry their counts', () => {
-    const items = navGroups('editor', counts).flatMap((g) => g.items);
+    const items = navGroups(holder('editor'), counts).flatMap((g) => g.items);
     expect(items.find((i) => i.id === 'pages')?.count).toBe(12);
     expect(items.find((i) => i.id === 'posts')?.count).toBe(48);
   });
 });
 
 describe('activeItem', () => {
-  const groups = navGroups('administrator', counts);
+  const groups = navGroups(holder('administrator'), counts);
 
   test('home matches only the root', () => {
     expect(activeItem(groups, '/', undefined)?.id).toBe('home');
@@ -105,7 +106,7 @@ describe('activeItem', () => {
 });
 
 describe('crumbs', () => {
-  const groups = navGroups('administrator', counts);
+  const groups = navGroups(holder('administrator'), counts);
 
   test('a list page is one crumb', () => {
     expect(crumbs(groups, '/entries', 'post')).toEqual([{ label: 'Posts' }]);
@@ -122,7 +123,7 @@ describe('crumbs', () => {
 
   test('account security pages name their destination', () => {
     expect(crumbs(groups, '/account/sign-in', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Password and sign-in' }]);
-    expect(crumbs(navGroups('author', counts), '/account/security', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Account security' }]);
+    expect(crumbs(navGroups(holder('author'), counts), '/account/security', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Account security' }]);
     expect(crumbs(groups, '/account/sessions', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Sessions' }]);
     expect(crumbs(groups, '/account/login-history', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Login history' }]);
   });

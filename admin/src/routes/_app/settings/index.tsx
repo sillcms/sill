@@ -33,7 +33,7 @@ import '../../../screens.css';
 
 export function settingsLoader({ context }: { context: { queryClient: QueryClient } }) {
   const me = context.queryClient.getQueryData(sessionQuery.queryKey);
-  if (!me || !can(me.role, 'settings:manage')) return undefined;
+  if (!me || !can(me, 'settings:manage')) return undefined;
   return Promise.all([
     context.queryClient.query({ ...settingsQuery, staleTime: 0 }),
     context.queryClient.query({ ...siteQuery, staleTime: 0 }),
@@ -47,7 +47,7 @@ export const Route = createFileRoute('/_app/settings/')({
 
 export function SettingsPage({ section = 'general' }: { section?: SettingsSection }) {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const allowed = can(me.role, 'settings:manage');
+  const allowed = can(me, 'settings:manage');
   if (!allowed) {
     return (
       <Page>

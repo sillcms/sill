@@ -42,6 +42,7 @@ import {
   runWhat,
   updateDeployHook,
 } from '../../deploys';
+import type { HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery } from '../../home';
 import { showToast } from '../../toast';
@@ -64,7 +65,7 @@ export const Route = createFileRoute('/_app/publishing')({
   loader: ({ context, deps }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me) return;
-    const access = publishingAccess(me.role);
+    const access = publishingAccess(me);
     if (access.history) {
       void context.queryClient.query(deployHistoryQuery(deps.page)).catch(noop);
       void context.queryClient.query(liveDeployQuery).catch(noop);
@@ -81,7 +82,7 @@ const WATCH_MS = 60_000;
 
 function PublishingPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const access = publishingAccess(me.role);
+  const access = publishingAccess(me);
   const queryClient = useQueryClient();
   const [watchUntil, setWatchUntil] = useState(0);
   const watch = () => setWatchUntil(Date.now() + WATCH_MS);
@@ -124,7 +125,7 @@ function PublishingPage() {
       {access.history ? (
         <>
           <LiveStatusCard />
-          <HistoryCard role={me.role} watchUntil={watchUntil} onQueued={watch} />
+          <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
       ) : (
         <p className="pg-note">The publishing history and the live site status are shown to administrators.</p>
@@ -193,7 +194,7 @@ function LiveStatusCard() {
   );
 }
 
-function HistoryCard({ role, watchUntil, onQueued }: { role: string; watchUntil: number; onQueued: () => void }) {
+function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watchUntil: number; onQueued: () => void }) {
   const { page } = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
@@ -268,7 +269,7 @@ function HistoryCard({ role, watchUntil, onQueued }: { role: string; watchUntil:
                   <HistoryRow
                     key={run.id}
                     run={run}
-                    canRetry={canRunAgain(run, role)}
+                    canRetry={canRunAgain(run, who)}
                     retrying={retry.isPending && retry.variables === run.id}
                     onRetry={() => retry.mutate(run.id)}
                   />

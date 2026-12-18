@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { capabilitiesFor } from './test-capabilities';
 import './test-dom';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -50,6 +51,7 @@ function profile(role: Profile['role']): Profile {
     password_change_due: false,
     password_age_days: null,
     can_publish: true,
+    capabilities: capabilitiesFor(role),
   };
 }
 

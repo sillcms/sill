@@ -1,3 +1,4 @@
+import { holder, withoutPublishing } from '../test-capabilities';
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '../api';
 import { StaleVersionError } from '../entry-save';
@@ -82,25 +83,25 @@ describe('robots', () => {
 
 describe('canSharePreview', () => {
   test('follows the preview link API', () => {
-    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', role: 'contributor', can_publish: true })).toBe(true);
-    expect(canSharePreview({ author_id: 'u1', status: 'published' }, { id: 'u1', role: 'contributor', can_publish: true })).toBe(false);
-    expect(canSharePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', role: 'author', can_publish: true })).toBe(false);
-    expect(canSharePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', role: 'editor', can_publish: true })).toBe(true);
+    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', ...holder('contributor') })).toBe(true);
+    expect(canSharePreview({ author_id: 'u1', status: 'published' }, { id: 'u1', ...holder('contributor') })).toBe(false);
+    expect(canSharePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', ...holder('author') })).toBe(false);
+    expect(canSharePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', ...holder('editor') })).toBe(true);
   });
 });
 
 describe('canPublish', () => {
   const own = { author_id: 'u1' };
   test('follows the API roles', () => {
-    expect(canPublish(own, { id: 'u2', role: 'editor', can_publish: true })).toBe(true);
-    expect(canPublish(own, { id: 'u1', role: 'author', can_publish: true })).toBe(true);
-    expect(canPublish(own, { id: 'u2', role: 'author', can_publish: true })).toBe(false);
-    expect(canPublish(own, { id: 'u1', role: 'contributor', can_publish: true })).toBe(false);
+    expect(canPublish(own, { id: 'u2', ...holder('editor') })).toBe(true);
+    expect(canPublish(own, { id: 'u1', ...holder('author') })).toBe(true);
+    expect(canPublish(own, { id: 'u2', ...holder('author') })).toBe(false);
+    expect(canPublish(own, { id: 'u1', ...holder('contributor') })).toBe(false);
   });
   test('is false when the session says publishing was withdrawn', () => {
-    expect(canPublish(own, { id: 'u2', role: 'editor', can_publish: false })).toBe(false);
-    expect(canPublish(own, { id: 'u1', role: 'author', can_publish: false })).toBe(false);
-    expect(canPublish(own, { id: 'u2', role: 'editor', can_publish: true })).toBe(true);
+    expect(canPublish(own, { id: 'u2', ...withoutPublishing('editor') })).toBe(false);
+    expect(canPublish(own, { id: 'u1', ...withoutPublishing('author') })).toBe(false);
+    expect(canPublish(own, { id: 'u2', ...holder('editor') })).toBe(true);
   });
 });
 
@@ -156,10 +157,10 @@ describe('canSchedule', () => {
 
 describe('canPickTags', () => {
   test('only roles that may list terms get the picker', () => {
-    expect(canPickTags('editor')).toBe(true);
-    expect(canPickTags('administrator')).toBe(true);
-    expect(canPickTags('author')).toBe(false);
-    expect(canPickTags('contributor')).toBe(false);
+    expect(canPickTags(holder('editor'))).toBe(true);
+    expect(canPickTags(holder('administrator'))).toBe(true);
+    expect(canPickTags(holder('author'))).toBe(false);
+    expect(canPickTags(holder('contributor'))).toBe(false);
   });
 });
 

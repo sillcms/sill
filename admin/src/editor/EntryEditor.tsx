@@ -753,7 +753,7 @@ export function EntryEditor({
               slugHelp={slugFollows ? 'Follows the title until you edit it.' : 'Part of the page address.'}
               onSlugEdit={() => setSlugFollows(false)}
               onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
-              canPickTags={session.data ? canPickTags(session.data.role) : false}
+              canPickTags={session.data ? canPickTags(session.data) : false}
             />
             <hr className="ed-hr" />
             <span id="body-label" className="visually-hidden">

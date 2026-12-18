@@ -25,6 +25,7 @@ import {
   inviteKeys,
   newInviteLink,
   publishingFor,
+  publishingIsFixed,
   resendInvite,
   resendQueuedMessage,
   revokeInvite,
@@ -194,7 +195,7 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
           name="can_publish"
           render={({ field }) => (
             <div>
-              <Switch checked={field.value} onCheckedChange={field.onChange} disabled={role === 'contributor' || role === 'administrator'}>
+              <Switch checked={field.value} onCheckedChange={field.onChange} disabled={publishingIsFixed(role)}>
                 Can publish
               </Switch>
               {errors.can_publish?.message && (

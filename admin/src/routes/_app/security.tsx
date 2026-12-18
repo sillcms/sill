@@ -31,7 +31,7 @@ import { ROLE_NAMES, ROLES, type Role } from '../../users';
 export const Route = createFileRoute('/_app/security')({
   loader: ({ context }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
-    if (!me || !can(me.role, 'settings:manage')) return;
+    if (!me || !can(me, 'settings:manage')) return;
     void context.queryClient.query(ssoPolicyQuery).catch(noop);
     void context.queryClient.query(passwordPolicyQuery).catch(noop);
     void context.queryClient.query(sessionPolicyQuery).catch(noop);
@@ -63,7 +63,7 @@ function formValues(s: OIDCSettings): PolicyForm {
 
 function SecurityPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const allowed = can(me.role, 'settings:manage');
+  const allowed = can(me, 'settings:manage');
   const { data, isPending, isError, refetch } = useQuery({ ...ssoPolicyQuery, enabled: allowed });
   const passwordPolicy = useQuery({ ...passwordPolicyQuery, enabled: allowed });
   const sessionPolicy = useQuery({ ...sessionPolicyQuery, enabled: allowed });
