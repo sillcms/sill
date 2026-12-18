@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 )
 
 const AnalyticsProviderPlausible = "plausible"
@@ -91,7 +92,7 @@ func (s *Store) PutAnalytics(ctx context.Context, in AnalyticsInput) (Analytics,
 			"Plausible site "+in.SiteID); err != nil {
 			return Analytics{}, err
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}, deploy.ChangeFor(ctx, "Updated analytics settings")); err != nil {
 			return Analytics{}, fmt.Errorf("queue publish: %w", err)
 		}
 		if in.Provider == nil {
