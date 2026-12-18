@@ -14,12 +14,16 @@ import (
 )
 
 // Open opens TEST_DATABASE_URL, applies the CMS and River migrations, clears
-// mutable tables, and closes the pool when the test finishes. Tests skip when
-// TEST_DATABASE_URL is unset.
+// mutable tables, and closes the pool when the test finishes. When
+// TEST_DATABASE_URL is unset the test skips, except when CI is set, where it
+// fails so a missing database cannot silently skip every permission test.
 func Open(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
+		if missingURLFails(os.Getenv("CI")) {
+			t.Fatal("TEST_DATABASE_URL is not set but CI is set: database tests must not skip in CI; set TEST_DATABASE_URL")
+		}
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
 
@@ -35,6 +39,12 @@ func Open(t *testing.T) *pgxpool.Pool {
 	}
 	Reset(t, pool)
 	return pool
+}
+
+// missingURLFails reports whether a missing TEST_DATABASE_URL is an error for
+// the given value of the CI environment variable.
+func missingURLFails(ci string) bool {
+	return ci != ""
 }
 
 // Reset removes rows written by a test and returns singleton rows to their
