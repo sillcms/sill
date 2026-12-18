@@ -27,7 +27,7 @@ fi
 (
   cd admin
   bun install --frozen-lockfile >/dev/null
-  bun run typecheck >/dev/null
+  bun run typecheck
   bun run build >/dev/null
   bun test --isolate
 )
