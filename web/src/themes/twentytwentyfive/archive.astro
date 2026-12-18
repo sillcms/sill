@@ -65,7 +65,7 @@ const items = await Promise.all(posts.map(async (post) => {
         <li class="tt5-post" lang={item.lang}>
           {item.image && (
             <a class="tt5-content tt5-post-image" href={item.href} tabindex="-1" aria-hidden="true">
-              <CmsImage class="tt5-post-image-img" src={item.image.src} alt="" display={{ width: 645, height: 430 }} original={item.image.original} placeholder={item.image.cover} focal={item.image.cover} />
+              <CmsImage class="tt5-post-image-img" src={item.image.src} alt="" display={{ width: 645, height: 430 }} original={item.image.original} placeholder={item.image.cover} focal={item.image.cover} version={item.image.cover?.version} />
             </a>
           )}
           <h2 class="tt5-content tt5-post-title"><a href={item.href}>{item.title}</a></h2>

@@ -1,6 +1,12 @@
 # Media storage
 
-Uploaded media use immutable, server-generated keys such as `2026/12/<uuid>.png`, where `<uuid>` is the media id; a browser (signed) upload adds a directory per completion attempt, as in `2026/12/<attempt>/<uuid>.png`. The file name is always the media id, because the front door and the site take an image's `media:<id>` cache tag from it. The public path is `/media/<key>` whether the object lives on local disk or in an S3-compatible bucket. JPEG, PNG, GIF, WebP, AVIF and PDF files are accepted; bytes are sniffed again after upload rather than trusting a filename or browser type.
+Uploaded media use server-generated keys such as `2026/12/<uuid>.png`, where `<uuid>` is the media id; a browser (signed) upload adds a directory per completion attempt, as in `2026/12/<attempt>/<uuid>.png`. The file name is always the media id, because the front door and the site take an image's `media:<id>` cache tag from it. The public path is `/media/<key>` whether the object lives on local disk or in an S3-compatible bucket. JPEG, PNG, GIF, WebP, AVIF and PDF files are accepted; bytes are sniffed again after upload rather than trusting a filename or browser type.
+
+## Replacing a file
+
+"Replace file" on the file detail panel, or `PUT /api/v1/admin/media/<id>/file` with a multipart `file`, overwrites the bytes at the file's own key. The id, address, filename, alt text and captions in every language, folder and uploader stay; size, dimensions, hash and placeholder follow the new file, and the focal point goes back to the centre. The new file must be the same type as the old one (a JPEG cannot replace a PNG), and the old bytes are gone once overwritten. The replace purges the file's `media:<id>` tag and, on a URL-mode CDN, its `/media/` URL and resized image URLs, so pages show the new file once their caches refresh without a new publish.
+
+Because the bytes at a key can change, originals are served with `Cache-Control: public, max-age=0, must-revalidate` and an `ETag` and `Last-Modified`, so browsers and CDNs check back and usually get a `304`. On S3, objects get the same header when they are uploaded or replaced; objects stored by earlier versions keep `immutable` until they are replaced. A browser that already holds a resized `/_image/` copy can show it until that copy expires.
 
 ## Local disk
 

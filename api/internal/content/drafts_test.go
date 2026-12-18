@@ -1,8 +1,12 @@
 package content_test
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
@@ -21,6 +25,88 @@ func publishedEntry(t *testing.T, store *content.Store, editor *auth.User, slug 
 		t.Fatal(err)
 	}
 	return e, in
+}
+
+func sameJSONValue(t *testing.T, got, want json.RawMessage) bool {
+	t.Helper()
+	var gotValue, wantValue any
+	if err := json.Unmarshal(got, &gotValue); err != nil {
+		t.Fatalf("decode got JSON: %v", err)
+	}
+	if err := json.Unmarshal(want, &wantValue); err != nil {
+		t.Fatalf("decode want JSON: %v", err)
+	}
+	return reflect.DeepEqual(gotValue, wantValue)
+}
+
+func TestGetForEditIncludesLiveFields(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	cover := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status)
+		VALUES ($1, $2, 'cover.png', 'image/png', 1, '', 'live')`, cover, "cover/"+cover.String()); err != nil {
+		t.Fatalf("create media: %v", err)
+	}
+
+	liveExcerpt := "Live summary"
+	in := validInput("draft-live-fields", "en")
+	in.CoverMediaID = content.OptionalID{Set: true, ID: &cover}
+	in.Excerpt = &liveExcerpt
+	created, err := store.Create(t.Context(), in, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := store.SetStatus(t.Context(), created.ID, "published")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.GetForEdit(t.Context(), live.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Live != nil {
+		t.Fatalf("published entry without a draft has live %+v", before.Live)
+	}
+
+	draftExcerpt := "Draft summary"
+	edit := in
+	edit.Title = "Draft title"
+	edit.Slug = "draft-live-fields-moved"
+	edit.Body = []byte(`[{"_type":"block","children":[{"_type":"span","text":"Draft words"}]}]`)
+	edit.SEO = []byte(`{"title":"Draft search title"}`)
+	edit.CoverMediaID = content.OptionalID{Set: true}
+	edit.Excerpt = &draftExcerpt
+	saved, err := store.Save(t.Context(), live.ID, edit, editor, content.SaveOptions{IfVersion: live.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Live == nil || saved.Live.Cover == nil || saved.Live.Cover.ID != cover {
+		t.Fatalf("draft save live = %+v, want the live cover resolved", saved.Live)
+	}
+
+	got, err := store.GetForEdit(t.Context(), live.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.WithDetails(t.Context(), got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.HasDraft || got.Title != "Draft title" || got.Slug != "draft-live-fields-moved" || got.CoverMediaID != nil || got.Excerpt != draftExcerpt {
+		t.Fatalf("draft fields = %+v", got)
+	}
+	if got.Live == nil {
+		t.Fatal("draft read has no live fields")
+	}
+	if got.Live.Title != "Hello" || got.Live.Slug != "draft-live-fields" || got.Live.Excerpt != liveExcerpt ||
+		!sameJSONValue(t, got.Live.Body, in.Body) || !sameJSONValue(t, got.Live.SEO, in.SEO) ||
+		got.Live.CoverMediaID == nil || *got.Live.CoverMediaID != cover {
+		t.Fatalf("live fields = %+v", got.Live)
+	}
+	if got.Live.Cover == nil || got.Live.Cover.ID != cover || got.Live.Cover.URL != "/media/cover/"+cover.String() {
+		t.Fatalf("live cover = %+v", got.Live.Cover)
+	}
 }
 
 func TestPublishedSaveGoesToDraftAndPublishNotifiesOnce(t *testing.T) {

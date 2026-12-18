@@ -1,0 +1,295 @@
+import { queryOptions } from '@tanstack/react-query';
+import qrcode from 'qrcode-generator';
+import type { components } from '../../web/src/lib/api/admin-schema';
+import { ApiError, api, errorText } from './api';
+
+export type TwoFactorStatus = components['schemas']['TwoFactorStatus'];
+export type Passkey = components['schemas']['Passkey'];
+export type PasskeyCreationOptions = components['schemas']['PasskeyCreationOptions'];
+export type PasskeyCredential = components['schemas']['PasskeyCredential'];
+export type AdminSession = components['schemas']['AdminSession'];
+export type LoginHistoryEntry = components['schemas']['LoginHistoryEntry'];
+export type EmailChange = components['schemas']['EmailChange'];
+export type OAuthClientGrant = { client_id: string; name: string; scopes: string[] };
+export type TwoFactorProof = { password: string } | { code: string };
+
+export const accountSecurityKeys = {
+  all: ['account-security'] as const,
+  twoFactor: () => [...accountSecurityKeys.all, 'two-factor'] as const,
+  passkeys: () => [...accountSecurityKeys.all, 'passkeys'] as const,
+};
+
+export const twoFactorStatusQuery = queryOptions({
+  queryKey: accountSecurityKeys.twoFactor(),
+  queryFn: async ({ signal }) => (await api<{ data: TwoFactorStatus }>('/security/two-factor', { signal })).data,
+  staleTime: 30_000,
+});
+
+export const passkeysQuery = queryOptions({
+  queryKey: accountSecurityKeys.passkeys(),
+  queryFn: async ({ signal }) => {
+    try {
+      return (await api<{ data: Passkey[] }>('/security/passkeys', { signal })).data;
+    } catch (err) {
+      // The passkeys API is 404 when the server has no WebAuthn origin set.
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  },
+  staleTime: 30_000,
+});
+
+export function verifyAuthenticatorEnrollment(code: string) {
+  return api<void>('/security/two-factor/verify', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+}
+
+export function regenerateRecoveryCodes(proof: TwoFactorProof) {
+  return api<{ data: { recovery_codes: string[] } }>('/security/two-factor/recovery-codes', {
+    method: 'POST',
+    body: JSON.stringify(proof),
+  }).then((r) => r.data.recovery_codes);
+}
+
+export function disableTwoFactor(proof: TwoFactorProof) {
+  return api<void>('/security/two-factor', {
+    method: 'DELETE',
+    body: JSON.stringify(proof),
+  });
+}
+
+export function beginPasskeyRegistration(password: string) {
+  return api<{ data: PasskeyCreationOptions }>('/security/passkeys/register/begin', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  }).then((r) => r.data);
+}
+
+export function finishPasskeyRegistration(name: string, credential: PasskeyCredential) {
+  return api<{ data: Passkey }>('/security/passkeys/register/finish', {
+    method: 'POST',
+    body: JSON.stringify({ name, credential }),
+  }).then((r) => r.data);
+}
+
+export function renamePasskey(id: string, name: string) {
+  return api<{ data: Passkey }>(`/security/passkeys/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
+  }).then((r) => r.data);
+}
+
+export function deletePasskey(id: string, password: string) {
+  return api<void>(`/security/passkeys/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ password }),
+  });
+}
+
+export function base64urlToArrayBuffer(value: string): ArrayBuffer {
+  const base64 = value.replaceAll('-', '+').replaceAll('_', '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return buffer;
+}
+
+export function arrayBufferToBase64url(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i] ?? 0);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+const authenticatorTransports = ['usb', 'nfc', 'ble', 'hybrid', 'internal'] as const;
+
+function transports(values: string[] | undefined): AuthenticatorTransport[] | undefined {
+  if (!values) return undefined;
+  return values.flatMap((value) => {
+    const transport = authenticatorTransports.find((candidate) => candidate === value);
+    return transport ? [transport] : [];
+  });
+}
+
+export function creationOptionsFromJSON(options: PasskeyCreationOptions): PublicKeyCredentialCreationOptions {
+  const source = options.publicKey;
+  if (!source.challenge || !source.rp || !source.user || !source.pubKeyCredParams) {
+    throw new Error('The server sent incomplete passkey options.');
+  }
+  const publicKey: PublicKeyCredentialCreationOptions = {
+    challenge: base64urlToArrayBuffer(source.challenge),
+    rp: { id: source.rp.id, name: source.rp.name },
+    user: {
+      id: base64urlToArrayBuffer(source.user.id),
+      name: source.user.name,
+      displayName: source.user.displayName,
+    },
+    pubKeyCredParams: source.pubKeyCredParams.map((param) => ({ type: param.type, alg: param.alg })),
+  };
+  if (source.timeout !== undefined) publicKey.timeout = source.timeout;
+  if (source.excludeCredentials) {
+    publicKey.excludeCredentials = source.excludeCredentials.map((credential) => {
+      const descriptor: PublicKeyCredentialDescriptor = {
+        type: credential.type,
+        id: base64urlToArrayBuffer(credential.id),
+      };
+      const credentialTransports = transports(credential.transports);
+      if (credentialTransports) descriptor.transports = credentialTransports;
+      return descriptor;
+    });
+  }
+  if (source.authenticatorSelection) {
+    const selection: AuthenticatorSelectionCriteria = {};
+    if (source.authenticatorSelection.authenticatorAttachment) {
+      selection.authenticatorAttachment = source.authenticatorSelection.authenticatorAttachment;
+    }
+    if (source.authenticatorSelection.requireResidentKey !== undefined) {
+      selection.requireResidentKey = source.authenticatorSelection.requireResidentKey;
+    }
+    if (source.authenticatorSelection.residentKey) selection.residentKey = source.authenticatorSelection.residentKey;
+    if (source.authenticatorSelection.userVerification) {
+      selection.userVerification = source.authenticatorSelection.userVerification;
+    }
+    publicKey.authenticatorSelection = selection;
+  }
+  if (source.attestation) publicKey.attestation = source.attestation;
+  return publicKey;
+}
+
+export async function createPasskey(options: PasskeyCreationOptions): Promise<PasskeyCredential> {
+  const credential = await navigator.credentials.create({ publicKey: creationOptionsFromJSON(options) });
+  if (!(credential instanceof PublicKeyCredential) || credential.type !== 'public-key') {
+    throw new Error('The browser did not create a passkey.');
+  }
+  if (!(credential.response instanceof AuthenticatorAttestationResponse)) {
+    throw new Error('The browser sent an unexpected passkey answer.');
+  }
+  const response: PasskeyCredential['response'] = {
+    attestationObject: arrayBufferToBase64url(credential.response.attestationObject),
+    clientDataJSON: arrayBufferToBase64url(credential.response.clientDataJSON),
+  };
+  if (typeof credential.response.getTransports === 'function') {
+    response.transports = credential.response.getTransports();
+  }
+  return {
+    id: credential.id,
+    rawId: arrayBufferToBase64url(credential.rawId),
+    type: 'public-key',
+    response,
+  };
+}
+
+export function qrPicture(value: string): { size: number; path: string } {
+  const qr = qrcode(0, 'M');
+  qr.addData(value);
+  qr.make();
+  const modules = qr.getModuleCount();
+  const margin = 4;
+  let path = '';
+  for (let y = 0; y < modules; y++) {
+    for (let x = 0; x < modules; x++) {
+      if (qr.isDark(y, x)) path += `M${x + margin} ${y + margin}h1v1h-1z`;
+    }
+  }
+  return { size: modules + margin * 2, path };
+}
+
+export function securityErrorText(err: unknown): string {
+  if (err instanceof ApiError) {
+    const detail = String(err.problem.detail);
+    if (err.status === 401 && detail === 'invalid password') return 'Wrong password';
+    if (err.status === 401 && detail === 'invalid two-step verification code') return 'Wrong code';
+    return errorText(err);
+  }
+  if (err instanceof DOMException) {
+    if (err.name === 'InvalidStateError') return 'This passkey is already registered.';
+    if (err.name === 'NotAllowedError') return 'The passkey prompt was cancelled or timed out.';
+    if (err.name === 'SecurityError') return 'This browser cannot use a passkey for this site.';
+    if (err.name === 'AbortError') return 'The passkey prompt was interrupted.';
+  }
+  if (err instanceof Error && err.message) return err.message;
+  return errorText(err);
+}
+
+// Sessions, login history, email change, connected apps, password and account
+// deletion for the signed-in account; the screens under /account use these.
+export const securityKeys = {
+  sessions: ['security', 'sessions'] as const,
+  loginHistory: (offset: number) => ['security', 'login-history', offset] as const,
+  emailChange: ['security', 'email-change'] as const,
+  oauthGrants: ['security', 'oauth-grants'] as const,
+};
+
+export const adminSessionsQuery = queryOptions({
+  queryKey: securityKeys.sessions,
+  queryFn: async ({ signal }) => (await api<{ data: AdminSession[] }>('/sessions', { signal })).data,
+});
+
+export const loginHistoryQuery = (offset: number, limit = 20) =>
+  queryOptions({
+    queryKey: securityKeys.loginHistory(offset),
+    queryFn: async ({ signal }) =>
+      (await api<{ data: LoginHistoryEntry[] }>(`/login-history?limit=${limit}&offset=${offset}`, { signal })).data,
+  });
+
+export const emailChangeQuery = queryOptions({
+  queryKey: securityKeys.emailChange,
+  queryFn: async ({ signal }) => {
+    try {
+      return (await api<{ data: EmailChange | null }>('/session/email-change', { signal })).data;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  },
+});
+
+export const oauthGrantsQuery = queryOptions({
+  queryKey: securityKeys.oauthGrants,
+  queryFn: async ({ signal }) => (await api<{ data: OAuthClientGrant[] }>('/oauth/grants', { signal })).data,
+});
+
+export function requestEmailChange(new_email: string, current_password: string) {
+  return api<{ data: EmailChange }>('/session/email-change', {
+    method: 'POST',
+    body: JSON.stringify({ new_email, current_password }),
+  }).then((r) => r.data);
+}
+
+export function resendEmailChange() {
+  return api<{ data: EmailChange }>('/session/email-change/resend', { method: 'POST' }).then((r) => r.data);
+}
+
+export function cancelEmailChange() {
+  return api<void>('/session/email-change', { method: 'DELETE' });
+}
+
+export function revokeOAuthGrant(clientID: string) {
+  return api<void>(`/oauth/grants/${encodeURIComponent(clientID)}`, { method: 'DELETE' });
+}
+
+export function deleteAccount(current_password: string) {
+  return api<void>('/session/account', {
+    method: 'DELETE',
+    body: JSON.stringify({ current_password }),
+  });
+}
+
+export function changePassword(current_password: string, new_password: string) {
+  return api<void>('/session/password', {
+    method: 'PUT',
+    body: JSON.stringify({ current_password, new_password }),
+  });
+}
+
+export function deleteAdminSession(id: string) {
+  return api<void>(`/sessions/${id}`, { method: 'DELETE' });
+}
+
+export function deleteOtherSessions() {
+  return api<void>('/sessions', { method: 'DELETE' });
+}

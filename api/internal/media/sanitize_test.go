@@ -18,7 +18,10 @@ import (
 
 	"golang.org/x/image/webp"
 
+	"github.com/google/uuid"
+
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
@@ -165,6 +168,26 @@ func TestUnreadableImageHeaderRejected(t *testing.T) {
 	var validation ValidationError
 	if !errors.As(err, &validation) || validation.Msg != "invalid image" {
 		t.Fatalf("error = %T %v, want invalid image ValidationError", err, err)
+	}
+}
+
+func TestCreateWithIDDuplicateKeepsTheFirstObject(t *testing.T) {
+	pool := testdb.Open(t)
+	driver := &memoryDriver{objects: map[string][]byte{}}
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	userID := testdb.User(t, pool, "author")
+	id := uuid.New()
+	input := pngWithText(t)
+
+	first, err := store.CreateWithID(t.Context(), id, "photo.png", "", "", nil, bytes.NewReader(input), 1<<20, &userID)
+	if err != nil {
+		t.Fatalf("CreateWithID: %v", err)
+	}
+	if _, err := store.CreateWithID(t.Context(), id, "photo.png", "", "", nil, bytes.NewReader(input), 1<<20, &userID); !db.IsUniqueViolation(err) {
+		t.Fatalf("duplicate CreateWithID error = %v, want a unique violation", err)
+	}
+	if _, err := driver.Open(t.Context(), first.StorageKey); err != nil {
+		t.Fatalf("duplicate write removed the first object: %v", err)
 	}
 }
 

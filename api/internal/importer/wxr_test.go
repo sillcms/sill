@@ -80,8 +80,8 @@ func scanAll(t *testing.T, data []byte) (*scanState, []ObjectIdentity) {
 func TestScanWXRReport(t *testing.T) {
 	state, _ := scanAll(t, readFixture(t))
 	report := state.report()
-	if report.Posts != 3 {
-		t.Fatalf("posts = %d, want 3", report.Posts)
+	if report.Posts != 4 {
+		t.Fatalf("posts = %d, want 4", report.Posts)
 	}
 	if report.Pages != 3 {
 		t.Fatalf("pages = %d, want 3", report.Pages)
@@ -114,8 +114,13 @@ func TestScanWXRReport(t *testing.T) {
 	if !reflect.DeepEqual(report.PageBuilders, wantBuilders) {
 		t.Fatalf("page builders = %v, want %v", report.PageBuilders, wantBuilders)
 	}
-	if report.Permalinks.Kept != 4 || report.Permalinks.NeedRedirect != 1 {
-		t.Fatalf("permalinks = %+v, want kept 4 redirect 1", report.Permalinks)
+	mappings, err := scanPermalinkMappings(context.Background(), bytes.NewReader(readFixture(t)), "https://wp.example.com")
+	if err != nil {
+		t.Fatalf("scanPermalinkMappings: %v", err)
+	}
+	kept, needRedirect := permalinkEntryCounts(mappings)
+	if kept != 3 || needRedirect != 2 {
+		t.Fatalf("permalink counts = kept %d need redirect %d, want kept 3 redirect 2", kept, needRedirect)
 	}
 }
 

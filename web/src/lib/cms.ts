@@ -19,7 +19,7 @@ export type Entry = {
   translations?: TranslationRef[];
   terms?: EntryTerm[];
 };
-export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string; focal_x?: number; focal_y?: number };
+export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string; focal_x?: number; focal_y?: number; version?: string };
 export type SearchHit = {
   type: "post" | "page";
   slug: string;
@@ -53,6 +53,7 @@ export type Redirect = {
   source_path: string;
   target: string;
   status: 301 | 302 | 307 | 410 | 451;
+  only_when_missing: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -70,6 +71,7 @@ export type PTBlock = {
   height?: number;
   blurhash?: string;
   dominant_color?: string;
+  version?: string;
   style?: string;
   listItem?: "bullet" | "number";
   level?: number;
@@ -224,11 +226,13 @@ export async function publishedEntry(
 }
 
 export type PreviewResult =
-  | { state: "ok"; entry: Entry; translations: TranslationRef[]; terms: EntryTerm[] }
+  | { state: "ok"; entry: Entry; translations: TranslationRef[]; terms: EntryTerm[]; releaseEntries?: Entry[] }
   | { state: "expired" }
   | { state: "not-found" };
 
-// Resolves a share link's token into the entry's working copy. The API counts
+// Resolves a share link's token into the entry's working copy, or for a release
+// link into every entry in the release with its pinned content (releaseEntries,
+// the first of which is also entry). The API counts
 // each call as one open. The token goes in the body so request logs never hold it.
 export async function previewEntry(token: string, fetcher: typeof fetch = fetch): Promise<PreviewResult> {
   const res = await fetcher(`${publicAPIBase}/preview`, {
@@ -239,8 +243,9 @@ export async function previewEntry(token: string, fetcher: typeof fetch = fetch)
   if (res.status === 410) return { state: "expired" };
   if (res.status === 404) return { state: "not-found" };
   if (!res.ok) throw new Error(`CMS /preview: ${res.status}`);
-  const { data } = (await res.json()) as { data: Entry };
-  return { state: "ok", entry: data, translations: data.translations ?? [], terms: data.terms ?? [] };
+  const { data, entries }: { data: Entry; entries?: Entry[] } = await res.json();
+  const result = { state: "ok", entry: data, translations: data.translations ?? [], terms: data.terms ?? [] } as const;
+  return entries ? { ...result, releaseEntries: entries } : result;
 }
 
 export type HomeRef = { type: "post" | "page"; slug: string };
@@ -255,7 +260,9 @@ export type TermSeoTemplates = {
   page?: SeoTypeDefaults;
 };
 export type LanguageFallback = { post: "hide" | "default"; page: "hide" | "default" };
+export type AnalyticsSettings = { provider: string; site_id: string };
 export type SiteSettings = {
+  analytics?: AnalyticsSettings | null;
   google_site_verification?: string;
   bing_site_verification?: string;
   seo_templates?: TermSeoTemplates;

@@ -27,15 +27,18 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance; ignored by `redis`, whose `maxmemory` setting bounds it |
 | `PAGE_CACHE_REDIS_URL` | empty | `redis://` or `rediss://` URL of the Redis or Valkey server; required when `PAGE_CACHE=redis` |
 | `PAGE_CACHE_TTL` | `60s` | Fresh lifetime for cached HTML and its `s-maxage` (Go duration, minimum `1s`) |
-| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`, `cdn`; static mode requires `static` |
+| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `static`, `cdn`; static mode requires `static`. `webhook` is still accepted for existing configurations, but deploy hooks run from `DEPLOY_HOOKS` or `DEPLOY_HOOK_URL` without it |
 | `CDN_PURGE_URL` | empty | Purge endpoint of the CDN in front of the site, an absolute http(s) URL; required when `PUBLISHERS` includes `cdn`. See [Purging a CDN](../guides/caching-and-publishing.md#purging-a-cdn) |
 | `CDN_PURGE_METHOD` | `POST` | HTTP method of the purge request: `POST`, `PUT`, `PATCH` or `DELETE` |
 | `CDN_PURGE_AUTH_HEADER` | `Authorization` | Header that carries `CDN_PURGE_AUTH` |
 | `CDN_PURGE_AUTH` | empty | Secret header value for the purge request, such as `Bearer <token>`; empty sends no auth header |
 | `CDN_PURGE_FIELD` | `tags` | JSON key holding the tag list in the purge request body |
 | `CDN_TAG_HEADER` | `Cache-Tag` | Response header the front door puts page tags in while `cdn` is configured; must be an HTTP header name other than `Cache-Control`. `Surrogate-Key` is space-separated, others comma-separated |
-| `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
-| `DEPLOY_HOOK_SECRET` | empty | HMAC secret for the webhook signatures; required when `PUBLISHERS` includes `webhook` |
+| `DEPLOY_HOOKS` | empty | Comma-separated deploy hooks as `name=absolute http(s) URL`. Names start with a letter or digit and then allow letters, digits, `.`, `_` and `-`. Each hook can be turned off or made manual-only through the admin API; its URL never enters the database or an API response |
+| `DEPLOY_HOOK_URL` | empty | Legacy single deploy hook URL, listed and managed as the hook named `default`; `DEPLOY_HOOKS` or this variable is required when `webhook` is enabled. Do not also name a `DEPLOY_HOOKS` entry `default` |
+| `DEPLOY_HOOK_SECRET` | empty | Optional HMAC secret for deploy hook signatures; required when `PUBLISHERS` includes `webhook` for compatibility with the original single-hook driver |
+| `ANALYTICS_API_KEY` | empty | Optional analytics provider API key. It stays in server configuration and is never stored in the database or returned by the API; the analytics status exposes only whether it is set |
+| `ANALYTICS_API_URL` | `https://plausible.io` | Base URL of the Plausible Stats API the hourly analytics sync calls. Set it for a self-hosted Plausible. Must be an http or https URL |
 | `CMS_SIGNING_KEY` | empty | Optional base64-encoded 32-byte Ed25519 seed for Web Bot Auth. Create one with `openssl genpkey -algorithm ed25519 -outform DER \| tail -c 32 \| base64`. Empty disables the key directory and outgoing Web Bot Auth signatures |
 | `SESSION_ENCRYPTION_KEY` | required in production | Secret (at least 16 characters) encrypting rotated session successor tokens in the database. Use a dedicated long random value independent of `PUBLIC_TOKEN`; in development, empty generates a random key for each process |
 | `TWO_FACTOR_ENABLED` | `false` | Enables the two-step verification API. It is off by default until the admin screens ship. While off, sign-in skips the authenticator code even for enrolled users; turning it back on restores the code step for them |

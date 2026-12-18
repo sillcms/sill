@@ -12,6 +12,8 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/adminevents"
+	"gocms/api/internal/analytics"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/content"
@@ -28,6 +30,7 @@ import (
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/releases"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
@@ -37,9 +40,11 @@ import (
 type Deps struct {
 	Pool          *pgxpool.Pool
 	Store         *content.Store
+	Releases      *releases.Store
 	Redirects     *redirects.Store
 	Auth          *auth.Store
 	Deploys       *deploy.Notifier
+	DeployHooks   *deploy.HookStore
 	SiteURL       string
 	Media         *media.Store
 	MediaMaxBytes int64
@@ -72,12 +77,22 @@ type Deps struct {
 	// the WebAuthn relying-party configuration.
 	PasskeysEnabled bool
 	Notifications   *notifications.Store
+	Events          *adminevents.Hub
+	// EventHeartbeat and EventMaxLifetime override the SSE stream timers in
+	// tests; zero uses the 15s and 90s defaults.
+	EventHeartbeat   time.Duration
+	EventMaxLifetime time.Duration
 	// CachePing reaches the shared page cache server for the admin health
 	// check; nil when the page cache is in memory or off.
 	CachePing health.Check
 	// CacheOff is set when PAGE_CACHE=off, so the health check reports no
 	// cache instead of an in-memory one.
 	CacheOff bool
+	// AnalyticsAPIKeySet is true when the operator configured ANALYTICS_API_KEY.
+	// The key itself is never handed to the API.
+	AnalyticsAPIKeySet bool
+	// Analytics serves the stored visit reports.
+	Analytics *analytics.Store
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -89,6 +104,9 @@ func readTimeout(bodyLimit int) time.Duration {
 }
 
 func New(d Deps) *fiber.App {
+	if d.Events == nil {
+		d.Events = adminevents.NewHub()
+	}
 	bodyLimit := 4 << 20
 	if d.MediaMaxBytes > 0 {
 		bodyLimit = int(d.MediaMaxBytes + 64<<10)
@@ -148,7 +166,9 @@ func New(d Deps) *fiber.App {
 	}
 	registerPasskeyRoutes(app, d)
 	registerOIDCRoutes(app, d)
-	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}))
+	secureCookie := strings.HasPrefix(d.SiteURL, "https://")
+	registerEventStreamRoute(app, d, secureCookie)
+	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie}))
 	registerSessionRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)
@@ -166,15 +186,18 @@ func New(d Deps) *fiber.App {
 	registerLanguageRoutes(adm, d)
 	registerTranslationRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
+	registerAnalyticsReportRoutes(adm, d)
 	registerBackupRoutes(adm, d)
 	registerExportRoutes(adm, d)
 	registerImportRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
 	registerHomeRoutes(adm, d)
 	registerEntryRoutes(adm, d)
+	registerReleaseRoutes(adm, d)
 	registerReviewRoutes(adm, d)
 	registerReviewThreadRoutes(adm, d)
 	registerDeployRoutes(adm, d)
+	registerDeployHookRoutes(adm, d)
 	registerUserRoutes(adm, d)
 	registerInviteRoutes(adm, d)
 	registerTokenRoutes(adm, d)

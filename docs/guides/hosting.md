@@ -28,7 +28,7 @@ Draft previews need the live renderer. In static mode the front door answers `/p
 
 ### Static mode on other hosts
 
-A static export can also be served by another host: a CI build with `OUTPUT=static` triggered by the `webhook` publisher, uploaded to Netlify, Cloudflare Pages or a plain file host. The front door then no longer sees visitors' page requests, so some features depend on the host:
+A static export can also be served by another host: a CI build with `OUTPUT=static` triggered by a deploy hook from `DEPLOY_HOOKS` or the legacy `DEPLOY_HOOK_URL`, uploaded to Netlify, Cloudflare Pages or a plain file host. The front door then no longer sees visitors' page requests, so some features depend on the host:
 
 | Feature | Go front door (static mode) | Netlify | Cloudflare Pages | Plain file host (nginx, S3, GitHub Pages) |
 | --- | --- | --- | --- | --- |
@@ -40,6 +40,8 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 | Draft previews | no | no | no | no |
 
 Image placeholders (the blurred preview shown while a photo loads) are inline `data:` images. A `Content-Security-Policy` on the host must allow `data:` in `img-src`, or browsers block them and the image space stays empty until the photo arrives.
+
+When Plausible analytics is connected, every page loads `https://plausible.io/js/script.js` as an external file; there is no inline script. A `Content-Security-Policy` must allow `https://plausible.io` in both `script-src` and `connect-src` (the script sends page views there), and needs no `unsafe-inline`.
 
 To keep the not-found log filling, build the export with `NOT_FOUND_BEACON_URL=https://<front door>/api/public/v1/not-found`. The exported 404 page then sends the missing path and the visitor's referrer there with `navigator.sendBeacon`. Limits:
 

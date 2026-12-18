@@ -13,8 +13,8 @@ export function avatarTone(name: string): 1 | 2 | 3 | 4 | 5 {
   return tones[hash % tones.length] ?? 1;
 }
 
-export function charCount(length: number, max: number): string {
-  return `${length} of ${max} characters`;
+export function charCount(length: number, max: number, unit = 'characters'): string {
+  return `${length} of ${max} ${unit}`;
 }
 
 export type PageItem = number | 'gap';

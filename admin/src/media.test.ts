@@ -2,7 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
-import { type Media, mediaFoldersQuery, mediaListQuery, saveMediaText, setFocalPoint, uploadMedia } from './media';
+import { type Media, mediaFoldersQuery, mediaListQuery, previewURL, replaceMediaFile, saveMediaText, setFocalPoint, uploadMedia } from './media';
 import { mustAt } from './test-utils';
 
 type Call = { url: string; method: string | undefined; headers: Headers; body: BodyInit | null | undefined };
@@ -169,4 +169,32 @@ test('folders read every page, so the 101st subfolder is listed', async () => {
   expect(calls).toHaveLength(2);
   expect(page.data).toHaveLength(101);
   expect(page.data.at(-1)?.name).toBe('Folder 100');
+});
+
+describe('replaceMediaFile', () => {
+  test('puts the file as multipart at the file address', async () => {
+    const { calls, fetcher } = fakeFetch({
+      'PUT /api/v1/admin/media/m1/file': json(200, { data: { ...item, width: 1200, height: 600, sha256: 'new' } }),
+    });
+    const saved = await replaceMediaFile('m1', file, fetcher);
+    expect(saved.width).toBe(1200);
+    const body = mustAt(calls, 0).body;
+    expect(body).toBeInstanceOf(FormData);
+    expect(body instanceof FormData && body.get('file')).toBeInstanceOf(File);
+    expect(mustAt(calls, 0).headers.get('Content-Type')).toBeNull();
+  });
+
+  test('another type surfaces the server message', async () => {
+    const { fetcher } = fakeFetch({
+      'PUT /api/v1/admin/media/m1/file': json(422, { detail: 'Replacement must be the same file type as the original (image/png)' }),
+    });
+    const err = await replaceMediaFile('m1', file, fetcher).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err instanceof ApiError && err.message).toBe('Replacement must be the same file type as the original (image/png)');
+  });
+});
+
+test('the preview address changes with the file hash, so a replaced file is fetched again', () => {
+  expect(previewURL({ url: '/media/a.png', sha256: 'abc' })).toBe('/media/a.png?v=abc');
+  expect(previewURL({ url: '/media/a.png', sha256: 'def' })).not.toBe(previewURL({ url: '/media/a.png', sha256: 'abc' }));
 });

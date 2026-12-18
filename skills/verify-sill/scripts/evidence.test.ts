@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evidenceFile, redactArgs, redactValue } from "./evidence.ts";
+import { evidenceFile, privateDir, redactArgs, redactValue, writePrivate } from "./evidence.ts";
 
 describe("redactArgs", () => {
   test("hides secret fields in --body and keeps the rest", () => {
@@ -67,6 +69,30 @@ describe("redactValue", () => {
   test("leaves portable text keys alone", () => {
     expect(redactValue({ _key: "s1", text: "hi" })).toEqual({ _key: "s1", text: "hi" });
   });
+
+  test("a single recovery code sent to sign in is redacted", () => {
+    expect(redactValue({ recovery_code: "abcd-efgh" })).toEqual({ recovery_code: "[redacted]" });
+  });
+
+  test("a field that only ends in recovery_code is kept", () => {
+    expect(redactValue({ disaster_recovery_code: "tier-2" })).toEqual({ disaster_recovery_code: "tier-2" });
+  });
+
+  test("an evidence file from the recovery-codes call holds no code", () => {
+    const codes = ["abcdefghijkl", "mnopqrstuvwx"];
+    const result = { status: 200, body: { data: { recovery_codes: codes } } };
+    const dir = mkdtempSync(join(tmpdir(), "vs-evidence-"));
+    try {
+      const file = join(dir, "recovery-codes.json");
+      writeFileSync(file, JSON.stringify(redactValue(result), null, 2));
+      const evidence = readFileSync(file, "utf8");
+      expect(JSON.parse(evidence)).toEqual({ status: 200, body: { data: { recovery_codes: "[redacted]" } } });
+      expect(evidence).not.toContain(codes[0]);
+      expect(evidence).not.toContain(codes[1]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("evidenceFile", () => {
@@ -79,5 +105,34 @@ describe("evidenceFile", () => {
     expect(() => evidenceFile(evidence, "../stack/run.json")).toThrow();
     expect(() => evidenceFile(evidence, "media/../../x")).toThrow();
     expect(() => evidenceFile(evidence, "")).toThrow();
+  });
+});
+
+describe("private evidence", () => {
+  test("writePrivate writes the data and makes an existing readable file owner-only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vs-private-"));
+    try {
+      const file = join(dir, "enrollment.aria.yml");
+      writeFileSync(file, "old");
+      chmodSync(file, 0o644);
+      writePrivate(file, "setup key");
+      expect(readFileSync(file, "utf8")).toBe("setup key");
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("privateDir makes an existing readable folder owner-only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vs-private-"));
+    try {
+      const evidence = join(dir, "evidence");
+      mkdirSync(evidence, { mode: 0o755 });
+      chmodSync(evidence, 0o755);
+      privateDir(evidence);
+      expect(statSync(evidence).mode & 0o777).toBe(0o700);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

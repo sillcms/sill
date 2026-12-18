@@ -1,8 +1,9 @@
 // Keeps evidence under run.evidence and free of secrets. drive.ts (run by Node) and the tests import it.
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 
 const redacted = "[redacted]";
-const sensitiveName = /password|passwd|secret|token|api[_-]?key|private[_-]?key|^key$|cookie|authorization|session/i;
+const sensitiveName = /password|passwd|secret|token|api[_-]?key|private[_-]?key|^key$|cookie|authorization|session|^recovery[_-]?codes?$/i;
 // A query or fragment parameter with a sensitive name, such as the token in a password reset link.
 const sensitiveParam = /([?&#;][^=&#;\s"']*(?:password|passwd|secret|token|key|code|sig)[^=&#;\s"']*=)[^&#;\s"']+/gi;
 
@@ -70,4 +71,15 @@ export function evidenceFile(evidence: string, p: string): string {
   const full = resolve(root, p);
   if (!full.startsWith(root + sep)) throw new Error(`evidence path escapes the evidence folder: ${p}`);
   return full;
+}
+
+// A mode passed to mkdirSync or writeFileSync applies only to a new path, so set it again for one that exists.
+export function privateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+}
+
+export function writePrivate(file: string, data: string): void {
+  writeFileSync(file, data, { mode: 0o600 });
+  chmodSync(file, 0o600);
 }

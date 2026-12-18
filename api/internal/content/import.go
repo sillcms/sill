@@ -19,6 +19,8 @@ type ImportEntry struct {
 	Input       Input
 	Status      string
 	PublishedAt *time.Time
+	CreatedAt   *time.Time
+	UpdatedAt   *time.Time
 }
 
 // ImportEntries creates every item in one transaction, so a failure writes no
@@ -31,62 +33,75 @@ type ImportEntry struct {
 // source, as creating one does.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverless []string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
-			return err
-		}
-		langs, err := redirects.ActiveLanguages(ctx, tx)
-		if err != nil {
-			return err
-		}
-		var gated bool
-		if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT require_approval FROM site_settings), false)`).Scan(&gated); err != nil {
-			return err
-		}
-		tags := []string{}
-		published := []Entry{}
-		imported := make([]uuid.UUID, 0, len(items))
-		for i, item := range items {
-			in := item.Input
-			e, dropped, err := importEntryTx(ctx, tx, langs, item, gated)
-			if err != nil {
-				return fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, in.Type, in.Lang, in.Slug, err)
-			}
-			imported = append(imported, e.ID)
-			if dropped {
-				coverless = append(coverless, in.Type+"/"+in.Lang+"/"+in.Slug)
-			}
-			if e.Status == "published" {
-				before := e
-				before.Status = "draft"
-				tags = append(tags, TagsForChange(before, e, false)...)
-				published = append(published, e)
-			}
-		}
-		// A group's source can come after its translations, so the source each
-		// imported translation starts from is recorded once all are in.
-		if err := recordSourceRevisionTx(ctx, tx, imported...); err != nil {
-			return fmt.Errorf("record translation sources: %w", err)
-		}
-		if len(tags) == 0 {
-			return nil
-		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return fmt.Errorf("queue publish: %w", err)
-		}
-		if s.events == nil {
-			return nil
-		}
-		for _, e := range published {
-			if err := s.events.EntryEventTx(ctx, tx, EventPublished, e); err != nil {
-				return fmt.Errorf("queue webhooks: %w", err)
-			}
-		}
-		return nil
+		_, dropped, err := s.ImportEntriesTx(ctx, tx, items)
+		coverless = dropped
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return coverless, nil
+}
+
+// ImportEntriesTx is ImportEntries inside the caller's transaction, returning
+// the imported entries in input order. The caller owns the transaction's other
+// writes, so a migration can commit its source-ID map atomically with the
+// entries it describes.
+func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEntry) ([]Entry, []string, error) {
+	if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+		return nil, nil, err
+	}
+	langs, err := redirects.ActiveLanguages(ctx, tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var gated bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT require_approval FROM site_settings), false)`).Scan(&gated); err != nil {
+		return nil, nil, err
+	}
+	tags := []string{}
+	published := []Entry{}
+	entries := make([]Entry, 0, len(items))
+	var coverless []string
+	for i, item := range items {
+		in := item.Input
+		e, dropped, err := importEntryTx(ctx, tx, langs, item, gated)
+		if err != nil {
+			return nil, nil, fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, in.Type, in.Lang, in.Slug, err)
+		}
+		entries = append(entries, e)
+		if dropped {
+			coverless = append(coverless, in.Type+"/"+in.Lang+"/"+in.Slug)
+		}
+		if e.Status == "published" {
+			before := e
+			before.Status = "draft"
+			tags = append(tags, TagsForChange(before, e, false)...)
+			published = append(published, e)
+		}
+	}
+	ids := make([]uuid.UUID, 0, len(entries))
+	for _, e := range entries {
+		ids = append(ids, e.ID)
+	}
+	// A group's source can come after its translations, so the source each
+	// imported translation starts from is recorded once all are in.
+	if err := recordSourceRevisionTx(ctx, tx, ids...); err != nil {
+		return nil, nil, fmt.Errorf("record translation sources: %w", err)
+	}
+	if len(tags) != 0 {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			return nil, nil, fmt.Errorf("queue publish: %w", err)
+		}
+	}
+	if s.events != nil {
+		for _, e := range published {
+			if err := s.events.EntryEventTx(ctx, tx, EventPublished, e); err != nil {
+				return nil, nil, fmt.Errorf("queue webhooks: %w", err)
+			}
+		}
+	}
+	return entries, coverless, nil
 }
 
 // importEntryTx reports whether it left out a cover the media library lacks.
@@ -139,11 +154,12 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 		return Entry{}, false, err
 	}
 	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt)
+		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt, author_id, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13)
+			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13, $14,
+			coalesce($15, now()), coalesce($16, now()))
 		RETURNING `+EntryCols,
 		id, in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
-		in.CoverMediaID.ID, *in.Excerpt))
+		in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, item.CreatedAt, item.UpdatedAt))
 	return e, dropped, mapErr(err)
 }

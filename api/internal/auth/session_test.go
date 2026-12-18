@@ -241,3 +241,26 @@ func TestRateLimiter(t *testing.T) {
 		t.Fatal("attempt after reset refused")
 	}
 }
+
+func TestDeviceLabel(t *testing.T) {
+	cases := map[string]string{
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36":                   "Chrome on macOS",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0":                                                        "Firefox on Windows",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1": "Safari on iOS",
+		"curl/8.7.1":             "curl",
+		"Bun/1.3.14":             "Bun",
+		"Wget/1.21.4":            "Wget",
+		"node":                   "Node.js",
+		"undici":                 "Node.js",
+		"python-requests/2.32.3": "Python requests",
+		"Go-http-client/2.0":     "Go HTTP client",
+		"PostmanRuntime/7.43.0":  "Postman",
+		"":                       "Unknown device",
+		"SomeUnusualAgent":       "Browser on unknown system",
+	}
+	for ua, want := range cases {
+		if got := auth.DeviceLabel(ua); got != want {
+			t.Errorf("DeviceLabel(%q) = %q, want %q", ua, got, want)
+		}
+	}
+}

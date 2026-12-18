@@ -3,7 +3,7 @@ name: verify-sill
 description: >-
   Start an isolated Sill stack for one checkout (its own database and ports, no image builds), drive the
   admin and the public front door with exact recipes from a feature map, and keep the evidence. Use to
-  prove a change to a mapped admin screen (entries, media, menus, terms, users, redirects, cache) or to
+  prove a change to a mapped admin screen (home, entries, media, menus, terms, users, redirects, cache) or to
   the front door's cache and redirects works before a pull request, to walk those acceptance checks, to
   reproduce an admin bug on a known baseline, or to get a dev database for a worktree (`vs env`). Do NOT
   use for black-box editor journeys run by a separate tester (ux-acceptance-coordinator), for rendering
@@ -67,6 +67,9 @@ snapshot --path <file>                                        ARIA snapshot, und
 shot     --path <file> [--mobile] [--dark]                    1440x900 page, or 390x844 with --mobile
 api  GET|POST|PUT|DELETE <path> [--as <role>] [--body <json>] [--out <file>]
 http GET|HEAD <path> [--out <file>]                           front door: status, location, rendered, cache-control, title
+totp                                                          fill the authenticator code field from the saved setup key
+passkey-register --name <name>                                add a passkey with a virtual authenticator (Chromium only)
+save-session --as <role>                                      store the browser's session for later api --as <role>
 ```
 
 Names match exactly. Find them in an ARIA snapshot, never from CSS classes. `--timeout <ms>` (default 10000) changes how long a command waits. `api` calls the admin or public API with a session for `--as` (default `admin`). `http` reports `rendered: true` when the request reached Astro, which means it missed the page cache.

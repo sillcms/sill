@@ -88,9 +88,11 @@ type Entry struct {
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
-	// edits waiting in its working draft. DraftPublishAt, DraftNeedsReview and
+	// edits waiting in its working draft. Live holds the published fields the
+	// draft replaces. DraftPublishAt, DraftNeedsReview and
 	// DraftNeedsReviewReason describe that draft's scheduled publication.
 	HasDraft               bool       `json:"has_draft,omitempty"`
+	Live                   *EntryLive `json:"live,omitempty"`
 	DraftUpdatedAt         *time.Time `json:"draft_updated_at,omitempty"`
 	DraftPublishAt         *time.Time `json:"draft_publish_at,omitempty"`
 	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
@@ -141,6 +143,18 @@ type Entry struct {
 	ScheduledKind string `json:"scheduled_kind,omitempty"`
 }
 
+// EntryLive holds the published content fields a working draft replaces, so
+// an admin read can compare the draft with what is live without another read.
+type EntryLive struct {
+	Title        string          `json:"title"`
+	Slug         string          `json:"slug"`
+	Body         json.RawMessage `json:"body"`
+	SEO          json.RawMessage `json:"seo"`
+	CoverMediaID *uuid.UUID      `json:"cover_media_id,omitempty"`
+	Excerpt      string          `json:"excerpt"`
+	Cover        *Cover          `json:"cover,omitempty"`
+}
+
 // Cover is the media item an entry uses as its cover image.
 type Cover struct {
 	ID     uuid.UUID `json:"id"`
@@ -156,6 +170,9 @@ type Cover struct {
 	// centre.
 	FocalX *float64 `json:"focal_x,omitempty"`
 	FocalY *float64 `json:"focal_y,omitempty"`
+	// Version is the first 8 hex characters of the file's sha256, which the site
+	// puts in resized image URLs so a replaced file gets new addresses.
+	Version string `json:"version,omitempty"`
 }
 
 // Author is the user an entry is assigned to. Name is the display name when
@@ -617,10 +634,15 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 				return Entry{}, err
 			}
 		}
-		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil || in.TranslationGroup == nil {
+		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil {
 			return e, err
 		}
-		return e, recordSourceRevisionTx(ctx, tx, e.ID)
+		if in.TranslationGroup != nil {
+			if err := recordSourceRevisionTx(ctx, tx, e.ID); err != nil {
+				return e, err
+			}
+		}
+		return e, publishEntryChangedTx(ctx, tx, e, author)
 	})
 	if err != nil {
 		return Entry{}, err
@@ -884,27 +906,57 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, dele
 // row already locked in tx.
 func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
+	result, err := s.writeLockedResultTx(ctx, tx, before, editor, deleted, allowed, manageRedirects, fn)
+	if err != nil {
+		return Entry{}, err
+	}
+	if len(result.tags) > 0 {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, result.tags, result.change); err != nil {
+			return Entry{}, fmt.Errorf("queue publish: %w", err)
+		}
+	}
+	if result.event != "" && s.events != nil {
+		if err := s.events.EntryEventTx(ctx, tx, result.event, result.entry); err != nil {
+			return Entry{}, fmt.Errorf("queue webhooks: %w", err)
+		}
+	}
+	return result.entry, nil
+}
+
+type writeResult struct {
+	entry Entry
+	tags  []string
+	event string
+	// change names the write for the deploy history.
+	change deploy.Change
+}
+
+// writeLockedResultTx runs a locked entry write and returns the public effect
+// it has, without queueing the deploy or webhook. Batching several entries in
+// one publish uses the same write rules and queues one deploy for them all.
+func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User, deleted bool, allowed func(before Entry) bool,
+	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (writeResult, error) {
 	id := before.ID
 	if allowed != nil && !allowed(before) {
-		return Entry{}, ErrForbidden
+		return writeResult{}, ErrForbidden
 	}
 	// Deleting an entry clears entry_id on its menu items, so membership must
 	// be checked before the mutation for delete to see it.
 	inMenu, err := entryInAnyMenuTx(ctx, tx, id)
 	if err != nil {
-		return Entry{}, err
+		return writeResult{}, err
 	}
 	termTags, err := entryTermTagsTx(ctx, tx, id)
 	if err != nil {
-		return Entry{}, err
+		return writeResult{}, err
 	}
 	e, err := fn(tx)
 	if err != nil {
-		return Entry{}, mapErr(err)
+		return writeResult{}, mapErr(err)
 	}
 	if listContentChanged(before, e) {
 		if err := markTranslationsOutdatedTx(ctx, tx, before, editor); err != nil {
-			return Entry{}, fmt.Errorf("mark translations outdated: %w", err)
+			return writeResult{}, fmt.Errorf("mark translations outdated: %w", err)
 		}
 	}
 	if before.Lang != e.Lang {
@@ -912,7 +964,7 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		// hold terms in the new language; every other term goes.
 		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms et USING terms t
 			WHERE et.entry_id = $1 AND t.id = et.term_id AND t.lang <> $2`, id, e.Lang); err != nil {
-			return Entry{}, err
+			return writeResult{}, err
 		}
 	}
 	entryMoved := before.Status == "published" && e.Status == "published" &&
@@ -921,15 +973,16 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
 		newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
 		if err := redirects.RecordEntryMoveTx(ctx, tx, id, oldRef, newRef, manageRedirects); err != nil {
-			return Entry{}, fmt.Errorf("record entry redirect: %w", err)
+			return writeResult{}, fmt.Errorf("record entry redirect: %w", err)
 		}
 	}
+	var tags []string
 	if before.Status == "published" || e.Status == "published" {
 		if !deleted {
 			// fn may have tagged the entry, which puts it on another archive.
 			added, err := entryTermTagsTx(ctx, tx, id)
 			if err != nil {
-				return Entry{}, err
+				return writeResult{}, err
 			}
 			for _, tag := range added {
 				if !slices.Contains(termTags, tag) {
@@ -937,17 +990,39 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 				}
 			}
 		}
-		tags := PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return Entry{}, fmt.Errorf("queue publish: %w", err)
-		}
+		tags = PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
 	}
-	if event := EntryEventFor(before, e, deleted); s.events != nil && event != "" {
-		if err := s.events.EntryEventTx(ctx, tx, event, e); err != nil {
-			return Entry{}, fmt.Errorf("queue webhooks: %w", err)
-		}
+	// Queued here, not in the caller, so a release publish emits the same live
+	// event per entry as a single write.
+	emit := e
+	if deleted {
+		emit.ID = before.ID
+		emit.AuthorID = before.AuthorID
 	}
-	return e, nil
+	if err := publishEntryChangedTx(ctx, tx, emit, editor); err != nil {
+		return writeResult{}, err
+	}
+	return writeResult{entry: e, tags: tags, event: EntryEventFor(before, e, deleted), change: publishChange(before, e, deleted, editor)}, nil
+}
+
+// publishChange names the entry and what happened to it, for the deploy
+// history.
+func publishChange(before, after Entry, deleted bool, editor *auth.User) deploy.Change {
+	c := deploy.Change{Kind: deploy.KindPublish}
+	if editor != nil {
+		c.ActorID = &editor.ID
+	}
+	switch {
+	case deleted:
+		c.Summary = fmt.Sprintf("Deleted '%s'", before.Title)
+	case before.Status != "published":
+		c.Summary = fmt.Sprintf("Published '%s'", after.Title)
+	case after.Status != "published":
+		c.Summary = fmt.Sprintf("Unpublished '%s'", after.Title)
+	default:
+		c.Summary = fmt.Sprintf("Updated '%s'", after.Title)
+	}
+	return c
 }
 
 // staleOrMissingTx explains why a version-checked update matched no row.
@@ -1224,6 +1299,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 		if e.CoverMediaID != nil {
 			covers = append(covers, *e.CoverMediaID)
 		}
+		if e.Live != nil && e.Live.CoverMediaID != nil {
+			covers = append(covers, *e.Live.CoverMediaID)
+		}
 		if e.AuthorID != nil {
 			authors = append(authors, *e.AuthorID)
 		}
@@ -1275,6 +1353,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 	for i, e := range list {
 		if e.CoverMediaID != nil {
 			list[i].Cover = coverByID[*e.CoverMediaID]
+		}
+		if e.Live != nil && e.Live.CoverMediaID != nil {
+			list[i].Live.Cover = coverByID[*e.Live.CoverMediaID]
 		}
 		if e.AuthorID != nil {
 			list[i].Author = authorByID[*e.AuthorID]

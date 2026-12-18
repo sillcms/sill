@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,11 +9,13 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"go.opentelemetry.io/otel/trace"
@@ -133,7 +136,7 @@ func request(t *testing.T, app *fiber.App, path string, headers map[string]strin
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 }
 
 func TestRequestLogNoSecrets(t *testing.T) {
@@ -344,7 +347,7 @@ func TestFromContextCarriesRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	for _, line := range jsonLines(t, &buf) {
 		if line["msg"] == "inside handler" {
 			if line["request_id"] != "ctx-request-1" {
@@ -378,5 +381,81 @@ func TestSecretIsRedactedByFmt(t *testing.T) {
 	got := fmt.Sprintf("%v %s %q %+v %#v %x", s, s, s, struct{ Key Secret }{s}, s, s) + s.String()
 	if strings.Contains(got, "s3cr3t") || strings.Contains(got, "73336372337") {
 		t.Fatalf("formatted secret = %q, want it redacted", got)
+	}
+}
+
+// Streamed responses must reach the client while the writer is still running.
+// Reading Response().Body() for the byte count would drain and close the body
+// stream, turning the stream into one buffered response at end of stream.
+func TestRequestLogKeepsStreamedResponse(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseWriter := func() { releaseOnce.Do(func() { close(release) }) }
+	app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
+	app.Use(RequestLogger())
+	app.Get("/stream", func(c fiber.Ctx) error {
+		return c.SendStreamWriter(func(w *bufio.Writer) {
+			if _, err := w.WriteString("first\n"); err != nil {
+				return
+			}
+			if err := w.Flush(); err != nil {
+				return
+			}
+			<-release
+			_, _ = w.WriteString("second\n")
+			_ = w.Flush()
+		})
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	go func() { _ = app.Listener(ln) }()
+	t.Cleanup(func() { _ = app.Shutdown() })
+	// Unblock the writer before Shutdown so a regression fails on the client
+	// timeout instead of leaving a stuck handler goroutine.
+	t.Cleanup(releaseWriter)
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get("http://" + ln.Addr().String() + "/stream")
+	if err != nil {
+		t.Fatalf("get stream: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	reader := bufio.NewReader(resp.Body)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read first chunk while writer still running: %v", err)
+	}
+	if line != "first\n" {
+		t.Fatalf("first chunk = %q", line)
+	}
+
+	releaseWriter()
+	rest, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read rest: %v", err)
+	}
+	if string(rest) != "second\n" {
+		t.Fatalf("rest = %q", rest)
+	}
+
+	var found bool
+	for _, record := range jsonLines(t, &buf) {
+		if record["path"] != "/stream" {
+			continue
+		}
+		found = true
+		if record["bytes"].(float64) != -1 {
+			t.Fatalf("stream log bytes = %v, want -1", record["bytes"])
+		}
+	}
+	if !found {
+		t.Fatal("no /stream request log line")
 	}
 }

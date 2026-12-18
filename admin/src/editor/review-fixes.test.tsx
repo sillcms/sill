@@ -159,6 +159,13 @@ test('"No one in particular" is offered only while no reviewer is assigned', () 
   expect(assigned).toContain('Eve Editor');
 });
 
+test('the assigned reviewer is a full-row choice with an isolated name and assignment context', () => {
+  const html = sendForm({ id: 'u-eve', name: 'דנה לוי' });
+  expect(html).toContain('class="ui-opt"');
+  expect(html).toContain('<bdi>דנה לוי</bdi>');
+  expect(html).toContain('Currently assigned reviewer');
+});
+
 test('a radio group carries aria-invalid and aria-describedby', () => {
   const html = renderToStaticMarkup(
     <RadioGroup label="Reviewer" aria-invalid aria-describedby="err-1">

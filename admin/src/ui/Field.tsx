@@ -19,7 +19,7 @@ export function Field({
   label: ReactNode;
   description?: ReactNode;
   error?: string | undefined;
-  count?: { length: number; max: number };
+  count?: { length: number; max: number; unit?: string };
   disabled?: boolean;
   className?: string;
   children: ReactNode;
@@ -43,7 +43,7 @@ export function Field({
             {description && <BaseField.Description className="ui-help">{description}</BaseField.Description>}
             {count && (
               <span className="ui-count" {...(count.length > count.max && { 'data-over': '' })}>
-                {charCount(count.length, count.max)}
+                {charCount(count.length, count.max, count.unit)}
               </span>
             )}
           </div>

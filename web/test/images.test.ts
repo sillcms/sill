@@ -59,10 +59,10 @@ const entry = {
   lang: "en",
   translation_group: "00000000-0000-4000-8000-000000000012",
   title: "Fixture post",
-  cover: { id: "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", url: coverKey, mime: "image/png", width: 2400, height: 1200, alt: "Cover photo", blurhash: "L~KUZk00Rj-;ofWBayj[fQfQfQfQ", dominant_color: "#0a0a0a" },
+  cover: { id: "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", url: coverKey, mime: "image/png", width: 2400, height: 1200, alt: "Cover photo", blurhash: "L~KUZk00Rj-;ofWBayj[fQfQfQfQ", dominant_color: "#0a0a0a", version: "a1b2c3d4" },
   body: [
     { _type: "block", _key: "p", style: "normal", children: [{ _type: "span", text: "Fixture post body" }], markDefs: [] },
-    { _type: "image", _key: "i", src: bodyKey, width: 900, height: 600, alt: "Body photo", dominant_color: "#1e5aa0" },
+    { _type: "image", _key: "i", src: bodyKey, width: 900, height: 600, alt: "Body photo", dominant_color: "#1e5aa0", version: "e5f60718" },
   ],
   seo: {},
   published_at: "2026-01-02T00:00:00Z",
@@ -94,7 +94,7 @@ function mockCMS(): Server {
       const resolved = url.searchParams.get("resolve_media") === "true";
       const data = [home, entry]
         .filter((candidate) => !type || candidate.type === type)
-        .map((candidate) => (resolved ? candidate : { ...candidate, body: candidate.body.map((block) => ({ ...block, dominant_color: undefined })) }));
+        .map((candidate) => (resolved ? candidate : { ...candidate, body: candidate.body.map((block) => ({ ...block, dominant_color: undefined, version: undefined })) }));
       return json(res, { data, next_cursor: null, counts: { en: 1 } });
     }
     if (path.startsWith(`${apiPrefix}/entries/`)) {
@@ -275,8 +275,13 @@ test("a server build asks the image endpoint only for listed widths at quality 8
     expect(query.get("w")).toBe(String(width));
     expect(query.get("q")).toBe("85");
     expect(query.get("f")).toBe("webp");
-    expect([...query.keys()].sort()).toEqual(["f", "href", "q", "w"]);
+    // The cover's sha256 prefix, so a replaced file gets new URLs.
+    expect(query.get("v")).toBe("a1b2c3d4");
+    expect([...query.keys()].sort()).toEqual(["f", "href", "q", "v", "w"]);
     expect(imageWidths).toContain(width);
+  }
+  for (const { url } of srcset(imageTag(html, "Body photo"))) {
+    expect(new URL(url, "https://images.test").searchParams.get("v")).toBe("e5f60718");
   }
   expectPlainHero(homeHTML);
 }, 240_000);

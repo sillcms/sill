@@ -1,6 +1,6 @@
 // Site-wide values from the CMS settings, falling back to the SITE_* env the
 // site used before settings existed.
-import type { HomeRef, SiteSettings } from "./cms";
+import type { AnalyticsSettings, HomeRef, SiteSettings } from "./cms";
 
 export function envSiteName(): string {
   return process.env.SITE_NAME ?? import.meta.env?.SITE_NAME ?? "Sill";
@@ -19,4 +19,9 @@ export function verificationMeta(settings: SiteSettings | undefined): { name: st
   if (settings?.google_site_verification) out.push({ name: "google-site-verification", content: settings.google_site_verification });
   if (settings?.bing_site_verification) out.push({ name: "msvalidate.01", content: settings.bing_site_verification });
   return out;
+}
+
+export function analyticsFor(settings: SiteSettings | undefined): AnalyticsSettings | null {
+  const analytics = settings?.analytics;
+  return analytics?.provider === "plausible" && analytics.site_id ? analytics : null;
 }

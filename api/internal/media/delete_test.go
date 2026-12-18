@@ -80,7 +80,7 @@ func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
 	store := NewStore(pool, driver, notify)
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','x',$2,'live')`, id, userID); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
@@ -91,7 +91,7 @@ func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
 		t.Fatal("the object was not deleted")
 	}
 	calls := notify.Calls()
-	if len(calls) <= purgesBefore || !slices.Contains(calls[len(calls)-1], "media:"+id.String()) || !slices.Contains(calls[len(calls)-1], FileTagPrefix+"2026/12/a.png") {
+	if len(calls) <= purgesBefore || !slices.Contains(calls[len(calls)-1], "media:"+id.String()) || !slices.Contains(calls[len(calls)-1], FileTagPrefix+"2026/12/a.png") || !slices.Contains(calls[len(calls)-1], FileVersionTagPrefix+"0123abcd:2026/12/a.png") {
 		t.Fatalf("purges = %v, %d of them before the object was deleted; want a media and media-file purge after", calls, purgesBefore)
 	}
 }

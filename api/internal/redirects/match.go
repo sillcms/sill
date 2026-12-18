@@ -237,10 +237,13 @@ func NewTable(list []Redirect) *Table {
 // filled in. It reports false when no rule matches, when the winning pattern's
 // expanded target is not a valid target, and when a Location redirect would
 // send path to itself.
+//
+// An exact rule marked OnlyWhenMissing is an import's fallback, so an editor
+// pattern that matches path wins over it, whichever was created first.
 func (t *Table) Lookup(path string) (Redirect, string, bool) {
 	r, ok := t.exact[path]
 	target := r.Target
-	if !ok {
+	if !ok || r.OnlyWhenMissing {
 		for _, rule := range t.patterns {
 			params, matched := rule.pattern.match(path)
 			if !matched {

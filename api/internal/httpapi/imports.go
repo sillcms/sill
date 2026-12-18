@@ -56,6 +56,21 @@ func registerImportRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, run)
 	})
+	adm.Post("/imports/wordpress/runs/:id/import", auth.Require(auth.CapImportsManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		var userID uuid.UUID
+		if u, ok := auth.UserFromContext(c); ok {
+			userID = u.ID
+		}
+		run, err := d.Imports.StartImport(c.Context(), userID, id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusAccepted, run)
+	})
 	adm.Post("/imports/wordpress/runs/:id/retry", auth.Require(auth.CapImportsManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {

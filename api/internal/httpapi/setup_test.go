@@ -83,13 +83,8 @@ func TestSetupChecklist(t *testing.T) {
 	if want := []string{"site_address", "languages", "two_step", "invite", "analytics", "first_post"}; !slices.Equal(keys, want) {
 		t.Fatalf("keys = %v, want %v", keys, want)
 	}
-	// Only steps with an admin screen today carry a link; the rest stay null
-	// until that screen lands.
-	if want := []string{"null", "/settings/languages", "null", "/users?tab=invites", "null", "/entries"}; !slices.Equal(links, want) {
+	if want := []string{"/settings", "/settings/languages", "/account/security", "/users?tab=invites", "/integrations", "/entries"}; !slices.Equal(links, want) {
 		t.Fatalf("links = %v, want %v", links, want)
-	}
-	if _, raw := do(http.MethodGet, "/api/v1/admin/setup", adminToken); !strings.Contains(string(raw), `"link":null`) {
-		t.Fatalf("a step without a screen should send link null: %s", raw)
 	}
 	if got := doneKeys(fresh); len(got) != 0 || fresh.Complete || fresh.Dismissed {
 		t.Fatalf("fresh checklist done = %v complete = %v dismissed = %v, want nothing done", got, fresh.Complete, fresh.Dismissed)
@@ -170,5 +165,19 @@ func TestSetupLanguagesNeedsActiveSecondLanguage(t *testing.T) {
 	}
 	if got := doneKeys(setupChecklist(t, do, adminToken)); !slices.Contains(got, "languages") {
 		t.Fatalf("done = %v, want languages once the second language is active", got)
+	}
+}
+
+func TestSetupAnalyticsDoneAfterConnect(t *testing.T) {
+	app, _ := newApp(t, func(d *httpapi.Deps) { d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{}) })
+	t.Cleanup(func() {
+		request(t, app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, `{"provider":null}`)
+	})
+	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, `{"provider":"plausible","site_id":"example.com"}`); status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, raw)
+	}
+	_, raw := request(t, app, http.MethodGet, "/api/v1/admin/setup", adminToken, "")
+	if !strings.Contains(string(raw), `{"key":"analytics","done":true,"link":"/integrations"}`) {
+		t.Fatalf("setup after connecting analytics = %s, want analytics done with link /integrations", raw)
 	}
 }

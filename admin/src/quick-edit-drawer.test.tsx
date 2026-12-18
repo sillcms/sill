@@ -1,0 +1,148 @@
+/// <reference types="bun" />
+import './test-dom';
+import { afterEach, expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { Profile } from './api';
+import { type Entry, entryKeys } from './entries';
+import { QuickEditDrawer } from './QuickEdit';
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const admin: Profile = {
+  id: 'u1',
+  email: 'a@example.com',
+  name: 'Admin',
+  role: 'administrator',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  display_name: '',
+  time_zone: '',
+  theme: 'system',
+  avatar_media_id: null,
+  avatar_url: null,
+  email_managed_by: null,
+  password_change_due: false,
+  password_age_days: null,
+};
+
+const entry: Entry = {
+  id: 'e1',
+  type: 'post',
+  lang: 'en',
+  slug: 'news',
+  title: 'News',
+  body: [],
+  seo: {},
+  status: 'draft',
+  version: 2,
+  translation_status: 'in_progress',
+  source_changed: false,
+  excerpt: '',
+  has_draft: false,
+  translation_group: 'group',
+  created_at: '',
+  updated_at: '',
+  author: { id: 'u1', name: 'Admin' },
+};
+
+async function settle(done: () => boolean) {
+  for (let i = 0; i < 100 && !done(); i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  }
+  expect(done()).toBe(true);
+}
+
+async function renderDrawer() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(entryKeys.detail('e1'), entry);
+  const root = createRootRoute();
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    component: () => <QuickEditDrawer entry={entry} open profile={admin} onOpenChange={() => {}} />,
+  });
+  const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }) });
+  await router.load();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  await act(async () => {
+    mounted.render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+  });
+  return { client, mounted };
+}
+
+test('a quick edit save after a 409 keeps the opened version instead of overwriting', async () => {
+  const ifMatch: (string | null)[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'PUT') {
+        ifMatch.push(new Headers(init.headers).get('If-Match'));
+        return Response.json({ detail: 'Changed elsewhere.', code: 'stale_version', current_version: 3 }, { status: 409 });
+      }
+      // The refetch after the conflict sees the other editor's newer version.
+      if (url.endsWith('/entries/e1')) return Response.json({ data: { ...entry, version: 3, title: 'Theirs' } });
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { client, mounted } = await renderDrawer();
+  try {
+    const form = () => document.querySelector<HTMLFormElement>('#quick-edit');
+    await settle(() => form() !== null);
+    await act(async () => form()?.requestSubmit());
+    await settle(() => client.getQueryData<Entry>(entryKeys.detail('e1'))?.version === 3);
+    await act(async () => form()?.requestSubmit());
+    await settle(() => ifMatch.length === 2);
+    expect(ifMatch).toEqual(['"2"', '"2"']);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
+test('an author found by search stays shown after the picker closes', async () => {
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/users')) {
+        const found = url.searchParams.get('q') ? [{ id: 'u9', name: 'Grace Hopper' }] : [{ id: 'u2', name: 'Ada' }];
+        return Response.json({ data: found });
+      }
+      if (url.pathname.endsWith('/entries/e1')) return Response.json({ data: entry });
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { mounted } = await renderDrawer();
+  try {
+    const trigger = () => document.querySelector<HTMLButtonElement>('.qe-author');
+    await settle(() => trigger() !== null);
+    await act(async () => trigger()?.click());
+    const search = () => document.querySelector<HTMLInputElement>('input[aria-label="Find a person"]');
+    await settle(() => search() !== null);
+    await act(async () => {
+      const input = search();
+      if (!input) return;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setValue?.call(input, 'grace');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const option = () => [...document.querySelectorAll<HTMLButtonElement>('button.ui-mi')].find((b) => b.textContent?.includes('Grace Hopper'));
+    await settle(() => option() !== undefined);
+    await act(async () => option()?.click());
+    await settle(() => trigger()?.textContent?.includes('Grace Hopper') ?? false);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});

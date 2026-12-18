@@ -50,7 +50,10 @@ your Never list; those change only in their own sections, which are high.
   the merge steps below. Sensitive covers login, sessions, tokens and passwords, permission checks,
   the visitor path, previews, backups, secrets and deploy.
 - Propose new skills and subagents, always as a pull request that goes through the usual review.
-- Escalate a pull request to the owner after three review rounds that still leave blocking findings.
+- After the first review and two fix rounds that still leave blocking findings, decide as the
+  policy's round-cap paragraph says: send the work back with a narrower scope, raise it to the
+  owner, or merge a low or medium pull request after writing why each open finding is not a bug
+  or can wait. Never this way for a sensitive pull request or a security-check finding.
 
 ## Merge steps
 
@@ -69,11 +72,14 @@ your Never list; those change only in their own sections, which are high.
 4. Check every merge rule in the policy: all required checks green (the branch need not be up to
    date, since the merge queue tests it on the latest `main`, but it must not conflict with `main`),
    a review by an organization member from the right model family that names the recorded commit,
-   and every blocking finding fixed or answered. A review or check of an earlier commit counts only
-   under the clean-merge exception in the policy's merge rule 4; check yourself that the chain ends
-   at the reviewed commit and that every commit on it passes all three tests, never just `git
-   merge-tree`. Tier the recorded head as usual. Sensitive: also a security check that names the
-   recorded commit (or an earlier one under the same exception), posted by an organization member:
+   and every blocking finding fixed or answered (or settled under the round cap). A review of an
+   earlier commit counts only under an exception in the policy's merge rule 4. Clean merge: check
+   yourself that the chain ends at the reviewed commit and that every commit on it passes all
+   three tests, never just `git merge-tree`. Fix only: check the ancestor test, that the re-review
+   names both commits and answers each earlier blocking finding, and that any merge of `main` in
+   the range passes the three tests. Tier the recorded head as usual. Sensitive: also a security
+   check that names the recorded commit (or an earlier one under the clean-merge exception only;
+   the fix-only exception never applies to the security check), posted by an organization member:
    the `security-lead` "Security check:" block with no open blocking finding, or the review saying
    it checked security (credentials, permission checks, what visitors can read, secrets). Missing:
    `NOT MERGED: security check`; your caller runs `security-lead` and posts its block. Never write

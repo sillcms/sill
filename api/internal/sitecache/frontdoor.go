@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	pathpkg "path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,8 +47,12 @@ const (
 )
 const imageCacheControl = "public, max-age=31536000"
 
-// imageCacheTTL matches the browser's year. It holds because the bytes at a
-// media storage key never change: an upload always gets a new key.
+// mediaCacheControl makes browsers and CDNs revalidate an original, because a
+// replace overwrites the bytes at its key; the ETag keeps that a 304.
+const mediaCacheControl = "public, max-age=0, must-revalidate"
+
+// imageCacheTTL matches the browser's year. A replace overwrites the bytes at
+// a media storage key, and its media:<id> purge drops the cached copies.
 const imageCacheTTL = 365 * 24 * time.Hour
 
 // stale-if-error lets a CDN in front keep serving its copy while the front
@@ -429,7 +434,7 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	mimeType := storage.Sniff(head)
 	c.Set(fiber.HeaderContentType, mimeType)
 	c.Set("X-Content-Type-Options", "nosniff")
-	c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
+	c.Set(fiber.HeaderCacheControl, mediaCacheControl)
 	if mimeType == "application/pdf" {
 		c.Set(fiber.HeaderContentDisposition, "attachment")
 	}
@@ -550,11 +555,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	if d.servesStatic(c) {
 		path := c.Path()
-		if d.redirects != nil {
-			redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
-			if err == nil {
-				return d.serveRedirect(c, redirect)
-			}
+		rule, found := d.findRedirect(c, path)
+		if found && !rule.OnlyWhenMissing {
+			return d.serveRedirect(c, rule)
 		}
 		if method != http.MethodGet && method != http.MethodHead {
 			c.Set(fiber.HeaderAllow, "GET, HEAD")
@@ -563,7 +566,12 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		// Static files have no content tags; their address tags let an address
 		// purge reach them, while every content publish still purges site.
 		d.setCDNTags(c, append([]string{"site"}, addressTags(path, path)...))
-		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
+		var missing func() error
+		if found {
+			// A new build can put a file at path, and every build purges site.
+			missing = func() error { return d.serveFallbackRedirect(c, rule, path, "site") }
+		}
+		return d.static.serve(c, path, method == http.MethodHead, d.notFound, missing)
 	}
 	if otherImagePath(string(c.Request().URI().PathOriginal())) {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
@@ -583,11 +591,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	path := c.Path()
 	upstreamPath, cacheKey := markdownPaths(path, c.Get(fiber.HeaderAccept))
-	if d.redirects != nil {
-		redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
-		if err == nil {
-			return d.serveRedirect(c, redirect)
-		}
+	rule, found := d.findRedirect(c, path)
+	if found && !rule.OnlyWhenMissing {
+		return d.serveRedirect(c, rule)
 	}
 	if isSearchPagePath(path) && len(c.Request().URI().QueryString()) > 0 {
 		// The renderer gets the normalised query too, so the page always matches
@@ -620,6 +626,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		})
 		if err != nil || resp == nil {
 			return badGateway(c)
+		}
+		if resp.status == http.StatusNotFound && found {
+			return d.serveFallbackRedirect(c, rule, path)
 		}
 		d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 		return writeOriginResponse(c, resp, method == http.MethodHead)
@@ -664,6 +673,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	if resp.status == http.StatusNotFound || resp.status == http.StatusGone {
 		_ = d.cache.Delete(requestContext(c), cacheKey)
+	}
+	if resp.status == http.StatusNotFound && found {
+		return d.serveFallbackRedirect(c, rule, path)
 	}
 	if resp.status == http.StatusNotFound && d.notFound != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -795,21 +807,46 @@ var errImageRendersBusy = errors.New("image renders busy")
 // ImagePaths returns the /_image/ path of every resized copy the site can link
 // for the media file at href, a /media/ path or a public media object URL,
 // written as web/src/lib/image-service.ts writes them: Astro orders the query
-// href, w, q, f, and a CDN caches each spelling separately.
-func ImagePaths(href string) []string {
+// href, w, q, f, and a CDN caches each spelling separately. Each version, the
+// file's 8-hex v parameter, adds the copies the site links with &v= after f;
+// a version of any other shape is skipped.
+func ImagePaths(href string, versions ...string) []string {
 	href = url.QueryEscape(href)
-	paths := make([]string, len(imageWidths))
-	for i, w := range imageWidths {
-		paths[i] = "/_image/?href=" + href + "&w=" + w + "&q=" + imageQuality + "&f=" + imageFormat
+	paths := make([]string, 0, len(imageWidths)*(1+len(versions)))
+	for _, w := range imageWidths {
+		paths = append(paths, "/_image/?href="+href+"&w="+w+"&q="+imageQuality+"&f="+imageFormat)
+	}
+	for _, v := range versions {
+		if !imageVersion.MatchString(v) {
+			continue
+		}
+		for _, w := range imageWidths {
+			paths = append(paths, "/_image/?href="+href+"&w="+w+"&q="+imageQuality+"&f="+imageFormat+"&v="+v)
+		}
 	}
 	return paths
 }
 
+// imageVersion is the optional v parameter: the first 8 hex characters of the
+// file's sha256, which the site adds so a replaced file gets new URLs.
+var imageVersion = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
-// sorted order, so the same transform always has one cache key.
+// sorted order, so the same transform always has one cache key. The version v
+// is checked for its shape only and left out of the result: every v shares the
+// one cache entry and the renderer never sees it.
 func canonicalImageQuery(raw, publicBase string) (string, bool) {
 	values, err := url.ParseQuery(raw)
-	if err != nil || len(values) != 4 {
+	if err != nil {
+		return "", false
+	}
+	if version, ok := values["v"]; ok {
+		if len(version) != 1 || !imageVersion.MatchString(version[0]) {
+			return "", false
+		}
+		values.Del("v")
+	}
+	if len(values) != 4 {
 		return "", false
 	}
 	for _, list := range values {
@@ -899,6 +936,32 @@ func (d *frontDoor) serveRedirect(c fiber.Ctx, redirect redirects.Redirect) erro
 		d.redirectHits.RecordHit(redirect.ID)
 	}
 	d.setCDNTags(c, []string{"redirects"})
+	return writeRedirect(c, redirect)
+}
+
+// findRedirect returns the redirect rule for path, if any. Callers serve a
+// rule ahead of the site, except one marked OnlyWhenMissing, which waits for
+// the site to answer 404 (see serveFallbackRedirect).
+func (d *frontDoor) findRedirect(c fiber.Ctx, path string) (redirects.Redirect, bool) {
+	if d.redirects == nil {
+		return redirects.Redirect{}, false
+	}
+	redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
+	return redirect, err == nil
+}
+
+// serveFallbackRedirect serves an OnlyWhenMissing rule in place of a 404,
+// filed under path's address tags as well as redirects: a later publish at
+// path then purges the CDN's copy and the page takes over.
+func (d *frontDoor) serveFallbackRedirect(c fiber.Ctx, redirect redirects.Redirect, path string, extraTags ...string) error {
+	if d.redirectHits != nil {
+		d.redirectHits.RecordHit(redirect.ID)
+	}
+	tags := append(append([]string{"redirects"}, extraTags...), addressTags(path, path)...)
+	d.setCDNTags(c, tags)
+	// A browser keeps a 301 without asking again, and no purge reaches it:
+	// once a page is published at path, the visitor must get the page.
+	c.Set(fiber.HeaderCacheControl, "no-store")
 	return writeRedirect(c, redirect)
 }
 

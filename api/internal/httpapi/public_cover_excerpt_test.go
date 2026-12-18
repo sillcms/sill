@@ -27,7 +27,7 @@ func TestPublicEntriesCarryExcerptAndCover(t *testing.T) {
 	cover := uuid.New()
 	key := "cover/" + cover.String() + ".png"
 	if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256, width, height, alt, blurhash, dominant_color, focal_x, focal_y)
-		VALUES ($1, $2, 'c.png', 'image/png', 1, '', 1200, 630, 'A lake', 'LEHV6nWB2yk8pyo0adR*.7kCMdnj', '#336699', 0.25, 0.75)`, cover, key); err != nil {
+		VALUES ($1, $2, 'c.png', 'image/png', 1, 'a1b2c3d4e5f60718', 1200, 630, 'A lake', 'LEHV6nWB2yk8pyo0adR*.7kCMdnj', '#336699', 0.25, 0.75)`, cover, key); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO media_translations (media_id, lang, alt) VALUES ($1, 'de', 'Ein See')`, cover); err != nil {
@@ -66,6 +66,7 @@ func TestPublicEntriesCarryExcerptAndCover(t *testing.T) {
 		DominantColor string  `json:"dominant_color"`
 		FocalX        float64 `json:"focal_x"`
 		FocalY        float64 `json:"focal_y"`
+		Version       string  `json:"version"`
 	}
 	type entry struct {
 		ID      uuid.UUID       `json:"id"`
@@ -89,7 +90,7 @@ func TestPublicEntriesCarryExcerptAndCover(t *testing.T) {
 			t.Fatal(err)
 		}
 		if c.ID != cover || c.URL != wantURL || c.Width != 1200 || c.Height != 630 || c.Alt != alt ||
-			c.Blurhash != "LEHV6nWB2yk8pyo0adR*.7kCMdnj" || c.DominantColor != "#336699" || c.FocalX != 0.25 || c.FocalY != 0.75 {
+			c.Blurhash != "LEHV6nWB2yk8pyo0adR*.7kCMdnj" || c.DominantColor != "#336699" || c.FocalX != 0.25 || c.FocalY != 0.75 || c.Version != "a1b2c3d4" {
 			t.Errorf("%s cover = %+v, want %s at %s with alt %q", where, c, cover, wantURL, alt)
 		}
 	}
