@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { calendarDay, calendarDays, calendarItems, calendarWindow, isCalendarDate, moveCalendar, scheduledTime, scheduleTimeZone } from './calendar';
+import { calendarDay, calendarLoad, calendarDays, calendarItems, calendarWindow, isCalendarDate, moveCalendar, scheduledTime, scheduleTimeZone } from './calendar';
 import type { Entry } from './entries';
 import type { Release } from './releases';
 
@@ -52,4 +52,11 @@ test('releases and entries share a day in time order, and move days with the sit
   const jerusalem = calendarItems([entry], [release], days, 'Asia/Jerusalem');
   expect(jerusalem.has('2026-12-16')).toBe(false);
   expect(jerusalem.get('2026-12-17')?.map((item) => item.at)).toEqual(['2026-12-16T22:00:00Z', '2026-12-16T22:30:00Z']);
+});
+test('a failed or slow release request does not hide the entries, and the empty state waits for both', () => {
+  expect(calendarLoad('success', 'error')).toEqual({ grid: true, empty: false, missing: { releases: 'error' } });
+  expect(calendarLoad('success', 'pending')).toEqual({ grid: true, empty: false, missing: { releases: 'pending' } });
+  expect(calendarLoad('error', 'success')).toEqual({ grid: true, empty: false, missing: { entries: 'error' } });
+  expect(calendarLoad('success', 'success')).toEqual({ grid: true, empty: true, missing: {} });
+  expect(calendarLoad('pending', 'error')).toEqual({ grid: false, empty: false, missing: {} });
 });

@@ -64,6 +64,18 @@ export function calendarItems(entries: readonly Entry[], releases: readonly Rele
   }
   return byDay;
 }
+type LoadState = 'pending' | 'error' | 'success';
+// What the page shows when entries and releases load separately: the grid as
+// soon as either has data, a note for the one still missing, and the empty
+// state only once both have loaded.
+export function calendarLoad(entries: LoadState, releases: LoadState): { grid: boolean; empty: boolean; missing: { entries?: LoadState; releases?: LoadState } } {
+  const grid = entries === 'success' || releases === 'success';
+  return {
+    grid,
+    empty: entries === 'success' && releases === 'success',
+    missing: grid ? { ...(entries !== 'success' && { entries }), ...(releases !== 'success' && { releases }) } : {},
+  };
+}
 export const calendarQuery = (days: readonly string[], lang: string | undefined) => {
   const window = calendarWindow(days);
   return queryOptions({
