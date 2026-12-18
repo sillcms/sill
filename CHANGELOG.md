@@ -28,6 +28,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Resized images are cached for a year (`max-age=31536000`).
 - Page responses send `stale-if-error`, so a CDN can keep serving a page while the front door answers with errors or not at all.
 - Edit, status, assignee and delete routes for a single entry accept a token with only the matching `_any` scope, as bulk actions already did.
+- `GET /api/v1/admin/session` also returns `capabilities` and `edits_own_published`. The admin decides which actions to show from them (preview links, each Publishing page section, Quick edit) instead of from role names, so it matches what the API allows for that role and token.
 
 ### Removed
 
@@ -41,3 +42,4 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Secrets in the server configuration stay redacted when the configuration is encoded as JSON or logged whole.
 - An invite from an administrator who was demoted while the request ran is refused.
 - `GET /api/v1/admin/session` returns `can_publish`, the caller's effective permission, and the editor hides Publish, Publish now and Schedule when publishing was withdrawn from the user or their token lacks a publish scope.
+- Demoting an administrator revokes the pending invites they sent. On upgrade, pending invites sent by users who are no longer administrators or are deactivated are revoked.
