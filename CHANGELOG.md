@@ -1,0 +1,38 @@
+# Changelog
+
+Notable changes to Sill, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Sill has no tagged release yet, so everything is under Unreleased.
+
+API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): additive changes land inside `/api/v1` and `/api/public/v1`, and a breaking change gets a new versioned path. A breaking change that skips that overlap is listed under Removed or Changed with a link to its migration in [docs/api/upgrading.md](docs/api/upgrading.md).
+
+## Unreleased (early access)
+
+### Added
+
+- **Releases:** group entries and publish them together, schedule a release, recover from a failed scheduled run, compare a changed entry with its pinned version, and share a preview link for a whole release.
+- **Editorial review:** send for review, approve or request changes, comment threads anchored to text, a Require approval setting that gates publishing, assignments, and an editorial board.
+- **Publishing page in the admin:** deploy history with who made each change and what it was, run a past deploy again, republish, clear cached pages by address, and manage deploy hooks.
+- **Analytics:** connect a Plausible site, a visits summary and top pages on Home, and the site's script settings.
+- **Media:** replace a file in place while keeping its id, text and address; versioned resized-image URLs after a replace; a usage index with an unused filter; folders and search in the media picker; focal points.
+- **WordPress import:** posts, pages, authors, categories and tags; media; navigation menus; permalinks preserved with 301 redirects; Gutenberg blocks converted to Portable Text; scans run in resumable passes.
+- **Admin screens:** Home dashboard, review screen comparing a draft with the live entry, account security for two-step sign-in and passkeys, site settings, languages, invites, and the redesigned entry list, entry editor and media library.
+- **Accounts:** user invitations, password reset and change with policy rules, and single sign-on with OpenID Connect.
+- **Shared page cache** on Redis or Valkey for more than one API instance.
+- **Trash retention:** trashed entries are deleted after 30 days, with a countdown in the admin.
+- **MCP:** a `search_entries` tool over the entry full-text index.
+- **Guides:** server requirements for each service and deployment size.
+
+### Changed
+
+- New row IDs are time-ordered v7 UUIDs.
+- Signed-in and preview responses are always private, and private responses strip CDN-specific cache headers.
+- Resized images stay in the front door's cache for the browser's year, and the CDN receives `stale-if-error`.
+
+### Removed
+
+- **Breaking:** the private build API `/api/v1/public` and the `PUBLIC_TOKEN` setting. Read content from the public API at `/api/public/v1` instead; see [Removed `/api/v1/public` and `PUBLIC_TOKEN`](docs/api/upgrading.md#removed-apiv1public-and-public_token).
+
+### Security
+
+- Two-factor secrets use a key derived with a purpose label, and secrets sealed with the legacy key are re-sealed at startup.
+- Restoring a backup and turning off Require approval need a browser session, not an API token.
+- The reset-password page removes the token from the address bar.
