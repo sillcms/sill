@@ -265,7 +265,9 @@ func TestRenderPausedAcrossTheMediaPurgeDoesNotRefillTheCache(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseRender := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(releaseRender)
+	// A defer, not t.Cleanup: the server.Close cleanup newImageTestDoor adds
+	// later would run first and wait forever on the paused handler.
+	defer releaseRender()
 	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if renders.Add(1) > 1 {
 			w.WriteHeader(http.StatusNotFound)
