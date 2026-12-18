@@ -34,7 +34,7 @@ func insertMediaLanguage(t *testing.T, pool *pgxpool.Pool, code string) {
 }
 
 func textStore(pool *pgxpool.Pool) *Store {
-	return NewStore(pool, nil, deploy.NotifierFunc(deploy.RecordTagsTx))
+	return NewStore(pool, nil, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 }
 
 func TestMediaTextTranslationsAndFallback(t *testing.T) {

@@ -56,7 +56,7 @@ func uploadSigned(t *testing.T, store *Store, driver *signingMemoryDriver, user 
 func TestCompleteSignedUploadStoresSanitizedBytes(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 
 	_, item, err := uploadSigned(t, store, driver, user, pngWithText(t))
@@ -87,7 +87,7 @@ func TestCompleteSignedUploadStoresSanitizedBytes(t *testing.T) {
 func TestCompleteSignedUploadRejectsOversizedImageHeader(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 
 	pendingKey, item, err := uploadSigned(t, store, driver, user, pngHeader(20000, 20000))
@@ -113,7 +113,7 @@ func TestCompleteSignedUploadRejectsOversizedImageHeader(t *testing.T) {
 func TestCompleteSignedUploadRejectsUndeclaredSize(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 	data := pngWithText(t)
 	grant, err := store.CreateSignedUpload(t.Context(), "photo.png", "image/png", nil, int64(len(data))-1, 1<<20, user)
@@ -163,7 +163,7 @@ func TestCompleteSignedUploadRetryUsesANewKey(t *testing.T) {
 		}
 		return deploy.RecordTagsTx(ctx, tx, tags)
 	})
-	store := NewStore(pool, driver, notify)
+	store := NewStore(pool, driver, notify, nil)
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 
 	body := pngWithText(t)

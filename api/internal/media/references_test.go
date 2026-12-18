@@ -21,7 +21,7 @@ func TestPendingUploadPathIsNotAUse(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 
 	data := pngWithText(t)

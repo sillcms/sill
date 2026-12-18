@@ -89,10 +89,11 @@ type Store struct {
 	pool   *pgxpool.Pool
 	driver storage.Driver
 	notify deploy.PublicChangeNotifier
+	jobs   JobInserter
 }
 
-func NewStore(pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier) *Store {
-	return &Store{pool: pool, driver: driver, notify: deploy.RequireNotifier(notify)}
+func NewStore(pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier, jobs JobInserter) *Store {
+	return &Store{pool: pool, driver: driver, notify: deploy.RequireNotifier(notify), jobs: jobs}
 }
 
 const (
@@ -421,40 +422,29 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	type removed struct{ key, version, name string }
-	gone, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (removed, error) {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
-		var r removed
+		var key, version, name string
 		var owner *uuid.UUID
-		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,left(sha256,8),uploaded_by,filename`, id).Scan(&r.key, &r.version, &owner, &r.name)
+		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,left(sha256,8),uploaded_by,filename`, id).Scan(&key, &version, &owner, &name)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return removed{}, ErrNotFound
+			return ErrNotFound
 		}
 		if err != nil {
-			return removed{}, err
+			return err
 		}
 		if !canManage(user, owner) {
-			return removed{}, ErrForbidden
+			return ErrForbidden
 		}
-		return r, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, r.key, r.version),
-			mediaChange(ctx, user, "Deleted file '"+r.name+"'"))
-	})
-	if err != nil {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, version),
+			mediaChange(ctx, user, "Deleted file '"+name+"'")); err != nil {
+			return err
+		}
+		// The object delete and the second purge run as a job queued with the
+		// row deletion, so neither is lost if this process stops after commit.
+		_, err = s.jobs.InsertTx(ctx, tx, PurgeDeletedArgs{ID: id, Key: key, Version: version}, nil)
 		return err
-	}
-	key := gone.key
-	if err := s.driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return err
-	}
-	// The purge above commits while the object is still stored, so a request in
-	// between can cache a resized copy for a year. Purging again once the object
-	// is gone drops that copy. It names no change of its own: a run that drains
-	// it with the delete does not count it, and a run that drains it alone is a
-	// cache_purge run, which history leaves out.
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, gone.version),
-			deploy.Change{Kind: deploy.KindRepurge})
 	})
 }
 

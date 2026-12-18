@@ -34,6 +34,8 @@ import (
 type deployNamesFixture struct {
 	app    *fiber.App
 	pool   *pgxpool.Pool
+	driver storage.Driver
+	notify deploy.PublicChangeNotifier
 	editor *auth.User
 	// editorTok and adminTok are bearer tokens.
 	editorTok, adminTok string
@@ -64,7 +66,7 @@ func newDeployNamesApp(t *testing.T) deployNamesFixture {
 		Settings:      settingsStore,
 		SiteSettings:  settingsStore,
 		Menus:         menus.NewStore(pool, notifier),
-		Media:         media.NewStore(pool, driver, notifier),
+		Media:         media.NewStore(pool, driver, notifier, jobs),
 		Terms:         terms.NewStore(pool, notifier),
 		Redirects:     redirects.NewStore(pool, notifier),
 		Languages:     languages.NewStore(pool, notifier),
@@ -85,7 +87,7 @@ func newDeployNamesApp(t *testing.T) deployNamesFixture {
 	if err != nil {
 		t.Fatalf("create administrator token: %v", err)
 	}
-	return deployNamesFixture{app: app, pool: pool, editor: &editor, editorTok: editorTok, adminTok: adminTok}
+	return deployNamesFixture{app: app, pool: pool, driver: driver, notify: notifier, editor: &editor, editorTok: editorTok, adminTok: adminTok}
 }
 
 // runs works the queued publish and returns the history, newest first.
@@ -194,6 +196,12 @@ func TestMediaDeleteNamesTheFileOnce(t *testing.T) {
 	f.runs(t) // the upload's own run
 	if status, raw := apiRequest(t, f.app, http.MethodDelete, "/api/v1/admin/media/"+item.ID.String(), f.editorTok, nil); status != fiber.StatusNoContent {
 		t.Fatalf("DELETE media = %d %s, want 204", status, raw)
+	}
+	purge := media.NewPurgeWorker(f.pool, f.driver, f.notify)
+	for _, args := range testdb.QueuedArgs[media.PurgeDeletedArgs](t, f.pool, "purge_deleted_media") {
+		if err := purge.Work(t.Context(), &river.Job[media.PurgeDeletedArgs]{Args: args}); err != nil {
+			t.Fatalf("purge deleted media: %v", err)
+		}
 	}
 	run := f.runs(t)[0]
 	if strings.Contains(run.Summary, "more change") {

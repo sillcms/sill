@@ -124,7 +124,7 @@ func TestEveryToolResultValidatesAgainstItsOutputSchema(t *testing.T) {
 	authStore := auth.NewStore(pool)
 	termStore := terms.NewStore(pool, notifier)
 	menuStore := menus.NewStore(pool, notifier)
-	mediaStore := media.NewStore(pool, driver, notifier)
+	mediaStore := media.NewStore(pool, driver, notifier, testdb.Jobs(t, pool))
 	server := httptest.NewServer(NewHandler(Deps{
 		Auth:         authStore,
 		Store:        content.NewStore(pool, notifier),

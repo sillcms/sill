@@ -18,6 +18,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
@@ -40,7 +41,7 @@ func mediaApp(t *testing.T) (*fiber.App, *pgxpool.Pool, *storage.Local) {
 		Pool:          pool,
 		Store:         content.NewStore(pool, &testdb.Notifier{}),
 		Auth:          auth.NewStore(pool),
-		Media:         media.NewStore(pool, driver, &testdb.Notifier{}),
+		Media:         media.NewStore(pool, driver, &testdb.Notifier{}, testdb.Jobs(t, pool)),
 		Terms:         terms.NewStore(pool, &testdb.Notifier{}),
 		MediaMaxBytes: 64 << 10,
 	})
@@ -243,6 +244,12 @@ func TestMediaAPI(t *testing.T) {
 	}
 	if code, _ := request(t, app, http.MethodDelete, path, author, ""); code != http.StatusNoContent {
 		t.Fatalf("owner delete = %d, want 204", code)
+	}
+	purge := media.NewPurgeWorker(pool, driver, &testdb.Notifier{})
+	for _, args := range testdb.QueuedArgs[media.PurgeDeletedArgs](t, pool, "purge_deleted_media") {
+		if err := purge.Work(t.Context(), &river.Job[media.PurgeDeletedArgs]{Args: args}); err != nil {
+			t.Fatalf("purge deleted media: %v", err)
+		}
 	}
 	if _, err := driver.Open(t.Context(), key); err == nil {
 		t.Fatal("file should be deleted with its row")
@@ -449,7 +456,7 @@ func signedUploadApp(t *testing.T, driver *memoryUploadDriver) (*fiber.App, *pgx
 		Pool:          pool,
 		Store:         content.NewStore(pool, &testdb.Notifier{}),
 		Auth:          auth.NewStore(pool),
-		Media:         media.NewStore(pool, driver, &testdb.Notifier{}),
+		Media:         media.NewStore(pool, driver, &testdb.Notifier{}, testdb.Jobs(t, pool)),
 		MediaMaxBytes: 64 << 10,
 	})
 	return app, pool

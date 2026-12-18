@@ -64,7 +64,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Redirects:    redirectStore,
 		Menus:        menus.NewStore(pool, notifier),
 		Terms:        terms.NewStore(pool, notifier),
-		Media:        media.NewStore(pool, nil, notifier),
+		Media:        media.NewStore(pool, nil, notifier, nil),
 		Auth:         auth.NewStore(pool),
 		Previews:     previews.NewStore(pool),
 		SiteURL:      "https://example.test",

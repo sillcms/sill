@@ -120,7 +120,7 @@ func newMCPTestServer(t *testing.T) mcpTestServer {
 		Auth:         authStore,
 		Store:        entryStore,
 		Redirects:    redirects.NewStore(pool, notifier),
-		Media:        media.NewStore(pool, driver, notifier),
+		Media:        media.NewStore(pool, driver, notifier, testdb.Jobs(t, pool)),
 		Menus:        menus.NewStore(pool, notifier),
 		Terms:        terms.NewStore(pool, notifier),
 		MaxBodyBytes: 8 << 20,

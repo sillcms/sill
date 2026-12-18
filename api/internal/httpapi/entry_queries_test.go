@@ -82,7 +82,7 @@ func TestPublicEntryListsDoNotResolveMediaText(t *testing.T) {
 		Redirects: redirects.NewStore(traced, notifier),
 		Menus:     menus.NewStore(traced, notifier),
 		Terms:     terms.NewStore(traced, notifier),
-		Media:     media.NewStore(traced, nil, notifier),
+		Media:     media.NewStore(traced, nil, notifier, nil),
 		Auth:      auth.NewStore(traced),
 		SiteURL:   "https://example.test",
 	})

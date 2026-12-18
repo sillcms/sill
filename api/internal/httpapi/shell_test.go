@@ -35,7 +35,7 @@ func shellApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Pool:         pool,
 		Store:        content.NewStore(pool, &testdb.Notifier{}),
 		Auth:         auth.NewStore(pool),
-		Media:        media.NewStore(pool, driver, &testdb.Notifier{}),
+		Media:        media.NewStore(pool, driver, &testdb.Notifier{}, testdb.Jobs(t, pool)),
 		SiteSettings: settings.NewStore(pool, &testdb.Notifier{}),
 	}), pool
 }

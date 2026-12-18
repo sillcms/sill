@@ -174,7 +174,7 @@ func TestUnreadableImageHeaderRejected(t *testing.T) {
 func TestCreateWithIDDuplicateKeepsTheFirstObject(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &memoryDriver{objects: map[string][]byte{}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
 	input := pngWithText(t)
@@ -194,7 +194,7 @@ func TestCreateWithIDDuplicateKeepsTheFirstObject(t *testing.T) {
 func TestCreateStoresSanitizedSizeAndChecksum(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &memoryDriver{objects: map[string][]byte{}}
-	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	userID := testdb.User(t, pool, "author")
 
 	input := pngWithText(t)
