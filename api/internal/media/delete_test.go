@@ -1,6 +1,7 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -253,6 +254,39 @@ func TestDeleteRetriesTheCleanupWhenTheObjectDeleteFails(t *testing.T) {
 	calls := notify.Calls()
 	if len(calls) != 2 || !slices.Contains(calls[1], FileVersionTagPrefix+"0123abcd:2026/12/a.png") {
 		t.Fatalf("purges = %v, want the final purge queued by the retry", calls)
+	}
+}
+
+// A WordPress import retry recreates the media row under its stable id, so
+// under the key the deleted row had. The delayed cleanup must leave that
+// object alone.
+func TestDeleteCleanupKeepsTheObjectOfARecreatedRow(t *testing.T) {
+	pool := testdb.Open(t)
+	driver := &memoryDriver{objects: map[string][]byte{}}
+	notify := deploy.NotifierFunc(deploy.RecordTagsTx)
+	store := NewStore(pool, driver, notify, deleteJobs(t, pool))
+	userID := testdb.User(t, pool, "author")
+	id := uuid.New()
+	input := pngWithText(t)
+	first, err := store.CreateWithID(t.Context(), id, "photo.png", "", "", nil, bytes.NewReader(input), 1<<20, &userID)
+	if err != nil {
+		t.Fatalf("CreateWithID: %v", err)
+	}
+	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.CreateWithID(t.Context(), id, "photo.png", "", "", nil, bytes.NewReader(input), 1<<20, &userID)
+	if err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	if second.StorageKey != first.StorageKey {
+		t.Fatalf("recreated key = %q, want the deleted row's key %q for this test to apply", second.StorageKey, first.StorageKey)
+	}
+	if err := workPurgeJobs(t, pool, NewPurgeWorker(pool, driver, notify)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := driver.objects[second.StorageKey]; !ok {
+		t.Fatal("the old cleanup job deleted the recreated row's object")
 	}
 }
 

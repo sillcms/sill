@@ -51,8 +51,16 @@ func NewPurgeWorker(pool *pgxpool.Pool, driver storage.Driver, notify deploy.Pub
 // which history leaves out.
 func (w *PurgeWorker) Work(ctx context.Context, job *river.Job[PurgeDeletedArgs]) error {
 	a := job.Args
-	if err := w.driver.Delete(ctx, a.Key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+	// A retried import recreates the row under its stable id, and so under the
+	// same key; the job must not delete the new object.
+	var reused bool
+	if err := w.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE storage_key = $1)`, a.Key).Scan(&reused); err != nil {
 		return err
+	}
+	if !reused {
+		if err := w.driver.Delete(ctx, a.Key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return err
+		}
 	}
 	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		return w.notify.PublicContentChangedTx(ctx, tx, fileTags(a.ID, a.Key, a.Version),
