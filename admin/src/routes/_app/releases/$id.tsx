@@ -470,10 +470,10 @@ function AddEntriesDialog({ release, onAdded, onClose }: { release: Release; onA
   const found = useQuery({ ...entryListQuery({ page, perPage: 25, q, sort: '-updated_at' }), placeholderData: keepPreviousData });
   const inRelease = new Set((release.entries ?? []).map((e) => e.entry_id));
   const add = useMutation({
-    mutationFn: async (entryId: string) => (await addToRelease(release.id, entryId)).release,
-    onSuccess: (next) => {
+    mutationFn: (entryId: string) => addToRelease(release.id, entryId),
+    onSuccess: ({ release: next, created }) => {
       onAdded(next);
-      showToast(`Added to ${next.name}`);
+      showToast(created ? `Added to ${next.name}` : `Already in ${next.name}`);
     },
   });
   const rows = (found.data?.data ?? []).filter(
