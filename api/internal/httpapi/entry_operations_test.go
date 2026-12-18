@@ -466,7 +466,7 @@ func TestSingleEntryRoutesAcceptAnyOnlyScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != fiber.StatusOK {
 		t.Fatalf("PUT another user's entry with an entries:edit_any-only token = %d, want 200", resp.StatusCode)
 	}
