@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/big"
 	"reflect"
 
 	"github.com/google/uuid"
@@ -47,14 +49,47 @@ func jsonEqual(a, b json.RawMessage) bool {
 	return reflect.DeepEqual(av, bv)
 }
 
-// decodeJSON keeps numbers as their text, so two integers past float64's
-// precision still compare as different.
+// decodeJSON reads numbers as exact rationals, so two integers past float64's
+// precision differ while 1 and 1.0 stay equal.
 func decodeJSON(raw json.RawMessage) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	var v any
-	err := d.Decode(&v)
-	return v, err
+	if err := d.Decode(&v); err != nil {
+		return nil, err
+	}
+	return exactNumbers(v)
+}
+
+// exactNumber is a JSON number in lowest terms, typed so it never equals a string.
+type exactNumber string
+
+func exactNumbers(v any) (any, error) {
+	switch t := v.(type) {
+	case json.Number:
+		r, ok := new(big.Rat).SetString(t.String())
+		if !ok {
+			return nil, fmt.Errorf("number %q", t)
+		}
+		return exactNumber(r.RatString()), nil
+	case map[string]any:
+		for k, e := range t {
+			n, err := exactNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = n
+		}
+	case []any:
+		for i, e := range t {
+			n, err := exactNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			t[i] = n
+		}
+	}
+	return v, nil
 }
 
 // Compare returns the pinned and latest text of entryID in the release. u must
