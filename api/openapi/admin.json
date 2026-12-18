@@ -10978,6 +10978,79 @@
       }
     },
     "/api/v1/admin/releases/{id}/entries/{entryId}": {
+      "put": {
+        "operationId": "chooseReleaseEntryVersion",
+        "summary": "Choose the pinned or the latest version of an entry in a release",
+        "description": "use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseVersionChoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "delete": {
         "operationId": "removeReleaseEntry",
         "summary": "Remove an entry from a release",
@@ -11024,11 +11097,409 @@
         }
       }
     },
+    "/api/v1/admin/releases/{id}/entries/{entryId}/compare": {
+      "get": {
+        "operationId": "compareReleaseEntry",
+        "summary": "Compare an entry's pinned version with its latest",
+        "description": "Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ReleaseComparison"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/preview": {
+      "post": {
+        "operationId": "createReleasePreviewLink",
+        "summary": "Create a preview share link for a whole release",
+        "description": "The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CreatedPreviewLink"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+  "/api/v1/admin/releases/{id}/preview-links": {
+    "get": {
+      "operationId": "listReleasePreviewLinks",
+      "summary": "List a release's preview share links, newest first",
+      "description": "Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.",
+      "tags": [
+        "releases"
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Default 50, at most 100",
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PreviewLink"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/BadRequest"
+        },
+        "401": {
+          "$ref": "#/components/responses/Unauthorized"
+        },
+        "403": {
+          "$ref": "#/components/responses/Forbidden"
+        },
+        "404": {
+          "$ref": "#/components/responses/NotFound"
+        },
+        "500": {
+          "$ref": "#/components/responses/InternalError"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/releases/{id}/preview-links/{linkId}": {
+    "delete": {
+      "operationId": "revokeReleasePreviewLink",
+      "summary": "Turn a release preview share link off",
+      "description": "Needs entries:edit_own. The release's owner, or a user who may edit any entry, may turn off any of its links; anyone else only the links they made (404 for another's). The link stays listed with status revoked, and opening it answers 410; turning it off again keeps the first revoked_at.",
+      "tags": [
+        "releases"
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "linkId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/PreviewLink"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/BadRequest"
+        },
+        "401": {
+          "$ref": "#/components/responses/Unauthorized"
+        },
+        "403": {
+          "$ref": "#/components/responses/Forbidden"
+        },
+        "404": {
+          "$ref": "#/components/responses/NotFound"
+        },
+        "500": {
+          "$ref": "#/components/responses/InternalError"
+        }
+      }
+    }
+  },
     "/api/v1/admin/releases/{id}/publish": {
       "post": {
         "operationId": "publishRelease",
         "summary": "Publish every entry in a release",
-        "description": "Applies every pinned entry in one transaction and queues one deploy. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. Requires entries:publish_own.",
+        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "skip_failed": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Publish the entries that can go and leave the others in the release."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "description": "Present with skip_failed: the entries left in the release.",
+                      "items": {
+                        "$ref": "#/components/schemas/ReleaseSkippedEntry"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/schedule": {
+      "post": {
+        "operationId": "scheduleRelease",
+        "summary": "Schedule a release",
+        "description": "Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. Requires entries:publish_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseScheduleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The release",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/unschedule": {
+      "post": {
+        "operationId": "unscheduleRelease",
+        "summary": "Unschedule a release",
+        "description": "Returns a scheduled release to open and clears its time. The caller must be able to publish every entry. Requires entries:publish_own.",
         "tags": [
           "releases"
         ],
@@ -11039,7 +11510,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Published",
+            "description": "The release",
             "content": {
               "application/json": {
                 "schema": {
@@ -17264,8 +17735,17 @@
             "format": "uuid"
           },
           "entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The entry the link shows; null for a release link"
+          },
+          "release_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "The release the link shows; absent for an entry link"
           },
           "created_by": {
             "type": [
@@ -19457,6 +19937,79 @@
           }
         }
       },
+      "ReleaseVersionChoice": {
+        "type": "object",
+        "required": [
+          "use"
+        ],
+        "properties": {
+          "use": {
+            "type": "string",
+            "enum": [
+              "latest",
+              "pinned"
+            ]
+          }
+        }
+      },
+      "ReleaseVersion": {
+        "type": "object",
+        "required": [
+          "title",
+          "excerpt",
+          "body"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "body": {
+            "description": "The entry body blocks"
+          }
+        }
+      },
+      "ReleaseComparison": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "changed_since_pin",
+          "pinned",
+          "latest",
+          "title_changed",
+          "excerpt_changed",
+          "body_changed"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "changed_since_pin": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "$ref": "#/components/schemas/ReleaseVersion"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/ReleaseVersion"
+          },
+          "title_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest titles differ."
+          },
+          "excerpt_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest excerpts differ."
+          },
+          "body_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest bodies differ."
+          }
+        }
+      },
       "ReleaseEntryInput": {
         "type": "object",
         "required": [
@@ -19556,9 +20109,14 @@
             "format": "date-time",
             "description": "Present when the release is scheduled."
           },
+          "scheduled_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The user a scheduled run publishes as. Absent before the release is scheduled, after it is unscheduled, or when that user was deleted."
+          },
           "failure_reason": {
             "type": "string",
-            "description": "Present when a scheduled publish failed."
+            "description": "Present when a scheduled run failed, such as \"the user who scheduled it can no longer publish\". Each entry that blocked it carries its own failure_reason."
           },
           "entry_count": {
             "type": "integer",
@@ -19654,6 +20212,43 @@
           "added_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "failure_reason": {
+            "type": "string",
+            "description": "Why this entry kept a scheduled run, or a publish with skip_failed, from publishing it, such as \"entry is in the trash\"."
+          }
+        }
+      },
+      "ReleaseSkippedEntry": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "title",
+          "reason"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "ReleaseScheduleInput": {
+        "type": "object",
+        "required": [
+          "publish_at"
+        ],
+        "properties": {
+          "publish_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Must be in the future."
           }
         }
       },

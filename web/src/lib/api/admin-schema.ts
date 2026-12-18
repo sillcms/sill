@@ -2915,13 +2915,97 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Choose the pinned or the latest version of an entry in a release
+         * @description use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.
+         */
+        put: operations["chooseReleaseEntryVersion"];
         post?: never;
         /**
          * Remove an entry from a release
          * @description Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.
          */
         delete: operations["removeReleaseEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/entries/{entryId}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare an entry's pinned version with its latest
+         * @description Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.
+         */
+        get: operations["compareReleaseEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a preview share link for a whole release
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
+         */
+        post: operations["createReleasePreviewLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a release's preview share links, newest first
+         * @description Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.
+         */
+        get: operations["listReleasePreviewLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Turn a release preview share link off
+         * @description Needs entries:edit_own. The release's owner, or a user who may edit any entry, may turn off any of its links; anyone else only the links they made (404 for another's). The link stays listed with status revoked, and opening it answers 410; turning it off again keeps the first revoked_at.
+         */
+        delete: operations["revokeReleasePreviewLink"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2938,9 +3022,49 @@ export interface paths {
         put?: never;
         /**
          * Publish every entry in a release
-         * @description Applies every pinned entry in one transaction and queues one deploy. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. Requires entries:publish_own.
+         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.
          */
         post: operations["publishRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Schedule a release
+         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. Requires entries:publish_own.
+         */
+        post: operations["scheduleRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/unschedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unschedule a release
+         * @description Returns a scheduled release to open and clears its time. The caller must be able to publish every entry. Requires entries:publish_own.
+         */
+        post: operations["unscheduleRelease"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4926,8 +5050,16 @@ export interface components {
         PreviewLink: {
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            entry_id: string;
+            /**
+             * Format: uuid
+             * @description The entry the link shows; null for a release link
+             */
+            entry_id: string | null;
+            /**
+             * Format: uuid
+             * @description The release the link shows; absent for an entry link
+             */
+            release_id?: string;
             /** Format: uuid */
             created_by: string | null;
             /** Format: date-time */
@@ -5702,6 +5834,29 @@ export interface components {
         ReleaseInput: {
             name: string;
         };
+        ReleaseVersionChoice: {
+            /** @enum {string} */
+            use: "latest" | "pinned";
+        };
+        ReleaseVersion: {
+            title: string;
+            excerpt: string;
+            /** @description The entry body blocks */
+            body: unknown;
+        };
+        ReleaseComparison: {
+            /** Format: uuid */
+            entry_id: string;
+            changed_since_pin: boolean;
+            pinned: components["schemas"]["ReleaseVersion"];
+            latest: components["schemas"]["ReleaseVersion"];
+            /** @description The pinned and latest titles differ. */
+            title_changed: boolean;
+            /** @description The pinned and latest excerpts differ. */
+            excerpt_changed: boolean;
+            /** @description The pinned and latest bodies differ. */
+            body_changed: boolean;
+        };
         ReleaseEntryInput: {
             /** Format: uuid */
             entry_id: string;
@@ -5736,7 +5891,12 @@ export interface components {
              * @description Present when the release is scheduled.
              */
             publish_at?: string;
-            /** @description Present when a scheduled publish failed. */
+            /**
+             * Format: uuid
+             * @description The user a scheduled run publishes as. Absent before the release is scheduled, after it is unscheduled, or when that user was deleted.
+             */
+            scheduled_by?: string;
+            /** @description Present when a scheduled run failed, such as "the user who scheduled it can no longer publish". Each entry that blocked it carries its own failure_reason. */
             failure_reason?: string;
             entry_count: number;
             ready_count: number;
@@ -5777,6 +5937,21 @@ export interface components {
             added_by?: string;
             /** Format: date-time */
             added_at: string;
+            /** @description Why this entry kept a scheduled run, or a publish with skip_failed, from publishing it, such as "entry is in the trash". */
+            failure_reason?: string;
+        };
+        ReleaseSkippedEntry: {
+            /** Format: uuid */
+            entry_id: string;
+            title: string;
+            reason: string;
+        };
+        ReleaseScheduleInput: {
+            /**
+             * Format: date-time
+             * @description Must be in the future.
+             */
+            publish_at: string;
         };
         AdminEvent: {
             /** @enum {string} */
@@ -12229,6 +12404,42 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    chooseReleaseEntryVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseVersionChoice"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     removeReleaseEntry: {
         parameters: {
             query?: never;
@@ -12256,7 +12467,217 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    compareReleaseEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReleaseComparison"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createReleasePreviewLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    expires_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedPreviewLink"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listReleasePreviewLinks: {
+        parameters: {
+            query?: {
+                /** @description Default 50, at most 100 */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    revokeReleasePreviewLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     publishRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Publish the entries that can go and leave the others in the release.
+                     * @default false
+                     */
+                    skip_failed?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Published */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                        /** @description Present with skip_failed: the entries left in the release. */
+                        skipped?: components["schemas"]["ReleaseSkippedEntry"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    scheduleRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseScheduleInput"];
+            };
+        };
+        responses: {
+            /** @description The release */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    unscheduleRelease: {
         parameters: {
             query?: never;
             header?: never;
@@ -12267,7 +12688,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Published */
+            /** @description The release */
             200: {
                 headers: {
                     [name: string]: unknown;

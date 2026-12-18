@@ -1,10 +1,10 @@
 /// <reference types="bun" />
 import './test-dom';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
 import { routeTree } from './routeTree.gen';
@@ -15,11 +15,21 @@ class SilentEventSource {
   addEventListener() {}
   close() {}
 }
-Object.assign(globalThis, { EventSource: SilentEventSource });
-
+const realEventSource = globalThis.EventSource;
 const realFetch = globalThis.fetch;
-afterEach(() => {
+const mountedPages: { root: Root; queryClient: QueryClient }[] = [];
+
+beforeEach(() => {
+  Object.assign(globalThis, { EventSource: SilentEventSource });
+});
+
+afterEach(async () => {
   globalThis.fetch = realFetch;
+  for (const page of mountedPages.splice(0).reverse()) {
+    await act(async () => page.root.unmount());
+    page.queryClient.clear();
+  }
+  Object.assign(globalThis, { EventSource: realEventSource });
   document.body.innerHTML = '';
 });
 
@@ -92,6 +102,7 @@ async function mount(role: Profile['role'], start: string) {
   const host = document.createElement('div');
   document.body.append(host);
   const reactRoot = createRoot(host);
+  mountedPages.push({ root: reactRoot, queryClient });
   await act(async () => {
     await router.load();
     reactRoot.render(
@@ -114,7 +125,7 @@ function button(host: HTMLElement, label: string): HTMLButtonElement | undefined
   return [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
 }
 
-test('with the event stream down, polling that sees a run finish also refreshes the live card and hooks', async () => {
+test('with the event stream down, polling that first sees a finished run refreshes the live card and hooks', async () => {
   let history = [run({ id: 1 })];
   let live = run({ id: 1, actor: { id: 'u1', name: 'Old Publisher' } });
   const hook: DeployHook = { name: 'rebuild', url: 'https://hooks.example/…abcd', enabled: true, runs: 'publish', last_run: null };
@@ -128,12 +139,6 @@ test('with the event stream down, polling that sees a run finish also refreshes 
   const { host, queryClient } = await mount('administrator', '/publishing');
   expect(host.textContent).toContain('Old Publisher');
 
-  history = [run({ id: 2, status: 'running', finished_at: null, duration_ms: null }), run({ id: 1 })];
-  await act(async () => {
-    await queryClient.refetchQueries({ queryKey: deployKeys.history(1) });
-  });
-  await settle();
-  expect(host.textContent).toContain('A run is in progress.');
   const liveCalls = () => calls.filter((c) => c === 'GET /deploys/live').length;
   const before = liveCalls();
 

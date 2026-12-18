@@ -111,13 +111,17 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		entryID, err := d.Previews.Open(c.Context(), in.Token)
+		target, err := d.Previews.Open(c.Context(), in.Token)
 		if errors.Is(err, previews.ErrExpired) {
 			return fiber.NewError(fiber.StatusGone, "this preview link has expired")
 		}
 		if err != nil {
 			return err
 		}
+		if target.ReleaseID != nil {
+			return releasePreview(c, d, *target.ReleaseID, target.CreatedBy)
+		}
+		entryID := *target.EntryID
 		entry, err := d.Store.GetForEdit(c.Context(), entryID)
 		if err != nil {
 			return err
@@ -139,4 +143,30 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, data[0])
 	})
+}
+
+// releasePreview answers a release link: data is the first entry, as for an
+// entry link, and entries lists every entry in the release with its pinned
+// content, as it will look once the release is published. It lists only what
+// the link's creator may still preview.
+func releasePreview(c fiber.Ctx, d Deps, releaseID uuid.UUID, creator *uuid.UUID) error {
+	list, err := d.Releases.PreviewEntries(c.Context(), releaseID, creator)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		return previews.ErrNotFound
+	}
+	langs, err := d.Store.Languages(c.Context())
+	if err != nil {
+		return err
+	}
+	if err := resolveEntryMedia(c.Context(), d.Media, list, "", langs); err != nil {
+		return err
+	}
+	data, err := publicEntries(c.Context(), d, list, langs, publicAPISiteURL(d.SiteURL))
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"data": data[0], "entries": data})
 }
