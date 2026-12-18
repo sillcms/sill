@@ -8,7 +8,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Added
 
-- **Releases:** group entries and publish them together, schedule a release, recover from a failed scheduled run, compare a changed entry with its pinned version, and share a preview link for a whole release.
+- **Releases:** group entries and publish them together, schedule a release, recover from a failed scheduled run, compare a changed entry with its pinned version, and share a preview link for a whole release. In the admin: a Releases list and release detail, and "Add to release" in the entry editor with Undo.
 - **Editorial review:** send for review, approve or request changes, comment threads anchored to text, a Require approval setting that gates publishing, assignments, and an editorial board.
 - **Publishing page in the admin:** deploy history with who made each change and what it was, run a past deploy again, republish, clear cached pages by address, and manage deploy hooks.
 - **Analytics:** connect a Plausible site, a visits summary and top pages on Home, and the site's script settings.
@@ -30,6 +30,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Page responses send `stale-if-error`, so a CDN can keep serving a page while the front door answers with errors or not at all.
 - Edit, status, assignee and delete routes for a single entry accept a token with only the matching `_any` scope, as bulk actions already did.
 - `GET /api/v1/admin/session` also returns `capabilities` and `edits_own_published`. The admin decides which actions to show from them (preview links, each Publishing page section, Quick edit) instead of from role names, so it matches what the API allows for that role and token.
+- Adding an entry that is already in a release keeps its pinned version and returns `created: false`; to pin the latest version, use `PUT` with `{"use":"latest"}`. The release detail also returns `can_publish`, and `GET /api/v1/admin/entries/:id/releases` lists the releases that hold an entry.
 - Each upload is stored under its own new storage key, so a file recreated with the same id never shares a key with the one it replaced.
 
 ### Removed
