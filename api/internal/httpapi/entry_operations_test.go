@@ -470,9 +470,19 @@ func TestSingleEntryRoutesAcceptAnyOnlyScopes(t *testing.T) {
 	if resp.StatusCode != fiber.StatusOK {
 		t.Fatalf("PUT another user's entry with an entries:edit_any-only token = %d, want 200", resp.StatusCode)
 	}
-	status, raw := opsJSON(t, app, http.MethodPut, base+"/assignees", editAny, map[string]any{"user_id": editor.id})
-	if status == fiber.StatusForbidden {
-		t.Fatalf("PUT assignees with an entries:edit_any-only token = %d %s, want it past the route guard", status, raw)
+	status, raw := opsJSON(t, app, http.MethodPut, base+"/assignees", editAny, map[string]any{"editor_id": editor.id})
+	if status != fiber.StatusOK {
+		t.Fatalf("PUT assignees with an entries:edit_any-only token = %d %s, want 200", status, raw)
+	}
+	var assigned struct{ Data content.Assignment }
+	if err := json.Unmarshal(raw, &assigned); err != nil {
+		t.Fatal(err)
+	}
+	if assigned.Data.EditorID == nil || *assigned.Data.EditorID != editor.id {
+		t.Fatalf("assignment editor = %v, want %s", assigned.Data.EditorID, editor.id)
+	}
+	if status, raw := opsJSON(t, app, http.MethodDelete, base+"/assignees/"+editor.id.String(), editAny, nil); status != fiber.StatusOK {
+		t.Fatalf("DELETE assignee with an entries:edit_any-only token = %d %s, want 200", status, raw)
 	}
 
 	publishAny := scopedToken(t, pool, editor.id, auth.CapEntriesPublishAny)

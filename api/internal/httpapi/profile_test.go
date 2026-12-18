@@ -580,3 +580,31 @@ func TestSessionReportsEffectiveCanPublish(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionCanPublishFollowsTokenScopes(t *testing.T) {
+	app, pool := newApp(t)
+	editor, _, _ := passwordUser(t, app, pool, auth.RoleEditor)
+	cases := []struct {
+		name   string
+		scopes []auth.Capability
+		want   bool
+	}{
+		{"read only", []auth.Capability{auth.CapEntriesRead}, false},
+		{"publish_any", []auth.Capability{auth.CapEntriesPublishAny}, true},
+	}
+	for _, tc := range cases {
+		token := scopedToken(t, pool, editor, tc.scopes...)
+		status, body := opsJSON(t, app, http.MethodGet, "/api/v1/admin/session", token, nil)
+		var out struct {
+			Data struct {
+				CanPublish *bool `json:"can_publish"`
+			}
+		}
+		if err := json.Unmarshal(body, &out); err != nil || status != http.StatusOK {
+			t.Fatalf("%s session = %d %s", tc.name, status, body)
+		}
+		if out.Data.CanPublish == nil || *out.Data.CanPublish != tc.want {
+			t.Errorf("%s token: can_publish = %v, want %v", tc.name, out.Data.CanPublish, tc.want)
+		}
+	}
+}

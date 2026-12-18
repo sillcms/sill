@@ -24,7 +24,8 @@ func (Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "[redacted]
 // JSON handler when a struct holding one is logged as a single attribute.
 func (Secret) MarshalJSON() ([]byte, error) { return json.Marshal("[redacted]") }
 
-// MarshalText keeps a Secret out of text encodings and map keys.
+// MarshalText keeps a Secret out of text encodings such as encoding.TextMarshaler
+// consumers. encoding/json does not call it for string-kinded map keys.
 func (Secret) MarshalText() ([]byte, error) { return []byte("[redacted]"), nil }
 
 type requestIDCtxKey struct{}

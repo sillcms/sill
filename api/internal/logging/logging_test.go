@@ -459,3 +459,10 @@ func TestRequestLogKeepsStreamedResponse(t *testing.T) {
 		t.Fatal("no /stream request log line")
 	}
 }
+
+func TestSecretMarshalText(t *testing.T) {
+	got, err := Secret("hunter2").MarshalText()
+	if err != nil || string(got) != "[redacted]" {
+		t.Fatalf("MarshalText = %q, %v, want [redacted]", got, err)
+	}
+}
