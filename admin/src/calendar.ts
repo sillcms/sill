@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import { api } from './api';
 import { type Entry, entryKeys } from './entries';
+import type { Release } from './releases';
 
 const DAY = 86_400_000;
 export type CalendarView = 'month' | 'week';
@@ -41,6 +42,28 @@ export function calendarWindow(days: readonly string[]): { from: string; to: str
   return { from: new Date(new Date(`${first}T00:00:00Z`).getTime() - DAY).toISOString(), to: new Date(new Date(`${last}T00:00:00Z`).getTime() + 2 * DAY - 1).toISOString() };
 }
 export const scheduledTime = (entry: Entry) => entry.draft_publish_at ?? entry.publish_at;
+export type CalendarItem = { kind: 'entry'; at: string; entry: Entry } | { kind: 'release'; at: string; release: Release };
+// Groups entries and releases by their day in the given zone, keeping only the
+// shown days, each day in time order.
+export function calendarItems(entries: readonly Entry[], releases: readonly Release[], days: readonly string[], timeZone: string): Map<string, CalendarItem[]> {
+  const items: CalendarItem[] = [];
+  for (const entry of entries) {
+    const at = scheduledTime(entry);
+    if (at) items.push({ kind: 'entry', at, entry });
+  }
+  for (const release of releases) if (release.publish_at) items.push({ kind: 'release', at: release.publish_at, release });
+  items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const shown = new Set(days);
+  const byDay = new Map<string, CalendarItem[]>();
+  for (const item of items) {
+    const key = calendarDay(new Date(item.at), timeZone);
+    if (!shown.has(key)) continue;
+    const list = byDay.get(key) ?? [];
+    list.push(item);
+    byDay.set(key, list);
+  }
+  return byDay;
+}
 export const calendarQuery = (days: readonly string[], lang: string | undefined) => {
   const window = calendarWindow(days);
   return queryOptions({
