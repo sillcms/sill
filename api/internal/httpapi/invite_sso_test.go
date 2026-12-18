@@ -108,6 +108,20 @@ func TestInviteRequestTellsTheInviterOnce(t *testing.T) {
 		t.Fatalf("pending invite sent %d notifications and %d emails, want none", notes, mails)
 	}
 
+	// With no inviter left nobody can be told, so the request is refused and
+	// not recorded.
+	orphan := copiedInvite(t, app, "orphan@example.test", "author", `,"expires_in_days":1`)
+	if _, err := pool.Exec(t.Context(), `UPDATE user_invites SET expires_at = now() - interval '1 hour', invited_by = NULL WHERE email = 'orphan@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	if status := requestNewInvite(t, app, orphan, true); status != http.StatusConflict {
+		t.Fatalf("request for an invite with no inviter = %d, want 409", status)
+	}
+	var recorded bool
+	if err := pool.QueryRow(t.Context(), `SELECT renewal_requested_at IS NOT NULL FROM user_invites WHERE email = 'orphan@example.test'`).Scan(&recorded); err != nil || recorded {
+		t.Fatalf("renewal recorded without an inviter = %v (%v), want not recorded", recorded, err)
+	}
+
 	// A new link starts a new expiry, which may be asked about again.
 	var id string
 	if err := pool.QueryRow(t.Context(), `SELECT id FROM user_invites WHERE email = 'late@example.test'`).Scan(&id); err != nil {
@@ -252,6 +266,53 @@ func TestInviteAcceptWithSSO(t *testing.T) {
 	}
 	if status, state, _ := lookupSSO(t, app, matching); status != http.StatusGone || state != "used" {
 		t.Fatalf("lookup after accept = %d %q, want 410 used", status, state)
+	}
+}
+
+// A link an administrator replaced while its holder was at the provider
+// cannot accept the replacement invite.
+func TestInviteSSOStartedBeforeTheLinkWasReplaced(t *testing.T) {
+	p := oidctest.New(t)
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.Auth.AdminURL = "https://admin.example/"
+		if err := d.Auth.ConfigureOIDC(auth.OIDCConfig{
+			Name: "Test IdP", IssuerURL: p.URL(), ClientID: p.ClientID, ClientSecret: "secret",
+			CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
+			AdminURL:    "https://admin.example.test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	old := copiedInvite(t, app, "ada@example.test", "author", "")
+	var id string
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM user_invites WHERE email = 'ada@example.test'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	var fresh string
+	resp := ssoAccept(t, app, func(authURL string) {
+		status, body := request(t, app, http.MethodPost, "/api/v1/admin/invites/"+id+"/link", adminToken, "")
+		if status != http.StatusOK {
+			t.Fatalf("new link = %d %s", status, body)
+		}
+		match := inviteLink.FindStringSubmatch(decodeInvite(t, body).Data.Link)
+		if match == nil {
+			t.Fatalf("no link in %s", body)
+		}
+		fresh = match[1]
+		p.Issue(authURL, "code-1", map[string]any{"email": "ada@example.test"})
+	}, old)
+	if loc := resp.Header.Get("Location"); loc != "https://admin.example.test/login?sso=invite_unavailable" {
+		t.Fatalf("callback after the link was replaced Location = %q, want invite_unavailable", loc)
+	}
+	if responseCookie(resp, auth.SessionCookieName) != nil {
+		t.Fatal("a replaced link signed in")
+	}
+	var users int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM users WHERE email = 'ada@example.test'`).Scan(&users); err != nil || users != 0 {
+		t.Fatalf("users after the refusal = %d (%v), want 0", users, err)
+	}
+	if status, _, _ := lookupSSO(t, app, fresh); status != http.StatusOK {
+		t.Fatalf("lookup of the replacement = %d, want it still pending", status)
 	}
 }
 

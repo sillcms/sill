@@ -34,6 +34,9 @@ var (
 	ErrInviteClosed = db.Conflict("this invite was used or revoked")
 	// ErrInviteNotExpired means a new invite was asked for while the link still works.
 	ErrInviteNotExpired = db.Conflict("this invite has not expired")
+	// ErrInviteNoInviter means a new invite was asked for but the person who
+	// sent the invite no longer exists, so nobody can be told.
+	ErrInviteNoInviter = db.Conflict("the person who invited you is no longer here; ask another administrator for a new invite")
 )
 
 // InviteGoneError is returned for a known invite token that can no longer be
@@ -416,7 +419,8 @@ type InviteRenewalNotifier func(ctx context.Context, tx pgx.Tx, inviter uuid.UUI
 // for a new invite. notify runs once per expiry, in the transaction that
 // records the request; asking again does nothing more. It returns
 // ErrNotFound for an unknown token, ErrInviteNotExpired for a link that still
-// works and InviteGoneError for a used or revoked invite.
+// works, ErrInviteNoInviter when the inviter was deleted and
+// InviteGoneError for a used or revoked invite.
 func (s *Store) RequestNewInvite(ctx context.Context, token string, notify InviteRenewalNotifier) error {
 	id, d, err := s.lookupInvite(ctx, token)
 	if err != nil {
@@ -432,13 +436,19 @@ func (s *Store) RequestNewInvite(ctx context.Context, token string, notify Invit
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var inviter *uuid.UUID
 		var email string
+		// Without an inviter nobody would be told, so the request is not
+		// recorded and the holder is told to ask someone else.
 		err := tx.QueryRow(ctx, `UPDATE user_invites SET renewal_requested_at = now()
-			WHERE id = $1 AND renewal_requested_at IS NULL
+			WHERE id = $1 AND renewal_requested_at IS NULL AND invited_by IS NOT NULL
 				AND used_at IS NULL AND revoked_at IS NULL AND expires_at <= now()
 			RETURNING invited_by, email`, id).Scan(&inviter, &email)
-		// No row: asked before, or the invite changed since the lookup.
-		// Without an inviter there is nobody to tell.
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && inviter == nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			var noInviter bool
+			if err := tx.QueryRow(ctx, `SELECT invited_by IS NULL FROM user_invites WHERE id = $1 AND renewal_requested_at IS NULL
+				AND used_at IS NULL AND revoked_at IS NULL`, id).Scan(&noInviter); err == nil && noInviter {
+				return ErrInviteNoInviter
+			}
+			// Asked before, or the invite changed since the lookup.
 			return nil
 		}
 		if err != nil {

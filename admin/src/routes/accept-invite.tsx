@@ -280,7 +280,7 @@ function AcceptInviteForm({
               options={LANGUAGES}
               value={field.value}
               onValueChange={field.onChange}
-              {...(errors.language?.message && { description: errors.language.message })}
+              description={errors.language?.message ?? 'Saved when you create an account with a password. Single sign-on uses the default.'}
             />
           )}
         />
