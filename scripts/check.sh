@@ -14,10 +14,19 @@ fi
   unformatted=$(gofmt -s -l .)
   if [ -n "$unformatted" ]; then echo "gofmt needed: $unformatted"; exit 1; fi
   go vet -p 1 ./...
-  # Same linter and version as CI, on the lines this branch changes since it left
+  # Same linter and version as CI, on the lines this branch changed since it left
   # origin/main: CI lints only a pull request's own lines, so warnings already on
-  # main must not hide a new one here.
-  go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-merge-base=origin/main ./...
+  # main must not hide a new one here. In GitHub Actions the golangci-lint job
+  # does this itself, without the base branch this checkout would need.
+  if [ -z "${GITHUB_ACTIONS:-}" ]; then
+    if base=$(git merge-base HEAD origin/main 2>/dev/null); then
+      if ! git diff --quiet "$base" -- .; then
+        go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev="$base" ./...
+      fi
+    else
+      echo "check: changed-line lint skipped: no origin/main (run git fetch origin main)"
+    fi
+  fi
   go test -p 1 -count=1 ./...
 )
 (
