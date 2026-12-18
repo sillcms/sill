@@ -652,3 +652,45 @@ func TestSessionListsEffectiveCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionEditsOwnPublishedFollowsCanEditEntry(t *testing.T) {
+	app, pool := newApp(t)
+	author, _, authorCookie := passwordUser(t, app, pool, auth.RoleAuthor)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET can_publish = false WHERE id = $1`, author); err != nil {
+		t.Fatal(err)
+	}
+	_, _, contributorCookie := passwordUser(t, app, pool, auth.RoleContributor)
+	_, _, adminCookie := passwordUser(t, app, pool, auth.RoleAdministrator)
+	editor, _, _ := passwordUser(t, app, pool, auth.RoleEditor)
+	cases := []struct {
+		name   string
+		cookie string
+		token  string
+		want   bool
+	}{
+		{"author with publishing withdrawn", authorCookie, "", true},
+		{"contributor", contributorCookie, "", false},
+		{"administrator", adminCookie, "", true},
+		{"editor token scoped to entries:read", "", scopedToken(t, pool, editor, auth.CapEntriesRead), false},
+	}
+	for _, tc := range cases {
+		var status int
+		var body []byte
+		if tc.cookie != "" {
+			status, body = cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", tc.cookie, "")
+		} else {
+			status, body = opsJSON(t, app, http.MethodGet, "/api/v1/admin/session", tc.token, nil)
+		}
+		var out struct {
+			Data struct {
+				EditsOwnPublished *bool `json:"edits_own_published"`
+			}
+		}
+		if err := json.Unmarshal(body, &out); err != nil || status != http.StatusOK {
+			t.Fatalf("%s session = %d %s", tc.name, status, body)
+		}
+		if out.Data.EditsOwnPublished == nil || *out.Data.EditsOwnPublished != tc.want {
+			t.Errorf("%s: edits_own_published = %v, want %v", tc.name, out.Data.EditsOwnPublished, tc.want)
+		}
+	}
+}

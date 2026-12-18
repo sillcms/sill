@@ -1,5 +1,5 @@
 import { ApiError } from '../api';
-import { can, type HasCapabilities, mayEditOwn } from '../capabilities';
+import { can, type HasCapabilities, type HasEditOwn, mayEditOwn } from '../capabilities';
 import type { Entry, EntryStatus } from '../entries';
 import { StaleVersionError } from '../entry-save';
 
@@ -85,7 +85,7 @@ export function withNoindex(robots: string, hide: boolean): string {
   return parts.join(', ');
 }
 
-type Who = HasCapabilities & { id: string };
+type Who = HasEditOwn & { id: string };
 
 // Mirrors auth.CanPublishEntry from the session's capabilities, which already
 // leave out publishing once it was withdrawn from the user.

@@ -49,8 +49,14 @@ describe('navigation and entry actions from the session capabilities', () => {
     expect(canPublish(mine, me)).toBe(false);
   });
 
+  test('an author whose publishing was withdrawn keeps editing and sharing their own published entry', () => {
+    const me = { ...own, ...withoutPublishing('author') };
+    expect(canQuickEdit({ status: 'published', ...mine }, me)).toBe(true);
+    expect(canSharePreview({ ...mine, status: 'published' }, me)).toBe(true);
+  });
+
   test('a token scoped to entries:read shows no write controls at all', () => {
-    const me = { ...own, capabilities: ['entries:read'] };
+    const me = { ...own, capabilities: ['entries:read'], edits_own_published: false };
     expect(navIds(me).filter((id) => WRITE_SCREENS.includes(id))).toEqual([]);
     expect(canQuickEdit({ status: 'draft', ...mine }, me)).toBe(false);
     expect(canPublish(mine, me)).toBe(false);

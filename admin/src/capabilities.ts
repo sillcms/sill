@@ -25,14 +25,14 @@ export type Capability =
 
 export type HasCapabilities = { readonly capabilities: readonly string[] };
 
-// auth.CanEditEntry lets contributors edit only their own drafts; every other
-// role may edit its own entries in any state. No capability tells the two
-// apart, and only contributors hold neither publishing capability, so that is
-// the signal. A user whose publishing was withdrawn is read as a contributor
-// here, which hides the action (a 403 is never shown, an action is only missed).
-export function mayEditOwn(who: HasCapabilities, status: string): boolean {
-  if (!can(who, 'entries:edit_own')) return false;
-  return status === 'draft' || can(who, 'entries:publish_own') || can(who, 'entries:publish_any');
+// auth.CanEditEntry lets edit_any through, and otherwise an owner with
+// edit_own, except that a contributor may edit only drafts. The session's
+// `edits_own_published` is the server's answer for the non-draft case; the
+// admin does not work it out from the capabilities.
+export type HasEditOwn = HasCapabilities & { readonly edits_own_published: boolean };
+
+export function mayEditOwn(who: HasEditOwn, status: string): boolean {
+  return can(who, 'entries:edit_own') && (status === 'draft' || who.edits_own_published);
 }
 
 export function can(who: HasCapabilities | null | undefined, capability: Capability): boolean {

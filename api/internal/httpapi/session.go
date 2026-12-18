@@ -226,6 +226,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		// context carries them. Both must allow publishing.
 		p.CanPublish = p.CanPublish && (u.Has(auth.CapEntriesPublishAny) || u.Has(auth.CapEntriesPublishOwn))
 		p.Capabilities = u.EffectiveCapabilities()
+		p.EditsOwnPublished = u.EditsOwnPublished()
 		return sendData(c, fiber.StatusOK, p)
 	})
 	adm.Delete("/session", refuseOAuthToken, func(c fiber.Ctx) error {

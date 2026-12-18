@@ -17646,6 +17646,10 @@
                 },
                 "description": "The caller's effective capabilities, sorted: the role's, narrowed by the token's scopes and by withdrawn publishing. A token scoped to entries:read lists only that."
               },
+              "edits_own_published": {
+                "type": "boolean",
+                "description": "True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own as any role but contributor. Contributors may edit only their own drafts. Follows token scopes."
+              },
               "avatar_media_id": {
                 "type": [
                   "string",
@@ -17684,6 +17688,7 @@
               "theme",
               "can_publish",
               "capabilities",
+              "edits_own_published",
               "avatar_media_id",
               "avatar_url",
               "email_managed_by",

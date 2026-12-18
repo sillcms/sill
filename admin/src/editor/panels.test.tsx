@@ -1,5 +1,5 @@
 /// <reference types="bun" />
-import { capabilitiesFor } from '../test-capabilities';
+import { capabilitiesFor, editsOwnPublished } from '../test-capabilities';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -28,6 +28,7 @@ function profile(role: Profile['role']): Profile {
     password_age_days: null,
     can_publish: true,
     capabilities: capabilitiesFor(role),
+    edits_own_published: editsOwnPublished(role),
   };
 }
 

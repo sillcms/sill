@@ -229,6 +229,16 @@ func CanEditEntry(u *User, authorID *uuid.UUID, status string) bool {
 	return u.Role != RoleContributor || status == "draft"
 }
 
+// EditsOwnPublished reports whether the user may edit their own entry once it
+// is no longer a draft: the rule CanEditEntry applies to an entry they own. The
+// admin session carries it so the admin need not guess it from the role.
+func (u *User) EditsOwnPublished() bool {
+	if u == nil {
+		return false
+	}
+	return u.Has(CapEntriesEditAny) || (u.Has(CapEntriesEditOwn) && u.Role != RoleContributor)
+}
+
 func CanPublishEntry(u *User, authorID *uuid.UUID) bool {
 	if u == nil {
 		return false

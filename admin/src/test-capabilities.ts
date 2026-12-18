@@ -42,13 +42,19 @@ export function capabilitiesFor(role: Profile['role']): string[] {
   return [...BY_ROLE[role]].sort();
 }
 
+// What the session's `edits_own_published` says per role: everyone but a
+// contributor may edit their own entry after it leaves draft.
+export function editsOwnPublished(role: Profile['role']): boolean {
+  return role !== 'contributor';
+}
+
 // An unknown role holds nothing.
-export function holder(role: string): { capabilities: string[] } {
+export function holder(role: string): { capabilities: string[]; edits_own_published: boolean } {
   const known = ROLE_NAMES.find((r) => r === role);
-  return { capabilities: known ? capabilitiesFor(known) : [] };
+  return { capabilities: known ? capabilitiesFor(known) : [], edits_own_published: known ? editsOwnPublished(known) : false };
 }
 
 // What the session lists once publishing was withdrawn from the user.
-export function withoutPublishing(role: Profile['role']): { capabilities: string[] } {
-  return { capabilities: capabilitiesFor(role).filter((c) => !c.startsWith('entries:publish_')) };
+export function withoutPublishing(role: Profile['role']): { capabilities: string[]; edits_own_published: boolean } {
+  return { capabilities: capabilitiesFor(role).filter((c) => !c.startsWith('entries:publish_')), edits_own_published: editsOwnPublished(role) };
 }

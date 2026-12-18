@@ -50,7 +50,7 @@ export function quickEditInput(entry: QuickEditEntry, values: QuickEditValues): 
 
 export function canQuickEdit(
   entry: Pick<Entry, 'status' | 'author'>,
-  profile: Pick<Profile, 'id' | 'capabilities'> | undefined,
+  profile: Pick<Profile, 'id' | 'capabilities' | 'edits_own_published'> | undefined,
 ): boolean {
   if (!profile || entry.status === 'trash') return false;
   if (can(profile, 'entries:edit_any')) return true;
