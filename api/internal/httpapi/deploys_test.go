@@ -654,7 +654,9 @@ func TestFailedRunOfAClearBatchedWithARepurgeRetriesAndPurgesTheAddressesAgain(t
 	if status, raw := apiRequest(t, app, http.MethodPost, retry, adminTok, nil); status != fiber.StatusAccepted {
 		t.Fatalf("retry = %d %s, want 202", status, raw)
 	}
-	rows, err := pool.Query(t.Context(), `SELECT args FROM river_job WHERE kind = 'static_deploy' ORDER BY id`)
+	// The first publish's own job is still queued, so only the job the POST
+	// created, marked as a retry, may be worked here.
+	rows, err := pool.Query(t.Context(), `SELECT args FROM river_job WHERE kind = 'static_deploy' AND args ? 'retry' ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,9 +664,34 @@ func TestFailedRunOfAClearBatchedWithARepurgeRetriesAndPurgesTheAddressesAgain(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range queued {
+	if len(queued) != 1 || queued[0].Retry == nil || queued[0].Retry.Kind != deploy.KindPublish {
+		t.Fatalf("retry jobs = %+v, want the one the POST queued for a %q run", queued, deploy.KindPublish)
+	}
+	if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: queued[0]}); err != nil {
+		t.Fatalf("run the retry job: %v", err)
+	}
+	// The retry job is a run of its own and takes no pending work.
+	runs, err = deploy.ListRuns(t.Context(), pool, 10, 0)
+	if err != nil || len(runs) != 2 || runs[0].Status != "succeeded" || runs[0].Kind != deploy.KindPublish {
+		t.Fatalf("history = %+v, %v; want the retry's succeeded publish run after the failed one", runs, err)
+	}
+	if len(purged) != 1 || len(purged[0]) != 0 {
+		t.Fatalf("purged = %v, want the retry job to purge no pending tags", purged)
+	}
+
+	// The restored tags are purged by the job that queued them, which River
+	// runs next.
+	rows, err = pool.Query(t.Context(), `SELECT args FROM river_job WHERE kind = 'static_deploy' AND NOT args ? 'retry' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := pgx.CollectRows(rows, pgx.RowTo[deploy.StaticDeployArgs])
+	if err != nil || len(pending) == 0 {
+		t.Fatalf("pending jobs = %+v, %v; want the original publish job", pending, err)
+	}
+	for _, args := range pending {
 		if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: args}); err != nil {
-			t.Fatalf("run queued deploy %+v: %v", args, err)
+			t.Fatalf("run pending deploy %+v: %v", args, err)
 		}
 	}
 	found := false
