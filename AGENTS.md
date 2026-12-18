@@ -65,6 +65,13 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
   every foreign key column gets an index.
 - SQL takes values only as `$n` parameters. Never build SQL from input with `fmt.Sprintf` or string
   concatenation; a dynamic identifier must come from a fixed allow-list.
+- Every admin route you add or change has a capability guard (`auth.Require` or `auth.RequireAny`)
+  and, where a row has an owner, a per-row check in the handler. A token gets no more than its
+  scopes. The admin shows only the actions the caller may take, from the same effective permission
+  the API checks. Keep `route_guards.golden` current, and test one role that is allowed and one
+  that is refused.
+- A feature that manages a resource offers create, list, detail, update and delete, each behind its
+  own capability, unless its issue leaves a verb out on purpose.
 - Clients never see internal error text, SQL or stack traces. List endpoints clamp `limit` (default
   50, max 100). Redirect targets from input must start with `/` and not `//`, or be an absolute
   http(s) URL.
