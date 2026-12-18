@@ -1,0 +1,242 @@
+/* Releases list, release detail and the Add to release picker. */
+.rl-name {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.rl-name:hover {
+  text-decoration: underline;
+}
+
+.rl-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+/* Five status tabs don't fit a phone; they wrap instead of scrolling sideways. */
+@media (max-width: 767px) {
+  .rl-tabs .ui-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .rl-tabs .ui-tab {
+    padding: 0 var(--sp-8);
+  }
+}
+
+.rl-foot {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.rl-lang {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--sub);
+}
+
+.rl-sub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+/* The detail: entries beside a narrow details column, stacked when the page is narrow. */
+.rl-detail {
+  container-type: inline-size;
+}
+
+.rl-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: var(--sp-16);
+  align-items: start;
+}
+
+@container (width < 860px) {
+  .rl-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rl-entries .ui-tbl-wrap {
+  border: 0;
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+
+.rl-side {
+  display: grid;
+  gap: var(--sp-16);
+  min-width: 0;
+}
+
+.rl-when {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.rl-note {
+  margin: var(--sp-8) 0 0;
+  font-size: var(--text-sm);
+}
+
+.rl-side-a {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin-top: var(--sp-12);
+}
+
+.rl-alert {
+  display: flex;
+  gap: var(--sp-12);
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--warn-bd);
+  border-radius: var(--r-lg);
+  background: var(--warn-bg);
+  color: var(--ink);
+}
+
+.rl-alert[data-tone='err'] {
+  border-color: var(--err-bd);
+  background: var(--err-bg);
+}
+
+.rl-alert > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.rl-alert[data-tone='err'] > svg {
+  color: var(--err);
+}
+
+.rl-alert > div {
+  min-width: 0;
+}
+
+.rl-alert p {
+  margin: 0 0 var(--sp-4);
+  overflow-wrap: anywhere;
+}
+
+.rl-alert-t {
+  font-weight: 600;
+}
+
+.rl-reasons {
+  margin: var(--sp-4) 0 0;
+  padding-left: var(--sp-20);
+  font-size: var(--text-sm);
+}
+
+.rl-alert-a {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin-top: var(--sp-8);
+}
+
+/* A reason in the Ready column can be a sentence; let it wrap. */
+.rl-entries .ui-badge {
+  white-space: normal;
+  height: auto;
+}
+
+.rl-pick {
+  display: grid;
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rl-pick-scroll {
+  max-block-size: min(360px, 50vh);
+  overflow-y: auto;
+  margin-top: var(--sp-12);
+}
+
+.rl-pick-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rl-pick-btn:hover:not(:disabled) {
+  background: var(--muted);
+}
+
+.rl-pick-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.rl-pick-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.rl-pick-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.rl-pick-new {
+  border-style: dashed;
+  color: var(--link);
+}
+
+.rl-compare {
+  display: grid;
+  gap: var(--sp-6);
+  margin: 0;
+}
+
+.rl-compare dt {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--mut);
+}
+
+.rl-compare dd {
+  display: grid;
+  gap: var(--sp-4);
+  margin: 0 0 var(--sp-12);
+  overflow-wrap: anywhere;
+}
+
+.rl-old,
+.rl-new {
+  padding: var(--sp-4) var(--sp-8);
+  border-radius: var(--r-sm);
+}
+
+.rl-old {
+  background: var(--del-bg);
+  color: var(--del-fg);
+}
+
+.rl-new {
+  background: var(--ins-bg);
+  color: var(--ins-fg);
+}

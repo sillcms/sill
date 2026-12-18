@@ -27,6 +27,7 @@ export type NavIcon =
   | 'refresh'
   | 'settings'
   | 'calendar'
+  | 'release'
   | 'integrations'
   | 'tools';
 
@@ -50,6 +51,7 @@ export type NavItem = {
     | '/settings'
     | '/settings/languages'
     | '/calendar'
+    | '/releases'
     | '/integrations'
     | '/tools';
   type?: 'page' | 'post';
@@ -71,6 +73,7 @@ export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined)
         { id: 'home', label: 'Home', icon: 'home', to: '/' },
         { id: 'board', label: 'Board', icon: 'board', to: '/board' },
         { id: 'calendar', label: 'Calendar', icon: 'calendar', to: '/calendar' },
+        { id: 'releases', label: 'Releases', icon: 'release', to: '/releases' },
         { id: 'pages', label: 'Pages', icon: 'page', to: '/entries', type: 'page', count: counts?.pages },
         { id: 'posts', label: 'Posts', icon: 'post', to: '/entries', type: 'post', count: counts?.posts },
         { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(who, 'media:upload') },
@@ -141,6 +144,7 @@ const SECTION_LABELS: Record<string, string> = {
   integrations: 'Integrations',
   tools: 'Tools',
   calendar: 'Calendar',
+  releases: 'Releases',
 };
 
 export type Crumb = { label: string; to?: string };

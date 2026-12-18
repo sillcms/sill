@@ -68,6 +68,7 @@ These admin routes have no feature file. Add one before relying on the map for t
 - `admin/src/routes/_app/account/sign-in.tsx` (password)
 - `admin/src/routes/_app/notifications.tsx` (inbox and email preferences)
 - `admin/src/routes/_app/calendar.tsx` (publishing calendar)
+- `admin/src/routes/_app/releases/**` (releases list and release detail)
 - `admin/src/routes/_app/integrations.tsx` (integration directory)
 - `admin/src/routes/_app/tools.tsx` (backups, exports, WordPress imports and webhooks)
 - `admin/src/routes/_app/board.tsx` (editorial board)
