@@ -470,7 +470,7 @@ function AddEntriesDialog({ release, onAdded, onClose }: { release: Release; onA
   const found = useQuery({ ...entryListQuery({ page, perPage: 25, q, sort: '-updated_at' }), placeholderData: keepPreviousData });
   const inRelease = new Set((release.entries ?? []).map((e) => e.entry_id));
   const add = useMutation({
-    mutationFn: (entryId: string) => addToRelease(release.id, entryId),
+    mutationFn: async (entryId: string) => (await addToRelease(release.id, entryId)).release,
     onSuccess: (next) => {
       onAdded(next);
       showToast(`Added to ${next.name}`);
@@ -489,6 +489,8 @@ function AddEntriesDialog({ release, onAdded, onClose }: { release: Release; onA
           setPage(1);
         }}
       />
+      {/* Rows from the previous page or search stay on screen while the next
+          one loads; their buttons are off so a press cannot add the wrong entry. */}
       {found.isError && !found.data ? (
         <LoadError what="entries" onRetry={() => void found.refetch()} />
       ) : (
@@ -499,7 +501,7 @@ function AddEntriesDialog({ release, onAdded, onClose }: { release: Release; onA
           )}
           {rows.map((e) => (
             <li key={e.id}>
-              <button type="button" className="rl-pick-btn" disabled={add.isPending || inRelease.has(e.id)} onClick={() => add.mutate(e.id)}>
+              <button type="button" className="rl-pick-btn" disabled={add.isPending || found.isPlaceholderData || inRelease.has(e.id)} onClick={() => add.mutate(e.id)}>
                 <span className="rl-pick-name">
                   <bdi>{e.title || 'Untitled'}</bdi> <span className="rl-lang">{e.lang.toUpperCase()}</span>
                 </span>
