@@ -17635,6 +17635,10 @@
                   "dark"
                 ]
               },
+              "can_publish": {
+                "type": "boolean",
+                "description": "The caller's effective permission to publish: true when the user holds entries:publish_any or entries:publish_own once a withdrawal of publishing is applied. Administrators are always true. The users list returns the stored flag instead."
+              },
               "avatar_media_id": {
                 "type": [
                   "string",
@@ -17671,6 +17675,7 @@
               "display_name",
               "time_zone",
               "theme",
+              "can_publish",
               "avatar_media_id",
               "avatar_url",
               "email_managed_by",

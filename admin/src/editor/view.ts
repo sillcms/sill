@@ -88,15 +88,17 @@ export function withNoindex(robots: string, hide: boolean): string {
 type Who = { id: string; role: string };
 
 // Mirrors the API: authors publish their own entries, editors and
-// administrators everyone's, contributors nothing.
-export function canPublish(entry: Pick<Entry, 'author_id'>, user: Who): boolean {
+// administrators everyone's, contributors nothing. can_publish is the session's
+// effective flag, false once publishing was withdrawn from the user.
+export function canPublish(entry: Pick<Entry, 'author_id'>, user: Who & { can_publish: boolean }): boolean {
+  if (!user.can_publish) return false;
   if (user.role === 'editor' || user.role === 'administrator') return true;
   return user.role === 'author' && entry.author_id === user.id;
 }
 
 // Mirrors POST /entries/{id}/preview-links: a publisher of the entry, or its
 // author while they may still edit it (contributors only their drafts).
-export function canSharePreview(entry: Pick<Entry, 'author_id' | 'status'>, user: Who): boolean {
+export function canSharePreview(entry: Pick<Entry, 'author_id' | 'status'>, user: Who & { can_publish: boolean }): boolean {
   if (canPublish(entry, user)) return true;
   return entry.author_id === user.id && (user.role !== 'contributor' || entry.status === 'draft');
 }

@@ -29,6 +29,7 @@ const admin: Profile = {
   email_managed_by: null,
   password_change_due: false,
   password_age_days: null,
+  can_publish: true,
 };
 
 const entry: Entry = {

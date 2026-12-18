@@ -31,6 +31,7 @@ const user: Profile = {
   email_managed_by: null,
   password_change_due: false,
   password_age_days: null,
+  can_publish: true,
 };
 
 // Every request answers 401, as after the session was revoked server-side;

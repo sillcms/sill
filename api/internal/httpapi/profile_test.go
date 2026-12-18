@@ -543,3 +543,40 @@ func TestAccountSecurityRoutesNeedASessionCookie(t *testing.T) {
 		t.Fatalf("leave with the session cookie = %d %s, want 204", status, body)
 	}
 }
+
+func TestSessionReportsEffectiveCanPublish(t *testing.T) {
+	app, pool := newApp(t)
+	cases := []struct {
+		role      auth.Role
+		withdrawn bool
+		want      bool
+	}{
+		{auth.RoleEditor, false, true},
+		{auth.RoleEditor, true, false},
+		{auth.RoleAuthor, false, true},
+		{auth.RoleAuthor, true, false},
+		{auth.RoleContributor, false, false},
+		{auth.RoleAdministrator, false, true},
+		{auth.RoleAdministrator, true, true},
+	}
+	for _, tc := range cases {
+		id, _, token := passwordUser(t, app, pool, tc.role)
+		if tc.withdrawn {
+			if _, err := pool.Exec(t.Context(), `UPDATE users SET can_publish = false WHERE id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		status, body := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
+		var out struct {
+			Data struct {
+				CanPublish *bool `json:"can_publish"`
+			}
+		}
+		if err := json.Unmarshal(body, &out); err != nil || status != http.StatusOK {
+			t.Fatalf("%s session = %d %s", tc.role, status, body)
+		}
+		if out.Data.CanPublish == nil || *out.Data.CanPublish != tc.want {
+			t.Errorf("%s withdrawn=%v: can_publish = %v, want %v", tc.role, tc.withdrawn, out.Data.CanPublish, tc.want)
+		}
+	}
+}

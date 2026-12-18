@@ -31,6 +31,7 @@ test('deleting the account clears the cache and reaches /login', async () => {
     email_managed_by: null,
     password_change_due: false,
     password_age_days: null,
+    can_publish: true,
   });
   const root = createRootRoute();
   const account = createRoute({ getParentRoute: () => root, path: '/account', component: DeleteAccountSection });
