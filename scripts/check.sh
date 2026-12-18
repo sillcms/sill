@@ -20,7 +20,7 @@ fi
   # does this itself, without the base branch this checkout would need.
   if [ -z "${GITHUB_ACTIONS:-}" ]; then
     if base=$(git merge-base HEAD origin/main 2>/dev/null); then
-      if ! git diff --quiet "$base" -- .; then
+      if ! git diff --quiet "$base" -- . || [ -n "$(git ls-files --others --exclude-standard -- .)" ]; then
         go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev="$base" ./...
       fi
     else
