@@ -27,6 +27,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Signed-in and preview responses are always private, and private responses strip CDN-specific cache headers.
 - Resized images are cached for a year (`max-age=31536000`).
 - Page responses send `stale-if-error`, so a CDN can keep serving a page while the front door answers with errors or not at all.
+- Edit, status, assignee and delete routes for a single entry accept a token with only the matching `_any` scope, as bulk actions already did.
 
 ### Removed
 
@@ -37,3 +38,6 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Two-factor secrets use a key derived with a purpose label, and secrets sealed with the legacy key are re-sealed at startup.
 - Restoring a backup and turning off Require approval need a browser session, not an API token.
 - The reset-password page removes the token from the address bar.
+- Secrets in the server configuration stay redacted when the configuration is encoded as JSON or logged whole.
+- An invite from an administrator who was demoted while the request ran is refused.
+- `GET /api/v1/admin/session` returns `can_publish`, the caller's effective permission, and the editor hides Publish, Publish now and Schedule when publishing was withdrawn from the user or their token lacks a publish scope.
