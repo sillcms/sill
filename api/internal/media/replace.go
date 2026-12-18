@@ -68,7 +68,8 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		if err != nil {
 			return Item{}, err
 		}
-		return m, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, oldVersion))
+		return m, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, oldVersion),
+			mediaChange(ctx, user, "Replaced file '"+m.Filename+"'"))
 	})
 	if err != nil {
 		return Item{}, err

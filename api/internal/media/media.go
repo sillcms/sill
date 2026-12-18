@@ -229,7 +229,9 @@ func (s *Store) create(ctx context.Context, id uuid.UUID, filename, alt, caption
 		if err != nil {
 			return mapFolderErr(err)
 		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		// item.Filename is the cleaned name, never the client's multipart name.
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()},
+			mediaChangeBy(ctx, uploadedBy, "Uploaded file '"+item.Filename+"'"))
 	})
 	if err != nil {
 		// A duplicate id or key can mean the row this write raced already owns
@@ -407,7 +409,8 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 				return err
 			}
 		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()},
+			mediaChange(ctx, user, "Edited text of file '"+current.Filename+"'"))
 	})
 	if err != nil {
 		return Item{}, err
@@ -418,13 +421,13 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	type removed struct{ key, version string }
+	type removed struct{ key, version, name string }
 	gone, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (removed, error) {
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
 		var r removed
 		var owner *uuid.UUID
-		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,left(sha256,8),uploaded_by`, id).Scan(&r.key, &r.version, &owner)
+		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,left(sha256,8),uploaded_by,filename`, id).Scan(&r.key, &r.version, &owner, &r.name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return removed{}, ErrNotFound
 		}
@@ -434,7 +437,8 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		if !canManage(user, owner) {
 			return removed{}, ErrForbidden
 		}
-		return r, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, r.key, r.version))
+		return r, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, r.key, r.version),
+			mediaChange(ctx, user, "Deleted file '"+r.name+"'"))
 	})
 	if err != nil {
 		return err
@@ -445,9 +449,12 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 	}
 	// The purge above commits while the object is still stored, so a request in
 	// between can cache a resized copy for a year. Purging again once the object
-	// is gone drops that copy.
+	// is gone drops that copy. It names no change of its own: a run that drains
+	// it with the delete does not count it, and a run that drains it alone is a
+	// cache_purge run, which history leaves out.
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, gone.version))
+		return s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, gone.version),
+			deploy.Change{Kind: deploy.KindRepurge})
 	})
 }
 
@@ -461,4 +468,22 @@ func scan(row scanner, m *Item) error {
 	err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.Caption, &m.SHA256, &m.UploadedBy, &m.CreatedAt, &m.FolderID, &m.FocalX, &m.FocalY)
 	m.URL = "/media/" + m.StorageKey
 	return err
+}
+
+// mediaChange names a media write for the deploy history. user, when the
+// caller has one, is the actor; otherwise the request's user is.
+func mediaChange(ctx context.Context, user *auth.User, summary string) deploy.Change {
+	if user == nil {
+		return deploy.ChangeFor(ctx, summary)
+	}
+	return mediaChangeBy(ctx, &user.ID, summary)
+}
+
+// mediaChangeBy is mediaChange for a caller that holds only the user's id.
+func mediaChangeBy(ctx context.Context, actor *uuid.UUID, summary string) deploy.Change {
+	c := deploy.ChangeFor(ctx, summary)
+	if actor != nil {
+		c.ActorID = actor
+	}
+	return c
 }

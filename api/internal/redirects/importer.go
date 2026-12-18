@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 )
 
 // MaxImportRows caps one import or bulk create.
@@ -57,7 +58,7 @@ func (s *Store) Import(ctx context.Context, rows []Input, createdBy *uuid.UUID, 
 			taken[r.SourcePath] = true
 		}
 		results := make([]RowResult, len(rows))
-		created := false
+		created := 0
 		for i, in := range rows {
 			res := RowResult{Row: i + 1, SourcePath: in.SourcePath, Target: in.Target, Status: in.Status, Result: RowReady}
 			err := in.validate()
@@ -85,13 +86,21 @@ func (s *Store) Import(ctx context.Context, rows []Input, createdBy *uuid.UUID, 
 					if err != nil {
 						return nil, mapErr(err)
 					}
-					res.Result, res.ID, created = RowCreated, &id, true
+					res.Result, res.ID = RowCreated, &id
+					created++
 				}
 			}
 			results[i] = res
 		}
-		if created {
-			if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+		if created > 0 {
+			change := deploy.ChangeFor(ctx, fmt.Sprintf("Imported %d redirects", created))
+			if change.ActorID == nil {
+				change.ActorID = createdBy
+			}
+			if created == 1 {
+				change.Summary = "Imported 1 redirect"
+			}
+			if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}, change); err != nil {
 				return nil, fmt.Errorf("queue publish: %w", err)
 			}
 		}

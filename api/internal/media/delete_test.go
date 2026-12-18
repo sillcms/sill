@@ -2,11 +2,14 @@ package media
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
@@ -93,5 +96,105 @@ func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
 	calls := notify.Calls()
 	if len(calls) <= purgesBefore || !slices.Contains(calls[len(calls)-1], "media:"+id.String()) || !slices.Contains(calls[len(calls)-1], FileTagPrefix+"2026/12/a.png") || !slices.Contains(calls[len(calls)-1], FileVersionTagPrefix+"0123abcd:2026/12/a.png") {
 		t.Fatalf("purges = %v, %d of them before the object was deleted; want a media and media-file purge after", calls, purgesBefore)
+	}
+}
+
+// workerDriver runs a deploy worker while the object is being deleted, as a
+// worker that wakes during a slow storage delete would.
+type workerDriver struct {
+	memoryDriver
+	duringDelete func()
+}
+
+func (d *workerDriver) Delete(ctx context.Context, key string) error {
+	d.duringDelete()
+	return d.memoryDriver.Delete(ctx, key)
+}
+
+// The worker can take the delete's named change before the object is gone.
+// The purge after the deletion must still reach the cache, without adding a
+// second run to the history.
+func TestDeleteRepurgesWithoutASecondRunWhenTheWorkerRunsDuringTheObjectDelete(t *testing.T) {
+	pool := testdb.Open(t)
+	var purges [][]string
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(_ context.Context, event deploy.PublishEvent) error {
+		purges = append(purges, event.Tags)
+		return nil
+	}))
+	work := func() {
+		t.Helper()
+		if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed"}}); err != nil {
+			t.Fatalf("deploy run: %v", err)
+		}
+	}
+	driver := &workerDriver{memoryDriver: memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}, duringDelete: work}
+	store := NewStore(pool, driver, &testdb.Notifier{})
+	userID := testdb.User(t, pool, "author")
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+		t.Fatal(err)
+	}
+	work()
+
+	if len(purges) != 2 {
+		t.Fatalf("purges = %v, want one before and one after the object delete", purges)
+	}
+	for i, tags := range purges {
+		for _, tag := range []string{"media:" + id.String(), FileTagPrefix + "2026/12/a.png", FileVersionTagPrefix + "0123abcd:2026/12/a.png"} {
+			if !slices.Contains(tags, tag) {
+				t.Fatalf("purge %d tags = %v, want %q", i+1, tags, tag)
+			}
+		}
+	}
+	runs, err := deploy.ListRuns(t.Context(), pool, 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].Summary != "Deleted file 'a.png'" || runs[0].Status != "succeeded" {
+		t.Fatalf("history = %+v, want one succeeded run \"Deleted file 'a.png'\"", runs)
+	}
+}
+
+type failingDeleteDriver struct{ memoryDriver }
+
+var errStorageDown = errors.New("storage down")
+
+func (*failingDeleteDriver) Delete(context.Context, string) error { return errStorageDown }
+
+// The row deletion and its named purge commit before the object is deleted,
+// so a failed object delete leaves no live row pointing at the object. The
+// error goes back to the caller, whose request log records it.
+func TestDeleteKeepsTheRowDeletedWhenTheObjectDeleteFails(t *testing.T) {
+	pool := testdb.Open(t)
+	driver := &failingDeleteDriver{memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}}
+	store := NewStore(pool, driver, &testdb.Notifier{})
+	userID := testdb.User(t, pool, "author")
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); !errors.Is(err, errStorageDown) {
+		t.Fatalf("Delete error = %v, want %v", err, errStorageDown)
+	}
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media WHERE id=$1`, id).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatal("the media row is still live after its object delete failed")
+	}
+	var summaries []string
+	rs, err := pool.Query(t.Context(), `SELECT summary FROM pending_publish_changes`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summaries, err = pgx.CollectRows(rs, pgx.RowTo[string]); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(summaries, []string{"Deleted file 'a.png'"}) {
+		t.Fatalf("pending changes = %v, want the committed deletion", summaries)
 	}
 }

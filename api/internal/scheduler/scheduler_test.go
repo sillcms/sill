@@ -538,3 +538,25 @@ func TestDuePublishWaitsForLanguageMove(t *testing.T) {
 		t.Fatalf("status = %q, %v; want published", status, err)
 	}
 }
+
+func TestScheduledPublishNamesTheEntryWithoutAnActor(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	authorID := testdb.User(t, pool, "author")
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, publish_at, author_id)
+		VALUES ($1, 'post', 'named', 'en', $2, 'scheduled', 'Named Post', now() - interval '1 minute', $3)`,
+		uuid.New(), uuid.New(), authorID); err != nil {
+		t.Fatalf("insert scheduled entry: %v", err)
+	}
+	if err := scheduler.NewWorker(pool, &testdb.Notifier{}).Work(ctx, &river.Job[scheduler.PublishDueArgs]{}); err != nil {
+		t.Fatalf("scheduler: %v", err)
+	}
+	var actor *uuid.UUID
+	var summary string
+	if err := pool.QueryRow(ctx, `SELECT actor_id, summary FROM pending_publish_changes`).Scan(&actor, &summary); err != nil {
+		t.Fatalf("read pending change: %v", err)
+	}
+	if actor != nil || summary != "Published 'Named Post'" {
+		t.Fatalf("pending change = actor %v, summary %q; want no actor and the entry named", actor, summary)
+	}
+}

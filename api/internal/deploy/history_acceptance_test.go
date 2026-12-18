@@ -10,7 +10,7 @@ import (
 	"gocms/api/internal/testdb"
 )
 
-func TestMenuSavePublishesOneUnnamedChange(t *testing.T) {
+func TestMenuSavePublishesOneNamedChange(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	notifier := &testdb.Notifier{}
@@ -38,7 +38,7 @@ func TestMenuSavePublishesOneUnnamedChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list deploy runs: %v", err)
 	}
-	if len(runs) != 1 || runs[0].Actor != nil || runs[0].Summary != "1 change" {
-		t.Fatalf("deploy runs = %+v, want one unnamed change", runs)
+	if len(runs) != 1 || runs[0].Actor != nil || runs[0].Summary != "Saved menu 'Main'" {
+		t.Fatalf("deploy runs = %+v, want one run naming the menu", runs)
 	}
 }

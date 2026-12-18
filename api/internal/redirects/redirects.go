@@ -261,7 +261,7 @@ func (s *Store) Create(ctx context.Context, in Input, createdBy *uuid.UUID) (Sav
 	if err := in.validate(); err != nil {
 		return Saved{}, err
 	}
-	return s.save(ctx, uuid.Nil, in, func(tx pgx.Tx) (uuid.UUID, error) {
+	return s.save(ctx, uuid.Nil, in, "Created redirect '%s'", func(tx pgx.Tx) (uuid.UUID, error) {
 		id, err := db.NewID()
 		if err != nil {
 			return uuid.Nil, err
@@ -312,7 +312,8 @@ func (s *Store) CreateExactTx(ctx context.Context, tx pgx.Tx, in Input) (Redirec
 		VALUES ($1, $2, $3, $4, true)`, id, in.SourcePath, in.Target, in.Status); err != nil {
 		return Redirect{}, false, mapErr(err)
 	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+	change := deploy.ChangeFor(ctx, fmt.Sprintf("Created redirect '%s'", in.SourcePath))
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}, change); err != nil {
 		return Redirect{}, false, fmt.Errorf("queue publish: %w", err)
 	}
 	created, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, id))
@@ -339,7 +340,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Saved, erro
 	if err := in.validate(); err != nil {
 		return Saved{}, err
 	}
-	return s.save(ctx, id, in, func(tx pgx.Tx) (uuid.UUID, error) {
+	return s.save(ctx, id, in, "Updated redirect '%s'", func(tx pgx.Tx) (uuid.UUID, error) {
 		err := tx.QueryRow(ctx, `UPDATE redirects SET source_path = $2, target = $3, status = $4,
 			entry_id = NULL, term_id = NULL, only_when_missing = false, updated_at = now() WHERE id = $1 RETURNING id`, id, in.SourcePath, in.Target, in.Status).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -350,7 +351,8 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Saved, erro
 }
 
 // save runs a redirect write and its deploy notification in one transaction.
-func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, write func(pgx.Tx) (uuid.UUID, error)) (Saved, error) {
+// summary is a format with one %s for the redirect's source path.
+func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, summary string, write func(pgx.Tx) (uuid.UUID, error)) (Saved, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Saved, error) {
 		list, err := lockedRules(ctx, tx)
 		if err != nil {
@@ -363,12 +365,13 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, write func(pgx
 		if err != nil {
 			return Saved{}, mapErr(err)
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
-			return Saved{}, fmt.Errorf("queue publish: %w", err)
-		}
 		r, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, savedID))
 		if err != nil {
 			return Saved{}, err
+		}
+		change := deploy.ChangeFor(ctx, fmt.Sprintf(summary, r.SourcePath))
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}, change); err != nil {
+			return Saved{}, fmt.Errorf("queue publish: %w", err)
 		}
 		check, err := checkRule(ctx, tx, NewTable(withRule(list, r)), r)
 		return Saved{Redirect: r, Check: check}, err
@@ -377,14 +380,16 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, write func(pgx
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	_, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (struct{}, error) {
-		tag, err := tx.Exec(ctx, `DELETE FROM redirects WHERE id = $1`, id)
+		var source string
+		err := tx.QueryRow(ctx, `DELETE FROM redirects WHERE id = $1 RETURNING source_path`, id).Scan(&source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return struct{}{}, ErrNotFound
+		}
 		if err != nil {
 			return struct{}{}, err
 		}
-		if tag.RowsAffected() == 0 {
-			return struct{}{}, ErrNotFound
-		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+		change := deploy.ChangeFor(ctx, fmt.Sprintf("Deleted redirect '%s'", source))
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}, change); err != nil {
 			return struct{}{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return struct{}{}, nil

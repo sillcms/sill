@@ -132,7 +132,12 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 			return err
 		}
 		if len(tags) > 0 {
-			if err := w.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			// No actor: the schedule, not a user, published these.
+			change := deploy.Change{Kind: deploy.KindPublish, Summary: fmt.Sprintf("Published '%s'", published[0].Title)}
+			if len(published) > 1 {
+				change.Summary = fmt.Sprintf("Published %d scheduled entries", len(published))
+			}
+			if err := w.notify.PublicContentChangedTx(ctx, tx, tags, change); err != nil {
 				return fmt.Errorf("queue publish: %w", err)
 			}
 		}

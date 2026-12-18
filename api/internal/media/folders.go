@@ -436,7 +436,8 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, p Patch, user *auth.Us
 		if !changeText && !p.Focal.Set {
 			return nil
 		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()},
+			mediaChange(ctx, user, "Edited file '"+current.Filename+"'"))
 	})
 	if err != nil {
 		return Item{}, err

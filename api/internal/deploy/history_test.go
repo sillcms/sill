@@ -238,3 +238,67 @@ func TestWorkerDetailHoldsNoServerPath(t *testing.T) {
 		t.Fatalf("detail = %q, want %q", detail, deploy.ReasonBuildFailed)
 	}
 }
+
+// A run that drains only tags a KindRepurge follow-up recorded repeats the
+// purge of a change an earlier run lists. History shows it only if it fails.
+func TestWorkerRecordsARepurgeRunAsACachePurgeHistoryShowsOnlyOnFailure(t *testing.T) {
+	pool := testdb.Open(t)
+	record := func(change deploy.Change) {
+		t.Helper()
+		tx, err := pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(t.Context()) }()
+		if err := deploy.RecordPublicChangeTx(t.Context(), tx, []string{"media:x"}, change); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repurge := func() { t.Helper(); record(deploy.Change{Kind: deploy.KindRepurge}) }
+	var fail bool
+	var purged [][]string
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(_ context.Context, e deploy.PublishEvent) error {
+		purged = append(purged, e.Tags)
+		if fail {
+			return errors.New("purge failed")
+		}
+		return nil
+	}))
+
+	repurge()
+	if err := worker.Work(t.Context(), staticJob("content_changed")); err != nil {
+		t.Fatalf("Work: %v", err)
+	}
+	if len(purged) != 1 || len(purged[0]) != 1 || purged[0][0] != "media:x" {
+		t.Fatalf("purged = %v, want media:x once", purged)
+	}
+	var kind string
+	if err := pool.QueryRow(t.Context(), `SELECT kind FROM deploys`).Scan(&kind); err != nil || kind != deploy.KindCachePurge {
+		t.Fatalf("run kind = %q, %v; want %q", kind, err, deploy.KindCachePurge)
+	}
+	if runs, err := deploy.ListRuns(t.Context(), pool, 10, 0); err != nil || len(runs) != 0 {
+		t.Fatalf("history = %+v, %v; want a succeeded cache purge left out", runs, err)
+	}
+
+	// Drained with the change it follows, the marker is not counted.
+	record(deploy.Change{Kind: deploy.KindPublish, Summary: "Deleted file 'x.png'"})
+	repurge()
+	if err := worker.Work(t.Context(), staticJob("content_changed")); err != nil {
+		t.Fatalf("Work: %v", err)
+	}
+	if run := lastRun(t, pool); run.Kind != deploy.KindPublish || run.Summary != "Deleted file 'x.png'" {
+		t.Fatalf("run = %+v, want the named delete alone", run)
+	}
+
+	fail = true
+	repurge()
+	if err := worker.Work(t.Context(), staticJob("content_changed")); err == nil {
+		t.Fatal("Work succeeded, want the purge failure")
+	}
+	if run := lastRun(t, pool); run.Kind != deploy.KindCachePurge || run.Status != "failed" {
+		t.Fatalf("run = %+v, want a failed cache purge listed", run)
+	}
+}

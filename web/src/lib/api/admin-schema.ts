@@ -246,7 +246,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Deploy history, newest first */
+        /**
+         * Deploy history, newest first
+         * @description A cache_purge run repeats the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind a cache clear. The history lists one only when it failed.
+         */
         get: operations["listDeploys"];
         put?: never;
         /**

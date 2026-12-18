@@ -17,6 +17,7 @@ const (
 	KindRepublish  = "republish"
 	KindHook       = "hook"
 	KindCacheClear = "cache_clear"
+	KindCachePurge = "cache_purge"
 )
 
 // RunActor is the user credited with a run, or null when the change was made
@@ -78,9 +79,12 @@ func scanRun(row pgx.Row) (Run, error) {
 	return r, err
 }
 
-// ListRuns returns runs newest first.
+// ListRuns returns runs newest first. A cache_purge run repeats a purge of a
+// change an earlier run already lists, so it is listed only when it failed.
 func ListRuns(ctx context.Context, pool *pgxpool.Pool, limit, offset int) ([]Run, error) {
-	rows, err := pool.Query(ctx, `SELECT `+runColumns+runFrom+` ORDER BY deploys.id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := pool.Query(ctx, `SELECT `+runColumns+runFrom+`
+		WHERE deploys.kind <> '`+KindCachePurge+`' OR deploys.status = 'failed'
+		ORDER BY deploys.id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}

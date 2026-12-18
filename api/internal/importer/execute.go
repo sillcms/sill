@@ -24,6 +24,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/gutenberg"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
@@ -175,6 +176,10 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	units, refs := prepareImportUnits(doc, lang)
 	refs.languages = langs
 	refs.uploadedBy = createdBy
+	if createdBy != nil {
+		// The import's writes name the user who started it in the deploy history.
+		ctx = deploy.WithActor(ctx, *createdBy)
+	}
 	redirectMappings, permalinkNotices, err := loadImportRedirectMappings(ctx, w.pool, scanRunID)
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not load the permalink mappings", err})

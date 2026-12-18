@@ -557,7 +557,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		if err != nil {
 			return Settings{}, err
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		change := deploy.ChangeFor(ctx, "Updated site settings")
+		change.ActorID = &actor
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}, change); err != nil {
 			return Settings{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return after, nil
@@ -618,7 +620,11 @@ func (s *Store) SetMaintenance(ctx context.Context, on bool) (bool, error) {
 		if _, err := tx.Exec(ctx, `UPDATE site_settings SET maintenance_mode = $1, updated_at = now()`, on); err != nil {
 			return false, err
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		summary := "Turned maintenance mode off"
+		if on {
+			summary = "Turned maintenance mode on"
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}, deploy.ChangeFor(ctx, summary)); err != nil {
 			return false, fmt.Errorf("queue publish: %w", err)
 		}
 		return before, nil

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -90,7 +91,11 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 		return nil, nil, fmt.Errorf("record translation sources: %w", err)
 	}
 	if len(tags) != 0 {
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		summary := fmt.Sprintf("Imported %d entries", len(entries))
+		if len(entries) == 1 {
+			summary = fmt.Sprintf("Imported '%s'", entries[0].Title)
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.ChangeFor(ctx, summary)); err != nil {
 			return nil, nil, fmt.Errorf("queue publish: %w", err)
 		}
 	}

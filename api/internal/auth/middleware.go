@@ -25,6 +25,17 @@ type MiddlewareConfig struct {
 	// Passive validates session cookies without advancing last_seen_at, for
 	// background streams that must not defeat the session idle timeout.
 	Passive bool
+	// OnUser, when set, runs once the request is authenticated, before the
+	// next handler. The admin API uses it to carry the user in the request
+	// context.
+	OnUser func(c fiber.Ctx, u *User)
+}
+
+func (cfg MiddlewareConfig) authenticated(c fiber.Ctx, u *User) {
+	c.Locals(userLocalsKey, u)
+	if cfg.OnUser != nil {
+		cfg.OnUser(c, u)
+	}
 }
 
 // Middleware resolves Authorization: Bearer cms_... or, without that header,
@@ -48,7 +59,7 @@ func MiddlewareWithConfig(store *Store, cfg MiddlewareConfig) fiber.Handler {
 				return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 			}
 			if err == nil {
-				c.Locals(userLocalsKey, u)
+				cfg.authenticated(c, u)
 				return c.Next()
 			}
 		}
@@ -58,7 +69,7 @@ func MiddlewareWithConfig(store *Store, cfg MiddlewareConfig) fiber.Handler {
 		if u.ReadOnly && !SafeMethod(c.Method()) {
 			return fiber.NewError(fiber.StatusForbidden, "this token has read access only")
 		}
-		c.Locals(userLocalsKey, u)
+		cfg.authenticated(c, u)
 		c.Locals(tokenLocalsKey, tok)
 		return c.Next()
 	}
@@ -103,7 +114,7 @@ func authenticateSession(c fiber.Ctx, store *Store, cfg MiddlewareConfig) error 
 		SetSessionCookie(c, sess.RefreshedToken, sess.ExpiresAt, secure)
 		ExpireLegacySessionCookie(c, secure)
 	}
-	c.Locals(userLocalsKey, u)
+	cfg.authenticated(c, u)
 	c.Locals(sessionLocalsKey, sess)
 	return c.Next()
 }

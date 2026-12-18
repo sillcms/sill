@@ -168,7 +168,7 @@ func New(d Deps) *fiber.App {
 	registerOIDCRoutes(app, d)
 	secureCookie := strings.HasPrefix(d.SiteURL, "https://")
 	registerEventStreamRoute(app, d, secureCookie)
-	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie}))
+	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}))
 	registerSessionRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)
@@ -207,4 +207,10 @@ func New(d Deps) *fiber.App {
 	registerSetupRoutes(adm, d)
 
 	return app
+}
+
+// creditDeployActor puts the signed-in user in the request context, so a store
+// that queues a deploy can name who made the change.
+func creditDeployActor(c fiber.Ctx, u *auth.User) {
+	c.SetContext(deploy.WithActor(c.Context(), u.ID))
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -574,5 +575,29 @@ func TestDeployRetryOfARunWithoutSummary(t *testing.T) {
 	}
 	if want := fmt.Sprintf("Retried run %d ()", runID); summary != want {
 		t.Fatalf("summary = %q, want %q", summary, want)
+	}
+}
+
+// A cache clear's purge run repeats no earlier run's change, so a failed one is
+// a publish run the retry route accepts, not a cache_purge run it refuses.
+func TestDeployRetryAcceptsAFailedCacheClearPurge(t *testing.T) {
+	app, pool, authStore := newDeployRetryApp(t)
+	_, adminTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/cache/clear", adminTok, nil); status != fiber.StatusAccepted {
+		t.Fatalf("clear = %d %s, want 202", status, raw)
+	}
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: 5 * time.Second}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error {
+		return errors.New("purge failed")
+	}))
+	if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed"}}); err == nil {
+		t.Fatal("Work succeeded, want the purge failure")
+	}
+	var runID int64
+	var kind string
+	if err := pool.QueryRow(t.Context(), `SELECT id, kind FROM deploys WHERE status = 'failed'`).Scan(&runID, &kind); err != nil || kind != deploy.KindPublish {
+		t.Fatalf("failed run = %d %q, %v; want a publish run", runID, kind, err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", runID), adminTok, nil); status != fiber.StatusAccepted {
+		t.Fatalf("retry = %d %s, want 202", status, raw)
 	}
 }

@@ -123,7 +123,8 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID, summary string)
 		if err := deploy.RecordCacheClearTx(ctx, tx, actor, summary); err != nil {
 			return CacheStatus{}, fmt.Errorf("record cache clear run: %w", err)
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		// RecordCacheClearTx above already named this change.
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}, deploy.Change{Kind: deploy.KindTagsOnly}); err != nil {
 			return CacheStatus{}, fmt.Errorf("queue cache clear: %w", err)
 		}
 		return s.readCacheStatus(ctx, tx)
@@ -160,7 +161,13 @@ func (s *Store) PurgePaths(ctx context.Context, actor uuid.UUID, paths []string)
 		tags = append(tags, deploy.PathTag(p))
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.notify.PublicContentChangedTx(ctx, tx, tags)
+		summary := fmt.Sprintf("Purged %d addresses", len(paths))
+		if len(paths) == 1 {
+			summary = fmt.Sprintf("Purged the address %s", paths[0])
+		}
+		change := deploy.ChangeFor(ctx, summary)
+		change.ActorID = &actor
+		return s.notify.PublicContentChangedTx(ctx, tx, tags, change)
 	})
 	if err != nil {
 		return fmt.Errorf("queue cache purge: %w", err)
