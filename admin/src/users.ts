@@ -256,20 +256,41 @@ export function clearTokenFragment(win: {
   win.history.replaceState(win.history.state, '', win.location.pathname + win.location.search);
 }
 
+export type InviteDeadEnd = { title: string; body: string; expired: boolean };
+
 // The page an invitee sees instead of the form when the server says the link
 // is replaced (404) or closed (410); null for errors the form shows itself.
-export function inviteDeadEnd(err: unknown): { title: string; body: string } | null {
+// Only an expired invite can ask the inviter for a new one.
+export function inviteDeadEnd(err: unknown): InviteDeadEnd | null {
   if (!(err instanceof ApiError)) return null;
   if (err.status === 410) {
-    return { title: inviteGoneMessage(err.problem.state), body: 'Ask the administrator who invited you to send a new invite.' };
+    return {
+      title: inviteGoneMessage(err.problem.state),
+      body: 'Ask the administrator who invited you to send a new invite.',
+      expired: err.problem.state === 'expired',
+    };
   }
   if (err.status === 404) {
     return {
       title: 'This invite link is not valid',
       body: 'It may have been replaced by a newer link. Use the latest invite you received.',
+      expired: false,
     };
   }
   return null;
+}
+
+// Tells the inviter of an expired invite that the invitee wants a new one.
+export async function requestNewInvite(token: string): Promise<void> {
+  await api<unknown>('/invite/request', { method: 'POST', body: JSON.stringify({ token }) });
+}
+
+// Starts single sign-on that accepts the invite and returns the provider URL
+// to navigate to. The token goes in the body, never in a URL.
+export function startInviteSSO(token: string): Promise<string> {
+  return api<{ data: { url: string } }>('/invite/sso', { method: 'POST', body: JSON.stringify({ token }) }).then(
+    (r) => r.data.url,
+  );
 }
 
 export type AcceptInviteInput = operations['acceptInvite']['requestBody']['content']['application/json'];

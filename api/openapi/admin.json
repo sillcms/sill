@@ -9329,6 +9329,180 @@
         }
       }
     },
+    "/api/v1/admin/invite/request": {
+      "post": {
+        "operationId": "requestNewInvite",
+        "summary": "Ask the inviter of an expired invite for a new one",
+        "description": "The inviter gets one in-app notification and one email naming the invitee. Asking again for the same expiry sends nothing more and still answers 202.",
+        "tags": [
+          "users"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted; the inviter was told, now or by an earlier request"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The invite has not expired",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The invite was used or revoked; state says which",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/invite/sso": {
+      "post": {
+        "operationId": "startInviteSSO",
+        "summary": "Start single sign-on that accepts the invite",
+        "description": "Answers the provider URL for the admin to navigate to and sets the binding cookie the callback needs. The callback creates the account with the invite's role and Can publish only when the provider's verified email is the invite's; otherwise it redirects to the sign-in page with ?sso=invite_email_mismatch. 404 when single sign-on is off.",
+        "tags": [
+          "users"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "url"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "description": "The invite expired, was used or was revoked; state says which",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/invite/accept": {
       "post": {
         "operationId": "acceptInvite",
@@ -18371,7 +18545,8 @@
           "can_publish",
           "invited_by_name",
           "expires_at",
-          "state"
+          "state",
+          "sso"
         ],
         "properties": {
           "email": {
@@ -18395,6 +18570,10 @@
             "enum": [
               "pending"
             ]
+          },
+          "sso": {
+            "type": "boolean",
+            "description": "Single sign-on is configured, so the invite can be accepted with it"
           }
         }
       },

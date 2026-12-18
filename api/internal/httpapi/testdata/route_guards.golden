@@ -158,6 +158,8 @@ POST /api/v1/admin/imports/wordpress/runs/:id/retry none=401 administrator=passe
 POST /api/v1/admin/imports/wordpress/wxr none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/accept none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/lookup none=403 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/invite/request none=403 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/invite/sso none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invites none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/invites/:id/link none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/invites/:id/resend none=401 administrator=passed author=403 contributor=403 editor=403

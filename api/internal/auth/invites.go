@@ -32,6 +32,8 @@ var (
 	ErrInviteExists = db.Conflict("this email already has an account or a pending invite")
 	// ErrInviteClosed means the invite was used or revoked, so it cannot be sent again.
 	ErrInviteClosed = db.Conflict("this invite was used or revoked")
+	// ErrInviteNotExpired means a new invite was asked for while the link still works.
+	ErrInviteNotExpired = db.Conflict("this invite has not expired")
 )
 
 // InviteGoneError is returned for a known invite token that can no longer be
@@ -66,6 +68,8 @@ type InviteDetails struct {
 	InvitedByName string    `json:"invited_by_name"`
 	ExpiresAt     time.Time `json:"expires_at"`
 	State         string    `json:"state"`
+	// SSO says the invite can be accepted with single sign-on.
+	SSO bool `json:"sso"`
 }
 
 // InviteInput is a new invite. Nil fields take their defaults: Can publish
@@ -324,7 +328,7 @@ func (s *Store) NewInviteLink(ctx context.Context, id uuid.UUID, days *int) (Inv
 func reopenInvite(ctx context.Context, tx pgx.Tx, id uuid.UUID, hash []byte, days int, emailStatus string) (int64, error) {
 	var gen int64
 	err := tx.QueryRow(ctx, `UPDATE user_invites SET token_hash = $2, expires_at = now() + make_interval(days => $3),
-		email_status = $4, email_generation = email_generation + 1
+		email_status = $4, email_generation = email_generation + 1, renewal_requested_at = NULL
 		WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING email_generation`, id, hash, days, emailStatus).Scan(&gen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, closedOrMissing(ctx, tx, id)
@@ -363,32 +367,85 @@ func (s *Store) RevokeInvite(ctx context.Context, id uuid.UUID) error {
 // ErrNotFound for an unknown or replaced token and InviteGoneError for an
 // invite that is expired, used or revoked.
 func (s *Store) LookupInvite(ctx context.Context, token string) (InviteDetails, error) {
+	_, d, err := s.lookupInvite(ctx, token)
+	if err != nil {
+		return InviteDetails{}, err
+	}
+	if d.State != InvitePending {
+		return InviteDetails{}, InviteGoneError{State: d.State}
+	}
+	d.SSO = s.oidc != nil
+	return d, nil
+}
+
+// lookupInvite returns the id and details of the invite a link's token
+// belongs to, in any state. It returns ErrNotFound for an unknown or replaced
+// token.
+func (s *Store) lookupInvite(ctx context.Context, token string) (uuid.UUID, InviteDetails, error) {
 	if !validHex64(token) {
-		return InviteDetails{}, ErrNotFound
+		return uuid.Nil, InviteDetails{}, ErrNotFound
 	}
 	hash := HashToken(token)
+	var id uuid.UUID
 	var d InviteDetails
 	var role string
 	var stored []byte
-	err := s.pool.QueryRow(ctx, `SELECT i.token_hash, i.email, i.role, i.can_publish, COALESCE(u.name, ''), i.expires_at, `+inviteStatusSQL+
+	err := s.pool.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, i.role, i.can_publish, COALESCE(u.name, ''), i.expires_at, `+inviteStatusSQL+
 		inviteFrom+` WHERE i.token_hash = $1`, hash[:]).
-		Scan(&stored, &d.Email, &role, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
+		Scan(&stored, &id, &d.Email, &role, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return InviteDetails{}, ErrNotFound
+		return uuid.Nil, InviteDetails{}, ErrNotFound
 	}
 	if err != nil {
-		return InviteDetails{}, err
+		return uuid.Nil, InviteDetails{}, err
 	}
 	// The index finds the row; the token is accepted only by a constant-time
 	// comparison, as in ResolveToken.
 	if constantTimeCompare(stored, hash[:]) != 1 {
-		return InviteDetails{}, ErrNotFound
+		return uuid.Nil, InviteDetails{}, ErrNotFound
 	}
 	d.Role = Role(role)
-	if d.State != InvitePending {
-		return InviteDetails{}, InviteGoneError{State: d.State}
+	return id, d, nil
+}
+
+// InviteRenewalNotifier tells inviter, inside tx, that the invitee at email
+// asked for a new invite.
+type InviteRenewalNotifier func(ctx context.Context, tx pgx.Tx, inviter uuid.UUID, email string) error
+
+// RequestNewInvite lets the holder of an expired invite link ask the inviter
+// for a new invite. notify runs once per expiry, in the transaction that
+// records the request; asking again does nothing more. It returns
+// ErrNotFound for an unknown token, ErrInviteNotExpired for a link that still
+// works and InviteGoneError for a used or revoked invite.
+func (s *Store) RequestNewInvite(ctx context.Context, token string, notify InviteRenewalNotifier) error {
+	id, d, err := s.lookupInvite(ctx, token)
+	if err != nil {
+		return err
 	}
-	return d, nil
+	switch d.State {
+	case "expired":
+	case InvitePending:
+		return ErrInviteNotExpired
+	default:
+		return InviteGoneError{State: d.State}
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var inviter *uuid.UUID
+		var email string
+		err := tx.QueryRow(ctx, `UPDATE user_invites SET renewal_requested_at = now()
+			WHERE id = $1 AND renewal_requested_at IS NULL
+				AND used_at IS NULL AND revoked_at IS NULL AND expires_at <= now()
+			RETURNING invited_by, email`, id).Scan(&inviter, &email)
+		// No row: asked before, or the invite changed since the lookup.
+		// Without an inviter there is nobody to tell.
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && inviter == nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return notify(ctx, tx, *inviter, email)
+	})
 }
 
 // AcceptInvite creates the invitee's account with the invite's email, role

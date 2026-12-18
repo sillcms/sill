@@ -137,6 +137,8 @@ POST /api/v1/admin/session/two-factor 1
 POST /api/v1/admin/password-reset/request 1
 POST /api/v1/admin/password-reset 1
 POST /api/v1/admin/invite/lookup 1
+POST /api/v1/admin/invite/request 1
+POST /api/v1/admin/invite/sso 1
 POST /api/v1/admin/invite/accept 1
 POST /api/v1/admin/email-change/confirm 1
 POST /api/v1/admin/security/two-factor 1

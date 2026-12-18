@@ -58,6 +58,9 @@ const SSO_MESSAGES: Record<string, string> = {
   two_factor_setup_required:
     'Your role needs two-step verification. Sign in with your password once to set it up.',
   account_unavailable: 'This account cannot sign in. Ask an administrator.',
+  invite_email_mismatch:
+    'SSO email does not match the invite. Sign in to your provider with the invited email, or open your invite link again and set a password.',
+  invite_unavailable: 'This invite was used, revoked or expired. Ask the administrator who invited you for a new one.',
   failed: 'Sign-in with the provider failed. Try again.',
 };
 

@@ -1,12 +1,16 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/notifications"
 	"gocms/api/internal/sitecache"
 )
 
@@ -134,6 +138,57 @@ func registerInviteAcceptRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, inv)
+	})
+	// request tells the inviter of an expired invite that the invitee wants
+	// a new one.
+	app.Post("/api/v1/admin/invite/request", func(c fiber.Ctx) error {
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
+		in, err := bindBody[tokenInput](c)
+		if err != nil {
+			return err
+		}
+		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
+			return err
+		}
+		notify := func(ctx context.Context, tx pgx.Tx, inviter uuid.UUID, email string) error {
+			_, err := d.Notifications.Notify(ctx, tx, inviter, notifications.New{
+				Event: notifications.EventInviteRenewal,
+				Title: "New invite requested",
+				Body:  email + " asked for a new invite because theirs has expired.",
+				Link:  "/users?tab=invites",
+			})
+			return err
+		}
+		if err := d.Auth.RequestNewInvite(c.Context(), in.Token, notify); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusAccepted)
+	})
+	// sso starts single sign-on that accepts the invite. It answers with the
+	// provider's URL for the admin to navigate to, so the token stays in the
+	// body; the binding cookie set here comes back on the callback.
+	app.Post("/api/v1/admin/invite/sso", func(c fiber.Ctx) error {
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
+		if d.Auth.OIDCProviderName() == "" {
+			return fiber.ErrNotFound
+		}
+		in, err := bindBody[tokenInput](c)
+		if err != nil {
+			return err
+		}
+		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
+			return err
+		}
+		start, err := d.Auth.StartOIDCInviteSignIn(c.Context(), in.Token)
+		if err != nil {
+			return err
+		}
+		setOIDCBindingCookie(c, d, start.Binding)
+		return sendData(c, fiber.StatusOK, fiber.Map{"url": start.URL})
 	})
 	app.Post("/api/v1/admin/invite/accept", func(c fiber.Ctx) error {
 		if c.Get(auth.CSRFHeader) == "" {

@@ -43,17 +43,7 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return fail(oidcFailureReason(c, err))
 		}
-		c.Cookie(&fiber.Cookie{
-			Name:     auth.OIDCBindingCookieName,
-			Value:    start.Binding,
-			Path:     oidcCookiePath,
-			MaxAge:   int(auth.OIDCStateLifetime.Seconds()),
-			HTTPOnly: true,
-			Secure:   secureSessionCookie(c, d),
-			// Lax, so the cookie comes back on the provider's top-level
-			// redirect to the callback.
-			SameSite: fiber.CookieSameSiteLaxMode,
-		})
+		setOIDCBindingCookie(c, d, start.Binding)
 		return c.Redirect().Status(fiber.StatusSeeOther).To(start.URL)
 	})
 
@@ -90,6 +80,22 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 			return c.Redirect().Status(fiber.StatusSeeOther).To(d.Auth.OIDCTwoFactorURL(result.ReturnTo))
 		}
 		return c.Redirect().Status(fiber.StatusSeeOther).To(result.ReturnTo)
+	})
+}
+
+// setOIDCBindingCookie ties a started sign-in to this browser until the
+// callback.
+func setOIDCBindingCookie(c fiber.Ctx, d Deps, binding string) {
+	c.Cookie(&fiber.Cookie{
+		Name:     auth.OIDCBindingCookieName,
+		Value:    binding,
+		Path:     oidcCookiePath,
+		MaxAge:   int(auth.OIDCStateLifetime.Seconds()),
+		HTTPOnly: true,
+		Secure:   secureSessionCookie(c, d),
+		// Lax, so the cookie comes back on the provider's top-level
+		// redirect to the callback.
+		SameSite: fiber.CookieSameSiteLaxMode,
 	})
 }
 

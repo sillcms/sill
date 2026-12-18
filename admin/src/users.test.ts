@@ -237,6 +237,11 @@ describe('inviteDeadEnd', () => {
   test('a closed invite names its state', () => {
     expect(inviteDeadEnd(new ApiError(410, 'gone', undefined, [], { state: 'revoked' }))?.title).toBe('This invite was revoked');
   });
+  test('only an expired invite can ask for a new one', () => {
+    expect(inviteDeadEnd(new ApiError(410, 'gone', undefined, [], { state: 'expired' }))?.expired).toBe(true);
+    expect(inviteDeadEnd(new ApiError(410, 'gone', undefined, [], { state: 'used' }))?.expired).toBe(false);
+    expect(inviteDeadEnd(new ApiError(404, 'not found'))?.expired).toBe(false);
+  });
   test('a validation error stays on the form', () => {
     expect(inviteDeadEnd(new ApiError(422, 'invalid', 'password'))).toBeNull();
     expect(inviteDeadEnd(new Error('offline'))).toBeNull();
