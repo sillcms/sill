@@ -16,6 +16,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **WordPress import:** posts, pages, authors, categories and tags; media; navigation menus; permalinks preserved with 301 redirects; Gutenberg blocks converted to Portable Text; scans run in resumable passes.
 - **Admin screens:** Home dashboard, review screen comparing a draft with the live entry, account security for two-step sign-in and passkeys, site settings, languages, invites, and the redesigned entry list, entry editor and media library.
 - **Accounts:** user invitations, password reset and change with policy rules, and single sign-on with OpenID Connect.
+- **Invitations:** join from an invite with single sign-on when the provider's verified email matches the invite, and ask the inviter for a new invite when the link has expired.
 - **Shared page cache** on Redis or Valkey for more than one API instance.
 - **Trash retention:** trashed entries are deleted after 30 days, with a countdown in the admin.
 - **MCP:** a `search_entries` tool over the entry full-text index.
@@ -43,3 +44,4 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - An invite from an administrator who was demoted while the request ran is refused.
 - `GET /api/v1/admin/session` returns `can_publish`, the caller's effective permission, and the editor hides Publish, Publish now and Schedule when publishing was withdrawn from the user or their token lacks a publish scope.
 - Demoting an administrator revokes the pending invites they sent. On upgrade, pending invites sent by users who are no longer administrators or are deactivated are revoked.
+- Single sign-on from an invite is refused if the invite link was replaced after the sign-in started.
