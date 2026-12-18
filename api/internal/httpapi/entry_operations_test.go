@@ -438,6 +438,60 @@ func TestBulkFollowsTokenScopes(t *testing.T) {
 	}
 }
 
+func TestSingleEntryRoutesAcceptAnyOnlyScopes(t *testing.T) {
+	app, pool := newApp(t)
+	testdb.Reset(t, pool)
+	editor := opsUser(t, pool, "editor")
+	writer := opsUser(t, pool, "author")
+	own := opsEntry(t, app, writer, "any-scopes", nil)
+	base := "/api/v1/admin/entries/" + own.String()
+
+	editAny := scopedToken(t, pool, editor.id, auth.CapEntriesEditAny)
+	readOnly := scopedToken(t, pool, editor.id, auth.CapEntriesRead)
+	put := map[string]any{"type": "post", "slug": "any-scopes", "lang": "en", "title": "Changed",
+		"body": []any{map[string]any{"_type": "block", "_key": "a", "style": "normal",
+			"children": []any{map[string]any{"_type": "span", "_key": "b", "text": "x"}}}}}
+	if status, raw := opsJSON(t, app, http.MethodPut, base, readOnly, put); status != fiber.StatusForbidden {
+		t.Fatalf("PUT entry with an entries:read-only token = %d %s, want 403", status, raw)
+	}
+	body, err := json.Marshal(put)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPut, base, strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+editAny)
+	req.Header.Set("If-Match", `"1"`)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("PUT another user's entry with an entries:edit_any-only token = %d, want 200", resp.StatusCode)
+	}
+	status, raw := opsJSON(t, app, http.MethodPut, base+"/assignees", editAny, map[string]any{"user_id": editor.id})
+	if status == fiber.StatusForbidden {
+		t.Fatalf("PUT assignees with an entries:edit_any-only token = %d %s, want it past the route guard", status, raw)
+	}
+
+	publishAny := scopedToken(t, pool, editor.id, auth.CapEntriesPublishAny)
+	if status, raw := opsJSON(t, app, http.MethodPost, base+"/status", readOnly, map[string]any{"status": "published"}); status != fiber.StatusForbidden {
+		t.Fatalf("status with an entries:read-only token = %d %s, want 403", status, raw)
+	}
+	if status, raw := opsJSON(t, app, http.MethodPost, base+"/status", publishAny, map[string]any{"status": "published"}); status != fiber.StatusOK {
+		t.Fatalf("status with an entries:publish_any-only token = %d %s, want 200", status, raw)
+	}
+
+	deleteAny := scopedToken(t, pool, editor.id, auth.CapEntriesDeleteAny)
+	if status, raw := opsJSON(t, app, http.MethodDelete, base, readOnly, nil); status != fiber.StatusForbidden {
+		t.Fatalf("DELETE entry with an entries:read-only token = %d %s, want 403", status, raw)
+	}
+	if status, raw := opsJSON(t, app, http.MethodDelete, base, deleteAny, nil); status != fiber.StatusNoContent {
+		t.Fatalf("DELETE another user's entry with an entries:delete_any-only token = %d %s, want 204", status, raw)
+	}
+}
+
 func TestBulkAddTagKeepsEntryVersion(t *testing.T) {
 	notifier := &testdb.Notifier{}
 	app, pool := newApp(t, func(d *httpapi.Deps) { d.Store = content.NewStore(d.Pool, notifier) })
