@@ -160,7 +160,8 @@ const KindTagsOnly = "tags_only"
 // purge of a change an earlier run took, so the worker records it as
 // KindCachePurge, which history lists only when it fails. It is separate from
 // KindTagsOnly so a purge that has no earlier run to repeat, such as a cache
-// clear, still runs as a retryable publish.
+// clear, still runs as a retryable publish: KindTagsOnly leaves a marker too,
+// which no run counts or names but which keeps a batch from being a re-purge.
 const KindRepurge = "repurge"
 
 // Change is the write a pending publish records. A nil ActorID is the system;
@@ -248,16 +249,15 @@ func pathTagsOnly(tags []string) bool {
 }
 
 // RecordPublicChangeTx records tags and one change without queueing a publish
-// job. A write with no explicit change is recorded as an unnamed publish.
+// job. A write with no explicit change is recorded as an unnamed publish. A
+// KindTagsOnly write leaves a marker that is neither counted nor named, so a
+// run that drains it with a KindRepurge marker is not taken for a re-purge.
 func RecordPublicChangeTx(ctx context.Context, tx pgx.Tx, tags []string, changes ...Change) error {
 	if err := RecordTagsTx(ctx, tx, tags); err != nil {
 		return err
 	}
 	change := Change{Kind: KindPublish}
 	if len(changes) > 0 {
-		if changes[0].Kind == KindTagsOnly {
-			return nil
-		}
 		change = changes[0]
 		if change.Kind == KindRepurge {
 			change = Change{Kind: KindRepurge}
@@ -803,15 +803,22 @@ func payloadTagsOnly(addressPurge bool, tags []payloadTag) bool {
 // describeRun picks a run's kind, actor and summary from its changes. The
 // newest change names them; an unnamed newest change becomes a count because
 // writes that cannot name themselves yet still count once each. KindRepurge
-// markers are left out; a run of nothing else is a cache purge.
+// and KindTagsOnly markers are left out; a run of KindRepurge markers alone is
+// a cache purge, but one that also drained a KindTagsOnly write has tags no
+// earlier run lists, so it stays a retryable publish.
 func describeRun(reason string, changes []pendingChange, tags []payloadTag) Change {
 	counted := make([]pendingChange, 0, len(changes))
+	tagsOnly := false
 	for _, c := range changes {
-		if c.Kind != KindRepurge {
+		switch c.Kind {
+		case KindRepurge:
+		case KindTagsOnly:
+			tagsOnly = true
+		default:
 			counted = append(counted, c)
 		}
 	}
-	if len(counted) == 0 && len(changes) != 0 && reason != "manual" {
+	if len(counted) == 0 && len(changes) != 0 && !tagsOnly && reason != "manual" {
 		return Change{Kind: KindCachePurge, Summary: "Purged cached pages again"}
 	}
 	changes = counted
