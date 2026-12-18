@@ -187,10 +187,11 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 		tokenHash = h[:]
 	}
 	inv, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
-		// The share lock waits out a deactivation or delete in flight, so an
-		// invite cannot slip in after that revoked the inviter's invites.
+		// The share lock waits out a deactivation, demotion or delete in
+		// flight, so an invite cannot slip in after that revoked the inviter's
+		// invites or took away their role.
 		var active bool
-		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, inviter).Scan(&active)
+		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 AND deactivated_at IS NULL AND role = 'administrator' FOR SHARE`, inviter).Scan(&active)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Invite{}, ErrInvalidToken
 		}

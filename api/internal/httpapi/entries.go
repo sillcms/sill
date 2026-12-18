@@ -251,7 +251,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusCreated, e)
 	})
-	adm.Put("/entries/:id", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+	adm.Put("/entries/:id", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -279,7 +279,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return entryWithETag(c, e)
 	})
-	adm.Post("/entries/:id/status", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
+	adm.Post("/entries/:id/status", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -321,7 +321,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, e)
 	})
-	adm.Put("/entries/:id/assignees", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+	adm.Put("/entries/:id/assignees", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
 		id, err := assignableEntryID(c, d)
 		if err != nil {
 			return err
@@ -337,7 +337,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, a)
 	})
-	adm.Delete("/entries/:id/assignees/:userId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+	adm.Delete("/entries/:id/assignees/:userId", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
 		id, err := assignableEntryID(c, d)
 		if err != nil {
 			return err
@@ -353,7 +353,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, a)
 	})
-	adm.Delete("/entries/:id", auth.Require(auth.CapEntriesDeleteOwn), func(c fiber.Ctx) error {
+	adm.Delete("/entries/:id", auth.RequireAny(auth.CapEntriesDeleteOwn, auth.CapEntriesDeleteAny), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err

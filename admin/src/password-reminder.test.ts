@@ -27,6 +27,7 @@ function profile(due: boolean, ageDays: number | null, id = 'u1'): Profile {
     email_managed_by: null,
     password_change_due: due,
     password_age_days: ageDays,
+    can_publish: true,
   };
 }
 

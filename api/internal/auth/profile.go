@@ -21,7 +21,11 @@ type Profile struct {
 	TimeZone      string     `json:"time_zone"`
 	Theme         string     `json:"theme"`
 	AvatarMediaID *uuid.UUID `json:"avatar_media_id"`
-	AvatarURL     *string    `json:"avatar_url"`
+	// CanPublish is the effective permission: true when the user holds
+	// entries:publish_any or entries:publish_own after the withdrawal rule. It
+	// differs from the stored flag the users list returns.
+	CanPublish bool    `json:"can_publish"`
+	AvatarURL  *string `json:"avatar_url"`
 	// EmailManagedBy names the identity provider that owns the address; the
 	// user cannot change it here while it is set.
 	EmailManagedBy *string `json:"email_managed_by"`
@@ -63,12 +67,12 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 	var changeEveryDays int
 	var now time.Time
 	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, u.updated_at,
-			u.display_name, u.time_zone, u.theme, u.avatar_media_id, m.storage_key, u.email_managed_by,
+			u.display_name, u.time_zone, u.theme, u.avatar_media_id, m.storage_key, u.email_managed_by, NOT u.can_publish,
 			CASE WHEN u.password_hash IS NULL THEN NULL ELSE u.password_changed_at END,
 			COALESCE((SELECT change_every_days FROM password_policy WHERE id = true), 0), now()
 		FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id
 		WHERE u.id = $1`, userID).Scan(&p.ID, &p.Email, &p.Name, &role, &p.CreatedAt, &p.UpdatedAt,
-		&p.DisplayName, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy,
+		&p.DisplayName, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy, &p.PublishingWithdrawn,
 		&passwordChangedAt, &changeEveryDays, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Profile{}, ErrNotFound
@@ -77,6 +81,7 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 		return Profile{}, err
 	}
 	p.Role = Role(role)
+	p.CanPublish = p.Has(CapEntriesPublishAny) || p.Has(CapEntriesPublishOwn)
 	if due, days := PasswordChangeDue(passwordChangedAt, changeEveryDays, now); due {
 		p.PasswordChangeDue = true
 		p.PasswordAgeDays = &days

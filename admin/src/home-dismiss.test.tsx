@@ -33,6 +33,7 @@ test('a failed dismiss tells the user and leaves the checklist for another try',
     email_managed_by: null,
     password_change_due: false,
     password_age_days: null,
+    can_publish: true,
   } satisfies Profile);
   client.setQueryData(homeKeys.setup(), {
     items: [{ key: 'invite', done: false, link: null }],

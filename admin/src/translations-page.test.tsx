@@ -38,6 +38,7 @@ test('an author sees the translations notice without a request the API would ref
     email_managed_by: null,
     password_change_due: false,
     password_age_days: null,
+    can_publish: true,
   });
   const component = TranslationsRoute.options.component;
   if (!component) throw new Error('the translations route has no component');

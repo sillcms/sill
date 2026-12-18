@@ -82,20 +82,25 @@ describe('robots', () => {
 
 describe('canSharePreview', () => {
   test('follows the preview link API', () => {
-    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', role: 'contributor' })).toBe(true);
-    expect(canSharePreview({ author_id: 'u1', status: 'published' }, { id: 'u1', role: 'contributor' })).toBe(false);
-    expect(canSharePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', role: 'author' })).toBe(false);
-    expect(canSharePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', role: 'editor' })).toBe(true);
+    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', role: 'contributor', can_publish: true })).toBe(true);
+    expect(canSharePreview({ author_id: 'u1', status: 'published' }, { id: 'u1', role: 'contributor', can_publish: true })).toBe(false);
+    expect(canSharePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', role: 'author', can_publish: true })).toBe(false);
+    expect(canSharePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', role: 'editor', can_publish: true })).toBe(true);
   });
 });
 
 describe('canPublish', () => {
   const own = { author_id: 'u1' };
   test('follows the API roles', () => {
-    expect(canPublish(own, { id: 'u2', role: 'editor' })).toBe(true);
-    expect(canPublish(own, { id: 'u1', role: 'author' })).toBe(true);
-    expect(canPublish(own, { id: 'u2', role: 'author' })).toBe(false);
-    expect(canPublish(own, { id: 'u1', role: 'contributor' })).toBe(false);
+    expect(canPublish(own, { id: 'u2', role: 'editor', can_publish: true })).toBe(true);
+    expect(canPublish(own, { id: 'u1', role: 'author', can_publish: true })).toBe(true);
+    expect(canPublish(own, { id: 'u2', role: 'author', can_publish: true })).toBe(false);
+    expect(canPublish(own, { id: 'u1', role: 'contributor', can_publish: true })).toBe(false);
+  });
+  test('is false when the session says publishing was withdrawn', () => {
+    expect(canPublish(own, { id: 'u2', role: 'editor', can_publish: false })).toBe(false);
+    expect(canPublish(own, { id: 'u1', role: 'author', can_publish: false })).toBe(false);
+    expect(canPublish(own, { id: 'u2', role: 'editor', can_publish: true })).toBe(true);
   });
 });
 

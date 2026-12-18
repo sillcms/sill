@@ -126,6 +126,29 @@ func TestADeactivatedInviterCannotCreateAnInvite(t *testing.T) {
 	}
 }
 
+func TestADemotedInviterCannotCreateAnInvite(t *testing.T) {
+	store := NewStore(testdb.Open(t))
+	ctx := t.Context()
+	sender, err := store.CreateUser(ctx, "demoted-sender@example.test", "Sender", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The route guard saw an administrator; another administrator demotes the
+	// sender before the invite transaction runs.
+	if _, err := store.pool.Exec(ctx, `UPDATE users SET role = 'editor' WHERE id = $1`, sender.ID); err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	in := InviteInput{Email: "after-demotion@example.test", Role: "editor", SendEmail: &off}
+	if _, _, err := store.CreateInvite(ctx, sender.ID, in); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("create by a demoted inviter = %v, want ErrInvalidToken", err)
+	}
+	var n int
+	if err := store.pool.QueryRow(ctx, `SELECT count(*) FROM user_invites WHERE email = $1`, in.Email).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("invites stored = %d (%v), want 0", n, err)
+	}
+}
+
 func TestConcurrentAcceptsCreateOneUser(t *testing.T) {
 	pool := testdb.Open(t)
 	store := NewStore(pool)
