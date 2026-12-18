@@ -1,4 +1,4 @@
-import { noop, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { keepPreviousData, noop, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { z } from 'zod';
@@ -14,8 +14,9 @@ import { Tabs } from '../../../ui/Tabs';
 
 export const Route = createFileRoute('/_app/releases/')({
   validateSearch: z.object({ status: z.enum(RELEASE_TABS).default('open').catch('open') }),
-  loader: ({ context }) => {
-    void context.queryClient.query(releaseListQuery).catch(noop);
+  loaderDeps: ({ search }) => ({ status: search.status }),
+  loader: ({ context, deps }) => {
+    void context.queryClient.query(releaseListQuery(deps.status)).catch(noop);
   },
   component: ReleasesPage,
 });
@@ -32,13 +33,14 @@ function ReleasesPage() {
   const { status } = Route.useSearch();
   const navigate = Route.useNavigate();
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const list = useQuery(releaseListQuery);
+  const list = useQuery({ ...releaseListQuery(status), placeholderData: keepPreviousData });
   const time = useReleaseTime();
   const { zone } = useReleaseZone();
   const [creating, setCreating] = useState(false);
   const mayCreate = can(me, 'entries:edit_own');
+  // The previous tab's rows stay up while this tab loads, so filter them out.
   const rows = (list.data?.data ?? []).filter((r) => inTab(r, status));
-  const none = list.data !== undefined && list.data.data.length === 0;
+  const none = tabCount(list.data?.counts, 'all') === 0;
 
   return (
     <Page label="Releases" className="pg-stack">
@@ -86,7 +88,7 @@ function ReleasesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {list.isPending && <SkeletonRows cols={5} />}
+                  {(list.isPending || (list.isPlaceholderData && rows.length === 0)) && <SkeletonRows cols={5} />}
                   {rows.map((release) => (
                     <tr key={release.id}>
                       <td>
@@ -118,7 +120,7 @@ function ReleasesPage() {
                   ))}
                 </tbody>
               </Table>
-              {list.data && rows.length === 0 && <EmptyState title={`No ${TAB_WORDS[status].toLowerCase()} releases.`} />}
+              {list.data && !list.isPlaceholderData && rows.length === 0 && <EmptyState title={`No ${TAB_WORDS[status].toLowerCase()} releases.`} />}
             </div>
           )}
           <p className="pg-mut rl-foot">Times are {zone}. A release publishes all its entries at once, or none of them.</p>

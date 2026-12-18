@@ -22,8 +22,13 @@ const TONES: Record<ReleaseStatus, BadgeTone> = {
   failed: 'err',
 };
 
-const NameSchema = z.object({
-  name: z.string().trim().min(1, 'Give the release a name.').max(200, 'Use at most 200 characters.'),
+export const NameSchema = z.object({
+  // The API counts characters as code points, so an emoji counts once.
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Give the release a name.')
+    .refine((name) => [...name].length <= 200, 'Use at most 200 characters.'),
 });
 type NameValues = z.infer<typeof NameSchema>;
 

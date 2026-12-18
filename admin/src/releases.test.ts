@@ -1,22 +1,12 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 import { canAddToRelease } from './editor/view';
-import { inTab, joinable, mayManage, mayPublishAll, mayRemove, readiness, type Release, tabCount } from './releases';
-import { holder, withoutPublishing } from './test-capabilities';
+import { NameSchema } from './release-ui';
+import { fetchReleases, inTab, mayChooseVersion, mayManage, mayRemove, readiness, type Release, tabCount } from './releases';
+import { holder } from './test-capabilities';
 
 const ME = 'me';
 const as = (role: string) => ({ ...holder(role), id: ME });
-
-describe('mayPublishAll', () => {
-  // The API hides other people's entries from a user without edit_any, so
-  // only publish_any proves the user may publish every entry.
-  test('only a user who may publish any entry sees Publish now and Schedule', () => {
-    expect(mayPublishAll(as('editor'))).toBe(true);
-    expect(mayPublishAll(as('author'))).toBe(false);
-    expect(mayPublishAll(as('contributor'))).toBe(false);
-    expect(mayPublishAll(withoutPublishing('editor'))).toBe(false);
-  });
-});
 
 describe('mayRemove and mayManage', () => {
   const mine = { owner_id: ME };
@@ -27,6 +17,12 @@ describe('mayRemove and mayManage', () => {
     expect(mayRemove(as('author'), theirs, 'published')).toBe(true);
     expect(mayRemove(as('contributor'), theirs, 'draft')).toBe(true);
     expect(mayRemove(as('contributor'), theirs, 'published')).toBe(false);
+  });
+  test('owning the release does not let a contributor choose the version of a published entry', () => {
+    expect(mayRemove(as('contributor'), mine, 'published')).toBe(true);
+    expect(mayChooseVersion(as('contributor'), 'published')).toBe(false);
+    expect(mayChooseVersion(as('contributor'), 'draft')).toBe(true);
+    expect(mayChooseVersion(as('editor'), 'published')).toBe(true);
   });
   test('only the owner or an editor may rename or delete', () => {
     expect(mayManage(as('author'), mine)).toBe(true);
@@ -54,8 +50,46 @@ describe('list tabs', () => {
   });
   test('only open and scheduled releases take new entries', () => {
     const all: Array<Pick<Release, 'status'>> = (['open', 'scheduled', 'publishing', 'published', 'failed'] as const).map((status) => ({ status }));
-    expect(joinable(all).map((x) => x.status)).toEqual(['open', 'scheduled']);
+    expect(all.filter((r) => inTab(r, 'joinable')).map((x) => x.status)).toEqual(['open', 'scheduled']);
   });
+});
+
+describe('fetchReleases', () => {
+  const release = (n: number, status: Release['status']): Release => ({
+    id: `r${n}`,
+    name: `R${n}`,
+    status,
+    entry_count: 0,
+    ready_count: 0,
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+  });
+  // 100 newer published releases, then the one open release.
+  const all = [...Array.from({ length: 100 }, (_, i) => release(i, 'published')), release(100, 'open')];
+  const counts = { open: 1, scheduled: 0, publishing: 0, published: 100, failed: 0 };
+  const pages = (offsets: number[]) => async (offset: number) => {
+    offsets.push(offset);
+    return { data: all.slice(offset, offset + 100), counts };
+  };
+  test('an open release behind 100 newer ones is reached on the next page', async () => {
+    const offsets: number[] = [];
+    const open = await fetchReleases('open', pages(offsets));
+    expect(open.data.map((r) => r.id)).toEqual(['r100']);
+    expect(offsets).toEqual([0, 100]);
+    expect((await fetchReleases('joinable', pages([]))).data.map((r) => r.id)).toEqual(['r100']);
+  });
+  test('stops once the tab holds every release counts names', async () => {
+    const offsets: number[] = [];
+    const published = await fetchReleases('published', pages(offsets));
+    expect(published.data).toHaveLength(100);
+    expect(offsets).toEqual([0]);
+  });
+});
+
+test('a release name counts emoji as one character each, as the API does', () => {
+  expect(NameSchema.safeParse({ name: '🎉'.repeat(200) }).success).toBe(true);
+  expect(NameSchema.safeParse({ name: '🎉'.repeat(201) }).success).toBe(false);
+  expect(NameSchema.safeParse({ name: '   ' }).success).toBe(false);
 });
 
 test('readiness reads as the list shows it', () => {

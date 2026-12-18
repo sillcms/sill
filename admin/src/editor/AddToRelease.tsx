@@ -1,14 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { errorText } from '../api';
 import { ReleaseNameDialog, StatusBadge, useReleaseTime } from '../release-ui';
-import { addToRelease, createRelease, joinable, type Release, releaseKeys, releaseListQuery, removeFromRelease } from '../releases';
+import { addToRelease, createRelease, type Release, releaseKeys, releaseListQuery, releaseQuery, removeFromRelease } from '../releases';
 import { closeToast, showToast } from '../toast';
 import { Button } from '../ui/Button';
 import { Dialog, DialogClose } from '../ui/Overlay';
 
 // The editor's "Add to release": the open and scheduled releases, or a new one.
-// The confirmation toast carries Undo, which takes the entry out again.
+// The confirmation toast carries Undo, which takes the entry out again, only
+// when the entry was not in that release before.
 export function AddToReleaseDialog({
   entryId,
   title,
@@ -21,7 +22,14 @@ export function AddToReleaseDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const list = useQuery({ ...releaseListQuery, enabled: open });
+  const list = useQuery({ ...releaseListQuery('joinable'), enabled: open });
+  const releases = list.data?.data ?? [];
+  // The list carries no entries, so the details show which release already
+  // holds this entry; adding it there again would only re-pin it.
+  const details = useQueries({ queries: releases.map((r) => ({ ...releaseQuery(r.id), enabled: open })) });
+  const holding = new Set(
+    details.flatMap((d) => (d.data?.entries?.some((e) => e.entry_id === entryId) ? [d.data.id] : [])),
+  );
   const time = useReleaseTime();
   const [naming, setNaming] = useState(false);
   const refresh = (id: string) =>
@@ -36,8 +44,12 @@ export function AddToReleaseDialog({
       showToast(`Removed from ${release.name}`);
     },
   });
-  function added(release: Release) {
+  function added(release: Release, joined: boolean) {
     void refresh(release.id);
+    if (!joined) {
+      showToast(`Updated in ${release.name} to the latest version`);
+      return;
+    }
     const id = `release-add-${release.id}-${entryId}`;
     showToast(
       `Added to ${release.name}`,
@@ -52,15 +64,20 @@ export function AddToReleaseDialog({
     );
   }
   const add = useMutation({
-    mutationFn: (release: Release) => addToRelease(release.id, entryId),
+    mutationFn: async (release: Release) => {
+      // Read the release fresh: the marks in the picker may be stale, and
+      // Undo must never remove an entry the release held before.
+      const before = await queryClient.fetchQuery({ ...releaseQuery(release.id), staleTime: 0 });
+      const joined = !(before.entries ?? []).some((e) => e.entry_id === entryId);
+      return { release: await addToRelease(release.id, entryId), joined };
+    },
     meta: { errorToast: false },
-    onSuccess: (release) => {
+    onSuccess: ({ release, joined }) => {
       onOpenChange(false);
-      added(release);
+      added(release, joined);
     },
     onError: (err) => showToast(`Not added: ${errorText(err)}`),
   });
-  const releases = joinable(list.data?.data ?? []);
   return (
     <>
       <Dialog
@@ -82,9 +99,15 @@ export function AddToReleaseDialog({
           {list.isError && <li className="pg-mut">Could not load releases.</li>}
           {releases.map((release) => (
             <li key={release.id}>
-              <button type="button" className="rl-pick-btn" disabled={add.isPending} onClick={() => add.mutate(release)}>
+              <button type="button" className="rl-pick-btn" disabled={add.isPending || holding.has(release.id)} onClick={() => add.mutate(release)}>
                 <span className="rl-pick-name">{release.name}</span>
-                {release.publish_at ? <span className="pg-mut">{time(release.publish_at)}</span> : <StatusBadge status={release.status} />}
+                {holding.has(release.id) ? (
+                  <span className="pg-mut">Already in it</span>
+                ) : release.publish_at ? (
+                  <span className="pg-mut">{time(release.publish_at)}</span>
+                ) : (
+                  <StatusBadge status={release.status} />
+                )}
               </button>
             </li>
           ))}
@@ -121,7 +144,7 @@ export function AddToReleaseDialog({
               return;
             }
             setNaming(false);
-            added(release);
+            added(release, true);
           }}
         />
       )}
