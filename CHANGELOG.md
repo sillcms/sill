@@ -30,6 +30,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Page responses send `stale-if-error`, so a CDN can keep serving a page while the front door answers with errors or not at all.
 - Edit, status, assignee and delete routes for a single entry accept a token with only the matching `_any` scope, as bulk actions already did.
 - `GET /api/v1/admin/session` also returns `capabilities` and `edits_own_published`. The admin decides which actions to show from them (preview links, each Publishing page section, Quick edit) instead of from role names, so it matches what the API allows for that role and token.
+- Each upload is stored under its own new storage key, so a file recreated with the same id never shares a key with the one it replaced.
 
 ### Removed
 
@@ -45,3 +46,5 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - `GET /api/v1/admin/session` returns `can_publish`, the caller's effective permission, and the editor hides Publish, Publish now and Schedule when publishing was withdrawn from the user or their token lacks a publish scope.
 - Demoting an administrator revokes the pending invites they sent. On upgrade, pending invites sent by users who are no longer administrators or are deactivated are revoked.
 - Single sign-on from an invite is refused if the invite link was replaced after the sign-in started.
+- Deleting a media file removes the stored object and purges caches in a retried job queued with the delete, so a storage failure no longer leaves the file publicly reachable while the API reports it deleted.
+- A cache clear that runs in the same deploy batch as a media re-purge stays retryable, so a failed publish no longer leaves its addresses cached.
