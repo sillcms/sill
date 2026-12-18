@@ -366,12 +366,20 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 		return OIDCResult{}, ErrOIDCState
 	}
 	parts := strings.Split(opened, " ")
-	if len(parts) != 3 {
+	// States sealed before invite sign-in existed have two fields; only an
+	// invite sign-in needs the third, the token hash.
+	if len(parts) != 2 && len(parts) != 3 {
 		return OIDCResult{}, ErrOIDCState
 	}
 	verifier, nonce := parts[0], parts[1]
-	inviteHash, err := hex.DecodeString(parts[2])
-	if err != nil {
+	var inviteHash []byte
+	if len(parts) == 3 {
+		inviteHash, err = hex.DecodeString(parts[2])
+		if err != nil {
+			return OIDCResult{}, ErrOIDCState
+		}
+	}
+	if inviteID != nil && len(inviteHash) == 0 {
 		return OIDCResult{}, ErrOIDCState
 	}
 

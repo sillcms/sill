@@ -495,3 +495,61 @@ func TestResetRestoresOIDCPolicy(t *testing.T) {
 		t.Errorf("sign-in states after Reset = %d, %v; want 0", states, err)
 	}
 }
+
+// resealState rewrites the sealed payload of a pending sign-in state, the way
+// an older build or a damaged row would have left it.
+func resealState(t *testing.T, store *Store, pool *pgxpool.Pool, state string, edit func(fields []string) []string) {
+	t.Helper()
+	hash := HashToken(state)
+	var sealed string
+	if err := pool.QueryRow(t.Context(), `SELECT sealed FROM oidc_sign_in_states WHERE state_hash = $1`, hash[:]).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.oidc.sealer.Open(sealed, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := store.oidc.sealer.Seal(strings.Join(edit(strings.Split(opened, " ")), " "), hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE oidc_sign_in_states SET sealed = $2 WHERE state_hash = $1`, hash[:], next); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOIDCSignInStartedOnThePreviousVersionStillCompletes(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+	state, start := startOIDC(t, store, "/")
+	// The previous format sealed only the verifier and the nonce.
+	resealState(t, store, pool, state, func(f []string) []string { return f[:2] })
+	p.Issue(start.URL, "code-1", nil)
+	if _, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-1", LoginMetadata{}); err != nil {
+		t.Fatalf("two-field state: %v, want a completed sign-in", err)
+	}
+}
+
+func TestOIDCInviteStateWithoutTheTokenHashIsRefused(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+	admin, err := store.CreateUser(t.Context(), "sso-admin@example.test", "SSO Admin", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := copiedInvite(t, store, admin.ID, "ada@example.test")
+	start, err := store.StartOIDCInviteSignIn(t.Context(), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(start.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := u.Query().Get("state")
+	resealState(t, store, pool, state, func(f []string) []string { return f[:2] })
+	p.Issue(start.URL, "code-1", nil)
+	if _, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-1", LoginMetadata{}); !errors.Is(err, ErrOIDCState) {
+		t.Fatalf("invite state without a hash err = %v, want ErrOIDCState", err)
+	}
+}
