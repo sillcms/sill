@@ -23,9 +23,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Changed
 
-- New row IDs are time-ordered v7 UUIDs.
+- New row IDs are time-ordered v7 UUIDs, except media rows created by a signed upload, which keep random IDs so the upload address can't be guessed.
 - Signed-in and preview responses are always private, and private responses strip CDN-specific cache headers.
-- Resized images stay in the front door's cache for the browser's year, and the CDN receives `stale-if-error`.
+- Resized images are cached for a year (`max-age=31536000`).
+- Page responses send `stale-if-error`, so a CDN can keep serving a page while the front door answers with errors or not at all.
 
 ### Removed
 
