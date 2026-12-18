@@ -30,6 +30,7 @@ export const releaseKeys = {
   list: (status: ReleaseFilter) => [...releaseKeys.lists(), { status }] as const,
   detail: (id: string) => [...releaseKeys.all, 'detail', id] as const,
   compare: (id: string, entryId: string) => [...releaseKeys.detail(id), 'compare', entryId] as const,
+  forEntry: (entryId: string) => [...releaseKeys.all, 'entry', entryId] as const,
 };
 
 const PAGE = 100;
@@ -69,6 +70,13 @@ export const compareQuery = (id: string, entryId: string) =>
       (await api<{ data: ReleaseComparison }>(`/releases/${id}/entries/${entryId}/compare`, { signal })).data,
   });
 
+// The open and scheduled releases holding one entry: at most one.
+export const entryReleasesQuery = (entryId: string) =>
+  queryOptions({
+    queryKey: releaseKeys.forEntry(entryId),
+    queryFn: async ({ signal }) => (await api<{ data: Release[] }>(`/entries/${entryId}/releases`, { signal })).data,
+  });
+
 const json = (method: string, body?: unknown): RequestInit => ({
   method,
   ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -78,8 +86,12 @@ export const createRelease = async (name: string) => (await api<{ data: Release 
 export const renameRelease = async (id: string, name: string) =>
   (await api<{ data: Release }>(`/releases/${id}`, json('PATCH', { name }))).data;
 export const deleteRelease = (id: string) => api<void>(`/releases/${id}`, json('DELETE'));
-export const addToRelease = async (id: string, entryId: string) =>
-  (await api<{ data: Release }>(`/releases/${id}/entries`, json('POST', { entry_id: entryId }))).data;
+// created is false when the entry was already in the release; its pin is then
+// left as it was.
+export const addToRelease = async (id: string, entryId: string) => {
+  const res = await api<{ data: Release; created: boolean }>(`/releases/${id}/entries`, json('POST', { entry_id: entryId }));
+  return { release: res.data, created: res.created };
+};
 export const removeFromRelease = (id: string, entryId: string) => api<void>(`/releases/${id}/entries/${entryId}`, json('DELETE'));
 export const chooseVersion = async (id: string, entryId: string, use: 'latest' | 'pinned') =>
   (await api<{ data: Release }>(`/releases/${id}/entries/${entryId}`, json('PUT', { use }))).data;

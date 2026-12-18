@@ -1,15 +1,15 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { errorText } from '../api';
 import { ReleaseNameDialog, StatusBadge, useReleaseTime } from '../release-ui';
-import { addToRelease, createRelease, type Release, releaseKeys, releaseListQuery, releaseQuery, removeFromRelease } from '../releases';
+import { addToRelease, createRelease, entryReleasesQuery, type Release, releaseKeys, releaseListQuery, removeFromRelease } from '../releases';
 import { closeToast, showToast } from '../toast';
 import { Button } from '../ui/Button';
 import { Dialog, DialogClose } from '../ui/Overlay';
 
 // The editor's "Add to release": the open and scheduled releases, or a new one.
 // The confirmation toast carries Undo, which takes the entry out again, only
-// when the entry was not in that release before.
+// when the server says this add created the membership.
 export function AddToReleaseDialog({
   entryId,
   title,
@@ -24,18 +24,16 @@ export function AddToReleaseDialog({
   const queryClient = useQueryClient();
   const list = useQuery({ ...releaseListQuery('joinable'), enabled: open });
   const releases = list.data?.data ?? [];
-  // The list carries no entries, so the details show which release already
-  // holds this entry; adding it there again would only re-pin it.
-  const details = useQueries({ queries: releases.map((r) => ({ ...releaseQuery(r.id), enabled: open })) });
-  const holding = new Set(
-    details.flatMap((d) => (d.data?.entries?.some((e) => e.entry_id === entryId) ? [d.data.id] : [])),
-  );
+  // Which release already holds this entry, read fresh on each open.
+  const held = useQuery({ ...entryReleasesQuery(entryId), enabled: open, staleTime: 0 });
+  const holding = new Set((held.data ?? []).map((r) => r.id));
   const time = useReleaseTime();
   const [naming, setNaming] = useState(false);
   const refresh = (id: string) =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: releaseKeys.lists() }),
       queryClient.invalidateQueries({ queryKey: releaseKeys.detail(id) }),
+      queryClient.invalidateQueries({ queryKey: releaseKeys.forEntry(entryId) }),
     ]);
   const undo = useMutation({
     mutationFn: (release: Release) => removeFromRelease(release.id, entryId),
@@ -44,10 +42,10 @@ export function AddToReleaseDialog({
       showToast(`Removed from ${release.name}`);
     },
   });
-  function added(release: Release, joined: boolean) {
+  function added(release: Release, created: boolean) {
     void refresh(release.id);
-    if (!joined) {
-      showToast(`Updated in ${release.name} to the latest version`);
+    if (!created) {
+      showToast(`Already in ${release.name}`);
       return;
     }
     const id = `release-add-${release.id}-${entryId}`;
@@ -64,17 +62,11 @@ export function AddToReleaseDialog({
     );
   }
   const add = useMutation({
-    mutationFn: async (release: Release) => {
-      // Read the release fresh: the marks in the picker may be stale, and
-      // Undo must never remove an entry the release held before.
-      const before = await queryClient.fetchQuery({ ...releaseQuery(release.id), staleTime: 0 });
-      const joined = !(before.entries ?? []).some((e) => e.entry_id === entryId);
-      return { release: await addToRelease(release.id, entryId), joined };
-    },
+    mutationFn: (release: Release) => addToRelease(release.id, entryId),
     meta: { errorToast: false },
-    onSuccess: ({ release, joined }) => {
+    onSuccess: ({ release, created }) => {
       onOpenChange(false);
-      added(release, joined);
+      added(release, created);
     },
     onError: (err) => showToast(`Not added: ${errorText(err)}`),
   });
@@ -99,7 +91,7 @@ export function AddToReleaseDialog({
           {list.isError && <li className="pg-mut">Could not load releases.</li>}
           {releases.map((release) => (
             <li key={release.id}>
-              <button type="button" className="rl-pick-btn" disabled={add.isPending || holding.has(release.id)} onClick={() => add.mutate(release)}>
+              <button type="button" className="rl-pick-btn" disabled={add.isPending || held.isPending || holding.has(release.id)} onClick={() => add.mutate(release)}>
                 <span className="rl-pick-name">{release.name}</span>
                 {holding.has(release.id) ? (
                   <span className="pg-mut">Already in it</span>
@@ -135,16 +127,16 @@ export function AddToReleaseDialog({
           onSave={async (name) => {
             const created = await createRelease(name);
             void queryClient.invalidateQueries({ queryKey: releaseKeys.lists() });
-            let release: Release;
+            let result: Awaited<ReturnType<typeof addToRelease>>;
             try {
-              release = await addToRelease(created.id, entryId);
+              result = await addToRelease(created.id, entryId);
             } catch (err) {
               setNaming(false);
               showToast(`Release created, but the entry was not added: ${errorText(err)}`);
               return;
             }
             setNaming(false);
-            added(release, true);
+            added(result.release, result.created);
           }}
         />
       )}

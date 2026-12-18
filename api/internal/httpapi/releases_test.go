@@ -120,15 +120,39 @@ func TestReleaseEntriesFollowEntryVisibility(t *testing.T) {
 	release := releaseByPOST(t, app, editor.token, "Shared release")
 	own := createReleaseEntry(t, pool, authorUser, "post", "visible-own-"+suffix, "Visible own draft")
 	foreign := createReleaseEntry(t, pool, otherUser, "post", "visible-foreign-"+suffix, "Foreign draft")
-	addToRelease(t, app, editor.token, release.ID, own.ID, http.StatusOK)
+	raw := addToRelease(t, app, editor.token, release.ID, own.ID, http.StatusOK)
+	var added struct {
+		Created *bool `json:"created"`
+	}
+	if err := json.Unmarshal(raw, &added); err != nil {
+		t.Fatal(err)
+	}
+	if added.Created == nil || !*added.Created {
+		t.Fatalf("first add = %s, want created true", raw)
+	}
 	addToRelease(t, app, editor.token, release.ID, foreign.ID, http.StatusOK)
+
+	// The entry's releases are read like the entry: the author sees the
+	// release holding their own entry, and another author's entry is 403.
+	status, raw := opsJSON(t, app, http.MethodGet, "/api/v1/admin/entries/"+own.ID.String()+"/releases", author.token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("own entry releases = %d %s", status, raw)
+	}
+	holding := decodeData[[]releases.Release](t, raw)
+	if len(holding) != 1 || holding[0].ID != release.ID || holding[0].EntryCount != 1 {
+		t.Fatalf("own entry releases = %+v, want only %s counting one visible entry", holding, release.ID)
+	}
+	status, raw = opsJSON(t, app, http.MethodGet, "/api/v1/admin/entries/"+foreign.ID.String()+"/releases", author.token, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("foreign entry releases = %d %s, want 403", status, raw)
+	}
 
 	detail := getRelease(t, app, author.token, release.ID)
 	if len(detail.Entries) != 1 || detail.Entries[0].EntryID != own.ID {
 		t.Fatalf("author release entries = %+v, want only their own entry %s", detail.Entries, own.ID)
 	}
 
-	status, raw := opsJSON(t, app, http.MethodGet, "/api/v1/admin/releases", author.token, nil)
+	status, raw = opsJSON(t, app, http.MethodGet, "/api/v1/admin/releases", author.token, nil)
 	if status != http.StatusOK {
 		t.Fatalf("list releases = %d %s", status, raw)
 	}
@@ -225,7 +249,26 @@ func TestReleaseLifecycleThroughAPI(t *testing.T) {
 		t.Fatalf("after refused publish post status %q page title %q, nothing should publish", postNow.Status, pageNow.Title)
 	}
 
-	addToRelease(t, app, editor.token, release.ID, page.ID, http.StatusOK)
+	// Adding a member again leaves its pin alone and says it was not created.
+	raw = addToRelease(t, app, editor.token, release.ID, page.ID, http.StatusOK)
+	var again struct {
+		Created *bool `json:"created"`
+	}
+	if err := json.Unmarshal(raw, &again); err != nil {
+		t.Fatal(err)
+	}
+	if again.Created == nil || *again.Created {
+		t.Fatalf("second add = %s, want created false", raw)
+	}
+	detail = getRelease(t, app, editor.token, release.ID)
+	pagePin, _ = releaseEntry(detail.Entries, page.ID)
+	if !pagePin.ChangedSincePin {
+		t.Fatalf("page after second add = %+v, want the old pin kept", pagePin)
+	}
+	status, raw = opsJSON(t, app, http.MethodPut, "/api/v1/admin/releases/"+release.ID.String()+"/entries/"+page.ID.String(), editor.token, map[string]any{"use": "latest"})
+	if status != http.StatusOK {
+		t.Fatalf("use latest = %d %s", status, raw)
+	}
 	detail = getRelease(t, app, editor.token, release.ID)
 	pagePin, _ = releaseEntry(detail.Entries, page.ID)
 	if pagePin.ChangedSincePin {
