@@ -1,9 +1,59 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestConfigNeverMarshalsSecrets(t *testing.T) {
+	secrets := map[string]string{
+		"DATABASE_URL":               "postgres://user:db-pass-value@host/db",
+		"DEPLOY_HOOK_URL":            "https://hook.example/deploy-hook-value",
+		"DEPLOY_HOOK_SECRET":         "deploy-secret-value",
+		"CMS_SIGNING_KEY":            "signing-key-value",
+		"SESSION_ENCRYPTION_KEY":     "session-key-value-0123456789",
+		"TOTP_ENCRYPTION_KEY":        "totp-key-value-0123456789",
+		"PAGE_CACHE_REDIS_URL":       "redis://redis-url-value",
+		"CDN_PURGE_URL":              "https://cdn.example/purge-url-value",
+		"CDN_PURGE_AUTH":             "purge-auth-value",
+		"CDN_PURGE_ALL_URL":          "https://cdn.example/purge-all-value",
+		"ANALYTICS_API_KEY":          "analytics-key-value",
+		"MEDIA_S3_SECRET_ACCESS_KEY": "s3-secret-value",
+		"SMTP_PASSWORD":              "smtp-password-value",
+		"OIDC_CLIENT_SECRET":         "oidc-secret-value",
+	}
+	for name, value := range secrets {
+		t.Setenv(name, value)
+	}
+	t.Setenv("OIDC_ISSUER_URL", "https://accounts.google.com")
+	t.Setenv("OIDC_CLIENT_ID", "client-id")
+	t.Setenv("ADMIN_URL", "https://admin.example")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DatabaseURL == "" || cfg.OIDC.ClientSecret == "" || cfg.SMTPPassword == "" {
+		t.Fatal("secrets did not load, the test would prove nothing")
+	}
+
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("config", "config", cfg)
+	encoded, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	for output, text := range map[string]string{"slog JSON handler": logged.String(), "encoding/json": string(encoded)} {
+		for name, value := range secrets {
+			if strings.Contains(text, value) {
+				t.Errorf("%s output contains %s", output, name)
+			}
+		}
+	}
+}
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")

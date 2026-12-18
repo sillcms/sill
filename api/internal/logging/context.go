@@ -2,6 +2,7 @@ package logging
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,13 @@ func (Secret) String() string { return "[redacted]" }
 
 // Format covers every verb, including %#v and %x, which bypass String.
 func (Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "[redacted]") }
+
+// MarshalJSON keeps a Secret out of encoding/json output, including slog's
+// JSON handler when a struct holding one is logged as a single attribute.
+func (Secret) MarshalJSON() ([]byte, error) { return json.Marshal("[redacted]") }
+
+// MarshalText keeps a Secret out of text encodings and map keys.
+func (Secret) MarshalText() ([]byte, error) { return []byte("[redacted]"), nil }
 
 type requestIDCtxKey struct{}
 
