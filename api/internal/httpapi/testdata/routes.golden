@@ -88,6 +88,8 @@ GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/releases 2
 GET /api/v1/admin/releases/:id 2
+GET /api/v1/admin/releases/:id/entries/:entryId/compare 2
+GET /api/v1/admin/releases/:id/preview-links 2
 GET /api/v1/admin/entries/:id/review/threads 2
 GET /api/v1/admin/deploys 2
 GET /api/v1/admin/deploys/live 2
@@ -190,6 +192,7 @@ POST /api/v1/admin/entries/:id/duplicate 2
 POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/releases 3
 POST /api/v1/admin/releases/:id/entries 2
+POST /api/v1/admin/releases/:id/preview 3
 POST /api/v1/admin/releases/:id/publish 2
 POST /api/v1/admin/releases/:id/schedule 2
 POST /api/v1/admin/releases/:id/unschedule 2
@@ -237,6 +240,7 @@ PUT /api/v1/admin/cache/cdn 2
 PUT /api/v1/admin/integrations/analytics 2
 PUT /api/v1/admin/entries/:id 2
 PUT /api/v1/admin/entries/:id/assignees 2
+PUT /api/v1/admin/releases/:id/entries/:entryId 2
 PUT /api/v1/admin/users/:id/role 2
 DELETE / 2
 DELETE /mcp 1
@@ -265,6 +269,7 @@ DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2
 DELETE /api/v1/admin/releases/:id 2
 DELETE /api/v1/admin/releases/:id/entries/:entryId 2
+DELETE /api/v1/admin/releases/:id/preview-links/:linkId 2
 DELETE /api/v1/admin/entries/:id/review 2
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2

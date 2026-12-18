@@ -1,0 +1,333 @@
+package releases
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"reflect"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
+	"gocms/api/internal/db"
+)
+
+// Version is the text of one version of an entry.
+type Version struct {
+	Title   string          `json:"title"`
+	Excerpt string          `json:"excerpt"`
+	Body    json.RawMessage `json:"body"`
+}
+
+// Comparison puts an entry's pinned version next to its latest one: the
+// working draft of a live entry, or the entry itself before it is live.
+type Comparison struct {
+	EntryID         uuid.UUID `json:"entry_id"`
+	ChangedSincePin bool      `json:"changed_since_pin"`
+	Pinned          Version   `json:"pinned"`
+	Latest          Version   `json:"latest"`
+	// TitleChanged, ExcerptChanged and BodyChanged say which text differs
+	// between the two versions.
+	TitleChanged   bool `json:"title_changed"`
+	ExcerptChanged bool `json:"excerpt_changed"`
+	BodyChanged    bool `json:"body_changed"`
+}
+
+// jsonEqual reports whether a and b hold the same JSON value, whatever their
+// spacing or key order.
+func jsonEqual(a, b json.RawMessage) bool {
+	av, aerr := decodeJSON(a)
+	bv, berr := decodeJSON(b)
+	if aerr != nil || berr != nil {
+		return bytes.Equal(a, b)
+	}
+	return reflect.DeepEqual(av, bv)
+}
+
+// decodeJSON reads numbers as exact rationals, so two integers past float64's
+// precision differ while 1 and 1.0 stay equal.
+func decodeJSON(raw json.RawMessage) (any, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, err
+	}
+	return exactNumbers(v)
+}
+
+// exactNumber is a JSON number in lowest terms, typed so it never equals a string.
+type exactNumber string
+
+func exactNumbers(v any) (any, error) {
+	switch t := v.(type) {
+	case json.Number:
+		r, ok := new(big.Rat).SetString(t.String())
+		if !ok {
+			return nil, fmt.Errorf("number %q", t)
+		}
+		return exactNumber(r.RatString()), nil
+	case map[string]any:
+		for k, e := range t {
+			n, err := exactNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = n
+		}
+	case []any:
+		for i, e := range t {
+			n, err := exactNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			t[i] = n
+		}
+	}
+	return v, nil
+}
+
+// Compare returns the pinned and latest text of entryID in the release. u must
+// be able to read the entry, or it is content.ErrForbidden.
+func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *auth.User) (Comparison, error) {
+	var c Comparison
+	var authorID *uuid.UUID
+	err := s.pool.QueryRow(ctx, `SELECT e.author_id, re.title, re.excerpt, re.body,
+			(e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version)
+		FROM release_entries re JOIN entries e ON e.id = re.entry_id
+		WHERE re.release_id = $1 AND re.entry_id = $2`, releaseID, entryID).
+		Scan(&authorID, &c.Pinned.Title, &c.Pinned.Excerpt, &c.Pinned.Body, &c.ChangedSincePin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Access comes first, so a 403 or 404 does not say whether the entry
+		// is in the release.
+		return Comparison{}, s.notInRelease(ctx, entryID, u)
+	}
+	if err != nil {
+		return Comparison{}, err
+	}
+	if !auth.CanAccessEntry(u, authorID) {
+		return Comparison{}, content.ErrForbidden
+	}
+	latest, err := s.content.GetForEdit(ctx, entryID)
+	if err != nil {
+		return Comparison{}, err
+	}
+	c.EntryID = entryID
+	c.Latest = Version{Title: latest.Title, Excerpt: latest.Excerpt, Body: latest.Body}
+	c.TitleChanged = c.Pinned.Title != c.Latest.Title
+	c.ExcerptChanged = c.Pinned.Excerpt != c.Latest.Excerpt
+	c.BodyChanged = !jsonEqual(c.Pinned.Body, c.Latest.Body)
+	return c, nil
+}
+
+// notInRelease is the error for an entry that is not in the release: forbidden
+// when u may not read the entry, so that the answer is the same whether or not
+// it is a member.
+func (s *Store) notInRelease(ctx context.Context, entryID uuid.UUID, u *auth.User) error {
+	var authorID *uuid.UUID
+	err := s.pool.QueryRow(ctx, `SELECT author_id FROM entries WHERE id = $1`, entryID).Scan(&authorID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !auth.CanAccessEntry(u, authorID) {
+		return content.ErrForbidden
+	}
+	return ErrNotFound
+}
+
+// Use chooses which version of an entry the release publishes. "latest"
+// re-pins the entry to its latest version. "pinned" keeps the pinned content
+// and accepts the entry's changes since: the release then publishes the pin,
+// and the newer working draft stays as the entry's working draft. u must be
+// able to edit the entry.
+func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use string, u *auth.User) (Release, error) {
+	if use != "latest" && use != "pinned" {
+		return Release{}, ValidationError{Msg: `use must be "latest" or "pinned"`, Field: "use"}
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var status string
+		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, releaseID).Scan(&status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if status != "open" && status != "scheduled" {
+			return db.Conflict("the version can be chosen only in an open or scheduled release")
+		}
+		var inRelease bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM release_entries WHERE release_id = $1 AND entry_id = $2)`,
+			releaseID, entryID).Scan(&inRelease); err != nil {
+			return err
+		}
+		if !inRelease {
+			return ErrNotFound
+		}
+		entry, err := s.content.GetForEditTx(ctx, tx, entryID)
+		if err != nil {
+			return err
+		}
+		if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+			return content.ErrForbidden
+		}
+		var termsVersion int
+		if err := tx.QueryRow(ctx, `SELECT terms_version FROM entries WHERE id = $1`, entryID).Scan(&termsVersion); err != nil {
+			return err
+		}
+		if use == "pinned" {
+			_, err = tx.Exec(ctx, `UPDATE release_entries SET pinned_version = $3, pinned_terms_version = $4
+				WHERE release_id = $1 AND entry_id = $2`, releaseID, entryID, entry.Version, termsVersion)
+		} else {
+			kind := "new"
+			if entry.Status == "published" {
+				kind = "update"
+			}
+			_, err = tx.Exec(ctx, `UPDATE release_entries SET kind = $3, pinned_version = $4, pinned_terms_version = $5,
+				title = $6, slug = $7, body = $8, seo = $9, cover_media_id = $10, excerpt = $11
+				WHERE release_id = $1 AND entry_id = $2`,
+				releaseID, entryID, kind, entry.Version, termsVersion, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE releases SET updated_at = now() WHERE id = $1`, releaseID)
+		return err
+	})
+	if err != nil {
+		return Release{}, err
+	}
+	return s.Get(ctx, releaseID, u)
+}
+
+// CheckPreview reports whether u may share a preview of the whole release: u
+// must be able to publish every entry in it, or be its author and able to edit
+// it, as for an entry's own share link. An empty release has nothing to show.
+func (s *Store) CheckPreview(ctx context.Context, releaseID uuid.UUID, u *auth.User) error {
+	if _, err := s.Get(ctx, releaseID, nil); err != nil {
+		return err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT e.author_id, e.status FROM release_entries re
+		JOIN entries e ON e.id = re.entry_id WHERE re.release_id = $1`, releaseID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var authorID *uuid.UUID
+		var status string
+		if err := rows.Scan(&authorID, &status); err != nil {
+			return err
+		}
+		n++
+		if !mayPreview(u, authorID, status) {
+			return content.ErrForbidden
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if n == 0 {
+		return db.Conflict("the release has no entries to preview")
+	}
+	return nil
+}
+
+// mayPreview is the rule for sharing one entry: u can publish it, or is its
+// author and can edit it.
+func mayPreview(u *auth.User, authorID *uuid.UUID, status string) bool {
+	isAuthor := u != nil && authorID != nil && *authorID == u.ID
+	return auth.CanPublishEntry(u, authorID) || (isAuthor && auth.CanEditEntry(u, authorID, status))
+}
+
+// linkCreator loads the user a release link was made by, as they are now. It
+// returns nil when they are gone or deactivated.
+func (s *Store) linkCreator(ctx context.Context, id uuid.UUID) (*auth.User, error) {
+	var role string
+	var withdrawn bool
+	err := s.pool.QueryRow(ctx, `SELECT role, NOT can_publish FROM users WHERE id = $1 AND deactivated_at IS NULL`, id).Scan(&role, &withdrawn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &auth.User{ID: id, Role: auth.Role(role), PublishingWithdrawn: withdrawn}, nil
+}
+
+// PreviewEntries returns every entry in the release as it will look once the
+// release is published: the pinned content over the entry. Only entries that
+// creator, the user whose link this is, may still preview as they are now are
+// returned, so an entry added to the release later and out of their reach stays
+// out. It returns none when creator is nil or no longer exists.
+func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator *uuid.UUID) ([]content.Entry, error) {
+	if creator == nil {
+		return nil, nil
+	}
+	u, err := s.linkCreator(ctx, *creator)
+	if err != nil || u == nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt
+		FROM release_entries re WHERE re.release_id = $1 ORDER BY re.added_at, re.entry_id`, releaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type pin struct {
+		id        uuid.UUID
+		title     string
+		slug      string
+		body, seo json.RawMessage
+		cover     *uuid.UUID
+		excerpt   string
+	}
+	var pins []pin
+	for rows.Next() {
+		var p pin
+		if err := rows.Scan(&p.id, &p.title, &p.slug, &p.body, &p.seo, &p.cover, &p.excerpt); err != nil {
+			return nil, err
+		}
+		pins = append(pins, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	entries := make([]content.Entry, 0, len(pins))
+	for _, p := range pins {
+		e, err := s.content.GetForEdit(ctx, p.id)
+		if err != nil {
+			return nil, err
+		}
+		if e.Status == "trash" || !mayPreview(u, e.AuthorID, e.Status) {
+			continue
+		}
+		e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt = p.title, p.slug, p.body, p.seo, p.cover, p.excerpt
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+// CanManageLinks reports whether u may turn off any preview link of the
+// release: its owner, or a user who may edit any entry. It is ErrNotFound for
+// an unknown release.
+func (s *Store) CanManageLinks(ctx context.Context, releaseID uuid.UUID, u *auth.User) (bool, error) {
+	var ownerID *uuid.UUID
+	err := s.pool.QueryRow(ctx, `SELECT owner_id FROM releases WHERE id = $1`, releaseID).Scan(&ownerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	return canManageRelease(u, ownerID), nil
+}

@@ -115,6 +115,114 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+	adm.Get("/releases/:id/entries/:entryId/compare", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		entryID, err := uuidParam(c, "entryId")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		comparison, err := d.Releases.Compare(c.Context(), id, entryID, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, comparison)
+	})
+	adm.Put("/releases/:id/entries/:entryId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		entryID, err := uuidParam(c, "entryId")
+		if err != nil {
+			return err
+		}
+		type input struct {
+			Use string `json:"use"`
+		}
+		in, err := bindBody[input](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		release, err := d.Releases.Use(c.Context(), id, entryID, in.Use, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, release)
+	})
+	adm.Post("/releases/:id/preview", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny, auth.CapEntriesEditOwn, auth.CapEntriesEditAny), idempotentCreate(d), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type input struct {
+			ExpiresAt *time.Time `json:"expires_at"`
+		}
+		var in input
+		if len(c.Body()) > 0 {
+			if in, err = bindBody[input](c); err != nil {
+				return err
+			}
+		}
+		u, _ := auth.UserFromContext(c)
+		if err := d.Releases.CheckPreview(c.Context(), id, u); err != nil {
+			return err
+		}
+		link, token, err := d.Previews.CreateForRelease(c.Context(), id, u.ID, in.ExpiresAt)
+		if err != nil {
+			return err
+		}
+		url := absolutePublicURL(publicAPISiteURL(d.SiteURL), "/preview/"+token+"/")
+		return sendData(c, fiber.StatusCreated, createdPreviewLink{Link: link, Token: token, URL: url})
+	})
+	adm.Get("/releases/:id/preview-links", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if _, err := d.Releases.Get(c.Context(), id, u); err != nil {
+			return err
+		}
+		limit, err := listLimit(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Previews.ListForRelease(c.Context(), id, limit)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Delete("/releases/:id/preview-links/:linkId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		linkID, err := uuidParam(c, "linkId")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		manager, err := d.Releases.CanManageLinks(c.Context(), id, u)
+		if err != nil {
+			return err
+		}
+		// Anyone else may turn off only the links they made.
+		var only *uuid.UUID
+		if !manager {
+			only = &u.ID
+		}
+		link, err := d.Previews.RevokeForRelease(c.Context(), id, linkID, only)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, link)
+	})
 	adm.Post("/releases/:id/publish", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {

@@ -224,6 +224,14 @@ describe("previewEntry", () => {
     expect(JSON.parse(String(call.init.body))).toEqual({ token: "pv_secret" });
   });
 
+  test("a release link carries every entry with its pinned content", async () => {
+    const first: Entry = { ...entry(1), title: "Pinned one" };
+    const second: Entry = { ...entry(2), title: "Pinned two" };
+    const { fetch } = recorder(200, { data: first, entries: [first, second] });
+    const result = await previewEntry("pv_release", fetch);
+    expect(result).toEqual({ state: "ok", entry: first, translations: [], terms: [], releaseEntries: [first, second] });
+  });
+
   test.each([
     [410, "expired"],
     [404, "not-found"],
