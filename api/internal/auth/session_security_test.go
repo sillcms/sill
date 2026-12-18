@@ -253,6 +253,42 @@ func TestSessionRotationAndGraceToken(t *testing.T) {
 	}
 }
 
+func TestPassiveResolveRotatesWithoutTouchingLastSeen(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	if err := store.EnableSessionRotation("test-only session secret"); err != nil {
+		t.Fatalf("enable rotation: %v", err)
+	}
+	u := userWithPassword(t, ctx, store)
+	loginResult, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE admin_sessions SET token_created_at = now() - interval '16 minutes',
+		last_seen_at = now() - interval '30 minutes'`); err != nil {
+		t.Fatalf("age session: %v", err)
+	}
+	var before time.Time
+	if err := pool.QueryRow(ctx, `SELECT last_seen_at FROM admin_sessions`).Scan(&before); err != nil {
+		t.Fatalf("read last_seen_at: %v", err)
+	}
+
+	_, sess, err := store.ResolveSessionPassive(ctx, loginResult.SessionToken)
+	if err != nil {
+		t.Fatalf("passive resolve: %v", err)
+	}
+	if sess.RefreshedToken == "" || sess.RefreshedToken == loginResult.SessionToken {
+		t.Fatalf("passive resolve did not rotate the due token: %q", sess.RefreshedToken)
+	}
+	var after time.Time
+	if err := pool.QueryRow(ctx, `SELECT last_seen_at FROM admin_sessions`).Scan(&after); err != nil {
+		t.Fatalf("read last_seen_at: %v", err)
+	}
+	if !after.Equal(before) {
+		t.Fatalf("last_seen_at moved from %v to %v on a passive resolve", before, after)
+	}
+}
+
 func TestSessionGraceDecryptionFailureIsRejected(t *testing.T) {
 	ctx, pool := testPool(t)
 	store := auth.NewStore(pool)

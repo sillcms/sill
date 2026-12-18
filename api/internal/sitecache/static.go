@@ -91,7 +91,9 @@ func newStaticFiles(dir string) (*staticFiles, error) {
 	return &staticFiles{root: abs}, nil
 }
 
-func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound NotFoundRecorder) error {
+// serve answers from the static build. When the build has nothing for the
+// path, missing (if set) answers instead of the 404 page.
+func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound NotFoundRecorder, missing func() error) error {
 	file, err := s.resolve(c.OriginalURL())
 	if errors.Is(err, errStaticNeedsSlash) {
 		target := requestPath + "/"
@@ -124,6 +126,9 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 		if readErr == nil {
 			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers, strings.HasPrefix(requestPath, "/_astro/"))
 		}
+	}
+	if missing != nil {
+		return missing()
 	}
 	recordStaticNotFound(notFound, notFoundHit(c, requestPath))
 	if file := s.resolveOne("404.html"); file != "" {

@@ -1,34 +1,41 @@
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
+import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
 import { sessionQuery } from '../../api';
-import { formatDate } from '../../format';
+import { formatDate, formatDateTime } from '../../format';
 import { InviteButton, invitedBy, InvitesTable } from '../../invites-ui';
 import { showToast } from '../../toast';
 import { Avatar } from '../../ui/Avatar';
 import { Badge } from '../../ui/Badge';
-import { Button } from '../../ui/Button';
+import { Button, IconButton } from '../../ui/Button';
+import { Menu, MenuItem } from '../../ui/Menu';
 import { Dialog, DialogClose } from '../../ui/Overlay';
-import { Card, EmptyState, LoadError, Page, PageHeader, PrevNext, SkeletonRows } from '../../ui/Page';
+import { Card, EmptyState, LoadError, Page, PageHeader, PrevNext, SearchBox, SkeletonRows, Toolbar } from '../../ui/Page';
 import { Select } from '../../ui/Select';
 import { Table } from '../../ui/Table';
 import { TabPanel, Tabs } from '../../ui/Tabs';
 import {
   canManageUsers,
+  deactivateUser,
+  deleteUser,
+  type DirectoryUser,
+  directoryQuery,
   expiresIn,
   INVITES_PAGE_SIZE,
   invitesQuery,
   pendingInvitesQuery,
+  reactivateUser,
   ROLE_NAMES,
   ROLES,
   type Role,
   roleChangeSummary,
+  sendPasswordReset,
   setUserRole,
-  type UserRow,
+  updateUser,
   userKeys,
   USERS_PAGE_SIZE,
-  usersQuery,
 } from '../../users';
 import '../../screens.css';
 
@@ -36,13 +43,18 @@ export const Route = createFileRoute('/_app/users')({
   validateSearch: z.object({
     tab: z.enum(['people', 'invites']).default('people').catch('people'),
     page: z.number().int().positive().default(1).catch(1),
+    q: z.string().max(200).optional().catch(undefined),
+    role: z.enum(['administrator', 'editor', 'author', 'contributor']).optional().catch(undefined),
+    status: z.enum(['active', 'deactivated']).optional().catch(undefined),
   }),
   loaderDeps: ({ search }) => search,
   loader: ({ context, deps }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !canManageUsers(me.role)) return;
-    if (deps.tab === 'people') void context.queryClient.query(usersQuery(deps.page)).catch(noop);
-    if (deps.tab === 'people') void context.queryClient.query(pendingInvitesQuery).catch(noop);
+    if (deps.tab === 'people') {
+      void context.queryClient.query(directoryQuery(deps.page, { q: deps.q, role: deps.role, status: deps.status })).catch(noop);
+      void context.queryClient.query(pendingInvitesQuery).catch(noop);
+    }
     if (deps.tab === 'invites') void context.queryClient.query(invitesQuery(deps.page)).catch(noop);
   },
   component: UsersPage,
@@ -52,15 +64,16 @@ const ROLE_OPTIONS = ROLE_NAMES.map((r) => ({ value: r, label: ROLES[r].label })
 
 function UsersPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const { tab, page } = Route.useSearch();
+  const { tab, page, q, role, status } = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
   const allowed = canManageUsers(me.role);
-  const { data, isPending, isError, isPlaceholderData, refetch } = useQuery({
-    ...usersQuery(page),
+  const { data: directory, isPending, isError, isPlaceholderData, refetch } = useQuery({
+    ...directoryQuery(page, { q, role, status }),
     placeholderData: keepPreviousData,
     enabled: allowed && tab === 'people',
   });
+  const data = directory?.data;
   // The filtered response carries the tab counts, so People never reads the unfiltered invite list.
   const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' });
   const invites = useQuery({
@@ -68,14 +81,48 @@ function UsersPage() {
     placeholderData: keepPreviousData,
     enabled: allowed && tab === 'invites',
   });
-  const [pending, setPending] = useState<{ user: UserRow; role: Role } | null>(null);
+  const [pending, setPending] = useState<{ user: DirectoryUser; role: Role } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: 'deactivate' | 'reactivate' | 'delete' | 'unpublish'; user: DirectoryUser } | null>(null);
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: userKeys.lists() });
+  };
   const roleChange = useMutation({
     mutationFn: ({ id, role }: { id: string; role: Role }) => setUserRole(id, role),
     onSuccess: (user) => {
       showToast(`${user.name} is now ${ROLES[user.role].label.toLowerCase()}.`);
-      void queryClient.invalidateQueries({ queryKey: userKeys.lists() });
+      refresh();
     },
     onSettled: () => setPending(null),
+  });
+  const userAction = useMutation({
+    mutationFn: async ({ kind, user }: { kind: 'deactivate' | 'reactivate' | 'delete' | 'unpublish'; user: DirectoryUser }) => {
+      if (kind === 'deactivate') await deactivateUser(user.id);
+      else if (kind === 'reactivate') await reactivateUser(user.id);
+      else if (kind === 'unpublish') await updateUser(user.id, { can_publish: false });
+      else await deleteUser(user.id);
+    },
+    onSuccess: (_r, { kind, user }) => {
+      showToast(
+        kind === 'deactivate' ? `${user.name} can no longer sign in.`
+          : kind === 'reactivate' ? `${user.name} can sign in again.`
+          : kind === 'unpublish' ? `${user.name} can no longer publish.`
+          : `${user.name} was removed.`,
+      );
+      refresh();
+    },
+    onSettled: () => setConfirm(null),
+  });
+  const publishOn = useMutation({
+    mutationFn: (user: DirectoryUser) => updateUser(user.id, { can_publish: true }),
+    onSuccess: (user) => {
+      showToast(`${user.name} can publish again.`);
+      refresh();
+    },
+  });
+  const resetLink = useMutation({
+    mutationFn: (user: DirectoryUser) => sendPasswordReset(user.id),
+    onSuccess: (_r, user) => showToast(`A password reset email to ${user.email} is queued.`),
+    meta: { errorMessage: 'Could not send the password reset email.' },
   });
 
   if (!allowed) {
@@ -110,6 +157,31 @@ function UsersPage() {
         }}
       >
         <TabPanel value="people">
+          <Toolbar>
+            <SearchBox label="Search people" value={q} placeholder="Name or email" maxLength={200}
+              onCommit={(next) => void navigate({ search: (prev) => ({ ...prev, q: next, page: 1 }) })} />
+            <Select
+              hideLabel
+              label="Filter by role"
+              options={[{ value: '', label: 'All roles' }, ...ROLE_OPTIONS]}
+              value={role ?? ''}
+              onValueChange={(value) => {
+                const next = ROLE_NAMES.find((r) => r === value);
+                void navigate({ search: (prev) => ({ ...prev, role: next, page: 1 }) });
+              }}
+            />
+            <Select
+              hideLabel
+              label="Filter by status"
+              options={[
+                { value: '', label: 'Active and deactivated' },
+                { value: 'active', label: 'Active' },
+                { value: 'deactivated', label: 'Deactivated' },
+              ]}
+              value={status ?? ''}
+              onValueChange={(value) => void navigate({ search: (prev) => ({ ...prev, status: value === 'active' || value === 'deactivated' ? value : undefined, page: 1 }) })}
+            />
+          </Toolbar>
           {isError && !data ? (
             <div className="ui-tbl-wrap">
               <LoadError what="users" onRetry={() => void refetch()} />
@@ -121,13 +193,14 @@ function UsersPage() {
                   <tr>
                     <th scope="col">Name</th>
                     <th scope="col">Role</th>
-                    <th scope="col" className="ui-num">
-                      Since
-                    </th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Last active</th>
+                    <th scope="col" className="ui-num">Since</th>
+                    <th scope="col"><span className="ui-sr">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody aria-busy={isPlaceholderData}>
-                  {isPending && <SkeletonRows cols={3} />}
+                  {isPending && <SkeletonRows cols={6} />}
                   {pendingInvites.map((invite) => (
                     <tr key={invite.id}>
                       <td>
@@ -141,12 +214,15 @@ function UsersPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="pg-role">
+                      <td className="pg-role" data-label="Role">
                         {ROLES[invite.role].label} <Badge tone="info">Invited</Badge>
                       </td>
+                      <td data-label="Status" className="pg-mut">Not joined yet</td>
+                      <td data-label="Last active" className="pg-mut">—</td>
                       <td className="ui-num pg-mut" data-label="Since">
                         {formatDate(invite.created_at)}
                       </td>
+                      <td className="ui-num" />
                     </tr>
                   ))}
                   {rows.map((user) => (
@@ -163,7 +239,7 @@ function UsersPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="pg-role">
+                      <td className="pg-role" data-label="Role">
                         {user.id === me.id ? (
                           <>
                             {ROLES[user.role].label}
@@ -175,26 +251,64 @@ function UsersPage() {
                             label={`Role of ${user.name}`}
                             options={ROLE_OPTIONS}
                             value={user.role}
-                            disabled={roleChange.isPending}
+                            disabled={roleChange.isPending || user.deactivated_at !== null}
                             onValueChange={(value) => {
-                              const role = ROLE_NAMES.find((r) => r === value);
-                              if (role && role !== user.role) setPending({ user, role });
+                              const next = ROLE_NAMES.find((r) => r === value);
+                              if (next && next !== user.role) setPending({ user, role: next });
                             }}
                           />
                         )}
+                        {(user.role === 'author' || user.role === 'editor') && !user.can_publish && (
+                          <span className="pg-sub">Cannot publish</span>
+                        )}
+                      </td>
+                      <td data-label="Status">
+                        {user.deactivated_at ? <Badge tone="err">Deactivated</Badge> : <Badge tone="ok">Active</Badge>}
+                      </td>
+                      <td data-label="Last active" className="pg-mut">
+                        {user.last_active_at ? formatDateTime(user.last_active_at) : 'Never'}
                       </td>
                       <td className="ui-num pg-mut" data-label="Since">{formatDate(user.created_at)}</td>
+                      <td className="ui-num">
+                        {user.id !== me.id && (
+                          <Menu
+                            label={`Actions for ${user.name}`}
+                            trigger={
+                              <IconButton label={`Actions for ${user.name}`} disabled={userAction.isPending || resetLink.isPending || publishOn.isPending}>
+                                <MoreHorizontal size={16} className="ui-icon" aria-hidden />
+                              </IconButton>
+                            }
+                          >
+                            {(user.role === 'author' || user.role === 'editor') && !user.deactivated_at && (
+                              user.can_publish ? (
+                                <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
+                              ) : (
+                                <MenuItem onClick={() => publishOn.mutate(user)}>Restore publishing</MenuItem>
+                              )
+                            )}
+                            {!user.deactivated_at && <MenuItem onClick={() => resetLink.mutate(user)}>Send password reset</MenuItem>}
+                            {user.deactivated_at ? (
+                              <MenuItem onClick={() => setConfirm({ kind: 'reactivate', user })}>Reactivate…</MenuItem>
+                            ) : (
+                              <MenuItem danger onClick={() => setConfirm({ kind: 'deactivate', user })}>Deactivate…</MenuItem>
+                            )}
+                            <MenuItem danger onClick={() => setConfirm({ kind: 'delete', user })}>Delete user…</MenuItem>
+                          </Menu>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </Table>
-              {!isPending && rows.length === 0 && <EmptyState title="No users on this page." />}
+              {!isPending && rows.length === 0 && pendingInvites.length === 0 && (
+                <EmptyState title={q || role || status ? 'Nobody matches this filter.' : 'No users on this page.'} />
+              )}
             </div>
           )}
           <PrevNext
             label={`Page ${page}`}
             prevDisabled={page === 1}
-            nextDisabled={isPlaceholderData || !data || data.length < USERS_PAGE_SIZE}
+            nextDisabled={isPlaceholderData || !directory || page * USERS_PAGE_SIZE >= directory.total}
             onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
@@ -253,6 +367,43 @@ function UsersPage() {
               onClick={() => pending && roleChange.mutate({ id: pending.user.id, role: pending.role })}
             >
               Change role
+            </Button>
+          </>
+        }
+      />
+      <Dialog
+        open={confirm !== null}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        size="sm"
+        role="alertdialog"
+        title={
+          confirm?.kind === 'deactivate' ? `Deactivate ${confirm.user.name}?`
+            : confirm?.kind === 'reactivate' ? `Reactivate ${confirm.user.name}?`
+            : confirm?.kind === 'unpublish' ? `Withdraw publishing from ${confirm.user.name}?`
+            : `Delete ${confirm?.user.name ?? 'this user'}?`
+        }
+        description={
+          confirm?.kind === 'deactivate'
+            ? 'They are signed out everywhere and cannot sign in again until reactivated. Their entries stay.'
+            : confirm?.kind === 'reactivate'
+              ? 'They can sign in again. Their old sessions stay signed out.'
+              : confirm?.kind === 'unpublish'
+                ? 'Their scheduled entries move back to draft. The role itself does not change.'
+                : 'This removes the user. Their entries stay but lose the author link. This cannot be undone.'
+        }
+        footer={
+          <>
+            <Button onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button
+              variant={confirm?.kind === 'reactivate' ? 'primary' : 'danger'}
+              disabled={userAction.isPending}
+              onClick={() => confirm && userAction.mutate(confirm)}
+            >
+              {userAction.isPending ? 'Working…'
+                : confirm?.kind === 'deactivate' ? 'Deactivate'
+                : confirm?.kind === 'reactivate' ? 'Reactivate'
+                : confirm?.kind === 'unpublish' ? 'Withdraw publishing'
+                : 'Delete user'}
             </Button>
           </>
         }

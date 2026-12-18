@@ -26,6 +26,9 @@
       "name": "entries"
     },
     {
+      "name": "releases"
+    },
+    {
       "name": "terms"
     },
     {
@@ -462,6 +465,146 @@
         }
       }
     },
+    "/api/v1/admin/deploy-hooks": {
+      "get": {
+        "operationId": "listDeployHooks",
+        "summary": "Configured deploy hooks",
+        "description": "Lists the hooks named in server configuration. url is masked; the full URL is never stored in the database or returned.",
+        "tags": ["deploys"],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeployHook"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deploy-hooks/{name}": {
+      "patch": {
+        "operationId": "updateDeployHook",
+        "summary": "Turn a deploy hook on or off, or choose when it runs",
+        "description": "Omitted fields keep their values. runs is publish for automatic delivery on publish, or manual for manual runs only. A name missing from server configuration is a 404.",
+        "tags": ["deploys"],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployHookInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DeployHook"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deploy-hooks/{name}/run": {
+      "post": {
+        "operationId": "runDeployHook",
+        "summary": "Queue one manual deploy hook run",
+        "description": "Queues one retrying delivery of an enabled hook. A disabled hook is a 409; a name missing from server configuration is a 404.",
+        "tags": ["deploys"],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Hook run queued"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/deploys": {
       "get": {
         "operationId": "listDeploys",
@@ -642,6 +785,53 @@
         }
       }
     },
+    "/api/v1/admin/deploys/{id}/retry": {
+      "post": {
+        "operationId": "retryDeploy",
+        "summary": "Run a past deploy again",
+        "description": "Accepts a new run of the same kind, credited to the caller with the summary \"Retried run N (<original summary>)\". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.",
+        "tags": [
+          "deploys"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Retry accepted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries": {
       "get": {
         "operationId": "listEntries",
@@ -777,10 +967,10 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date"],
+              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"],
               "default": "-updated_at"
             },
-            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last"
+            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first"
           }
         ],
         "responses": {
@@ -3033,6 +3223,81 @@
         }
       }
     },
+    "/api/v1/admin/media/{id}/file": {
+      "put": {
+        "operationId": "replaceMediaFile",
+        "summary": "Replace a file's bytes",
+        "tags": [
+          "media"
+        ],
+        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace or a delete of the same file waits for this one. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "application/octet-stream"
+                  }
+                },
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Media"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/media/{id}/usage": {
       "get": {
         "operationId": "getMediaUsage",
@@ -4072,9 +4337,9 @@
     "/api/v1/admin/entries/counts": {
       "get": {
         "operationId": "adminPipelineCounts",
-        "summary": "Home pipeline counts: drafts, overdue, scheduled and published this week",
+        "summary": "Home pipeline counts: drafts, overdue, review states, agent drafts, scheduled and published this week",
         "tags": ["entries"],
-        "description": "Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.",
+        "description": "Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. in_review and changes_requested count entries in those review states. by_agent counts drafts whose last change came through an API token or OAuth app, keyed by that token or client's recorded name. Callers without entries:edit_any count only their own entries.",
         "parameters": [{"$ref": "#/components/parameters/LangQuery"}],
         "responses": {
           "200": {
@@ -4099,9 +4364,9 @@
     "/api/v1/admin/me/assignments": {
       "get": {
         "operationId": "adminMyAssignments",
-        "summary": "Work waiting on the caller: overdue drafts, due this week and missing alt text",
+        "summary": "Work waiting on the caller: reviews, overdue drafts, due this week and missing alt text",
         "tags": ["entries"],
-        "description": "overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any both keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.",
+        "description": "reviews_waiting lists entries in review with the caller as reviewer, oldest submitted first and at most 20. overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any the entry lists keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.",
         "responses": {
           "200": {
             "description": "OK",
@@ -4171,11 +4436,11 @@
     "/api/v1/admin/site": {
       "get": {
         "operationId": "adminSite",
-        "summary": "Site name, address and enabled languages for the admin shell",
+        "summary": "Site name, address, scheduling zone and enabled languages for the admin shell",
         "tags": [
           "settings"
         ],
-        "description": "Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset.",
+        "description": "Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset. Timezone is the site's scheduling zone.",
         "responses": {
           "200": {
             "description": "OK",
@@ -7111,6 +7376,237 @@
         }
       }
     },
+    "/api/v1/admin/integrations/analytics": {
+      "get": {
+        "operationId": "getAnalyticsConnection",
+        "summary": "Analytics connection settings",
+        "description": "The saved analytics provider connection. Credentials are operator configuration and never appear here. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AnalyticsConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putAnalyticsConnection",
+        "summary": "Connect or disconnect analytics",
+        "description": "Connects Plausible analytics for a lowercase domain without a scheme or path, or disconnects analytics when provider is null. A successful save republishes the public pages that carry the analytics script. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyticsConnectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AnalyticsConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/analytics/status": {
+      "get": {
+        "operationId": "getAnalyticsConnectionStatus",
+        "summary": "Analytics connection status",
+        "description": "Last known analytics connection status. api_key_set only reports whether ANALYTICS_API_KEY is configured; the key itself is never exposed. last_visit_at is null until a sync has seen a visit. Needs integrations:read (editors and administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AnalyticsConnectionStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/analytics/summary": {
+      "get": {
+        "operationId": "getAnalyticsSummary",
+        "summary": "Analytics visits summary",
+        "description": "Visitors and page views for the last 7 days (today included) against the 7 days before, with the change. Served from the totals the hourly sync stores: no request goes to the provider. 409 when no site is connected or ANALYTICS_API_KEY is not set. Needs integrations:read (editors and administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AnalyticsSummary"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/analytics/top-pages": {
+      "get": {
+        "operationId": "listAnalyticsTopPages",
+        "summary": "Analytics top pages",
+        "description": "The week's most viewed paths, most viewed first, from the stored sync. limit defaults to 50 and is clamped to 100. 409 when no site is connected or ANALYTICS_API_KEY is not set. Needs integrations:read (editors and administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Rows to return; default 50, at most 100",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AnalyticsTopPage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/exports": {
       "get": {
         "operationId": "listExports",
@@ -7341,7 +7837,7 @@
       "post": {
         "operationId": "startWordPressScan",
         "summary": "Upload a WordPress export and start a scan",
-        "description": "Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, which source permalinks Sill can keep, and which objects use unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).",
+        "description": "Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, records each permalink mapping's exact source and destination paths and whether it is kept, redirected or unavailable for an automatic redirect, and lists objects using unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).",
         "tags": [
           "imports"
         ],
@@ -7459,11 +7955,64 @@
         }
       }
     },
+    "/api/v1/admin/imports/wordpress/runs/{id}/import": {
+      "post": {
+        "operationId": "startWordPressImport",
+        "summary": "Import the content of a scanned WordPress export",
+        "description": "Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).",
+        "tags": [
+          "imports"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ImportRun"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/imports/wordpress/runs/{id}/retry": {
       "post": {
         "operationId": "retryWordPressImportRun",
-        "summary": "Resume a stopped scan from its checkpoint",
-        "description": "Requeues the scan job of the same unfinished run: the worker resumes from the persisted checkpoint instead of starting over, and no second run is created. A finished run answers 409.",
+        "summary": "Resume a stopped scan or import from its checkpoint",
+        "description": "Requeues the job of the same unfinished run: the worker resumes from the persisted checkpoint and WordPress-ID map instead of starting over, and no second run is created. A finished run answers 409.",
         "tags": [
           "imports"
         ],
@@ -10099,6 +10648,905 @@
         }
       }
     },
+    "/api/v1/admin/releases": {
+      "get": {
+        "operationId": "listReleases",
+        "summary": "List releases, newest first",
+        "description": "Each row carries its entry count, how many entries are ready, status, publish time and owner. counts holds the number of releases in every status. Requires entries:read.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "counts"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Release"
+                      }
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/ReleaseCounts"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRelease",
+        "summary": "Create an open release",
+        "description": "The caller becomes the release owner. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}": {
+      "get": {
+        "operationId": "getRelease",
+        "summary": "One release with its entries",
+        "description": "Entries carry their language, stage, kind, readiness and whether the entry changed after it was pinned. Requires entries:read.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "renameRelease",
+        "summary": "Rename a release",
+        "description": "The owner or a user who may edit any entry may rename it. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRelease",
+        "summary": "Delete an open release",
+        "description": "Only an open release can be deleted. The entries in it are unchanged. The owner or a user who may edit any entry may delete it. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/entries": {
+      "post": {
+        "operationId": "addReleaseEntry",
+        "summary": "Pin an entry in a release",
+        "description": "Pins the working draft of a live entry, or the entry itself before it is live. Posting the same entry to the release again re-pins its latest version. An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseEntryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/entries/{entryId}": {
+      "put": {
+        "operationId": "chooseReleaseEntryVersion",
+        "summary": "Choose the pinned or the latest version of an entry in a release",
+        "description": "use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseVersionChoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeReleaseEntry",
+        "summary": "Remove an entry from a release",
+        "description": "Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/entries/{entryId}/compare": {
+      "get": {
+        "operationId": "compareReleaseEntry",
+        "summary": "Compare an entry's pinned version with its latest",
+        "description": "Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ReleaseComparison"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/preview": {
+      "post": {
+        "operationId": "createReleasePreviewLink",
+        "summary": "Create a preview share link for a whole release",
+        "description": "The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CreatedPreviewLink"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+  "/api/v1/admin/releases/{id}/preview-links": {
+    "get": {
+      "operationId": "listReleasePreviewLinks",
+      "summary": "List a release's preview share links, newest first",
+      "description": "Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.",
+      "tags": [
+        "releases"
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Default 50, at most 100",
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PreviewLink"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/BadRequest"
+        },
+        "401": {
+          "$ref": "#/components/responses/Unauthorized"
+        },
+        "403": {
+          "$ref": "#/components/responses/Forbidden"
+        },
+        "404": {
+          "$ref": "#/components/responses/NotFound"
+        },
+        "500": {
+          "$ref": "#/components/responses/InternalError"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/releases/{id}/preview-links/{linkId}": {
+    "delete": {
+      "operationId": "revokeReleasePreviewLink",
+      "summary": "Turn a release preview share link off",
+      "description": "Needs entries:edit_own. The release's owner, or a user who may edit any entry, may turn off any of its links; anyone else only the links they made (404 for another's). The link stays listed with status revoked, and opening it answers 410; turning it off again keeps the first revoked_at.",
+      "tags": [
+        "releases"
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "linkId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/PreviewLink"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/BadRequest"
+        },
+        "401": {
+          "$ref": "#/components/responses/Unauthorized"
+        },
+        "403": {
+          "$ref": "#/components/responses/Forbidden"
+        },
+        "404": {
+          "$ref": "#/components/responses/NotFound"
+        },
+        "500": {
+          "$ref": "#/components/responses/InternalError"
+        }
+      }
+    }
+  },
+    "/api/v1/admin/releases/{id}/publish": {
+      "post": {
+        "operationId": "publishRelease",
+        "summary": "Publish every entry in a release",
+        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "skip_failed": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Publish the entries that can go and leave the others in the release."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "description": "Present with skip_failed: the entries left in the release.",
+                      "items": {
+                        "$ref": "#/components/schemas/ReleaseSkippedEntry"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/schedule": {
+      "post": {
+        "operationId": "scheduleRelease",
+        "summary": "Schedule a release",
+        "description": "Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. Requires entries:publish_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseScheduleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The release",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/{id}/unschedule": {
+      "post": {
+        "operationId": "unscheduleRelease",
+        "summary": "Unschedule a release",
+        "description": "Returns a scheduled release to open and clears its time. The caller must be able to publish every entry. Requires entries:publish_own.",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The release",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/{id}/draft": {
       "delete": {
         "operationId": "discardEntryDraft",
@@ -10620,6 +12068,54 @@
             "$ref": "#/components/parameters/Id"
           }
         ]
+      }
+    },
+    "/api/v1/admin/events": {
+      "get": {
+        "operationId": "streamAdminEvents",
+        "summary": "Stream live admin invalidation events over Server-Sent Events",
+        "description": "Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin from another host. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity; a reconnect without a preceding rotate means events may have been missed.",
+        "tags": [
+          "session"
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events stream of AdminEvent JSON frames",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "406": {
+            "description": "Accept header does not include text/event-stream",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A backup is being restored",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/notifications": {
@@ -12279,6 +13775,195 @@
           }
         }
       },
+      "AnalyticsConnection": {
+        "type": "object",
+        "required": [
+          "provider",
+          "site_id",
+          "show_home_card"
+        ],
+        "properties": {
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plausible",
+              null
+            ],
+            "description": "Connected analytics provider; null when disconnected"
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider site identifier, a lowercase domain such as example.com; null when disconnected"
+          },
+          "show_home_card": {
+            "type": "boolean",
+            "description": "Whether the admin Home dashboard may show the analytics card"
+          }
+        }
+      },
+      "AnalyticsConnectionInput": {
+        "type": "object",
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plausible",
+              null
+            ]
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Lowercase domain without a scheme or path, required when provider is plausible"
+          },
+          "show_home_card": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AnalyticsPeriod": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "visitors",
+          "pageviews"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "visitors": {
+            "type": "integer"
+          },
+          "pageviews": {
+            "type": "integer"
+          }
+        }
+      },
+      "AnalyticsSummary": {
+        "type": "object",
+        "required": [
+          "current",
+          "previous",
+          "change",
+          "synced_at"
+        ],
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/AnalyticsPeriod"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/AnalyticsPeriod"
+          },
+          "change": {
+            "type": "object",
+            "required": [
+              "visitors",
+              "pageviews",
+              "visitors_percent",
+              "pageviews_percent"
+            ],
+            "properties": {
+              "visitors": {
+                "type": "integer"
+              },
+              "pageviews": {
+                "type": "integer"
+              },
+              "visitors_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Percent change; null when the earlier period had none"
+              },
+              "pageviews_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Percent change; null when the earlier period had none"
+              }
+            }
+          },
+          "synced_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last successful sync ran"
+          }
+        }
+      },
+      "AnalyticsTopPage": {
+        "type": "object",
+        "required": [
+          "path",
+          "views"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "views": {
+            "type": "integer"
+          }
+        }
+      },
+      "AnalyticsConnectionStatus": {
+        "type": "object",
+        "required": [
+          "connected",
+          "provider",
+          "api_key_set",
+          "last_visit_at"
+        ],
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plausible",
+              null
+            ]
+          },
+          "api_key_set": {
+            "type": "boolean",
+            "description": "True only says ANALYTICS_API_KEY is configured; the key is never exposed"
+          },
+          "last_visit_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "End of the newest day with a visit that the hourly sync saw; null until a sync saw one"
+          }
+        }
+      },
       "Integration": {
         "type": "object",
         "required": [
@@ -12553,6 +14238,14 @@
               "import"
             ]
           },
+          "scan_run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "For an import run, the scan run it was started from"
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -12696,7 +14389,9 @@
                 "type": "object",
                 "required": [
                   "kept",
-                  "need_redirect"
+                  "need_redirect",
+                  "objects",
+                  "notices"
                 ],
                 "properties": {
                   "kept": {
@@ -12705,9 +14400,305 @@
                   },
                   "need_redirect": {
                     "type": "integer",
-                    "description": "Published posts and pages whose source path differs, so keeping their address needs a redirect"
+                    "description": "Published posts and pages whose permalink mapping is not kept, so the address needs a redirect or manual migration action"
+                  },
+                  "objects": {
+                    "type": "array",
+                    "description": "Exact permalink mapping for every public object class the importer knows: posts, pages, categories, tags, authors and attachments",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "source_id",
+                        "source_path",
+                        "destination_path",
+                        "outcome"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "post",
+                            "page",
+                            "category",
+                            "tag",
+                            "author",
+                            "attachment"
+                          ]
+                        },
+                        "source_id": {
+                          "type": "string",
+                          "description": "The object's WordPress ID, term ID, or author ID/login when the export carries no numeric ID"
+                        },
+                        "source_path": {
+                          "type": "string",
+                          "description": "The WordPress URL path without its query string"
+                        },
+                        "destination_path": {
+                          "type": "string",
+                          "description": "The Sill path the object is imported to, or the public fallback used for an author or attachment address"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "kept",
+                            "redirect",
+                            "unavailable"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "Why a permalink is unavailable for an automatic redirect"
+                        },
+                        "structure": {
+                          "type": "string",
+                          "description": "The WordPress post permalink structure inferred from this link, using tokens such as %year% and %postname%"
+                        }
+                      }
+                    }
+                  },
+                  "notices": {
+                    "type": "array",
+                    "description": "Cautions about the whole mapping to check by hand, such as a site exported from a folder below the domain root, whose author, category and tag archive addresses are mapped as if at the root",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
+              }
+            }
+          },
+          "import_report": {
+            "type": "object",
+            "description": "What an import run wrote; present once it has finished",
+            "required": [
+              "redirects_created",
+              "redirects_skipped",
+              "permalink_conflicts",
+              "permalink_notices",
+              "users_created",
+              "users_existing",
+              "account_follow_up",
+              "terms_created",
+              "terms_skipped",
+              "media_created",
+              "media_skipped",
+              "media_errors",
+              "entries_created",
+              "entries_skipped",
+              "menus_created",
+              "menus_skipped",
+              "menu_errors",
+              "menu_items_created",
+              "menu_items_skipped",
+              "menu_item_errors",
+              "objects_skipped"
+            ],
+            "properties": {
+              "redirects_created": {
+                "type": "integer",
+                "description": "Import-owned 301 redirect rows written for moved permalinks"
+              },
+              "redirects_skipped": {
+                "type": "integer",
+                "description": "Moved permalinks whose exact redirect already existed and was left unchanged"
+              },
+              "permalink_notices": {
+                "type": "array",
+                "description": "Cautions about the permalink redirects to act on: the scan's own notices, and a request to scan again when the scan was made before Sill kept WordPress permalinks and so gave the import no redirects to write",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "permalink_conflicts": {
+                "type": "array",
+                "description": "Permalinks the import deliberately did not write because the mapping was unsafe, unavailable, collided with an existing redirect, or had no public imported destination",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "source_id",
+                    "source_path",
+                    "destination_path",
+                    "reason"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "post",
+                        "page",
+                        "category",
+                        "tag",
+                        "author",
+                        "attachment"
+                      ]
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "source_path": {
+                      "type": "string"
+                    },
+                    "destination_path": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Safe administrator-facing reason naming the action needed"
+                    }
+                  }
+                }
+              },
+              "users_created": {
+                "type": "integer"
+              },
+              "users_existing": {
+                "type": "integer",
+                "description": "Authors mapped to an account that already existed before this import"
+              },
+              "account_follow_up": {
+                "type": "array",
+                "description": "Imported authors an administrator must finish, usually by resetting a password",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "login",
+                    "email",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "login": {
+                      "type": "string"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "terms_created": {
+                "type": "integer"
+              },
+              "terms_skipped": {
+                "type": "integer",
+                "description": "Terms whose WordPress-ID map row already had a Sill target"
+              },
+              "media_created": {
+                "type": "integer",
+                "description": "Attachment files copied into the media library"
+              },
+              "media_skipped": {
+                "type": "integer",
+                "description": "Attachments whose WordPress-ID map row already had a Sill media target; they are never downloaded or duplicated"
+              },
+              "media_errors": {
+                "type": "array",
+                "description": "Attachments the import could not copy, with a safe reason that does not include the remote URL or lower-level network detail",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string",
+                      "description": "The attachment's WordPress post ID"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "entries_created": {
+                "type": "integer"
+              },
+              "entries_skipped": {
+                "type": "integer",
+                "description": "Posts and pages whose WordPress-ID map row already had a Sill target; they are never duplicated"
+              },
+              "menus_created": {
+                "type": "integer",
+                "description": "WordPress navigation menus created in the import language"
+              },
+              "menus_skipped": {
+                "type": "integer",
+                "description": "Navigation menus not created because they were already imported or their location already had a menu"
+              },
+              "menu_errors": {
+                "type": "array",
+                "description": "Navigation menus the import skipped because their location already had a menu; the existing menu and its items are unchanged",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "menu",
+                    "location",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string",
+                      "description": "The WordPress menu term ID"
+                    },
+                    "menu": {
+                      "type": "string",
+                      "description": "The WordPress menu slug"
+                    },
+                    "location": {
+                      "type": "string",
+                      "description": "The Sill menu location that already had a menu"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "menu_items_created": {
+                "type": "integer"
+              },
+              "menu_items_skipped": {
+                "type": "integer",
+                "description": "Navigation items not created because their menu was already imported or skipped"
+              },
+              "menu_item_errors": {
+                "type": "array",
+                "description": "Navigation items the import could not represent, with a safe reason that does not include the item target URL",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "menu",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string",
+                      "description": "The menu item's WordPress post ID"
+                    },
+                    "menu": {
+                      "type": "string",
+                      "description": "The WordPress menu slug"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "objects_skipped": {
+                "type": "integer",
+                "description": "WXR items outside this migration's posts, pages, media and menu scope, such as revisions and custom post types"
               }
             }
           },
@@ -12742,7 +14733,7 @@
           },
           "checkpoint": {
             "type": "object",
-            "description": "Resumable scan position; absent before the first checkpoint write",
+            "description": "Resumable scan or import position; absent before the first checkpoint write. offset_bytes is the scan parser position; elements_done is the deterministic object position used by imports.",
             "required": [
               "phase",
               "offset_bytes",
@@ -13373,7 +15364,10 @@
           },
           "has_draft": {
             "type": "boolean",
-            "description": "Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's."
+            "description": "Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's, and live holds the published fields they replace."
+          },
+          "live": {
+            "$ref": "#/components/schemas/EntryLive"
           },
           "draft_updated_at": {
             "type": "string",
@@ -13559,6 +15553,36 @@
           "source_changed",
           "excerpt"
         ]
+      },
+      "EntryLive": {
+        "type": "object",
+        "description": "The published content fields a working draft replaces. Present with has_draft on admin reads of one entry.",
+        "required": ["title", "slug", "body", "seo", "excerpt"],
+        "properties": {
+          "title": {"type": "string"},
+          "slug": {"type": "string"},
+          "body": {"$ref": "#/components/schemas/Body"},
+          "seo": {"$ref": "#/components/schemas/Seo"},
+          "cover_media_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The live entry's cover image; absent when it has none."
+          },
+          "excerpt": {"type": "string"},
+          "cover": {
+            "type": "object",
+            "description": "Admin reads only, present when the live entry has a cover image.",
+            "required": ["id", "url", "mime", "alt"],
+            "properties": {
+              "id": {"type": "string", "format": "uuid"},
+              "url": {"type": "string", "description": "Site path of the image, e.g. /media/2026/12/cover.png."},
+              "mime": {"type": "string"},
+              "width": {"type": "integer"},
+              "height": {"type": "integer"},
+              "alt": {"type": "string"}
+            }
+          }
+        }
       },
       "EntryInput": {
         "type": "object",
@@ -14547,6 +16571,10 @@
             "format": "uuid",
             "description": "Set when an entry's URL change created the redirect and no editor has changed it since"
           },
+          "only_when_missing": {
+            "type": "boolean",
+            "description": "Set on a redirect a WordPress import wrote: it applies only where the site would otherwise answer 404. An editor's change clears it"
+          },
           "created_by": {
             "type": [
               "string",
@@ -14582,6 +16610,7 @@
           "match_kind",
           "params",
           "entry_id",
+          "only_when_missing",
           "created_by",
           "created_by_name",
           "hits_30d",
@@ -15271,6 +17300,20 @@
           "expires_at"
         ]
       },
+      "DeployActor": {
+        "type": "object",
+        "description": "The user credited with the change the deploy published.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"]
+      },
       "Deploy": {
         "type": "object",
         "description": "One deploy run. failure_reason is one of a fixed set of sentences; the raw error is kept only in the server log.",
@@ -15298,6 +17341,21 @@
               "succeeded",
               "failed"
             ]
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployActor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a system change, a write not named yet, or a user since deleted."
+          },
+          "summary": {
+            "type": "string",
+            "description": "What changed in this run; empty on rows recorded before summaries were."
           },
           "started_at": {
             "type": "string",
@@ -15338,20 +17396,91 @@
           "failure_reason": {
             "type": "string",
             "description": "Empty unless the run failed."
+          },
+          "hook_name": {
+            "type": "string",
+            "description": "The configured hook name for a hook run, or empty."
+          },
+          "http_status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The hook endpoint's final HTTP status for a hook run; null when no response arrived or the run is not a hook."
           }
         },
         "required": [
           "id",
           "kind",
           "status",
+          "actor",
+          "summary",
           "started_at",
           "finished_at",
           "duration_ms",
           "pages_total",
           "pages_done",
           "failed_page",
-          "failure_reason"
+          "failure_reason",
+          "hook_name",
+          "http_status"
         ]
+      },
+      "DeployHook": {
+        "type": "object",
+        "description": "One deploy hook named in server configuration. url is masked; the full URL is a secret and is never stored in the database.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The masked configured URL: the final path segment is hidden except its last four characters, and userinfo and the query never appear."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "runs": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "manual"
+            ],
+            "description": "publish also delivers the hook on every publish; manual delivers it only from its run action."
+          },
+          "last_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Deploy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "enabled",
+          "runs",
+          "last_run"
+        ]
+      },
+      "DeployHookInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "runs": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "manual"
+            ]
+          }
+        }
       },
       "DeployLiveState": {
         "type": "object",
@@ -15605,8 +17734,17 @@
             "format": "uuid"
           },
           "entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The entry the link shows; null for a release link"
+          },
+          "release_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "The release the link shows; absent for an entry link"
           },
           "created_by": {
             "type": [
@@ -15802,13 +17940,20 @@
       },
       "PipelineCounts": {
         "type": "object",
-        "required": ["lang", "drafts", "overdue", "scheduled", "published_this_week"],
+        "required": ["lang", "drafts", "overdue", "scheduled", "published_this_week", "in_review", "changes_requested", "by_agent"],
         "properties": {
           "lang": {"type": "string"},
           "drafts": {"type": "integer"},
           "overdue": {"type": "integer"},
           "scheduled": {"type": "integer"},
-          "published_this_week": {"type": "integer"}
+          "published_this_week": {"type": "integer"},
+          "in_review": {"type": "integer"},
+          "changes_requested": {"type": "integer"},
+          "by_agent": {
+            "type": "object",
+            "additionalProperties": {"type": "integer"},
+            "description": "Draft counts keyed by the API token or OAuth client name recorded for the draft's last change"
+          }
         }
       },
       "AssignedEntry": {
@@ -15823,12 +17968,25 @@
           "due_at": {"type": "string", "format": "date-time"}
         }
       },
+      "ReviewWaitingEntry": {
+        "type": "object",
+        "required": ["id", "type", "lang", "title", "status", "submitted_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "type": {"type": "string", "enum": ["post", "page"]},
+          "lang": {"type": "string"},
+          "title": {"type": "string"},
+          "status": {"type": "string"},
+          "submitted_at": {"type": "string", "format": "date-time"}
+        }
+      },
       "MyAssignments": {
         "type": "object",
-        "required": ["overdue_drafts", "due_this_week", "missing_alt"],
+        "required": ["overdue_drafts", "due_this_week", "reviews_waiting", "missing_alt"],
         "properties": {
           "overdue_drafts": {"type": "array", "items": {"$ref": "#/components/schemas/AssignedEntry"}},
           "due_this_week": {"type": "array", "items": {"$ref": "#/components/schemas/AssignedEntry"}},
+          "reviews_waiting": {"type": "array", "items": {"$ref": "#/components/schemas/ReviewWaitingEntry"}},
           "missing_alt": {
             "type": "object",
             "required": ["count", "items"],
@@ -15893,6 +18051,7 @@
         "required": [
           "name",
           "site_url",
+          "timezone",
           "languages"
         ],
         "properties": {
@@ -15902,6 +18061,10 @@
           "site_url": {
             "type": "string",
             "description": "Empty when the site address is not set"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "The site's scheduling zone, an IANA time zone name"
           },
           "languages": {
             "type": "array",
@@ -16710,13 +18873,43 @@
           }
         }
       },
+      "PublicAnalytics": {
+        "type": "object",
+        "required": [
+          "provider",
+          "site_id"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "plausible"
+            ]
+          },
+          "site_id": {
+            "type": "string"
+          }
+        }
+      },
       "PublicSiteSettings": {
         "type": "object",
         "required": [
+          "analytics",
           "seo_templates",
           "languages"
         ],
         "properties": {
+          "analytics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicAnalytics"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Public analytics script settings; null when disconnected. No credentials or connection state are exposed"
+          },
           "default_share_image": {
             "type": "string",
             "description": "Site path of the default share image; absent when none is set or the media item is gone"
@@ -16924,18 +19117,35 @@
             "description": "WebAuthn publicKey creation options for navigator.credentials.create(); challenge and credential IDs are base64url strings",
             "properties": {
               "challenge": {
-                "type": "string"
+                "type": "string",
+                "description": "Base64url-encoded challenge"
               },
               "rp": {
-                "type": "object"
+                "type": "object",
+                "required": ["id", "name"],
+                "properties": {
+                  "id": {"type": "string"},
+                  "name": {"type": "string"}
+                }
               },
               "user": {
-                "type": "object"
+                "type": "object",
+                "required": ["id", "name", "displayName"],
+                "properties": {
+                  "id": {"type": "string", "description": "Base64url-encoded user handle"},
+                  "name": {"type": "string"},
+                  "displayName": {"type": "string"}
+                }
               },
               "pubKeyCredParams": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": ["type", "alg"],
+                  "properties": {
+                    "type": {"type": "string", "const": "public-key"},
+                    "alg": {"type": "integer"}
+                  }
                 }
               },
               "timeout": {
@@ -16944,14 +19154,27 @@
               "excludeCredentials": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": ["type", "id"],
+                  "properties": {
+                    "type": {"type": "string", "const": "public-key"},
+                    "id": {"type": "string", "description": "Base64url-encoded credential ID"},
+                    "transports": {"type": "array", "items": {"type": "string"}}
+                  }
                 }
               },
               "authenticatorSelection": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "authenticatorAttachment": {"type": "string", "enum": ["platform", "cross-platform"]},
+                  "requireResidentKey": {"type": "boolean"},
+                  "residentKey": {"type": "string", "enum": ["discouraged", "preferred", "required"]},
+                  "userVerification": {"type": "string", "enum": ["required", "preferred", "discouraged"]}
+                }
               },
               "attestation": {
-                "type": "string"
+                "type": "string",
+                "enum": ["none", "indirect", "direct", "enterprise"]
               }
             }
           }
@@ -17004,7 +19227,16 @@
             "const": "public-key"
           },
           "response": {
-            "type": "object"
+            "type": "object",
+            "required": ["clientDataJSON"],
+            "properties": {
+              "attestationObject": {"type": "string", "description": "Base64url-encoded attestation object, during registration"},
+              "clientDataJSON": {"type": "string", "description": "Base64url-encoded collected client data"},
+              "transports": {"type": "array", "items": {"type": "string"}},
+              "authenticatorData": {"type": "string", "description": "Base64url-encoded authenticator data, during sign-in"},
+              "signature": {"type": "string", "description": "Base64url-encoded assertion signature, during sign-in"},
+              "userHandle": {"type": "string", "description": "Base64url-encoded user handle, during sign-in"}
+            }
           },
           "clientExtensionResults": {
             "type": "object"
@@ -17688,6 +19920,386 @@
               "unreachable"
             ],
             "description": "Why the test failed; absent when ok"
+          }
+        }
+      },
+      "ReleaseInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "ReleaseVersionChoice": {
+        "type": "object",
+        "required": [
+          "use"
+        ],
+        "properties": {
+          "use": {
+            "type": "string",
+            "enum": [
+              "latest",
+              "pinned"
+            ]
+          }
+        }
+      },
+      "ReleaseVersion": {
+        "type": "object",
+        "required": [
+          "title",
+          "excerpt",
+          "body"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "body": {
+            "description": "The entry body blocks"
+          }
+        }
+      },
+      "ReleaseComparison": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "changed_since_pin",
+          "pinned",
+          "latest",
+          "title_changed",
+          "excerpt_changed",
+          "body_changed"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "changed_since_pin": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "$ref": "#/components/schemas/ReleaseVersion"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/ReleaseVersion"
+          },
+          "title_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest titles differ."
+          },
+          "excerpt_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest excerpts differ."
+          },
+          "body_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest bodies differ."
+          }
+        }
+      },
+      "ReleaseEntryInput": {
+        "type": "object",
+        "required": [
+          "entry_id"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ReleaseCounts": {
+        "type": "object",
+        "required": [
+          "open",
+          "scheduled",
+          "publishing",
+          "published",
+          "failed"
+        ],
+        "properties": {
+          "open": {
+            "type": "integer"
+          },
+          "scheduled": {
+            "type": "integer"
+          },
+          "publishing": {
+            "type": "integer"
+          },
+          "published": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Release": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "entry_count",
+          "ready_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Absent when the owner was deleted."
+          },
+          "owner": {
+            "type": "object",
+            "description": "Present when the owner still exists.",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "avatar_url": {
+                "type": "string"
+              }
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "scheduled",
+              "publishing",
+              "published",
+              "failed"
+            ]
+          },
+          "publish_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Present when the release is scheduled."
+          },
+          "scheduled_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The user a scheduled run publishes as. Absent before the release is scheduled, after it is unscheduled, or when that user was deleted."
+          },
+          "failure_reason": {
+            "type": "string",
+            "description": "Present when a scheduled run failed, such as \"the user who scheduled it can no longer publish\". Each entry that blocked it carries its own failure_reason."
+          },
+          "entry_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ready_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "entries": {
+            "type": "array",
+            "description": "Present on the release detail, not on the list.",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseEntry"
+            }
+          }
+        }
+      },
+      "ReleaseEntry": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "title",
+          "slug",
+          "lang",
+          "stage",
+          "kind",
+          "ready",
+          "changed_since_pin",
+          "pinned_version",
+          "added_at"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "description": "The working draft title for a live entry, otherwise the entry title."
+          },
+          "slug": {
+            "type": "string",
+            "description": "The working draft slug for a live entry, otherwise the entry slug."
+          },
+          "lang": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "scheduled",
+              "published",
+              "private",
+              "trash"
+            ],
+            "description": "The entry's current status."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "new",
+              "update"
+            ],
+            "description": "new for an entry that was not live when pinned; update for the working draft of a live entry."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "False when the entry is in the trash, an update no longer has a working draft, or the site requires approval the current version does not have."
+          },
+          "changed_since_pin": {
+            "type": "boolean",
+            "description": "True when the entry version moved after the pin."
+          },
+          "pinned_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "added_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Absent when the user who added the entry was deleted."
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failure_reason": {
+            "type": "string",
+            "description": "Why this entry kept a scheduled run, or a publish with skip_failed, from publishing it, such as \"entry is in the trash\"."
+          }
+        }
+      },
+      "ReleaseSkippedEntry": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "title",
+          "reason"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "ReleaseScheduleInput": {
+        "type": "object",
+        "required": [
+          "publish_at"
+        ],
+        "properties": {
+          "publish_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Must be in the future."
+          }
+        }
+      },
+      "AdminEvent": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "connected",
+              "heartbeat",
+              "rotate",
+              "notification",
+              "entry.changed",
+              "review.changed",
+              "job.changed"
+            ]
+          },
+          "actor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "terms_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "deploy",
+              "import",
+              "export",
+              "backup"
+            ]
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
           }
         }
       }

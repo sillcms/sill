@@ -3,10 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   Bell,
+  CalendarDays,
+  Plug,
+  Wrench,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  Columns3,
   ExternalLink,
   FileText,
   Forward,
@@ -20,14 +24,18 @@ import {
   Newspaper,
   PanelLeft,
   RotateCw,
+  Settings,
   ShieldCheck,
   Tag,
   Users,
+  UserRound,
 } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { logout, type User } from '../api';
+import { useAdminEvents, useAdminEventsLive } from '../admin-events';
+import { logout, type Profile, type User } from '../api';
 import { leaveAfterSignOut } from '../auth';
+import { notificationKeys } from '../notifications';
 import { entryQuery } from '../entries';
 import {
   type AdminSite,
@@ -40,8 +48,9 @@ import {
   type NavGroup,
   type NavIcon,
   navGroups,
+  navHref,
+  notificationPollInterval,
   notificationsQuery,
-  shellKeys,
   shellLanguage,
   siteQuery,
 } from '../nav';
@@ -51,10 +60,13 @@ import { Button, IconButton } from '../ui/Button';
 import { cx } from '../ui/cx';
 import { Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../ui/Menu';
 import { Popover, Tooltip } from '../ui/Overlay';
+import { CommandPalette } from './CommandPalette';
+import { ThemeSwitcher } from './ThemeSwitcher';
 import './shell.css';
 
 const ICONS: Record<NavIcon, LucideIcon> = {
   home: House,
+  board: Columns3,
   page: FileText,
   post: Newspaper,
   image: Image,
@@ -66,6 +78,10 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   key: KeyRound,
   shield: ShieldCheck,
   refresh: RotateCw,
+  settings: Settings,
+  calendar: CalendarDays,
+  integrations: Plug,
+  tools: Wrench,
 };
 
 const PHONE = '(max-width: 767px)';
@@ -87,7 +103,8 @@ function useStoredState(key: string, fallback: string): [string, (value: string)
 export type SlotName = 'lead' | 'crumb' | 'status' | 'action';
 type Slots = Partial<Record<SlotName, HTMLElement | null>>;
 const SlotContext = createContext<Slots>({});
-const ContentLanguage = createContext<string | undefined>(undefined);
+// Exported so a screen test can supply the language the shell would.
+export const ContentLanguage = createContext<string | undefined>(undefined);
 
 export function PageSlot({ name, children }: { name: SlotName; children: ReactNode }) {
   const slot = useContext(SlotContext)[name];
@@ -106,6 +123,7 @@ export function PageAction({ children }: { children: ReactNode }) {
 }
 
 export function Shell({ user, children }: { user: User; children: ReactNode }) {
+  useAdminEvents();
   const [sidebar, setSidebar] = useStoredState('sill.sidebar', 'full');
   const [storedLang, setLang] = useStoredState('sill.lang', '');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -171,6 +189,8 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
                 slot={setCrumbSlot}
               />
               <div className="shell-tools">
+                <CommandPalette groups={groups} lang={lang} />
+                <ThemeSwitcher />
                 <Notifications />
                 <div className="shell-status" ref={setStatusSlot} />
                 <LanguageMenu value={lang ?? ''} languages={site.data?.languages} onChange={setLang} />
@@ -203,10 +223,11 @@ function Sidebar({
   return (
     <nav aria-label="Admin" className={cx('shell-side', slim && 'shell-side-slim')}>
       <div className="shell-brand">
-        <span className="shell-logo" aria-hidden>
-          S
-        </span>
-        <span className="shell-brand-n">Sill</span>
+        {slim ? (
+          <span className="sill-mark sill-icon shell-icon" role="img" aria-label="Sill" />
+        ) : (
+          <span className="sill-mark sill-wordmark shell-word" role="img" aria-label="Sill" />
+        )}
       </div>
       {groups.map((group) => (
         <div key={group.label} className="shell-ngrp" role="group" aria-label={group.label}>
@@ -251,7 +272,7 @@ function useSite() {
   return { site, name: site?.name || 'Site' };
 }
 
-function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
+function AccountMenu({ user, slim }: { user: User & Partial<Pick<Profile, 'avatar_url' | 'display_name'>>; slim: boolean }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { name: site } = useSite();
@@ -268,11 +289,11 @@ function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
       label="Account"
       trigger={
         <button type="button" className="shell-me" aria-label={`Account: ${user.name}`}>
-          <Avatar name={user.name} size="lg" />
+          <Avatar name={user.display_name || user.name} {...(user.avatar_url ? { src: user.avatar_url } : {})} size="lg" />
           {!slim && (
             <>
               <span className="shell-me-t">
-                <span className="shell-me-n">{user.name}</span>
+                <span className="shell-me-n"><bdi>{user.display_name || user.name}</bdi></span>
                 <span className="shell-me-s">
                   {roleName(user.role)} · {site}
                 </span>
@@ -284,6 +305,11 @@ function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
       }
     >
       <MenuGroup label={user.email}>
+        <MenuItem icon={<UserRound size={16} aria-hidden />} onClick={() => void navigate({ to: '/account' })}>Your profile</MenuItem>
+        <MenuItem icon={<Bell size={16} aria-hidden />} onClick={() => void navigate({ to: '/notifications' })}>Notifications</MenuItem>
+        <MenuItem icon={<ShieldCheck size={16} aria-hidden />} onClick={() => void navigate({ to: '/account/security' })}>
+          Account security
+        </MenuItem>
         <MenuItem icon={<LogOut size={16} aria-hidden />} onClick={() => signOut.mutate()} disabled={signOut.isPending}>
           Sign out
         </MenuItem>
@@ -350,10 +376,37 @@ function Breadcrumbs({
     <>
       <nav aria-label="Breadcrumb" className="shell-crumb">
         <SiteSwitcher />
-        {trail.map((c) => (
+        {trail.map((c, index) => (
           <span key={c.label} className="shell-crumb-i">
             <ChevronRight size={14} className="shell-sep" aria-hidden />
-            {c.to ? (
+            {index === 0 ? (
+              <Menu
+                label="Switch section"
+                trigger={
+                  <Button size="sm" variant="ghost" className="shell-section" aria-label={`Section: ${c.label}, switch section`}>
+                    {c.label}<ChevronDown size={14} aria-hidden />
+                  </Button>
+                }
+              >
+                {groups.map((group) => (
+                  <MenuGroup key={group.label} label={group.label}>
+                    {group.items.map((item) => {
+                      const Icon = ICONS[item.icon];
+                      return (
+                        <MenuItem
+                          key={item.id}
+                          icon={<Icon size={16} aria-hidden />}
+                          meta={activeItem(groups, pathname, type) === item ? <Check size={14} aria-label="Current section" /> : item.count}
+                          onClick={() => router.history.push(navHref(item))}
+                        >
+                          {item.label}
+                        </MenuItem>
+                      );
+                    })}
+                  </MenuGroup>
+                ))}
+              </Menu>
+            ) : c.to ? (
               <a
                 href={c.to}
                 onClick={(e) => {
@@ -380,12 +433,15 @@ function Breadcrumbs({
 function Notifications() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { data } = useQuery(notificationsQuery);
+  // While the event stream is live the server pushes notifications; the poll
+  // is only the disconnected fallback.
+  const sseLive = useAdminEventsLive();
+  const { data, isPending, isError, refetch } = useQuery({ ...notificationsQuery, refetchInterval: sseLive ? false : notificationPollInterval });
   const [open, setOpen] = useState(false);
   const unread = data?.unread_count ?? 0;
   const markRead = useMutation({
     mutationFn: markAllNotificationsRead,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: shellKeys.notifications }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: notificationKeys.all }),
   });
   return (
     <Popover
@@ -408,6 +464,8 @@ function Notifications() {
             </Button>
           )}
         </div>
+        {isPending && <p className="shell-nt-empty" role="status">Loading notifications…</p>}
+        {isError && <div className="shell-nt-empty" role="alert"><p>Could not load notifications.</p><Button size="sm" onClick={() => void refetch()}>Try again</Button></div>}
         {data && data.items.length === 0 && <p className="shell-nt-empty">Nothing new.</p>}
         {data?.items.map((n) => (
           <button
@@ -426,6 +484,7 @@ function Notifications() {
             {n.body && <span className="shell-nt-b">{n.body}</span>}
           </button>
         ))}
+        <Link className="shell-nt-all" to="/notifications" onClick={() => setOpen(false)}>View all notifications</Link>
       </div>
     </Popover>
   );

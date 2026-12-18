@@ -6,12 +6,13 @@ import (
 	"gocms/api/internal/auth"
 )
 
-// adminSite is what the admin shell shows every role: the site's name and
-// address and the languages content can be written in. GET /settings and GET
+// adminSite is what the admin shell shows every role: the site's name,
+// address, scheduling zone and content languages. GET /settings and GET
 // /languages hold the same data but need settings:manage.
 type adminSite struct {
-	Name    string `json:"name"`
-	SiteURL string `json:"site_url"`
+	Name     string `json:"name"`
+	SiteURL  string `json:"site_url"`
+	Timezone string `json:"timezone"`
 	// Languages lists the active languages, the default first.
 	Languages []siteLanguage `json:"languages"`
 }
@@ -35,6 +36,7 @@ func registerSiteRoutes(adm fiber.Router, d Deps) {
 		out := adminSite{
 			Name:      s.Languages[s.DefaultLanguage].SiteName,
 			SiteURL:   s.SiteURL,
+			Timezone:  s.Timezone,
 			Languages: make([]siteLanguage, 0, len(langs)),
 		}
 		for _, l := range langs {

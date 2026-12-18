@@ -56,6 +56,42 @@ func TestImportedWordPressHashUpgradesAtFirstLogin(t *testing.T) {
 	}
 }
 
+func TestImportUsersWithoutPasswordHashCreatesResetFollowUp(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	ctx := t.Context()
+
+	imported, existing, needsReset, err := store.ImportUsers(ctx, []ImportUser{
+		{Email: "passwordless@example.test", Name: "Passwordless", Role: RoleAuthor},
+	})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if imported != 1 || len(existing) != 0 {
+		t.Fatalf("import = %d imported, existing %v; want 1 and none", imported, existing)
+	}
+	if !slices.Equal(needsReset, []string{"passwordless@example.test"}) {
+		t.Fatalf("needs password reset = %v", needsReset)
+	}
+	var hasPassword bool
+	if err := pool.QueryRow(ctx, `SELECT password_hash IS NOT NULL FROM users WHERE email = 'passwordless@example.test'`).Scan(&hasPassword); err != nil {
+		t.Fatal(err)
+	}
+	if hasPassword {
+		t.Fatal("passwordless import stored a password hash")
+	}
+
+	detailed, err := store.ImportUsersDetailed(ctx, []ImportUser{
+		{Email: "passwordless@example.test", Name: "Passwordless", Role: RoleAuthor},
+	})
+	if err != nil {
+		t.Fatalf("detailed import of existing user: %v", err)
+	}
+	if len(detailed) != 1 || !detailed[0].Existing || detailed[0].ID == [16]byte{} {
+		t.Fatalf("detailed existing import = %+v, want the existing account id", detailed)
+	}
+}
+
 func TestImportUsersHighCostBcryptNeedPasswordReset(t *testing.T) {
 	pool := testdb.Open(t)
 	store := NewStore(pool)

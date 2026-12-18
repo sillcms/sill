@@ -14,7 +14,7 @@ import (
 	"gocms/api/internal/storage"
 )
 
-func TestSiteServesMediaWithImmutableHeaders(t *testing.T) {
+func TestSiteServesMediaWithRevalidatingHeaders(t *testing.T) {
 	driver, err := storage.NewLocal(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestSiteServesMediaWithImmutableHeaders(t *testing.T) {
 	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Errorf("X-Content-Type-Options = %q", got)
 	}
-	if got := resp.Header.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+	if got := resp.Header.Get("Cache-Control"); got != "public, max-age=0, must-revalidate" {
 		t.Errorf("Cache-Control = %q", got)
 	}
 	if got := resp.Header.Get("Content-Disposition"); got != "attachment" {
@@ -65,6 +65,26 @@ func TestSiteServesMediaWithImmutableHeaders(t *testing.T) {
 		t.Fatalf("conditional local media status = %d, want 304", resp.StatusCode)
 	}
 	resp.Body.Close()
+
+	// A replace overwrites the same key, so the old validator must miss.
+	replaced := []byte("%PDF-1.4\nreplaced media")
+	if err := driver.Put(context.Background(), "2026/12/file.pdf", bytes.NewReader(replaced), int64(len(replaced)), "application/pdf"); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest("GET", "/media/2026/12/file.pdf", nil)
+	req.Header.Set("If-None-Match", etag)
+	resp, err = app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || !bytes.Equal(got, replaced) {
+		t.Fatalf("conditional request after replace = %d %q, want 200 with the new bytes", resp.StatusCode, got)
+	}
 }
 
 func TestUnknownMediaIsPlain404(t *testing.T) {

@@ -20,9 +20,22 @@ const EntryTemplate = ((entry &&
     ?.component) ??
   theme.Entry) as ThemeComponent<EntryProps>;
 const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
+const releaseEntries = preview.state === "ok" ? (preview.releaseEntries ?? []) : [];
+const templateFor = (item: EntryProps["entry"]) =>
+  themeTemplate(theme.meta.key, item.type === "post" ? { kind: "single", type: "post", slug: item.slug } : { kind: "page", slug: item.slug })
+    ?.component ?? theme.Entry;
 const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code ?? "en";
 ---
-{entry ? (
+{entry && releaseEntries.length > 1 ? (
+  <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
+    <title slot="head">{entry.title}</title>
+    <meta slot="head" name="robots" content="noindex, nofollow" />
+    {releaseEntries.map((item) => {
+      const ItemTemplate = templateFor(item);
+      return <ItemTemplate entry={item} langs={langs} settings={settings} />;
+    })}
+  </ThemeLayout>
+) : entry ? (
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
     <title slot="head">{entry.title}</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />

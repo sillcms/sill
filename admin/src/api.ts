@@ -17,13 +17,23 @@ export class ApiError extends Error {
   readonly field: string | undefined;
   readonly errors: FieldProblem[];
   readonly problem: Record<string, unknown>;
+  // Seconds from a 429's Retry-After header, when the server sent one.
+  readonly retryAfter: number | undefined;
 
-  constructor(status: number, message: string, field?: string, errors: FieldProblem[] = [], problem: Record<string, unknown> = {}) {
+  constructor(
+    status: number,
+    message: string,
+    field?: string,
+    errors: FieldProblem[] = [],
+    problem: Record<string, unknown> = {},
+    retryAfter?: number,
+  ) {
     super(message);
     this.status = status;
     this.field = field;
     this.errors = errors;
     this.problem = problem;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -60,10 +70,20 @@ export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetc
     } catch {
       // not a problem+json body; keep the generic message
     }
-    if (res.status === 429) detail = 'Too many attempts. Wait a few minutes and try again.';
-    throw new ApiError(res.status, detail, errors[0]?.field, errors, problem);
+    let retryAfter: number | undefined;
+    if (res.status === 429) {
+      detail = 'Too many attempts. Wait a few minutes and try again.';
+      const secs = Number.parseInt(res.headers.get('Retry-After') ?? '', 10);
+      if (secs > 0) retryAfter = secs;
+    }
+    throw new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
   }
-  if (res.status === 204) return undefined as T;
+  // A 202 from c.SendStatus carries the status text, or no body at all, whatever
+  // Content-Type it claims; a 202 with a JSON body (the two-step sign-in) decodes.
+  const noBody = res.status === 202 && ['', 'Accepted'].includes((await res.clone().text()).trim());
+  if (res.status === 204 || noBody) {
+    return undefined as T;
+  }
   return res.json() as Promise<T>;
 }
 

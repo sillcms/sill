@@ -4,9 +4,12 @@ import { ApiError, api } from './api';
 
 export type Role = components['schemas']['Role'];
 export type UserRow = components['schemas']['User'];
-export type Person = Pick<components['schemas']['Person'], 'id' | 'name'>;
+export type DirectoryUser = components['schemas']['DirectoryUser'];
+export type Person = Pick<components['schemas']['Person'], 'id' | 'name'> & Partial<Pick<components['schemas']['Person'], 'role'>>;
 export type Token = components['schemas']['Token'];
 export type CreatedToken = components['schemas']['CreatedToken'];
+export type OwnedToken = components['schemas']['OwnedToken'];
+export type TokenAccess = components['schemas']['TokenAccess'];
 
 export const USERS_PAGE_SIZE = 50;
 
@@ -58,6 +61,40 @@ export const usersQuery = (page: number) =>
     },
   });
 
+export type UserListFilter = { q?: string | undefined; role?: Role | undefined; status?: 'active' | 'deactivated' | undefined };
+
+export const directoryQuery = (page: number, filter: UserListFilter) =>
+  queryOptions({
+    queryKey: [...userKeys.lists(), 'directory', { page, ...filter }] as const,
+    queryFn: async ({ signal }) => {
+      const q = new URLSearchParams({ limit: String(USERS_PAGE_SIZE), offset: String((page - 1) * USERS_PAGE_SIZE) });
+      if (filter.q) q.set('q', filter.q);
+      if (filter.role) q.set('role', filter.role);
+      if (filter.status) q.set('status', filter.status);
+      return api<{ data: DirectoryUser[]; total: number }>(`/users?${q}`, { signal });
+    },
+  });
+
+export function updateUser(id: string, change: { role?: Role; can_publish?: boolean }) {
+  return api<{ data: DirectoryUser }>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(change) }).then((r) => r.data);
+}
+
+export function deactivateUser(id: string) {
+  return api<{ data: DirectoryUser }>(`/users/${id}/deactivate`, { method: 'POST' }).then((r) => r.data);
+}
+
+export function reactivateUser(id: string) {
+  return api<{ data: DirectoryUser }>(`/users/${id}/reactivate`, { method: 'POST' }).then((r) => r.data);
+}
+
+export function sendPasswordReset(id: string) {
+  return api<void>(`/users/${id}/password-reset`, { method: 'POST' });
+}
+
+export function deleteUser(id: string) {
+  return api<void>(`/users/${id}`, { method: 'DELETE' });
+}
+
 export const myTokensQuery = queryOptions({
   queryKey: tokenKeys.mine(),
   queryFn: async ({ signal }) => (await api<{ data: Token[] }>('/tokens', { signal })).data,
@@ -75,15 +112,36 @@ export function expiresAt(preset: ExpiryPreset, now: Date): string | undefined {
   return new Date(now.getTime() + Number(preset) * 24 * 60 * 60 * 1000).toISOString();
 }
 
-export function createToken(name: string, preset: ExpiryPreset, now = new Date()) {
+export function createToken(name: string, preset: ExpiryPreset, now = new Date(), access: TokenAccess = 'read_write') {
   return api<{ data: CreatedToken }>('/tokens', {
     method: 'POST',
-    body: JSON.stringify({ name, expires_at: expiresAt(preset, now) }),
+    body: JSON.stringify({ name, expires_at: expiresAt(preset, now), access }),
   }).then((r) => r.data);
+}
+
+export function renameToken(id: string, name: string) {
+  return api<{ data: Token }>(`/tokens/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }).then((r) => r.data);
+}
+
+export function rotateToken(id: string) {
+  return api<{ data: CreatedToken }>(`/tokens/${id}/rotate`, { method: 'POST' }).then((r) => r.data);
 }
 
 export function revokeToken(id: string) {
   return api<void>(`/tokens/${id}`, { method: 'DELETE' });
+}
+
+export const allTokensQuery = (page: number) =>
+  queryOptions({
+    queryKey: [...tokenKeys.all, 'everyone', { page }] as const,
+    queryFn: async ({ signal }) => {
+      const q = new URLSearchParams({ limit: String(USERS_PAGE_SIZE), offset: String((page - 1) * USERS_PAGE_SIZE) });
+      return (await api<{ data: OwnedToken[] }>(`/users/tokens?${q}`, { signal })).data;
+    },
+  });
+
+export function revokeAllUserTokens(userId: string) {
+  return api<void>(`/users/${userId}/tokens`, { method: 'DELETE' });
 }
 
 export type Invite = components['schemas']['Invite'];

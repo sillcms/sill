@@ -46,7 +46,7 @@ func purgedTagsFor(t *testing.T, publishers []string, staticActive func(context.
 	list := newPublishers(config.Config{
 		PageCache: "memory", Publishers: publishers,
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags", CDNTagHeader: "Cache-Tag",
-	}, nil, deploy.Settings{}, staticActive)
+	}, nil, staticActive, nil)
 	if err := list[len(list)-1].Publish(t.Context(), event); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestCDNPublisherPurgesPathTagsAndFallbackForAddressPurge(t *testing.T) {
 }
 
 func TestCDNPublisherRunsAfterStaticAndPurgesSiteInStaticMode(t *testing.T) {
-	list := newPublishers(config.Config{Publishers: []string{"cdn", "static"}, CDNPurgeURL: "https://cdn.example/purge"}, nil, deploy.Settings{}, nil)
+	list := newPublishers(config.Config{Publishers: []string{"cdn", "static"}, CDNPurgeURL: "https://cdn.example/purge"}, nil, nil, nil)
 	if _, ok := list[1].(*deploy.StaticPublisher); !ok || len(list) != 3 {
 		t.Fatalf("publishers = %T, want cache, static, then cdn last", list)
 	}
@@ -135,7 +135,7 @@ func TestCDNPublisherPurgesEntryURLsInURLMode(t *testing.T) {
 		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:" + id.String()}}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestCDNPublisherKeepsTaggedEntryWhenCapped(t *testing.T) {
 		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 10,
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	tags := []string{"entry:" + last.String(), "term:" + news.String(), "list:post:en", "lang:en"}
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
@@ -207,7 +207,7 @@ func TestCDNPublisherSkipsPurgeWhenTurnedOff(t *testing.T) {
 	list := newPublishers(config.Config{
 		Publishers: []string{"cache", "cdn"}, CDNPurgeURL: logging.Secret(server.URL),
 		CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags",
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	publish := func() {
 		t.Helper()
 		if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1"}}); err != nil {
@@ -261,6 +261,11 @@ func TestCDNConnectionTestSendsOneUnusedItem(t *testing.T) {
 // the tags its deletion left for the next publish.
 func deletedMediaTags(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, key string) []string {
 	t.Helper()
+	return deletedMediaTagsWithHash(t, pool, id, key, "x")
+}
+
+func deletedMediaTagsWithHash(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, key, sha string) []string {
+	t.Helper()
 	driver, err := storage.NewLocal(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +273,7 @@ func deletedMediaTags(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, key string
 	if err := driver.Put(t.Context(), key, strings.NewReader("png"), 3, "image/png"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,status) VALUES ($1,$2,'a.png','image/png',3,'','x','live')`, id, key); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,status) VALUES ($1,$2,'a.png','image/png',3,'',$3,'live')`, id, key, sha); err != nil {
 		t.Fatal(err)
 	}
 	store := media.NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
@@ -312,7 +317,7 @@ func TestCDNPublisherPurgesDeletedImageURLsInURLMode(t *testing.T) {
 		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -340,7 +345,7 @@ func TestCDNPublisherPurgesPublicMediaURLsInURLMode(t *testing.T) {
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
 		MediaDriver: "s3", MediaPublicURL: "https://www.example.com/files/", MediaS3Prefix: "site",
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -365,12 +370,37 @@ func TestCDNPublisherTagModeIgnoresMediaFileTags(t *testing.T) {
 	list := newPublishers(config.Config{
 		Publishers:  []string{"cache", "cdn"},
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags",
-	}, pool, deploy.Settings{}, nil)
+	}, pool, nil, nil)
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	slices.Sort(*got)
 	if want := []string{"every-publish", "media:" + id.String(), "public-api"}; !slices.Equal(*got, want) {
 		t.Fatalf("purged tags = %v, want %v", *got, want)
+	}
+}
+
+func TestCDNPublisherPurgesVersionedImageURLsWhenPurgingIsOff(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	key := "2026/12/" + id.String() + ".png"
+	tags := deletedMediaTagsWithHash(t, pool, id, key, "0123abcd"+strings.Repeat("0", 56))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, cdn_purge_enabled) VALUES (true, false)
+		ON CONFLICT (id) DO UPDATE SET cdn_purge_enabled = false`); err != nil {
+		t.Fatal(err)
+	}
+
+	server, got := purgeRecorder(t, "files")
+	list := newPublishers(config.Config{
+		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
+		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
+	}, pool, nil, nil)
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	u := "https://www.example.com/_image/?href=%2Fmedia%2F2026%2F12%2F" + id.String() + ".png&w=640&q=85&f=webp&v=0123abcd"
+	if !slices.Contains(*got, u) {
+		t.Fatalf("purge of tags %v with purging off is missing %s; purged %v", tags, u, *got)
 	}
 }

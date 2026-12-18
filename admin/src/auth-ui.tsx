@@ -7,10 +7,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <main className="auth-page">
       <div className="auth-brand">
-        <span className="auth-logo" aria-hidden>
-          S
-        </span>
-        <span className="auth-name">Sill</span>
+        <span className="sill-mark sill-wordmark auth-word" role="img" aria-label="Sill" />
       </div>
       {children}
       <p className="auth-foot">

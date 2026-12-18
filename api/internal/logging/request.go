@@ -52,7 +52,7 @@ func RequestLogger() fiber.Handler {
 		attrs = append(attrs,
 			"status", status,
 			"duration_ms", float64(time.Since(start))/float64(time.Millisecond),
-			"bytes", len(c.Response().Body()),
+			"bytes", responseBytes(c),
 			"request_id", requestID,
 		)
 		if cache := CacheStatus(c); cache != "" {
@@ -65,6 +65,15 @@ func RequestLogger() fiber.Handler {
 		slog.Log(c.Context(), requestLevel(status), "request", attrs...)
 		return nil
 	}
+}
+
+// responseBytes is the buffered body length. Reading Body() on a response set
+// with SetBodyStream* drains and closes the stream, so streams report -1.
+func responseBytes(c fiber.Ctx) int {
+	if c.Response().IsBodyStream() {
+		return -1
+	}
+	return len(c.Response().Body())
 }
 
 // EnsureRequestID returns the request's correlation id and sets it on the response.

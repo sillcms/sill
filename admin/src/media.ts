@@ -140,3 +140,16 @@ export function saveMediaText(id: string, lang: string, text: { alt: string; cap
 export function deleteMedia(id: string, fetcher: Fetcher = fetch) {
   return api<void>(`/media/${id}`, { method: 'DELETE' }, fetcher);
 }
+
+// Overwrites the file's bytes at its own address; the API refuses another type.
+export async function replaceMediaFile(id: string, file: File, fetcher: Fetcher = fetch): Promise<Media> {
+  const form = new FormData();
+  form.append('file', file);
+  return (await api<{ data: Media }>(`/media/${id}/file`, { method: 'PUT', body: form }, fetcher)).data;
+}
+
+// previewURL makes the browser fetch the file again after a replace, which
+// keeps the address but changes sha256.
+export function previewURL(item: Pick<Media, 'url' | 'sha256'>): string {
+  return `${item.url}?v=${item.sha256}`;
+}

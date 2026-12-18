@@ -1,0 +1,114 @@
+.dtp-field {
+  max-width: 300px;
+}
+
+.dtp-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.dtp-trigger span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dtp-popover {
+  box-sizing: border-box;
+  width: min(300px, calc(100vw - 32px));
+  min-width: 0;
+}
+
+.dtp-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dtp-nav h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dtp-calendar {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.dtp-calendar th {
+  padding: 8px 0 4px;
+  color: var(--mut);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.dtp-calendar td {
+  padding: 0;
+  text-align: center;
+}
+
+.dtp-day {
+  width: 32px;
+  height: 32px;
+  margin: 1px 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.dtp-day:hover:not(:disabled) {
+  background: var(--muted);
+}
+
+.dtp-day[aria-current='date'] {
+  border-color: var(--line);
+}
+
+.dtp-day[data-selected],
+.dtp-day[data-selected]:hover {
+  border-color: var(--pri);
+  background: var(--pri);
+  color: var(--pri-ink);
+  font-weight: 600;
+}
+
+.dtp-day:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.dtp-day:disabled {
+  color: var(--mut);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dtp-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.dtp-time input {
+  width: 100px;
+}
+
+.dtp-popover > p {
+  margin: 0;
+}

@@ -161,6 +161,15 @@ func TestCacheCDNAPI(t *testing.T) {
 	if got := decodeData[settings.CacheStatus](t, raw).CDN.LastPurge; got == nil || got.Status != "failed" || got.FinishedAt == nil {
 		t.Fatalf("last purge = %+v, want the failed deploy", got)
 	}
+
+	// A newer hook run never ran the CDN publisher, so it is not a purge.
+	if _, err := pool.Exec(ctx, `INSERT INTO deploys (kind, status, hook_name, finished_at) VALUES ('hook', 'succeeded', 'backup', now())`); err != nil {
+		t.Fatal(err)
+	}
+	_, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/cache", adminTok, nil)
+	if got := decodeData[settings.CacheStatus](t, raw).CDN.LastPurge; got == nil || got.Status != "failed" {
+		t.Fatalf("last purge after a hook run = %+v, want the failed publish", got)
+	}
 }
 
 func TestCacheCDNAPINotConfigured(t *testing.T) {

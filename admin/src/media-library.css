@@ -22,8 +22,6 @@
 .ml-ph h1 {
   margin: 0;
   font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
 }
 
 .ml-ph p {
@@ -129,10 +127,18 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
+  transition:
+    border-color var(--dur-pop) var(--ease-out),
+    box-shadow var(--dur-pop) var(--ease-out),
+    transform var(--dur-pop) var(--ease-out);
   background: var(--fill);
   color: var(--mut);
   font: inherit;
   cursor: pointer;
+}
+
+.ml-thumb:active {
+  transform: scale(0.98);
 }
 
 .ml-thumb img {
@@ -342,6 +348,7 @@
   border: 1.5px dashed var(--line2);
   border-radius: var(--r-xl);
   background: transparent;
+  transition: background-color var(--dur-pop) var(--ease-out);
   font: inherit;
   cursor: pointer;
 }

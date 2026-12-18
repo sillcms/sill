@@ -28,6 +28,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/testdb"
 )
@@ -36,7 +37,9 @@ const testSecret = "0123456789abcdef-secret"
 
 type noopPublic struct{}
 
-func (noopPublic) PublicContentChangedTx(context.Context, pgx.Tx, []string) error { return nil }
+func (noopPublic) PublicContentChangedTx(context.Context, pgx.Tx, []string, ...deploy.Change) error {
+	return nil
+}
 
 func insertOnlyClient(t *testing.T, pool *pgxpool.Pool) *river.Client[pgx.Tx] {
 	t.Helper()

@@ -173,3 +173,53 @@ func TestListPage(t *testing.T) {
 		t.Errorf("unknown sort = %v, want ValidationError on sort", err)
 	}
 }
+
+// TestListPageScheduledAtSort checks the schedule window ordering: a live
+// entry's scheduled change sorts by its draft time, not its old publish date,
+// so a post scheduled sooner is not pushed past the page limit.
+func TestListPageScheduledAtSort(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	base := time.Date(2030, 6, 10, 12, 0, 0, 0, time.UTC)
+	insert := func(slug, status string, published, publishAt *time.Time) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at, publish_at)
+			VALUES ($1, 'post', $2, 'en', $3, $4, $2, $5, $6)`, id, slug, uuid.New(), status, published, publishAt); err != nil {
+			t.Fatalf("insert %s: %v", slug, err)
+		}
+		return id
+	}
+	change := func(id uuid.UUID, slug string, at time.Time) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, publish_at)
+			VALUES ($1, 'post', $2, 'en', $2, $3)`, id, slug, at); err != nil {
+			t.Fatalf("draft %s: %v", slug, err)
+		}
+	}
+	old := base.AddDate(-1, 0, 0)
+	for i, slug := range []string{"old1", "old2", "old3"} {
+		change(insert(slug, "published", &old, nil), slug, base.AddDate(0, 0, 4).Add(time.Duration(i)*time.Hour))
+	}
+	tomorrow := base.AddDate(0, 0, 1)
+	insert("new-tomorrow", "scheduled", nil, &tomorrow)
+	later := base.AddDate(0, 0, 2)
+	insert("new-later", "scheduled", nil, &later)
+
+	from, to := base, base.AddDate(0, 0, 7)
+	page, err := store.ListPage(ctx, content.ListFilter{Lang: "en", PublishFrom: &from, PublishTo: &to, Sort: "scheduled_at", Limit: 3})
+	if err != nil {
+		t.Fatalf("ListPage: %v", err)
+	}
+	var got []string
+	for _, e := range page.Data {
+		got = append(got, e.Slug)
+	}
+	if want := []string{"new-tomorrow", "new-later", "old1"}; !slices.Equal(got, want) {
+		t.Fatalf("slugs = %v, want %v", got, want)
+	}
+	if page.Total != 5 {
+		t.Errorf("total = %d, want 5", page.Total)
+	}
+}

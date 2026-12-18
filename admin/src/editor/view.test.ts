@@ -6,6 +6,7 @@ import {
   canPickTags,
   canPublish,
   canSchedule,
+  canSharePreview,
   entryStage,
   fileName,
   hiddenFromSearch,
@@ -19,11 +20,20 @@ import {
   withNoindex,
 } from './view';
 
-const idle = { saving: false, dirty: false, conflict: false, failed: false, versioned: true };
+const idle = { saving: false, dirty: false, conflict: false, failed: false, versioned: true, status: 'draft' as const, hasDraft: false, publishing: false };
 
 describe('saveStateText', () => {
   test('reads saved once nothing is pending', () => {
     expect(saveStateText(idle)).toBe('Saved to draft');
+  });
+  test('a published entry without a working draft no longer claims it is saved to draft', () => {
+    expect(saveStateText({ ...idle, status: 'published', hasDraft: false })).toBe('Published');
+    expect(saveStateText({ ...idle, status: 'published', hasDraft: true })).toBe('Saved to draft');
+  });
+  test('publication progress never hides unsaved edits or a failure', () => {
+    expect(saveStateText({ ...idle, publishing: true })).toBe('Publishing…');
+    expect(saveStateText({ ...idle, publishing: true, dirty: true })).toBe('Unsaved changes');
+    expect(saveStateText({ ...idle, publishing: true, failed: true })).toBe('Autosave failed');
   });
   test('a conflict outranks a save in flight', () => {
     expect(saveStateText({ ...idle, conflict: true, saving: true })).toBe('Not saved: changed elsewhere');
@@ -67,6 +77,15 @@ describe('robots', () => {
     expect(withNoindex('nofollow', true)).toBe('noindex, nofollow');
     expect(withNoindex('noindex, nofollow', false)).toBe('nofollow');
     expect(withNoindex('noindex', false)).toBe('');
+  });
+});
+
+describe('canSharePreview', () => {
+  test('follows the preview link API', () => {
+    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', role: 'contributor' })).toBe(true);
+    expect(canSharePreview({ author_id: 'u1', status: 'published' }, { id: 'u1', role: 'contributor' })).toBe(false);
+    expect(canSharePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', role: 'author' })).toBe(false);
+    expect(canSharePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', role: 'editor' })).toBe(true);
   });
 });
 

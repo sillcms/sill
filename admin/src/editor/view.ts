@@ -26,6 +26,9 @@ export type SaveState = {
   conflict: boolean;
   failed: boolean;
   versioned: boolean;
+  status: EntryStatus;
+  hasDraft: boolean;
+  publishing: boolean;
 };
 
 // The short line next to the top bar's actions. A saved edit of a published
@@ -35,7 +38,8 @@ export function saveStateText(s: SaveState): string {
   if (s.saving) return 'Saving…';
   if (s.failed) return 'Autosave failed';
   if (s.dirty) return s.versioned ? 'Unsaved changes' : 'Unsaved: Ctrl+S saves';
-  return 'Saved to draft';
+  if (s.publishing) return 'Publishing…';
+  return s.status === 'published' && !s.hasDraft ? 'Published' : 'Saved to draft';
 }
 
 // Search engines cut titles near 60 characters and descriptions near 160; much
@@ -88,6 +92,13 @@ type Who = { id: string; role: string };
 export function canPublish(entry: Pick<Entry, 'author_id'>, user: Who): boolean {
   if (user.role === 'editor' || user.role === 'administrator') return true;
   return user.role === 'author' && entry.author_id === user.id;
+}
+
+// Mirrors POST /entries/{id}/preview-links: a publisher of the entry, or its
+// author while they may still edit it (contributors only their drafts).
+export function canSharePreview(entry: Pick<Entry, 'author_id' | 'status'>, user: Who): boolean {
+  if (canPublish(entry, user)) return true;
+  return entry.author_id === user.id && (user.role !== 'contributor' || entry.status === 'draft');
 }
 
 export const CHANGED_ELSEWHERE = 'Changed elsewhere: reload before you go on.';

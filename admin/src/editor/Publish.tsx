@@ -2,20 +2,21 @@ import { CalendarClock, ChevronDown, EyeOff, Lock, MessageSquareShare, Send, Und
 import { useState } from 'react';
 import type { Entry, EntryStatus } from '../entries';
 import { Button } from '../ui/Button';
+import { DateTimePicker } from '../ui/DateTimePicker';
+import { dateTimeInZone, zonedInstant } from '../ui/date-time';
 import { Menu, MenuItem } from '../ui/Menu';
 import { Dialog, DialogClose } from '../ui/Overlay';
 import { primaryAction } from './view';
 
-// The site has no time zone setting yet, so schedules use the browser's.
-const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+// Used when neither the site nor the profile sets a scheduling zone.
+const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // A datetime-local value ("2026-12-08T09:30") for a moment, in local time.
-export function localInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+export function localInput(date: Date, timeZone = browserTimeZone): string {
+  return dateTimeInZone(date, timeZone);
 }
 
-export type StatusChange = { status: EntryStatus; publishAt?: string };
+export type StatusChange = { status: Exclude<EntryStatus, 'scheduled'> } | { status: 'scheduled'; publishAt: string };
 
 // The primary action with its menu: publish (or publish the working draft of a
 // live entry), send for review, schedule, make private, unpublish.
@@ -65,9 +66,9 @@ export function PublishButton({
         <MenuItem icon={<MessageSquareShare size={16} />} onClick={onSendForReview} sub="Ask someone to approve it first">
           Send for review…
         </MenuItem>
-        {entry.status !== 'published' && (
-          <MenuItem icon={<CalendarClock size={16} />} onClick={onSchedule} sub={entry.status === 'scheduled' ? 'Change the date' : undefined}>
-            Schedule…
+        {(entry.status !== 'published' || entry.has_draft) && (
+          <MenuItem icon={<CalendarClock size={16} />} onClick={onSchedule} sub={entry.status === 'published' ? 'The current version stays live' : undefined}>
+            {entry.status === 'published' ? entry.draft_publish_at ? 'Reschedule changes…' : 'Schedule changes…' : entry.status === 'scheduled' ? 'Reschedule…' : 'Schedule…'}
           </MenuItem>
         )}
         {entry.status !== 'private' && (
@@ -96,67 +97,68 @@ export function ScheduleDialog({
   entry,
   busy,
   onSchedule,
+  timeZone = browserTimeZone,
+  timeZoneLabel = 'your time zone',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entry: Entry;
   busy: boolean;
   onSchedule: (publishAt: string) => void;
+  timeZone?: string;
+  timeZoneLabel?: string;
 }) {
-  const [when, setWhen] = useState(entry.publish_at ? localInput(new Date(entry.publish_at)) : '');
+  const at = entry.status === 'published' ? entry.draft_publish_at : entry.publish_at;
+  const title = `${at ? 'Reschedule' : 'Schedule'}${entry.status === 'published' ? ' changes' : ''}`;
+  const [when, setWhen] = useState(() => at ? localInput(new Date(at), timeZone) : '');
   const [problem, setProblem] = useState('');
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => { if (!busy) onOpenChange(next); }}
       size="sm"
-      title="Schedule"
-      description="The entry goes live on its own at this time."
+      title={title}
+      description={entry.status === 'published' ? 'Only the working draft is scheduled. The current published version stays live until then.' : 'The entry goes live on its own at this time.'}
       footer={
         <>
           <DialogClose>
-            <Button>Cancel</Button>
+            <Button disabled={busy}>Cancel</Button>
           </DialogClose>
           <Button
             variant="primary"
             disabled={busy}
+            aria-busy={busy}
             onClick={() => {
-              if (!when || new Date(when).getTime() <= Date.now()) {
+              const result = zonedInstant(when, timeZone);
+              if (result.kind !== 'valid') {
+                setProblem(result.kind === 'ambiguous'
+                  ? 'This time occurs twice during a clock change. Choose another time.'
+                  : when.length === 16 ? 'This time does not exist in this time zone. Choose another time.' : 'Pick a time in the future.');
+                return;
+              }
+              if (Date.parse(result.instant) <= Date.now()) {
                 setProblem('Pick a time in the future.');
                 return;
               }
               setProblem('');
-              onSchedule(new Date(when).toISOString());
+              onSchedule(result.instant);
             }}
           >
-            Schedule
+            {title}
           </Button>
         </>
       }
     >
-      <div className="ui-field">
-        <label className="ui-label" htmlFor="publish-at">
-          Publish at
-        </label>
-        <input
-          id="publish-at"
-          className="ui-inp"
-          type="datetime-local"
-          value={when}
-          min={localInput(new Date())}
-          onChange={(e) => setWhen(e.target.value)}
-          aria-describedby="publish-at-zone"
-          aria-invalid={problem ? true : undefined}
-        />
-        <span id="publish-at-zone" className="ui-help">
-          Time zone: {timeZone} (this browser; the site has no time zone setting yet).
-        </span>
-        {problem && (
-          <span role="alert" className="ed-error">
-            {problem}
-          </span>
-        )}
-      </div>
+      <DateTimePicker
+        label="Publish at"
+        value={when}
+        min={localInput(new Date(), timeZone)}
+        onChange={(value) => { setWhen(value); setProblem(''); }}
+        disabled={busy}
+        timeZone={timeZone}
+        description={`Times are in ${timeZoneLabel}: ${timeZone}.`}
+        error={problem}
+      />
     </Dialog>
   );
 }

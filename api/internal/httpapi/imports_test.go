@@ -134,14 +134,14 @@ func TestImportScanUploadLifecycle(t *testing.T) {
 		t.Fatalf("run = %+v, want scanned with a report", done)
 	}
 	r := done.Report
-	if r.Posts != 3 || r.Pages != 3 || r.Categories != 2 || r.Tags != 2 || r.Authors != 2 ||
+	if r.Posts != 4 || r.Pages != 3 || r.Categories != 2 || r.Tags != 2 || r.Authors != 2 ||
 		r.Media != 1 || r.Menus != 1 || r.Comments != 2 {
 		t.Fatalf("report counts = %+v", r)
 	}
 	if r.UnsupportedPostTypes["portfolio"] != 1 || r.UnsupportedContent != 3 {
 		t.Fatalf("unsupported = %v / %d", r.UnsupportedPostTypes, r.UnsupportedContent)
 	}
-	if len(r.PageBuilders) != 3 || r.Permalinks.Kept != 4 || r.Permalinks.NeedRedirect != 1 {
+	if len(r.PageBuilders) != 3 || r.Permalinks.Kept != 3 || r.Permalinks.NeedRedirect != 2 {
 		t.Fatalf("builders %v permalinks %+v", r.PageBuilders, r.Permalinks)
 	}
 	if strings.Contains(strings.ToLower(string(body)), "will be converted") {
@@ -180,6 +180,46 @@ func TestImportUploadRejectsOversized(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "file is too large") {
 		t.Fatalf("body %s, want the safe too-large message", body)
+	}
+}
+
+func TestImportStartCreatesOneImportRunPerScan(t *testing.T) {
+	app, pool, driver := newImportApp(t)
+	status, body := uploadWXR(t, app, adminToken, "site-export.xml", wxrFixture(t))
+	if status != http.StatusAccepted {
+		t.Fatalf("upload status = %d body %s", status, body)
+	}
+	scan := dataOf[importer.Run](t, body)
+	startURL := "/api/v1/admin/imports/wordpress/runs/" + scan.ID.String() + "/import"
+	status, _ = request(t, app, http.MethodPost, startURL, adminToken, "")
+	if status != http.StatusConflict {
+		t.Fatalf("start before scan status = %d, want 409", status)
+	}
+	if err := runImportScanJob(t, pool, driver, scan); err != nil {
+		t.Fatalf("scan job: %v", err)
+	}
+	status, body = request(t, app, http.MethodPost, startURL, adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("start status = %d body %s, want 202", status, body)
+	}
+	run := dataOf[importer.Run](t, body)
+	if run.Mode != "import" || run.ScanRunID == nil || *run.ScanRunID != scan.ID || run.Status != "queued" {
+		t.Fatalf("import run = %+v, want queued import for scan %s", run, scan.ID)
+	}
+	status, body = request(t, app, http.MethodPost, startURL, adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("repeat start status = %d body %s, want 202", status, body)
+	}
+	again := dataOf[importer.Run](t, body)
+	if again.ID != run.ID {
+		t.Fatalf("repeat start run = %s, want existing import %s", again.ID, run.ID)
+	}
+	var runs int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM wordpress_import_runs`).Scan(&runs); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 {
+		t.Fatalf("runs = %d, want one scan and one import", runs)
 	}
 }
 

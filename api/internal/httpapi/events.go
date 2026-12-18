@@ -1,0 +1,254 @@
+package httpapi
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+
+	"gocms/api/internal/adminevents"
+	"gocms/api/internal/auth"
+	"gocms/api/internal/backups"
+)
+
+const (
+	defaultEventHeartbeat   = 15 * time.Second
+	defaultEventMaxLifetime = 90 * time.Second // below the 2-minute WriteTimeout in New
+	streamCheckTimeout      = 2 * time.Second
+)
+
+// registerEventStreamRoute mounts GET /api/v1/admin/events before the
+// authenticated admin group so its passive session middleware validates and
+// rotates session cookies without advancing last_seen_at.
+func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
+	passiveAuth := auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{
+		SecureCookie: secureCookie,
+		Passive:      true,
+	})
+	app.Get("/api/v1/admin/events", sameOriginEventStream, passiveAuth, auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		bearer, hasBearer := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
+		if !acceptsEventStream(c.Get(fiber.HeaderAccept)) {
+			return fiber.NewError(fiber.StatusNotAcceptable, "Accept header must include text/event-stream")
+		}
+		if d.Backups != nil {
+			fenced, err := d.Backups.Fenced(c.Context())
+			if err != nil {
+				return err
+			}
+			if fenced {
+				c.Set(fiber.HeaderRetryAfter, "300")
+				return fiber.NewError(fiber.StatusServiceUnavailable, "a backup is being restored; try again when it finishes")
+			}
+		}
+
+		u, _ := auth.UserFromContext(c)
+		sess, hasSession := auth.SessionFromContext(c)
+		var sessionID uuid.UUID
+		if hasSession {
+			sessionID = sess.ID
+		}
+
+		c.Set(fiber.HeaderContentType, "text/event-stream; charset=utf-8")
+		c.Set(fiber.HeaderCacheControl, "private, no-store, no-cache")
+		c.Set(fiber.HeaderConnection, "keep-alive")
+		c.Set("X-Accel-Buffering", "no")
+
+		var userID uuid.UUID
+		if u != nil {
+			userID = u.ID
+		}
+		sub := d.Events.Subscribe(userID, eventFilter(u))
+		authStore := d.Auth
+		backupStore := d.Backups
+		heartbeatInterval := d.EventHeartbeat
+		if heartbeatInterval <= 0 {
+			heartbeatInterval = defaultEventHeartbeat
+		}
+		maxLifetime := d.EventMaxLifetime
+		if maxLifetime <= 0 {
+			maxLifetime = defaultEventMaxLifetime
+		}
+
+		return c.SendStreamWriter(func(w *bufio.Writer) {
+			defer sub.Close()
+
+			if _, err := fmt.Fprint(w, "retry: 2000\n\n"); err != nil {
+				return
+			}
+			if err := writeSSEEvent(w, adminevents.WireEvent{Type: adminevents.TypeConnected}); err != nil {
+				return
+			}
+
+			heartbeat := time.NewTicker(heartbeatInterval)
+			defer heartbeat.Stop()
+			lifetime := time.NewTimer(maxLifetime)
+			defer lifetime.Stop()
+
+			for {
+				select {
+				case ev, ok := <-sub.Events():
+					if !ok {
+						return
+					}
+					if err := writeSSEEvent(w, ev); err != nil {
+						return
+					}
+				case <-heartbeat.C:
+					freshUser, ok := streamStillAuthorized(authStore, backupStore, hasSession, sessionID, hasBearer, bearer)
+					if !ok {
+						return
+					}
+					if freshUser != nil {
+						sub.UpdateFilter(eventFilter(freshUser))
+					}
+					if err := writeSSEEvent(w, adminevents.WireEvent{Type: adminevents.TypeHeartbeat}); err != nil {
+						return
+					}
+				case <-lifetime.C:
+					// rotate marks a planned close, so the client reconnects
+					// without refetching every open screen.
+					_ = writeSSEEvent(w, adminevents.WireEvent{Type: adminevents.TypeRotate})
+					return
+				}
+			}
+		})
+	})
+}
+
+// sameOriginEventStream rejects cookie-authenticated cross-origin requests
+// before session lookup, so a rejected request never rotates the cookie.
+// Browser EventSource cannot attach X-CMS-CSRF; this check replaces it. Origin
+// is the fallback for browsers that send no fetch metadata.
+func sameOriginEventStream(c fiber.Ctx) error {
+	if strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") {
+		return c.Next()
+	}
+	secFetchSite := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site")))
+	if secFetchSite != "" && secFetchSite != "same-origin" {
+		return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
+	}
+	if origin := c.Get(fiber.HeaderOrigin); secFetchSite == "" && origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, c.Host()) {
+			return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
+		}
+	}
+	return c.Next()
+}
+
+func acceptsEventStream(accept string) bool {
+	for part := range strings.SplitSeq(accept, ",") {
+		mediaType, _, _ := strings.Cut(part, ";")
+		if strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream") {
+			return true
+		}
+	}
+	return false
+}
+
+func writeSSEEvent(w *bufio.Writer, ev adminevents.WireEvent) error {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("marshal sse event: %w", err)
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, raw); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
+func streamStillAuthorized(
+	authStore *auth.Store,
+	backupStore *backups.Store,
+	hasSession bool,
+	sessionID uuid.UUID,
+	hasBearer bool,
+	bearer string,
+) (*auth.User, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), streamCheckTimeout)
+	defer cancel()
+
+	if backupStore != nil {
+		if fenced, err := backupStore.Fenced(ctx); err == nil && fenced {
+			return nil, false
+		}
+	}
+	if authStore == nil {
+		return nil, true
+	}
+	if hasSession {
+		u, err := authStore.ActiveSessionUser(ctx, sessionID)
+		if errors.Is(err, auth.ErrInvalidToken) {
+			return nil, false
+		}
+		if err != nil {
+			// Transient database errors keep the stream open until the next check.
+			return nil, true
+		}
+		return u, u.Has(auth.CapEntriesRead)
+	}
+	if hasBearer {
+		u, _, err := authStore.ResolveToken(ctx, bearer)
+		if errors.Is(err, auth.ErrInvalidToken) {
+			u, err = authStore.ResolveOAuthToken(ctx, bearer)
+			if errors.Is(err, auth.ErrInvalidToken) {
+				return nil, false
+			}
+		}
+		if err != nil {
+			return nil, true
+		}
+		return u, u.Has(auth.CapEntriesRead)
+	}
+	return nil, false
+}
+
+func eventFilter(u *auth.User) func(adminevents.Event) bool {
+	if u == nil {
+		return nil
+	}
+	copied := *u
+	if u.Scopes != nil {
+		copied.Scopes = make(map[auth.Capability]bool, len(u.Scopes))
+		for k, v := range u.Scopes {
+			copied.Scopes[k] = v
+		}
+	}
+	return func(ev adminevents.Event) bool {
+		return canReceiveEvent(&copied, ev)
+	}
+}
+
+func canReceiveEvent(u *auth.User, ev adminevents.Event) bool {
+	if u == nil || !u.Has(auth.CapEntriesRead) {
+		return false
+	}
+	switch ev.Type {
+	case adminevents.TypeNotification:
+		return ev.UserID != nil && *ev.UserID == u.ID && u.Has(auth.CapPreferencesManageOwn)
+	case adminevents.TypeEntryChanged, adminevents.TypeReviewChanged:
+		return auth.CanAccessEntry(u, ev.AuthorID)
+	case adminevents.TypeJobChanged:
+		switch ev.Kind {
+		case adminevents.JobDeploy:
+			return u.Has(auth.CapDeploysManage)
+		case adminevents.JobImport:
+			return u.Has(auth.CapImportsManage)
+		case adminevents.JobExport:
+			return u.Has(auth.CapExportsManage)
+		case adminevents.JobBackup:
+			return u.Has(auth.CapBackupsManage)
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}

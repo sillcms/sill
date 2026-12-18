@@ -136,7 +136,7 @@ func TestWorkerScanCompletesWithReportAndStableIdentities(t *testing.T) {
 		t.Fatal("scan finished without a report")
 	}
 	r := got.Report
-	if r.Posts != 3 || r.Pages != 3 || r.Categories != 2 || r.Tags != 2 || r.Authors != 2 ||
+	if r.Posts != 4 || r.Pages != 3 || r.Categories != 2 || r.Tags != 2 || r.Authors != 2 ||
 		r.Media != 1 || r.Menus != 1 || r.Comments != 2 {
 		t.Fatalf("report counts = %+v", r)
 	}
@@ -146,8 +146,8 @@ func TestWorkerScanCompletesWithReportAndStableIdentities(t *testing.T) {
 	if r.UnsupportedContent != 3 || len(r.PageBuilders) != 3 {
 		t.Fatalf("builders = %v unsupported %d, want 3 builders over 3 objects", r.PageBuilders, r.UnsupportedContent)
 	}
-	if r.Permalinks.Kept != 4 || r.Permalinks.NeedRedirect != 1 {
-		t.Fatalf("permalinks = %+v, want kept 4 redirect 1", r.Permalinks)
+	if r.Permalinks.Kept != 3 || r.Permalinks.NeedRedirect != 2 {
+		t.Fatalf("permalinks = %+v, want kept 3 redirect 2", r.Permalinks)
 	}
 	identities := tableCount(t, pool, "wordpress_import_map")
 	if identities == 0 {
@@ -267,7 +267,7 @@ func TestWorkerScanResumesFromCheckpointAfterInterruption(t *testing.T) {
 		t.Fatalf("resumed run = %q report %v", done.Status, done.Report)
 	}
 	r := done.Report
-	if r.Posts != 3 || r.Pages != 3 || r.Media != 1 || r.Comments != 2 || r.UnsupportedContent != 3 {
+	if r.Posts != 4 || r.Pages != 3 || r.Media != 1 || r.Comments != 2 || r.UnsupportedContent != 3 {
 		t.Fatalf("resumed report = %+v, want the same counts as an uninterrupted scan", r)
 	}
 	if done.Checkpoint == nil || done.Checkpoint.OffsetBytes < savedOffset {

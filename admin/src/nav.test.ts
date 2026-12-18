@@ -26,13 +26,20 @@ describe('navGroups', () => {
     expect(ids('administrator')).toContain('redirects');
   });
 
-  test('only an administrator sees language, security and cache settings', () => {
+  test('only an administrator sees language and security settings', () => {
+    expect(ids('administrator')).toContain('settings');
     expect(ids('administrator')).toContain('languages');
     expect(ids('administrator')).toContain('security');
-    expect(ids('administrator')).toContain('cache');
+    expect(ids('editor')).not.toContain('settings');
     expect(ids('editor')).not.toContain('languages');
     expect(ids('editor')).not.toContain('security');
-    expect(ids('editor')).not.toContain('cache');
+  });
+
+  test('editors and administrators see Publishing; authors and contributors do not', () => {
+    expect(ids('administrator')).toContain('publishing');
+    expect(ids('editor')).toContain('publishing');
+    expect(ids('author')).not.toContain('publishing');
+    expect(ids('contributor')).not.toContain('publishing');
   });
 
   test('an author sees neither users nor redirects', () => {
@@ -41,21 +48,28 @@ describe('navGroups', () => {
   });
 
   test('an editor sees every content screen but not users', () => {
-    expect(ids('editor')).toEqual(['home', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens']);
+    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations', 'publishing']);
   });
 
   // Each hidden item's screen reads an endpoint the role is refused:
   // menus:manage, terms:manage, entries:edit_any (translations), media:upload.
   test('an author sees media but no site screens', () => {
-    expect(ids('author')).toEqual(['home', 'pages', 'posts', 'media', 'tokens']);
+    expect(ids('author')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'media', 'tokens']);
   });
 
   test('a contributor sees only entries and tokens', () => {
-    expect(ids('contributor')).toEqual(['home', 'pages', 'posts', 'tokens']);
+    expect(ids('contributor')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'tokens']);
   });
 
   test('an unknown role sees nothing it would need a capability for', () => {
-    expect(ids('subscriber')).toEqual(['home', 'pages', 'posts', 'tokens']);
+    expect(ids('subscriber')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'tokens']);
+  });
+
+  test('operational tools remain administrator-only while editors can read integrations', () => {
+    expect(ids('administrator')).toContain('tools');
+    expect(ids('administrator')).toContain('integrations');
+    for (const role of ['editor', 'author', 'contributor']) expect(ids(role)).not.toContain('tools');
+    for (const role of ['author', 'contributor']) expect(ids(role)).not.toContain('integrations');
   });
 
   test('pages and posts carry their counts', () => {
@@ -83,6 +97,11 @@ describe('activeItem', () => {
     expect(activeItem(groups, '/menus/abc', undefined)?.id).toBe('menus');
     expect(activeItem(groups, '/menusx', undefined)).toBeUndefined();
   });
+
+  test('the nested languages screen activates Languages rather than Settings', () => {
+    expect(activeItem(groups, '/settings', undefined)?.id).toBe('settings');
+    expect(activeItem(groups, '/settings/languages', undefined)?.id).toBe('languages');
+  });
 });
 
 describe('crumbs', () => {
@@ -91,8 +110,21 @@ describe('crumbs', () => {
   test('a list page is one crumb', () => {
     expect(crumbs(groups, '/entries', 'post')).toEqual([{ label: 'Posts' }]);
     expect(crumbs(groups, '/', undefined)).toEqual([{ label: 'Home' }]);
-    expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
-    expect(crumbs(navGroups('editor', counts), '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
+  });
+
+  test('settings pages show the settings section rather than an Edit placeholder', () => {
+    expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Languages' }]);
+    expect(crumbs(groups, '/settings', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'General' }]);
+    expect(crumbs(groups, '/settings/seo', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'SEO defaults' }]);
+    expect(crumbs(groups, '/settings/editorial', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Editorial' }]);
+    expect(crumbs(groups, '/settings/publishing', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Publishing' }]);
+  });
+
+  test('account security pages name their destination', () => {
+    expect(crumbs(groups, '/account/sign-in', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Password and sign-in' }]);
+    expect(crumbs(navGroups('author', counts), '/account/security', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Account security' }]);
+    expect(crumbs(groups, '/account/sessions', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Sessions' }]);
+    expect(crumbs(groups, '/account/login-history', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Login history' }]);
   });
 
   test('a detail page links back to its section', () => {
@@ -108,11 +140,20 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/entries/abc', 'page')).toEqual([{ label: 'Pages', to: '/entries?type=page' }, { label: 'Edit' }]);
     expect(activeItem(groups, '/entries/abc', 'post')?.id).toBe('posts');
   });
+
+  test('an entry review links back to its editor', () => {
+    expect(crumbs(groups, '/entries/abc/review', 'post', 'Winter menu is here')).toEqual([
+      { label: 'Posts', to: '/entries?type=post' },
+      { label: 'Winter menu is here', to: '/entries/abc' },
+      { label: 'Review' },
+    ]);
+  });
 });
 
 describe('entryIdFromPath', () => {
-  test('matches only the entry editor', () => {
+  test('matches the entry editor and review', () => {
     expect(entryIdFromPath('/entries/abc')).toBe('abc');
+    expect(entryIdFromPath('/entries/abc/review')).toBe('abc');
     expect(entryIdFromPath('/entries')).toBeUndefined();
     expect(entryIdFromPath('/entries/abc/revisions')).toBeUndefined();
   });
@@ -140,6 +181,7 @@ describe('contentLanguage', () => {
   const site: AdminSite = {
     name: 'Site',
     site_url: '',
+    timezone: 'UTC',
     languages: [
       { code: 'en', name: 'English', direction: 'ltr' },
       { code: 'fr', name: 'Français', direction: 'ltr' },

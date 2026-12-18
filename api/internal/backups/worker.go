@@ -15,8 +15,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
@@ -89,6 +91,7 @@ func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) err
 		// The job is not retried, so the row must not stay queued.
 		_, _ = w.store.pool.Exec(context.WithoutCancel(ctx), `UPDATE backups
 			SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'queued'`, job.Args.BackupID, lockWaitFailed)
+		notifyBackup(context.WithoutCancel(ctx), w.store.pool, job.Args.BackupID, "failed")
 		return err
 	}
 	defer release()
@@ -105,6 +108,7 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
+	notifyBackup(ctx, s.pool, id, "running")
 	key, size, versions, counts, err := s.dump(ctx, id)
 	if err != nil {
 		reason := reasonFor(err, "backup failed")
@@ -112,6 +116,7 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 			SET status = 'failed', error = $2, finished_at = now() WHERE id = $1`, id, reason); uerr != nil {
 			return fmt.Errorf("record backup failure: %w (after %w)", uerr, err)
 		}
+		notifyBackup(context.WithoutCancel(ctx), s.pool, id, "failed")
 		return stageError{reason, err}
 	}
 	_, err = s.pool.Exec(ctx, `UPDATE backups
@@ -119,7 +124,11 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 			schema_version = coalesce((SELECT max(v) FROM unnest($4::bigint[]) v), 0), table_counts = $5,
 			finished_at = now(), expires_at = now() + make_interval(secs => $6)
 		WHERE id = $1`, id, key, size, versions, counts, s.cfg.Retention.Seconds())
-	return err
+	if err != nil {
+		return err
+	}
+	notifyBackup(ctx, s.pool, id, "succeeded")
+	return nil
 }
 
 // dump runs pg_dump on a snapshot it also counts rows in, so a drill can
@@ -214,6 +223,7 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 		// The job is not retried, so the row must not stay queued.
 		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE restore_drills
 			SET status = 'failed', result = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'queued'`, job.Args.RunID, lockWaitFailed)
+		notifyBackup(context.WithoutCancel(ctx), s.pool, job.Args.RunID, "failed")
 		return err
 	}
 	defer release()
@@ -228,6 +238,7 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	if err != nil {
 		return err
 	}
+	notifyBackup(ctx, s.pool, job.Args.RunID, "running")
 	if kind == "drill" {
 		err = s.drill(ctx, job.Args.RunID, backupID)
 	} else {
@@ -265,7 +276,18 @@ func (s *Store) finishRun(ctx context.Context, id uuid.UUID, result string, prob
 		WHERE id = $1`, id, status, result, problems, tables, files, reason); err != nil {
 		return err
 	}
+	notifyBackup(context.WithoutCancel(ctx), s.pool, id, status)
 	return cause
+}
+
+func notifyBackup(ctx context.Context, pool *pgxpool.Pool, id uuid.UUID, status string) {
+	// Live UI hint; River must not retry a committed backup or drill transition on a notify error.
+	_ = adminevents.Publish(ctx, pool, adminevents.Event{
+		Type:   adminevents.TypeJobChanged,
+		Kind:   adminevents.JobBackup,
+		JobID:  id.String(),
+		Status: status,
+	})
 }
 
 // fetch copies a backup's file to a temporary file pg_restore can read. The

@@ -100,7 +100,11 @@ func (s *Store) inScheduleTx(ctx context.Context, id uuid.UUID, u *auth.User,
 		if !ok {
 			return Entry{}, ErrNoDraft
 		}
-		return fn(tx, before, d)
+		e, err := fn(tx, before, d)
+		if err != nil {
+			return Entry{}, err
+		}
+		return e, publishEntryChangedTx(ctx, tx, e, u)
 	})
 }
 
@@ -135,9 +139,11 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 		publishAt = copyTime(d.publishAt)
 		scheduledVersion = copyInt(d.scheduledVersion)
 		markNeedsReview := func(reason string) error {
-			_, err := tx.Exec(ctx, `UPDATE entry_drafts SET needs_review = true, needs_review_reason = $2
-				WHERE entry_id = $1`, id, reason)
-			return err
+			if _, err := tx.Exec(ctx, `UPDATE entry_drafts SET needs_review = true, needs_review_reason = $2
+				WHERE entry_id = $1`, id, reason); err != nil {
+				return err
+			}
+			return publishEntryChangedTx(ctx, tx, before, nil)
 		}
 		approved, err := approvalCurrentTx(ctx, tx, id)
 		if err != nil {
