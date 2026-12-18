@@ -620,7 +620,10 @@ func TestSessionListsEffectiveCapabilities(t *testing.T) {
 		lacks []string
 	}{
 		{"scoped to entries:read", scopedToken(t, pool, editor, auth.CapEntriesRead), []string{"entries:read"}, nil},
-		{"contributor", issue(t, auth.NewStore(pool), contributor, auth.NewToken{Name: "full"}), nil, []string{"entries:publish_own", "entries:edit_any", "media:upload"}},
+		{"contributor", issue(t, auth.NewStore(pool), contributor, auth.NewToken{Name: "full"}), []string{
+			string(auth.CapEntriesRead), string(auth.CapEntriesCreate), string(auth.CapEntriesEditOwn),
+			string(auth.CapEntriesDeleteOwn), string(auth.CapTokensManageOwn), string(auth.CapPreferencesManageOwn),
+		}, []string{"entries:publish_own", "entries:edit_any", "media:upload"}},
 		{"editor", scopedToken(t, pool, editor, auth.CapEntriesEditAny, auth.CapMenusManage), []string{"entries:edit_any", "menus:manage"}, []string{"users:manage"}},
 	}
 	for _, tc := range cases {

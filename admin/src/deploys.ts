@@ -62,18 +62,20 @@ export function runDeployHook(name: string, fetcher?: Fetcher) {
   return api<void>(`/deploy-hooks/${encodeURIComponent(name)}/run`, { method: 'POST' }, fetcher);
 }
 
-// What each part of the Publishing page needs, mirroring the API's checks:
-// editors may republish and clear single addresses; reading the history and
-// the live state, hooks, and clearing everything stay with administrators.
+// What each part of the Publishing page needs, from the guard of the route
+// behind it: POST /deploys takes deploys:run or deploys:manage, POST
+// /cache/purge cache:purge_paths, the history, live state and hooks routes
+// deploys:manage, and POST /cache/clear settings:manage. The page and its
+// navigation item show when any section is available.
 export function publishingAccess(who: HasCapabilities) {
-  return {
-    page: can(who, 'deploys:run') || can(who, 'cache:purge_paths'),
-    republish: can(who, 'deploys:run'),
+  const sections = {
+    republish: can(who, 'deploys:run') || can(who, 'deploys:manage'),
     purge: can(who, 'cache:purge_paths'),
     history: can(who, 'deploys:manage'),
     hooks: can(who, 'deploys:manage'),
     clearAll: can(who, 'settings:manage'),
   };
+  return { page: Object.values(sections).some(Boolean), ...sections };
 }
 
 // POST /deploys/:id/retry refuses hook, cache_purge and unknown runs and runs

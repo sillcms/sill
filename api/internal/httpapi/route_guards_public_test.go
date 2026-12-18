@@ -29,12 +29,23 @@ func unguardedProblems(golden string, allow map[string]string, min int) []string
 	rows := 0
 	for _, line := range strings.Split(strings.TrimSpace(golden), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 3 {
+		if len(fields) < 2 {
+			problems = append(problems, "malformed route guard golden row: "+line)
 			continue
 		}
 		rows++
 		route := fields[0] + " " + fields[1]
-		if !slices.Contains(fields[2:], "none=passed") {
+		var results []string
+		for _, f := range fields[2:] {
+			if r, ok := strings.CutPrefix(f, "none="); ok {
+				results = append(results, r)
+			}
+		}
+		if len(results) != 1 || !slices.Contains([]string{"401", "403", "passed"}, results[0]) {
+			problems = append(problems, "route guard golden row for "+route+" needs exactly one none= result of 401, 403 or passed; regenerate the golden")
+			continue
+		}
+		if results[0] != "passed" {
 			continue
 		}
 		if _, ok := allow[route]; !ok {
@@ -67,6 +78,11 @@ func TestUnguardedProblemsNamesNewRoute(t *testing.T) {
 	got := unguardedProblems(golden, map[string]string{"GET /api/v1/admin/open": "test"}, 3)
 	if len(got) != 1 || !strings.Contains(got[0], "POST /api/v1/admin/new") {
 		t.Fatalf("problems = %v, want one naming POST /api/v1/admin/new", got)
+	}
+	for _, bad := range []string{"GET /api/v1/admin/x editor=passed", "GET /api/v1/admin/x none=401 none=passed", "GET /api/v1/admin/x none=teapot"} {
+		if got := unguardedProblems(bad+"\n", nil, 1); len(got) != 1 || !strings.Contains(got[0], "exactly one none=") {
+			t.Errorf("row %q: problems = %v, want one naming the missing result", bad, got)
+		}
 	}
 	if got := unguardedProblems(golden, nil, 10); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "floor") }) {
 		t.Fatalf("problems = %v, want a floor failure", got)

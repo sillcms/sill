@@ -57,6 +57,15 @@ describe('publishingAccess', () => {
     });
   });
 
+  test.each([
+    ['deploys:run', { page: true, republish: true, purge: false, history: false, hooks: false, clearAll: false }],
+    ['deploys:manage', { page: true, republish: true, purge: false, history: true, hooks: true, clearAll: false }],
+    ['cache:purge_paths', { page: true, republish: false, purge: true, history: false, hooks: false, clearAll: false }],
+    ['settings:manage', { page: true, republish: false, purge: false, history: false, hooks: false, clearAll: true }],
+  ])('a token with only %s gets just the sections its routes allow', (capability, want) => {
+    expect(publishingAccess({ capabilities: [capability] })).toEqual(want);
+  });
+
   test('an administrator sees every section', () => {
     expect(Object.values(publishingAccess(holder('administrator'))).every(Boolean)).toBe(true);
   });

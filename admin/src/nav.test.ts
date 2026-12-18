@@ -43,6 +43,19 @@ describe('navGroups', () => {
     expect(ids('contributor')).not.toContain('publishing');
   });
 
+  test.each(['deploys:run', 'deploys:manage', 'cache:purge_paths', 'settings:manage'])(
+    'a token with only %s shows the Publishing item',
+    (capability) => {
+      const items = navGroups({ capabilities: [capability] }, counts).flatMap((g) => g.items.map((i) => i.id));
+      expect(items).toContain('publishing');
+    },
+  );
+
+  test('a token with no publishing capability hides the Publishing item', () => {
+    const items = navGroups({ capabilities: ['entries:read'] }, counts).flatMap((g) => g.items.map((i) => i.id));
+    expect(items).not.toContain('publishing');
+  });
+
   test('an author sees neither users nor redirects', () => {
     expect(ids('author')).not.toContain('users');
     expect(ids('author')).not.toContain('redirects');

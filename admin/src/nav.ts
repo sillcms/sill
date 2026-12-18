@@ -2,6 +2,7 @@ import { type QueryClient, type QueryKey, queryOptions } from '@tanstack/react-q
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { can, type HasCapabilities } from './capabilities';
+import { publishingAccess } from './deploys';
 import { entryKeys } from './entries';
 import { settingsSections } from './settings-sections';
 import { toolSections } from './tools';
@@ -98,7 +99,7 @@ export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined)
           label: 'Publishing',
           icon: 'refresh',
           to: '/publishing',
-          show: can(who, 'deploys:run') || can(who, 'cache:purge_paths'),
+          show: publishingAccess(who).page,
         },
         { id: 'tools', label: 'Tools', icon: 'tools', to: '/tools', show: toolSections(who).length > 0 },
       ],

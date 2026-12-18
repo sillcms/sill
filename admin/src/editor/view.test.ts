@@ -88,6 +88,29 @@ describe('canSharePreview', () => {
     expect(canSharePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', ...holder('author') })).toBe(false);
     expect(canSharePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', ...holder('editor') })).toBe(true);
   });
+
+  test('a token with only entries:edit_any shares previews of its own entry, drafts and published', () => {
+    const me = { id: 'u1', capabilities: ['entries:edit_any'], edits_own_published: true };
+    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, me)).toBe(true);
+    expect(canSharePreview({ author_id: 'u1', status: 'published' }, me)).toBe(true);
+  });
+
+  test('a token with only entries:edit_any cannot share someone else\'s entry: the API wants authorship or publishing', () => {
+    const me = { id: 'u1', capabilities: ['entries:edit_any'], edits_own_published: true };
+    expect(canSharePreview({ author_id: 'u2', status: 'draft' }, me)).toBe(false);
+  });
+
+  test('a token with only entries:edit_own shares its own draft only when the session says published edits are allowed', () => {
+    const base = { id: 'u1', capabilities: ['entries:edit_own'] };
+    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, { ...base, edits_own_published: false })).toBe(true);
+    expect(canSharePreview({ author_id: 'u1', status: 'published' }, { ...base, edits_own_published: false })).toBe(false);
+    expect(canSharePreview({ author_id: 'u1', status: 'published' }, { ...base, edits_own_published: true })).toBe(true);
+  });
+
+  test('a token with no edit or publish capability shares nothing', () => {
+    const me = { id: 'u1', capabilities: ['entries:read'], edits_own_published: false };
+    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, me)).toBe(false);
+  });
 });
 
 describe('canPublish', () => {

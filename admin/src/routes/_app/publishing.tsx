@@ -130,7 +130,7 @@ function PublishingPage() {
       ) : (
         <p className="pg-note">The publishing history and the live site status are shown to administrators.</p>
       )}
-      <ClearCacheCard clearAll={access.clearAll} onQueued={watch} />
+      {(access.purge || access.clearAll) && <ClearCacheCard purge={access.purge} clearAll={access.clearAll} onQueued={watch} />}
       {access.hooks && <HooksCard onQueued={watch} />}
       {access.clearAll && <CDNCard />}
     </Page>
@@ -353,7 +353,15 @@ const AddressFormSchema = z.object({
 });
 type AddressFormValues = z.infer<typeof AddressFormSchema>;
 
-function ClearCacheCard({ clearAll, onQueued }: { clearAll: boolean; onQueued: () => void }) {
+function ClearCacheCard({
+  purge: mayPurge,
+  clearAll,
+  onQueued,
+}: {
+  purge: boolean;
+  clearAll: boolean;
+  onQueued: () => void;
+}) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const {
@@ -397,17 +405,21 @@ function ClearCacheCard({ clearAll, onQueued }: { clearAll: boolean; onQueued: (
         noValidate
         onSubmit={handleSubmit((values) => purge.mutate(parseAddresses(values.addresses).paths))}
       >
-        <Field
-          label="Addresses"
-          description="One per line, such as /about or /blog/hello. Up to 50."
-          error={errors.addresses?.message}
-        >
-          <Textarea rows={3} spellCheck={false} placeholder="/about" {...register('addresses')} />
-        </Field>
+        {mayPurge && (
+          <Field
+            label="Addresses"
+            description="One per line, such as /about or /blog/hello. Up to 50."
+            error={errors.addresses?.message}
+          >
+            <Textarea rows={3} spellCheck={false} placeholder="/about" {...register('addresses')} />
+          </Field>
+        )}
         <div className="pb-purge-actions">
-          <Button type="submit" variant="primary" disabled={purge.isPending}>
-            {purge.isPending ? 'Clearing…' : 'Clear addresses'}
-          </Button>
+          {mayPurge && (
+            <Button type="submit" variant="primary" disabled={purge.isPending}>
+              {purge.isPending ? 'Clearing…' : 'Clear addresses'}
+            </Button>
+          )}
           {clearAll && (
             <Button variant="danger" onClick={() => setConfirming(true)} disabled={clear.isPending}>
               Clear everything

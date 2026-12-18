@@ -28,10 +28,12 @@ export type HasCapabilities = { readonly capabilities: readonly string[] };
 // auth.CanEditEntry lets edit_any through, and otherwise an owner with
 // edit_own, except that a contributor may edit only drafts. The session's
 // `edits_own_published` is the server's answer for the non-draft case; the
-// admin does not work it out from the capabilities.
+// admin does not work it out from the capabilities. Callers check ownership
+// themselves: this answers for an entry the user owns.
 export type HasEditOwn = HasCapabilities & { readonly edits_own_published: boolean };
 
 export function mayEditOwn(who: HasEditOwn, status: string): boolean {
+  if (can(who, 'entries:edit_any')) return true;
   return can(who, 'entries:edit_own') && (status === 'draft' || who.edits_own_published);
 }
 
