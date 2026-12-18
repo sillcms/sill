@@ -295,7 +295,7 @@ func TestRenderPausedAcrossTheMediaPurgeDoesNotRefillTheCache(t *testing.T) {
 			paused <- pausedResult{err: err}
 			return
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body, err := io.ReadAll(resp.Body)
 		paused <- pausedResult{body: string(body), err: err}
 	}()

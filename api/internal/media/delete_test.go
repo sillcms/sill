@@ -302,12 +302,15 @@ func TestDeleteCleanupKeepsTheObjectOfARowRecreatedMidJob(t *testing.T) {
 	defer func() {
 		if !released {
 			close(paused.release)
-			<-jobDone
+			if err := <-jobDone; err != nil {
+				t.Errorf("cleanup job: %v", err)
+			}
 		}
 	}()
 	select {
 	case <-paused.entered:
 	case err := <-jobDone:
+		released = true // jobDone's only result is consumed here.
 		t.Fatalf("cleanup job ended before its object delete: %v", err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("cleanup job never reached its object delete")
