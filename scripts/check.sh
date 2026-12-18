@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The repo's done check: Go format, vet and tests (one package at a time), web type checks (.ts and .astro) and tests, admin type check, build, tests and React Doctor, TypeScript suppressions and assertions.
+# The repo's done check: Go format, vet, lint on changed lines and tests (one package at a time), web type checks (.ts and .astro) and tests, admin type check, build, tests and React Doctor, TypeScript suppressions and assertions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Each checkout gets its own test database, so agents working in parallel worktrees
@@ -14,6 +14,10 @@ fi
   unformatted=$(gofmt -s -l .)
   if [ -n "$unformatted" ]; then echo "gofmt needed: $unformatted"; exit 1; fi
   go vet -p 1 ./...
+  # Same linter and version as CI, on the lines this branch changes since it left
+  # origin/main: CI lints only a pull request's own lines, so warnings already on
+  # main must not hide a new one here.
+  go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-merge-base=origin/main ./...
   go test -p 1 -count=1 ./...
 )
 (
