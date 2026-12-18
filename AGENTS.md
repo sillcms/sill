@@ -65,6 +65,15 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
   every foreign key column gets an index.
 - SQL takes values only as `$n` parameters. Never build SQL from input with `fmt.Sprintf` or string
   concatenation; a dynamic identifier must come from a fixed allow-list.
+- Every admin route you add or change has a capability guard (`auth.Require` or `auth.RequireAny`)
+  and, where a row has an owner, a per-row check in the handler. A token gets no more than its
+  scopes. The admin shows only the actions the caller may take, from the same effective permission
+  the API checks. Test each refusal the change adds: a role the route excludes, a row owned by
+  someone else, a token without the scope. `route_guards.golden` records each route's result per
+  role and must match.
+- An issue for a feature that manages a resource lists which of create, list, detail, update and
+  delete it covers, so the builder neither drops a verb nor adds one. List and detail may share a
+  read capability; each write verb has its own.
 - Clients never see internal error text, SQL or stack traces. List endpoints clamp `limit` (default
   50, max 100). Redirect targets from input must start with `/` and not `//`, or be an absolute
   http(s) URL.
@@ -92,6 +101,7 @@ This table lists the rules that have a dedicated check; the rest rely on review.
 | Rule | Enforced by | Level |
 | --- | --- | --- |
 | The public site ships no inline JavaScript or CSS except JSON-LD | `web/test/inline.test.ts`, run by `scripts/check.sh` | Test |
+| Each admin route's result per role matches `route_guards.golden` | `TestAdminRouteGuardsGolden`, run by `scripts/check.sh` | Test |
 | No `@ts-ignore`; `@ts-expect-error` only in tests | `scripts/ts-suppressions.sh`, run by `scripts/check.sh` | Lint |
 | No `!` or `as` cast to silence a TypeScript error | `scripts/ts-casts.sh`, run by `scripts/check.sh` | Lint |
 | No React Doctor errors new in `admin/` | `scripts/react-doctor.sh`, run by `scripts/check.sh` | Lint |
