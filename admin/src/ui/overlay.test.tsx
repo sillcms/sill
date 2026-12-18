@@ -4,7 +4,7 @@ import { describe, expect, mock, test } from 'bun:test';
 import { isValidElement, type ReactNode } from 'react';
 import { Dialog } from './Overlay';
 
-type Props = { children?: ReactNode; onSubmit?: (e: { stopPropagation: () => void }) => void; role?: string };
+type Props = { children?: ReactNode; className?: string; onSubmit?: (e: { stopPropagation: () => void }) => void; role?: string };
 
 function findPopup(node: ReactNode): Props | undefined {
   if (Array.isArray(node)) {
@@ -30,5 +30,9 @@ describe('Dialog (#311)', () => {
   test('role defaults to dialog and can be alertdialog', () => {
     expect(findPopup(Dialog({ title: 'Link' }))?.role).toBe('dialog');
     expect(findPopup(Dialog({ title: 'Changed elsewhere', role: 'alertdialog' }))?.role).toBe('alertdialog');
+  });
+
+  test('an end placement gets its drawer class', () => {
+    expect(findPopup(Dialog({ title: 'Quick edit', placement: 'end' }))?.className).toContain('ui-dlg-end');
   });
 });

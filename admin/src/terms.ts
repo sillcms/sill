@@ -149,6 +149,25 @@ async function editEntryTerms(
   }
 }
 
+// Replaces one taxonomy on an entry and keeps its terms of the other taxonomy.
+// The version conflict path is the same read-and-retry-once used by add/remove.
+export function replaceEntryTerms(
+  entryId: string,
+  taxonomy: Taxonomy,
+  ids: readonly string[],
+  fetcher?: Fetcher,
+): Promise<Term[]> {
+  return editEntryTerms(
+    entryId,
+    (current) => {
+      const currentIds = current.filter((t) => t.taxonomy === taxonomy).map((t) => t.id);
+      if (currentIds.length === ids.length && [...currentIds].sort().join('\n') === [...ids].sort().join('\n')) return undefined;
+      return withTaxonomy(current, taxonomy, ids);
+    },
+    fetcher,
+  );
+}
+
 // The term ids to send when the entry's terms of `taxonomy` become `ids`: its
 // terms of the other taxonomy stay.
 export function withTaxonomy(current: readonly Pick<Term, 'id' | 'taxonomy'>[], taxonomy: Taxonomy, ids: readonly string[]): string[] {

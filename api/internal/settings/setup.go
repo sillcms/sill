@@ -45,7 +45,7 @@ func (s *Store) Setup(ctx context.Context, user uuid.UUID) (Setup, error) {
 		{Key: "languages", Done: languages || dismissed, Link: new("/settings/languages")},
 		{Key: "two_step", Done: twoStep, Link: new("/account/security")},
 		{Key: "invite", Done: invite, Link: new("/users?tab=invites")},
-		{Key: "analytics", Done: analytics},
+		{Key: "analytics", Done: analytics, Link: new("/integrations")},
 		{Key: "first_post", Done: firstPost, Link: new("/entries")},
 	}}
 	out.Complete = true

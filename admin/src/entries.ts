@@ -51,7 +51,8 @@ export const entryKeys = {
   detail: (id: string) => [...entryKeys.all, 'detail', id] as const,
   revisions: (id: string) => [...entryKeys.detail(id), 'revisions'] as const,
   revision: (id: string, rev: string) => [...entryKeys.revisions(id), rev] as const,
-  group: (group: string) => [...entryKeys.all, 'group', group] as const,
+  groups: () => [...entryKeys.all, 'group'] as const,
+  group: (group: string) => [...entryKeys.groups(), group] as const,
   threads: (id: string) => [...entryKeys.detail(id), 'threads'] as const,
 };
 
@@ -101,11 +102,23 @@ export const revisionQuery = (id: string, rev: string) =>
     staleTime: Infinity,
   });
 
-export function setStatus(id: string, status: EntryStatus, publishAt?: string) {
+export function setStatus(id: string, status: Exclude<EntryStatus, 'scheduled'>) {
   return api<{ data: Entry }>(`/entries/${id}/status`, {
     method: 'POST',
-    body: JSON.stringify(publishAt ? { status, publish_at: publishAt } : { status }),
+    body: JSON.stringify({ status }),
   }).then((r) => r.data);
+}
+
+export function scheduleEntry(entry: Pick<Entry, 'id' | 'status'>, publishAt: string) {
+  const live = entry.status === 'published';
+  const body: paths['/api/v1/admin/entries/{id}/draft/schedule']['post']['requestBody']['content']['application/json'] = { publish_at: publishAt };
+  return api<{ data: Entry }>(`/entries/${entry.id}/${live ? 'draft/schedule' : 'status'}`, {
+    method: 'POST', body: JSON.stringify(live ? body : { ...body, status: 'scheduled' }),
+  }).then((r) => r.data);
+}
+
+export function cancelScheduledDraft(id: string) {
+  return api<{ data: Entry }>(`/entries/${id}/draft/schedule`, { method: 'DELETE' }).then((r) => r.data);
 }
 
 export function createEntry(input: EntryInput) {

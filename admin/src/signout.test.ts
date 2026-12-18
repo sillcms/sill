@@ -5,10 +5,12 @@ import { logout } from './api';
 import { leaveAfterSignOut } from './auth';
 
 const realFetch = globalThis.fetch;
+const realDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
 
 afterEach(() => {
   globalThis.fetch = realFetch;
-  Reflect.deleteProperty(globalThis, 'document');
+  if (realDocument) Object.defineProperty(globalThis, 'document', realDocument);
+  else Reflect.deleteProperty(globalThis, 'document');
 });
 
 function fakeSignOutStatus(status: number) {
@@ -25,8 +27,9 @@ test('sign-out leaves past an unsaved-changes guard that would say Stay', async 
   const history = createMemoryHistory({ initialEntries: ['/editor'] });
   const router = createRouter({ routeTree: root.addChildren([editor, login]), history, isServer: false, origin: 'http://admin.test' });
   await router.load();
-  // The history consults blockers only where a document exists.
-  Object.assign(globalThis, { document: {} });
+  // The history consults blockers only where a document exists; use a stub so
+  // the real happy-dom document does not observe the simulated navigation.
+  Object.defineProperty(globalThis, 'document', { value: {}, configurable: true, writable: true });
   let asked = 0;
   history.block({
     blockerFn: () => {

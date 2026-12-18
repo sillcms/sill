@@ -1,0 +1,94 @@
+.review-send-form {
+  gap: var(--sp-24);
+}
+
+.review-picker {
+  gap: var(--sp-12);
+}
+
+.review-picker-search {
+  position: relative;
+}
+
+.review-picker-search > svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--mut);
+  pointer-events: none;
+}
+
+.review-picker-search .ui-inp {
+  padding-inline-start: 36px;
+}
+
+.review-picker-list {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 2px;
+  gap: var(--sp-8);
+}
+
+.review-picker-list .ui-opt {
+  align-items: center;
+  min-height: 52px;
+  padding: 12px;
+}
+
+.review-picker-list .ui-opt-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.review-picker-person {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.review-picker-person > .ui-av,
+.review-picker-anyone {
+  flex: none;
+}
+
+.review-picker-person bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-picker-anyone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--muted);
+  color: var(--sub);
+}
+
+.review-picker-message {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  color: var(--sub);
+  font-size: var(--text-sm);
+}
+
+.review-picker-message p {
+  margin: 0;
+}
+
+.review-send-form textarea {
+  min-height: 96px;
+}
+
+@media (max-width: 639px) {
+  .review-picker-search .ui-inp,
+  .review-send-form .ui-btn {
+    min-height: 44px;
+  }
+}

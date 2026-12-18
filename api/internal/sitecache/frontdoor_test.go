@@ -536,6 +536,47 @@ func TestImageEndpointCachesByFullURL(t *testing.T) {
 	}
 }
 
+// The v parameter changes the URL browsers and CDNs see after a replace, but
+// every v shares one front-door entry and one render, and the renderer never
+// gets it.
+func TestImageEndpointIgnoresVersionInCacheKey(t *testing.T) {
+	var renders atomic.Int64
+	var forwarded atomic.Value
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		forwarded.Store(r.URL.RawQuery)
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = io.WriteString(w, "webp")
+	})
+	store := NewMemoryStore(1 << 20)
+	app := newImageTestDoor(t, origin, store)
+	base := "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85"
+
+	for _, path := range []string{base + "&v=0123abcd", base + "&v=89abcdef", base} {
+		status, header, body := request(t, app, http.MethodGet, path, nil)
+		if status != http.StatusOK || string(body) != "webp" {
+			t.Fatalf("GET %s = %d %q, want 200 \"webp\"", path, status, body)
+		}
+		if got := header.Get("Cache-Control"); got != imageCacheControl {
+			t.Fatalf("GET %s Cache-Control = %q, want %q", path, got, imageCacheControl)
+		}
+	}
+	if renders.Load() != 1 || len(store.entries) != 1 {
+		t.Fatalf("renders = %d, cached entries = %d, want 1 and 1", renders.Load(), len(store.entries))
+	}
+	if got := forwarded.Load(); got != "f=webp&href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&q=85&w=640" {
+		t.Fatalf("renderer query = %v, want no v", got)
+	}
+	for _, bad := range []string{"&v=xyz", "&v=0123abcde", "&v=0123ABCD", "&v=", "&v=0123abcd&v=89abcdef"} {
+		if status, _, _ := request(t, app, http.MethodGet, base+bad, nil); status != http.StatusBadRequest {
+			t.Errorf("/_image/ with %q = %d, want 400", bad, status)
+		}
+	}
+	if renders.Load() != 1 {
+		t.Fatalf("renders after refused versions = %d, want 1", renders.Load())
+	}
+}
+
 // A resized image stays fresh in the front door as long as browsers keep it.
 func TestImageEndpointCachesForTheBrowserLifetime(t *testing.T) {
 	origin := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

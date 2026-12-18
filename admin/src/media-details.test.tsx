@@ -68,3 +68,17 @@ test('the save error sits above the fields, not under the sticky Save bar (#326)
   expect(alert).toBeLessThan(html.indexOf('Alt text · EN'));
   expect(alert).toBeLessThan(html.indexOf('class="ml-save"'));
 });
+
+test('Replace file offers only the file type and previews the current bytes', () => {
+  const client = new QueryClient();
+  client.setQueryData(mediaKeys.detail(item.id), item);
+  client.setQueryData(mediaKeys.text(item.id, 'en'), text);
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MediaDetails id={item.id} lang="en" onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  expect(html).toContain('Replace file');
+  expect(html).toContain('type="file" accept="image/png"');
+  expect(html).toContain('src="/media/tall.png?v=x"');
+});

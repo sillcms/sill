@@ -2,3 +2,9 @@
 # Supply-chain defence: refuse package versions younger than 3 days (see "Dependencies" in CONTRIBUTING.md).
 # Only new resolutions are affected; versions already in bun.lock stay as they are.
 minimumReleaseAge = 259200
+
+[test]
+# Happy-dom must exist before any test file's imports run: Base UI caches
+# `typeof document` at module-eval time and would otherwise swap its layout
+# effects for noops (portals never mount) across the shared module cache.
+preload = ["./src/test-dom.ts"]

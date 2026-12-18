@@ -3,6 +3,8 @@ import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { can } from './capabilities';
 import { entryKeys } from './entries';
+import { settingsSections } from './settings-sections';
+import { toolSections } from './tools';
 
 export type ShellCounts = components['schemas']['AdminShellCounts'];
 export type NotificationPage = components['schemas']['NotificationPage'];
@@ -22,7 +24,10 @@ export type NavIcon =
   | 'key'
   | 'shield'
   | 'refresh'
-  | 'settings';
+  | 'settings'
+  | 'calendar'
+  | 'integrations'
+  | 'tools';
 
 export type NavItem = {
   id: string;
@@ -40,14 +45,21 @@ export type NavItem = {
     | '/users'
     | '/tokens'
     | '/security'
-    | '/cache'
+    | '/publishing'
     | '/settings'
-    | '/settings/languages';
+    | '/settings/languages'
+    | '/calendar'
+    | '/integrations'
+    | '/tools';
   type?: 'page' | 'post';
   count?: number | undefined;
 };
 
 export type NavGroup = { label: string; items: NavItem[] };
+
+export function navHref(item: Pick<NavItem, 'to' | 'type'>): string {
+  return `${item.to}${item.type ? `?type=${item.type}` : ''}`;
+}
 
 // Only screens that exist are listed; the boards' other items arrive with their screens.
 export function navGroups(role: string, counts: ShellCounts | undefined): NavGroup[] {
@@ -57,6 +69,7 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
       items: [
         { id: 'home', label: 'Home', icon: 'home', to: '/' },
         { id: 'board', label: 'Board', icon: 'board', to: '/board' },
+        { id: 'calendar', label: 'Calendar', icon: 'calendar', to: '/calendar' },
         { id: 'pages', label: 'Pages', icon: 'page', to: '/entries', type: 'page', count: counts?.pages },
         { id: 'posts', label: 'Posts', icon: 'post', to: '/entries', type: 'post', count: counts?.posts },
         { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(role, 'media:upload') },
@@ -79,7 +92,15 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
         { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(role, 'users:manage') },
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
         { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(role, 'settings:manage') },
-        { id: 'cache', label: 'Cache', icon: 'refresh', to: '/cache', show: can(role, 'settings:manage') },
+        { id: 'integrations', label: 'Integrations', icon: 'integrations', to: '/integrations', show: can(role, 'integrations:read') },
+        {
+          id: 'publishing',
+          label: 'Publishing',
+          icon: 'refresh',
+          to: '/publishing',
+          show: can(role, 'deploys:run') || can(role, 'cache:purge_paths'),
+        },
+        { id: 'tools', label: 'Tools', icon: 'tools', to: '/tools', show: toolSections(role).length > 0 },
       ],
     },
   ];
@@ -102,11 +123,6 @@ export function activeItem(groups: readonly NavGroup[], pathname: string, type: 
   return best;
 }
 
-const PATH_LABELS: Record<string, string> = {
-  'settings/languages': 'Languages',
-  'account/security': 'Account security',
-};
-
 const SECTION_LABELS: Record<string, string> = {
   entries: 'Entries',
   media: 'Media',
@@ -117,11 +133,23 @@ const SECTION_LABELS: Record<string, string> = {
   users: 'Users',
   tokens: 'API tokens',
   security: 'Security',
-  cache: 'Cache',
+  publishing: 'Publishing',
   settings: 'Settings',
+  account: 'Your profile',
+  notifications: 'Notifications',
+  integrations: 'Integrations',
+  tools: 'Tools',
+  calendar: 'Calendar',
 };
 
 export type Crumb = { label: string; to?: string };
+
+const ACCOUNT_PAGES: Record<string, string> = {
+  'sign-in': 'Password and sign-in',
+  security: 'Account security',
+  sessions: 'Sessions',
+  'login-history': 'Login history',
+};
 
 // Breadcrumbs after the site: the section, then `here` (the entry's title in
 // the editor) or "Edit" on a page below it.
@@ -129,8 +157,13 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   const item = activeItem(groups, pathname, type);
   const [section, ...rest] = pathname.split('/').filter(Boolean);
   if (section === undefined) return [{ label: 'Home' }];
-  const pathLabel = PATH_LABELS[[section, ...rest].join('/')];
-  if (pathLabel) return [{ label: pathLabel }];
+  if (section === 'account' && rest.length > 0) {
+    return [{ label: 'Your account', to: '/account' }, { label: ACCOUNT_PAGES[rest.join('/')] ?? 'Edit' }];
+  }
+  if (section === 'settings') {
+    const page = settingsSections.find((item) => item.to === pathname.replace(/\/$/, ''));
+    if (page) return [{ label: 'Settings', to: '/settings' }, { label: page.label }];
+  }
   const label = item?.label ?? SECTION_LABELS[section] ?? section;
   if (rest.length === 0) return [{ label }];
   const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;
@@ -186,11 +219,15 @@ export const countsQuery = (lang: string | undefined) =>
     staleTime: 60_000,
   });
 
+// The notification bell's fallback cadence while the admin event stream is
+// down; the shell disables the poll while SSE is connected.
+export const notificationPollInterval = 5 * 60_000;
+
 export const notificationsQuery = queryOptions({
   queryKey: shellKeys.notifications,
   queryFn: async ({ signal }) => (await api<{ data: NotificationPage }>('/notifications?limit=8', { signal })).data,
   staleTime: 60_000,
-  refetchInterval: 5 * 60_000,
+  refetchInterval: notificationPollInterval,
 });
 
 export function markAllNotificationsRead() {

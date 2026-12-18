@@ -23,7 +23,8 @@ import {
   twoFactorStatusQuery,
   verifyAuthenticatorEnrollment,
 } from '../../../account-security';
-import { startTwoFactorEnrollment } from '../../../api';
+import { AccountSecurityPage as AccountLayout } from '../../../account-security-layout';
+import { sessionQuery, startTwoFactorEnrollment } from '../../../api';
 import { setupKey } from '../../../auth';
 import { applyServerErrors } from '../../../form-errors';
 import { formatDate } from '../../../format';
@@ -32,8 +33,9 @@ import { Badge } from '../../../ui/Badge';
 import { Button } from '../../../ui/Button';
 import { Field, FormAlert, Input } from '../../../ui/Field';
 import { Dialog } from '../../../ui/Overlay';
-import { Card, EmptyState, LoadError, Page, PageHeader } from '../../../ui/Page';
+import { Card, EmptyState, LoadError } from '../../../ui/Page';
 import { Table } from '../../../ui/Table';
+import '../../../account.css';
 import '../../../screens.css';
 
 export const Route = createFileRoute('/_app/account/security')({
@@ -47,10 +49,10 @@ export const Route = createFileRoute('/_app/account/security')({
 function AccountSecurityPage() {
   const status = useQuery(twoFactorStatusQuery);
   const passkeys = useQuery(passkeysQuery);
+  const { data: profile } = useQuery(sessionQuery);
 
   return (
-    <Page>
-      <PageHeader title="Account security" sub="Protect your sign-in with an authenticator app and passkeys." />
+    <AccountLayout profile={profile} title="Account security" sub="Protect your sign-in with an authenticator app and passkeys.">
       {status.isPending ? (
         <Card title="Authenticator app">
           <p className="pg-note">Loading…</p>
@@ -73,7 +75,7 @@ function AccountSecurityPage() {
       ) : (
         <PasskeysCard passkeys={passkeys.data ?? null} />
       )}
-    </Page>
+    </AccountLayout>
   );
 }
 

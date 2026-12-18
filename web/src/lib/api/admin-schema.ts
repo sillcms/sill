@@ -179,6 +179,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/deploy-hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Configured deploy hooks
+         * @description Lists the hooks named in server configuration. url is masked; the full URL is never stored in the database or returned.
+         */
+        get: operations["listDeployHooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploy-hooks/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Turn a deploy hook on or off, or choose when it runs
+         * @description Omitted fields keep their values. runs is publish for automatic delivery on publish, or manual for manual runs only. A name missing from server configuration is a 404.
+         */
+        patch: operations["updateDeployHook"];
+        trace?: never;
+    };
+    "/api/v1/admin/deploy-hooks/{name}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue one manual deploy hook run
+         * @description Queues one retrying delivery of an enabled hook. A disabled hook is a 409; a name missing from server configuration is a 404.
+         */
+        post: operations["runDeployHook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/deploys": {
         parameters: {
             query?: never;
@@ -234,6 +294,26 @@ export interface paths {
         get: operations["getDeploy"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a past deploy again
+         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
+         */
+        post: operations["retryDeploy"];
         delete?: never;
         options?: never;
         head?: never;
@@ -799,6 +879,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/media/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a file's bytes
+         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace or a delete of the same file waits for this one. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
+         */
+        put: operations["replaceMediaFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media/{id}/usage": {
         parameters: {
             query?: never;
@@ -1094,8 +1194,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Site name, address and enabled languages for the admin shell
-         * @description Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset.
+         * Site name, address, scheduling zone and enabled languages for the admin shell
+         * @description Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset. Timezone is the site's scheduling zone.
          */
         get: operations["adminSite"];
         put?: never;
@@ -1883,6 +1983,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/integrations/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analytics connection settings
+         * @description The saved analytics provider connection. Credentials are operator configuration and never appear here. Needs settings:manage (administrators).
+         */
+        get: operations["getAnalyticsConnection"];
+        /**
+         * Connect or disconnect analytics
+         * @description Connects Plausible analytics for a lowercase domain without a scheme or path, or disconnects analytics when provider is null. A successful save republishes the public pages that carry the analytics script. Needs settings:manage (administrators).
+         */
+        put: operations["putAnalyticsConnection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/analytics/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analytics connection status
+         * @description Last known analytics connection status. api_key_set only reports whether ANALYTICS_API_KEY is configured; the key itself is never exposed. last_visit_at is null until a sync has seen a visit. Needs integrations:read (editors and administrators).
+         */
+        get: operations["getAnalyticsConnectionStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/analytics/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analytics visits summary
+         * @description Visitors and page views for the last 7 days (today included) against the 7 days before, with the change. Served from the totals the hourly sync stores: no request goes to the provider. 409 when no site is connected or ANALYTICS_API_KEY is not set. Needs integrations:read (editors and administrators).
+         */
+        get: operations["getAnalyticsSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/analytics/top-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analytics top pages
+         * @description The week's most viewed paths, most viewed first, from the stored sync. limit defaults to 50 and is clamped to 100. 409 when no site is connected or ANALYTICS_API_KEY is not set. Needs integrations:read (editors and administrators).
+         */
+        get: operations["listAnalyticsTopPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/exports": {
         parameters: {
             query?: never;
@@ -1955,7 +2139,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a WordPress export and start a scan
-         * @description Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, which source permalinks Sill can keep, and which objects use unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).
+         * @description Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, records each permalink mapping's exact source and destination paths and whether it is kept, redirected or unavailable for an automatic redirect, and lists objects using unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).
          */
         post: operations["startWordPressScan"];
         delete?: never;
@@ -1992,7 +2176,7 @@ export interface paths {
         put?: never;
         /**
          * Import the content of a scanned WordPress export
-         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
          */
         post: operations["startWordPressImport"];
         delete?: never;
@@ -2651,6 +2835,242 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List releases, newest first
+         * @description Each row carries its entry count, how many entries are ready, status, publish time and owner. counts holds the number of releases in every status. Requires entries:read.
+         */
+        get: operations["listReleases"];
+        put?: never;
+        /**
+         * Create an open release
+         * @description The caller becomes the release owner. Requires entries:edit_own.
+         */
+        post: operations["createRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One release with its entries
+         * @description Entries carry their language, stage, kind, readiness and whether the entry changed after it was pinned. Requires entries:read.
+         */
+        get: operations["getRelease"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an open release
+         * @description Only an open release can be deleted. The entries in it are unchanged. The owner or a user who may edit any entry may delete it. Requires entries:edit_own.
+         */
+        delete: operations["deleteRelease"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a release
+         * @description The owner or a user who may edit any entry may rename it. Requires entries:edit_own.
+         */
+        patch: operations["renameRelease"];
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pin an entry in a release
+         * @description Pins the working draft of a live entry, or the entry itself before it is live. Posting the same entry to the release again re-pins its latest version. An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.
+         */
+        post: operations["addReleaseEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/entries/{entryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose the pinned or the latest version of an entry in a release
+         * @description use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.
+         */
+        put: operations["chooseReleaseEntryVersion"];
+        post?: never;
+        /**
+         * Remove an entry from a release
+         * @description Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.
+         */
+        delete: operations["removeReleaseEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/entries/{entryId}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare an entry's pinned version with its latest
+         * @description Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.
+         */
+        get: operations["compareReleaseEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a preview share link for a whole release
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
+         */
+        post: operations["createReleasePreviewLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a release's preview share links, newest first
+         * @description Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.
+         */
+        get: operations["listReleasePreviewLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/preview-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Turn a release preview share link off
+         * @description Needs entries:edit_own. The release's owner, or a user who may edit any entry, may turn off any of its links; anyone else only the links they made (404 for another's). The link stays listed with status revoked, and opening it answers 410; turning it off again keeps the first revoked_at.
+         */
+        delete: operations["revokeReleasePreviewLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish every entry in a release
+         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.
+         */
+        post: operations["publishRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Schedule a release
+         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. Requires entries:publish_own.
+         */
+        post: operations["scheduleRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/unschedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unschedule a release
+         * @description Returns a scheduled release to open and clears its time. The caller must be able to publish every entry. Requires entries:publish_own.
+         */
+        post: operations["unscheduleRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/draft": {
         parameters: {
             query?: never;
@@ -2829,6 +3249,26 @@ export interface paths {
         post?: never;
         /** Sign out one session of the signed-in user */
         delete: operations["deleteSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream live admin invalidation events over Server-Sent Events
+         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin from another host. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity; a reconnect without a preceding rotate means events may have been missed.
+         */
+        get: operations["streamAdminEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3204,6 +3644,65 @@ export interface components {
             /** @description Only true is accepted on a language that is not the default */
             is_default?: boolean;
         };
+        AnalyticsConnection: {
+            /**
+             * @description Connected analytics provider; null when disconnected
+             * @enum {string|null}
+             */
+            provider: "plausible" | null;
+            /** @description Provider site identifier, a lowercase domain such as example.com; null when disconnected */
+            site_id: string | null;
+            /** @description Whether the admin Home dashboard may show the analytics card */
+            show_home_card: boolean;
+        };
+        AnalyticsConnectionInput: {
+            /** @enum {string|null} */
+            provider: "plausible" | null;
+            /** @description Lowercase domain without a scheme or path, required when provider is plausible */
+            site_id?: string;
+            show_home_card?: boolean;
+        };
+        AnalyticsPeriod: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            visitors: number;
+            pageviews: number;
+        };
+        AnalyticsSummary: {
+            current: components["schemas"]["AnalyticsPeriod"];
+            previous: components["schemas"]["AnalyticsPeriod"];
+            change: {
+                visitors: number;
+                pageviews: number;
+                /** @description Percent change; null when the earlier period had none */
+                visitors_percent: number | null;
+                /** @description Percent change; null when the earlier period had none */
+                pageviews_percent: number | null;
+            };
+            /**
+             * Format: date-time
+             * @description When the last successful sync ran
+             */
+            synced_at: string | null;
+        };
+        AnalyticsTopPage: {
+            path: string;
+            views: number;
+        };
+        AnalyticsConnectionStatus: {
+            connected: boolean;
+            /** @enum {string|null} */
+            provider: "plausible" | null;
+            /** @description True only says ANALYTICS_API_KEY is configured; the key is never exposed */
+            api_key_set: boolean;
+            /**
+             * Format: date-time
+             * @description End of the newest day with a visit that the hourly sync saw; null until a sync saw one
+             */
+            last_visit_at: string | null;
+        };
         Integration: {
             provider: string;
             name: string;
@@ -3327,12 +3826,47 @@ export interface components {
                 permalinks: {
                     /** @description Published posts and pages whose source permalink path is exactly the path Sill serves them at */
                     kept: number;
-                    /** @description Published posts and pages whose source path differs, so keeping their address needs a redirect */
+                    /** @description Published posts and pages whose permalink mapping is not kept, so the address needs a redirect or manual migration action */
                     need_redirect: number;
+                    /** @description Exact permalink mapping for every public object class the importer knows: posts, pages, categories, tags, authors and attachments */
+                    objects: {
+                        /** @enum {string} */
+                        kind: "post" | "page" | "category" | "tag" | "author" | "attachment";
+                        /** @description The object's WordPress ID, term ID, or author ID/login when the export carries no numeric ID */
+                        source_id: string;
+                        /** @description The WordPress URL path without its query string */
+                        source_path: string;
+                        /** @description The Sill path the object is imported to, or the public fallback used for an author or attachment address */
+                        destination_path: string;
+                        /** @enum {string} */
+                        outcome: "kept" | "redirect" | "unavailable";
+                        /** @description Why a permalink is unavailable for an automatic redirect */
+                        reason?: string;
+                        /** @description The WordPress post permalink structure inferred from this link, using tokens such as %year% and %postname% */
+                        structure?: string;
+                    }[];
+                    /** @description Cautions about the whole mapping to check by hand, such as a site exported from a folder below the domain root, whose author, category and tag archive addresses are mapped as if at the root */
+                    notices: string[];
                 };
             };
             /** @description What an import run wrote; present once it has finished */
             import_report?: {
+                /** @description Import-owned 301 redirect rows written for moved permalinks */
+                redirects_created: number;
+                /** @description Moved permalinks whose exact redirect already existed and was left unchanged */
+                redirects_skipped: number;
+                /** @description Cautions about the permalink redirects to act on: the scan's own notices, and a request to scan again when the scan was made before Sill kept WordPress permalinks and so gave the import no redirects to write */
+                permalink_notices: string[];
+                /** @description Permalinks the import deliberately did not write because the mapping was unsafe, unavailable, collided with an existing redirect, or had no public imported destination */
+                permalink_conflicts: {
+                    /** @enum {string} */
+                    kind: "post" | "page" | "category" | "tag" | "author" | "attachment";
+                    source_id: string;
+                    source_path: string;
+                    destination_path: string;
+                    /** @description Safe administrator-facing reason naming the action needed */
+                    reason: string;
+                }[];
                 users_created: number;
                 /** @description Authors mapped to an account that already existed before this import */
                 users_existing: number;
@@ -4162,6 +4696,8 @@ export interface components {
              * @description Set when an entry's URL change created the redirect and no editor has changed it since
              */
             entry_id: string | null;
+            /** @description Set on a redirect a WordPress import wrote: it applies only where the site would otherwise answer 404. An editor's change clears it */
+            only_when_missing: boolean;
             /** Format: uuid */
             created_by: string | null;
             created_by_name: string | null;
@@ -4387,6 +4923,12 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        /** @description The user credited with the change the deploy published. */
+        DeployActor: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         /** @description One deploy run. failure_reason is one of a fixed set of sentences; the raw error is kept only in the server log. */
         Deploy: {
             /** Format: int64 */
@@ -4398,6 +4940,10 @@ export interface components {
             kind: "unknown" | "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
             /** @enum {string} */
             status: "running" | "succeeded" | "failed";
+            /** @description Null for a system change, a write not named yet, or a user since deleted. */
+            actor: components["schemas"]["DeployActor"] | null;
+            /** @description What changed in this run; empty on rows recorded before summaries were. */
+            summary: string;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -4412,6 +4958,28 @@ export interface components {
             failed_page: string;
             /** @description Empty unless the run failed. */
             failure_reason: string;
+            /** @description The configured hook name for a hook run, or empty. */
+            hook_name: string;
+            /** @description The hook endpoint's final HTTP status for a hook run; null when no response arrived or the run is not a hook. */
+            http_status: number | null;
+        };
+        /** @description One deploy hook named in server configuration. url is masked; the full URL is a secret and is never stored in the database. */
+        DeployHook: {
+            name: string;
+            /** @description The masked configured URL: the final path segment is hidden except its last four characters, and userinfo and the query never appear. */
+            url: string;
+            enabled: boolean;
+            /**
+             * @description publish also delivers the hook on every publish; manual delivers it only from its run action.
+             * @enum {string}
+             */
+            runs: "publish" | "manual";
+            last_run: components["schemas"]["Deploy"] | null;
+        };
+        DeployHookInput: {
+            enabled?: boolean;
+            /** @enum {string} */
+            runs?: "publish" | "manual";
         };
         DeployLiveState: {
             live: components["schemas"]["Deploy"] | null;
@@ -4482,8 +5050,16 @@ export interface components {
         PreviewLink: {
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            entry_id: string;
+            /**
+             * Format: uuid
+             * @description The entry the link shows; null for a release link
+             */
+            entry_id: string | null;
+            /**
+             * Format: uuid
+             * @description The release the link shows; absent for an entry link
+             */
+            release_id?: string;
             /** Format: uuid */
             created_by: string | null;
             /** Format: date-time */
@@ -4609,6 +5185,8 @@ export interface components {
             name: string;
             /** @description Empty when the site address is not set */
             site_url: string;
+            /** @description The site's scheduling zone, an IANA time zone name */
+            timezone: string;
             /** @description Every active language, the default language first */
             languages: {
                 code: string;
@@ -4882,7 +5460,14 @@ export interface components {
             /** @enum {string} */
             page: "hide" | "default";
         };
+        PublicAnalytics: {
+            /** @enum {string} */
+            provider: "plausible";
+            site_id: string;
+        };
         PublicSiteSettings: {
+            /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
+            analytics: components["schemas"]["PublicAnalytics"] | null;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
             default_share_image?: string;
             google_site_verification?: string;
@@ -5245,6 +5830,142 @@ export interface components {
              * @enum {string}
              */
             error?: "unauthorized" | "not_found" | "rate_limited" | "rejected" | "redirected" | "cdn_error" | "timeout" | "unreachable";
+        };
+        ReleaseInput: {
+            name: string;
+        };
+        ReleaseVersionChoice: {
+            /** @enum {string} */
+            use: "latest" | "pinned";
+        };
+        ReleaseVersion: {
+            title: string;
+            excerpt: string;
+            /** @description The entry body blocks */
+            body: unknown;
+        };
+        ReleaseComparison: {
+            /** Format: uuid */
+            entry_id: string;
+            changed_since_pin: boolean;
+            pinned: components["schemas"]["ReleaseVersion"];
+            latest: components["schemas"]["ReleaseVersion"];
+            /** @description The pinned and latest titles differ. */
+            title_changed: boolean;
+            /** @description The pinned and latest excerpts differ. */
+            excerpt_changed: boolean;
+            /** @description The pinned and latest bodies differ. */
+            body_changed: boolean;
+        };
+        ReleaseEntryInput: {
+            /** Format: uuid */
+            entry_id: string;
+        };
+        ReleaseCounts: {
+            open: number;
+            scheduled: number;
+            publishing: number;
+            published: number;
+            failed: number;
+        };
+        Release: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Absent when the owner was deleted.
+             */
+            owner_id?: string;
+            /** @description Present when the owner still exists. */
+            owner?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                avatar_url?: string;
+            };
+            /** @enum {string} */
+            status: "open" | "scheduled" | "publishing" | "published" | "failed";
+            /**
+             * Format: date-time
+             * @description Present when the release is scheduled.
+             */
+            publish_at?: string;
+            /**
+             * Format: uuid
+             * @description The user a scheduled run publishes as. Absent before the release is scheduled, after it is unscheduled, or when that user was deleted.
+             */
+            scheduled_by?: string;
+            /** @description Present when a scheduled run failed, such as "the user who scheduled it can no longer publish". Each entry that blocked it carries its own failure_reason. */
+            failure_reason?: string;
+            entry_count: number;
+            ready_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Present on the release detail, not on the list. */
+            entries?: components["schemas"]["ReleaseEntry"][];
+        };
+        ReleaseEntry: {
+            /** Format: uuid */
+            entry_id: string;
+            /** @description The working draft title for a live entry, otherwise the entry title. */
+            title: string;
+            /** @description The working draft slug for a live entry, otherwise the entry slug. */
+            slug: string;
+            lang: string;
+            /**
+             * @description The entry's current status.
+             * @enum {string}
+             */
+            stage: "draft" | "scheduled" | "published" | "private" | "trash";
+            /**
+             * @description new for an entry that was not live when pinned; update for the working draft of a live entry.
+             * @enum {string}
+             */
+            kind: "new" | "update";
+            /** @description False when the entry is in the trash, an update no longer has a working draft, or the site requires approval the current version does not have. */
+            ready: boolean;
+            /** @description True when the entry version moved after the pin. */
+            changed_since_pin: boolean;
+            pinned_version: number;
+            /**
+             * Format: uuid
+             * @description Absent when the user who added the entry was deleted.
+             */
+            added_by?: string;
+            /** Format: date-time */
+            added_at: string;
+            /** @description Why this entry kept a scheduled run, or a publish with skip_failed, from publishing it, such as "entry is in the trash". */
+            failure_reason?: string;
+        };
+        ReleaseSkippedEntry: {
+            /** Format: uuid */
+            entry_id: string;
+            title: string;
+            reason: string;
+        };
+        ReleaseScheduleInput: {
+            /**
+             * Format: date-time
+             * @description Must be in the future.
+             */
+            publish_at: string;
+        };
+        AdminEvent: {
+            /** @enum {string} */
+            type: "connected" | "heartbeat" | "rotate" | "notification" | "entry.changed" | "review.changed" | "job.changed";
+            /** Format: uuid */
+            actor_id?: string;
+            /** Format: uuid */
+            entry_id?: string;
+            version?: number;
+            terms_version?: number;
+            /** @enum {string} */
+            kind?: "deploy" | "import" | "export" | "backup";
+            job_id?: string;
+            status?: string;
         };
     };
     responses: {
@@ -5695,6 +6416,90 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listDeployHooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeployHook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateDeployHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployHookInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeployHook"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    runDeployHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hook run queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listDeploys: {
         parameters: {
             query?: {
@@ -5802,6 +6607,35 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    retryDeploy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retry accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -7171,6 +8005,43 @@ export interface operations {
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
             501: components["responses"]["NotImplemented"];
+        };
+    };
+    replaceMediaFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Media"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["TooLarge"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
         };
     };
     getMediaUsage: {
@@ -9471,6 +10342,142 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getAnalyticsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AnalyticsConnection"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putAnalyticsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyticsConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AnalyticsConnection"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getAnalyticsConnectionStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AnalyticsConnectionStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getAnalyticsSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AnalyticsSummary"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listAnalyticsTopPages: {
+        parameters: {
+            query?: {
+                /** @description Rows to return; default 50, at most 100 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AnalyticsTopPage"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listExports: {
         parameters: {
             query?: {
@@ -11208,6 +12215,498 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listReleases: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"][];
+                        counts: components["schemas"]["ReleaseCounts"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createRelease: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    renameRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    addReleaseEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseEntryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    chooseReleaseEntryVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseVersionChoice"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    removeReleaseEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    compareReleaseEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReleaseComparison"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createReleasePreviewLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    expires_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedPreviewLink"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listReleasePreviewLinks: {
+        parameters: {
+            query?: {
+                /** @description Default 50, at most 100 */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    revokeReleasePreviewLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    publishRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Publish the entries that can go and leave the others in the release.
+                     * @default false
+                     */
+                    skip_failed?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Published */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                        /** @description Present with skip_failed: the entries left in the release. */
+                        skipped?: components["schemas"]["ReleaseSkippedEntry"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    scheduleRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseScheduleInput"];
+            };
+        };
+        responses: {
+            /** @description The release */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    unscheduleRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The release */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     discardEntryDraft: {
         parameters: {
             query?: never;
@@ -11541,6 +13040,46 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    streamAdminEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-Sent Events stream of AdminEvent JSON frames */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["AdminEvent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Accept header does not include text/event-stream */
+            406: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A backup is being restored */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listNotifications: {

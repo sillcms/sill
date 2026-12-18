@@ -12,6 +12,7 @@ import {
   type MediaListItem,
   mediaKeys,
   mediaListQuery,
+  previewURL,
   uploadMedia,
 } from '../../media';
 import { MediaDetails } from '../../media-details';
@@ -359,7 +360,7 @@ function FileList({
                 <button type="button" className="ml-list-file" onClick={() => onOpen(m.id)} aria-label={`${m.filename}, show details`}>
                   <span className="ml-list-thumb">
                     {isImage(m) ? (
-                      <img src={m.url} alt="" loading="lazy" style={{ objectPosition: objectPosition(m) }} />
+                      <img src={previewURL(m)} alt="" loading="lazy" style={{ objectPosition: objectPosition(m) }} />
                     ) : (
                       <FileText size={16} className="ui-icon" aria-hidden />
                     )}
@@ -386,7 +387,7 @@ function Tile({ item, selected, onOpen }: { item: MediaListItem; selected: boole
     <li className={cx('ml-tile', selected && 'ml-tile-on')}>
       <button type="button" className="ml-thumb" onClick={onOpen} aria-label={`${item.filename}, show details`} aria-pressed={selected}>
         {isImage(item) ? (
-          <img src={item.url} alt="" loading="lazy" style={{ objectPosition: objectPosition(item) }} />
+          <img src={previewURL(item)} alt="" loading="lazy" style={{ objectPosition: objectPosition(item) }} />
         ) : (
           <span className="ml-doc">
             <FileText size={20} className="ui-icon" aria-hidden />

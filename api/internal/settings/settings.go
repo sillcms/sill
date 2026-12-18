@@ -1,6 +1,7 @@
 // Package settings stores typed site settings: site-wide verification tags,
-// SEO defaults, address, maintenance mode, robots.txt and scheduling switch,
-// and a site name, tagline, description and home page per language. Every key is a column, so
+// SEO defaults, address, maintenance mode, robots.txt, scheduling switch and
+// analytics connection, plus a site name, tagline, description and home page
+// per language. Every key is a column, so
 // an unknown key is a decode error rather than a silently stored blob.
 package settings
 
@@ -166,6 +167,7 @@ var ErrStale = db.Conflict("settings changed since they were read; reload them a
 // share image, set only while that media item is live.
 type Public struct {
 	SEOTemplates           SEOTemplates              `json:"seo_templates"`
+	Analytics              *PublicAnalytics          `json:"analytics"`
 	DefaultShareImage      string                    `json:"default_share_image,omitempty"`
 	GoogleSiteVerification string                    `json:"google_site_verification,omitempty"`
 	BingSiteVerification   string                    `json:"bing_site_verification,omitempty"`
@@ -659,6 +661,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	out := Public{Languages: map[string]PublicLanguage{}}
 	var google, bing *string
 	var shareKey, renderMode *string
+	var analyticsProvider, analyticsSiteID *string
 	t := &out.SEOTemplates
 	err := s.pool.QueryRow(ctx, `SELECT s.google_site_verification, s.bing_site_verification,
 			s.seo_title_template, s.seo_description_template, s.seo_category_title_template, s.seo_category_description_template,
@@ -666,14 +669,16 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			s.seo_post_title_template, s.seo_post_description_template, s.seo_page_title_template, s.seo_page_description_template,
 			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
 			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode,
-			s.post_language_fallback, s.page_language_fallback
+			s.post_language_fallback, s.page_language_fallback,
+			s.analytics_provider, s.analytics_site_id
 		FROM site_settings s
 		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`).Scan(&google, &bing,
 		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
 		&t.Post.Title, &t.Post.Description, &t.Page.Title, &t.Page.Description,
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
-		&out.LanguageFallback.Post, &out.LanguageFallback.Page)
+		&out.LanguageFallback.Post, &out.LanguageFallback.Page,
+		&analyticsProvider, &analyticsSiteID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		out.LanguageFallback = LanguageFallback{Post: FallbackHide, Page: FallbackHide}
 	} else if err != nil {
@@ -684,6 +689,9 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	out.BingSiteVerification = deref(bing)
 	if shareKey != nil {
 		out.DefaultShareImage = "/media/" + *shareKey
+	}
+	if analyticsProvider != nil && analyticsSiteID != nil {
+		out.Analytics = &PublicAnalytics{Provider: *analyticsProvider, SiteID: *analyticsSiteID}
 	}
 	rows, err := s.pool.Query(ctx, `SELECT s.lang, s.site_name, s.tagline, s.description, e.type, e.slug
 		FROM site_language_settings s

@@ -67,9 +67,16 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	base = strings.TrimSuffix(base, "/")
 	var entryIDs, groupIDs, termIDs, mediaIDs []uuid.UUID
 	var listLangs, pageListLangs, fullLangs, mediaKeys []string
+	versions := map[string][]string{}
 	site := false
 	var addresses []string
 	for _, tag := range tags {
+		if rest, ok := strings.CutPrefix(tag, media.FileVersionTagPrefix); ok {
+			if version, key, ok := strings.Cut(rest, ":"); ok && key != "" {
+				versions[key] = append(versions[key], version)
+			}
+			continue
+		}
 		if key, ok := strings.CutPrefix(tag, media.FileTagPrefix); ok {
 			if key != "" {
 				mediaKeys = append(mediaKeys, key)
@@ -117,7 +124,7 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 		return nil, err
 	}
 	x.add(addresses...)
-	if err := x.media(ctx, mediaIDs, mediaKeys); err != nil {
+	if err := x.media(ctx, mediaIDs, mediaKeys, versions); err != nil {
 		return nil, err
 	}
 	if err := x.entries(ctx, entryIDs, groupIDs, nil, nil); err != nil {
@@ -371,22 +378,28 @@ func (x *expansion) entries(ctx context.Context, ids, groups, terms []uuid.UUID,
 }
 
 // media adds the file and resized-image URLs of the given media items and of
-// the given storage keys.
-func (x *expansion) media(ctx context.Context, ids []uuid.UUID, keys []string) error {
+// the given storage keys. versions maps a key to the file versions that were
+// removed or replaced, and a live item adds its current version, so the
+// versioned copies the site links are purged with the unversioned ones.
+func (x *expansion) media(ctx context.Context, ids []uuid.UUID, keys []string, versions map[string][]string) error {
 	if len(ids) > 0 {
-		rows, err := x.q.Query(ctx, `SELECT storage_key FROM media WHERE id = ANY($1) AND status = 'live' ORDER BY storage_key`, ids)
+		rows, err := x.q.Query(ctx, `SELECT storage_key, left(sha256, 8) FROM media WHERE id = ANY($1) AND status = 'live' ORDER BY storage_key`, ids)
 		if err != nil {
 			return fmt.Errorf("load media keys: %w", err)
 		}
-		live, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		type live struct{ Key, Version string }
+		found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[live])
 		if err != nil {
 			return fmt.Errorf("load media keys: %w", err)
 		}
-		keys = append(keys, live...)
+		for _, l := range found {
+			keys = append(keys, l.Key)
+			versions[l.Key] = append(versions[l.Key], l.Version)
+		}
 	}
 	for _, key := range keys {
 		x.add("/media/" + key)
-		x.add(sitecache.ImagePaths("/media/" + key)...)
+		x.add(sitecache.ImagePaths("/media/"+key, versions[key]...)...)
 		if x.mediaURL == nil {
 			continue
 		}
@@ -394,7 +407,7 @@ func (x *expansion) media(ctx context.Context, ids []uuid.UUID, keys []string) e
 		if public == "" {
 			continue
 		}
-		x.add(sitecache.ImagePaths(public)...)
+		x.add(sitecache.ImagePaths(public, versions[key]...)...)
 		// A media origin on another host is outside the CDN this purge reaches.
 		if path, ok := strings.CutPrefix(public, x.base); ok && strings.HasPrefix(path, "/") {
 			x.add(path)

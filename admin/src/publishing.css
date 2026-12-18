@@ -1,0 +1,155 @@
+/* Publishing page. The history table stacks into labelled rows when its own
+   box is narrow, so a phone never scrolls sideways (responsive-table guide). */
+.pb-tbl-wrap {
+  container-type: inline-size;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  overflow: clip;
+}
+
+.pb-what {
+  min-inline-size: 0;
+}
+
+.pb-what-t {
+  display: block;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.pb-kind {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--mut);
+}
+
+.pb-details {
+  font-size: var(--text-sm);
+  color: var(--mut);
+  overflow-wrap: anywhere;
+}
+
+.pb-tbl tr[data-status='failed'] .pb-details {
+  color: var(--ink2);
+}
+
+.pb-act {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* Scoped under .pb-tbl-wrap so these win over the kit's .ui-tbl cell rules. */
+@container (width < 720px) {
+  .pb-tbl-wrap .pb-tbl,
+  .pb-tbl-wrap tbody,
+  .pb-tbl-wrap tr {
+    display: block;
+  }
+
+  .pb-tbl-wrap thead {
+    display: none;
+  }
+
+  .pb-tbl-wrap tbody tr {
+    padding: var(--sp-12);
+    border-top: 1px solid var(--line2);
+  }
+
+  .pb-tbl-wrap tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .pb-tbl-wrap .pb-tbl td {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    justify-items: start;
+    gap: var(--sp-8);
+    padding: var(--sp-2) 0;
+    border: 0;
+    text-align: start;
+  }
+
+  .pb-tbl-wrap .pb-tbl td[data-label]::before {
+    content: attr(data-label);
+    font-size: var(--text-xs);
+    color: var(--mut);
+    padding-top: 1px;
+  }
+
+  .pb-tbl-wrap .pb-tbl .pb-act {
+    display: flex;
+    padding-top: var(--sp-8);
+  }
+
+  .pb-tbl-wrap .pb-tbl .pb-act:empty {
+    display: none;
+  }
+}
+
+.pb-purge {
+  display: grid;
+  gap: var(--sp-12);
+}
+
+.pb-purge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+
+.pb-hooks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.pb-hook {
+  display: grid;
+  gap: var(--sp-6);
+  padding: var(--sp-12);
+  border-top: 1px solid var(--line2);
+}
+
+.pb-hook:first-child {
+  border-top: 0;
+}
+
+.pb-hook-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-4) var(--sp-8);
+  min-inline-size: 0;
+}
+
+.pb-hook-name {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.pb-hook-url {
+  font-size: var(--text-xs);
+  color: var(--mut);
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
+}
+
+.pb-hook-last {
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+
+.pb-hook-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8) var(--sp-16);
+}
+
+.pb-hook-runs {
+  inline-size: 180px;
+  max-inline-size: 100%;
+}

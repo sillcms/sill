@@ -45,10 +45,11 @@ describe('publishWindowQuery', () => {
       { preconnect: realFetch.preconnect },
     );
     const client = new QueryClient();
+    const query = publishWindowQuery('en');
     setSystemTime(new Date('2026-01-14T15:20:00Z'));
-    await client.fetchQuery(publishWindowQuery('en'));
+    await client.fetchQuery(query);
     setSystemTime(new Date('2026-01-15T15:20:00Z'));
-    await client.fetchQuery(publishWindowQuery('en'));
+    await client.fetchQuery(query);
     const froms = urls.map((u) => new URL(u, 'http://x').searchParams.get('publish_from'));
     const tos = urls.map((u) => new URL(u, 'http://x').searchParams.get('publish_to'));
     expect(froms).toEqual(['2026-01-14T15:20:00.000Z', '2026-01-15T15:20:00.000Z']);

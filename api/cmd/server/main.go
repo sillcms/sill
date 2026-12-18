@@ -17,6 +17,8 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"gocms/api/internal/adminevents"
+	"gocms/api/internal/analytics"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
@@ -37,6 +39,7 @@ import (
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/releases"
 	"gocms/api/internal/scheduler"
 	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
@@ -114,16 +117,18 @@ func main() {
 			fatal("bot auth signer", err)
 		}
 	}
-	settings := deploy.Settings{HookURL: string(cfg.DeployHookURL), HookSecret: string(cfg.DeployHookSecret), Debounce: cfg.DeployDebounce, Signer: signer}
-	// The deploy worker starts with jobs.Start, after settingsStore is set.
+	settings := deploy.Settings{Debounce: cfg.DeployDebounce}
+	// The hook store needs the River client so each delivery job and its deploy
+	// row commit together; the deploy worker is registered after both exist.
 	var settingsStore *sitesettings.Store
-	publishers := newPublishers(cfg, pool, settings, func(ctx context.Context) (bool, error) {
+	staticActive := func(ctx context.Context) (bool, error) {
 		mode, err := settingsStore.RenderMode(ctx)
 		return mode == sitesettings.RenderStatic, err
-	})
+	}
 	workers := river.NewWorkers()
-	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	river.AddWorker(workers, deploy.NewPruneWorker(pool))
+	analyticsStore := analytics.NewStore(pool)
+	river.AddWorker(workers, analytics.NewSyncWorker(analyticsStore, analytics.NewClient(cfg.AnalyticsAPIURL, cfg.AnalyticsAPIKey)))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
@@ -147,7 +152,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault: {MaxWorkers: 2},
@@ -163,6 +168,14 @@ func main() {
 	if err != nil {
 		fatal("river", err)
 	}
+	hookConfigs := make([]deploy.HookConfig, 0, len(cfg.DeployHooks))
+	for _, hook := range cfg.DeployHooks {
+		hookConfigs = append(hookConfigs, deploy.HookConfig{Name: hook.Name, URL: hook.URL})
+	}
+	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
+	publishers := newPublishers(cfg, pool, staticActive, hookStore)
+	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
+	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer))
 	if mailer != nil {
 		notificationStore.SetEmailJobs(jobs)
 	}
@@ -176,7 +189,8 @@ func main() {
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
 	termStore := terms.NewStore(pool, notifier)
 	menuStore := menus.NewStore(pool, notifier)
-	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, int64(cfg.MediaMaxMB)<<20))
+	redirectStore := redirects.NewStore(pool, notifier)
+	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, redirectStore, int64(cfg.MediaMaxMB)<<20))
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
@@ -212,7 +226,6 @@ func main() {
 		fatal("river start", err)
 	}
 
-	redirectStore := redirects.NewStore(pool, notifier)
 	redirectCache, err := sitecache.NewRedirectCache(ctx, redirectStore)
 	if err != nil {
 		fatal("redirect cache", err)
@@ -260,6 +273,20 @@ func main() {
 	go func() {
 		if err := listener.Run(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("page cache listener stopped", "event", "cache.purge_listener_stopped", "err", err)
+		}
+	}()
+
+	adminEventsHub := adminevents.NewHub()
+	adminEventsListener := &adminevents.Listener{
+		Pool: pool,
+		Hub:  adminEventsHub,
+		OnError: func(err error) {
+			slog.Warn("admin event listener reconnect", "event", "adminevents.listener_failed", "err", err)
+		},
+	}
+	go func() {
+		if err := adminEventsListener.Run(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("admin event listener stopped", "event", "adminevents.listener_stopped", "err", err)
 		}
 	}()
 
@@ -341,33 +368,38 @@ func main() {
 		}
 	}
 	app := httpapi.New(httpapi.Deps{
-		Pool:             pool,
-		Store:            contentStore,
-		Redirects:        redirectStore,
-		Auth:             authStore,
-		TwoFactorEnabled: cfg.TwoFactorEnabled,
-		PasskeysEnabled:  cfg.PasskeysEnabled,
-		Deploys:          notifier,
-		SiteURL:          cfg.SiteURL,
-		Media:            mediaStore,
-		MediaMaxBytes:    int64(cfg.MediaMaxMB) << 20,
-		LogRequests:      cfg.LogRequests,
-		Menus:            menuStore,
-		Terms:            termStore,
-		Webhooks:         webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
-		Previews:         previews.NewStore(pool),
-		TrustedProxies:   trustedProxies,
-		Settings:         settingsStore,
-		Languages:        languages.NewStore(pool, notifier),
-		Integrations:     integrations.NewStore(pool),
-		Backups:          backupStore,
-		Exports:          exports.NewStore(pool, jobs, exportDriver),
-		Imports:          importer.NewStore(pool, jobs, exportDriver),
-		SiteSettings:     publicSettings,
-		SettingsCache:    settingsCache,
-		Notifications:    notificationStore,
-		CachePing:        cachePing,
-		CacheOff:         cfg.PageCache == "off",
+		Pool:               pool,
+		Store:              contentStore,
+		Releases:           releases.NewStore(pool, contentStore),
+		Redirects:          redirectStore,
+		Auth:               authStore,
+		TwoFactorEnabled:   cfg.TwoFactorEnabled,
+		PasskeysEnabled:    cfg.PasskeysEnabled,
+		Deploys:            notifier,
+		DeployHooks:        hookStore,
+		SiteURL:            cfg.SiteURL,
+		Media:              mediaStore,
+		MediaMaxBytes:      int64(cfg.MediaMaxMB) << 20,
+		LogRequests:        cfg.LogRequests,
+		Menus:              menuStore,
+		Terms:              termStore,
+		Webhooks:           webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
+		Previews:           previews.NewStore(pool),
+		TrustedProxies:     trustedProxies,
+		Settings:           settingsStore,
+		Languages:          languages.NewStore(pool, notifier),
+		Integrations:       integrations.NewStore(pool),
+		Backups:            backupStore,
+		Exports:            exports.NewStore(pool, jobs, exportDriver),
+		Imports:            importer.NewStore(pool, jobs, exportDriver),
+		SiteSettings:       publicSettings,
+		SettingsCache:      settingsCache,
+		Notifications:      notificationStore,
+		Events:             adminEventsHub,
+		CachePing:          cachePing,
+		CacheOff:           cfg.PageCache == "off",
+		AnalyticsAPIKeySet: cfg.AnalyticsAPIKey != "",
+		Analytics:          analyticsStore,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
@@ -398,7 +430,11 @@ func main() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		stopThenForget(shutdown, stopHeartbeat, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop)
+		closeAdminEvents := func(context.Context) error {
+			adminEventsHub.Close()
+			return nil
+		}
+		stopThenForget(shutdown, stopHeartbeat, closeAdminEvents, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop)
 	}()
 
 	go func() {

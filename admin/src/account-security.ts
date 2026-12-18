@@ -7,6 +7,10 @@ export type TwoFactorStatus = components['schemas']['TwoFactorStatus'];
 export type Passkey = components['schemas']['Passkey'];
 export type PasskeyCreationOptions = components['schemas']['PasskeyCreationOptions'];
 export type PasskeyCredential = components['schemas']['PasskeyCredential'];
+export type AdminSession = components['schemas']['AdminSession'];
+export type LoginHistoryEntry = components['schemas']['LoginHistoryEntry'];
+export type EmailChange = components['schemas']['EmailChange'];
+export type OAuthClientGrant = { client_id: string; name: string; scopes: string[] };
 export type TwoFactorProof = { password: string } | { code: string };
 
 export const accountSecurityKeys = {
@@ -209,4 +213,83 @@ export function securityErrorText(err: unknown): string {
   }
   if (err instanceof Error && err.message) return err.message;
   return errorText(err);
+}
+
+// Sessions, login history, email change, connected apps, password and account
+// deletion for the signed-in account; the screens under /account use these.
+export const securityKeys = {
+  sessions: ['security', 'sessions'] as const,
+  loginHistory: (offset: number) => ['security', 'login-history', offset] as const,
+  emailChange: ['security', 'email-change'] as const,
+  oauthGrants: ['security', 'oauth-grants'] as const,
+};
+
+export const adminSessionsQuery = queryOptions({
+  queryKey: securityKeys.sessions,
+  queryFn: async ({ signal }) => (await api<{ data: AdminSession[] }>('/sessions', { signal })).data,
+});
+
+export const loginHistoryQuery = (offset: number, limit = 20) =>
+  queryOptions({
+    queryKey: securityKeys.loginHistory(offset),
+    queryFn: async ({ signal }) =>
+      (await api<{ data: LoginHistoryEntry[] }>(`/login-history?limit=${limit}&offset=${offset}`, { signal })).data,
+  });
+
+export const emailChangeQuery = queryOptions({
+  queryKey: securityKeys.emailChange,
+  queryFn: async ({ signal }) => {
+    try {
+      return (await api<{ data: EmailChange | null }>('/session/email-change', { signal })).data;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  },
+});
+
+export const oauthGrantsQuery = queryOptions({
+  queryKey: securityKeys.oauthGrants,
+  queryFn: async ({ signal }) => (await api<{ data: OAuthClientGrant[] }>('/oauth/grants', { signal })).data,
+});
+
+export function requestEmailChange(new_email: string, current_password: string) {
+  return api<{ data: EmailChange }>('/session/email-change', {
+    method: 'POST',
+    body: JSON.stringify({ new_email, current_password }),
+  }).then((r) => r.data);
+}
+
+export function resendEmailChange() {
+  return api<{ data: EmailChange }>('/session/email-change/resend', { method: 'POST' }).then((r) => r.data);
+}
+
+export function cancelEmailChange() {
+  return api<void>('/session/email-change', { method: 'DELETE' });
+}
+
+export function revokeOAuthGrant(clientID: string) {
+  return api<void>(`/oauth/grants/${encodeURIComponent(clientID)}`, { method: 'DELETE' });
+}
+
+export function deleteAccount(current_password: string) {
+  return api<void>('/session/account', {
+    method: 'DELETE',
+    body: JSON.stringify({ current_password }),
+  });
+}
+
+export function changePassword(current_password: string, new_password: string) {
+  return api<void>('/session/password', {
+    method: 'PUT',
+    body: JSON.stringify({ current_password, new_password }),
+  });
+}
+
+export function deleteAdminSession(id: string) {
+  return api<void>(`/sessions/${id}`, { method: 'DELETE' });
+}
+
+export function deleteOtherSessions() {
+  return api<void>('/sessions', { method: 'DELETE' });
 }

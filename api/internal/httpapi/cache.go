@@ -22,7 +22,7 @@ func registerCacheRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Post("/cache/clear", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		status, err := d.Settings.ClearCache(c.Context(), u.ID)
+		status, err := d.Settings.ClearCache(c.Context(), u.ID, "Cleared the page cache")
 		if rl, ok := errors.AsType[settings.CacheClearRateLimitError](err); ok {
 			return tooManyRequests(c, 1, rl.RetryAfter, rl.Error())
 		}

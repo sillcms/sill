@@ -76,10 +76,15 @@ type UnsupportedItem struct {
 
 // PermalinkReport partitions the published posts and pages whose source
 // permalink either matches the path Sill would serve them at (kept) or does
-// not (need_redirect).
+// not (need_redirect). Objects carries the exact mapping for every public
+// object class the import knows: entries, categories, tags, authors and
+// attachments. Notices are cautions about the whole mapping that an
+// administrator should check by hand.
 type PermalinkReport struct {
-	Kept         int `json:"kept"`
-	NeedRedirect int `json:"need_redirect"`
+	Kept         int                `json:"kept"`
+	NeedRedirect int                `json:"need_redirect"`
+	Objects      []PermalinkMapping `json:"objects"`
+	Notices      []string           `json:"notices"`
 }
 
 // Report is what a finished scan counted. UnsupportedPostTypes maps each
@@ -137,34 +142,50 @@ type MenuItemError struct {
 	Reason   string `json:"reason"`
 }
 
+// PermalinkConflict is one old public address the import deliberately did not
+// write. It carries enough identity and paths for an administrator to add a
+// redirect by hand or correct the export.
+type PermalinkConflict struct {
+	Kind            string `json:"kind"`
+	SourceID        string `json:"source_id"`
+	SourcePath      string `json:"source_path"`
+	DestinationPath string `json:"destination_path"`
+	Reason          string `json:"reason"`
+}
+
 // ImportReport is what a finished import wrote. EntriesSkipped counts objects
 // the run skipped because their WordPress-ID map row already had a Sill
 // target; they are never imported a second time.
 type ImportReport struct {
-	UsersCreated     int               `json:"users_created"`
-	UsersExisting    int               `json:"users_existing"`
-	AccountFollowUp  []AccountFollowUp `json:"account_follow_up"`
-	TermsCreated     int               `json:"terms_created"`
-	TermsSkipped     int               `json:"terms_skipped"`
-	MediaCreated     int               `json:"media_created"`
-	MediaSkipped     int               `json:"media_skipped"`
-	MediaErrors      []MediaItemError  `json:"media_errors"`
-	EntriesCreated   int               `json:"entries_created"`
-	EntriesSkipped   int               `json:"entries_skipped"`
-	MenusCreated     int               `json:"menus_created"`
-	MenusSkipped     int               `json:"menus_skipped"`
-	MenuErrors       []MenuError       `json:"menu_errors"`
-	MenuItemsCreated int               `json:"menu_items_created"`
-	MenuItemsSkipped int               `json:"menu_items_skipped"`
-	MenuItemErrors   []MenuItemError   `json:"menu_item_errors"`
-	ObjectsSkipped   int               `json:"objects_skipped"`
+	RedirectsCreated   int                 `json:"redirects_created"`
+	RedirectsSkipped   int                 `json:"redirects_skipped"`
+	PermalinkConflicts []PermalinkConflict `json:"permalink_conflicts"`
+	PermalinkNotices   []string            `json:"permalink_notices"`
+	UsersCreated       int                 `json:"users_created"`
+	UsersExisting      int                 `json:"users_existing"`
+	AccountFollowUp    []AccountFollowUp   `json:"account_follow_up"`
+	TermsCreated       int                 `json:"terms_created"`
+	TermsSkipped       int                 `json:"terms_skipped"`
+	MediaCreated       int                 `json:"media_created"`
+	MediaSkipped       int                 `json:"media_skipped"`
+	MediaErrors        []MediaItemError    `json:"media_errors"`
+	EntriesCreated     int                 `json:"entries_created"`
+	EntriesSkipped     int                 `json:"entries_skipped"`
+	MenusCreated       int                 `json:"menus_created"`
+	MenusSkipped       int                 `json:"menus_skipped"`
+	MenuErrors         []MenuError         `json:"menu_errors"`
+	MenuItemsCreated   int                 `json:"menu_items_created"`
+	MenuItemsSkipped   int                 `json:"menu_items_skipped"`
+	MenuItemErrors     []MenuItemError     `json:"menu_item_errors"`
+	ObjectsSkipped     int                 `json:"objects_skipped"`
 }
 
 // ObjectIdentity is one stable WordPress object key inside one source. Kind
-// is one of post, page, custom_post, media, menu, menu_item, term, author or
-// comment; SourceID is the object's WordPress ID (or login/slug when the
-// export carries no numeric ID). Identities are stable across scans of the
-// same file because they come only from the file, not from scan order.
+// is one of post, page, custom_post, media, menu, menu_item, term, author,
+// comment or redirect. SourceID is the object's WordPress ID (or login/slug
+// when the export carries no numeric ID), or the source path for a redirect.
+// Identities are stable across scans of the same file because they come only
+// from the file, not from scan order.
 type ObjectIdentity struct {
 	Kind     string `json:"kind"`
 	SourceID string `json:"source_id"`

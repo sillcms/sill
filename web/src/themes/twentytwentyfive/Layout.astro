@@ -1,5 +1,6 @@
 ---
 import type { Language, SiteSettings } from "../../lib/cms";
+import Analytics from "../../components/Analytics.astro";
 import LanguageSwitcher from "../../components/LanguageSwitcher.astro";
 import { feedPath } from "../../lib/feed";
 import MenuList from "../../components/MenuList.astro";
@@ -45,6 +46,7 @@ const footerLinks = navLinks(footerMenu, []);
     <link rel="stylesheet" href="/theme/twentytwentyfive.css" />
     <link rel="alternate" type="application/rss+xml" title={`${siteName} (${lang})`} href={feedPath(lang)} />
     {verificationMeta(settings).map((meta) => <meta name={meta.name} content={meta.content} />)}
+    <Analytics settings={settings} />
     <slot name="head" />
   </head>
   <body>

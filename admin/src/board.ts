@@ -11,16 +11,16 @@ export const REVIEW_LABELS: Record<EntryReviewState, string> = {
   approval_outdated: 'Approval outdated',
 };
 
-export function boardDraftFilters(): EntryListFilters {
-  return { page: 1, perPage: BOARD_PAGE_SIZE, status: 'draft', reviewState: 'draft', sort: '-updated_at' };
+export function boardDraftFilters(lang?: string): EntryListFilters {
+  return { page: 1, perPage: BOARD_PAGE_SIZE, status: 'draft', reviewState: 'draft', sort: '-updated_at', ...(lang && { lang }) };
 }
 
-export function boardReviewFilters(state: EntryReviewState): EntryListFilters {
-  return { page: 1, perPage: BOARD_PAGE_SIZE, reviewState: state, sort: '-updated_at' };
+export function boardReviewFilters(state: EntryReviewState, lang?: string): EntryListFilters {
+  return { page: 1, perPage: BOARD_PAGE_SIZE, reviewState: state, sort: '-updated_at', ...(lang && { lang }) };
 }
 
-export function boardPublishedFilters(): EntryListFilters {
-  return { page: 1, perPage: BOARD_PAGE_SIZE, status: 'published', reviewState: 'draft', sort: '-publish_date' };
+export function boardPublishedFilters(lang?: string): EntryListFilters {
+  return { page: 1, perPage: BOARD_PAGE_SIZE, status: 'published', reviewState: 'draft', sort: '-publish_date', ...(lang && { lang }) };
 }
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;

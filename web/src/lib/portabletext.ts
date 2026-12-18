@@ -22,6 +22,7 @@ export type PTImage = {
   height: number;
   blurhash?: string | undefined;
   dominant_color?: string | undefined;
+  version?: string | undefined;
 };
 
 export function imageBlock(block: PTBlock, allowedOrigin: string): PTImage | null {
@@ -38,7 +39,7 @@ export function imageBlock(block: PTBlock, allowedOrigin: string): PTImage | nul
     }
   }
   return safe
-    ? { src: block.src, alt: block.alt ?? "", caption: block.caption, width: block.width!, height: block.height!, blurhash: block.blurhash, dominant_color: block.dominant_color }
+    ? { src: block.src, alt: block.alt ?? "", caption: block.caption, width: block.width!, height: block.height!, blurhash: block.blurhash, dominant_color: block.dominant_color, version: block.version }
     : null;
 }
 
