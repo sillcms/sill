@@ -11,7 +11,17 @@ import { formatDateTime } from '../format';
 import { showToast } from '../toast';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
-import { acceptInvite, clearTokenFragment, type InviteDetails, inviteDeadEnd, inviteLookupQuery, ROLES } from '../users';
+import {
+  acceptInvite,
+  clearTokenFragment,
+  type InviteDeadEnd,
+  type InviteDetails,
+  inviteDeadEnd,
+  inviteLookupQuery,
+  ROLES,
+  requestNewInvite,
+  startInviteSSO,
+} from '../users';
 import '../screens.css';
 
 export const Route = createFileRoute('/accept-invite')({
@@ -67,11 +77,31 @@ function Message({ title, children }: { title: string; children?: ReactNode }) {
   );
 }
 
-function DeadEnd({ title, body }: { title: string; body: string }) {
+function DeadEnd({ title, body, expired, token }: InviteDeadEnd & { token: string }) {
   return (
     <Message title={title}>
       <p className="auth-sub">{body}</p>
+      {expired && <AskForNewInvite token={token} />}
     </Message>
+  );
+}
+
+function AskForNewInvite({ token }: { token: string }) {
+  const ask = useMutation({ mutationFn: () => requestNewInvite(token), meta: { errorToast: false } });
+  if (ask.isSuccess) {
+    return (
+      <p className="auth-sub" role="status">
+        Request sent. The administrator who invited you has been asked to send a new invite.
+      </p>
+    );
+  }
+  return (
+    <>
+      {ask.isError && <AuthError>{errorText(ask.error)}</AuthError>}
+      <Button variant="primary" size="lg" className="auth-submit" disabled={ask.isPending} onClick={() => ask.mutate()}>
+        {ask.isPending ? 'Sending…' : 'Ask for a new invite'}
+      </Button>
+    </>
   );
 }
 
@@ -90,7 +120,7 @@ function AcceptInvitePage() {
   }
   if (invite.isError) {
     const deadEnd = inviteDeadEnd(invite.error);
-    if (deadEnd) return <DeadEnd {...deadEnd} />;
+    if (deadEnd) return <DeadEnd {...deadEnd} token={token} />;
     return (
       <Message title="Could not open this invite">
         <AuthError>{errorText(invite.error)}</AuthError>
@@ -138,7 +168,7 @@ function AcceptInviteForm({
     resolver: zodResolver(schema),
     defaultValues: { name: '', password: '', language: browserLanguage() },
   });
-  const [deadEnd, setDeadEnd] = useState<{ title: string; body: string } | null>(null);
+  const [deadEnd, setDeadEnd] = useState<InviteDeadEnd | null>(null);
   const accept = useMutation({
     mutationFn: (values: AcceptForm) => acceptInvite({ token, ...values }),
     meta: { errorToast: false },
@@ -153,7 +183,20 @@ function AcceptInviteForm({
     },
   });
 
-  if (deadEnd) return <DeadEnd {...deadEnd} />;
+  // The provider sends the browser back to the callback, which signs the new
+  // account in or explains a refusal on the sign-in page.
+  const sso = useMutation({
+    mutationFn: () => startInviteSSO(token),
+    meta: { errorToast: false },
+    onSuccess: (url) => window.location.assign(url),
+    onError: (err) => {
+      const end = inviteDeadEnd(err);
+      if (end) setDeadEnd(end);
+      else setError('root.server', { message: errorText(err) });
+    },
+  });
+
+  if (deadEnd) return <DeadEnd {...deadEnd} token={token} />;
 
   const serverError = errors.root?.server?.message ?? '';
   const inviter = invite.invited_by_name || 'An administrator';
@@ -237,13 +280,27 @@ function AcceptInviteForm({
               options={LANGUAGES}
               value={field.value}
               onValueChange={field.onChange}
-              {...(errors.language?.message && { description: errors.language.message })}
+              description={errors.language?.message ?? 'Saved when you create an account with a password. Single sign-on uses the default.'}
             />
           )}
         />
         <Button type="submit" variant="primary" size="lg" className="auth-submit" disabled={accept.isPending}>
           {accept.isPending ? 'Creating your account…' : 'Create account'}
         </Button>
+        {invite.sso && (
+          <>
+            <p className="auth-or">or</p>
+            <Button
+              type="button"
+              size="lg"
+              className="auth-submit auth-sso"
+              disabled={sso.isPending || sso.isSuccess}
+              onClick={() => sso.mutate()}
+            >
+              {sso.isPending || sso.isSuccess ? 'Opening single sign-on…' : 'Join with SSO'}
+            </Button>
+          </>
+        )}
       </form>
     </AuthLayout>
   );

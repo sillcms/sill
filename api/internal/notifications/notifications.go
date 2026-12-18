@@ -28,6 +28,10 @@ import (
 // within auth.TokenExpiryReminder.
 const EventTokenExpiring = "token.expiring"
 
+// EventInviteRenewal tells an inviter that the invitee of an expired invite
+// asked for a new one.
+const EventInviteRenewal = "invite.renewal_requested"
+
 // Events lists every event a user can turn email off for.
 var Events = []string{EventTokenExpiring}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -60,6 +61,12 @@ const (
 	OIDCRefusedNotLinked       = "not_linked"
 	OIDCRefusedTwoFactorSetup  = "two_factor_setup_required"
 	OIDCRefusedAccountUnusable = "account_unavailable"
+	// OIDCRefusedInviteEmail means the provider's verified email is not the
+	// email the invite was sent to.
+	OIDCRefusedInviteEmail = "invite_email_mismatch"
+	// OIDCRefusedInviteClosed means the invite was used, revoked or expired
+	// while the sign-in was at the provider.
+	OIDCRefusedInviteClosed = "invite_unavailable"
 )
 
 // OIDCConfig configures sign-in with one OpenID Connect provider.
@@ -234,6 +241,32 @@ func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string) (OIDCStart
 	if !ok {
 		return OIDCStart{}, ValidationError{Msg: "redirect must be a path on this site or an allowed origin", Field: "redirect"}
 	}
+	return s.startOIDC(ctx, o, target, nil, nil)
+}
+
+// StartOIDCInviteSignIn starts a sign-in that accepts the pending invite
+// token belongs to. The state row keeps the invite's id, never the token.
+// It returns the errors of LookupInvite and ErrOIDCDisabled.
+func (s *Store) StartOIDCInviteSignIn(ctx context.Context, token string) (OIDCStart, error) {
+	o := s.oidc
+	if o == nil {
+		return OIDCStart{}, ErrOIDCDisabled
+	}
+	id, d, err := s.lookupInvite(ctx, token)
+	if err != nil {
+		return OIDCStart{}, err
+	}
+	if d.State != InvitePending {
+		return OIDCStart{}, InviteGoneError{State: d.State}
+	}
+	hash := HashToken(token)
+	return s.startOIDC(ctx, o, o.cfg.AdminURL+"/", &id, hash[:])
+}
+
+// startOIDC saves a sign-in state. An invite sign-in also binds the state to
+// the invite's token hash, sealed with the verifier, so a link an
+// administrator replaced mid-sign-in cannot accept the replacement.
+func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, inviteID *uuid.UUID, inviteHash []byte) (OIDCStart, error) {
 	p, err := o.discover(ctx)
 	if err != nil {
 		return OIDCStart{}, err
@@ -253,7 +286,7 @@ func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string) (OIDCStart
 	verifier := oauth2.GenerateVerifier()
 	stateHash := HashToken(state)
 	bindingHash := HashToken(binding)
-	sealed, err := o.sealer.Seal(verifier+" "+nonce, stateHash)
+	sealed, err := o.sealer.Seal(verifier+" "+nonce+" "+hex.EncodeToString(inviteHash), stateHash)
 	if err != nil {
 		return OIDCStart{}, err
 	}
@@ -261,9 +294,9 @@ func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string) (OIDCStart
 		if _, err := tx.Exec(ctx, `DELETE FROM oidc_sign_in_states WHERE expires_at <= now()`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at)
-			VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))`,
-			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds())
+		_, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id)
+			VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6)`,
+			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID)
 		return err
 	})
 	if err != nil {
@@ -318,9 +351,10 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 	bindingHash := HashToken(binding)
 	var sealed, returnTo string
 	var live bool
+	var inviteID *uuid.UUID
 	err := s.pool.QueryRow(ctx, `DELETE FROM oidc_sign_in_states
 		WHERE state_hash = $1 AND binding_hash = $2
-		RETURNING sealed, redirect_to, expires_at > now()`, stateHash[:], bindingHash[:]).Scan(&sealed, &returnTo, &live)
+		RETURNING sealed, redirect_to, expires_at > now(), invite_id`, stateHash[:], bindingHash[:]).Scan(&sealed, &returnTo, &live, &inviteID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !live {
 		return OIDCResult{}, ErrOIDCState
 	}
@@ -331,8 +365,21 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 	if err != nil {
 		return OIDCResult{}, ErrOIDCState
 	}
-	verifier, nonce, ok := strings.Cut(opened, " ")
-	if !ok {
+	parts := strings.Split(opened, " ")
+	// States sealed before invite sign-in existed have two fields; only an
+	// invite sign-in needs the third, the token hash.
+	if len(parts) != 2 && len(parts) != 3 {
+		return OIDCResult{}, ErrOIDCState
+	}
+	verifier, nonce := parts[0], parts[1]
+	var inviteHash []byte
+	if len(parts) == 3 {
+		inviteHash, err = hex.DecodeString(parts[2])
+		if err != nil {
+			return OIDCResult{}, ErrOIDCState
+		}
+	}
+	if inviteID != nil && len(inviteHash) == 0 {
 		return OIDCResult{}, ErrOIDCState
 	}
 
@@ -368,7 +415,7 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 
 	meta = cleanLoginMetadata(meta)
 	email := normalizeEmail(claims.Email)
-	res, err := s.signInWithOIDC(ctx, o, idToken.Issuer, idToken.Subject, email, claims, meta)
+	res, err := s.signInWithOIDC(ctx, o, oidcIdentity{issuer: idToken.Issuer, subject: idToken.Subject, email: email, claims: claims}, inviteID, inviteHash, meta)
 	if refusal, ok := errors.AsType[*OIDCRefusal](err); ok && email != "" {
 		if err := s.recordLogin(ctx, nil, email, false, "oidc", meta); err != nil {
 			return OIDCResult{}, err
@@ -381,8 +428,17 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 	return OIDCResult{LoginResult: res, ReturnTo: returnTo}, nil
 }
 
-func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, issuer, subject, email string, claims oidcClaims, meta LoginMetadata) (LoginResult, error) {
-	if email == "" || !claims.emailVerified() {
+// oidcIdentity is the account a verified ID token names.
+type oidcIdentity struct {
+	issuer, subject, email string
+	claims                 oidcClaims
+}
+
+// signInWithOIDC signs id in. With an inviteID the sign-in accepts that
+// invite instead of finding an account under the policy.
+func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdentity, inviteID *uuid.UUID, inviteHash []byte, meta LoginMetadata) (LoginResult, error) {
+	email := id.email
+	if email == "" || !id.claims.emailVerified() {
 		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedUnverifiedEmail}
 	}
 	policy, err := s.GetOIDCPolicy(ctx)
@@ -415,7 +471,13 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, issuer, subje
 	// transaction, so a refusal below leaves no account, identity or
 	// email_managed_by change behind.
 	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (outcome, error) {
-		userID, err := oidcUser(ctx, tx, o.cfg.Name, issuer, subject, email, claims.Name, policy)
+		var userID uuid.UUID
+		var err error
+		if inviteID != nil {
+			userID, err = oidcInviteUser(ctx, tx, o.cfg.Name, id, *inviteID, inviteHash)
+		} else {
+			userID, err = oidcUser(ctx, tx, o.cfg.Name, id.issuer, id.subject, email, id.claims.Name, policy)
+		}
 		if err != nil {
 			return outcome{}, err
 		}
@@ -538,6 +600,68 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
 		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, issuer, subject, email)
+	return userID, mapErr(err)
+}
+
+// oidcInviteUser accepts a pending invite with a provider identity whose
+// verified email is the invite's: it creates the account with the invite's
+// role and Can publish, links the identity and marks the invite used. The
+// invite is what an invite-only policy asks for, so the policy does not apply.
+func oidcInviteUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, inviteID uuid.UUID, inviteHash []byte) (uuid.UUID, error) {
+	var email, role, state string
+	var canPublish bool
+	var stored []byte
+	err := tx.QueryRow(ctx, `SELECT i.email, i.role, i.can_publish, i.token_hash, `+inviteStatusSQL+`
+		FROM user_invites i WHERE i.id = $1 FOR UPDATE`, inviteID).Scan(&email, &role, &canPublish, &stored, &state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedInviteClosed}
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	// A replaced link (new link, or a mail retry that rotated the token) has a
+	// different hash than the one this sign-in started with.
+	if state != InvitePending || constantTimeCompare(stored, inviteHash) != 1 {
+		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedInviteClosed}
+	}
+	if email != id.email {
+		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedInviteEmail}
+	}
+	// An identity already linked to an account, or an account that took the
+	// email since the invite was sent, means the invitee already has a way in.
+	var linked bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_identities WHERE issuer = $1 AND subject = $2)`,
+		id.issuer, id.subject).Scan(&linked); err != nil {
+		return uuid.Nil, err
+	}
+	if linked {
+		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
+	}
+	name := oidcDisplayName(id.claims.Name, email)
+	if err := validateUserInput(email, name, Role(role)); err != nil {
+		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
+	}
+	userID, err := db.NewID()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO users (id, email, name, role, can_publish, email_managed_by)
+		VALUES ($1, $2, $3, $4, $5, $6)`, userID, email, name, role, canPublish, provider)
+	if db.IsUniqueViolation(err) {
+		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE user_invites SET used_at = now(), used_by = $2 WHERE id = $1`, inviteID, userID); err != nil {
+		return uuid.Nil, err
+	}
+	identityID, err := db.NewID()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, id.issuer, id.subject, email)
 	return userID, mapErr(err)
 }
 
