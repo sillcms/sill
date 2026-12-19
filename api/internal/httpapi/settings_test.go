@@ -177,3 +177,58 @@ func TestSettingsAPIRefusesStaleSave(t *testing.T) {
 		t.Fatalf("after stale put = %d %s, want maintenance mode kept on", status, raw)
 	}
 }
+
+func TestSettingsAPIAgentSettings(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	authStore := auth.NewStore(pool)
+	token := func(role auth.Role) string {
+		t.Helper()
+		u, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Agents", role)
+		if err != nil {
+			t.Fatalf("create %s: %v", role, err)
+		}
+		tok, _, err := authStore.CreateToken(ctx, u.ID, "test", nil)
+		if err != nil {
+			t.Fatalf("create token: %v", err)
+		}
+		return tok
+	}
+	admin := token(auth.RoleAdministrator)
+	editor := token(auth.RoleEditor)
+	body := map[string]any{"agent_settings": map[string]any{"ai_policy": map[string]any{"ai_train": true}}}
+
+	if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", editor, body); status != fiber.StatusForbidden {
+		t.Fatalf("editor put = %d %s, want 403", status, raw)
+	}
+	bad := map[string]any{"agent_settings": map[string]any{"ai_crawlers": map[string]any{"NotABot": "block"}}}
+	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, bad)
+	if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), "agent_settings.ai_crawlers") {
+		t.Fatalf("unknown crawler put = %d %s, want 422 naming agent_settings.ai_crawlers", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, body); status != fiber.StatusOK {
+		t.Fatalf("admin put = %d %s, want 200", status, raw)
+	}
+
+	type policyBody struct {
+		Data struct {
+			AgentSettings struct {
+				AIPolicy map[string]bool `json:"ai_policy"`
+			} `json:"agent_settings"`
+		} `json:"data"`
+	}
+	for _, path := range []string{"/api/v1/admin/settings", "/api/public/v1/settings"} {
+		tok := admin
+		if strings.HasPrefix(path, "/api/public/") {
+			tok = ""
+		}
+		status, raw := apiRequest(t, app, http.MethodGet, path, tok, nil)
+		var got policyBody
+		if status != fiber.StatusOK || json.Unmarshal(raw, &got) != nil {
+			t.Fatalf("get %s = %d %s", path, status, raw)
+		}
+		if p := got.Data.AgentSettings.AIPolicy; len(p) != 1 || !p["ai_train"] {
+			t.Fatalf("get %s ai_policy = %v, want only ai_train true", path, p)
+		}
+	}
+}

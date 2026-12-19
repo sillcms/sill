@@ -22,6 +22,7 @@ test('a section-only form retains other sections and inactive language values in
     render_mode: null, effective_render_mode: 'live', robots_txt: 'User-agent: *\nDisallow: /private',
     google_site_verification: '', bing_site_verification: '',
     language_fallback: { post: 'default', page: 'hide' },
+    agent_settings: { ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} },
     languages: {
       en: { site_name: 'Example', tagline: 'News', description: 'English summary', home_entry_id: null },
       fr: { site_name: 'Archives', tagline: '', description: 'Résumé', home_entry_id: null },

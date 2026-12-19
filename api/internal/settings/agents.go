@@ -1,0 +1,79 @@
+package settings
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// AgentSettings holds what the site tells AI agents and crawlers. A nil
+// switch means "not set": the policy then follows its SITE_AI_* variable and
+// a surface or JSON-LD switch its built-in default.
+type AgentSettings struct {
+	AIPolicy   AIPolicy          `json:"ai_policy"`
+	AICrawlers map[string]string `json:"ai_crawlers"`
+	Surfaces   AgentSurfaces     `json:"surfaces"`
+	JSONLD     JSONLDSwitches    `json:"json_ld"`
+}
+
+// AIPolicy is the stored AI usage policy. Each value, when set, wins over
+// SITE_AI_SEARCH, SITE_AI_INPUT and SITE_AI_TRAIN.
+type AIPolicy struct {
+	Search  *bool `json:"search,omitempty"`
+	AIInput *bool `json:"ai_input,omitempty"`
+	AITrain *bool `json:"ai_train,omitempty"`
+}
+
+// AgentSurfaces switches the files published for agents. SearchForAgents
+// defaults to off, the rest to on.
+type AgentSurfaces struct {
+	MarkdownCopies  *bool `json:"markdown_copies,omitempty"`
+	LLMsTxt         *bool `json:"llms_txt,omitempty"`
+	LLMsFullTxt     *bool `json:"llms_full_txt,omitempty"`
+	AgentsMD        *bool `json:"agents_md,omitempty"`
+	SitemapMD       *bool `json:"sitemap_md,omitempty"`
+	SearchForAgents *bool `json:"search_for_agents,omitempty"`
+}
+
+// JSONLDSwitches turns each kind of structured data on or off; all default to on.
+type JSONLDSwitches struct {
+	Organization *bool `json:"organization,omitempty"`
+	Website      *bool `json:"website,omitempty"`
+	Article      *bool `json:"article,omitempty"`
+	Breadcrumbs  *bool `json:"breadcrumbs,omitempty"`
+}
+
+const (
+	CrawlerAllow = "allow"
+	CrawlerBlock = "block"
+)
+
+// KnownCrawlers lists the user agents an ai_crawlers rule may name. It must
+// match AI_CRAWLERS in web/src/lib/aipolicy.ts; TestKnownCrawlersMatchRenderer
+// fails when they differ.
+var KnownCrawlers = []string{
+	"GPTBot", "ClaudeBot", "Google-Extended", "CCBot", "Applebot-Extended", "Bytespider", "Meta-ExternalAgent",
+	"OAI-SearchBot", "Claude-SearchBot", "PerplexityBot",
+	"ChatGPT-User", "Claude-User", "Perplexity-User",
+}
+
+func (a *AgentSettings) normalize() error {
+	if a.AICrawlers == nil {
+		a.AICrawlers = map[string]string{}
+	}
+	for name, rule := range a.AICrawlers {
+		if !slices.Contains(KnownCrawlers, name) {
+			return ValidationError{
+				Msg:   fmt.Sprintf("agent_settings.ai_crawlers: unknown crawler %q (known: %s)", name, strings.Join(KnownCrawlers, ", ")),
+				Field: "agent_settings.ai_crawlers",
+			}
+		}
+		if rule != CrawlerAllow && rule != CrawlerBlock {
+			return ValidationError{
+				Msg:   fmt.Sprintf("agent_settings.ai_crawlers: %s must be allow or block", name),
+				Field: "agent_settings.ai_crawlers",
+			}
+		}
+	}
+	return nil
+}
