@@ -22,9 +22,10 @@ const (
 	// These bound the work one body adds to search indexing and rendering.
 	// Bodies stored before the limits still load; only saving one over a
 	// limit is refused.
-	MaxColumnBlocks = 200
-	MaxFaqItems     = 100
-	MaxSectionLogos = 100
+	MaxColumnBlocks    = 200
+	MaxFaqItems        = 100
+	MaxFaqAnswerBlocks = 20
+	MaxSectionLogos    = 100
 )
 
 // These sections validate the blocks they hold through blockSchemas, which
@@ -232,6 +233,9 @@ func sectionFaqV1(b map[string]any) *blockProblem {
 		answer, ok := item["answer"].([]any)
 		if !ok || len(answer) == 0 {
 			return &blockProblem{at + ".answer", "answer must be a non-empty array of text blocks"}
+		}
+		if len(answer) > MaxFaqAnswerBlocks {
+			return &blockProblem{at + ".answer", fmt.Sprintf("an answer holds at most %d text blocks", MaxFaqAnswerBlocks)}
 		}
 		for k, raw := range answer {
 			bt := fmt.Sprintf("%s.answer[%d]", at, k)

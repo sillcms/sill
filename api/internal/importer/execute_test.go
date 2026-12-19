@@ -1376,3 +1376,27 @@ func TestExecuteWorkerRecordsEntryOverBlockLimitAndContinues(t *testing.T) {
 		t.Fatalf("map row = %q %q, want failed with the block limit reason", targetType, reason)
 	}
 }
+
+// A report saved before entry_errors existed decodes with no entry errors and
+// encodes without the field, as the OpenAPI spec says, rather than as null.
+func TestImportReportWithoutEntryErrorsOmitsTheField(t *testing.T) {
+	old := []byte(`{"entries_created":2,"media_errors":[],"menu_errors":[]}`)
+	var report ImportReport
+	if err := json.Unmarshal(old, &report); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if v, present := fields["entry_errors"]; present {
+		t.Errorf("entry_errors = %s, want the field absent", v)
+	}
+	if string(fields["entries_created"]) != "2" {
+		t.Errorf("entries_created = %s, want 2", fields["entries_created"])
+	}
+}

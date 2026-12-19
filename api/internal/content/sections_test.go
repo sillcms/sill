@@ -81,6 +81,8 @@ func TestSectionSchemas(t *testing.T) {
 		{"faq bad span", `{"_type":"sectionFaq","items":[{"question":"q","answer":[{"_type":"block","children":[{"text":1}]}]}]}`, "body[0].items[0].answer[0].children[0].text", false},
 		{"faq at item limit", `{"_type":"sectionFaq","items":[` + repeat(faqItem, MaxFaqItems) + `]}`, "", true},
 		{"faq over item limit", `{"_type":"sectionFaq","items":[` + repeat(faqItem, MaxFaqItems+1) + `]}`, "body[0].items", false},
+		{"faq answer at block limit", `{"_type":"sectionFaq","items":[{"question":"q","answer":[` + repeat(text("a"), MaxFaqAnswerBlocks) + `]}]}`, "", true},
+		{"faq answer over block limit", `{"_type":"sectionFaq","items":[{"question":"q","answer":[` + repeat(text("a"), MaxFaqAnswerBlocks+1) + `]}]}`, "body[0].items[0].answer", false},
 		{"faq unknown version", `{"_type":"sectionFaq","schemaVersion":99,"items":[{"question":"q","answer":[` + text("a") + `]}]}`, "", true},
 
 		{"quote", `{"_type":"sectionQuote","quote":"Great","name":"Ann","role":"CEO","photo":` + img + `}`, "", true},
@@ -140,6 +142,36 @@ func TestBodyBlockLimit(t *testing.T) {
 	var ve ValidationError
 	if err := over.validate(); !errors.As(err, &ve) || ve.Field != "body" || !strings.Contains(ve.Msg, fmt.Sprint(MaxBodyBlocks)) {
 		t.Fatalf("body of %d blocks: %v, want a body ValidationError naming the limit", MaxBodyBlocks+1, err)
+	}
+}
+
+// Blocks inside sections count toward MaxBodyNodes, so a body under the
+// top-level limit can still be refused, at the block that passes the total.
+func TestBodyNodeLimit(t *testing.T) {
+	repeat := func(item string, n int) string { return strings.TrimSuffix(strings.Repeat(item+",", n), ",") }
+	column := `{"blocks":[` + repeat(`{"_type":"block","children":[{"_type":"span","text":"c"}]}`, MaxColumnBlocks) + `]}`
+	// Each holds 1 + 3*MaxColumnBlocks nodes.
+	columns := `{"_type":"sectionColumns","columns":[` + repeat(column, 3) + `]}`
+	const sections = 4
+	fill := MaxBodyNodes - sections*(1+3*MaxColumnBlocks)
+	body := func(dividers int) json.RawMessage {
+		return json.RawMessage(`[` + repeat(columns, sections) + `,` + repeat(`{"_type":"divider"}`, dividers) + `]`)
+	}
+	at := Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: body(fill)}
+	if err := at.validate(); err != nil {
+		t.Fatalf("body of %d nodes: %v, want valid", MaxBodyNodes, err)
+	}
+	over := Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: body(fill + 1)}
+	var ve ValidationError
+	wantPath := fmt.Sprintf("body[%d]", sections+fill)
+	if err := over.validate(); !errors.As(err, &ve) || ve.Field != "body" || ve.Path != wantPath || !strings.Contains(ve.Msg, fmt.Sprint(MaxBodyNodes)) {
+		t.Fatalf("body of %d nodes: %v (path %q), want a body ValidationError at %s naming the limit", MaxBodyNodes+1, err, ve.Path, wantPath)
+	}
+
+	faq := `{"_type":"sectionFaq","items":[` + repeat(`{"question":"q","answer":[`+repeat(`{"_type":"block","children":[{"text":"a"}]}`, MaxFaqAnswerBlocks)+`]}`, MaxFaqItems) + `]}`
+	over = Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: json.RawMessage(`[` + repeat(faq, 2) + `]`)}
+	if err := over.validate(); !errors.As(err, &ve) || ve.Path != "body[1]" || ve.BlockType != "sectionFaq" {
+		t.Fatalf("two full FAQ sections: %v (path %q), want a body ValidationError at body[1]", err, ve.Path)
 	}
 }
 

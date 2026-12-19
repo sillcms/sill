@@ -73,17 +73,3 @@ END
 $fn$;
 -- +goose StatementEnd
 
--- +goose Down
--- Restores the old extractor and rebuilds the stored search vectors with it,
--- the way a rule change does, so vectors never mix the two rules.
--- +goose StatementBegin
-CREATE OR REPLACE FUNCTION entry_plain_text(body jsonb) RETURNS text
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-    SELECT coalesce(string_agg(span #>> '{}', ' '), '')
-    FROM jsonb_path_query(body, 'lax $[*].children[*].text ? (@.type() == "string")') AS span
-$$;
--- +goose StatementEnd
--- Only bodies with sections change text. Setting body to itself recomputes the
--- generated search column.
-UPDATE entries SET body = body
-WHERE jsonb_path_exists(body, 'lax $[*] ? (@._type starts with "section")');

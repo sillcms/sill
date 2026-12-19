@@ -366,7 +366,7 @@ In the shapes below, an image object has the image block's fields without `_type
 | `sectionColumns` | `columns`: array of 2 or 3 `{"blocks":[...]}`, each an array of at most 200 of the blocks in the table above. A column cannot hold a section: a section there is a `422` at `body[i].columns[j].blocks[k]._type` |
 | `sectionCards` | `heading`? string; `cards`: array of 2 to 6 `{"title":string,"text"?:string,"image"?:image object,"href"?:string}`, `title` non-blank, `href` a site path or absolute http(s) URL |
 | `sectionCta` | `heading` non-blank string; `text`? string; `button` a button; `style`? one of `default`, `accent` |
-| `sectionFaq` | `heading`? string; `items`: array of 1 to 100 `{"question":string,"answer":[...]}`, `question` non-blank, `answer` a non-empty array of `block` text blocks |
+| `sectionFaq` | `heading`? string; `items`: array of 1 to 100 `{"question":string,"answer":[...]}`, `question` non-blank, `answer` an array of 1 to 20 `block` text blocks |
 | `sectionQuote` | `quote` non-blank string; `name`? and `role`? strings; `photo`? image object |
 | `sectionLogos` | `heading`? string; `logos`: array of 1 to 100 image objects, each with an optional `href`, a site path or absolute http(s) URL |
 
@@ -376,9 +376,12 @@ one, and a section any registered shape accepts is stored as sent. Fields a shap
 section that no registered shape accepts is a `422`, like any other block, and so is a `_type` starting with
 `section` that is not listed here.
 
-A body holds at most 2,000 top-level blocks. Saving a body over this or any per-section limit above is a `422`
-whose `field` is `body`; a body stored before the limits still loads and reads as it was. A WordPress import lists a
-post or page over a limit in `import_report.entry_errors` and imports the rest.
+A body holds at most 2,000 top-level blocks and at most 3,000 blocks at all levels together: each top-level block
+counts one, and a section also counts each column block, FAQ question and answer block, card, logo and button it
+holds. Saving a body over any of these or any per-section limit above is a `422` whose `field` is `body`; for the
+3,000 limit `path` names the top-level block that passes it, and for a per-section limit the array over it. A body
+stored before the limits still loads and reads as it was. A WordPress import lists a post or page over a limit in
+`import_report.entry_errors` and imports the rest.
 
 Section text (headings, subheadings, text, quotes with name and role, card titles and text, FAQ questions and
 answers, and the text blocks in columns) is searched like body text; a section with `settings.hidden` true is left

@@ -52,15 +52,22 @@ const ImportedHTMLType = "importedHtml"
 // MaxImportedHTML is the largest html an imported HTML block may hold, in bytes.
 const MaxImportedHTML = 256 << 10
 
-// MaxBodyBlocks is the most top-level blocks a body may hold. It sits far
-// above any real page and bounds the work one body adds to search indexing.
-// A body stored over it still loads; only saving one is refused.
-const MaxBodyBlocks = 2000
+// MaxBodyBlocks is the most top-level blocks a body may hold, and
+// MaxBodyNodes the most blocks at every level together: top-level blocks plus
+// the column blocks, FAQ questions and answer blocks, cards, logos and buttons
+// inside sections. Both sit far above any real page and bound the work one
+// body adds to search indexing. A body stored over them still loads; only
+// saving one is refused.
+const (
+	MaxBodyBlocks = 2000
+	MaxBodyNodes  = 3000
+)
 
 func validateBody(blocks []map[string]any) error {
 	if len(blocks) > MaxBodyBlocks {
 		return ValidationError{Msg: fmt.Sprintf("body must hold at most %d blocks", MaxBodyBlocks), Field: "body"}
 	}
+	nodes := 0
 	for i, b := range blocks {
 		path := fmt.Sprintf("body[%d]", i)
 		t, _ := b["_type"].(string)
@@ -70,8 +77,38 @@ func validateBody(blocks []map[string]any) error {
 		if p := blockProblemOf(t, b); p != nil {
 			return blockError(path, t, p)
 		}
+		nodes += blockNodes(t, b)
+		if nodes > MaxBodyNodes {
+			return ValidationError{
+				Msg:   fmt.Sprintf("%s: body must hold at most %d blocks at all levels, counting those inside sections", path, MaxBodyNodes),
+				Field: "body", Path: path, BlockType: t,
+			}
+		}
 	}
 	return nil
+}
+
+// blockNodes counts b, a block of type t, and the items its section arrays
+// hold. b has already passed its schema, so a section holds only the arrays
+// its type defines.
+func blockNodes(t string, b map[string]any) int {
+	n := 1
+	if !IsSection(t) {
+		return n
+	}
+	for _, key := range []string{"buttons", "cards", "logos"} {
+		items, _ := b[key].([]any)
+		n += len(items)
+	}
+	for _, column := range objects(b["columns"]) {
+		blocks, _ := column["blocks"].([]any)
+		n += len(blocks)
+	}
+	for _, item := range objects(b["items"]) {
+		answer, _ := item["answer"].([]any)
+		n += 1 + len(answer)
+	}
+	return n
 }
 
 // blockProblemOf checks b, a block of type t, against every version of its

@@ -182,7 +182,7 @@ type ImportReport struct {
 	MediaErrors        []MediaItemError    `json:"media_errors"`
 	EntriesCreated     int                 `json:"entries_created"`
 	EntriesSkipped     int                 `json:"entries_skipped"`
-	EntryErrors        []EntryError        `json:"entry_errors"`
+	EntryErrors        []EntryError        `json:"entry_errors,omitempty"`
 	MenusCreated       int                 `json:"menus_created"`
 	MenusSkipped       int                 `json:"menus_skipped"`
 	MenuErrors         []MenuError         `json:"menu_errors"`

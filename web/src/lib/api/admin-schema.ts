@@ -4048,7 +4048,7 @@ export interface components {
                 menu_items_created: number;
                 /** @description Navigation items not created because their menu was already imported or skipped */
                 menu_items_skipped: number;
-                /** @description Posts and pages the import did not create because their converted content failed Sill's content checks, such as a body over 2,000 blocks. The rest of the run carries on. Absent from reports of runs that finished before this list existed */
+                /** @description Posts and pages the import did not create because their converted content failed Sill's content checks, such as a body over 2,000 blocks. The rest of the run carries on. Absent when no entry failed, and from reports of runs that finished before this list existed */
                 entry_errors?: {
                     /** @description The post or page's WordPress post ID */
                     source_id: string;
@@ -4420,6 +4420,7 @@ export interface components {
             /** Format: uuid */
             translation_group?: string;
             title: string;
+            /** @description The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. A body stored before these limits still loads */
             body?: components["schemas"]["Body"];
             seo?: components["schemas"]["Seo"];
             /** Format: date-time */
@@ -6045,7 +6046,7 @@ export interface components {
         ReleaseVersion: {
             title: string;
             excerpt: string;
-            /** @description The entry body blocks, at most 2,000 top-level blocks on save; a body stored before that limit still loads */
+            /** @description The entry body blocks */
             body: unknown;
         };
         ReleaseComparison: {
