@@ -57,6 +57,9 @@ func TestConfigNeverMarshalsSecrets(t *testing.T) {
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, name := range []string{"PUBLIC_SEARCH_RATE", "ADMIN_SEARCH_RATE", "ENTRY_SAVE_RATE"} {
+		t.Setenv(name, "")
+	}
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -90,6 +93,31 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.SiteURL != "http://localhost:8080" || cfg.PublicAPIRate != 120 || len(cfg.TrustedProxies) != 0 {
 		t.Fatalf("public API defaults = %q %d %#v", cfg.SiteURL, cfg.PublicAPIRate, cfg.TrustedProxies)
+	}
+}
+
+func TestLoadReadsRequestRateLimits(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, name := range []string{"PUBLIC_SEARCH_RATE", "ADMIN_SEARCH_RATE", "ENTRY_SAVE_RATE"} {
+		t.Setenv(name, "")
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.PublicSearchRate != 60 || cfg.AdminSearchRate != 120 || cfg.EntrySaveRate != 120 {
+		t.Fatalf("default limits = %d %d %d, want 60 120 120", cfg.PublicSearchRate, cfg.AdminSearchRate, cfg.EntrySaveRate)
+	}
+	t.Setenv("PUBLIC_SEARCH_RATE", "0")
+	t.Setenv("ADMIN_SEARCH_RATE", "7")
+	t.Setenv("ENTRY_SAVE_RATE", "9")
+	cfg, err = Load()
+	if err != nil || cfg.PublicSearchRate != 0 || cfg.AdminSearchRate != 7 || cfg.EntrySaveRate != 9 {
+		t.Fatalf("limits = %d %d %d, %v; want 0 7 9", cfg.PublicSearchRate, cfg.AdminSearchRate, cfg.EntrySaveRate, err)
+	}
+	t.Setenv("ENTRY_SAVE_RATE", "-1")
+	if _, err := Load(); err == nil {
+		t.Fatal("a negative ENTRY_SAVE_RATE was accepted")
 	}
 }
 

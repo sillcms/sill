@@ -93,7 +93,7 @@ func registerShellRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, shellCounts{TypeCounts: counts})
 	})
 	// limit and offset page each result group separately.
-	adm.Get("/search", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+	adm.Get("/search", auth.Require(auth.CapEntriesRead), limitBy(newRateLimiter(d.AdminSearchRate), byUser, "too many searches, try again in a minute"), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
 		if err != nil {
 			return err

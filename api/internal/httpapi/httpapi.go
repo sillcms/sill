@@ -72,6 +72,11 @@ type Deps struct {
 	// TrustedProxies decides which X-Forwarded-For hops count when limiting
 	// logins by client address.
 	TrustedProxies []*net.IPNet
+	// PublicSearchRate, AdminSearchRate and EntrySaveRate are the requests a
+	// minute one client (public search) or one user may send; zero is no limit.
+	PublicSearchRate int
+	AdminSearchRate  int
+	EntrySaveRate    int
 	// TwoFactorEnabled exposes the two-step verification endpoints. The auth
 	// store is configured separately because its secrets are only needed then.
 	TwoFactorEnabled bool

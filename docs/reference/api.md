@@ -50,6 +50,18 @@ Error responses are RFC 9457 problem details with the `application/problem+json`
 
 Every API response carries `X-Request-Id`. The server reuses the request's header value when it is an RFC 9110 token of at most 64 characters and otherwise generates a UUID. Problem responses carry the same value in `request_id`, and the log line for a 500 response includes it.
 
+## Rate limits
+
+A limited route counts each request against a one-minute window and sets `RateLimit-Limit`, `RateLimit-Remaining` (requests left in the window) and `RateLimit-Reset` (seconds until it resets) on every response it passes. Past the limit it answers 429 with `Retry-After` in seconds, the same three headers (`RateLimit-Remaining` is `0`) and a problem body with code `rate_limited`.
+
+| Route | Counted per | Setting (default a minute) |
+| --- | --- | --- |
+| `GET /api/public/v1/search` (also served as `/.well-known/search`) | Client address | `PUBLIC_SEARCH_RATE` (60) |
+| `GET /api/v1/admin/search` | Signed-in user | `ADMIN_SEARCH_RATE` (120) |
+| `POST /api/v1/admin/entries`, `PUT /api/v1/admin/entries/:id` (autosaves included) | Signed-in user | `ENTRY_SAVE_RATE` (120) |
+
+`0` turns a limit off, so these three settings mean unlimited at `0`; `PUBLIC_API_RATE=0` is different and disables the public API. The editor autosaves at most every 2 seconds, so steady typing stays well under the entry limit. The client address is the connecting address unless the request comes from a `TRUSTED_PROXIES` CIDR, which makes the rightmost untrusted `X-Forwarded-For` hop count; behind the front door that CIDR must include the front door, which forwards the visitor address it resolved from its own `TRUSTED_PROXIES`. Counts live in memory, so limits are per instance: each API process counts on its own and N instances allow up to N times the limit. A shared limit across instances is not built.
+
 ## Users, roles and tokens
 
 Roles follow WordPress' capability model:

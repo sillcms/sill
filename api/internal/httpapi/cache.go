@@ -2,8 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"math"
-	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -33,20 +31,18 @@ func registerCacheRoutes(adm fiber.Router, d Deps) {
 	})
 	// Counted per API instance: N instances allow up to N x 10 a minute.
 	perUserPurge := auth.NewRateLimiter(10, time.Minute)
-	adm.Post("/cache/purge", auth.Require(auth.CapCachePurgePaths), func(c fiber.Ctx) error {
-		u, _ := auth.UserFromContext(c)
-		if ok, retryAfter := perUserPurge.Allow(u.ID.String()); !ok {
-			return tooManyRequests(c, 10, retryAfter, "too many cache purges; try again in a minute")
-		}
-		in, err := bindBody[cachePurgeInput](c)
-		if err != nil {
-			return err
-		}
-		if err := d.Settings.PurgePaths(c.Context(), u.ID, in.Paths); err != nil {
-			return err
-		}
-		return c.SendStatus(fiber.StatusAccepted)
-	})
+	adm.Post("/cache/purge", auth.Require(auth.CapCachePurgePaths),
+		limitBy(perUserPurge, byUser, "too many cache purges; try again in a minute"), func(c fiber.Ctx) error {
+			u, _ := auth.UserFromContext(c)
+			in, err := bindBody[cachePurgeInput](c)
+			if err != nil {
+				return err
+			}
+			if err := d.Settings.PurgePaths(c.Context(), u.ID, in.Paths); err != nil {
+				return err
+			}
+			return c.SendStatus(fiber.StatusAccepted)
+		})
 	adm.Put("/cache/cdn", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		in, err := bindBody[cdnPurgeInput](c)
 		if err != nil {
@@ -85,10 +81,6 @@ type cdnPurgeInput struct {
 
 // tooManyRequests answers 429 for an action allowed limit times a minute.
 func tooManyRequests(c fiber.Ctx, limit int, retryAfter time.Duration, msg string) error {
-	secs := strconv.Itoa(max(1, int(math.Ceil(retryAfter.Seconds()))))
-	c.Set("RateLimit-Limit", strconv.Itoa(limit))
-	c.Set("RateLimit-Remaining", "0")
-	c.Set("RateLimit-Reset", secs)
-	c.Set(fiber.HeaderRetryAfter, secs)
-	return fiber.NewError(fiber.StatusTooManyRequests, msg)
+	setRateLimitHeaders(c, limit, auth.RateLimitDecision{ResetAfter: retryAfter})
+	return refuseRateLimited(c, retryAfter, msg)
 }
