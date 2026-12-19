@@ -108,6 +108,11 @@ the agent host, a bad signature is rate-limited in the log, and neither verifica
 failure changes the response, cache key or cache behavior. Crawler permission and training policy
 remain in `robots.txt`; bots receive the same page bytes whether or not they sign.
 
+Administrators see the verified bots of the last 30 days in the Signed bots card under Settings →
+Agents. A bot's name there is the directory host and key id it declared: a valid signature proves the
+request came from whoever holds that key, not who owns the host, so the card labels the names
+unverified.
+
 ## Markdown mirrors
 
 Every published entry has a markdown representation beside its HTML URL: `/about/` is `/about.md`,
