@@ -145,6 +145,23 @@ func TestBodyBlockLimit(t *testing.T) {
 	}
 }
 
+// A call to action's single button counts as a block, like a hero's buttons.
+func TestBodyNodeLimitCountsCtaButton(t *testing.T) {
+	cta := `{"_type":"sectionCta","heading":"Join","button":{"text":"Go","href":"/a/"}}`
+	body := func(n int) json.RawMessage {
+		return json.RawMessage(`[` + strings.TrimSuffix(strings.Repeat(cta+",", n), ",") + `]`)
+	}
+	at := Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: body(MaxBodyNodes / 2)}
+	if err := at.validate(); err != nil {
+		t.Fatalf("%d calls to action: %v, want valid", MaxBodyNodes/2, err)
+	}
+	over := Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: body(MaxBodyNodes/2 + 1)}
+	var ve ValidationError
+	if err := over.validate(); !errors.As(err, &ve) || ve.Field != "body" || !strings.Contains(ve.Msg, fmt.Sprint(MaxBodyNodes)) {
+		t.Fatalf("%d calls to action: %v, want a body ValidationError naming the limit", MaxBodyNodes/2+1, err)
+	}
+}
+
 // Blocks inside sections count toward MaxBodyNodes, so a body under the
 // top-level limit can still be refused, at the block that passes the total.
 func TestBodyNodeLimit(t *testing.T) {

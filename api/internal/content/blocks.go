@@ -100,6 +100,9 @@ func blockNodes(t string, b map[string]any) int {
 		items, _ := b[key].([]any)
 		n += len(items)
 	}
+	if _, ok := b["button"].(map[string]any); ok {
+		n++
+	}
 	for _, column := range objects(b["columns"]) {
 		blocks, _ := column["blocks"].([]any)
 		n += len(blocks)
