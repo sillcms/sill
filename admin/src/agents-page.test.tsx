@@ -106,6 +106,9 @@ test('a user without the settings capability sees no controls', async () => {
   expect(html).not.toContain('Rule for GPTBot');
   expect(html).not.toContain('Publish llms.txt');
   expect(html).not.toContain('role="switch"');
+  // The site check follows entries:read, which an editor has.
+  expect(html).toContain('Search and AI search');
+  expect(html).not.toContain('may not read entries');
 });
 
 test('each card switch shows its effect when off and a View link to its file', async () => {

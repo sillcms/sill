@@ -1,0 +1,97 @@
+.sc {
+  margin-top: var(--sp-32);
+}
+
+.sc h2 {
+  margin: 0 0 var(--sp-8);
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sc-lead {
+  margin: 0 0 var(--sp-12);
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+
+.sc-lead strong {
+  color: var(--ink);
+}
+
+.sc-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin: 0 0 var(--sp-16);
+  padding: 0;
+  list-style: none;
+}
+
+.sc-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-height: 32px;
+  padding: 0 var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  text-decoration: none;
+  background: var(--bg);
+}
+
+.sc-flag:hover {
+  background: var(--fill);
+}
+
+.sc-flag[aria-current='true'] {
+  border-color: var(--ink);
+  background: var(--fill);
+  font-weight: 600;
+}
+
+.sc-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--mut);
+}
+
+/* The title link covers its row, so a click anywhere on the row opens the entry. */
+.sc-row {
+  position: relative;
+}
+
+.sc-row:hover {
+  background: var(--fill);
+}
+
+.sc-open {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sc-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.sc-open:focus-visible {
+  outline: none;
+}
+
+.sc-row:has(.sc-open:focus-visible) {
+  outline: 3px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.sc-row-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

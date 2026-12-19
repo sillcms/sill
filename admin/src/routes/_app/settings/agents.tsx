@@ -1,6 +1,8 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ExternalLink } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { z } from 'zod';
 import {
   type AgentCard,
   agentCards,
@@ -21,19 +23,30 @@ import { deployHistoryQuery } from '../../../deploys';
 import { formatDateTime } from '../../../format';
 import { settingsQuery } from '../../../settings';
 import { SettingsLayout } from '../../../settings-layout';
+import { seoCheckCodes } from '../../../seo-check';
 import { settingsSections } from '../../../settings-sections';
+import { SiteCheckSection } from '../../../site-check';
 import { Badge, type BadgeTone } from '../../../ui/Badge';
 import { Page, PageHeader } from '../../../ui/Page';
 import { settingsLoader } from './index';
 import '../../../agents.css';
+import '../../../site-check.css';
+
+const AgentsSearch = z.object({
+  flag: z.enum(seoCheckCodes).optional().catch(undefined),
+  page: z.number().int().positive().default(1).catch(1),
+});
 
 export const Route = createFileRoute('/_app/settings/agents')({
+  validateSearch: AgentsSearch,
   loader: settingsLoader,
   component: AgentsPage,
 });
 
 function AgentsPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
+  const { flag, page } = Route.useSearch();
+  const siteCheck = <SiteCheckSection me={me} flag={flag} page={page} />;
   if (!can(me, 'settings:manage')) {
     return (
       <Page>
@@ -41,15 +54,16 @@ function AgentsPage() {
         <p className="pg-alert" role="alert">
           Only administrators can manage settings.
         </p>
+        {siteCheck}
       </Page>
     );
   }
-  return <AgentsData showBuilds={can(me, 'deploys:manage')} />;
+  return <AgentsData showBuilds={can(me, 'deploys:manage')} siteCheck={siteCheck} />;
 }
 
 const probed = agentCards.filter((card) => card.probe);
 
-function AgentsData({ showBuilds }: { showBuilds: boolean }) {
+function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck: ReactNode }) {
   const { data: settings } = useSuspenseQuery(settingsQuery);
   const info = settingsSections.find((item) => item.id === 'agents') ?? settingsSections[0];
   const site = settings.site_url;
@@ -99,6 +113,7 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
             ))}
           </div>
         </AgentPolicyForm>
+        {siteCheck}
       </Page>
     </SettingsLayout>
   );
