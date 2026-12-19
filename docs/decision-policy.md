@@ -186,10 +186,10 @@ member's account that an agent uses can post or trim a block; the policy doesn't
 
 A fix round is a fix push, or a reply to the findings, followed by its re-review. After the first
 review and one fix round that still leave blocking findings (two reviews in all), the `cto`
-subagent decides. It sends the work back with a narrower scope, which does not start the count
-again; raises it to the owner as a decision; or, for a low or medium pull request, merges after
-writing on the pull request why each open finding is not a bug or can wait, with a follow-up issue
-for each one that can wait. This is the one case where rule 5 is met without the reviewer's
+subagent decides. For a low or medium pull request it merges after writing on the pull request
+why each open finding is not a bug or can wait, with a follow-up issue for each one that can wait;
+it sends the work back with a narrower scope (which does not start the count again) or raises it to
+the owner as a decision only when an open finding can't wait. This is the one case where rule 5 is met without the reviewer's
 agreement. An open blocking finding on a sensitive pull request, or from the security check, is
 never merged this way. A review with no verdict, or one that could not finish, is not a round.
 
@@ -249,10 +249,10 @@ only, and an owner line outranks it.
 
 - 2026-12-17, #652: one review and one fix round, then merge; what is left goes to follow-up
   issues, because extra review rounds kept costing more than the findings they caught. The fix
-  round still gets its fix-only re-review, and a sensitive pull request still never merges with an
-  open blocking finding.
+  round still gets the re-review rule 4 requires, and a sensitive pull request still never merges
+  with an open blocking finding.
 - 2026-12-16, #519: a re-review after blocking findings covers only the fix, minor findings go to a
-  follow-up issue, and after two fix rounds the `cto` subagent decides instead of a third round,
+  follow-up issue, and after two fix rounds (one since #652) the `cto` subagent decides instead of a third round,
   because re-reviewing whole pull requests round after round was a large share of the build
   effort: from 2026-12-12 to 2026-12-15, 30 of 66 pull requests had four or more review comments.
   Process text is reviewed by GPT-6.2 Astra instead of Fable, which also makes it a review from
