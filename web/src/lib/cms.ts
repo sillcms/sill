@@ -276,26 +276,36 @@ export type SiteSettings = {
   agent_settings?: AgentSettings;
 };
 
+type SettingsRead = { read: number; settings: Promise<SiteSettings> };
+
 // A static build renders every page from one snapshot, so it asks once.
-let buildSettings: Promise<SiteSettings> | undefined;
+let buildSettings: SettingsRead | undefined;
 // In server mode one request reads the settings once: the middleware needs the
 // AI policy for Content-Signal and must not add a second read to the page's.
-const requestSettings = new AsyncLocalStorage<{ settings?: Promise<SiteSettings>; aiPolicy?: Promise<SiteAIPolicy> }>();
+const requestSettings = new AsyncLocalStorage<{ settings?: SettingsRead; aiPolicy?: Promise<SiteAIPolicy> }>();
+
+function startSettingsRead(): SettingsRead {
+  const read = ++readsStarted;
+  return { read, settings: (async () => (await get<{ data: SiteSettings }>("/settings")).data)() };
+}
+
+function currentSettingsRead(): SettingsRead {
+  if (isStaticOutput) {
+    buildSettings ??= startSettingsRead();
+    return buildSettings;
+  }
+  const scope = requestSettings.getStore();
+  if (!scope) return startSettingsRead();
+  scope.settings ??= startSettingsRead();
+  return scope.settings;
+}
 
 export function withRequestSettings<T>(fn: () => T): T {
   return requestSettings.run({}, fn);
 }
 
 export function siteSettings(): Promise<SiteSettings> {
-  const load = async () => (await get<{ data: SiteSettings }>("/settings")).data;
-  if (isStaticOutput) {
-    buildSettings ??= load();
-    return buildSettings;
-  }
-  const scope = requestSettings.getStore();
-  if (!scope) return load();
-  scope.settings ??= load();
-  return scope.settings;
+  return currentSettingsRead().settings;
 }
 
 /** The policy to publish; stored is false when the settings read failed and the policy is the last stored one or the environment's. */
@@ -319,12 +329,12 @@ export function resetLastStoredAIPolicy(): void {
 // treat a failing robots.txt as "disallow everything".
 export function siteAIPolicy(): Promise<SiteAIPolicy> {
   const resolve = async (): Promise<SiteAIPolicy> => {
-    const read = ++readsStarted;
+    const settingsRead = currentSettingsRead();
     try {
-      const policy = resolveAIPolicy((await siteSettings()).agent_settings);
-      if (read > lastStoredRead) {
+      const policy = resolveAIPolicy((await settingsRead.settings).agent_settings);
+      if (settingsRead.read > lastStoredRead) {
         lastStoredPolicy = policy;
-        lastStoredRead = read;
+        lastStoredRead = settingsRead.read;
       }
       return { policy, stored: true };
     } catch (error) {
