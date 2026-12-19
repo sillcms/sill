@@ -12,11 +12,11 @@ import {
   type Reach,
   reachabilityQuery,
   reachOf,
-  readiness,
   sourceURL,
   storedOff,
 } from '../../../agents';
 import { AgentPolicyForm, AgentSwitchField } from '../../../agent-policy-form';
+import { agentCardId, ReadinessPanel } from '../../../agent-readiness-panel';
 import { type CloudflareCard, cloudflareCards, cloudflareChecked } from '../../../agents-cloudflare';
 import { AgentPreviews, previewTabs } from '../../../agent-previews';
 import { sessionQuery } from '../../../api';
@@ -81,7 +81,7 @@ function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck:
   const checkedSite = reachability?.base_url || site;
   const { preview, tab } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const { ready, unknown, total } = readiness(probed.map((card) => reaches.get(card.id)));
+  const unknown = probed.filter((card) => reaches.get(card.id)?.state === 'unknown').length;
   return (
     <SettingsLayout active="agents">
       <Page>
@@ -100,10 +100,8 @@ function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck:
               </p>
             )}
           </div>
-          <p className="ag-ready" aria-live="polite">
-            {checking ? 'Checking…' : `${ready} of ${total} ready${unknown > 0 ? `, ${unknown} unknown` : ''}`}
-          </p>
         </section>
+        <ReadinessPanel />
         {siteCheck}
         <AgentPolicyForm settings={settings}>
           <div className="ag-grid">
@@ -169,7 +167,7 @@ function AgentCardView({
   const rows = card.stored?.(settings) ?? [];
   const titleId = `ag-${card.id}`;
   return (
-    <article className="pg-card ag-card" aria-labelledby={titleId}>
+    <article id={agentCardId(card.id)} tabIndex={-1} className="pg-card ag-card" aria-labelledby={titleId}>
       <header>
         <h3 id={titleId}>{card.title}</h3>
         <Badge tone={status.tone}>{status.text}</Badge>

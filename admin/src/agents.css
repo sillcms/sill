@@ -29,14 +29,6 @@
   color: var(--mut);
 }
 
-.ag-intro .ag-ready {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
 .ag-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
@@ -44,6 +36,8 @@
 }
 
 .ag-card {
+  /* Clears the sticky top bar (.shell-top) when "How to fix" scrolls here. */
+  scroll-margin-top: calc(56px + var(--sp-16));
   display: grid;
   grid-template-rows: auto 1fr auto;
   padding: var(--sp-16);
@@ -294,4 +288,115 @@
 
 .ag-cf-facts dd {
   margin: 0;
+}
+
+.ag-card:focus {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.ag-score {
+  margin-bottom: var(--sp-24);
+}
+
+.ag-score-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-12) var(--sp-24);
+}
+
+.ag-score-head > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.ag-score h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ag-score-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-4) var(--sp-12);
+  margin: var(--sp-4) 0 0;
+  font-size: var(--text-sm);
+  color: var(--mut);
+  overflow-wrap: anywhere;
+}
+
+.ag-score-value {
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-score-of {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--mut);
+}
+
+.ag-score-run {
+  display: grid;
+  justify-items: end;
+  gap: var(--sp-4);
+}
+
+.ag-score-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--err);
+}
+
+.ag-score-group h3 {
+  margin: var(--sp-16) 0 var(--sp-8);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ag-score-group ul {
+  display: grid;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ag-check {
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  font-size: var(--text-sm);
+}
+
+.ag-check-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  color: var(--ink);
+}
+
+.ag-check p {
+  margin: var(--sp-4) 0 0;
+  color: var(--mut);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.ag-check .ag-check-message {
+  color: var(--ink);
+}
+
+.ag-check-link {
+  color: var(--link);
+  font-weight: 600;
 }
