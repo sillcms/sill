@@ -29,6 +29,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - A static export now serves the stored custom `robots.txt`, as server mode does.
 - The API refuses to start when `SITE_AI_SEARCH`, `SITE_AI_INPUT` or `SITE_AI_TRAIN` is set to a value other than `yes` or `no`, as the site renderer already did. An empty value takes the default.
 - When the stored `agent_settings` can't be read (wrong type, or JSON `null`), the public settings leave the whole field out, so the site uses its defaults instead of the route failing.
+- The public site now follows the stored `agent_settings` switches: a markdown copy, `/llms.txt`, `/llms-full.txt`, `/sitemap.md` or `/AGENTS.md` that is switched off answers `404`, and each JSON-LD node type (`WebSite`, `Organization`, the article node, `BreadcrumbList`) can be left out. With markdown copies off, entry pages drop the markdown `Link` header and a request for `text/markdown` gets the HTML page. Every switch is on unless stored settings turn it off. See [AI usage policy](docs/guides/ai-policy.md#switch-agent-files-and-structured-data).
 - New row IDs are time-ordered v7 UUIDs, except media rows created by a signed upload, which keep random IDs so the upload address can't be guessed.
 - Signed-in and preview responses are always private, and private responses strip CDN-specific cache headers.
 - Resized images are cached for a year (`max-age=31536000`).
