@@ -58,9 +58,9 @@ A save applies a switch the same way as the policy: it purges the `site` tag, so
 
 ## Find entries to fix
 
-Settings → Agents opens with "Search and AI search": the published entries whose page hurts search results or AI answers, from `GET /api/v1/admin/seo-check` (the flags are listed in the [API reference](../reference/api.md#site-check-flags)). It says how many entries to fix, has a filter for each problem with its count, and lists each entry's title, language, type and problems, 25 to a page. Select a row to open the entry in the editor with its SEO tab showing. An entry leaves the list once a published change fixes it.
+Settings → Agents shows administrators the readiness section first and "Search and AI search" below it. The site check lists the published entries whose page hurts search results or AI answers, from `GET /api/v1/admin/seo-check` (the flags are listed in the [API reference](../reference/api.md#site-check-flags)). It says how many entries to fix, has a filter for each problem with its count, and lists each entry's title, language, type and problems, 25 to a page. Select a row to open the entry in the editor with its SEO tab showing. An entry leaves the list once a published change fixes it.
 
-The list needs the `entries:read` capability, not `settings:manage`, so editors and authors see it below the note that only administrators manage settings. Authors and contributors see only their own entries. A session without `entries:read` sees why instead of the list.
+The list needs the `entries:read` capability, not `settings:manage`, so editors and authors, who have no Settings menu link, open it at `/settings/agents`, where it sits below the note that only administrators manage settings. Authors and contributors see only their own entries. A session without `entries:read` sees why instead of the list.
 
 ## Published signals
 

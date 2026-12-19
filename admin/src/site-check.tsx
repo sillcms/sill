@@ -1,4 +1,5 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { Profile } from './api';
 import { can } from './capabilities';
@@ -8,6 +9,7 @@ import {
   SEO_CHECK_PAGE_SIZE,
   type SeoCheckCode,
   type SeoCheckEntry,
+  type SeoCheckFilter,
   type SeoCheckReport,
   seoCheckCodes,
   seoCheckLabels,
@@ -40,11 +42,27 @@ export function SiteCheckSection({ me, flag, page }: { me: Profile; flag: SeoChe
   );
 }
 
+// Paging keeps the old rows on screen while the next page loads; a new filter
+// never borrows the old filter's rows or total.
+export function keepWithinFilter(flag: SeoCheckCode | undefined) {
+  return (previous: SeoCheckReport | undefined, previousQuery: { queryKey: readonly [string, string, SeoCheckFilter] } | undefined) =>
+    previousQuery?.queryKey[2].flag === flag ? previous : undefined;
+}
+
+// The last page that has rows, for a total of entries.
+export const lastPage = (total: number) => Math.max(1, Math.ceil(total / SEO_CHECK_PAGE_SIZE));
+
 function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; page: number; ownOnly: boolean }) {
+  const navigate = useNavigate();
   const { data, isPending, isError, isPlaceholderData, refetch } = useQuery({
     ...seoCheckQuery({ flag, page }),
-    placeholderData: keepPreviousData,
+    placeholderData: keepWithinFilter(flag),
   });
+  const pastEnd = !!data && !isPlaceholderData && data.data.length === 0 && data.total > 0 && page > lastPage(data.total);
+  const last = lastPage(data?.total ?? 0);
+  useEffect(() => {
+    if (pastEnd) void navigate({ to: '/settings/agents', search: { flag, page: last }, replace: true });
+  }, [pastEnd, flag, last, navigate]);
   if (isError && !data) return <LoadError what="the site check" onRetry={() => void refetch()} />;
   const rows = data?.data ?? [];
   const total = data?.total ?? 0;
@@ -86,7 +104,7 @@ function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; pa
             ))}
           </tbody>
         </Table>
-        {data && rows.length === 0 && (
+        {data && total === 0 && (
           <EmptyState title="Nothing to fix">
             {flag ? 'No published entry has this problem.' : 'Every published entry has what search and AI answers need.'}
           </EmptyState>

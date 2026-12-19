@@ -5,7 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { type Profile, sessionQuery } from './api';
+import { seoCheckQuery } from './seo-check';
 import { type SiteSettings, settingsQuery } from './settings';
+import { settingsLoader } from './routes/_app/settings/index';
 import { Route as AgentsRoute } from './routes/_app/settings/agents';
 
 function profile(role: Profile['role']): Profile {
@@ -59,15 +61,27 @@ async function renderAgents(role: Profile['role'], stored: Partial<SiteSettings>
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile(role));
   client.setQueryData(settingsQuery.queryKey, settings(stored));
+  client.setQueryData(seoCheckQuery({ flag: undefined, page: 1 }).queryKey, {
+    data: [],
+    total: 0,
+    checked: 2,
+    summary: {},
+  });
   const component = AgentsRoute.options.component;
   if (!component) throw new Error('the agents route has no component');
   const root = createRootRoute();
   // The same ids as the app's tree, so Route.useSearch() finds its match.
   const app = createRoute({ getParentRoute: () => root, id: '_app' });
-  const page = createRoute({ getParentRoute: () => app, path: '/settings/agents', component });
+  const page = createRoute({
+    getParentRoute: () => app,
+    path: '/settings/agents',
+    // Administrators' loader fetches settings; the cache above stands in for it.
+    loader: () => (role === 'administrator' ? undefined : settingsLoader({ context: { queryClient: client } })),
+    component,
+  });
   const router = createRouter({
     routeTree: root.addChildren([app.addChildren([page])]),
-    history: createMemoryHistory({ initialEntries: ['/settings/agents'] }),
+    history: createMemoryHistory({ initialEntries: ['/settings/agents?page=1'] }),
     isServer: true,
     origin: 'http://admin.test',
   });
@@ -111,6 +125,14 @@ test('a user without the settings capability sees no controls', async () => {
   // The site check follows entries:read, which an editor has.
   expect(html).toContain('Search and AI search');
   expect(html).not.toContain('may not read entries');
+});
+
+test('the production loader leaves the site check rendering for an editor and an author', async () => {
+  for (const role of ['editor', 'author'] as const) {
+    const html = await renderAgents(role);
+    expect(html).toContain('Search and AI search');
+    expect(html).toContain('0 entries to fix');
+  }
 });
 
 test('each card switch shows its effect when off and a View link to its file', async () => {

@@ -6,7 +6,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Profile } from './api';
 import { entriesToFix, type SeoCheckCode, type SeoCheckReport, seoCheckCodes, seoCheckPath, seoCheckQuery } from './seo-check';
-import { SiteCheckSection } from './site-check';
+import { keepWithinFilter, lastPage, SiteCheckSection } from './site-check';
 
 function profile(role: Profile['role'], capabilities = capabilitiesFor(role)): Profile {
   return {
@@ -118,4 +118,21 @@ test('the request pages by offset and sends the flag', () => {
   expect(seoCheckPath({ flag: undefined, page: 1 })).toBe('/seo-check?limit=25&offset=0');
   expect(seoCheckPath({ flag: 'share_image_missing', page: 3 })).toBe('/seo-check?limit=25&offset=50&flag=share_image_missing');
   expect(entriesToFix(2)).toBe('2 entries to fix');
+});
+
+test('a page past the last one is not called Nothing to fix and keeps the pager', async () => {
+  const html = await render(profile('administrator'), report({ total: 25, data: [] }), undefined, 2);
+  expect(html).not.toContain('Nothing to fix');
+  expect(html).toContain('25 entries to fix');
+  expect(lastPage(25)).toBe(1);
+  expect(lastPage(26)).toBe(2);
+  expect(lastPage(0)).toBe(1);
+});
+
+test('previous rows are kept while paging in one filter, never across filters', () => {
+  const old = report({ total: 3 });
+  const key = (flag: SeoCheckCode | undefined) => seoCheckQuery({ flag, page: 1 }).queryKey;
+  expect(keepWithinFilter(undefined)(old, { queryKey: key(undefined) })).toBe(old);
+  expect(keepWithinFilter('share_image_missing')(old, { queryKey: key(undefined) })).toBeUndefined();
+  expect(keepWithinFilter(undefined)(undefined, undefined)).toBeUndefined();
 });
