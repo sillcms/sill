@@ -22,7 +22,7 @@ import (
 var agentIndexes = []string{"/llms.txt", "/llms-full.txt", "/sitemap.md", "/AGENTS.md"}
 
 // siteFiles carry only the site tag.
-var siteFiles = []string{"/robots.txt", "/sitemap-index.xml"}
+var siteFiles = []string{"/robots.txt", "/sitemap-index.xml", "/.well-known/tdmrep.json"}
 
 type language struct {
 	redirects.Language

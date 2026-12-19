@@ -297,18 +297,30 @@ export function siteSettings(): Promise<SiteSettings> {
   return scope.settings;
 }
 
-/** The policy to publish; stored is false when it came from the environment because the settings read failed. */
+/** The policy to publish; stored is false when the settings read failed and the policy is the last stored one or the environment's. */
 export type SiteAIPolicy = { policy: AIPolicy; stored: boolean };
+
+// The last policy read from the stored settings. An outage serves it, so an
+// owner's opt-out is not reversed by the environment defaults.
+let lastStoredPolicy: AIPolicy | undefined;
+
+/** Forgets the last stored policy, as at renderer start. For tests. */
+export function resetLastStoredAIPolicy(): void {
+  lastStoredPolicy = undefined;
+}
 
 // robots.txt and the AI signals never fail on a settings read: some crawlers
 // treat a failing robots.txt as "disallow everything".
 export function siteAIPolicy(): Promise<SiteAIPolicy> {
   const resolve = async (): Promise<SiteAIPolicy> => {
     try {
-      return { policy: resolveAIPolicy((await siteSettings()).agent_settings), stored: true };
+      const policy = resolveAIPolicy((await siteSettings()).agent_settings);
+      lastStoredPolicy = policy;
+      return { policy, stored: true };
     } catch (error) {
-      console.warn(`site settings unavailable, publishing the environment AI policy: ${String(error)}`);
-      return { policy: resolveAIPolicy(undefined), stored: false };
+      const kept = lastStoredPolicy;
+      console.warn(`site settings unavailable, publishing the ${kept ? "last stored" : "environment"} AI policy: ${String(error)}`);
+      return { policy: kept ?? resolveAIPolicy(undefined), stored: false };
     }
   };
   const scope = requestSettings.getStore();
@@ -320,7 +332,7 @@ export function siteAIPolicy(): Promise<SiteAIPolicy> {
 /**
  * Cache headers for a response built from the AI policy. The stored policy is
  * cached under site, which every settings save purges; the environment
- * fallback is never cached, so the stored policy returns once the API does.
+ * fallback (last stored or environment) is never cached, so the stored policy returns once the API does.
  */
 export function aiPolicyCacheHeaders({ stored }: SiteAIPolicy): Record<string, string> {
   return stored ? { "X-Cache-Tags": cacheTagsHeader(siteCacheTags()) } : { "Cache-Control": "no-store" };

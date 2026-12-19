@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { entries, entriesPage, previewEntry, publishedEntry, searchEntries, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
+import { aiPolicyCacheHeaders, entries, entriesPage, previewEntry, publishedEntry, searchEntries, resetLastStoredAIPolicy, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
 import { mustAt } from "../test-utils";
 import { resolveAIPolicy } from "./aipolicy";
 
@@ -273,7 +273,40 @@ describe("siteSettings in one request", () => {
 });
 
 describe("siteAIPolicy when the settings read fails", () => {
+  test("serves the last stored policy, opt-outs included, after an earlier successful read", async () => {
+    resetLastStoredAIPolicy();
+    const original = globalThis.fetch;
+    const stored = { data: { languages: {}, agent_settings: { ai_policy: { ai_train: false }, ai_crawlers: { GPTBot: "block" } } } };
+    globalThis.fetch = recorder(200, stored).fetch;
+    const good = await withRequestSettings(() => siteAIPolicy());
+    expect(good.stored).toBe(true);
+
+    const refuse = async (): Promise<Response> => {
+      throw new Error("connection refused");
+    };
+    globalThis.fetch = Object.assign(refuse, { preconnect: original.preconnect });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const prev = process.env.SITE_AI_TRAIN;
+    process.env.SITE_AI_TRAIN = "yes";
+    try {
+      const down = await withRequestSettings(() => siteAIPolicy());
+      expect(down.stored).toBe(false);
+      expect(down.policy).toEqual(good.policy);
+      expect(down.policy.train).toBe(false);
+      expect(down.policy.crawlers).toEqual({ GPTBot: "block" });
+      expect(aiPolicyCacheHeaders(down)).toEqual({ "Cache-Control": "no-store" });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prev === undefined) delete process.env.SITE_AI_TRAIN;
+      else process.env.SITE_AI_TRAIN = prev;
+      globalThis.fetch = original;
+      warn.mockRestore();
+      resetLastStoredAIPolicy();
+    }
+  });
+
   test("falls back to the environment policy and warns once per request", async () => {
+    resetLastStoredAIPolicy();
     const refuse = async (): Promise<Response> => {
       throw new Error("connection refused");
     };

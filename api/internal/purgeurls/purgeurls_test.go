@@ -157,7 +157,7 @@ func TestExpandSiteListsEveryPage(t *testing.T) {
 	f := setup(t)
 	got := expand(t, f, "site")
 	checkPaths(t, got,
-		[]string{"/", "/robots.txt", "/sitemap-index.xml", "/about/", "/blog/hello/", "/blog/page/2/", "/de/blog/hallo/", "/category/news/", "/llms-full.txt"},
+		[]string{"/", "/robots.txt", "/sitemap-index.xml", "/.well-known/tdmrep.json", "/about/", "/blog/hello/", "/blog/page/2/", "/de/blog/hallo/", "/category/news/", "/llms-full.txt"},
 		[]string{"/draft-only/", "/blog/draft-only/"})
 	if n := len(slices.Compact(slices.Sorted(slices.Values(got)))); n != len(got) {
 		t.Fatalf("site expansion has duplicates: %v", got)
