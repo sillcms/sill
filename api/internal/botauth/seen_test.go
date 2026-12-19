@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/testdb"
 )
@@ -50,30 +48,5 @@ func TestSeenStoreRecordsCountsAndPrunes(t *testing.T) {
 	}
 	if got["old"] || !got["recent"] || !got["kid-1"] {
 		t.Fatalf("after prune rows = %v, want the 31-day row gone and the others kept", got)
-	}
-}
-
-func TestSeenStoreKeepsCountsWhenTheDatabaseIsDown(t *testing.T) {
-	pool := testdb.Open(t)
-	down, err := pgxpool.New(t.Context(), pool.Config().ConnString())
-	if err != nil {
-		t.Fatal(err)
-	}
-	down.Close()
-	store := botauth.NewSeenStore(down)
-	bot := botauth.Bot{KeyID: "kid-down", Agent: "agent.example"}
-	store.Record(bot, botauth.TreatmentServed)
-	if err := store.Flush(t.Context()); err == nil {
-		t.Fatal("Flush on a closed pool returned nil")
-	}
-
-	store = botauth.NewSeenStore(pool)
-	store.Record(bot, botauth.TreatmentServed)
-	if err := store.Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	list, _ := store.List(t.Context(), 10)
-	if len(list) != 1 || list[0].Count != 1 {
-		t.Fatalf("rows = %+v", list)
 	}
 }

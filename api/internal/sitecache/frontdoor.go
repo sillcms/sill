@@ -381,8 +381,11 @@ func NewApp(cfg Config) (*fiber.App, error) {
 // botTreatment says how the door answered a verified bot's request.
 func botTreatment(c fiber.Ctx, err error) string {
 	status := c.Response().StatusCode()
-	var fe *fiber.Error
-	if errors.As(err, &fe) {
+	if err != nil {
+		var fe *fiber.Error
+		if !errors.As(err, &fe) {
+			return botauth.TreatmentError
+		}
 		status = fe.Code
 	}
 	switch status {

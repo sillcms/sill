@@ -1718,7 +1718,7 @@ export interface paths {
         };
         /**
          * List verified bots seen on the public site
-         * @description Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept. Counts reach the list within a minute. Needs settings:manage.
+         * @description Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. A bot appears within a flush interval (15 s) unless 1,000 bots are already waiting to be written, when new ones are dropped until the next write. The table keeps at most 10,000 bots, the oldest last_seen going first. Needs settings:manage.
          */
         get: operations["listSignedBots"];
         put?: never;
@@ -10043,7 +10043,7 @@ export interface operations {
                              */
                             count: number;
                             /** @enum {string} */
-                            last_treatment: "served" | "rate_limited" | "refused";
+                            last_treatment: "served" | "rate_limited" | "refused" | "error";
                         }[];
                     };
                 };

@@ -5,7 +5,9 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/gofiber/fiber/v3"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -407,5 +409,25 @@ func TestVerifiedBotIsRecordedAndUnsignedRequestsAreNot(t *testing.T) {
 	wantHost := strings.TrimPrefix(agentDirectory.URL, "https://")
 	if len(seen.bots) != 1 || seen.bots[0].KeyID != key.KeyID() || seen.bots[0].Agent != wantHost || seen.kinds[0] != botauth.TreatmentServed {
 		t.Fatalf("recorded %+v %v, want key %q agent %q served", seen.bots, seen.kinds, key.KeyID(), wantHost)
+	}
+}
+
+func TestBotTreatmentRecordsANonHTTPErrorAsError(t *testing.T) {
+	app := fiber.New()
+	var got string
+	app.Use(func(c fiber.Ctx) error {
+		err := c.Next()
+		got = botTreatment(c, err)
+		return nil
+	})
+	app.Get("/boom", func(fiber.Ctx) error { return errors.New("boom") })
+	app.Get("/limited", func(fiber.Ctx) error { return fiber.NewError(fiber.StatusTooManyRequests) })
+	for path, want := range map[string]string{"/boom": botauth.TreatmentError, "/limited": botauth.TreatmentRateLimited} {
+		if _, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("%s treatment = %q, want %q", path, got, want)
+		}
 	}
 }
