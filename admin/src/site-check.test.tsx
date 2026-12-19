@@ -1,0 +1,138 @@
+/// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import { expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { Profile } from './api';
+import { entriesToFix, type SeoCheckCode, type SeoCheckReport, seoCheckCodes, seoCheckPath, seoCheckQuery } from './seo-check';
+import { keepWithinFilter, lastPage, SiteCheckSection } from './site-check';
+
+function profile(role: Profile['role'], capabilities = capabilitiesFor(role)): Profile {
+  return {
+    id: 'u1',
+    email: 'a@example.com',
+    name: 'Admin',
+    role,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    display_name: '',
+    time_zone: '',
+    theme: 'system',
+    avatar_media_id: null,
+    avatar_url: null,
+    email_managed_by: null,
+    password_change_due: false,
+    password_age_days: null,
+    can_publish: true,
+    capabilities,
+    edits_own_published: editsOwnPublished(role),
+  };
+}
+
+function report(extra: Partial<SeoCheckReport> = {}): SeoCheckReport {
+  const summary: Record<string, number> = {};
+  for (const code of seoCheckCodes) summary[code] = 0;
+  return { data: [], total: 0, checked: 3, summary, ...extra };
+}
+
+const ENTRY = '11111111-1111-4111-8111-111111111111';
+
+async function render(me: Profile, data: SeoCheckReport | undefined, flag?: SeoCheckCode, page = 1): Promise<string> {
+  const client = new QueryClient();
+  if (data) client.setQueryData(seoCheckQuery({ flag, page }).queryKey, data);
+  const root = createRootRoute();
+  const view = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/agents',
+    component: () => <SiteCheckSection me={me} flag={flag} page={page} />,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([view]),
+    history: createMemoryHistory({ initialEntries: ['/settings/agents'] }),
+    isServer: true,
+    origin: 'http://admin.test',
+  });
+  await router.load();
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+test('one entry missing its description is counted, listed and linked to its SEO tab', async () => {
+  const summary = report().summary;
+  summary.seo_description_missing = 1;
+  const html = await render(
+    profile('administrator'),
+    report({
+      total: 1,
+      summary,
+      data: [{ id: ENTRY, title: 'Winter menu', lang: 'en', type: 'post', flags: [{ code: 'seo_description_missing' }] }],
+    }),
+  );
+  expect(html).toContain('1 entry to fix');
+  expect(html).toContain('Description missing');
+  expect(html).toContain(`href="/entries/${ENTRY}?tab=seo"`);
+  expect(html).toContain('Winter menu');
+  expect(html).not.toContain('Nothing to fix');
+  // Only flags with entries get a filter, besides All problems.
+  expect(html).toContain('href="/settings/agents?flag=seo_description_missing&amp;page=1"');
+  expect(html).not.toContain('flag=share_image_missing');
+});
+
+test('with nothing flagged the section says Nothing to fix', async () => {
+  const html = await render(profile('administrator'), report());
+  expect(html).toContain('0 entries to fix');
+  expect(html).toContain('Nothing to fix');
+});
+
+test('a filter marks its problem as current and names it in the headline', async () => {
+  const summary = report().summary;
+  summary.share_image_missing = 2;
+  const html = await render(profile('editor'), report({ total: 2, summary }), 'share_image_missing');
+  expect(html).toContain('2 entries with “Share image missing”');
+  expect(html).toContain('aria-current="true" href="/settings/agents?flag=share_image_missing&amp;page=1"');
+});
+
+test('more than one page of entries shows the pager', async () => {
+  const html = await render(profile('administrator'), report({ total: 30 }), undefined, 2);
+  expect(html).toContain('aria-label="Pagination"');
+  expect(html).toContain('aria-label="Page 2"');
+});
+
+test('an author is told the check covers only their entries', async () => {
+  const html = await render(profile('author'), report());
+  expect(html).toContain('of yours');
+});
+
+test('a user without entries:read sees an explanation and no table', async () => {
+  const me = profile('administrator', capabilitiesFor('administrator').filter((c) => c !== 'entries:read'));
+  const html = await render(me, undefined);
+  expect(html).toContain('may not read entries');
+  expect(html).not.toContain('<table');
+});
+
+test('the request pages by offset and sends the flag', () => {
+  expect(seoCheckPath({ flag: undefined, page: 1 })).toBe('/seo-check?limit=25&offset=0');
+  expect(seoCheckPath({ flag: 'share_image_missing', page: 3 })).toBe('/seo-check?limit=25&offset=50&flag=share_image_missing');
+  expect(entriesToFix(2)).toBe('2 entries to fix');
+});
+
+test('a page past the last one is not called Nothing to fix and keeps the pager', async () => {
+  const html = await render(profile('administrator'), report({ total: 25, data: [] }), undefined, 2);
+  expect(html).not.toContain('Nothing to fix');
+  expect(html).toContain('25 entries to fix');
+  expect(lastPage(25)).toBe(1);
+  expect(lastPage(26)).toBe(2);
+  expect(lastPage(0)).toBe(1);
+});
+
+test('previous rows are kept while paging in one filter, never across filters', () => {
+  const old = report({ total: 3 });
+  const key = (flag: SeoCheckCode | undefined) => seoCheckQuery({ flag, page: 1 }).queryKey;
+  expect(keepWithinFilter(undefined)(old, { queryKey: key(undefined) })).toBe(old);
+  expect(keepWithinFilter('share_image_missing')(old, { queryKey: key(undefined) })).toBeUndefined();
+  expect(keepWithinFilter(undefined)(undefined, undefined)).toBeUndefined();
+});

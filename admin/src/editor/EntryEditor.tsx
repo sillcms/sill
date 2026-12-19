@@ -88,11 +88,14 @@ export function EntryEditor({
   entry,
   onReload,
   embedded = false,
+  openSeo = false,
 }: {
   entry: Entry;
   onReload: (fresh?: Entry) => void;
   // Inside another layout (side by side with a translation source) the panel starts closed.
   embedded?: boolean;
+  // Start with the SEO tab showing, even when the editor last closed the panel.
+  openSeo?: boolean;
 }) {
   const queryClient = useQueryClient();
   const versioned = supportsVersions(entry);
@@ -114,8 +117,8 @@ export function EntryEditor({
   const [outline, setOutline] = useState<OutlineHeading[]>([]);
   const [scheduling, setScheduling] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(() => !embedded && localStorage.getItem(PANEL_KEY) !== 'closed');
-  const [sheet, setSheet] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(() => !embedded && (openSeo || localStorage.getItem(PANEL_KEY) !== 'closed'));
+  const [sheet, setSheet] = useState(() => openSeo && window.matchMedia(PHONE).matches);
   const [tab, setTab] = useState<PanelTab>('seo');
   const bodyEditorRef = useRef<BodyEditorHandle>(null);
   const [sending, setSending] = useState(false);

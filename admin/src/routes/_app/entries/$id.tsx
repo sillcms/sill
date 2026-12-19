@@ -1,16 +1,24 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
+import { z } from 'zod';
 import { EntryEditor } from '../../../editor/EntryEditor';
 import { type Entry, entryQuery } from '../../../entries';
 
+// ?tab=seo opens the side panel on the SEO tab, for links from the site check.
+const EntryEditorSearch = z.object({
+  tab: z.enum(['seo']).optional().catch(undefined),
+});
+
 export const Route = createFileRoute('/_app/entries/$id')({
+  validateSearch: EntryEditorSearch,
   loader: ({ context, params }) => context.queryClient.query({ ...entryQuery(params.id), staleTime: 'static' }),
   component: EntryPage,
 });
 
 function EntryPage() {
   const { id } = Route.useParams();
+  const { tab } = Route.useSearch();
   const queryClient = useQueryClient();
   const { data: entry } = useSuspenseQuery(entryQuery(id));
   // Autosave updates the cached entry, so the editor is keyed by id and a
@@ -23,5 +31,5 @@ function EntryPage() {
     setGeneration((g) => g + 1);
   }
 
-  return <EntryEditor key={`${id}:${generation}`} entry={entry} onReload={(fresh) => void reload(fresh)} />;
+  return <EntryEditor key={`${id}:${generation}`} entry={entry} onReload={(fresh) => void reload(fresh)} openSeo={tab === 'seo'} />;
 }

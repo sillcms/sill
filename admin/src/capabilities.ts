@@ -3,6 +3,7 @@
 // publishing (auth.User.Has). The admin reads them and never re-derives them
 // from the role name.
 export type Capability =
+  | 'entries:read'
   | 'entries:edit_own'
   | 'entries:edit_any'
   | 'entries:publish_any'
