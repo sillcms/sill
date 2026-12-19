@@ -39,6 +39,7 @@ import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
 import { Route as AppReleasesIndexRouteImport } from './routes/_app/releases/index'
 import { Route as AppReleasesIdRouteImport } from './routes/_app/releases/$id'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
+import { Route as AppSettingsAgentsRouteImport } from './routes/_app/settings/agents'
 import { Route as AppSettingsEditorialRouteImport } from './routes/_app/settings/editorial'
 import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings/languages'
 import { Route as AppSettingsPublishingRouteImport } from './routes/_app/settings/publishing'
@@ -197,6 +198,11 @@ const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   path: '/settings/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsAgentsRoute = AppSettingsAgentsRouteImport.update({
+  id: '/settings/agents',
+  path: '/settings/agents',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsEditorialRoute = AppSettingsEditorialRouteImport.update({
   id: '/settings/editorial',
   path: '/settings/editorial',
@@ -263,6 +269,7 @@ export interface FileRoutesByFullPath {
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
+  '/settings/agents': typeof AppSettingsAgentsRoute
   '/settings/editorial': typeof AppSettingsEditorialRoute
   '/settings/languages': typeof AppSettingsLanguagesRoute
   '/settings/publishing': typeof AppSettingsPublishingRoute
@@ -302,6 +309,7 @@ export interface FileRoutesByTo {
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
+  '/settings/agents': typeof AppSettingsAgentsRoute
   '/settings/editorial': typeof AppSettingsEditorialRoute
   '/settings/languages': typeof AppSettingsLanguagesRoute
   '/settings/publishing': typeof AppSettingsPublishingRoute
@@ -343,6 +351,7 @@ export interface FileRoutesById {
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
   '/_app/releases/$id': typeof AppReleasesIdRoute
+  '/_app/settings/agents': typeof AppSettingsAgentsRoute
   '/_app/settings/editorial': typeof AppSettingsEditorialRoute
   '/_app/settings/languages': typeof AppSettingsLanguagesRoute
   '/_app/settings/publishing': typeof AppSettingsPublishingRoute
@@ -384,6 +393,7 @@ export interface FileRouteTypes {
     | '/entries/$id'
     | '/menus/$id'
     | '/releases/$id'
+    | '/settings/agents'
     | '/settings/editorial'
     | '/settings/languages'
     | '/settings/publishing'
@@ -423,6 +433,7 @@ export interface FileRouteTypes {
     | '/entries/$id'
     | '/menus/$id'
     | '/releases/$id'
+    | '/settings/agents'
     | '/settings/editorial'
     | '/settings/languages'
     | '/settings/publishing'
@@ -463,6 +474,7 @@ export interface FileRouteTypes {
     | '/_app/entries/$id'
     | '/_app/menus/$id'
     | '/_app/releases/$id'
+    | '/_app/settings/agents'
     | '/_app/settings/editorial'
     | '/_app/settings/languages'
     | '/_app/settings/publishing'
@@ -698,6 +710,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/agents': {
+      id: '/_app/settings/agents'
+      path: '/settings/agents'
+      fullPath: '/settings/agents'
+      preLoaderRoute: typeof AppSettingsAgentsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings/editorial': {
       id: '/_app/settings/editorial'
       path: '/settings/editorial'
@@ -778,6 +797,7 @@ interface AppRouteChildren {
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
   AppReleasesIdRoute: typeof AppReleasesIdRoute
+  AppSettingsAgentsRoute: typeof AppSettingsAgentsRoute
   AppSettingsEditorialRoute: typeof AppSettingsEditorialRoute
   AppSettingsLanguagesRoute: typeof AppSettingsLanguagesRoute
   AppSettingsPublishingRoute: typeof AppSettingsPublishingRoute
@@ -814,6 +834,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppMenusIdRoute: AppMenusIdRoute,
   AppReleasesIdRoute: AppReleasesIdRoute,
+  AppSettingsAgentsRoute: AppSettingsAgentsRoute,
   AppSettingsEditorialRoute: AppSettingsEditorialRoute,
   AppSettingsLanguagesRoute: AppSettingsLanguagesRoute,
   AppSettingsPublishingRoute: AppSettingsPublishingRoute,

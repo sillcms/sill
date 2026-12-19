@@ -1,0 +1,85 @@
+import { expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { agentCards, mcpAddress, probe, readiness, sourceURL, storedOff } from './agents';
+import { settingsSections } from './settings-sections';
+
+const root = join(import.meta.dir, '..', '..');
+
+test('the Agents tab comes right after Publishing', () => {
+  const ids = settingsSections.map((s) => s.id);
+  expect(ids.indexOf('agents')).toBe(ids.indexOf('publishing') + 1);
+  expect(settingsSections.find((s) => s.id === 'agents')?.to).toBe('/settings/agents');
+});
+
+test('every card links to a source file that exists in the repository', () => {
+  for (const card of agentCards) {
+    const url = sourceURL(card.source);
+    expect(url.startsWith('https://github.com/sillcms/sill/')).toBe(true);
+    if (!card.source.startsWith('https://')) expect(existsSync(join(root, card.source))).toBe(true);
+  }
+  expect(sourceURL('web/src/pages/[...path].md.ts')).toBe(
+    'https://github.com/sillcms/sill/blob/main/web/src/pages/%5B...path%5D.md.ts',
+  );
+});
+
+test('the cards #51 names are all present', () => {
+  expect(agentCards.map((c) => c.id)).toEqual([
+    'ai-policy', 'crawler-rules', 'signed-bots', 'markdown-copies', 'llms-txt', 'agents-md',
+    'api-catalog', 'mcp', 'structured-data', 'sitemaps', 'search-for-agents',
+  ]);
+});
+
+const res = (status: number, body = '') => new Response(body, { status });
+
+test('a readable 200 is on and another status is not reachable', async () => {
+  expect(await probe('https://s.example/llms.txt', async () => res(200))).toEqual({ state: 'on' });
+  expect(await probe('https://s.example/llms.txt', async () => res(502))).toEqual({ state: 'down', status: 502 });
+});
+
+test('a CORS-blocked file that answers opaquely is unknown, a dead site is not reachable', async () => {
+  const corsBlocked = async (_: string, init: RequestInit) => {
+    if (init.mode === 'no-cors') return new Response(null, { status: 200 });
+    throw new TypeError('Failed to fetch');
+  };
+  expect(await probe('https://s.example/robots.txt', corsBlocked)).toEqual({ state: 'unknown' });
+  const dead = async () => { throw new TypeError('Failed to fetch'); };
+  expect(await probe('https://s.example/robots.txt', dead)).toEqual({ state: 'down' });
+});
+
+test('the MCP address comes from /.well-known/mcp, and a 404 means private', async () => {
+  let asked = '';
+  const card = async (url: string) => {
+    asked = url;
+    return res(200, JSON.stringify({ servers: [{ endpoint: 'https://cms.example.com/mcp' }] }));
+  };
+  expect(await mcpAddress('https://s.example/', card)).toEqual({ state: 'public', url: 'https://cms.example.com/mcp' });
+  expect(asked).toBe('https://s.example/.well-known/mcp');
+  expect(await mcpAddress('https://s.example', async () => res(404))).toEqual({ state: 'private' });
+  expect(await mcpAddress('https://s.example', async () => { throw new TypeError('x'); })).toEqual({ state: 'unknown' });
+  const hidden404 = async (_: string, init: RequestInit) => {
+    if (init.mode === 'no-cors') return new Response(null, { status: 200 });
+    throw new TypeError('Failed to fetch');
+  };
+  expect(await mcpAddress('https://s.example', hidden404)).toEqual({ state: 'private' });
+});
+
+test('stored values show, and Default when nothing is stored', () => {
+  const policy = agentCards.find((c) => c.id === 'ai-policy');
+  expect(policy?.stored?.({})).toEqual([
+    { label: 'AI search', value: 'Default' },
+    { label: 'AI input', value: 'Default' },
+    { label: 'AI training', value: 'Default' },
+  ]);
+  expect(policy?.stored?.({ ai_policy: { ai_train: false } })[2]).toEqual({ label: 'AI training', value: 'Not allowed' });
+  const crawlers = agentCards.find((c) => c.id === 'crawler-rules');
+  expect(crawlers?.stored?.({ ai_crawlers: { GPTBot: 'block' } })).toEqual([{ label: 'GPTBot', value: 'Blocked' }]);
+  const md = agentCards.find((c) => c.id === 'markdown-copies');
+  if (!md) throw new Error('no markdown card');
+  expect(storedOff(md, {})).toBe(false);
+  expect(storedOff(md, { surfaces: { markdown_copies: false } })).toBe(true);
+});
+
+test('only reachable URLs count as ready', () => {
+  expect(readiness([{ state: 'on' }, { state: 'unknown' }, { state: 'down' }, undefined])).toEqual({ ready: 1, unknown: 1, total: 4 });
+});
