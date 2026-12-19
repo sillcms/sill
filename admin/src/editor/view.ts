@@ -2,6 +2,8 @@ import { ApiError } from '../api';
 import { can, type HasCapabilities, type HasEditOwn, mayEditOwn } from '../capabilities';
 import type { Entry, EntryStatus } from '../entries';
 import { StaleVersionError } from '../entry-save';
+import type { SiteSettings } from '../settings';
+import type { AIUse } from './form';
 
 // The stage badge for a CMS status. The boards' Idea and Review stages have no
 // status behind them, so their colours stand in for Private and Scheduled, as
@@ -237,4 +239,16 @@ export function reviewActions(
 // so the same message twice in a row alternates a trailing no-break space.
 export function nextAnnouncement(prev: string, text: string): string {
   return prev === text ? `${text} ` : text;
+}
+
+const AI_USE_NAMES: Record<AIUse, string> = { search: 'search', ai_input: 'AI input', ai_train: 'training' };
+
+// "Follow the site (training: not allowed)": the site value is the stored
+// policy, then the server default, as resolveAIPolicy in web/src/lib/aipolicy.ts
+// resolves it. Without the settings (a role that may not read them) the label
+// names no value rather than guess one.
+export function followSiteLabel(use: AIUse, settings: SiteSettings | undefined): string {
+  if (!settings) return 'Follow the site';
+  const allowed = settings.agent_settings.ai_policy?.[use] ?? settings.ai_policy_default[use];
+  return `Follow the site (${AI_USE_NAMES[use]}: ${allowed ? 'allowed' : 'not allowed'})`;
 }

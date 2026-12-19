@@ -6,6 +6,18 @@ const bytes = (s: string) => new TextEncoder().encode(s).length;
 // The server's checks for canonical and og_image: a site path or an absolute http(s) URL.
 const siteUrl = (v: string) => v === '' || /^\/(?!\/)/.test(v) || /^https?:\/\/[^/]/i.test(v);
 
+export const AI_USES = ['search', 'ai_input', 'ai_train'] as const;
+export type AIUse = (typeof AI_USES)[number];
+// "follow" leaves the use out of seo.ai_usage, so the page takes the site value.
+const aiChoice = z.enum(['follow', 'allow', 'block']);
+export type AIChoice = z.infer<typeof aiChoice>;
+
+function aiChoiceOf(v: unknown): AIChoice {
+  if (v === true) return 'allow';
+  if (v === false) return 'block';
+  return 'follow';
+}
+
 // No transforms: autosave compares what it sent with what is in the form, so
 // the values must stay exactly as typed.
 export const EntryFormSchema = z.object({
@@ -24,6 +36,7 @@ export const EntryFormSchema = z.object({
     canonical: z.string().refine(siteUrl, 'Use a site path or an absolute http(s) address.'),
     robots: z.string(),
     og_image: z.string().refine(siteUrl, 'Use a site path or an absolute http(s) address.'),
+    ai_usage: z.object({ search: aiChoice, ai_input: aiChoice, ai_train: aiChoice }),
   }),
   // Empty keeps the stored state. Only a status the editor picks is sent,
   // because sending "done" clears source_changed on the server.
@@ -39,23 +52,34 @@ const SEO_KEYS = ['title', 'description', 'canonical', 'robots', 'og_image'] as 
 export function formValues(entry: Entry): EntryFormValues {
   const seo = entry.seo as Record<string, unknown>;
   const text = (k: string) => (typeof seo[k] === 'string' ? (seo[k] as string) : '');
+  const stored: unknown = seo.ai_usage;
+  const use = (k: AIUse) => aiChoiceOf(stored && typeof stored === 'object' ? Reflect.get(stored, k) : undefined);
+  const ai_usage = { search: use('search'), ai_input: use('ai_input'), ai_train: use('ai_train') };
   return {
     title: entry.title,
     slug: entry.slug,
     body: entry.body as PTObject[],
-    seo: { title: text('title'), description: text('description'), canonical: text('canonical'), robots: text('robots'), og_image: text('og_image') },
+    seo: { title: text('title'), description: text('description'), canonical: text('canonical'), robots: text('robots'), og_image: text('og_image'), ai_usage },
     translation_status: '',
     cover_media_id: entry.cover_media_id ?? null,
   };
 }
 
-// Keeps SEO keys the form does not show; an emptied field is left out.
+// Keeps SEO keys the form does not show; an emptied field is left out, and
+// ai_usage is dropped when every use follows the site.
 export function toInput(entry: Entry, values: EntryFormValues): EntryInput {
   const seo: Record<string, unknown> = { ...(entry.seo as Record<string, unknown>) };
   for (const key of SEO_KEYS) {
     if (values.seo[key] === '') delete seo[key];
     else seo[key] = values.seo[key];
   }
+  const ai_usage: Partial<Record<AIUse, boolean>> = {};
+  for (const use of AI_USES) {
+    const choice = values.seo.ai_usage[use];
+    if (choice !== 'follow') ai_usage[use] = choice === 'allow';
+  }
+  if (Object.keys(ai_usage).length > 0) seo.ai_usage = ai_usage;
+  else delete seo.ai_usage;
   return {
     type: entry.type,
     lang: entry.lang,

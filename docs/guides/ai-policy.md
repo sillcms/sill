@@ -38,6 +38,8 @@ A non-empty stored `robots_txt` replaces the whole `/robots.txt`, policy lines i
 
 An entry can set its own value for any of the three uses in `seo.ai_usage` (`search`, `ai_input`, `ai_train`, each `true` or `false`; see the [API reference](../reference/api.md)). A value the entry sets wins over the site value in either direction; a use the entry leaves out follows the site. For example, `{"ai_train": false}` on one post while the site allows training sends `Content-Signal: search=yes, ai-input=yes, ai-train=no` on that post's page and its `.md` copy, and every other page keeps the site value.
 
+In the admin, the editor's SEO tab sets these under "AI usage for this page": each use is "Follow the site", "Allow" or "Don't allow", and "Follow the site" names the site value when you may read the site settings. Choosing "Follow the site" for every use removes `seo.ai_usage` from the entry.
+
 An entry can also allow a use the site reserves: `{"ai_train": true}` on a site with training off sends `ai-train=yes` for that page. The site check does not flag that case yet (#679).
 
 Only the page and its Markdown copy change. `robots.txt`, `tdmrep.json` and every other response keep the site policy, because `robots.txt` cannot express a per-page signal. In server mode the renderer sets the header on the page it rendered. A static build adds one block per overriding page to `dist/_headers`, including the pages a language shows by fallback from a default-language entry, for example:

@@ -3,6 +3,7 @@ import { CircleCheck, Image as ImageIcon, TriangleAlert } from 'lucide-react';
 import { Link, useMatch, useNavigate } from '@tanstack/react-router';
 import { useMemo, useRef, useState } from 'react';
 import { useController, useFormContext } from 'react-hook-form';
+import { policySwitches } from '../ai-crawlers';
 import { sessionQuery } from '../api';
 import { can } from '../capabilities';
 import {
@@ -24,14 +25,19 @@ import { Switch } from '../ui/Choice';
 import { Select } from '../ui/Select';
 import { Dialog } from '../ui/Overlay';
 import { SearchPreview } from '../search-preview';
-import type { EntryFormValues } from './form';
+import type { AIChoice, EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { charCount, countMissingAlt, currentCover, typeIsNoindex, SEO_LIMITS, type SeoField, seoProblems, seoSummary } from './seo-checks';
-import { hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
+import { followSiteLabel, hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
 
 // The SEO tab: search title and description with counters, the search result
-// they make, the share image and a switch for noindex. Canonical and a typed
+// they make, the share image, a switch for noindex and the page's AI usage.
+// Canonical and a typed
 // share image address sit under "More search settings".
+function aiChoice(value: string): AIChoice {
+  return value === 'allow' || value === 'block' ? value : 'follow';
+}
+
 export function SeoPanel({
   entry,
   defaultTitle,
@@ -56,7 +62,7 @@ export function SeoPanel({
   const site = useQuery(siteQuery);
   const [picking, setPicking] = useState(false);
   const tagline = settings.data?.languages[entry.lang]?.tagline ?? '';
-  const [title, description, robots, ogImage, slug, body, coverId] = watch([
+  const [title, description, robots, ogImage, slug, body, coverId, aiUsage] = watch([
     'seo.title',
     'seo.description',
     'seo.robots',
@@ -64,6 +70,7 @@ export function SeoPanel({
     'slug',
     'body',
     'cover_media_id',
+    'seo.ai_usage',
   ]);
   const tab = useRef<HTMLDivElement>(null);
   const cover = currentCover(coverId, pickedCover, entry.cover);
@@ -210,6 +217,23 @@ export function SeoPanel({
       >
         Hide from search engines
       </Switch>
+      <fieldset className="ed-ai-usage" aria-describedby="seo-ai-usage-help">
+        <legend className="ui-label">AI usage for this page</legend>
+        <span id="seo-ai-usage-help" className="ui-help">Sets this page and its Markdown copy only. Settings → Agents sets the rest of the site.</span>
+        {policySwitches.map(({ key: use, label }) => (
+          <Select
+            key={use}
+            label={label}
+            value={aiUsage[use]}
+            onValueChange={(next) => setValue(`seo.ai_usage.${use}`, aiChoice(next), { shouldDirty: true })}
+            options={[
+              { value: 'follow', label: followSiteLabel(use, settings.data) },
+              { value: 'allow', label: 'Allow' },
+              { value: 'block', label: "Don't allow" },
+            ]}
+          />
+        ))}
+      </fieldset>
       <details className="ed-more">
         <summary>More search settings</summary>
         <div className="ed-tab-inner">
