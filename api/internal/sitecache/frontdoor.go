@@ -135,6 +135,8 @@ type SiteBehavior struct {
 	// Static serves the build in StaticDir instead of the renderer. Without
 	// SiteBehavior, a configured StaticDir is always served.
 	Static bool
+	// SearchForAgents serves the public search at /.well-known/search.
+	SearchForAgents bool
 }
 
 type frontDoor struct {
@@ -310,6 +312,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		})
 		app.All(apiCatalogPath, door.serveAPICatalog)
 		app.All(openAPIDiscoveryPath, door.serveOpenAPI)
+		app.All(agentSearchPath, door.serveAgentSearch)
 	}
 	ard := door.byAPIDiscovery(func(on bool) http.Handler {
 		return mcpserver.NewARDHandler(cfg.MCPPublicURL, cfg.SiteURL, on)

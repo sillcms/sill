@@ -50,7 +50,11 @@ A non-empty stored `robots_txt` replaces the whole `/robots.txt`, policy lines i
 | `json_ld.article` | Pages leave the `BlogPosting` or `WebPage` node out. |
 | `json_ld.breadcrumbs` | Pages leave the `BreadcrumbList` node out. |
 
-A save applies a switch the same way as the policy: it purges the `site` tag, so the front door renders the files and pages again, and in static mode the rebuild leaves out the files that are off. `surfaces.search_for_agents` is stored but the site does not serve an agent search endpoint yet.
+A save applies a switch the same way as the policy: it purges the `site` tag, so the front door renders the files and pages again, and in static mode the rebuild leaves out the files that are off.
+
+### Search for agents
+
+`surfaces.search_for_agents` is the one switch that is off unless the stored settings turn it on. When on, the site answers `GET /.well-known/search?q=<words>&lang=<code>` with the same published-only results as the public search, and `/.well-known/api-catalog` lists the address; when off, the address answers `404` and the catalog leaves it out. It shares the public search's cache and rate limits, so turning it on adds no load beyond more searches. A save applies it as soon as its purge reaches the front door. The [public API reference](../reference/public-api.md#search-for-agents) has the details.
 
 ## Published signals
 
