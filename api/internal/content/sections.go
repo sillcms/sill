@@ -1,0 +1,373 @@
+package content
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"gocms/api/internal/redirects"
+)
+
+// SectionTypePrefix starts the _type of every page section block.
+const SectionTypePrefix = "section"
+
+// Limits of the section shapes.
+const (
+	MinSectionColumns = 2
+	MaxSectionColumns = 3
+	MinSectionCards   = 2
+	MaxSectionCards   = 6
+	MaxHeroButtons    = 2
+)
+
+// These sections validate the blocks they hold through blockSchemas, which
+// would make an initialization cycle in its map literal.
+func init() {
+	blockSchemas["sectionColumns"] = []blockSchema{sectionColumnsV1}
+	blockSchemas["sectionFaq"] = []blockSchema{sectionFaqV1}
+}
+
+// IsSection reports whether blockType is a page section. Sections are stored
+// in the body like other blocks but are not rendered until the public site
+// supports them (#683).
+func IsSection(blockType string) bool {
+	_, known := blockSchemas[blockType]
+	return known && strings.HasPrefix(blockType, SectionTypePrefix)
+}
+
+var (
+	sectionBackgrounds = []string{"default", "muted", "accent", "dark"}
+	sectionSpacings    = []string{"none", "small", "medium", "large"}
+	sectionWidths      = []string{"narrow", "normal", "wide", "full"}
+	heroAlignments     = []string{"left", "center", "right"}
+	ctaStyles          = []string{"default", "accent"}
+	anchorIDPattern    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+)
+
+// sectionCommonProblem checks the fields every section carries: settings,
+// which themes read, and collapsed, which only the editor reads.
+func sectionCommonProblem(b map[string]any) *blockProblem {
+	if raw, present := b["collapsed"]; present {
+		if _, ok := raw.(bool); !ok {
+			return &blockProblem{".collapsed", "collapsed must be a boolean"}
+		}
+	}
+	raw, present := b["settings"]
+	if !present {
+		return nil
+	}
+	settings, ok := raw.(map[string]any)
+	if !ok {
+		return &blockProblem{".settings", "settings must be an object"}
+	}
+	for _, f := range []struct {
+		key     string
+		allowed []string
+	}{{"background", sectionBackgrounds}, {"spacing", sectionSpacings}, {"width", sectionWidths}} {
+		if p := optionalChoice(settings, f.key, f.allowed, ".settings."+f.key); p != nil {
+			return p
+		}
+	}
+	if raw, present := settings["anchorId"]; present {
+		if id, ok := raw.(string); !ok || !anchorIDPattern.MatchString(id) {
+			return &blockProblem{".settings.anchorId", "anchorId must start with a letter and hold at most 64 letters, digits, - or _"}
+		}
+	}
+	if raw, present := settings["hidden"]; present {
+		if _, ok := raw.(bool); !ok {
+			return &blockProblem{".settings.hidden", "hidden must be a boolean"}
+		}
+	}
+	return nil
+}
+
+func sectionHeroV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if p := requiredText(b, "heading", ""); p != nil {
+		return p
+	}
+	if !optionalString(b, "subheading") {
+		return &blockProblem{".subheading", "subheading must be a string"}
+	}
+	if p := optionalImage(b, "image", ""); p != nil {
+		return p
+	}
+	if raw, present := b["buttons"]; present {
+		buttons, ok := raw.([]any)
+		if !ok || len(buttons) > MaxHeroButtons {
+			return &blockProblem{".buttons", fmt.Sprintf("buttons must be an array of at most %d", MaxHeroButtons)}
+		}
+		for j, raw := range buttons {
+			if p := sectionButtonProblem(raw, fmt.Sprintf(".buttons[%d]", j)); p != nil {
+				return p
+			}
+		}
+	}
+	return optionalChoice(b, "alignment", heroAlignments, ".alignment")
+}
+
+func sectionColumnsV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	columns, ok := b["columns"].([]any)
+	if !ok || len(columns) < MinSectionColumns || len(columns) > MaxSectionColumns {
+		return &blockProblem{".columns", fmt.Sprintf("columns must be an array of %d to %d", MinSectionColumns, MaxSectionColumns)}
+	}
+	for j, raw := range columns {
+		at := fmt.Sprintf(".columns[%d]", j)
+		column, ok := raw.(map[string]any)
+		if !ok {
+			return &blockProblem{at, "columns must be objects"}
+		}
+		blocks, ok := column["blocks"].([]any)
+		if !ok {
+			return &blockProblem{at + ".blocks", "column blocks must be an array"}
+		}
+		for k, raw := range blocks {
+			bt := fmt.Sprintf("%s.blocks[%d]", at, k)
+			block, ok := raw.(map[string]any)
+			if !ok {
+				return &blockProblem{bt, "column blocks must be objects"}
+			}
+			t, _ := block["_type"].(string)
+			if t == "" {
+				return &blockProblem{bt + "._type", "every column block needs a _type"}
+			}
+			if strings.HasPrefix(t, SectionTypePrefix) {
+				return &blockProblem{bt + "._type", "a column cannot hold a section"}
+			}
+			if p := blockProblemOf(t, block); p != nil {
+				return &blockProblem{bt + p.path, p.msg}
+			}
+		}
+	}
+	return nil
+}
+
+func sectionCardsV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if !optionalString(b, "heading") {
+		return &blockProblem{".heading", "heading must be a string"}
+	}
+	cards, ok := b["cards"].([]any)
+	if !ok || len(cards) < MinSectionCards || len(cards) > MaxSectionCards {
+		return &blockProblem{".cards", fmt.Sprintf("cards must be an array of %d to %d", MinSectionCards, MaxSectionCards)}
+	}
+	for j, raw := range cards {
+		at := fmt.Sprintf(".cards[%d]", j)
+		card, ok := raw.(map[string]any)
+		if !ok {
+			return &blockProblem{at, "cards must be objects"}
+		}
+		if p := requiredText(card, "title", at); p != nil {
+			return p
+		}
+		if !optionalString(card, "text") {
+			return &blockProblem{at + ".text", "card text must be a string"}
+		}
+		if p := optionalImage(card, "image", at); p != nil {
+			return p
+		}
+		if p := optionalHref(card, at); p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+func sectionCtaV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if p := requiredText(b, "heading", ""); p != nil {
+		return p
+	}
+	if !optionalString(b, "text") {
+		return &blockProblem{".text", "text must be a string"}
+	}
+	if p := sectionButtonProblem(b["button"], ".button"); p != nil {
+		return p
+	}
+	return optionalChoice(b, "style", ctaStyles, ".style")
+}
+
+func sectionFaqV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if !optionalString(b, "heading") {
+		return &blockProblem{".heading", "heading must be a string"}
+	}
+	items, ok := b["items"].([]any)
+	if !ok || len(items) == 0 {
+		return &blockProblem{".items", "items must be a non-empty array"}
+	}
+	for j, raw := range items {
+		at := fmt.Sprintf(".items[%d]", j)
+		item, ok := raw.(map[string]any)
+		if !ok {
+			return &blockProblem{at, "items must be objects"}
+		}
+		if p := requiredText(item, "question", at); p != nil {
+			return p
+		}
+		answer, ok := item["answer"].([]any)
+		if !ok || len(answer) == 0 {
+			return &blockProblem{at + ".answer", "answer must be a non-empty array of text blocks"}
+		}
+		for k, raw := range answer {
+			bt := fmt.Sprintf("%s.answer[%d]", at, k)
+			block, ok := raw.(map[string]any)
+			if !ok || block["_type"] != "block" {
+				return &blockProblem{bt, "answer blocks must be text blocks"}
+			}
+			if p := blockProblemOf("block", block); p != nil {
+				return &blockProblem{bt + p.path, p.msg}
+			}
+		}
+	}
+	return nil
+}
+
+func sectionQuoteV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if p := requiredText(b, "quote", ""); p != nil {
+		return p
+	}
+	if !optionalString(b, "name") {
+		return &blockProblem{".name", "name must be a string"}
+	}
+	if !optionalString(b, "role") {
+		return &blockProblem{".role", "role must be a string"}
+	}
+	return optionalImage(b, "photo", "")
+}
+
+func sectionLogosV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if !optionalString(b, "heading") {
+		return &blockProblem{".heading", "heading must be a string"}
+	}
+	logos, ok := b["logos"].([]any)
+	if !ok || len(logos) == 0 {
+		return &blockProblem{".logos", "logos must be a non-empty array"}
+	}
+	for j, raw := range logos {
+		at := fmt.Sprintf(".logos[%d]", j)
+		logo, ok := raw.(map[string]any)
+		if !ok {
+			return &blockProblem{at, "logos must be objects"}
+		}
+		if p := imageProblem(logo, at); p != nil {
+			return p
+		}
+		if p := optionalHref(logo, at); p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+// sectionButtonProblem checks a {text, href} button object as the button block does.
+func sectionButtonProblem(raw any, at string) *blockProblem {
+	button, ok := raw.(map[string]any)
+	if !ok {
+		return &blockProblem{at, "button must be an object with text and href"}
+	}
+	if p := buttonBlockV1(button); p != nil {
+		return &blockProblem{at + p.path, p.msg}
+	}
+	return nil
+}
+
+func requiredText(obj map[string]any, key, at string) *blockProblem {
+	if s, ok := obj[key].(string); !ok || strings.TrimSpace(s) == "" {
+		return &blockProblem{at + "." + key, key + " is required"}
+	}
+	return nil
+}
+
+func optionalImage(obj map[string]any, key, at string) *blockProblem {
+	raw, present := obj[key]
+	if !present {
+		return nil
+	}
+	img, ok := raw.(map[string]any)
+	if !ok {
+		return &blockProblem{at + "." + key, key + " must be an image object"}
+	}
+	return imageProblem(img, at+"."+key)
+}
+
+func optionalHref(obj map[string]any, at string) *blockProblem {
+	raw, present := obj["href"]
+	if !present {
+		return nil
+	}
+	if href, ok := raw.(string); !ok || !redirects.ValidTarget(href) {
+		return &blockProblem{at + ".href", "href must be a site path or an absolute http(s) URL"}
+	}
+	return nil
+}
+
+func optionalChoice(obj map[string]any, key string, allowed []string, path string) *blockProblem {
+	raw, present := obj[key]
+	if !present {
+		return nil
+	}
+	if s, ok := raw.(string); !ok || !slices.Contains(allowed, s) {
+		return &blockProblem{path, key + " must be one of " + strings.Join(allowed, ", ")}
+	}
+	return nil
+}
+
+// sectionText is the text of a section in reading order: the fields
+// entry_plain_text indexes for search.
+func sectionText(b map[string]any) string {
+	var parts []string
+	add := func(v any) {
+		if s, ok := v.(string); ok && s != "" {
+			parts = append(parts, s)
+		}
+	}
+	for _, key := range []string{"heading", "subheading", "text", "quote", "name", "role"} {
+		add(b[key])
+	}
+	for _, c := range objects(b["cards"]) {
+		add(c["title"])
+		add(c["text"])
+	}
+	for _, item := range objects(b["items"]) {
+		add(item["question"])
+		for _, block := range objects(item["answer"]) {
+			add(blockText(block))
+		}
+	}
+	for _, column := range objects(b["columns"]) {
+		for _, block := range objects(column["blocks"]) {
+			add(blockText(block))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func objects(v any) []map[string]any {
+	items, _ := v.([]any)
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}

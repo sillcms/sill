@@ -45,6 +45,10 @@ func TestBodyHTML(t *testing.T) {
 			`[{"_type":"gallery","caption":"Gallery","images":[{"src":"/media/a.png","alt":"A","caption":"First","width":1,"height":1}]}]`,
 			`<figure><figure><img src="https://s.example/media/a.png" alt="A" width="1" height="1"><figcaption>First</figcaption></figure><figcaption>Gallery</figcaption></figure>`},
 		{"unknown blocks render nothing", `[{"_type":"widget"}]`, ``},
+		{"sections are skipped until the site renders them",
+			`[{"_type":"block","children":[{"_type":"span","text":"keep"}]},{"_type":"sectionHero","heading":"H","image":{"src":"/media/a.png","alt":"","width":1,"height":1},"buttons":[{"text":"Go","href":"/"}]},
+				{"_type":"sectionCta","heading":"C","text":"t","style":"accent","button":{"text":"Go","href":"/"}},{"_type":"sectionCards","cards":[{"title":"a"},{"title":"b"}]}]`,
+			`<p>keep</p>`},
 	} {
 		if got := bodyHTML([]byte(tc.body), "https://s.example"); got != tc.want {
 			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)

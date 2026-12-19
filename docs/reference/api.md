@@ -140,7 +140,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET /api/v1/admin/entries/:id/translations` | user | Every active site language in the entry's translation group (`not_started` when no entry exists). `entry_exists` says whether the language has an entry; entries the caller cannot access show only `lang`, `name` and `entry_exists`. Otherwise each language also has `entry_id`, `title`, publication `status`, `translation_status`, `source_changed`, `updated_at` and `translator` (who last edited the working draft, else who made the latest recorded content change, else the author); `title` and `updated_at` include a published entry's working draft. When the source changed, `source_changed_at` and `source_changed_by` say when and by whom the latest flagging source change was made; both are absent for a translation flagged before these were recorded, until the source changes again. The flag is set when the default-language entry's title, body, SEO, excerpt or cover changes. Entry create/update accepts `translation_status` as `in_progress`, `needs_review` or `done`; explicitly setting `done` clears `source_changed` |
 | `GET /api/v1/admin/entries/:id/releases` | user | The `open` and `scheduled` releases that hold the entry, as `{"data"}` with list fields (an entry is in at most one, so zero or one release; `entry_count` and `ready_count` cover the entries the caller may see). Needs `entries:read` and read access to the entry (`403` otherwise, `404` for an unknown entry) |
 | `POST /api/v1/admin/entries/:id/translation/up-to-date` | user | Clear `source_changed` on an entry the caller may edit, keeping its `translation_status`; bumps the version (ETag) unless the flag was already clear. An entry in the default language is a source, not a translation: `422`. Also records the source as it is now, as creating a translation and setting `translation_status` to `done` do |
-| `GET /api/v1/admin/entries/:id/translation/progress` | user | Side-by-side translation of an entry the caller may access, against the default-language entry in its group (`422` when there is none). Blocks have no identity shared across languages, so they are aligned by position: `paragraphs_translated` of `paragraphs_total` counts the source's text blocks whose block at the same position in the translation (its working draft included) is a text block with text that is not empty and not a copy of the source's. `recorded_source_version` is the source version the translation was last brought up to date with (created, set to `done` or marked up to date), or `null` when none was recorded. The source is read with its working draft, as the side-by-side pane shows it, and the caller needs access to the source entry too (`403` otherwise). `title_changed`, `seo_changed`, `excerpt_changed`, `cover_changed` and `changed_blocks` compare that recorded source with the source now; each change is `changed` (with `index` in the current source and `recorded_index` in the recorded one), `added` (`index` only) or `removed` (`recorded_index` only). `changed_blocks` is `null` when no source was recorded. Identical blocks at the start and end are matched directly; when the rest is still more than about a million block pairs, it is compared by position |
+| `GET /api/v1/admin/entries/:id/translation/progress` | user | Side-by-side translation of an entry the caller may access, against the default-language entry in its group (`422` when there is none). Blocks have no identity shared across languages, so they are aligned by position: `paragraphs_translated` of `paragraphs_total` counts the source's text blocks and page sections whose block at the same position in the translation (its working draft included) has the same `_type` and text that is not empty and not a copy of the source's (a section's text is all of its text fields). `recorded_source_version` is the source version the translation was last brought up to date with (created, set to `done` or marked up to date), or `null` when none was recorded. The source is read with its working draft, as the side-by-side pane shows it, and the caller needs access to the source entry too (`403` otherwise). `title_changed`, `seo_changed`, `excerpt_changed`, `cover_changed` and `changed_blocks` compare that recorded source with the source now; each change is `changed` (with `index` in the current source and `recorded_index` in the recorded one), `added` (`index` only) or `removed` (`recorded_index` only). `changed_blocks` is `null` when no source was recorded. Identical blocks at the start and end are matched directly; when the rest is still more than about a million block pairs, it is compared by position |
 | `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
 | `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
 | `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |
@@ -346,6 +346,41 @@ An image block has this shape:
 `alt` and `caption` values from the media library text for the entry language, falling back to the default language;
 text saved on the block wins. Set `decorative` to true for a decorative image: its `alt` must be empty and stays empty
 instead of falling back to the media library. `width` and `height` are positive pixel sizes.
+
+#### Page sections
+
+A body can also hold page sections, the parts of a landing page. They are blocks like the ones above, checked the
+same way and edited with the same capabilities (`entries:edit_own` or `entries:edit_any`). Every section takes:
+
+- `settings`? object: `background`? one of `default`, `muted`, `accent`, `dark`; `spacing`? one of `none`, `small`,
+  `medium`, `large`; `width`? one of `narrow`, `normal`, `wide`, `full`; `anchorId`? a letter followed by at most 63
+  letters, digits, `-` or `_`; `hidden`? boolean, true to keep the section off the site.
+- `collapsed`? boolean, the section's state in the editor. The site never reads it.
+
+In the shapes below, an image object has the image block's fields without `_type`, and a button is
+`{"text":string,"href":string}` checked like the `button` block.
+
+| `_type` | Shape |
+|---|---|
+| `sectionHero` | `heading` non-blank string; `subheading`? string; `image`? image object; `buttons`? array of at most 2 buttons; `alignment`? one of `left`, `center`, `right` |
+| `sectionColumns` | `columns`: array of 2 or 3 `{"blocks":[...]}`, each an array of the blocks in the table above. A column cannot hold a section: a section there is a `422` at `body[i].columns[j].blocks[k]._type` |
+| `sectionCards` | `heading`? string; `cards`: array of 2 to 6 `{"title":string,"text"?:string,"image"?:image object,"href"?:string}`, `title` non-blank, `href` a site path or absolute http(s) URL |
+| `sectionCta` | `heading` non-blank string; `text`? string; `button` a button; `style`? one of `default`, `accent` |
+| `sectionFaq` | `heading`? string; `items`: non-empty array of `{"question":string,"answer":[...]}`, `question` non-blank, `answer` a non-empty array of `block` text blocks |
+| `sectionQuote` | `quote` non-blank string; `name`? and `role`? strings; `photo`? image object |
+| `sectionLogos` | `heading`? string; `logos`: non-empty array of image objects, each with an optional `href`, a site path or absolute http(s) URL |
+
+Sections follow the versioning above and carry no version field: a later shape is registered next to the earlier
+one, and a section any registered shape accepts is stored as sent. Fields a shape does not name, such as a
+`schemaVersion` sent by a newer editor or a field a later shape adds, are kept unchanged and returned on read. A
+section that no registered shape accepts is a `422`, like any other block, and so is a `_type` starting with
+`section` that is not listed here.
+
+Section text (headings, subheadings, text, quotes with name and role, card titles and text, FAQ questions and
+answers, and the text blocks in columns) is searched like body text; a section with `settings.hidden` true is left
+out of search. Revisions, restore and translation progress cover sections like other blocks; translation progress
+counts each section like a paragraph. Until the site renders sections, public entry responses (and so the site, the
+Markdown copy, feeds and preview links) omit them.
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.

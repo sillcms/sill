@@ -1,0 +1,197 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"gocms/api/internal/content"
+)
+
+func TestPublicBodyDropsSections(t *testing.T) {
+	site, err := url.Parse("https://example.test/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `[{"_type":"block","children":[{"_type":"span","text":"Kept"}]},` +
+		`{"_type":"sectionHero","heading":"Hidden until #683","image":{"src":"/media/a.png","alt":"","width":1,"height":1}},` +
+		`{"_type":"sectionFaq","items":[{"question":"q","answer":[{"_type":"block","children":[{"text":"a"}]}]}]}]`
+	got := string(publicBody(json.RawMessage(body), site))
+	if want := `[{"_type":"block","children":[{"_type":"span","text":"Kept"}]}]`; got != want {
+		t.Errorf("publicBody = %s\nwant %s", got, want)
+	}
+}
+
+// sameJSON reports whether a and b hold the same JSON value; jsonb does not
+// keep key order.
+func sameJSON(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var x, y any
+	if err := json.Unmarshal(a, &x); err != nil {
+		t.Fatalf("decode %s: %v", a, err)
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+func TestEntrySectionsThroughAdminAPI(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	lang := publicAPILanguage(t, pool)
+	word := searchWord()
+	hiddenWord := searchWord()
+	slug := "sections-" + uuid.NewString()[:8]
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editor,
+		map[string]any{"type": "page", "slug": slug, "lang": lang, "title": "Landing"})
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	id := decodeData[content.Entry](t, raw).ID
+	path := "/api/v1/admin/entries/" + id.String()
+	save := func(body string) (int, []byte) {
+		t.Helper()
+		return putEntry(t, app, pool, id, editor, map[string]any{
+			"type": "page", "slug": slug, "lang": lang, "title": "Landing", "body": json.RawMessage(body),
+		})
+	}
+	bodyOf := func(raw []byte) json.RawMessage {
+		t.Helper()
+		return decodeData[content.Entry](t, raw).Body
+	}
+
+	// 1 and 4: a hero with an image, and a section with a future version and
+	// a field this version does not know, come back as sent.
+	first := `[{"_type":"sectionHero","_key":"h1","heading":"Welcome","image":{"src":"/media/hero.png","alt":"Hero","width":1200,"height":600},"collapsed":true,"settings":{"background":"dark","anchorId":"top"}},` +
+		`{"_type":"sectionQuote","_key":"q1","schemaVersion":99,"quote":"Future","attribution":{"org":"Acme"}},` +
+		`{"_type":"sectionFaq","_key":"f1","items":[{"question":"First question?","answer":[{"_type":"block","children":[{"_type":"span","text":"Yes"}]}]}]}]`
+	status, raw = save(first)
+	if status != http.StatusOK || !sameJSON(t, bodyOf(raw), []byte(first)) {
+		t.Fatalf("save sections: %d %s", status, raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, path, editor, nil)
+	if status != http.StatusOK || !sameJSON(t, bodyOf(raw), []byte(first)) {
+		t.Fatalf("GET after save: %d %s", status, raw)
+	}
+
+	// 2 and 3: four columns, and a section inside a column, are refused.
+	col := `{"blocks":[{"_type":"block","children":[{"_type":"span","text":"c"}]}]}`
+	for name, tc := range map[string]struct{ body, path string }{
+		"four columns": {`[{"_type":"sectionColumns","columns":[` + col + `,` + col + `,` + col + `,` + col + `]}]`, "body[0].columns"},
+		"nested hero":  {`[{"_type":"sectionColumns","columns":[` + col + `,{"blocks":[{"_type":"sectionHero","heading":"H"}]}]}]`, "body[0].columns[1].blocks[0]._type"},
+	} {
+		status, raw := save(tc.body)
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"path":"`+tc.path+`"`) {
+			t.Errorf("%s: %d %s, want 422 at %s", name, status, raw, tc.path)
+		}
+	}
+
+	// 6: a word only inside a card's text finds the published entry; a word
+	// only in a section hidden on the site does not.
+	second := `[{"_type":"sectionCards","cards":[{"title":"One","text":"cards mention ` + word + `"},{"title":"Two"}]},` +
+		`{"_type":"sectionCta","heading":"` + hiddenWord + `","button":{"text":"Go","href":"/go/"},"settings":{"hidden":true}}]`
+	if status, raw := save(second); status != http.StatusOK {
+		t.Fatalf("save cards: %d %s", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, path+"/status", editor, map[string]any{"status": "published"}); status != http.StatusOK {
+		t.Fatalf("publish: %d %s", status, raw)
+	}
+	search := func(q string) []string {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, searchRequest(t, lang, q, ""), "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("search %s: %d %s", q, status, raw)
+		}
+		var got searchResponse
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		var slugs []string
+		for _, hit := range got.Data {
+			slugs = append(slugs, hit.Slug)
+		}
+		return slugs
+	}
+	if got := search(word); len(got) != 1 || got[0] != slug {
+		t.Errorf("search card word = %v, want [%s]", got, slug)
+	}
+	if got := search(hiddenWord); len(got) != 0 {
+		t.Errorf("search hidden section word = %v, want none", got)
+	}
+
+	// Visitors get no section data until the site renders sections (#683).
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/page/"+lang+"/"+slug, "", nil)
+	if status != http.StatusOK || strings.Contains(string(raw), `"_type":"section`) || strings.Contains(string(raw), word) || !strings.Contains(string(raw), `"body":[]`) {
+		t.Errorf("public entry: %d %s, want no sections", status, raw)
+	}
+
+	// 5: restoring the revision saved with the FAQ brings its sections back.
+	status, raw = apiRequest(t, app, http.MethodGet, path+"/revisions", editor, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list revisions: %d %s", status, raw)
+	}
+	var revisions struct {
+		Data []struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &revisions); err != nil {
+		t.Fatal(err)
+	}
+	var restored bool
+	for _, rev := range revisions.Data {
+		status, raw := apiRequest(t, app, http.MethodGet, path+"/revisions/"+rev.ID.String(), editor, nil)
+		if status != http.StatusOK {
+			t.Fatalf("get revision: %d %s", status, raw)
+		}
+		if !strings.Contains(string(raw), "First question?") {
+			continue
+		}
+		status, raw = apiRequest(t, app, http.MethodPost, path+"/revisions/"+rev.ID.String()+"/restore", editor, nil)
+		if status != http.StatusOK || !sameJSON(t, bodyOf(raw), []byte(first)) {
+			t.Fatalf("restore: %d %s", status, raw)
+		}
+		restored = true
+		break
+	}
+	if !restored {
+		t.Fatalf("no revision holds the FAQ: %s", raw)
+	}
+}
+
+// Bodies without sections index the same text as before migration 00110, so
+// their stored search vectors stay current.
+func TestEntryPlainTextUnchangedWithoutSections(t *testing.T) {
+	_, pool := testApp(t)
+	for _, body := range []string{
+		`[]`,
+		`{"children":[{"text":"object body"}]}`,
+		`[{"_type":"block","children":[{"text":"one"},{"text":2},{"text":"two"}]},{"_type":"image","src":"/media/a.png"},{"_type":"button","text":"Go","href":"/"},{"_type":"block","children":[{"text":"three"}]}]`,
+	} {
+		var got, want string
+		if err := pool.QueryRow(t.Context(), `SELECT entry_plain_text($1::jsonb),
+				(SELECT coalesce(string_agg(span #>> '{}', ' '), '')
+				FROM jsonb_path_query($1::jsonb, 'lax $[*].children[*].text ? (@.type() == "string")') AS span)`, body).Scan(&got, &want); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("entry_plain_text(%s) = %q, want %q", body, got, want)
+		}
+	}
+	var got string
+	body := `[{"_type":"sectionColumns","columns":[{"blocks":[{"_type":"block","children":[{"text":"left"}]}]},{"blocks":[{"_type":"block","children":[{"text":"right"}]}]}]},` +
+		`{"_type":"sectionFaq","heading":"FAQ","items":[{"question":"Why?","answer":[{"_type":"block","children":[{"text":"Because"}]}]}]},` +
+		`{"_type":"sectionLogos","logos":[{"src":"/media/l.png","alt":"Acme","width":1,"height":1}]}]`
+	if err := pool.QueryRow(t.Context(), `SELECT entry_plain_text($1::jsonb)`, body).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "left right FAQ Why? Because"; got != want {
+		t.Errorf("entry_plain_text(sections) = %q, want %q", got, want)
+	}
+}

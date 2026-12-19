@@ -38,9 +38,9 @@ type TranslationAlignment struct {
 	// SourceAuthorID lets the caller check access to the source entry.
 	SourceAuthorID *uuid.UUID `json:"-"`
 	SourceVersion  int        `json:"source_version"`
-	// ParagraphsTotal counts the source's text blocks. A text block counts as
-	// translated when the translation's block at the same position is a text
-	// block whose text is not empty and not a copy of the source's.
+	// ParagraphsTotal counts the source's text blocks and sections. One counts
+	// as translated when the translation's block at the same position has the
+	// same type and its text is not empty and not a copy of the source's.
 	ParagraphsTotal      int `json:"paragraphs_total"`
 	ParagraphsTranslated int `json:"paragraphs_translated"`
 	// RecordedSourceVersion is the source version the translation was last
@@ -139,11 +139,12 @@ func rawKeys(blocks []json.RawMessage) []string {
 
 func paragraphProgress(source, translation []any) (total, translated int) {
 	for i, b := range source {
-		if blockType(b) != "block" {
+		t := blockType(b)
+		if t != "block" && !IsSection(t) {
 			continue
 		}
 		total++
-		if i >= len(translation) || blockType(translation[i]) != "block" {
+		if i >= len(translation) || blockType(translation[i]) != t {
 			continue
 		}
 		if text := blockText(translation[i]); strings.TrimSpace(text) != "" && text != blockText(b) {
@@ -161,6 +162,9 @@ func blockType(b any) string {
 
 func blockText(b any) string {
 	m, _ := b.(map[string]any)
+	if t, _ := m["_type"].(string); IsSection(t) {
+		return sectionText(m)
+	}
 	children, _ := m["children"].([]any)
 	var sb strings.Builder
 	for _, c := range children {

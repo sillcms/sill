@@ -1,0 +1,154 @@
+package content
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestSectionSchemas(t *testing.T) {
+	img := `{"src":"/media/a.png","alt":"A","width":10,"height":20}`
+	text := func(s string) string { return `{"_type":"block","children":[{"_type":"span","text":"` + s + `"}]}` }
+	card := `{"title":"T","text":"x","image":` + img + `,"href":"/a/"}`
+	cards := func(n int) string { return strings.TrimSuffix(strings.Repeat(card+",", n), ",") }
+	column := `{"blocks":[` + text("c") + `]}`
+	columns := func(n int) string { return strings.TrimSuffix(strings.Repeat(column+",", n), ",") }
+	btn := `{"text":"Go","href":"/go/"}`
+	tests := []struct {
+		name      string
+		block     string
+		wantPath  string
+		wantValid bool
+	}{
+		// settings and collapsed, shared by every section
+		{"all settings", `{"_type":"sectionQuote","quote":"q","collapsed":true,"settings":{"background":"muted","spacing":"large","width":"wide","anchorId":"top-1","hidden":false}}`, "", true},
+		{"settings not object", `{"_type":"sectionQuote","quote":"q","settings":[]}`, "body[0].settings", false},
+		{"unknown background", `{"_type":"sectionQuote","quote":"q","settings":{"background":"red"}}`, "body[0].settings.background", false},
+		{"unknown spacing", `{"_type":"sectionQuote","quote":"q","settings":{"spacing":9}}`, "body[0].settings.spacing", false},
+		{"unknown width", `{"_type":"sectionQuote","quote":"q","settings":{"width":"huge"}}`, "body[0].settings.width", false},
+		{"anchor with space", `{"_type":"sectionQuote","quote":"q","settings":{"anchorId":"a b"}}`, "body[0].settings.anchorId", false},
+		{"anchor too long", `{"_type":"sectionQuote","quote":"q","settings":{"anchorId":"a` + strings.Repeat("b", 64) + `"}}`, "body[0].settings.anchorId", false},
+		{"hidden string", `{"_type":"sectionQuote","quote":"q","settings":{"hidden":"yes"}}`, "body[0].settings.hidden", false},
+		{"collapsed string", `{"_type":"sectionQuote","quote":"q","collapsed":"no"}`, "body[0].collapsed", false},
+
+		{"hero", `{"_type":"sectionHero","heading":"Hi","subheading":"s","image":` + img + `,"buttons":[` + btn + `,` + btn + `],"alignment":"center"}`, "", true},
+		{"hero no heading", `{"_type":"sectionHero","heading":" "}`, "body[0].heading", false},
+		{"hero bad image", `{"_type":"sectionHero","heading":"H","image":{"src":"https://x.test/a.png","alt":"","width":1,"height":1}}`, "body[0].image.src", false},
+		{"hero 3 buttons", `{"_type":"sectionHero","heading":"H","buttons":[` + btn + `,` + btn + `,` + btn + `]}`, "body[0].buttons", false},
+		{"hero script button", `{"_type":"sectionHero","heading":"H","buttons":[{"text":"x","href":"javascript:x"}]}`, "body[0].buttons[0].href", false},
+		{"hero alignment", `{"_type":"sectionHero","heading":"H","alignment":"justify"}`, "body[0].alignment", false},
+		{"hero unknown version", `{"_type":"sectionHero","schemaVersion":99,"heading":"H","videoLoop":{"src":"/media/v.mp4"}}`, "", true},
+
+		{"columns 2", `{"_type":"sectionColumns","columns":[` + columns(2) + `]}`, "", true},
+		{"columns 3 with image", `{"_type":"sectionColumns","columns":[` + columns(2) + `,{"blocks":[{"_type":"image","src":"/media/b.png","alt":"","width":1,"height":1}]}]}`, "", true},
+		{"columns empty column", `{"_type":"sectionColumns","columns":[{"blocks":[]},` + column + `]}`, "", true},
+		{"columns 1", `{"_type":"sectionColumns","columns":[` + columns(1) + `]}`, "body[0].columns", false},
+		{"columns 4", `{"_type":"sectionColumns","columns":[` + columns(4) + `]}`, "body[0].columns", false},
+		{"columns no blocks", `{"_type":"sectionColumns","columns":[{},` + column + `]}`, "body[0].columns[0].blocks", false},
+		{"columns nested hero", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"sectionHero","heading":"H"}]}]}`, "body[0].columns[1].blocks[0]._type", false},
+		{"columns nested columns", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"sectionColumns","columns":[` + columns(2) + `]}]}]}`, "body[0].columns[1].blocks[0]._type", false},
+		{"columns bad block", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"image","src":"/x.png"}]}]}`, "body[0].columns[1].blocks[0].src", false},
+		{"columns unknown block", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"embedHTML"}]}]}`, "body[0].columns[1].blocks[0]._type", false},
+		{"columns unknown version", `{"_type":"sectionColumns","schemaVersion":99,"gap":"wide","columns":[` + columns(2) + `]}`, "", true},
+
+		{"cards 2", `{"_type":"sectionCards","heading":"h","cards":[` + cards(2) + `]}`, "", true},
+		{"cards 6", `{"_type":"sectionCards","cards":[` + cards(6) + `]}`, "", true},
+		{"cards 1", `{"_type":"sectionCards","cards":[` + cards(1) + `]}`, "body[0].cards", false},
+		{"cards 7", `{"_type":"sectionCards","cards":[` + cards(7) + `]}`, "body[0].cards", false},
+		{"card no title", `{"_type":"sectionCards","cards":[` + card + `,{"text":"x"}]}`, "body[0].cards[1].title", false},
+		{"card bad href", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","href":"//evil.test/"}]}`, "body[0].cards[1].href", false},
+		{"card bad image", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","image":"a.png"}]}`, "body[0].cards[1].image", false},
+		{"cards unknown version", `{"_type":"sectionCards","schemaVersion":99,"cards":[` + cards(2) + `]}`, "", true},
+
+		{"cta", `{"_type":"sectionCta","heading":"Join","text":"t","button":` + btn + `,"style":"accent"}`, "", true},
+		{"cta no button", `{"_type":"sectionCta","heading":"Join"}`, "body[0].button", false},
+		{"cta button no text", `{"_type":"sectionCta","heading":"Join","button":{"href":"/a/"}}`, "body[0].button.text", false},
+		{"cta style", `{"_type":"sectionCta","heading":"Join","button":` + btn + `,"style":"loud"}`, "body[0].style", false},
+		{"cta unknown version", `{"_type":"sectionCta","schemaVersion":99,"heading":"Join","button":` + btn + `}`, "", true},
+
+		{"faq", `{"_type":"sectionFaq","heading":"FAQ","items":[{"question":"Why?","answer":[` + text("Because") + `]}]}`, "", true},
+		{"faq empty", `{"_type":"sectionFaq","items":[]}`, "body[0].items", false},
+		{"faq no question", `{"_type":"sectionFaq","items":[{"answer":[` + text("a") + `]}]}`, "body[0].items[0].question", false},
+		{"faq no answer", `{"_type":"sectionFaq","items":[{"question":"q","answer":[]}]}`, "body[0].items[0].answer", false},
+		{"faq image answer", `{"_type":"sectionFaq","items":[{"question":"q","answer":[` + `{"_type":"image","src":"/media/a.png","alt":"","width":1,"height":1}]}]}`, "body[0].items[0].answer[0]", false},
+		{"faq bad span", `{"_type":"sectionFaq","items":[{"question":"q","answer":[{"_type":"block","children":[{"text":1}]}]}]}`, "body[0].items[0].answer[0].children[0].text", false},
+		{"faq unknown version", `{"_type":"sectionFaq","schemaVersion":99,"items":[{"question":"q","answer":[` + text("a") + `]}]}`, "", true},
+
+		{"quote", `{"_type":"sectionQuote","quote":"Great","name":"Ann","role":"CEO","photo":` + img + `}`, "", true},
+		{"quote empty", `{"_type":"sectionQuote","quote":""}`, "body[0].quote", false},
+		{"quote role number", `{"_type":"sectionQuote","quote":"q","role":1}`, "body[0].role", false},
+		{"quote bad photo", `{"_type":"sectionQuote","quote":"q","photo":{"src":"/media/a.png","alt":"","width":0,"height":1}}`, "body[0].photo.width", false},
+		{"quote unknown version", `{"_type":"sectionQuote","schemaVersion":99,"quote":"q"}`, "", true},
+
+		{"logos", `{"_type":"sectionLogos","heading":"Trusted by","logos":[{"src":"/media/l.png","alt":"Acme","width":10,"height":10,"href":"https://acme.test/"}]}`, "", true},
+		{"logos empty", `{"_type":"sectionLogos","logos":[]}`, "body[0].logos", false},
+		{"logo no alt", `{"_type":"sectionLogos","logos":[{"src":"/media/l.png","width":10,"height":10}]}`, "body[0].logos[0].alt", false},
+		{"logo bad href", `{"_type":"sectionLogos","logos":[{"src":"/media/l.png","alt":"A","width":10,"height":10,"href":"javascript:x"}]}`, "body[0].logos[0].href", false},
+		{"logos unknown version", `{"_type":"sectionLogos","schemaVersion":99,"logos":[` + img + `]}`, "", true},
+
+		// A future section type is unknown, like any other unknown block.
+		{"unknown section type", `{"_type":"sectionPricing","plans":[]}`, "body[0]._type", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: json.RawMessage(`[` + tc.block + `]`)}
+			err := in.validate()
+			if tc.wantValid {
+				if err != nil {
+					t.Fatalf("error = %v, want valid", err)
+				}
+				return
+			}
+			var ve ValidationError
+			if !errors.As(err, &ve) {
+				t.Fatalf("error = %T %v, want ValidationError", err, err)
+			}
+			var head struct {
+				Type string `json:"_type"`
+			}
+			if err := json.Unmarshal([]byte(tc.block), &head); err != nil {
+				t.Fatal(err)
+			}
+			if ve.Field != "body" || ve.Path != tc.wantPath || ve.BlockType != head.Type {
+				t.Fatalf("error field %q path %q type %q, want body %q %q (%s)", ve.Field, ve.Path, ve.BlockType, tc.wantPath, head.Type, ve.Msg)
+			}
+		})
+	}
+}
+
+func TestIsSection(t *testing.T) {
+	for typ, want := range map[string]bool{
+		"sectionHero": true, "sectionColumns": true, "sectionCards": true, "sectionCta": true,
+		"sectionFaq": true, "sectionQuote": true, "sectionLogos": true,
+		"block": false, "image": false, "sectionPricing": false, "": false,
+	} {
+		if got := IsSection(typ); got != want {
+			t.Errorf("IsSection(%q) = %v, want %v", typ, got, want)
+		}
+	}
+}
+
+func TestParagraphProgressCountsSections(t *testing.T) {
+	var source, translation []any
+	if err := json.Unmarshal([]byte(`[
+		{"_type":"block","children":[{"text":"Hello"}]},
+		{"_type":"sectionCards","cards":[{"title":"One","text":"first"},{"title":"Two"}]},
+		{"_type":"sectionFaq","items":[{"question":"Why?","answer":[{"_type":"block","children":[{"text":"Because"}]}]}]},
+		{"_type":"divider"}
+	]`), &source); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`[
+		{"_type":"block","children":[{"text":"Hola"}]},
+		{"_type":"sectionCards","cards":[{"title":"Uno","text":"primero"},{"title":"Dos"}]},
+		{"_type":"sectionFaq","items":[{"question":"Why?","answer":[{"_type":"block","children":[{"text":"Because"}]}]}]},
+		{"_type":"divider"}
+	]`), &translation); err != nil {
+		t.Fatal(err)
+	}
+	total, translated := paragraphProgress(source, translation)
+	if total != 3 || translated != 2 {
+		t.Fatalf("paragraphProgress = %d, %d; want 3, 2 (the untranslated FAQ counts but is not translated)", total, translated)
+	}
+}
