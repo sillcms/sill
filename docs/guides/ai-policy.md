@@ -78,9 +78,17 @@ A save applies a switch the same way as the policy: it purges the `site` tag, so
 
 `surfaces.search_for_agents` is the one switch that is off unless the stored settings turn it on. When on, the site answers `GET /.well-known/search?q=<words>&lang=<code>` with the same published-only results as the public search, and `/.well-known/api-catalog` lists the address; when off, the address answers `404` and the catalog leaves it out. It shares the public search's cache and rate limits, so turning it on adds no load beyond more searches. A save applies it as soon as its purge reaches the front door. The [public API reference](../reference/public-api.md#search-for-agents) has the details.
 
+## Check agent readiness
+
+The readiness section at the top of Settings → Agents checks the live site at `SITE_URL` and scores the 15 checks that need only HTTP. Only users with the `settings:manage` capability see it. Before the first run it says "Not run yet"; select **Run**. After a run it shows the score out of 100, how many checks pass, when the run happened and the address it checked. The score is the share of passing checks, rounded to a whole number.
+
+Each check shows pass or fail, what the run saw, what the check means and, for a failure, how to fix it. The checks are grouped under "What agents may do", "What agents can read" and "What agents can do". When the fix is a setting on the same screen, **How to fix** scrolls to that setting's card and focuses it. When the fix is outside that screen, such as in the front door, CDN, firewall or theme, the failure shows the fix text without a link.
+
+Select **Run again** after changing a setting or the site. The button shows "Running…" while the scan runs. One run a minute is allowed across all administrators; an early retry says how many seconds to wait. A run can also be refused when `SITE_URL` is unusable or, in production, points at a private address; the screen shows the server's message. The last result is kept in memory until the API restarts. The [API reference](../reference/api.md) has the endpoints' response fields, limits and errors.
+
 ## Find entries to fix
 
-Settings → Agents shows administrators the readiness section first and "Search and AI search" below it. The site check lists the published entries whose page hurts search results or AI answers, from `GET /api/v1/admin/seo-check` (the flags are listed in the [API reference](../reference/api.md#site-check-flags)). It says how many entries to fix, has a filter for each problem with its count, and lists each entry's title, language, type and problems, 25 to a page. Select a row to open the entry in the editor with its SEO tab showing. An entry leaves the list once a published change fixes it.
+"Search and AI search" lists the published entries whose page hurts search results or AI answers, from `GET /api/v1/admin/seo-check` (the flags are listed in the [API reference](../reference/api.md#site-check-flags)). It says how many entries to fix, has a filter for each problem with its count, and lists each entry's title, language, type and problems, 25 to a page. Select a row to open the entry in the editor with its SEO tab showing. An entry leaves the list once a published change fixes it.
 
 The list needs the `entries:read` capability, not `settings:manage`, so editors and authors, who have no Settings menu link, open it at `/settings/agents`, where it sits below the note that only administrators manage settings. Authors and contributors see only their own entries. A session without `entries:read` sees why instead of the list.
 
