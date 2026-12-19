@@ -36,7 +36,7 @@ A non-empty stored `robots_txt` replaces the whole `/robots.txt`, policy lines i
 
 ## Switch agent files and structured data
 
-`agent_settings.surfaces` and `agent_settings.json_ld` turn parts of the public site off. Every switch is on unless the stored settings turn it off; no environment variable sets them.
+`agent_settings.surfaces` and `agent_settings.json_ld` turn parts of the public site off. Every switch is on unless the stored settings turn it off; no environment variable sets them. Settings → Agents shows a switch on each card, with what turning it off does and a link to the live file; it saves through the same form as the AI usage policy, so a stale save is refused and only users with the settings capability see the switches.
 
 | Switch | When off |
 | --- | --- |
