@@ -23,13 +23,18 @@ type seoCheckBody struct {
 
 func seoEntry(t *testing.T, pool *pgxpool.Pool, typ, slug, status, seo, body string) uuid.UUID {
 	t.Helper()
+	return seoEntryIn(t, pool, "en", typ, slug, nil, status, seo, body)
+}
+
+func seoEntryIn(t *testing.T, pool *pgxpool.Pool, lang, typ, slug string, author *uuid.UUID, status, seo, body string) uuid.UUID {
+	t.Helper()
 	id := uuid.New()
 	var publishAt any
 	if status == "scheduled" {
 		publishAt = "2999-01-01T00:00:00Z"
 	}
-	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at)
-		VALUES ($1, $2, $3, 'en', $1, $4, $3, $5, $6, now(), $7)`, id, typ, slug, status, body, seo, publishAt); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, author_id)
+		VALUES ($1, $2, $3, $8, $1, $4, $3, $5, $6, now(), $7, $9)`, id, typ, slug, status, body, seo, publishAt, lang, author); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -123,8 +128,8 @@ func TestSeoCheckFlagsPublishedEntries(t *testing.T) {
 		t.Errorf("flag filter = %+v, want only the linked noindex page", filtered)
 	}
 	paged := getSeoCheck(t, do, "?limit=1&offset=1")
-	if len(paged.Data) != 1 || paged.Total != got.Total {
-		t.Errorf("limit=1 offset=1: %d entries, total %d; want 1 entry, total %d", len(paged.Data), paged.Total, got.Total)
+	if len(paged.Data) != 1 || paged.Total != got.Total || len(got.Data) < 2 || paged.Data[0].ID != got.Data[1].ID {
+		t.Errorf("limit=1 offset=1: %+v, want the second entry of the unpaged list (total %d) alone", paged, got.Total)
 	}
 	if status, _ := do("/api/v1/admin/seo-check?flag=bogus"); status != http.StatusUnprocessableEntity {
 		t.Errorf("unknown flag status = %d, want 422", status)
@@ -138,7 +143,7 @@ func TestSeoCheckListsOnlyPublishedEntries(t *testing.T) {
 	for _, status := range []string{"draft", "scheduled", "private", "trash"} {
 		hidden = append(hidden, seoEntry(t, pool, "post", "status-"+status, status, `{}`, `[]`))
 	}
-	for _, role := range []string{"administrator", "contributor"} {
+	for _, role := range []string{"administrator", "editor"} {
 		token := tokenForRole(t, pool, role)
 		got := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, token, "") }, "")
 		if _, ok := flagsOf(got, published); !ok {
@@ -176,4 +181,76 @@ func tokenForRole(t *testing.T, pool *pgxpool.Pool, role string) string {
 		t.Fatal(err)
 	}
 	return token
+}
+
+func TestSeoCheckFiltersByLanguageAndTypeTogether(t *testing.T) {
+	app, pool := newApp(t)
+	do := func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	// Every entry carries the same flag, so only lang and type can narrow.
+	var want uuid.UUID
+	for _, lang := range []string{"en", "fr"} {
+		for _, typ := range []string{"post", "page"} {
+			id := seoEntryIn(t, pool, lang, typ, lang+"-"+typ, nil, "published", `{}`, `[]`)
+			if lang == "fr" && typ == "page" {
+				want = id
+			}
+		}
+	}
+	got := getSeoCheck(t, do, "?flag="+seocheck.SEODescriptionMissing+"&lang=fr&type=page")
+	if got.Total != 1 || len(got.Data) != 1 || got.Data[0].ID != want {
+		t.Errorf("lang=fr&type=page = %+v, want only the French page", got)
+	}
+	if got.Checked != 1 || got.Summary[seocheck.SEODescriptionMissing] != 1 {
+		t.Errorf("checked %d, summary %d; want 1 and 1 for the filtered language and type", got.Checked, got.Summary[seocheck.SEODescriptionMissing])
+	}
+}
+
+func TestSeoCheckLeavesOutInactiveLanguages(t *testing.T) {
+	app, pool := newApp(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('zu', 'zu', false) ON CONFLICT (code) DO UPDATE SET active = false`); err != nil {
+		t.Fatal(err)
+	}
+	live := seoEntry(t, pool, "post", "live", "published", `{}`, `[]`)
+	inactive := seoEntryIn(t, pool, "zu", "post", "zulu", nil, "published", `{}`, `[]`)
+	got := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }, "")
+	if _, ok := flagsOf(got, live); !ok {
+		t.Error("entry in an active language missing")
+	}
+	if _, ok := flagsOf(got, inactive); ok {
+		t.Error("entry in an inactive language listed")
+	}
+	if got.Checked != 1 || got.Summary[seocheck.SEODescriptionMissing] != 1 {
+		t.Errorf("checked %d, summary %d; want 1 and 1 without the inactive language", got.Checked, got.Summary[seocheck.SEODescriptionMissing])
+	}
+}
+
+func TestSeoCheckShowsOwnEntriesToCallersWhoCannotEditAny(t *testing.T) {
+	app, pool := newApp(t)
+	contributor := testdb.User(t, pool, "contributor")
+	token, _, err := auth.NewStore(pool).CreateToken(t.Context(), contributor, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := testdb.User(t, pool, "author")
+	own := seoEntryIn(t, pool, "en", "post", "own", &contributor, "published", `{}`, `[]`)
+	theirs := seoEntryIn(t, pool, "en", "post", "theirs", &other, "published", `{}`, `[]`)
+
+	got := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, token, "") }, "")
+	if _, ok := flagsOf(got, own); !ok {
+		t.Error("contributor does not see their own entry")
+	}
+	if _, ok := flagsOf(got, theirs); ok {
+		t.Error("contributor sees another author's entry")
+	}
+	if got.Checked != 1 || got.Total != 1 || got.Summary[seocheck.SEODescriptionMissing] != 1 {
+		t.Errorf("contributor: checked %d, total %d, summary %d; want 1, 1 and 1", got.Checked, got.Total, got.Summary[seocheck.SEODescriptionMissing])
+	}
+
+	admin := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }, "")
+	if admin.Checked != 2 || admin.Summary[seocheck.SEODescriptionMissing] != 2 {
+		t.Errorf("administrator: checked %d, summary %d; want 2 and 2", admin.Checked, admin.Summary[seocheck.SEODescriptionMissing])
+	}
 }

@@ -10,6 +10,7 @@
 package seocheck
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -77,11 +78,14 @@ type Entry struct {
 
 // Filter narrows the report. Empty fields match everything.
 type Filter struct {
-	Flag   string
-	Lang   string
-	Type   string
-	Limit  int
-	Offset int
+	Flag string
+	Lang string
+	Type string
+	// AuthorID limits the report to one author's entries, for a caller who
+	// may only read their own.
+	AuthorID *uuid.UUID
+	Limit    int
+	Offset   int
 }
 
 // Report is one page of flagged entries. Total counts the flagged entries
@@ -97,12 +101,14 @@ type Report struct {
 type Store struct {
 	pool     *pgxpool.Pool
 	settings settings.PublicSource
+	siteName string
 }
 
 // NewStore reads entries, media and menus from pool, and the settings the
-// renderer sees from site.
-func NewStore(pool *pgxpool.Pool, site settings.PublicSource) *Store {
-	return &Store{pool: pool, settings: site}
+// renderer sees from site. siteName is the renderer's SITE_NAME, used for
+// %site% when a language has no site name of its own.
+func NewStore(pool *pgxpool.Pool, site settings.PublicSource, siteName string) *Store {
+	return &Store{pool: pool, settings: site, siteName: siteName}
 }
 
 // Seo is the stored SEO object of an entry.
@@ -149,7 +155,7 @@ func (s *Store) Check(ctx context.Context, f Filter) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	rows, err := s.published(ctx, f.Lang, f.Type)
+	rows, err := s.published(ctx, f)
 	if err != nil {
 		return Report{}, err
 	}
@@ -168,7 +174,7 @@ func (s *Store) Check(ctx context.Context, f Filter) (Report, error) {
 		out.Summary[code] = 0
 	}
 	for _, r := range rows {
-		flags := flagsFor(r, site, langs, media, linked[r.id], inLLMs[r.id])
+		flags := flagsFor(r, site, s.siteName, langs, media, linked[r.id], inLLMs[r.id])
 		for _, fl := range flags {
 			out.Summary[fl.Code]++
 		}
@@ -202,14 +208,16 @@ func (s *Store) languages(ctx context.Context) ([]redirects.Language, error) {
 // published loads the published entries newest first, as the renderer's
 // entry list orders them, with their body images pulled out in SQL so the
 // rest of the body never leaves the database.
-func (s *Store) published(ctx context.Context, lang, typ string) ([]row, error) {
+func (s *Store) published(ctx context.Context, f Filter) ([]row, error) {
 	rows, err := s.pool.Query(ctx, `SELECT e.id, e.type, e.slug, e.lang, e.title, e.excerpt, e.seo,
 			COALESCE((SELECT '/media/' || m.storage_key FROM media m WHERE m.id = e.cover_media_id AND m.status = 'live'), ''),
 			jsonb_path_query_array(e.body, '$[*] ? (@._type == "image")'),
 			jsonb_path_query_array(e.body, '$[*] ? (@._type == "gallery").images[*]')
 		FROM entries e
 		WHERE e.status = 'published' AND ($1 = '' OR e.lang = $1) AND ($2 = '' OR e.type = $2)
-		ORDER BY e.published_at DESC NULLS LAST, e.id DESC`, lang, typ)
+			AND ($3::uuid IS NULL OR e.author_id = $3)
+			AND e.lang IN (SELECT code FROM languages WHERE active)
+		ORDER BY e.published_at DESC NULLS LAST, e.id DESC`, f.Lang, f.Type, f.AuthorID)
 	if err != nil {
 		return nil, fmt.Errorf("load published entries: %w", err)
 	}
@@ -313,10 +321,10 @@ func (s *Store) inMenus(ctx context.Context, entries []row, site settings.Public
 	return out, nil
 }
 
-func flagsFor(r row, site settings.Public, langs []redirects.Language, media map[string]mediaFile, linked, inLLMs bool) []Flag {
+func flagsFor(r row, site settings.Public, siteName string, langs []redirects.Language, media map[string]mediaFile, linked, inLLMs bool) []Flag {
 	var flags []Flag
 	add := func(code string) { flags = append(flags, Flag{Code: code}) }
-	resolved := ResolveEntrySeo(EntrySeoInput{Type: r.typ, Lang: r.lang, Title: r.title, Excerpt: r.excerpt, Seo: r.seo, CoverURL: r.coverURL}, site)
+	resolved := ResolveEntrySeo(EntrySeoInput{Type: r.typ, Lang: r.lang, Title: r.title, Excerpt: r.excerpt, Seo: r.seo, CoverURL: r.coverURL}, site, siteName)
 	switch {
 	case !hasText(resolved.Title):
 		add(SEOTitleMissing)
@@ -339,7 +347,7 @@ func flagsFor(r row, site settings.Public, langs []redirects.Language, media map
 		add(ShareImageMissing)
 	}
 	noindex := HasNoindex(r.typ, r.seo, site)
-	if noindex || !activeLanguage(r.lang, langs) {
+	if noindex {
 		add(NotInSitemap)
 	}
 	if !inLLMs {
@@ -385,12 +393,8 @@ func libraryAlt(m mediaFile, lang string, defaultLang bool) string {
 	return m.alt
 }
 
-func activeLanguage(code string, langs []redirects.Language) bool {
-	return slices.ContainsFunc(langs, func(l redirects.Language) bool { return l.Code == code })
-}
-
 // llmsMembers mirrors llmsText: with the file switched on, it lists every
-// page and the newest 50 posts of each active language, each by a link that
+// page and the newest 50 posts of each language, each by a link that
 // must exist (with Markdown copies on, the entry's Markdown copy).
 func llmsMembers(entries []row, langs []redirects.Language, site settings.Public) map[uuid.UUID]bool {
 	out := map[uuid.UUID]bool{}
@@ -400,9 +404,6 @@ func llmsMembers(entries []row, langs []redirects.Language, site settings.Public
 	mirrors := surfaceOn(site, func(s settings.AgentSurfaces) *bool { return s.MarkdownCopies })
 	posts := map[string]int{}
 	for _, r := range entries { // newest first
-		if !activeLanguage(r.lang, langs) {
-			continue
-		}
 		switch r.typ {
 		case "post":
 			posts[r.lang]++
@@ -461,11 +462,11 @@ type ResolvedSeo struct {
 }
 
 // ResolveEntrySeo mirrors resolveEntrySeo in web/src/lib/seo.ts. The site
-// name is the language's own; the renderer's SITE_NAME fallback is not
-// visible to the API.
-func ResolveEntrySeo(e EntrySeoInput, site settings.Public) ResolvedSeo {
+// name is the language's own, or fallbackName (SITE_NAME) when it has none,
+// as siteNameFor in web/src/lib/site.ts.
+func ResolveEntrySeo(e EntrySeoInput, site settings.Public, fallbackName string) ResolvedSeo {
 	tpl := typeTemplates(e.Type, site)
-	siteName := site.Languages[e.Lang].SiteName
+	siteName := cmp.Or(site.Languages[e.Lang].SiteName, fallbackName)
 	description := firstText(e.Seo.Description, e.Excerpt)
 	render := func(template string) string {
 		if template == "" {
@@ -525,8 +526,9 @@ func renderTemplate(template, title, description, siteName string) string {
 }
 
 // hasText and firstText mirror firstText in web/src/lib/terms.ts: a value
-// counts when it has non-space text, and is returned as stored.
-func hasText(s string) bool { return strings.TrimSpace(s) != "" }
+// counts when it has non-space text, and is returned as stored. Whitespace is
+// what JavaScript's trim() strips, which includes U+FEFF.
+func hasText(s string) bool { return strings.TrimSpace(strings.ReplaceAll(s, "\uFEFF", "")) != "" }
 
 func firstText(values ...string) string {
 	for _, v := range values {
