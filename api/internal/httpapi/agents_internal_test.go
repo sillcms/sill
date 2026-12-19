@@ -3,6 +3,7 @@ package httpapi
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"testing"
 )
 
@@ -33,6 +34,28 @@ func TestAgentReachabilityHidesAnUnparsableSiteURL(t *testing.T) {
 	for _, p := range agentPaths {
 		if got.Paths[p] != reachError {
 			t.Errorf("Paths[%s] = %q, want %q", p, got.Paths[p], reachError)
+		}
+	}
+}
+
+func TestPreviewURLKeepsTheSiteHost(t *testing.T) {
+	for _, path := range []string{
+		"/blog/@evil.example/",
+		"//evil.example/x/",
+		"/blog/x?u=http://evil.example#f/",
+		"/blog/x\\@evil.example/",
+		"/../../evil.example/",
+	} {
+		got, err := previewURL("https://user:secret@example.test/base/", path)
+		if err != nil {
+			t.Fatalf("%q: %v", path, err)
+		}
+		u, err := url.Parse(got)
+		if err != nil {
+			t.Fatalf("%q built %q: %v", path, got, err)
+		}
+		if u.Host != "example.test" || u.Path != "/base"+path || u.RawQuery != "" || u.Fragment != "" {
+			t.Errorf("%q built %q: host %q path %q query %q fragment %q", path, got, u.Host, u.Path, u.RawQuery, u.Fragment)
 		}
 	}
 }

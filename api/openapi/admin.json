@@ -6458,6 +6458,95 @@
         }
       }
     },
+    "/api/v1/admin/agents/preview": {
+      "get": {
+        "operationId": "getAgentPreview",
+        "summary": "Fetch a page's JSON-LD, Markdown copy or llms.txt from the public site",
+        "description": "Requests one public file from the configured SITE_URL and returns what the site answered, for the Agents screen's previews. The address is built only from SITE_URL and the entry's published public path (kind=jsonld or markdown) or /llms.txt (kind=llms); no other query parameter is accepted. A redirect is not followed and the request times out after 3 seconds. Any status the site sends, such as 404 for a switched-off Markdown copy, is returned as data. The body is capped at 256 KB; truncated says when it was cut.",
+        "tags": ["settings"],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "description": "jsonld: the entry's page, returning its application/ld+json blocks. markdown: the entry's .md copy. llms: the site's llms.txt.",
+            "schema": { "type": "string", "enum": ["jsonld", "markdown", "llms"] }
+          },
+          {
+            "name": "entry",
+            "in": "query",
+            "required": false,
+            "description": "Id of a published entry in an active language. Required for jsonld and markdown; refused with llms.",
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "description": "Code of an active language, only with kind=llms. The site serves one llms.txt with a section per language, so every language returns the same file.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": ["kind", "path", "status", "truncated"],
+                      "properties": {
+                        "kind": { "type": "string", "enum": ["jsonld", "markdown", "llms"] },
+                        "path": { "type": "string", "description": "The public path that was requested, such as /blog/hello/." },
+                        "status": { "type": "integer", "description": "The site's HTTP status. 0 when the site could not be reached." },
+                        "error": {
+                          "type": "string",
+                          "enum": ["not_reachable", "error"],
+                          "description": "Set when the request failed: not_reachable for no connection, error for a timeout or another failure."
+                        },
+                        "content_type": { "type": "string" },
+                        "body": { "type": "string", "description": "The response body as text, for markdown and llms." },
+                        "json_ld": {
+                          "type": "array",
+                          "description": "For jsonld: each application/ld+json block of the page that parses as JSON, in page order.",
+                          "items": {}
+                        },
+                        "truncated": { "type": "boolean", "description": "True when the body was longer than 256 KB and was cut." }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/settings": {
       "get": {
         "operationId": "getSettings",

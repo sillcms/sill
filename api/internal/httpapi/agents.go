@@ -48,6 +48,7 @@ func registerAgentRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/agents/reachability", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		return sendData(c, fiber.StatusOK, agentReachability(c.Context(), d.SiteURL))
 	})
+	adm.Get("/agents/preview", auth.Require(auth.CapSettingsManage), agentPreviewHandler(d))
 }
 
 // The admin runs on another origin than the public site, which sends no CORS
