@@ -560,7 +560,8 @@ func absolutePublicURL(site *url.URL, value string) string {
 }
 
 // publicBody is body as visitors may see it: imported HTML blocks are
-// dropped, so their raw markup never reaches the site; links and buttons
+// dropped, so their raw markup never reaches the site; page sections are
+// dropped until the site renders them (#683); links and buttons
 // whose target content.ValidLinkHref refuses are dropped, keeping a link's
 // text; and image srcs are made absolute. A body it cannot read is served
 // empty rather than as stored.
@@ -572,7 +573,7 @@ func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 	changed := false
 	kept := blocks[:0]
 	for _, block := range blocks {
-		if block["_type"] == content.ImportedHTMLType {
+		if t, _ := block["_type"].(string); t == content.ImportedHTMLType || content.IsSection(t) {
 			changed = true
 			continue
 		}

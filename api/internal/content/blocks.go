@@ -35,6 +35,12 @@ var blockSchemas = map[string][]blockSchema{
 	"codeBlock": {codeBlockV1},
 	// ImportedHTMLType has no renderer: the public API drops it.
 	ImportedHTMLType: {importedHTMLBlockV1},
+	// Page sections; sectionColumns and sectionFaq are added in sections.go.
+	"sectionHero":  {sectionHeroV1},
+	"sectionCards": {sectionCardsV1},
+	"sectionCta":   {sectionCtaV1},
+	"sectionQuote": {sectionQuoteV1},
+	"sectionLogos": {sectionLogosV1},
 }
 
 // ImportedHTMLType is the _type of a block an importer could not convert. Its
@@ -46,40 +52,90 @@ const ImportedHTMLType = "importedHtml"
 // MaxImportedHTML is the largest html an imported HTML block may hold, in bytes.
 const MaxImportedHTML = 256 << 10
 
+// MaxBodyBlocks is the most top-level blocks a body may hold, and
+// MaxBodyNodes the most blocks at every level together: top-level blocks plus
+// the column blocks, FAQ questions and answer blocks, cards, logos and buttons
+// inside sections. Both sit far above any real page and bound the work one
+// body adds to search indexing. A body stored over them still loads; only
+// saving one is refused.
+const (
+	MaxBodyBlocks = 2000
+	MaxBodyNodes  = 3000
+)
+
 func validateBody(blocks []map[string]any) error {
+	if len(blocks) > MaxBodyBlocks {
+		return ValidationError{Msg: fmt.Sprintf("body must hold at most %d blocks", MaxBodyBlocks), Field: "body"}
+	}
+	nodes := 0
 	for i, b := range blocks {
 		path := fmt.Sprintf("body[%d]", i)
 		t, _ := b["_type"].(string)
 		if t == "" {
 			return ValidationError{Msg: "every body block needs a _type", Field: "body", Path: path + "._type"}
 		}
-		versions, ok := blockSchemas[t]
-		if !ok {
-			return blockError(path, t, &blockProblem{"._type", "unknown block type " + t})
+		if p := blockProblemOf(t, b); p != nil {
+			return blockError(path, t, p)
 		}
-		// Every block type except image has always had its children and
-		// markDefs checked, whatever its schema version.
-		if t != "image" {
-			if p := spanFieldsProblem(b); p != nil {
-				return blockError(path, t, p)
+		nodes += blockNodes(t, b)
+		if nodes > MaxBodyNodes {
+			return ValidationError{
+				Msg:   fmt.Sprintf("%s: body must hold at most %d blocks at all levels, counting those inside sections", path, MaxBodyNodes),
+				Field: "body", Path: path, BlockType: t,
 			}
-		}
-		var newest *blockProblem
-		for v := len(versions) - 1; v >= 0; v-- {
-			p := versions[v](b)
-			if p == nil {
-				newest = nil
-				break
-			}
-			if newest == nil {
-				newest = p
-			}
-		}
-		if newest != nil {
-			return blockError(path, t, newest)
 		}
 	}
 	return nil
+}
+
+// blockNodes counts b, a block of type t, and the items its section arrays
+// hold. b has already passed its schema, so a section holds only the arrays
+// its type defines.
+func blockNodes(t string, b map[string]any) int {
+	n := 1
+	if !IsSection(t) {
+		return n
+	}
+	for _, key := range []string{"buttons", "cards", "logos"} {
+		items, _ := b[key].([]any)
+		n += len(items)
+	}
+	for _, column := range objects(b["columns"]) {
+		blocks, _ := column["blocks"].([]any)
+		n += len(blocks)
+	}
+	for _, item := range objects(b["items"]) {
+		answer, _ := item["answer"].([]any)
+		n += 1 + len(answer)
+	}
+	return n
+}
+
+// blockProblemOf checks b, a block of type t, against every version of its
+// shape and reports the newest version's problem when none accepts it.
+func blockProblemOf(t string, b map[string]any) *blockProblem {
+	versions, ok := blockSchemas[t]
+	if !ok {
+		return &blockProblem{"._type", "unknown block type " + t}
+	}
+	// Every block type except image has always had its children and
+	// markDefs checked, whatever its schema version.
+	if t != "image" {
+		if p := spanFieldsProblem(b); p != nil {
+			return p
+		}
+	}
+	var newest *blockProblem
+	for v := len(versions) - 1; v >= 0; v-- {
+		p := versions[v](b)
+		if p == nil {
+			return nil
+		}
+		if newest == nil {
+			newest = p
+		}
+	}
+	return newest
 }
 
 func blockError(path, blockType string, p *blockProblem) ValidationError {

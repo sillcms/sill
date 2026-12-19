@@ -124,6 +124,17 @@ type MediaItemError struct {
 	Reason   string `json:"reason"`
 }
 
+// EntryError is one post or page the import refused because its converted
+// body or metadata failed Sill's content checks, such as a body over the
+// block limit. Reason is the content check's message, safe to show to an
+// administrator. The rest of the import carries on without it.
+type EntryError struct {
+	SourceID string `json:"source_id"`
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Reason   string `json:"reason"`
+}
+
 // MenuError is one navigation menu the import skipped without changing the
 // menu already at its Sill location. Reason is safe to show to an
 // administrator.
@@ -171,6 +182,7 @@ type ImportReport struct {
 	MediaErrors        []MediaItemError    `json:"media_errors"`
 	EntriesCreated     int                 `json:"entries_created"`
 	EntriesSkipped     int                 `json:"entries_skipped"`
+	EntryErrors        []EntryError        `json:"entry_errors,omitempty"`
 	MenusCreated       int                 `json:"menus_created"`
 	MenusSkipped       int                 `json:"menus_skipped"`
 	MenuErrors         []MenuError         `json:"menu_errors"`
