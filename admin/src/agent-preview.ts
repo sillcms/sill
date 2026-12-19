@@ -3,6 +3,7 @@ import type { operations } from '../../web/src/lib/api/admin-schema';
 import { type AgentSettings, switchDefaults } from './agents';
 import { api } from './api';
 import type { Entry } from './entries';
+import type { AdminLanguage } from './languages';
 import type { SiteSettings } from './settings';
 
 type PreviewOp = operations['getAgentPreview'];
@@ -76,4 +77,41 @@ export function socialCard(entry: Entry, settings: Pick<SiteSettings, 'languages
     description: entry.seo.description || settings.languages[entry.lang]?.tagline || '',
     image: entry.seo.og_image ?? '',
   };
+}
+
+// The path the public site serves an entry at, as web/src/lib/cms.ts entryPath
+// and the API's redirects.EntryPath build it: language prefix (not for the
+// default language), "blog/" for a post, a trailing slash, "/" for the home page.
+export function entryPublicPath(entry: Pick<Entry, 'type' | 'slug' | 'lang'>, languages: readonly AdminLanguage[]): string {
+  const lang = languages.find((l) => l.code === entry.lang);
+  const prefix = lang && !lang.is_default && lang.url_prefix ? `${lang.url_prefix.replace(/^\/+|\/+$/g, '')}/` : '';
+  if (entry.type === 'page' && entry.slug === 'home') return `/${prefix}`;
+  if (entry.type === 'post') return `/${prefix}blog/${entry.slug}/`;
+  return `/${prefix}${entry.slug}/`;
+}
+
+// "example.org › blog › hello": the host and the public path, as a search result
+// shows them.
+export function searchResultPath(siteUrl: string | undefined, publicPath: string): string {
+  let host = 'your-site';
+  if (siteUrl) {
+    try {
+      host = new URL(siteUrl).host || host;
+    } catch {
+      // A site URL that does not parse still leaves a readable preview.
+    }
+  }
+  return [host, ...publicPath.split('/').filter(Boolean)].join(' › ');
+}
+
+// A root-relative share image is served by the public site, not the admin.
+// Undefined when it cannot be placed because the site address is not set.
+export function shareImageUrl(image: string, siteUrl: string | undefined): string | undefined {
+  if (image === '' || !image.startsWith('/') || image.startsWith('//')) return image;
+  if (!siteUrl) return undefined;
+  try {
+    return new URL(image, siteUrl).href;
+  } catch {
+    return undefined;
+  }
 }

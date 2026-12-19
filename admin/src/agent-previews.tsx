@@ -3,14 +3,16 @@ import { type ReactNode, useState } from 'react';
 import {
   type AgentPreview,
   agentPreviewQuery,
+  entryPublicPath,
   jsonLdTypes,
   type PreviewKind,
   previewState,
+  searchResultPath,
+  shareImageUrl,
   socialCard,
 } from './agent-preview';
 import { ApiError } from './api';
 import { type Entry, entryListQuery, entryQuery } from './entries';
-import { searchPath } from './editor/view';
 import { languagesQuery } from './languages';
 import { siteQuery } from './nav';
 import { SearchPreview } from './search-preview';
@@ -49,12 +51,15 @@ export function AgentPreviews({
 }) {
   const site = useQuery(siteQuery);
   const list = useQuery(entryListQuery({ page: 1, perPage: 100, status: 'published' }));
+  const languages = useQuery(languagesQuery);
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: entryId !== undefined });
   const options = (list.data?.data ?? []).map((e) => ({ value: e.id, label: `${e.title || 'Untitled'} (${e.lang}, /${e.slug})` }));
   let picked: ReactNode = <p className="pg-note">Pick an entry to see its previews.</p>;
   if (entryId !== undefined) {
     if (entry.isError) picked = <p className="pg-alert" role="alert">{errorText(entry.error)}</p>;
-    else if (entry.data) picked = undefined;
+    else if (entry.data && entry.data.status !== 'published') {
+      picked = <p className="pg-note">This entry is not published, so the public site has nothing to show for it. Pick a published entry.</p>;
+    } else if (entry.data) picked = undefined;
     else picked = <p className="pg-note">Loading…</p>;
   }
   const withEntry = (render: (e: Entry) => ReactNode) => picked ?? (entry.data ? render(entry.data) : null);
@@ -86,7 +91,7 @@ export function AgentPreviews({
                     <span className="ui-label" id="ag-serp-label">Search result</span>
                     <SearchPreview
                       labelledBy="ag-serp-label"
-                      path={searchPath(site.data?.site_url, e.slug)}
+                      path={searchResultPath(site.data?.site_url, entryPublicPath(e, languages.data ?? []))}
                       title={card.title}
                       description={card.description}
                     />
@@ -96,7 +101,7 @@ export function AgentPreviews({
             </div>
           </TabPanel>
           <TabPanel value="social">
-            <div className="ag-preview">{withEntry((e) => <SocialCardView entry={e} settings={settings} />)}</div>
+            <div className="ag-preview">{withEntry((e) => <SocialCardView entry={e} settings={settings} siteUrl={site.data?.site_url} />)}</div>
           </TabPanel>
           <TabPanel value="jsonld">
             <div className="ag-preview">{withEntry((e) => <FetchedPreview kind="jsonld" target={e.id} settings={settings} />)}</div>
@@ -113,16 +118,18 @@ export function AgentPreviews({
   );
 }
 
-function SocialCardView({ entry, settings }: { entry: Entry; settings: SiteSettings }) {
+function SocialCardView({ entry, settings, siteUrl }: { entry: Entry; settings: SiteSettings; siteUrl: string | undefined }) {
   const card = socialCard(entry, settings);
+  const image = shareImageUrl(card.image, siteUrl);
   return (
     <>
       <article className="ag-social">
-        {card.image && <img src={card.image} alt="" />}
+        {image && <img src={image} alt="" />}
         <h3>{card.title}</h3>
         {card.description && <p>{card.description}</p>}
       </article>
       {!card.image && <p className="pg-note">No share image is set in this entry's SEO tab.</p>}
+      {card.image && !image && <p className="pg-note">Set the site address to preview the share image.</p>}
     </>
   );
 }
@@ -182,7 +189,7 @@ export function PreviewBody({ kind, preview, settings }: { kind: PreviewKind; pr
         <p className="pg-note">{status}.</p>
         {cut}
         {blocks.length === 0 ? (
-          <p className="pg-note">The page has no JSON-LD.</p>
+          <p className="pg-note">{preview.truncated ? 'No JSON-LD found in the first 256 KB.' : 'The page has no JSON-LD.'}</p>
         ) : (
           <>
             <ul className="ag-preview-types" aria-label="Types in the graph">
