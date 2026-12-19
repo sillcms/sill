@@ -1749,6 +1749,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agent-readiness/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the agent-readiness checks against the public site
+         * @description Fetches fixed public paths (robots.txt, llms.txt, AGENTS.md, a few pages and others) from the configured SITE_URL and scores 15 checks that need only HTTP. A redirect to another host is not followed. In production a SITE_URL that is or resolves to a private, loopback or link-local address is refused with 422. One run is allowed per minute for the whole site; a second answers 429 with Retry-After, and a refused address does not use the minute. A SITE_URL that is empty, not http(s), or carries credentials, a query or a fragment is refused with 409. The result is kept in memory until the API restarts. scripts/agent-readiness.sh stays the full scan; its ard-catalog check is not ported.
+         */
+        post: operations["runAgentReadiness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agent-readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The last agent-readiness result
+         * @description Returns the result of the last run since the API started, or 404 before the first run.
+         */
+        get: operations["getAgentReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/settings": {
         parameters: {
             query?: never;
@@ -10074,6 +10114,104 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    runAgentReadiness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @description The share of checks that passed. */
+                            score: number;
+                            passed: number;
+                            total: number;
+                            /** @description The site address that was checked: scheme, host and path only. */
+                            target: string;
+                            /** Format: date-time */
+                            ran_at: string;
+                            checks: {
+                                /** @description Check id, such as llms-txt. */
+                                id: string;
+                                title: string;
+                                /** @enum {string} */
+                                status: "pass" | "fail";
+                                /** @description Why the check matters to an agent. */
+                                meaning: string;
+                                /** @description What to change so the check passes. */
+                                fix: string;
+                                /** @description What this run saw. */
+                                message: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getAgentReadiness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @description The share of checks that passed. */
+                            score: number;
+                            passed: number;
+                            total: number;
+                            /** @description The site address that was checked: scheme, host and path only. */
+                            target: string;
+                            /** Format: date-time */
+                            ran_at: string;
+                            checks: {
+                                /** @description Check id, such as llms-txt. */
+                                id: string;
+                                title: string;
+                                /** @enum {string} */
+                                status: "pass" | "fail";
+                                /** @description Why the check matters to an agent. */
+                                meaning: string;
+                                /** @description What to change so the check passes. */
+                                fix: string;
+                                /** @description What this run saw. */
+                                message: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
