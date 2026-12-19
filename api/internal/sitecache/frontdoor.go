@@ -102,10 +102,10 @@ type Config struct {
 	HTTPClient   *http.Client
 	// OAuthAPITransport, when set, carries OAuth API requests inside this process.
 	OAuthAPITransport http.RoundTripper
-	// SiteKey, when set, goes in SiteKeyHeader on every request the door sends
-	// its renderer and the API without the visitor's credentials. Those
-	// requests are already limited per visitor here, so the API need not count
-	// them again.
+	// SiteKey, when set, goes in SiteKeyHeader on the two requests the door
+	// sends without the visitor's credentials after its own per-visitor search
+	// limit allowed them: the search page render and the proxied public API
+	// search. The API need not count those again. No other request carries it.
 	SiteKey        string
 	Timeout        time.Duration
 	CacheTTL       time.Duration
@@ -1241,6 +1241,10 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 	return writeOriginResponse(c, resp, c.Method() == http.MethodHead)
 }
 
+// siteKeyLocal marks a request whose fetch may carry the site key. Only a
+// search that the door's own limiter allowed sets it.
+type siteKeyLocal struct{}
+
 func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestPath string, preserveCredentials bool) (*originResponse, error) {
 	target := *origin
 	// requestPath is still percent-encoded; setting it as Path alone would
@@ -1273,7 +1277,7 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	copyRequestHeaders(req, c)
 	// Only this door sets the site key; a visitor's copy never passes.
 	req.Header.Del(SiteKeyHeader)
-	if !preserveCredentials && d.siteKey != "" {
+	if !preserveCredentials && d.siteKey != "" && c.Locals(siteKeyLocal{}) != nil {
 		req.Header.Set(SiteKeyHeader, d.siteKey)
 	}
 	if !preserveCredentials && (method == http.MethodGet || method == http.MethodHead) {

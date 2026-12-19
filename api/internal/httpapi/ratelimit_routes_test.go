@@ -348,3 +348,72 @@ func TestFrontDoorSendsOnlyItsOwnSiteKey(t *testing.T) {
 		t.Fatalf("renderer got site keys %q, want only the door's", got)
 	}
 }
+
+// searchUntilLimited sends distinct searches as visitor until the door answers
+// 429, and returns how many were allowed first.
+func searchUntilLimited(t *testing.T, door *fiber.App, visitor, tag string, path func(q string) string) int {
+	t.Helper()
+	for i := range 200 {
+		status := visit(t, door, path(tag+strconv.Itoa(i)), visitor)
+		if status == http.StatusTooManyRequests {
+			return i
+		}
+		if status != http.StatusOK {
+			t.Fatalf("visitor %s search %d = %d, want 200 or 429", visitor, i+1, status)
+		}
+	}
+	t.Fatalf("visitor %s was never limited by the door", visitor)
+	return 0
+}
+
+// Visitor A runs into the door's search limit; visitor B still searches. With
+// the API's own limit at 2 a shared API bucket would have refused B, so this
+// fails if the site key stops reaching the API's search through the door.
+func TestFrontDoorSearchLimitIsPerVisitorThroughTheRenderer(t *testing.T) {
+	door, _, _ := defaultSite(t, 2)
+	if n := searchUntilLimited(t, door, "203.0.113.21", "a", func(q string) string { return "/search/?q=" + q }); n < 3 {
+		t.Fatalf("visitor A was limited after %d searches, want more than the API's 2", n)
+	}
+	if status := visit(t, door, "/search/?q=fresh", "203.0.113.22"); status != http.StatusOK {
+		t.Fatalf("visitor B search page = %d, want 200", status)
+	}
+}
+
+func TestFrontDoorSearchLimitIsPerVisitorThroughTheProxiedAPI(t *testing.T) {
+	door, _, base := defaultSite(t, 2)
+	if n := searchUntilLimited(t, door, "203.0.113.31", "a", func(q string) string { return base + q }); n < 3 {
+		t.Fatalf("visitor A was limited after %d searches, want more than the API's 2", n)
+	}
+	if status := visit(t, door, base+"fresh", "203.0.113.32"); status != http.StatusOK {
+		t.Fatalf("visitor B proxied search = %d, want 200", status)
+	}
+}
+
+// Only the search page render and the proxied search carry the site key. An
+// ordinary page reaches the renderer without it, even when the visitor sends one.
+func TestFrontDoorSendsNoSiteKeyOnOrdinaryRenders(t *testing.T) {
+	var got []string
+	renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, strings.Join(r.Header.Values(sitecache.SiteKeyHeader), ","))
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(renderer.Close)
+	door, err := sitecache.NewApp(sitecache.Config{
+		Origin:  renderer.URL,
+		Cache:   sitecache.NewMemoryStore(1 << 20),
+		Timeout: 5 * time.Second,
+		SiteKey: testSiteKey,
+	})
+	if err != nil {
+		t.Fatalf("front door: %v", err)
+	}
+	for i, header := range [][]string{nil, {sitecache.SiteKeyHeader, "visitor-key"}} {
+		if status := visit(t, door, "/about"+strconv.Itoa(i)+"/", "203.0.113.41", header...); status != http.StatusOK {
+			t.Fatalf("ordinary page = %d, want 200", status)
+		}
+	}
+	if len(got) != 2 || got[0] != "" || got[1] != "" {
+		t.Fatalf("renderer got site keys %q on ordinary pages, want none", got)
+	}
+}

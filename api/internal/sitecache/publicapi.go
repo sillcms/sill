@@ -187,6 +187,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 			}
 			return publicAPIRateLimited(c, publicAPISearchRate, decision)
 		}
+		c.Locals(siteKeyLocal{}, true)
 	}
 	logging.SetCacheStatus(c, "miss")
 
