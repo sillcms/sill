@@ -48,6 +48,53 @@ func TestSeenStoreRestoresAFailedBatchOnTheSameStore(t *testing.T) {
 	}
 }
 
+func TestSeenStoreRetriesAFailedBatchWithNoNewTraffic(t *testing.T) {
+	pool := testdb.Open(t)
+	down, err := pgxpool.New(t.Context(), pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	down.Close()
+	store := botauth.NewSeenStore(down)
+	store.Record(botauth.Bot{KeyID: "kid-quiet", Agent: "agent.example"}, botauth.TreatmentServed)
+	if err := store.Flush(t.Context()); err == nil {
+		t.Fatal("Flush on a closed pool returned nil")
+	}
+	store.SetPool(pool)
+	if err := store.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := listAll(t, store)["agent.example/kid-quiet"]; got.Count != 1 {
+		t.Fatalf("row = %+v, want the failed batch saved", got)
+	}
+}
+
+func TestSeenStoreDropsABatchPastTheRetryWindow(t *testing.T) {
+	pool := testdb.Open(t)
+	store := botauth.NewSeenStore(pool)
+	t0 := time.Now()
+	store.SetNow(func() time.Time { return t0 })
+	store.Record(botauth.Bot{KeyID: "kid-late", Agent: "agent.example"}, botauth.TreatmentServed)
+	store.TakeBatch()
+	// The write landed but its answer was lost, and its receipt was pruned.
+	if err := store.WriteInFlight(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM signed_bot_flushes`); err != nil {
+		t.Fatal(err)
+	}
+	store.SetNow(func() time.Time { return t0.Add(botauth.RetryWindow + time.Minute) })
+	if err := store.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := listAll(t, store)["agent.example/kid-late"]; got.Count != 1 {
+		t.Fatalf("count = %d, want 1: the expired batch was added again", got.Count)
+	}
+	if store.InFlight() {
+		t.Fatal("the expired batch is still in flight")
+	}
+}
+
 func TestSeenStoreCountsARetriedBatchOnce(t *testing.T) {
 	pool := testdb.Open(t)
 	store := botauth.NewSeenStore(pool)
@@ -80,6 +127,49 @@ func TestSeenStoreCapCoversPendingAndTheBatchInFlight(t *testing.T) {
 	store.Record(botauth.Bot{KeyID: "b0", Agent: "x.example"}, botauth.TreatmentServed) // a known id still counts
 	if got := store.PendingCount("x.example", "b0"); got != 2 {
 		t.Fatalf("known bot count = %d, want 2", got)
+	}
+}
+
+func TestSeenStoreCapCountsABotInFlightOnce(t *testing.T) {
+	pool := testdb.Open(t)
+	store := botauth.NewSeenStore(pool)
+	for i := range botauth.MaxUnsavedBots - 1 {
+		store.Record(botauth.Bot{KeyID: fmt.Sprint("a", i), Agent: "x.example"}, botauth.TreatmentServed)
+	}
+	store.TakeBatch() // 999 in flight, none pending
+	store.Record(botauth.Bot{KeyID: "a0", Agent: "x.example"}, botauth.TreatmentServed)
+	if got := store.PendingCount("x.example", "a0"); got != 1 {
+		t.Fatalf("in-flight bot count = %d, want 1", got)
+	}
+	// a0 is in both maps and takes one slot, so one new bot still fits.
+	store.Record(botauth.Bot{KeyID: "new1", Agent: "x.example"}, botauth.TreatmentServed)
+	store.Record(botauth.Bot{KeyID: "new2", Agent: "x.example"}, botauth.TreatmentServed)
+	if store.PendingCount("x.example", "new1") != 1 || store.PendingCount("x.example", "new2") != 0 {
+		t.Fatalf("pending = %d, want a0 and new1 only", store.PendingLen())
+	}
+	// At the cap, a bot in flight but not pending is still counted.
+	store.Record(botauth.Bot{KeyID: "a1", Agent: "x.example"}, botauth.TreatmentServed)
+	if got := store.PendingCount("x.example", "a1"); got != 1 {
+		t.Fatalf("in-flight bot at the cap count = %d, want 1", got)
+	}
+}
+
+func TestSeenStoreMergesARequestRecordedLateByItsTime(t *testing.T) {
+	pool := testdb.Open(t)
+	store := botauth.NewSeenStore(pool)
+	bot := botauth.Bot{KeyID: "kid", Agent: "agent.example"}
+	t0 := time.Now().Add(-time.Hour)
+	store.SetNow(func() time.Time { return t0.Add(time.Minute) })
+	store.Record(bot, botauth.TreatmentRefused)
+	store.SetNow(func() time.Time { return t0 }) // an earlier request takes the lock second
+	store.Record(bot, botauth.TreatmentServed)
+	if err := store.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := listAll(t, store)["agent.example/kid"]
+	if got.LastTreatment != botauth.TreatmentRefused || got.Count != 2 ||
+		!got.FirstSeen.Equal(t0.Truncate(time.Microsecond)) || !got.LastSeen.Equal(t0.Add(time.Minute).Truncate(time.Microsecond)) {
+		t.Fatalf("row = %+v, want first_seen t0, last_seen t0+1m and refused", got)
 	}
 }
 
@@ -136,11 +226,20 @@ func TestSeenStoreCapsRowsAndHidesOldRows(t *testing.T) {
 	if n != botauth.MaxSeenRows || oldest {
 		t.Fatalf("rows = %d, oldest kept = %v, want %d and the oldest gone", n, oldest, botauth.MaxSeenRows)
 	}
-	// List hides a row past 30 days even before the prune removes it.
-	if _, err := pool.Exec(t.Context(), `UPDATE signed_bots SET last_seen = now() - interval '31 days' WHERE key_id = 'k1'`); err != nil {
+}
+
+func TestSeenStoreListHidesRowsPastThirtyDays(t *testing.T) {
+	pool := testdb.Open(t)
+	store := botauth.NewSeenStore(pool)
+	// Two rows, fewer than the list limit, and no flush, so only List's own
+	// cutoff can hide the old one.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO signed_bots (agent, key_id, first_seen, last_seen, hits, last_treatment) VALUES
+		('a.example', 'old', now() - interval '31 days', now() - interval '31 days', 1, 'served'),
+		('a.example', 'new', now(), now(), 1, 'served')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := listAll(t, store)["a.example/k1"]; ok {
-		t.Fatal("List returned a row older than 30 days")
+	rows := listAll(t, store)
+	if _, ok := rows["a.example/old"]; ok || len(rows) != 1 {
+		t.Fatalf("rows = %+v, want only the recent row", rows)
 	}
 }

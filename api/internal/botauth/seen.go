@@ -2,6 +2,7 @@ package botauth
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -26,8 +27,11 @@ const (
 	maxSeenRows    = 10000
 	seenRetention  = 30 * 24 * time.Hour
 	flushRetention = 24 * time.Hour
-	maxSeenAgent   = 253
-	maxSeenKeyID   = 256
+	// A failed batch is retried only this long after it was taken, well inside
+	// flushRetention, so its receipt still exists when a retry lands.
+	retryWindow  = time.Hour
+	maxSeenAgent = 253
+	maxSeenKeyID = 256
 )
 
 // SeenBot is one row of signed_bots.
@@ -54,6 +58,7 @@ type pendingBot struct {
 // batch is a set of counts with an id, so writing it twice counts it once.
 type batch struct {
 	id    uuid.UUID
+	taken time.Time
 	items map[botKey]pendingBot
 }
 
@@ -68,6 +73,9 @@ type SeenStore struct {
 	// inflight is the batch last handed to the database. It stays until a
 	// write succeeds and is retried under the same id.
 	inflight *batch
+	// shared counts the bots in both pending and inflight, so the cap counts
+	// each bot once.
+	shared int
 }
 
 func NewSeenStore(pool *pgxpool.Pool) *SeenStore {
@@ -75,8 +83,8 @@ func NewSeenStore(pool *pgxpool.Pool) *SeenStore {
 }
 
 // Record counts one request from a verified bot. It never blocks on the
-// database and never fails. A bot that is new and arrives while the unsaved
-// bots are at the cap is dropped.
+// database and never fails. A bot that is neither pending nor in flight and
+// arrives while 1,000 distinct bots are unsaved is dropped.
 func (s *SeenStore) Record(bot Bot, treatment string) {
 	if bot.KeyID == "" || len(bot.KeyID) > maxSeenKeyID || bot.Agent == "" || len(bot.Agent) > maxSeenAgent {
 		return
@@ -87,24 +95,44 @@ func (s *SeenStore) Record(bot Bot, treatment string) {
 	defer s.mu.Unlock()
 	p, ok := s.pending[k]
 	if !ok {
-		n := len(s.pending)
+		var inFlight bool
 		if s.inflight != nil {
-			n += len(s.inflight.items)
+			_, inFlight = s.inflight.items[k]
 		}
-		if n >= maxUnsavedBots {
+		if !inFlight && s.unsavedLocked() >= maxUnsavedBots {
 			return
 		}
+		if inFlight {
+			s.shared++
+		}
+		p.firstSeen, p.lastSeen = now, now
+	}
+	// now was read before the lock, so an earlier request can get here second.
+	if now.Before(p.firstSeen) {
 		p.firstSeen = now
 	}
-	p.treatment, p.lastSeen = treatment, now
+	if !now.Before(p.lastSeen) {
+		p.treatment, p.lastSeen = treatment, now
+	}
 	p.count++
 	s.pending[k] = p
+}
+
+// unsavedLocked counts the distinct bots in pending and inflight. s.mu must be held.
+func (s *SeenStore) unsavedLocked() int {
+	n := len(s.pending) - s.shared
+	if s.inflight != nil {
+		n += len(s.inflight.items)
+	}
+	return n
 }
 
 // Flush adds the counted requests to signed_bots, then deletes rows not seen
 // for 30 days and rows past the table cap. A batch whose write failed is
 // retried under the same id by the next flush; the database records the id
-// with the counts, so a write that did land is not added twice.
+// with the counts, so a write that did land is not added twice. The id is
+// kept for a day, so a batch still unsaved an hour after it was taken is
+// dropped rather than retried after its id may be gone.
 func (s *SeenStore) Flush(ctx context.Context) error {
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
@@ -114,23 +142,38 @@ func (s *SeenStore) Flush(ctx context.Context) error {
 		if b == nil {
 			break
 		}
+		if s.now().Sub(b.taken) > retryWindow {
+			var hits int64
+			for _, p := range b.items {
+				hits += p.count
+			}
+			slog.WarnContext(ctx, "signed bots batch dropped", "event", "signed_bots.batch_dropped",
+				"bots", len(b.items), "hits", hits)
+			s.clearInflight()
+			continue
+		}
 		if err := s.write(ctx, b); err != nil {
 			return err
 		}
-		s.mu.Lock()
-		s.inflight = nil
-		s.mu.Unlock()
+		s.clearInflight()
 	}
 	return s.prune(ctx)
+}
+
+func (s *SeenStore) clearInflight() {
+	s.mu.Lock()
+	s.inflight, s.shared = nil, 0
+	s.mu.Unlock()
 }
 
 // takeBatch returns the batch to write: the one still in flight, else the
 // pending counts moved into a new batch. Swapping the map keeps the lock short.
 func (s *SeenStore) takeBatch() *batch {
+	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.inflight == nil && len(s.pending) > 0 {
-		s.inflight = &batch{id: uuid.New(), items: s.pending}
+		s.inflight = &batch{id: uuid.New(), taken: now, items: s.pending}
 		s.pending = map[botKey]pendingBot{}
 	}
 	return s.inflight
@@ -168,8 +211,11 @@ func (s *SeenStore) prune(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `DELETE FROM signed_bots WHERE last_seen < $1`, now.Add(-seenRetention)); err != nil {
 		return err
 	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM signed_bots WHERE (agent, key_id) IN (
-			SELECT agent, key_id FROM signed_bots ORDER BY last_seen DESC, agent, key_id OFFSET $1)`, maxSeenRows); err != nil {
+	// The delete also matches the last_seen it selected, so a row another front
+	// door refreshes meanwhile is rechecked against its new last_seen and kept.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM signed_bots b USING (
+			SELECT agent, key_id, last_seen FROM signed_bots ORDER BY last_seen DESC, agent, key_id OFFSET $1) old
+			WHERE b.agent = old.agent AND b.key_id = old.key_id AND b.last_seen = old.last_seen`, maxSeenRows); err != nil {
 		return err
 	}
 	_, err := s.pool.Exec(ctx, `DELETE FROM signed_bot_flushes WHERE at < $1`, now.Add(-flushRetention))
