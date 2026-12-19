@@ -39,6 +39,18 @@ func limitBy(l *auth.RateLimiter, key func(fiber.Ctx) string, msg string) fiber.
 	}
 }
 
+// unlessFromSite runs limit except on requests from the site's own front door
+// and renderer, which the door already limits per visitor. Without the key, a
+// direct caller is limited as usual.
+func unlessFromSite(d Deps, limit fiber.Handler) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if sitecache.FromSite(c, d.SiteKey) {
+			return c.Next()
+		}
+		return limit(c)
+	}
+}
+
 // byClient keys by the client address behind the trusted proxies.
 func byClient(d Deps) func(fiber.Ctx) string {
 	return func(c fiber.Ctx) string { return sitecache.ClientKey(c, d.TrustedProxies) }

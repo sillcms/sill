@@ -172,7 +172,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more), "counts": counts})
 	})
-	get("/search", limitBy(newRateLimiter(d.PublicSearchRate), byClient(d), "too many searches, try again in a minute"), func(c fiber.Ctx) error {
+	get("/search", unlessFromSite(d, limitBy(newRateLimiter(d.PublicSearchRate), byClient(d), "too many searches, try again in a minute")), func(c fiber.Ctx) error {
 		query := strings.TrimSpace(c.Query("q"))
 		if query == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "q is required")

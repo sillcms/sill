@@ -75,8 +75,12 @@ type Deps struct {
 	// PublicSearchRate, AdminSearchRate and EntrySaveRate are the requests a
 	// minute one client (public search) or one user may send; zero is no limit.
 	PublicSearchRate int
-	AdminSearchRate  int
-	EntrySaveRate    int
+	// SiteKey marks requests from the site's own front door and renderer (see
+	// sitecache.FromSite). The door limits public search per visitor, so the
+	// API's per-client public-search limit skips them. Empty marks none.
+	SiteKey         string
+	AdminSearchRate int
+	EntrySaveRate   int
 	// TwoFactorEnabled exposes the two-step verification endpoints. The auth
 	// store is configured separately because its secrets are only needed then.
 	TwoFactorEnabled bool

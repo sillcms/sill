@@ -292,7 +292,11 @@ func main() {
 		}
 	}()
 
+	// The front door and the API share this key in memory, so the API can tell
+	// the door's own requests from direct callers.
+	siteKey := sitecache.NewSiteKey()
 	siteConfig := sitecache.Config{
+		SiteKey:        siteKey,
 		Origin:         cfg.RenderOriginURL,
 		APIOrigin:      cfg.CMSAPIURL,
 		SiteURL:        cfg.SiteURL,
@@ -392,6 +396,7 @@ func main() {
 		Previews:           previews.NewStore(pool),
 		TrustedProxies:     trustedProxies,
 		PublicSearchRate:   cfg.PublicSearchRate,
+		SiteKey:            siteKey,
 		AdminSearchRate:    cfg.AdminSearchRate,
 		EntrySaveRate:      cfg.EntrySaveRate,
 		Settings:           settingsStore,

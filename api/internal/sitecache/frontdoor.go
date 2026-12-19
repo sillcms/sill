@@ -102,20 +102,25 @@ type Config struct {
 	HTTPClient   *http.Client
 	// OAuthAPITransport, when set, carries OAuth API requests inside this process.
 	OAuthAPITransport http.RoundTripper
-	Timeout           time.Duration
-	CacheTTL          time.Duration
-	Now               func() time.Time
-	Media             storage.Driver
-	StaticDir         string
-	Noindex           bool
-	PublicAPIRate     int
-	PublicAPIOff      bool
-	TrustedProxies    []string
-	LogRequests       bool
-	ReadyCheck        health.Check
-	BotAuthKey        *botauth.Key
-	BotVerifier       *botauth.Verifier
-	MeterProvider     metric.MeterProvider
+	// SiteKey, when set, goes in SiteKeyHeader on every request the door sends
+	// its renderer and the API without the visitor's credentials. Those
+	// requests are already limited per visitor here, so the API need not count
+	// them again.
+	SiteKey        string
+	Timeout        time.Duration
+	CacheTTL       time.Duration
+	Now            func() time.Time
+	Media          storage.Driver
+	StaticDir      string
+	Noindex        bool
+	PublicAPIRate  int
+	PublicAPIOff   bool
+	TrustedProxies []string
+	LogRequests    bool
+	ReadyCheck     health.Check
+	BotAuthKey     *botauth.Key
+	BotVerifier    *botauth.Verifier
+	MeterProvider  metric.MeterProvider
 	// SiteBehavior is read on every page request, so it must not query the
 	// database.
 	SiteBehavior func(context.Context) (SiteBehavior, error)
@@ -149,6 +154,7 @@ type frontDoor struct {
 	client           *http.Client
 	oauthClient      *http.Client
 	oauthInProcess   bool
+	siteKey          string
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
@@ -265,7 +271,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
-		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
+		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL, pageStaleIfError),
 		entryControl: cacheControlValue(cacheTTL, entryStaleIfError),
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
@@ -1265,6 +1271,11 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 		req = req.WithContext(context.WithValue(req.Context(), frontDoorClientKeyContextKey{}, ClientKey(c, d.trustedProxies)))
 	}
 	copyRequestHeaders(req, c)
+	// Only this door sets the site key; a visitor's copy never passes.
+	req.Header.Del(SiteKeyHeader)
+	if !preserveCredentials && d.siteKey != "" {
+		req.Header.Set(SiteKeyHeader, d.siteKey)
+	}
 	if !preserveCredentials && (method == http.MethodGet || method == http.MethodHead) {
 		// A page render may be shared with every visitor, so it must not depend on
 		// who asked: no credentials, and no conditional or partial requests.

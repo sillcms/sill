@@ -7,7 +7,7 @@
 import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
 import { markdownCopiesHeader, surfaceOn } from "../lib/agentswitches";
-import { entries, entriesPage, languages, publishedEntry, searchEntries, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
+import { entries, entriesPage, languages, publishedEntry, searchEntries, siteKeyHeader, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, coverCacheTags, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib/fallback";
 import { isStaticOutput } from "../lib/mode";
@@ -101,7 +101,7 @@ let missing = resolution.kind === "not-found";
 if (resolution.kind === "search") {
   if (!isStaticOutput) {
     searchQuery = (Astro.url.searchParams.get("q") ?? "").trim();
-    if (searchQuery) searchResult = await searchEntries(resolution.lang, searchQuery);
+    if (searchQuery) searchResult = await searchEntries(resolution.lang, searchQuery, 20, undefined, Astro.request.headers.get(siteKeyHeader));
   }
 } else if (resolution.kind === "entry") {
   const wanted = resolution as EntryResolution;

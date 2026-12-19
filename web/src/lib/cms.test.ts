@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { aiPolicyCacheHeaders, entries, entriesPage, previewEntry, publishedEntry, searchEntries, resetLastStoredAIPolicy, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
+import { aiPolicyCacheHeaders, entries, entriesPage, previewEntry, publishedEntry, searchEntries, siteKeyHeader, resetLastStoredAIPolicy, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
 import { mustAt } from "../test-utils";
 import { resolveAIPolicy } from "./aipolicy";
 
@@ -24,6 +24,14 @@ describe("searchEntries", () => {
     expect(url.searchParams.get("q")).toBe("hello world");
     expect(url.searchParams.get("lang")).toBe("en");
     expect(url.searchParams.get("limit")).toBe("20");
+  });
+
+  test("passes the front door's site key on to the API, and sends none without one", async () => {
+    const { calls, fetch } = recorder(200, { data: [] });
+    await searchEntries("en", "hello", 20, fetch, "door-key");
+    await searchEntries("en", "hello", 20, fetch);
+    expect(new Headers(mustAt(calls, 0).init.headers).get(siteKeyHeader)).toBe("door-key");
+    expect(new Headers(mustAt(calls, 1).init.headers).get(siteKeyHeader)).toBeNull();
   });
 
   test("maps validation failure to the invalid-query state", async () => {

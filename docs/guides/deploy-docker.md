@@ -93,6 +93,8 @@ TRUSTED_PROXIES=172.18.0.1/32
 
 Replace `172.18.0.1/32` with the gateway or proxy address the CMS container actually sees. Do not trust a broad network only to make rate limiting work. When the variable is empty, `X-Forwarded-For` is ignored and clients behind one proxy share the proxy address for public API rate limiting.
 
+Leave the front door and the `web` renderer out of `TRUSTED_PROXIES`. The API recognises the site's own search requests by a key the front door shares with it in memory, and the front door limits them per visitor, so visitors do not share the API's `PUBLIC_SEARCH_RATE` bucket. With no proxy in front, as in the default compose setup, the front door sees each visitor's own address.
+
 Compose publishes `8080` on the host's interfaces so the reverse proxy can reach it. Docker-published ports bypass ufw and firewalld `INPUT` rules because Docker uses its own iptables chains. When the proxy runs on the same host, bind the front door to loopback in `compose.override.yaml` instead of relying on those firewall rules:
 
 ```yaml title="compose.override.yaml"

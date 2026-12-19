@@ -37,7 +37,7 @@ export class ApiError extends Error {
   }
 }
 
-export type ClientOptions = { baseUrl: string; token?: string; fetch?: typeof fetch };
+export type ClientOptions = { baseUrl: string; token?: string; fetch?: typeof fetch; headers?: Record<string, string> };
 
 export function createClient<Paths extends object>(opts: ClientOptions) {
   const doFetch = opts.fetch ?? fetch;
@@ -53,7 +53,7 @@ export function createClient<Paths extends object>(opts: ClientOptions) {
     for (const [key, value] of Object.entries((options.query ?? {}) as Record<string, unknown>)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { ...opts.headers, Accept: "application/json" };
     if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
     let body: string | undefined;
     if (options.body !== undefined) {
