@@ -1,0 +1,281 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`agent files with no stored switches no agent_settings: every file matches the output before the switches: llms.txt 1`] = `
+"# Sill
+
+> Home description
+
+## English
+
+- [Home](https://example.test/index.md): Home description
+- [About](https://example.test/about.md): About description
+- [Example post](https://example.test/blog/example-post.md): Example post description
+
+## German
+
+- [Hallo](https://example.test/de/blog/hallo.md): Hallo description
+"
+`;
+
+exports[`agent files with no stored switches no agent_settings: every file matches the output before the switches: llms-full.txt 1`] = `
+"---
+title: "Example post"
+description: "Example post description"
+lang: "en"
+canonical: "https://example.test/blog/example-post/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Body of Example post
+
+---
+
+---
+title: "Home"
+description: "Home description"
+lang: "en"
+canonical: "https://example.test/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Body of Home
+
+---
+
+---
+title: "About"
+description: "About description"
+lang: "en"
+canonical: "https://example.test/about/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Body of About
+
+---
+
+---
+title: "Hallo"
+description: "Hallo description"
+lang: "de"
+canonical: "https://example.test/de/blog/hallo/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Body of Hallo
+"
+`;
+
+exports[`agent files with no stored switches no agent_settings: every file matches the output before the switches: sitemap.md 1`] = `
+"# Sitemap
+
+## English
+
+- [Example post](https://example.test/blog/example-post.md): Example post description
+- [Home](https://example.test/index.md): Home description
+- [About](https://example.test/about.md): About description
+
+## German
+
+- [Hallo](https://example.test/de/blog/hallo.md): Hallo description
+"
+`;
+
+exports[`agent files with no stored switches no agent_settings: every file matches the output before the switches: AGENTS.md 1`] = `
+"# Sill
+
+Home description
+
+## Setup
+
+No account or API key is needed to read this site.
+
+Languages and URL prefixes:
+
+- English (\`en\`): \`/\` (default language)
+- German (\`de\`): \`/de/\`
+
+## Usage
+
+### Entry markdown
+
+Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by \`.md\`; the root path uses \`index.md\`, and language prefixes stay in the path. The one exception is a default-language page with the slug \`index\`: its \`.md\` path belongs to the home page, so it has no markdown mirror.
+
+For example, this site answers \`/about/\`; these requests return its markdown:
+
+\`\`\`sh
+curl https://example.test/about.md
+curl -H "Accept: text/markdown" https://example.test/about/
+\`\`\`
+
+### Indexes and sitemaps
+
+- \`/llms.txt\`: a compact plain-text index of published pages and posts.
+- \`/llms-full.txt\`: every published entry as markdown, truncated when needed to stay under 5 MB.
+- \`/sitemap.md\`: a markdown index of entry mirror URLs.
+- \`/sitemap-index.xml\`: the XML index of per-language sitemaps.
+
+\`\`\`sh
+curl https://example.test/llms.txt
+curl https://example.test/llms-full.txt
+curl https://example.test/sitemap.md
+curl https://example.test/sitemap-index.xml
+\`\`\`
+
+## Configuration
+
+The resolved \`Content-Signal\` policy is \`search=yes, ai-input=yes, ai-train=no\`.
+
+- \`search\`: search and AI answer use.
+- \`ai-input\`: user-triggered retrieval.
+- \`ai-train\`: model training.
+
+\`/robots.txt\` is the authoritative machine-readable usage policy. It carries the same \`Content-Signal\` value and any crawler-specific restrictions.
+"
+`;
+
+exports[`agent files with no stored switches empty agent_settings: every file matches the output before the switches: llms.txt 1`] = `
+"# Sill
+
+> Home description
+
+## English
+
+- [Home](https://example.test/index.md): Home description
+- [About](https://example.test/about.md): About description
+- [Example post](https://example.test/blog/example-post.md): Example post description
+
+## German
+
+- [Hallo](https://example.test/de/blog/hallo.md): Hallo description
+"
+`;
+
+exports[`agent files with no stored switches empty agent_settings: every file matches the output before the switches: llms-full.txt 1`] = `
+"---
+title: "Example post"
+description: "Example post description"
+lang: "en"
+canonical: "https://example.test/blog/example-post/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Body of Example post
+
+---
+
+---
+title: "Home"
+description: "Home description"
+lang: "en"
+canonical: "https://example.test/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Body of Home
+
+---
+
+---
+title: "About"
+description: "About description"
+lang: "en"
+canonical: "https://example.test/about/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Body of About
+
+---
+
+---
+title: "Hallo"
+description: "Hallo description"
+lang: "de"
+canonical: "https://example.test/de/blog/hallo/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Body of Hallo
+"
+`;
+
+exports[`agent files with no stored switches empty agent_settings: every file matches the output before the switches: sitemap.md 1`] = `
+"# Sitemap
+
+## English
+
+- [Example post](https://example.test/blog/example-post.md): Example post description
+- [Home](https://example.test/index.md): Home description
+- [About](https://example.test/about.md): About description
+
+## German
+
+- [Hallo](https://example.test/de/blog/hallo.md): Hallo description
+"
+`;
+
+exports[`agent files with no stored switches empty agent_settings: every file matches the output before the switches: AGENTS.md 1`] = `
+"# Sill
+
+Home description
+
+## Setup
+
+No account or API key is needed to read this site.
+
+Languages and URL prefixes:
+
+- English (\`en\`): \`/\` (default language)
+- German (\`de\`): \`/de/\`
+
+## Usage
+
+### Entry markdown
+
+Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by \`.md\`; the root path uses \`index.md\`, and language prefixes stay in the path. The one exception is a default-language page with the slug \`index\`: its \`.md\` path belongs to the home page, so it has no markdown mirror.
+
+For example, this site answers \`/about/\`; these requests return its markdown:
+
+\`\`\`sh
+curl https://example.test/about.md
+curl -H "Accept: text/markdown" https://example.test/about/
+\`\`\`
+
+### Indexes and sitemaps
+
+- \`/llms.txt\`: a compact plain-text index of published pages and posts.
+- \`/llms-full.txt\`: every published entry as markdown, truncated when needed to stay under 5 MB.
+- \`/sitemap.md\`: a markdown index of entry mirror URLs.
+- \`/sitemap-index.xml\`: the XML index of per-language sitemaps.
+
+\`\`\`sh
+curl https://example.test/llms.txt
+curl https://example.test/llms-full.txt
+curl https://example.test/sitemap.md
+curl https://example.test/sitemap-index.xml
+\`\`\`
+
+## Configuration
+
+The resolved \`Content-Signal\` policy is \`search=yes, ai-input=yes, ai-train=no\`.
+
+- \`search\`: search and AI answer use.
+- \`ai-input\`: user-triggered retrieval.
+- \`ai-train\`: model training.
+
+\`/robots.txt\` is the authoritative machine-readable usage policy. It carries the same \`Content-Signal\` value and any crawler-specific restrictions.
+"
+`;
+
+exports[`agent files with no stored switches JSON-LD matches the graph before the switches: json-ld 1`] = `"{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://example.test/#website","name":"Example","url":"https://example.test/","inLanguage":"en","publisher":{"@id":"https://example.test/#organization"}},{"@type":"Organization","@id":"https://example.test/#organization","name":"Example","url":"https://example.test/"},{"@type":"BlogPosting","@id":"https://example.test/example-post/#article","headline":"Example post","url":"https://example.test/example-post/","inLanguage":"en","author":{"@type":"Organization","name":"Example"},"publisher":{"@id":"https://example.test/#organization"},"mainEntityOfPage":{"@id":"https://example.test/example-post/"},"datePublished":"2026-01-02T03:04:05Z","dateModified":"2026-01-03T04:05:06Z"},{"@type":"BreadcrumbList","@id":"https://example.test/example-post/#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://example.test/"},{"@type":"ListItem","position":2,"name":"Blog","item":"https://example.test/blog/"},{"@type":"ListItem","position":3,"name":"Example post","item":"https://example.test/example-post/"}]}]}"`;
+
+exports[`agent files with no stored switches JSON-LD matches the graph before the switches: json-ld 2`] = `"{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://example.test/#website","name":"Example","url":"https://example.test/","inLanguage":"en","publisher":{"@id":"https://example.test/#organization"}},{"@type":"Organization","@id":"https://example.test/#organization","name":"Example","url":"https://example.test/"},{"@type":"BlogPosting","@id":"https://example.test/example-post/#article","headline":"Example post","url":"https://example.test/example-post/","inLanguage":"en","author":{"@type":"Organization","name":"Example"},"publisher":{"@id":"https://example.test/#organization"},"mainEntityOfPage":{"@id":"https://example.test/example-post/"},"datePublished":"2026-01-02T03:04:05Z","dateModified":"2026-01-03T04:05:06Z"},{"@type":"BreadcrumbList","@id":"https://example.test/example-post/#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://example.test/"},{"@type":"ListItem","position":2,"name":"Blog","item":"https://example.test/blog/"},{"@type":"ListItem","position":3,"name":"Example post","item":"https://example.test/example-post/"}]}]}"`;

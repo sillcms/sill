@@ -1174,7 +1174,8 @@ func (d *frontDoor) fetch(c fiber.Ctx, method string) (*originResponse, error) {
 }
 
 // htmlWithoutMirror finds the cached HTML of a page that has no markdown mirror
-// for a request that asked for markdown.
+// for a request that asked for markdown. An entry page has one unless the site
+// turned Markdown copies off, which leaves its HTML without the alternate Link.
 func (d *frontDoor) htmlWithoutMirror(c fiber.Ctx, path, upstreamPath string) (Entry, bool) {
 	if upstreamPath == path {
 		return Entry{}, false
@@ -1183,10 +1184,8 @@ func (d *frontDoor) htmlWithoutMirror(c fiber.Ctx, path, upstreamPath string) (E
 	if err != nil || !ok {
 		return Entry{}, false
 	}
-	for _, tag := range entry.Tags {
-		if strings.HasPrefix(tag, "entry:") {
-			return Entry{}, false
-		}
+	if hasMarkdownLink(entry.Header, upstreamPath) {
+		return Entry{}, false
 	}
 	return entry, true
 }

@@ -1,4 +1,5 @@
 import type { APIRoute, GetStaticPaths } from "astro";
+import { surfaceOn } from "../lib/agentswitches";
 import { entries, languages, publishedEntry, siteSettings, type Entry, type Language, type SiteSettings } from "../lib/cms";
 import { cacheTagsHeader, entryCacheTags, siteCacheTags } from "../lib/cache-tags";
 import { entryMarkdown, htmlPathForMirror, markdownMirrorPath } from "../lib/markdown";
@@ -10,6 +11,7 @@ type Props = { entry: Entry; langs: Language[]; settings: SiteSettings };
 
 export const getStaticPaths = (async () => {
   const [langs, all, settings] = await Promise.all([languages(), entries(), siteSettings()]);
+  if (!surfaceOn(settings, "markdown_copies")) return [];
   return staticEntryPaths(all, langs, settings).flatMap(({ entry, path }) => {
     const mirror = markdownMirrorPath(path);
     return mirror ? [{ params: { path: mirror.slice(1, -3) }, props: { entry, langs, settings } }] : [];
@@ -38,6 +40,7 @@ export const GET: APIRoute = async ({ props, request, site }) => {
     settings = staticProps.settings;
   } else {
     [langs, settings] = await Promise.all([languages(), siteSettings()]);
+    if (!surfaceOn(settings, "markdown_copies")) return notFound();
     const htmlPath = htmlPathForMirror(new URL(request.url).pathname);
     const resolution = htmlPath ? resolveRequestPath(htmlPath, langs, settings) : { kind: "not-found" as const };
     if (resolution.kind !== "entry") return notFound();
