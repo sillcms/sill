@@ -8,7 +8,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Added
 
-- **Releases:** group entries and publish them together, schedule a release, recover from a failed scheduled run, compare a changed entry with its pinned version, and share a preview link for a whole release. In the admin: a Releases list and release detail, and "Add to release" in the entry editor with Undo.
+- **Releases:** group entries and publish them together, schedule a release, recover from a failed scheduled run, compare a changed entry with its pinned version, and share a preview link for a whole release. In the admin: a Releases list and release detail, and "Add to release" in the entry editor with Undo. The publishing calendar shows scheduled releases with their entry count, next to scheduled posts and changes.
 - **Editorial review:** send for review, approve or request changes, comment threads anchored to text, a Require approval setting that gates publishing, assignments, and an editorial board.
 - **Publishing page in the admin:** deploy history with who made each change and what it was, run a past deploy again, republish, clear cached pages by address, and manage deploy hooks.
 - **Analytics:** connect a Plausible site, a visits summary and top pages on Home, and the site's script settings.
