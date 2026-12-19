@@ -310,3 +310,46 @@ func TestMarkdownMirrorEntryPurgedByEitherAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkdownCopiesOffServesHTMLWithoutLinkAndCachesIt(t *testing.T) {
+	var mu sync.Mutex
+	paths := []string{}
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		if r.URL.Path != "/blog/hello/" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("X-Cache-Tags", "entry:hello, group:hello, lang:en, site")
+		w.Header().Set("X-Markdown-Copies", "off")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html>hello</html>")
+	})
+	app, _ := newTestDoor(t, origin, NewMemoryStore(1<<20), nil)
+
+	for range 2 {
+		status, header, body := request(t, app, http.MethodGet, "/blog/hello/", map[string]string{"Accept": "text/markdown"})
+		if status != http.StatusOK || string(body) != "<html>hello</html>" {
+			t.Fatalf("negotiated response = %d %q, want the HTML", status, body)
+		}
+		if got := header.Values("Link"); len(got) != 0 {
+			t.Fatalf("Link = %v, want none with Markdown copies off", got)
+		}
+		if got := header.Get("X-Markdown-Copies"); got != "" {
+			t.Fatalf("X-Markdown-Copies reached the visitor: %q", got)
+		}
+	}
+	status, _, _ := request(t, app, http.MethodGet, "/blog/hello.md", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("mirror status = %d, want 404", status)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"/blog/hello.md", "/blog/hello/", "/blog/hello.md"}
+	if strings.Join(paths, " ") != strings.Join(want, " ") {
+		t.Fatalf("origin paths = %v, want %v (the second negotiated request is a cache hit)", paths, want)
+	}
+}

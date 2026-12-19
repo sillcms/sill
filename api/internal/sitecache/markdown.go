@@ -120,8 +120,14 @@ func acceptQuality(header, want string) (quality float64, order int, found bool)
 	return quality, order, found
 }
 
+// markdownCopiesHeader is the renderer's note that the site turned Markdown
+// copies off; it never reaches the visitor.
+const markdownCopiesHeader = "X-Markdown-Copies"
+
 func addMarkdownHeaders(header http.Header, requestPath string) {
-	if !isPageRepresentation(header.Get("Content-Type")) || !hasEntryTag(header.Get("X-Cache-Tags")) {
+	copiesOff := strings.EqualFold(header.Get(markdownCopiesHeader), "off")
+	header.Del(markdownCopiesHeader)
+	if copiesOff || !isPageRepresentation(header.Get("Content-Type")) || !hasEntryTag(header.Get("X-Cache-Tags")) {
 		return
 	}
 	mirror := requestPath
@@ -139,6 +145,15 @@ func addMarkdownHeaders(header http.Header, requestPath string) {
 		}
 	}
 	header.Add("Link", link)
+}
+
+func hasMarkdownLink(header http.Header) bool {
+	for _, link := range header.Values("Link") {
+		if strings.Contains(link, `type="text/markdown"`) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasEntryTag(value string) bool {

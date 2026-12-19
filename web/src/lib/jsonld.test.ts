@@ -73,3 +73,28 @@ test("jsonLdGraph skips an image or logo URL that does not parse", () => {
 test("jsonLdHtml prevents a title from closing the script element", () => {
   expect(jsonLdHtml({ title: "</script>" })).toBe('{"title":"\\u003c/script>"}');
 });
+
+function graphWith(json_ld: { organization?: boolean; website?: boolean; article?: boolean; breadcrumbs?: boolean }) {
+  return jsonLdGraph({
+    entry,
+    langs,
+    settings: { languages: {}, agent_settings: { json_ld } },
+    site: "https://example.test",
+    canonical: "https://example.test/blog/hello/",
+    siteName: "Example Site",
+  });
+}
+
+test("a switched-off JSON-LD type is left out of the graph", () => {
+  expect(graphWith({ breadcrumbs: false })["@graph"].map((node) => node["@type"])).toEqual(["WebSite", "Organization", "BlogPosting"]);
+  expect(graphWith({ website: false, article: false })["@graph"].map((node) => node["@type"])).toEqual(["Organization", "BreadcrumbList"]);
+});
+
+test("with Organization off nothing refers to it", () => {
+  const graph = graphWith({ organization: false });
+  expect(graph["@graph"].map((node) => node["@type"])).toEqual(["WebSite", "BlogPosting", "BreadcrumbList"]);
+  const ids = new Set(graph["@graph"].map((node) => node["@id"]));
+  const json = JSON.stringify(graph);
+  expect(json).not.toContain("#organization");
+  for (const [, id] of json.matchAll(/"@id":"([^"]+#[^"]+)"/g)) expect(ids.has(id ?? "")).toBe(true);
+});

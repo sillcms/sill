@@ -6,6 +6,7 @@
 // through the CMS public API.
 import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
+import { markdownCopiesHeader, surfaceOn } from "../lib/agentswitches";
 import { entries, entriesPage, languages, publishedEntry, searchEntries, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, coverCacheTags, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib/fallback";
@@ -154,6 +155,7 @@ if (resolution.kind === "search") {
     ]),
   );
   Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
+  if (!surfaceOn(settings, "markdown_copies")) Astro.response.headers.set(markdownCopiesHeader, "off");
 } else if (archive) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader([...termCacheTags(archive.term, archive.translations), ...coverCacheTags(archive.entries)]));
 } else if (resolution.kind === "blog") {

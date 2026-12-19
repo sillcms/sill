@@ -34,6 +34,24 @@ SITE_AI_TRAIN=no
 
 A non-empty stored `robots_txt` replaces the whole `/robots.txt`, policy lines included.
 
+## Switch agent files and structured data
+
+`agent_settings.surfaces` and `agent_settings.json_ld` turn parts of the public site off. Every switch is on unless the stored settings turn it off; no environment variable sets them.
+
+| Switch | When off |
+| --- | --- |
+| `surfaces.markdown_copies` | Every `.md` copy of an entry answers `404`. Entry pages lose the markdown `Link` header and `Vary: Accept`, and a request that prefers `text/markdown` gets the HTML page. `/llms.txt` and `/sitemap.md` link the HTML pages, and `/AGENTS.md` drops its entry markdown section. |
+| `surfaces.llms_txt` | `/llms.txt` answers `404`, and `/AGENTS.md` stops listing it. |
+| `surfaces.llms_full_txt` | `/llms-full.txt` answers `404`, and `/AGENTS.md` stops listing it. |
+| `surfaces.sitemap_md` | `/sitemap.md` answers `404`, and `/AGENTS.md` stops listing it. |
+| `surfaces.agents_md` | `/AGENTS.md` answers `404`. |
+| `json_ld.website` | Pages leave the `WebSite` node out of their JSON-LD. |
+| `json_ld.organization` | Pages leave the `Organization` node out, and the `WebSite` and article nodes drop their `publisher` reference to it. |
+| `json_ld.article` | Pages leave the `BlogPosting` or `WebPage` node out. |
+| `json_ld.breadcrumbs` | Pages leave the `BreadcrumbList` node out. |
+
+A save applies a switch the same way as the policy: it purges the `site` tag, so the front door renders the files and pages again, and in static mode the rebuild leaves out the files that are off. `surfaces.search_for_agents` is stored but the site does not serve an agent search endpoint yet.
+
 ## Published signals
 
 The renderer publishes the selected policy in these forms:

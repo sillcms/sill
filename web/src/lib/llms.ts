@@ -1,5 +1,6 @@
 // Agent-facing indexes of the published site. Kept free of Astro APIs so Bun
 // tests can exercise the exact output formats.
+import { surfaceOn } from "./agentswitches";
 import type { Entry, Language, SiteSettings } from "./cms";
 import { entryMarkdown, markdownMirrorPath } from "./markdown";
 import { entryPath } from "./paths";
@@ -49,8 +50,9 @@ function linkLine(entry: Entry, url: string): string {
   return `- [${escapeMarkdownInline(entry.title)}](${url})${description ? `: ${description}` : ""}`;
 }
 
+// With Markdown copies off, the indexes link each entry's page instead.
 function entryMirrorLine(entry: Entry, langs: Language[], site: string | URL, settings?: SiteSettings): string {
-  const url = mirrorURL(entry, langs, site, settings);
+  const url = surfaceOn(settings, "markdown_copies") ? mirrorURL(entry, langs, site, settings) : canonicalURL(entry, langs, site, settings);
   return url ? linkLine(entry, url) : "";
 }
 

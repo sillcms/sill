@@ -1,3 +1,4 @@
+import { jsonLdOn } from "./agentswitches";
 import type { Entry, Language, SiteSettings } from "./cms";
 import { blogPath, entryPath, homePath } from "./paths";
 
@@ -12,6 +13,7 @@ export type JsonLdOptions = {
 };
 
 export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName, logoUrl }: JsonLdOptions) {
+  const withOrganization = jsonLdOn(settings, "organization");
   const home = new URL(homePath(entry.lang, langs), site).href;
   const organization = {
     "@type": "Organization",
@@ -26,7 +28,7 @@ export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName,
     name: siteName,
     url: new URL("/", site).href,
     inLanguage: entry.lang,
-    publisher: { "@id": organization["@id"] },
+    ...(withOrganization ? { publisher: { "@id": organization["@id"] } } : {}),
   };
   const page = {
     "@type": entry.type === "post" ? "BlogPosting" : "WebPage",
@@ -35,7 +37,7 @@ export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName,
     url: canonical,
     inLanguage: entry.lang,
     author: { "@type": "Organization", name: siteName },
-    publisher: { "@id": organization["@id"] },
+    ...(withOrganization ? { publisher: { "@id": organization["@id"] } } : {}),
     mainEntityOfPage: { "@id": canonical },
     // Editors type this URL by hand; a typo must not break the page or the static build.
     ...(entry.seo.og_image && URL.canParse(entry.seo.og_image, site) ? { image: new URL(entry.seo.og_image, site).href } : {}),
@@ -58,7 +60,13 @@ export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName,
     itemListElement: trail.map((item, index) => ({ "@type": "ListItem", position: index + 1, ...item })),
   };
 
-  return { "@context": "https://schema.org", "@graph": [website, organization, page, breadcrumbs] };
+  const graph = [
+    ...(jsonLdOn(settings, "website") ? [website] : []),
+    ...(withOrganization ? [organization] : []),
+    ...(jsonLdOn(settings, "article") ? [page] : []),
+    ...(jsonLdOn(settings, "breadcrumbs") ? [breadcrumbs] : []),
+  ];
+  return { "@context": "https://schema.org", "@graph": graph };
 }
 
 export function jsonLdHtml(value: unknown): string {
