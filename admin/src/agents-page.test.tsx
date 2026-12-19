@@ -62,9 +62,11 @@ async function renderAgents(role: Profile['role'], stored: Partial<SiteSettings>
   const component = AgentsRoute.options.component;
   if (!component) throw new Error('the agents route has no component');
   const root = createRootRoute();
-  const page = createRoute({ getParentRoute: () => root, path: '/settings/agents', component });
+  // The same ids as the app's tree, so Route.useSearch() finds its match.
+  const app = createRoute({ getParentRoute: () => root, id: '_app' });
+  const page = createRoute({ getParentRoute: () => app, path: '/settings/agents', component });
   const router = createRouter({
-    routeTree: root.addChildren([page]),
+    routeTree: root.addChildren([app.addChildren([page])]),
     history: createMemoryHistory({ initialEntries: ['/settings/agents'] }),
     isServer: true,
     origin: 'http://admin.test',

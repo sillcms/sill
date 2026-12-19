@@ -8,6 +8,7 @@ import {
   SEO_CHECK_PAGE_SIZE,
   type SeoCheckCode,
   type SeoCheckEntry,
+  type SeoCheckReport,
   seoCheckCodes,
   seoCheckLabels,
   seoCheckQuery,
@@ -47,50 +48,10 @@ function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; pa
   if (isError && !data) return <LoadError what="the site check" onRetry={() => void refetch()} />;
   const rows = data?.data ?? [];
   const total = data?.total ?? 0;
-  let headline = 'Checking published entries…';
-  if (data) headline = flag ? `${total} ${total === 1 ? 'entry' : 'entries'} with “${seoCheckLabels[flag]}”` : entriesToFix(total);
   return (
     <>
-      <p className="sc-lead">
-        <strong aria-live="polite">{headline}</strong>
-        {data && (
-          <span>
-            {' '}
-            Checked {data.checked} published {data.checked === 1 ? 'entry' : 'entries'}
-            {ownOnly ? ' of yours' : ''}. Open one to fix it on its SEO tab.
-          </span>
-        )}
-      </p>
-      {data && (
-        <ul className="sc-flags" aria-label="Problems">
-          <li>
-            <Link
-              to="/settings/agents"
-              search={{ page: 1 }}
-              activeOptions={EXACT}
-              className="sc-flag"
-              aria-current={flag ? undefined : 'true'}
-            >
-              All problems
-            </Link>
-          </li>
-          {seoCheckCodes
-            .filter((code) => flagCount(data.summary, code) > 0 || code === flag)
-            .map((code) => (
-              <li key={code}>
-                <Link
-                  to="/settings/agents"
-                  search={{ flag: code, page: 1 }}
-                  activeOptions={EXACT}
-                  className="sc-flag"
-                  aria-current={code === flag ? 'true' : undefined}
-                >
-                  {seoCheckLabels[code]} <span className="sc-count">{flagCount(data.summary, code)}</span>
-                </Link>
-              </li>
-            ))}
-        </ul>
-      )}
+      {data ? <Lead report={data} flag={flag} ownOnly={ownOnly} /> : <p className="sc-lead">Checking published entries…</p>}
+      {data && <FlagFilters summary={data.summary} flag={flag} />}
       <div className="pg-tbl pg-wide pg-stack">
         <Table label="Entries to fix">
           <thead>
@@ -135,6 +96,41 @@ function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; pa
         <SiteCheckPager flag={flag} page={page} total={total} disabled={isPlaceholderData} />
       )}
     </>
+  );
+}
+
+function Lead({ report, flag, ownOnly }: { report: SeoCheckReport; flag: SeoCheckCode | undefined; ownOnly: boolean }) {
+  const { total, checked } = report;
+  const headline = flag ? `${total} ${total === 1 ? 'entry' : 'entries'} with “${seoCheckLabels[flag]}”` : entriesToFix(total);
+  return (
+    <p className="sc-lead">
+      <strong aria-live="polite">{headline}</strong> Checked {checked} published {checked === 1 ? 'entry' : 'entries'}
+      {ownOnly ? ' of yours' : ''}. Open one to fix it on its SEO tab.
+    </p>
+  );
+}
+
+// "All problems", then each problem some entry has, with its count.
+function FlagFilters({ summary, flag }: { summary: SeoCheckReport['summary']; flag: SeoCheckCode | undefined }) {
+  const shown = seoCheckCodes.filter((code) => flagCount(summary, code) > 0 || code === flag);
+  return (
+    <ul className="sc-flags" aria-label="Problems">
+      <FlagLink flag={undefined} current={flag === undefined} label="All problems" />
+      {shown.map((code) => (
+        <FlagLink key={code} flag={code} current={code === flag} label={seoCheckLabels[code]} count={flagCount(summary, code)} />
+      ))}
+    </ul>
+  );
+}
+
+function FlagLink({ flag, current, label, count }: { flag: SeoCheckCode | undefined; current: boolean; label: string; count?: number }) {
+  return (
+    <li>
+      <Link to="/settings/agents" search={{ flag, page: 1 }} activeOptions={EXACT} className="sc-flag" aria-current={current ? 'true' : undefined}>
+        {label}
+        {count !== undefined && <> <span className="sc-count">{count}</span></>}
+      </Link>
+    </li>
   );
 }
 
