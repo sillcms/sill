@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  applyRunResult,
   checkCard,
   groupChecks,
   type ReadinessCheck,
-  readinessKey,
   readinessQuery,
   runErrorText,
   runReadiness,
@@ -37,7 +37,7 @@ export function ReadinessPanel() {
   const run = useMutation({
     mutationFn: runReadiness,
     meta: { errorToast: false },
-    onSuccess: (result) => client.setQueryData(readinessKey, result),
+    onSuccess: (result) => applyRunResult(client, result),
   });
   let summary: string;
   if (isPending) summary = 'Loading the last result…';

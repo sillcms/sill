@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { type QueryClient, queryOptions } from '@tanstack/react-query';
 import type { operations } from '../../web/src/lib/api/admin-schema';
 import { api, ApiError } from './api';
 
@@ -23,6 +23,13 @@ export const readinessQuery = queryOptions({
 
 export async function runReadiness(): Promise<ReadinessResult> {
   return (await api<{ data: ReadinessResult }>('/agent-readiness/run', { method: 'POST' })).data;
+}
+
+// Stores a run's result as the last result. A load of the last result that is
+// still in flight would otherwise land after it and put the older score back.
+export async function applyRunResult(client: QueryClient, result: ReadinessResult): Promise<void> {
+  await client.cancelQueries({ queryKey: readinessKey });
+  client.setQueryData(readinessKey, result);
 }
 
 // What to say when a run is refused. A 429 names the wait from Retry-After.
