@@ -3,6 +3,33 @@ import type { components, operations } from '../../web/src/lib/api/admin-schema'
 import { api } from './api';
 
 export type AgentSettings = components['schemas']['AgentSettings'];
+export type SurfaceKey = keyof NonNullable<AgentSettings['surfaces']>;
+export type JsonLdKey = keyof NonNullable<AgentSettings['json_ld']>;
+export const surfaceKeys = ['markdown_copies', 'llms_txt', 'llms_full_txt', 'agents_md', 'sitemap_md', 'search_for_agents'] as const satisfies readonly SurfaceKey[];
+export const jsonLdKeys = ['organization', 'website', 'article', 'breadcrumbs'] as const satisfies readonly JsonLdKey[];
+
+// What the site does with a switch the settings leave unset: surfaceOn and
+// jsonLdOn in web/src/lib/agentswitches.ts, and searchForAgents in
+// api/internal/sitecache/discovery.go. agents.test.ts checks the web side.
+export const switchDefaults: { surfaces: Record<SurfaceKey, boolean>; json_ld: Record<JsonLdKey, boolean> } = {
+  surfaces: { markdown_copies: true, llms_txt: true, llms_full_txt: true, agents_md: true, sitemap_md: true, search_for_agents: false },
+  json_ld: { organization: true, website: true, article: true, breadcrumbs: true },
+};
+
+// A switch on a card. `main` switches turn the whole card off when all are off;
+// `preview` is the public file the switch controls.
+export type AgentSwitch = ({ group: 'surfaces'; key: SurfaceKey } | { group: 'json_ld'; key: JsonLdKey }) & {
+  label: string;
+  off: string;
+  main?: boolean;
+  preview?: string;
+};
+
+export function switchOn(settings: AgentSettings, sw: AgentSwitch): boolean {
+  return sw.group === 'surfaces'
+    ? (settings.surfaces?.[sw.key] ?? switchDefaults.surfaces[sw.key])
+    : (settings.json_ld?.[sw.key] ?? switchDefaults.json_ld[sw.key]);
+}
 
 const repo = 'https://github.com/sillcms/sill/blob/main/';
 
@@ -18,6 +45,7 @@ export type AgentCard = {
   extra?: string[];
   status?: 'on' | 'not-built';
   stored?: (settings: AgentSettings) => StoredRow[];
+  switches?: AgentSwitch[];
 };
 
 export type StoredRow = { label: string; value: string };
@@ -69,7 +97,15 @@ export const agentCards: AgentCard[] = [
     does: 'Serves a plain Markdown copy of every page at the same address with .md on the end. Agents read it without the menus and scripts of the page.',
     serves: 'AI assistants and agents reading a single page.',
     source: 'web/src/pages/[...path].md.ts',
-    stored: (s) => [{ label: 'Setting', value: yesNo(s.surfaces?.markdown_copies) }],
+    switches: [
+      {
+        group: 'surfaces',
+        key: 'markdown_copies',
+        label: 'Serve Markdown copies',
+        off: 'Off: every .md address answers 404, a request for Markdown gets the HTML page, and llms.txt and sitemap.md link the HTML pages instead.',
+        main: true,
+      },
+    ],
   },
   {
     id: 'llms-txt',
@@ -79,9 +115,9 @@ export const agentCards: AgentCard[] = [
     probe: '/llms.txt',
     extra: ['/llms-full.txt'],
     source: 'web/src/pages/llms.txt.ts',
-    stored: (s) => [
-      { label: 'llms.txt', value: yesNo(s.surfaces?.llms_txt) },
-      { label: 'Full text', value: yesNo(s.surfaces?.llms_full_txt) },
+    switches: [
+      { group: 'surfaces', key: 'llms_txt', label: 'Publish llms.txt', off: 'Off: /llms.txt answers 404 and AGENTS.md stops listing it.', main: true, preview: '/llms.txt' },
+      { group: 'surfaces', key: 'llms_full_txt', label: 'Include full text', off: 'Off: /llms-full.txt answers 404 and AGENTS.md stops listing it.', preview: '/llms-full.txt' },
     ],
   },
   {
@@ -91,7 +127,7 @@ export const agentCards: AgentCard[] = [
     serves: 'Coding agents working on or with the site.',
     probe: '/AGENTS.md',
     source: 'web/src/pages/AGENTS.md.ts',
-    stored: (s) => [{ label: 'Setting', value: yesNo(s.surfaces?.agents_md) }],
+    switches: [{ group: 'surfaces', key: 'agents_md', label: 'Publish AGENTS.md', off: 'Off: /AGENTS.md answers 404.', main: true, preview: '/AGENTS.md' }],
   },
   {
     id: 'api-catalog',
@@ -116,11 +152,11 @@ export const agentCards: AgentCard[] = [
     does: 'Adds JSON-LD to each page: the organisation, the website, articles and breadcrumbs. Search engines use it for rich results and AI search to understand the page.',
     serves: 'Search engines and AI search.',
     source: 'web/src/lib/jsonld.ts',
-    stored: (s) => [
-      { label: 'Organization', value: yesNo(s.json_ld?.organization) },
-      { label: 'WebSite', value: yesNo(s.json_ld?.website) },
-      { label: 'Article', value: yesNo(s.json_ld?.article) },
-      { label: 'Breadcrumbs', value: yesNo(s.json_ld?.breadcrumbs) },
+    switches: [
+      { group: 'json_ld', key: 'organization', label: 'Organization', off: 'Safe to turn off: pages leave out the Organization block, and the other blocks stop naming it as publisher.', main: true },
+      { group: 'json_ld', key: 'website', label: 'WebSite', off: 'Safe to turn off: pages leave out the WebSite block.', main: true },
+      { group: 'json_ld', key: 'article', label: 'Page type (article or page)', off: 'Safe to turn off: pages leave out their BlogPosting or WebPage block.', main: true },
+      { group: 'json_ld', key: 'breadcrumbs', label: 'Breadcrumbs', off: 'Safe to turn off: pages leave out the BreadcrumbList block.', main: true },
     ],
   },
   {
@@ -131,15 +167,24 @@ export const agentCards: AgentCard[] = [
     probe: '/sitemap-index.xml',
     extra: ['/sitemap.md'],
     source: 'web/src/pages/sitemap-index.xml.ts',
-    stored: (s) => [{ label: 'sitemap.md', value: yesNo(s.surfaces?.sitemap_md) }],
+    switches: [{ group: 'surfaces', key: 'sitemap_md', label: 'Publish sitemap.md', off: 'Off: /sitemap.md answers 404 and AGENTS.md stops listing it. The XML sitemaps stay.', preview: '/sitemap.md' }],
   },
   {
     id: 'search-for-agents',
     title: 'Search for agents',
-    does: 'A search endpoint agents can call to find entries by meaning. It arrives in a later release.',
+    does: 'A search address agents can call to find published entries. It gives the same results as the public search and shares its cache and rate limits. The API catalog lists it while it is on.',
     serves: 'AI assistants answering questions about the site.',
-    status: 'not-built',
-    source: 'https://github.com/sillcms/sill/issues/51',
+    source: 'docs/reference/public-api.md',
+    switches: [
+      {
+        group: 'surfaces',
+        key: 'search_for_agents',
+        label: 'Answer searches from agents',
+        off: 'Off, the default: /.well-known/search answers 404 and the API catalog leaves it out.',
+        main: true,
+        preview: '/.well-known/search?q=hello',
+      },
+    ],
   },
 ];
 
@@ -147,14 +192,10 @@ export function sourceURL(source: string): string {
   return source.startsWith('https://') ? source : repo + source.split('/').map(encodeURIComponent).join('/');
 }
 
-// A switch stored as false turns a card off; nothing stored means its default (on).
+// A card is off when all its main switches are off, stored or by default.
 export function storedOff(card: AgentCard, settings: AgentSettings): boolean {
-  if (card.id === 'markdown-copies') return settings.surfaces?.markdown_copies === false;
-  if (card.id === 'structured-data') {
-    const j = settings.json_ld ?? {};
-    return j.organization === false && j.website === false && j.article === false && j.breadcrumbs === false;
-  }
-  return false;
+  const main = (card.switches ?? []).filter((sw) => sw.main);
+  return main.length > 0 && main.every((sw) => !switchOn(settings, sw));
 }
 
 export function publicURL(siteURL: string, path: string): string {
