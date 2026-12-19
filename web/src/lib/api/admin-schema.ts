@@ -1729,6 +1729,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agents/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch a page's JSON-LD, Markdown copy or llms.txt from the public site
+         * @description Requests one public file from the configured SITE_URL and returns what the site answered, for the Agents screen's previews. The address is built only from SITE_URL and the entry's published public path (kind=jsonld or markdown) or /llms.txt (kind=llms); no other query parameter is accepted. A redirect is not followed and the request times out after 3 seconds. Any status the site sends, such as 404 for a switched-off Markdown copy, is returned as data. The body is capped at 256 KB; truncated says when it was cut.
+         */
+        get: operations["getAgentPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/settings": {
         parameters: {
             query?: never;
@@ -9989,6 +10009,61 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getAgentPreview: {
+        parameters: {
+            query: {
+                /** @description jsonld: the entry's page, returning its application/ld+json blocks. markdown: the entry's .md copy. llms: the site's llms.txt. */
+                kind: "jsonld" | "markdown" | "llms";
+                /** @description Id of a published entry in an active language. Required for jsonld and markdown; refused with llms. */
+                entry?: string;
+                /** @description Code of an active language, only with kind=llms. The site serves one llms.txt with a section per language, so every language returns the same file. */
+                lang?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            kind: "jsonld" | "markdown" | "llms";
+                            /** @description The public path that was requested, such as /blog/hello/. */
+                            path: string;
+                            /** @description The site's HTTP status. 0 when the site could not be reached. */
+                            status: number;
+                            /**
+                             * @description Set when the request failed: not_reachable for no connection, error for a timeout or another failure.
+                             * @enum {string}
+                             */
+                            error?: "not_reachable" | "error";
+                            content_type?: string;
+                            /** @description The response body as text, for markdown and llms. */
+                            body?: string;
+                            /** @description For jsonld: each application/ld+json block of the page that parses as JSON, in page order. */
+                            json_ld?: unknown[];
+                            /** @description True when the body was longer than 256 KB and was cut. */
+                            truncated: boolean;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
