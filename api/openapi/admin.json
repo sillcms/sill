@@ -6554,7 +6554,7 @@
         "tags": [
           "settings"
         ],
-        "description": "Fetches fixed public paths (robots.txt, llms.txt, AGENTS.md, a few pages and others) from the configured SITE_URL and scores 15 checks that need only HTTP. A redirect to another host is not followed. In production a SITE_URL that is or resolves to a private, loopback or link-local address is refused with 422. One run is allowed per minute; a second answers 429 with Retry-After. The result is kept in memory until the API restarts. scripts/agent-readiness.sh stays the full scan; its ard-catalog check is not ported.",
+        "description": "Fetches fixed public paths (robots.txt, llms.txt, AGENTS.md, a few pages and others) from the configured SITE_URL and scores 15 checks that need only HTTP. A redirect to another host is not followed. In production a SITE_URL that is or resolves to a private, loopback or link-local address is refused with 422. One run is allowed per minute for the whole site; a second answers 429 with Retry-After, and a refused address does not use the minute. A SITE_URL that is empty, not http(s), or carries credentials, a query or a fragment is refused with 409. The result is kept in memory until the API restarts. scripts/agent-readiness.sh stays the full scan; its ard-catalog check is not ported.",
         "responses": {
           "200": {
             "description": "OK",
@@ -6591,7 +6591,7 @@
                         },
                         "target": {
                           "type": "string",
-                          "description": "The site address that was checked, without credentials."
+                          "description": "The site address that was checked: scheme, host and path only."
                         },
                         "ran_at": {
                           "type": "string",
@@ -6711,7 +6711,7 @@
                         },
                         "target": {
                           "type": "string",
-                          "description": "The site address that was checked, without credentials."
+                          "description": "The site address that was checked: scheme, host and path only."
                         },
                         "ran_at": {
                           "type": "string",

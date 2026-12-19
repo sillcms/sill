@@ -15,9 +15,11 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 
@@ -29,7 +31,11 @@ const (
 	StatusPass = "pass"
 	StatusFail = "fail"
 
-	bodyLimit      = 512 << 10
+	bodyLimit  = 512 << 10
+	maxMessage = 200
+	// minBotLength is the smallest share of the browser's page length a bot's
+	// page may have, or the other way round, to count as the same page.
+	minBotLength   = 0.5
 	requestTimeout = 5 * time.Second
 	runTimeout     = 20 * time.Second
 	fanOut         = 4
@@ -45,6 +51,16 @@ const (
 // ErrSite is returned when the site address cannot be checked. Its text is
 // safe to show a client: it never carries the address.
 var ErrSite = errors.New("agentreadiness: unusable site address")
+
+// AddressError is an ErrSite for an address that is not a usable http(s)
+// base URL at all (empty, wrong scheme, or carrying credentials, a query or a
+// fragment), as opposed to a well-formed one that is refused for where it points.
+type AddressError string
+
+func (e AddressError) Error() string { return "agentreadiness: unusable site address: " + string(e) }
+
+// Unwrap makes errors.Is(err, ErrSite) true.
+func (e AddressError) Unwrap() error { return ErrSite }
 
 // Check is one scored check. Message says what the run saw; Meaning and Fix
 // are the same for every run.
@@ -111,14 +127,36 @@ func (r *Runner) Last() *Result {
 	return r.last
 }
 
+// parseBase turns the site address into a cleaned base URL (scheme, host and
+// path, no trailing slash). It refuses credentials, a query and a fragment,
+// which would be sent with or break every probe URL.
+func parseBase(siteURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(siteURL))
+	if err != nil || u.Host == "" || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, AddressError("SITE_URL is not set to an http(s) address")
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(siteURL, "#") {
+		return nil, AddressError("SITE_URL must not contain credentials, a query or a fragment")
+	}
+	clean := path.Clean("/" + u.Path)
+	if clean == "/" {
+		clean = ""
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host, Path: clean}, nil
+}
+
 // Validate refuses a site address that is not an http(s) URL with a host, and,
 // unless private addresses are allowed, one whose host is or resolves to a
 // private, loopback or otherwise non-public address.
 func (r *Runner) Validate(ctx context.Context, siteURL string) error {
-	u, err := url.Parse(strings.TrimRight(siteURL, "/"))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return fmt.Errorf("%w: SITE_URL is not set to an http(s) address", ErrSite)
+	u, err := parseBase(siteURL)
+	if err != nil {
+		return err
 	}
+	return r.validateHost(ctx, u)
+}
+
+func (r *Runner) validateHost(ctx context.Context, u *url.URL) error {
 	if r.allowPrivate {
 		return nil
 	}
@@ -144,21 +182,33 @@ func (r *Runner) Validate(ctx context.Context, siteURL string) error {
 	return nil
 }
 
-// Run checks the site, stores the result and returns it.
-func (r *Runner) Run(ctx context.Context, siteURL string) (Result, error) {
-	if err := r.Validate(ctx, siteURL); err != nil {
-		return Result{}, err
-	}
+// Run checks the site, stores the result and returns it. The whole run,
+// address validation included, shares one deadline. admit, when not nil, runs
+// after the address is accepted and before the first request; an error from it
+// stops the run, so a caller can spend a cooldown only on a run that starts.
+func (r *Runner) Run(ctx context.Context, siteURL string, admit func() error) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	base := strings.TrimRight(siteURL, "/")
+	u, err := parseBase(siteURL)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := r.validateHost(ctx, u); err != nil {
+		return Result{}, err
+	}
+	if admit != nil {
+		if err := admit(); err != nil {
+			return Result{}, err
+		}
+	}
+	base := u.String()
 	site := r.fetchAll(ctx, base)
 
 	checks := make([]Check, 0, len(definitions))
 	passed := 0
 	for _, d := range definitions {
 		ok, msg := d.run(site)
-		c := Check{ID: d.id, Title: d.title, Status: StatusFail, Meaning: d.meaning, Fix: d.fix, Message: msg}
+		c := Check{ID: d.id, Title: d.title, Status: StatusFail, Meaning: d.meaning, Fix: d.fix, Message: capMessage(msg)}
 		if ok {
 			c.Status = StatusPass
 			passed++
@@ -169,7 +219,7 @@ func (r *Runner) Run(ctx context.Context, siteURL string) (Result, error) {
 		Score:  int(math.Round(100 * float64(passed) / float64(len(checks)))),
 		Passed: passed,
 		Total:  len(checks),
-		Target: shownTarget(base),
+		Target: base,
 		RanAt:  r.now().UTC(),
 		Checks: checks,
 	}
@@ -179,15 +229,23 @@ func (r *Runner) Run(ctx context.Context, siteURL string) (Result, error) {
 	return res, nil
 }
 
-// shownTarget drops credentials, which are used for the requests but never
-// returned.
-func shownTarget(base string) string {
-	u, err := url.Parse(base)
-	if err != nil {
-		return ""
+// capMessage keeps a message, which can carry values the site chose, to
+// maxMessage bytes of printable text.
+func capMessage(msg string) string {
+	msg = strings.Map(func(c rune) rune {
+		if c < ' ' || c == 0x7f {
+			return ' '
+		}
+		return c
+	}, msg)
+	if len(msg) <= maxMessage {
+		return msg
 	}
-	u.User = nil
-	return u.String()
+	cut := maxMessage - len("...")
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut] + "..."
 }
 
 // response is what the site answered to one request. err is set when there
@@ -196,10 +254,24 @@ type response struct {
 	status int
 	header http.Header
 	body   []byte
-	err    error
+	// truncated is set when the body was longer than bodyLimit; body holds
+	// only the first bodyLimit bytes.
+	truncated bool
+	err       error
 }
 
 func (r response) ok() bool { return r.err == nil && r.status == http.StatusOK }
+
+// ok2xx is a successful answer, whatever the 2xx code.
+func (r response) ok2xx() bool { return r.err == nil && r.status >= 200 && r.status < 300 }
+
+// note is appended to a message about a check that read the whole body.
+func (r response) note() string {
+	if r.truncated {
+		return " (the page is over 512 KiB, so only the start was read)"
+	}
+	return ""
+}
 
 func (r response) contentType() string { return strings.ToLower(r.header.Get("Content-Type")) }
 
@@ -264,11 +336,15 @@ func (r *Runner) fetch(ctx context.Context, target string, spec request) respons
 		return response{err: errors.New("the site could not be reached")}
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(res.Body, bodyLimit))
+	body, err := io.ReadAll(io.LimitReader(res.Body, bodyLimit+1))
 	if err != nil {
 		return response{err: errors.New("the answer could not be read")}
 	}
-	return response{status: res.StatusCode, header: res.Header, body: body}
+	truncated := len(body) > bodyLimit
+	if truncated {
+		body = body[:bodyLimit]
+	}
+	return response{status: res.StatusCode, header: res.Header, body: body, truncated: truncated}
 }
 
 type definition struct {
@@ -283,7 +359,19 @@ func describe(r response) string {
 	return fmt.Sprintf("HTTP %d", r.status)
 }
 
-// fileCheck passes when the file is served with status 200 and is not empty.
+// looksHTML reports whether the answer is an HTML page, by its Content-Type
+// or its first bytes, which is what a site's fallback page looks like.
+func looksHTML(r response) bool {
+	ct := r.contentType()
+	if strings.Contains(ct, "text/html") || strings.Contains(ct, "application/xhtml") {
+		return true
+	}
+	head := strings.ToLower(string(bytes.TrimSpace(r.body[:min(len(r.body), 64)])))
+	return strings.HasPrefix(head, "<!doctype html") || strings.HasPrefix(head, "<html")
+}
+
+// fileCheck passes when the file is served with status 200, is not empty and
+// is not an HTML page standing in for it.
 func fileCheck(name string) func(map[string]response) (bool, string) {
 	return func(s map[string]response) (bool, string) {
 		r := s[name]
@@ -292,8 +380,10 @@ func fileCheck(name string) func(map[string]response) (bool, string) {
 			return false, "Not served (" + describe(r) + ")"
 		case len(bytes.TrimSpace(r.body)) == 0:
 			return false, "Served, but empty"
+		case looksHTML(r):
+			return false, "Served, but it is an HTML page, not the file"
 		}
-		return true, "Served"
+		return true, "Served" + r.note()
 	}
 }
 
@@ -308,7 +398,7 @@ var definitions = []definition{
 				return false, "Not served (" + describe(r) + ")"
 			}
 			if len(directives(r.body, "user-agent")) == 0 {
-				return false, "No User-agent line"
+				return false, "No User-agent line" + r.note()
 			}
 			return true, "Valid robots.txt"
 		},
@@ -323,7 +413,7 @@ var definitions = []definition{
 				return false, "Not served (" + describe(r) + ")"
 			}
 			if !bytes.Contains(r.body, []byte("<sitemap")) && !bytes.Contains(r.body, []byte("<urlset")) {
-				return false, "Served, but it is not a sitemap"
+				return false, "Served, but it is not a sitemap" + r.note()
 			}
 			return true, "Valid sitemap"
 		},
@@ -362,10 +452,12 @@ var definitions = []definition{
 		fix:     "Switch Markdown copies on in " + agentsPage + ".",
 		run: func(s map[string]response) (bool, string) {
 			r := s["index-md"]
-			if r.ok() && !strings.HasPrefix(r.contentType(), "text/html") {
+			ct := r.contentType()
+			if r.ok() && len(bytes.TrimSpace(r.body)) > 0 && !looksHTML(r) &&
+				(strings.HasPrefix(ct, "text/markdown") || strings.HasPrefix(ct, "text/plain")) {
 				return true, "/index.md is served"
 			}
-			return false, "/index.md is not served as Markdown (" + describe(r) + ")"
+			return false, fmt.Sprintf("/index.md is not served as Markdown (%s, content type %q)", describe(r), ct)
 		},
 	},
 	{
@@ -396,7 +488,7 @@ var definitions = []definition{
 				return false, "The home page is not served (" + describe(r) + ")"
 			}
 			ratio := textRatio(r.body)
-			msg := fmt.Sprintf("Text is %.1f%% of the HTML (at least %.0f%% needed)", ratio*100, minTextRatio*100)
+			msg := fmt.Sprintf("Text is %.1f%% of the HTML (at least %.0f%% needed)", ratio*100, minTextRatio*100) + r.note()
 			return ratio >= minTextRatio, msg
 		},
 	},
@@ -411,7 +503,7 @@ var definitions = []definition{
 			}
 			n := countJSONLD(r.body)
 			if n == 0 {
-				return false, "No JSON-LD block on the home page"
+				return false, "No JSON-LD block on the home page" + r.note()
 			}
 			return true, fmt.Sprintf("%d JSON-LD block(s)", n)
 		},
@@ -467,15 +559,26 @@ var definitions = []definition{
 		fix:     "Stop the front door, CDN or firewall from answering AI crawlers differently from browsers.",
 		run: func(s map[string]response) (bool, string) {
 			home := s["home"]
-			if home.err != nil {
-				return false, describe(home)
+			if !home.ok2xx() || len(bytes.TrimSpace(home.body)) == 0 {
+				return false, "A browser does not get a page (" + describe(home) + "), so there is nothing to compare"
 			}
-			for name, r := range map[string]response{"GPTBot": s["home-gptbot"], "ClaudeBot": s["home-claude"]} {
-				if r.err != nil || r.status != home.status {
-					return false, fmt.Sprintf("%s gets %s, a browser gets HTTP %d", name, describe(r), home.status)
+			for _, bot := range []struct {
+				name string
+				r    response
+			}{{"GPTBot", s["home-gptbot"]}, {"ClaudeBot", s["home-claude"]}} {
+				r := bot.r
+				if !r.ok2xx() {
+					return false, fmt.Sprintf("%s gets %s, a browser gets HTTP %d", bot.name, describe(r), home.status)
+				}
+				if pageTitle(r.body) != pageTitle(home.body) {
+					return false, bot.name + " gets a page with a different title than a browser"
+				}
+				short, long := min(len(r.body), len(home.body)), max(len(r.body), len(home.body))
+				if float64(short) < minBotLength*float64(long) {
+					return false, fmt.Sprintf("%s gets a page of %d bytes, a browser gets %d", bot.name, len(r.body), len(home.body))
 				}
 			}
-			return true, fmt.Sprintf("GPTBot and ClaudeBot get the same HTTP %d as a browser", home.status)
+			return true, fmt.Sprintf("GPTBot and ClaudeBot get the same page as a browser (HTTP %d)", home.status)
 		},
 	},
 	{
@@ -571,6 +674,24 @@ func isJSONLD(z *html.Tokenizer) bool {
 		}
 		if !more {
 			return false
+		}
+	}
+}
+
+// pageTitle is the text of the page's first <title>, trimmed.
+func pageTitle(page []byte) string {
+	z := html.NewTokenizer(bytes.NewReader(page))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return ""
+		case html.StartTagToken:
+			if n, _ := z.TagName(); string(n) == "title" {
+				if z.Next() == html.TextToken {
+					return strings.TrimSpace(string(z.Text()))
+				}
+				return ""
+			}
 		}
 	}
 }

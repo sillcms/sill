@@ -67,15 +67,20 @@ func TestAgentReadinessRunReturnsScoreAndChecks(t *testing.T) {
 
 func TestAgentReadinessCooldown(t *testing.T) {
 	siteURL := readinessSite(t)
-	app, _ := newApp(t, func(d *httpapi.Deps) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
 		d.SiteURL = siteURL
 		d.ReadinessLocal = true
 	})
+	// A second administrator: the cooldown is for the site, not per token.
+	other, _, err := auth.NewStore(pool).CreateToken(t.Context(), testdb.User(t, pool, "administrator"), "second", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if status, raw := request(t, app, http.MethodPost, "/api/v1/admin/agent-readiness/run", adminToken, ""); status != http.StatusOK {
 		t.Fatalf("first run = %d %s", status, raw)
 	}
 	req, _ := http.NewRequest(http.MethodPost, "/api/v1/admin/agent-readiness/run", nil)
-	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("Authorization", "Bearer "+other)
 	res, err := app.Test(req)
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +88,25 @@ func TestAgentReadinessCooldown(t *testing.T) {
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") == "" {
 		t.Fatalf("second run = %d, Retry-After %q", res.StatusCode, res.Header.Get("Retry-After"))
+	}
+}
+
+func TestAgentReadinessRefusedAddressDoesNotSpendTheCooldown(t *testing.T) {
+	good := readinessSite(t)
+	for name, siteURL := range map[string]string{"empty": "", "ftp": "ftp://example.com", "query": good + "/?token=abc"} {
+		app, _ := newApp(t, func(d *httpapi.Deps) {
+			d.SiteURL = siteURL
+			d.ReadinessLocal = true
+		})
+		for i := range 2 {
+			status, raw := request(t, app, http.MethodPost, "/api/v1/admin/agent-readiness/run", adminToken, "")
+			if status != http.StatusConflict {
+				t.Fatalf("%s call %d = %d %s, want 409 both times", name, i, status, raw)
+			}
+			if strings.Contains(string(raw), "abc") {
+				t.Fatalf("%s: the refusal repeats the query: %s", name, raw)
+			}
+		}
 	}
 }
 
@@ -110,6 +134,22 @@ func TestAgentReadinessNeedsSettingsCapability(t *testing.T) {
 			if status, raw := request(t, app, call[0], call[1], token, ""); status != http.StatusForbidden {
 				t.Errorf("%s %s as %s = %d %s", call[0], call[1], role, status, raw)
 			}
+		}
+	}
+}
+
+func TestAgentReadinessNeedsSettingsScopeOnTheToken(t *testing.T) {
+	app, pool := newApp(t)
+	store := auth.NewStore(pool)
+	// An administrator whose token is scoped to something else.
+	token, _, err := store.IssueToken(t.Context(), testdb.User(t, pool, "administrator"), auth.Credential{},
+		auth.NewToken{Name: "scoped", Scopes: []string{string(auth.CapEntriesRead)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range [][2]string{{http.MethodPost, "/api/v1/admin/agent-readiness/run"}, {http.MethodGet, "/api/v1/admin/agent-readiness"}} {
+		if status, raw := request(t, app, call[0], call[1], token, ""); status != http.StatusForbidden {
+			t.Errorf("%s %s = %d %s", call[0], call[1], status, raw)
 		}
 	}
 }
