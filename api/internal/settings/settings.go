@@ -6,6 +6,7 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -77,6 +78,7 @@ type Settings struct {
 	EffectiveRenderMode    string                      `json:"effective_render_mode"`
 	LanguageFallback       LanguageFallback            `json:"language_fallback"`
 	Languages              map[string]LanguageSettings `json:"languages"`
+	AgentSettings          AgentSettings               `json:"agent_settings"`
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
 }
 
@@ -140,7 +142,8 @@ type LanguageSettings struct {
 // setting can't turn the approval gate off. A non-nil RefuseApprovalOff is
 // returned, and nothing is saved, when RequireApproval would turn the stored
 // value from on to off; the caller sets it for a request that isn't allowed to
-// open the gate.
+// open the gate. A nil AgentSettings keeps the stored agent settings, so a
+// client that doesn't send them can't reset them.
 type Input struct {
 	RefuseApprovalOff      error                       `json:"-"`
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
@@ -156,6 +159,7 @@ type Input struct {
 	RenderMode             *string                     `json:"render_mode"`
 	LanguageFallback       LanguageFallback            `json:"language_fallback"`
 	Languages              map[string]LanguageSettings `json:"languages"`
+	AgentSettings          *AgentSettings              `json:"agent_settings"`
 	UpdatedAt              *time.Time                  `json:"updated_at"`
 }
 
@@ -177,6 +181,7 @@ type Public struct {
 	RenderMode             string                    `json:"-"`
 	LanguageFallback       LanguageFallback          `json:"language_fallback"`
 	Languages              map[string]PublicLanguage `json:"languages"`
+	AgentSettings          AgentSettings             `json:"agent_settings"`
 }
 
 type PublicLanguage struct {
@@ -204,7 +209,11 @@ var (
 // DecodeInput parses a PUT body, rejecting any key that is not a setting.
 func DecodeInput(r io.Reader) (Input, error) {
 	var in Input
-	dec := json.NewDecoder(r)
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return in, ValidationError{Msg: "invalid JSON body"}
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		if m := fieldRe.FindStringSubmatch(err.Error()); m != nil {
@@ -214,6 +223,9 @@ func DecodeInput(r io.Reader) (Input, error) {
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return in, ValidationError{Msg: "invalid JSON body"}
+	}
+	if err := rejectAgentNulls(raw); err != nil {
+		return in, err
 	}
 	return in, nil
 }
@@ -280,6 +292,9 @@ func (in *Input) normalize() error {
 			return err
 		}
 		in.Languages[lang] = ls
+	}
+	if in.AgentSettings != nil {
+		return in.AgentSettings.normalize()
 	}
 	return nil
 }
@@ -433,7 +448,8 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			s.seo_share_image_id,
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
 			COALESCE(s.scheduled_publishing, true), COALESCE(s.require_approval, false), s.render_mode,
-			COALESCE(s.post_language_fallback, $2), COALESCE(s.page_language_fallback, $2), s.updated_at
+			COALESCE(s.post_language_fallback, $2), COALESCE(s.page_language_fallback, $2),
+			COALESCE(s.agent_settings, '{}'), s.updated_at
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone, FallbackHide).
 		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
 			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
@@ -445,9 +461,12 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
 			&out.DefaultShareImageID,
 			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.RenderMode,
-			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &out.UpdatedAt)
+			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &out.AgentSettings, &out.UpdatedAt)
 	if err != nil {
 		return out, err
+	}
+	if out.AgentSettings.AICrawlers == nil {
+		out.AgentSettings.AICrawlers = map[string]string{}
 	}
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
@@ -507,6 +526,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		if err := checkShareImage(ctx, tx, in.DefaultShareImageID); err != nil {
 			return Settings{}, err
 		}
+		var agents *string
+		if in.AgentSettings != nil {
+			b, err := json.Marshal(in.AgentSettings)
+			if err != nil {
+				return Settings{}, err
+			}
+			agents = new(string(b))
+		}
 		t := in.SEOTemplates
 		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification, timezone,
 				seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
@@ -514,9 +541,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_post_title_template, seo_post_description_template, seo_page_title_template, seo_page_description_template,
 				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id,
 				site_url, maintenance_mode, robots_txt, scheduled_publishing, render_mode,
-				post_language_fallback, page_language_fallback, require_approval)
+				post_language_fallback, page_language_fallback, require_approval, agent_settings)
 			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-				coalesce($26, false))
+				coalesce($26, false), coalesce($27::jsonb, '{}'))
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
 				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
@@ -535,13 +562,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				robots_txt = EXCLUDED.robots_txt, scheduled_publishing = EXCLUDED.scheduled_publishing,
 				render_mode = EXCLUDED.render_mode, post_language_fallback = EXCLUDED.post_language_fallback,
 				page_language_fallback = EXCLUDED.page_language_fallback,
-				require_approval = coalesce($26, site_settings.require_approval), updated_at = now()`,
+				require_approval = coalesce($26, site_settings.require_approval),
+				agent_settings = coalesce($27::jsonb, site_settings.agent_settings), updated_at = now()`,
 			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
 			t.Title, t.Description, t.Category.Title, t.Category.Description, t.Tag.Title, t.Tag.Description,
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
 			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode,
-			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval); err != nil {
+			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents); err != nil {
 			return Settings{}, mapErr(err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
@@ -676,7 +704,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
 			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode,
 			s.post_language_fallback, s.page_language_fallback,
-			s.analytics_provider, s.analytics_site_id
+			s.analytics_provider, s.analytics_site_id, s.agent_settings
 		FROM site_settings s
 		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`).Scan(&google, &bing,
 		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
@@ -684,7 +712,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
 		&out.LanguageFallback.Post, &out.LanguageFallback.Page,
-		&analyticsProvider, &analyticsSiteID)
+		&analyticsProvider, &analyticsSiteID, &out.AgentSettings)
 	if errors.Is(err, pgx.ErrNoRows) {
 		out.LanguageFallback = LanguageFallback{Post: FallbackHide, Page: FallbackHide}
 	} else if err != nil {
@@ -698,6 +726,9 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	}
 	if analyticsProvider != nil && analyticsSiteID != nil {
 		out.Analytics = &PublicAnalytics{Provider: *analyticsProvider, SiteID: *analyticsSiteID}
+	}
+	if out.AgentSettings.AICrawlers == nil {
+		out.AgentSettings.AICrawlers = map[string]string{}
 	}
 	rows, err := s.pool.Query(ctx, `SELECT s.lang, s.site_name, s.tagline, s.description, e.type, e.slug
 		FROM site_language_settings s

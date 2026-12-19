@@ -1218,13 +1218,122 @@
           }
         }
       },
+      "AgentSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What the site tells AI agents and crawlers. A missing switch is not set: an ai_policy value then follows its environment variable (SITE_AI_SEARCH, SITE_AI_INPUT or SITE_AI_TRAIN), and a surface or JSON-LD switch its default. Stored values win over the environment. Leave the whole object out of a PUT to keep the stored values.",
+        "properties": {
+          "ai_policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "search": {
+                "type": "boolean",
+                "description": "AI and ordinary search use; unset follows SITE_AI_SEARCH (default yes)"
+              },
+              "ai_input": {
+                "type": "boolean",
+                "description": "Agents fetching a page for a person's request; unset follows SITE_AI_INPUT (default yes)"
+              },
+              "ai_train": {
+                "type": "boolean",
+                "description": "Model training; unset follows SITE_AI_TRAIN (default no)"
+              }
+            }
+          },
+          "ai_crawlers": {
+            "type": "object",
+            "description": "Per-crawler rule that overrides its purpose. Keys are the user agents in web/src/lib/aipolicy.ts AI_CRAWLERS; any other name is refused.",
+            "propertyNames": {
+              "enum": [
+                "GPTBot",
+                "ClaudeBot",
+                "Google-Extended",
+                "CCBot",
+                "Applebot-Extended",
+                "Bytespider",
+                "Meta-ExternalAgent",
+                "OAI-SearchBot",
+                "Claude-SearchBot",
+                "PerplexityBot",
+                "ChatGPT-User",
+                "Claude-User",
+                "Perplexity-User"
+              ]
+            },
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "block"
+              ]
+            }
+          },
+          "surfaces": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "markdown_copies": {
+                "type": "boolean",
+                "description": "Markdown copy of each page; default on"
+              },
+              "llms_txt": {
+                "type": "boolean",
+                "description": "/llms.txt; default on"
+              },
+              "llms_full_txt": {
+                "type": "boolean",
+                "description": "/llms-full.txt; default on"
+              },
+              "agents_md": {
+                "type": "boolean",
+                "description": "/AGENTS.md; default on"
+              },
+              "sitemap_md": {
+                "type": "boolean",
+                "description": "/sitemap.md; default on"
+              },
+              "search_for_agents": {
+                "type": "boolean",
+                "description": "Search endpoint for agents; default off"
+              }
+            }
+          },
+          "json_ld": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "organization": {
+                "type": "boolean",
+                "description": "Organization JSON-LD; default on"
+              },
+              "website": {
+                "type": "boolean",
+                "description": "WebSite JSON-LD; default on"
+              },
+              "article": {
+                "type": "boolean",
+                "description": "Article JSON-LD; default on"
+              },
+              "breadcrumbs": {
+                "type": "boolean",
+                "description": "BreadcrumbList JSON-LD; default on"
+              }
+            }
+          }
+        }
+      },
       "PublicSiteSettings": {
         "type": "object",
         "required": [
+          "agent_settings",
           "analytics",
           "languages"
         ],
         "properties": {
+          "agent_settings": {
+            "$ref": "#/components/schemas/AgentSettings"
+          },
           "default_share_image": {
             "type": "string",
             "description": "Site path of the default share image; absent when none is set or the media item is gone"

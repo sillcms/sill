@@ -50,6 +50,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     render_mode: null,
     effective_render_mode: 'live',
     language_fallback: { post: 'hide', page: 'hide' },
+    agent_settings: { ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} },
     languages: {
       en: { site_name: 'Example site', tagline: 'News', description: 'The example site', home_entry_id: null },
       fr: { site_name: 'Site français', tagline: '', description: '', home_entry_id: null },

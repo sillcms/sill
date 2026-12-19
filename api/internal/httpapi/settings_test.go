@@ -177,3 +177,123 @@ func TestSettingsAPIRefusesStaleSave(t *testing.T) {
 		t.Fatalf("after stale put = %d %s, want maintenance mode kept on", status, raw)
 	}
 }
+
+func TestSettingsAPIAgentSettings(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	authStore := auth.NewStore(pool)
+	token := func(role auth.Role) string {
+		t.Helper()
+		u, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Agents", role)
+		if err != nil {
+			t.Fatalf("create %s: %v", role, err)
+		}
+		tok, _, err := authStore.CreateToken(ctx, u.ID, "test", nil)
+		if err != nil {
+			t.Fatalf("create token: %v", err)
+		}
+		return tok
+	}
+	admin := token(auth.RoleAdministrator)
+	editor := token(auth.RoleEditor)
+	body := map[string]any{"agent_settings": map[string]any{"ai_policy": map[string]any{"ai_train": true}}}
+
+	if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", editor, body); status != fiber.StatusForbidden {
+		t.Fatalf("editor put = %d %s, want 403", status, raw)
+	}
+	bad := map[string]any{"agent_settings": map[string]any{"ai_crawlers": map[string]any{"NotABot": "block"}}}
+	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, bad)
+	if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), "agent_settings.ai_crawlers") {
+		t.Fatalf("unknown crawler put = %d %s, want 422 naming agent_settings.ai_crawlers", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, body); status != fiber.StatusOK {
+		t.Fatalf("admin put = %d %s, want 200", status, raw)
+	}
+
+	type policyBody struct {
+		Data struct {
+			AgentSettings struct {
+				AIPolicy map[string]bool `json:"ai_policy"`
+			} `json:"agent_settings"`
+		} `json:"data"`
+	}
+	for _, path := range []string{"/api/v1/admin/settings", "/api/public/v1/settings"} {
+		tok := admin
+		if strings.HasPrefix(path, "/api/public/") {
+			tok = ""
+		}
+		status, raw := apiRequest(t, app, http.MethodGet, path, tok, nil)
+		var got policyBody
+		if status != fiber.StatusOK || json.Unmarshal(raw, &got) != nil {
+			t.Fatalf("get %s = %d %s", path, status, raw)
+		}
+		if p := got.Data.AgentSettings.AIPolicy; len(p) != 1 || !p["ai_train"] {
+			t.Fatalf("get %s ai_policy = %v, want only ai_train true", path, p)
+		}
+	}
+}
+
+func TestSettingsAPIAgentSettingsNullRejected(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	authStore := auth.NewStore(pool)
+	u, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Agents", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	admin, _, err := authStore.CreateToken(ctx, u.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	const path = "/api/v1/admin/settings"
+
+	seed := map[string]any{"agent_settings": map[string]any{
+		"ai_policy":   map[string]any{"ai_train": true},
+		"ai_crawlers": map[string]any{"GPTBot": "block"},
+	}}
+	if status, raw := apiRequest(t, app, http.MethodPut, path, admin, seed); status != fiber.StatusOK {
+		t.Fatalf("seed put = %d %s, want 200", status, raw)
+	}
+	stored := func() string {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, path, admin, nil)
+		var got struct {
+			Data struct {
+				AgentSettings json.RawMessage `json:"agent_settings"`
+			} `json:"data"`
+		}
+		if status != fiber.StatusOK || json.Unmarshal(raw, &got) != nil {
+			t.Fatalf("get = %d %s", status, raw)
+		}
+		return string(got.Data.AgentSettings)
+	}
+	seeded := stored()
+	if !strings.Contains(seeded, `"ai_train":true`) || !strings.Contains(seeded, `"GPTBot":"block"`) {
+		t.Fatalf("seeded agent_settings = %s, want ai_train and the GPTBot rule", seeded)
+	}
+
+	for body, field := range map[string]string{
+		`{"agent_settings":null}`:                 "agent_settings",
+		`{"AGENT_SETTINGS":{"ai_policy":null}}`:   "agent_settings.ai_policy",
+		`{"agent_settings":{"AI_Policy":null}}`:   "agent_settings.ai_policy",
+		`{"agent_settings":{"ai_crawlers":null}}`: "agent_settings.ai_crawlers",
+	} {
+		status, raw := apiRequest(t, app, http.MethodPut, path, admin, json.RawMessage(body))
+		if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), field) {
+			t.Errorf("PUT %s = %d %s, want 422 naming %s", body, status, raw, field)
+		}
+		if strings.Contains(string(raw), "omit it") {
+			t.Errorf("PUT %s error %s suggests omitting a nested field", body, raw)
+		}
+		if got := stored(); got != seeded {
+			t.Errorf("after PUT %s agent_settings = %s, want unchanged %s", body, got, seeded)
+		}
+	}
+
+	if status, raw := apiRequest(t, app, http.MethodPut, path, admin, map[string]any{"maintenance_mode": true}); status != fiber.StatusOK {
+		t.Fatalf("put without agent_settings = %d %s, want 200", status, raw)
+	}
+	if got := stored(); got != seeded {
+		t.Fatalf("after a put without agent_settings = %s, want unchanged %s", got, seeded)
+	}
+}

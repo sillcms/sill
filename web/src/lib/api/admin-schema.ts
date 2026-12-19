@@ -5440,7 +5440,47 @@ export interface components {
              */
             home_entry_id?: string | null;
         };
+        /** @description What the site tells AI agents and crawlers. A missing switch is not set: an ai_policy value then follows its environment variable (SITE_AI_SEARCH, SITE_AI_INPUT or SITE_AI_TRAIN), and a surface or JSON-LD switch its default. Stored values win over the environment. Leave the whole object out of a PUT to keep the stored values. */
+        AgentSettings: {
+            ai_policy?: {
+                /** @description AI and ordinary search use; unset follows SITE_AI_SEARCH (default yes) */
+                search?: boolean;
+                /** @description Agents fetching a page for a person's request; unset follows SITE_AI_INPUT (default yes) */
+                ai_input?: boolean;
+                /** @description Model training; unset follows SITE_AI_TRAIN (default no) */
+                ai_train?: boolean;
+            };
+            /** @description Per-crawler rule that overrides its purpose. Keys are the user agents in web/src/lib/aipolicy.ts AI_CRAWLERS; any other name is refused. */
+            ai_crawlers?: {
+                [key: string]: "allow" | "block";
+            };
+            surfaces?: {
+                /** @description Markdown copy of each page; default on */
+                markdown_copies?: boolean;
+                /** @description /llms.txt; default on */
+                llms_txt?: boolean;
+                /** @description /llms-full.txt; default on */
+                llms_full_txt?: boolean;
+                /** @description /AGENTS.md; default on */
+                agents_md?: boolean;
+                /** @description /sitemap.md; default on */
+                sitemap_md?: boolean;
+                /** @description Search endpoint for agents; default off */
+                search_for_agents?: boolean;
+            };
+            json_ld?: {
+                /** @description Organization JSON-LD; default on */
+                organization?: boolean;
+                /** @description WebSite JSON-LD; default on */
+                website?: boolean;
+                /** @description Article JSON-LD; default on */
+                article?: boolean;
+                /** @description BreadcrumbList JSON-LD; default on */
+                breadcrumbs?: boolean;
+            };
+        };
         SiteSettings: {
+            agent_settings: components["schemas"]["AgentSettings"];
             /**
              * Format: uuid
              * @description Live image in the media library used as og:image for entries without their own; null for none
@@ -5481,6 +5521,7 @@ export interface components {
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         SiteSettingsInput: {
+            agent_settings?: components["schemas"]["AgentSettings"];
             /**
              * Format: date-time
              * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check
@@ -5537,6 +5578,7 @@ export interface components {
             site_id: string;
         };
         PublicSiteSettings: {
+            agent_settings: components["schemas"]["AgentSettings"];
             /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
             analytics: components["schemas"]["PublicAnalytics"] | null;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
