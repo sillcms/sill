@@ -81,7 +81,10 @@ export type PTBlock = {
   language?: string;
 };
 
+import { AsyncLocalStorage } from "node:async_hooks";
+import { resolveAIPolicy, type AgentSettings, type AIPolicy } from "./aipolicy";
 import { ApiError, createClient, type PublicPaths } from "./api/client";
+import { cacheTagsHeader, siteCacheTags } from "./cache-tags";
 import { isStaticOutput } from "./mode";
 
 export { entryPath } from "./paths";
@@ -269,13 +272,77 @@ export type SiteSettings = {
   default_share_image?: string;
   language_fallback?: LanguageFallback;
   languages: Record<string, LanguageSettings>;
+  agent_settings?: AgentSettings;
 };
 
 // A static build renders every page from one snapshot, so it asks once.
 let buildSettings: Promise<SiteSettings> | undefined;
+// In server mode one request reads the settings once: the middleware needs the
+// AI policy for Content-Signal and must not add a second read to the page's.
+const requestSettings = new AsyncLocalStorage<{ settings?: Promise<SiteSettings>; aiPolicy?: Promise<SiteAIPolicy> }>();
+
+export function withRequestSettings<T>(fn: () => T): T {
+  return requestSettings.run({}, fn);
+}
+
 export function siteSettings(): Promise<SiteSettings> {
   const load = async () => (await get<{ data: SiteSettings }>("/settings")).data;
-  if (!isStaticOutput) return load();
-  buildSettings ??= load();
-  return buildSettings;
+  if (isStaticOutput) {
+    buildSettings ??= load();
+    return buildSettings;
+  }
+  const scope = requestSettings.getStore();
+  if (!scope) return load();
+  scope.settings ??= load();
+  return scope.settings;
+}
+
+/** The policy to publish; stored is false when the settings read failed and the policy is the last stored one or the environment's. */
+export type SiteAIPolicy = { policy: AIPolicy; stored: boolean };
+
+// The last policy read from the stored settings. An outage serves it, so an
+// owner's opt-out is not reversed by the environment defaults.
+let lastStoredPolicy: AIPolicy | undefined;
+// Reads can finish out of order; only a read started after the remembered one
+// may replace it, so a slow read from before a save can't restore the old policy.
+let readsStarted = 0;
+let lastStoredRead = 0;
+
+/** Forgets the last stored policy, as at renderer start. For tests. */
+export function resetLastStoredAIPolicy(): void {
+  lastStoredPolicy = undefined;
+  lastStoredRead = 0;
+}
+
+// robots.txt and the AI signals never fail on a settings read: some crawlers
+// treat a failing robots.txt as "disallow everything".
+export function siteAIPolicy(): Promise<SiteAIPolicy> {
+  const resolve = async (): Promise<SiteAIPolicy> => {
+    const read = ++readsStarted;
+    try {
+      const policy = resolveAIPolicy((await siteSettings()).agent_settings);
+      if (read > lastStoredRead) {
+        lastStoredPolicy = policy;
+        lastStoredRead = read;
+      }
+      return { policy, stored: true };
+    } catch (error) {
+      const kept = lastStoredPolicy;
+      console.warn(`site settings unavailable, publishing the ${kept ? "last stored" : "environment"} AI policy: ${String(error)}`);
+      return { policy: kept ?? resolveAIPolicy(undefined), stored: false };
+    }
+  };
+  const scope = requestSettings.getStore();
+  if (!scope) return resolve();
+  scope.aiPolicy ??= resolve();
+  return scope.aiPolicy;
+}
+
+/**
+ * Cache headers for a response built from the AI policy. The stored policy is
+ * cached under site, which every settings save purges; the environment
+ * fallback (last stored or environment) is never cached, so the stored policy returns once the API does.
+ */
+export function aiPolicyCacheHeaders({ stored }: SiteAIPolicy): Record<string, string> {
+  return stored ? { "X-Cache-Tags": cacheTagsHeader(siteCacheTags()) } : { "Cache-Control": "no-store" };
 }

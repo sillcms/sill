@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { entries, entriesPage, previewEntry, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
+import { aiPolicyCacheHeaders, entries, entriesPage, previewEntry, publishedEntry, searchEntries, resetLastStoredAIPolicy, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
 import { mustAt } from "../test-utils";
+import { resolveAIPolicy } from "./aipolicy";
 
 function recorder(status: number, payload?: unknown) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -245,5 +246,113 @@ describe("previewEntry", () => {
     const error = await previewEntry("pv_x", fetch).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(Error);
     expect(String(error)).toContain("CMS /preview: 500");
+  });
+});
+
+describe("siteSettings in one request", () => {
+  test("reads the settings once per request and resolves the stored AI policy from that read", async () => {
+    const original = globalThis.fetch;
+    const { calls, fetch } = recorder(200, { data: { languages: {}, agent_settings: { ai_policy: { ai_train: true }, ai_crawlers: { GPTBot: "block" } } } });
+    globalThis.fetch = fetch;
+    try {
+      const policy = await withRequestSettings(async () => {
+        await siteSettings();
+        return siteAIPolicy();
+      });
+      expect(calls.length).toBe(1);
+      expect(policy.stored).toBe(true);
+      expect(policy.policy.train).toBe(true);
+      expect(policy.policy.crawlers).toEqual({ GPTBot: "block" });
+
+      await withRequestSettings(() => siteAIPolicy());
+      expect(calls.length).toBe(2);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
+describe("siteAIPolicy when the settings read fails", () => {
+  test("serves the last stored policy, opt-outs included, after an earlier successful read", async () => {
+    resetLastStoredAIPolicy();
+    const original = globalThis.fetch;
+    const stored = { data: { languages: {}, agent_settings: { ai_policy: { ai_train: false }, ai_crawlers: { GPTBot: "block" } } } };
+    globalThis.fetch = recorder(200, stored).fetch;
+    const good = await withRequestSettings(() => siteAIPolicy());
+    expect(good.stored).toBe(true);
+
+    const refuse = async (): Promise<Response> => {
+      throw new Error("connection refused");
+    };
+    globalThis.fetch = Object.assign(refuse, { preconnect: original.preconnect });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const prev = process.env.SITE_AI_TRAIN;
+    process.env.SITE_AI_TRAIN = "yes";
+    try {
+      const down = await withRequestSettings(() => siteAIPolicy());
+      expect(down.stored).toBe(false);
+      expect(down.policy).toEqual(good.policy);
+      expect(down.policy.train).toBe(false);
+      expect(down.policy.crawlers).toEqual({ GPTBot: "block" });
+      expect(aiPolicyCacheHeaders(down)).toEqual({ "Cache-Control": "no-store" });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prev === undefined) delete process.env.SITE_AI_TRAIN;
+      else process.env.SITE_AI_TRAIN = prev;
+      globalThis.fetch = original;
+      warn.mockRestore();
+      resetLastStoredAIPolicy();
+    }
+  });
+
+  test("a slow read from before a save does not replace a newer stored policy", async () => {
+    resetLastStoredAIPolicy();
+    const original = globalThis.fetch;
+    const settings = (train: boolean) => ({ data: { languages: {}, agent_settings: { ai_policy: { ai_train: train } } } });
+    let releaseOld: (r: Response) => void = () => {};
+    const oldRead = new Promise<Response>((resolve) => {
+      releaseOld = resolve;
+    });
+    let calls = 0;
+    const ordered = async (): Promise<Response> => {
+      calls += 1;
+      if (calls === 1) return oldRead;
+      if (calls === 2) return new Response(JSON.stringify(settings(false)), { status: 200 });
+      throw new Error("connection refused");
+    };
+    globalThis.fetch = Object.assign(ordered, { preconnect: original.preconnect });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const before = withRequestSettings(() => siteAIPolicy());
+      const after = await withRequestSettings(() => siteAIPolicy());
+      expect(after.policy.train).toBe(false);
+      releaseOld(new Response(JSON.stringify(settings(true)), { status: 200 }));
+      expect((await before).policy.train).toBe(true);
+      const down = await withRequestSettings(() => siteAIPolicy());
+      expect(down.stored).toBe(false);
+      expect(down.policy.train).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+      warn.mockRestore();
+      resetLastStoredAIPolicy();
+    }
+  });
+
+  test("falls back to the environment policy and warns once per request", async () => {
+    resetLastStoredAIPolicy();
+    const refuse = async (): Promise<Response> => {
+      throw new Error("connection refused");
+    };
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(refuse, { preconnect: globalThis.fetch.preconnect }));
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const results = await withRequestSettings(() => Promise.all([siteAIPolicy(), siteAIPolicy()]));
+      expect(results.map((r) => r.stored)).toEqual([false, false]);
+      expect(mustAt(results, 0).policy).toEqual(resolveAIPolicy(undefined));
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      fetch.mockRestore();
+      warn.mockRestore();
+    }
   });
 });

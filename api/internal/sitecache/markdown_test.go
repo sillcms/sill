@@ -195,6 +195,12 @@ func TestAgentFilesKeepTheirTypeAndAreNotNegotiated(t *testing.T) {
 		case "/llms.txt", "/llms-full.txt":
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = io.WriteString(w, "# Example\n")
+		case "/robots.txt":
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = io.WriteString(w, "User-agent: *\n")
+		case "/.well-known/tdmrep.json":
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = io.WriteString(w, "[]")
 		case "/rss-en.xml":
 			w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
 			_, _ = io.WriteString(w, "<rss version=\"2.0\"></rss>\n")
@@ -217,6 +223,8 @@ func TestAgentFilesKeepTheirTypeAndAreNotNegotiated(t *testing.T) {
 	}{
 		{"/llms.txt", "text/plain; charset=utf-8"},
 		{"/llms-full.txt", "text/plain; charset=utf-8"},
+		{"/robots.txt", "text/plain; charset=utf-8"},
+		{"/.well-known/tdmrep.json", "application/json; charset=utf-8"},
 		{"/rss-en.xml", "application/rss+xml; charset=utf-8"},
 		{"/sitemap.md", "text/markdown; charset=utf-8"},
 		{"/AGENTS.md", "text/markdown; charset=utf-8"},

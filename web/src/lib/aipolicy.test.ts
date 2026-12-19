@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AI_CRAWLERS, contentSignal, readAIPolicy, robotsText, staticHeaders, tdmReservation } from "./aipolicy";
+import { AI_CRAWLERS, contentSignal, readAIPolicy, resolveAIPolicy, robotsText, staticHeaders, tdmReservation } from "./aipolicy";
 
 const sitemap = new URL("https://example.com/sitemap-index.xml");
 
@@ -63,4 +63,65 @@ test("static headers announce and type the external speculation rules", () => {
   const headers = staticHeaders(readAIPolicy({}));
   expect(headers).toContain(`  Speculation-Rules: "/speculationrules.json"`);
   expect(headers).toContain("/speculationrules.json\n  Content-Type: application/speculationrules+json\n");
+});
+
+// Output of the environment-only policy before stored settings existed (main at
+// c48663b2), byte for byte: with nothing stored the site must publish exactly this.
+const beforeRobots =
+  "User-agent: *\nAllow: /\nContent-Signal: search=yes, ai-input=yes, ai-train=no\n\nUser-agent: GPTBot\nDisallow: /\n\nUser-agent: ClaudeBot\nDisallow: /\n\nUser-agent: Google-Extended\nDisallow: /\n\nUser-agent: CCBot\nDisallow: /\n\nUser-agent: Applebot-Extended\nDisallow: /\n\nUser-agent: Bytespider\nDisallow: /\n\nUser-agent: Meta-ExternalAgent\nDisallow: /\n\nSitemap: https://example.com/sitemap-index.xml\n";
+const beforeHeaders =
+  '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n  Speculation-Rules: "/speculationrules.json"\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n';
+const beforeHeadersNoindex =
+  '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n  Speculation-Rules: "/speculationrules.json"\n  X-Robots-Tag: noindex, nofollow\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n';
+const beforeTdmrep = '[\n  {\n    "location": "/",\n    "tdm-reservation": 1\n  }\n]';
+
+for (const [name, stored] of [
+  ["no agent settings", undefined],
+  ["empty agent settings", {}],
+  ["empty policy and crawler rules", { ai_policy: {}, ai_crawlers: {} }],
+] as const) {
+  test(`with ${name} and SITE_AI_TRAIN=no the published files match the output before stored settings`, () => {
+    const policy = resolveAIPolicy(stored, { SITE_AI_TRAIN: "no" });
+    expect(robotsText(policy, sitemap)).toBe(beforeRobots);
+    expect(contentSignal(policy)).toBe("search=yes, ai-input=yes, ai-train=no");
+    expect(JSON.stringify(tdmReservation(policy), null, 2)).toBe(beforeTdmrep);
+    expect(staticHeaders(policy)).toBe(beforeHeaders);
+    expect(staticHeaders(policy, true)).toBe(beforeHeadersNoindex);
+  });
+}
+
+test("resolveAIPolicy prefers each stored value, then the environment, then the default", () => {
+  const env = { SITE_AI_SEARCH: "no", SITE_AI_TRAIN: "no" };
+  expect(resolveAIPolicy({ ai_policy: { ai_train: true } }, env)).toEqual({ search: false, input: true, train: true });
+  expect(resolveAIPolicy({ ai_policy: { search: true, ai_input: false } }, env)).toEqual({ search: true, input: false, train: false });
+  expect(resolveAIPolicy({ ai_policy: { ai_train: false } }, { SITE_AI_TRAIN: "yes" }).train).toBe(false);
+  expect(resolveAIPolicy(undefined, {})).toEqual({ search: true, input: true, train: false });
+});
+
+test("stored training permission unblocks training crawlers and lifts the TDM reservation", () => {
+  const policy = resolveAIPolicy({ ai_policy: { ai_train: true } }, { SITE_AI_TRAIN: "no" });
+  const robots = robotsText(policy, sitemap);
+  expect(robots).not.toContain("User-agent: GPTBot");
+  expect(robots).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=yes");
+  expect(tdmReservation(policy)).toEqual([{ location: "/", "tdm-reservation": 0 }]);
+});
+
+test("a crawler rule overrides its purpose in robots.txt", () => {
+  const policy = resolveAIPolicy({ ai_policy: { ai_train: true }, ai_crawlers: { GPTBot: "block" } }, {});
+  const robots = robotsText(policy, sitemap);
+  expect(robots).toContain("\nUser-agent: GPTBot\nDisallow: /\n");
+  for (const crawler of AI_CRAWLERS) {
+    if (crawler.userAgent !== "GPTBot") expect(robots).not.toContain(`User-agent: ${crawler.userAgent}\n`);
+  }
+
+  const allowed = robotsText(resolveAIPolicy({ ai_crawlers: { CCBot: "allow", "OAI-SearchBot": "block" } }, {}), sitemap);
+  expect(allowed).not.toContain("User-agent: CCBot\n");
+  expect(allowed).toContain("User-agent: GPTBot\nDisallow: /");
+  expect(allowed).toContain("User-agent: OAI-SearchBot\nDisallow: /");
+});
+
+test("SITE_NOINDEX still blocks the whole site whatever is stored", () => {
+  const policy = resolveAIPolicy({ ai_policy: { ai_train: true }, ai_crawlers: { GPTBot: "allow" } }, {});
+  expect(robotsText(policy, sitemap, true)).toBe("User-agent: *\nDisallow: /\n");
+  expect(staticHeaders(policy, true)).toContain("X-Robots-Tag: noindex, nofollow");
 });
