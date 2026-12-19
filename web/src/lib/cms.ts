@@ -84,6 +84,7 @@ export type PTBlock = {
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveAIPolicy, type AgentSettings, type AIPolicy } from "./aipolicy";
 import { ApiError, createClient, type PublicPaths } from "./api/client";
+import { cacheTagsHeader, siteCacheTags } from "./cache-tags";
 import { isStaticOutput } from "./mode";
 
 export { entryPath } from "./paths";
@@ -278,7 +279,7 @@ export type SiteSettings = {
 let buildSettings: Promise<SiteSettings> | undefined;
 // In server mode one request reads the settings once: the middleware needs the
 // AI policy for Content-Signal and must not add a second read to the page's.
-const requestSettings = new AsyncLocalStorage<{ settings?: Promise<SiteSettings> }>();
+const requestSettings = new AsyncLocalStorage<{ settings?: Promise<SiteSettings>; aiPolicy?: Promise<SiteAIPolicy> }>();
 
 export function withRequestSettings<T>(fn: () => T): T {
   return requestSettings.run({}, fn);
@@ -296,6 +297,31 @@ export function siteSettings(): Promise<SiteSettings> {
   return scope.settings;
 }
 
-export async function siteAIPolicy(): Promise<AIPolicy> {
-  return resolveAIPolicy((await siteSettings()).agent_settings);
+/** The policy to publish; stored is false when it came from the environment because the settings read failed. */
+export type SiteAIPolicy = { policy: AIPolicy; stored: boolean };
+
+// robots.txt and the AI signals never fail on a settings read: some crawlers
+// treat a failing robots.txt as "disallow everything".
+export function siteAIPolicy(): Promise<SiteAIPolicy> {
+  const resolve = async (): Promise<SiteAIPolicy> => {
+    try {
+      return { policy: resolveAIPolicy((await siteSettings()).agent_settings), stored: true };
+    } catch (error) {
+      console.warn(`site settings unavailable, publishing the environment AI policy: ${String(error)}`);
+      return { policy: resolveAIPolicy(undefined), stored: false };
+    }
+  };
+  const scope = requestSettings.getStore();
+  if (!scope) return resolve();
+  scope.aiPolicy ??= resolve();
+  return scope.aiPolicy;
+}
+
+/**
+ * Cache headers for a response built from the AI policy. The stored policy is
+ * cached under site, which every settings save purges; the environment
+ * fallback is never cached, so the stored policy returns once the API does.
+ */
+export function aiPolicyCacheHeaders({ stored }: SiteAIPolicy): Record<string, string> {
+  return stored ? { "X-Cache-Tags": cacheTagsHeader(siteCacheTags()) } : { "Cache-Control": "no-store" };
 }

@@ -43,4 +43,6 @@ The renderer publishes the selected policy in these forms:
 
 Training opt-out does not add `noai`, `noimageai`, `noindex`, or bot-scoped `X-Robots-Tag` directives. Those directives can make a page unavailable for uses that remain enabled. When `SITE_NOINDEX=1`, the site continues to block all crawling in `robots.txt` and sends only `X-Robots-Tag: noindex, nofollow`.
 
-Saving the settings applies a stored change without a restart: the save purges the `site` tag, so cached pages render again with the new `Content-Signal`, and in static mode it queues a rebuild that writes new `_headers`, `robots.txt` and `tdmrep.json`. Changing an environment variable still needs a renderer restart and a purge of the `site` tag.
+Saving the settings applies a stored change without a restart: the save purges the `site` tag, so cached pages, `robots.txt` and `tdmrep.json` render again with the new policy, and in static mode it queues a rebuild that writes new `_headers`, `robots.txt` and `tdmrep.json`. Changing an environment variable still needs a renderer restart and a purge of the `site` tag.
+
+When the renderer cannot read the settings, it publishes the environment policy (then the default) rather than failing, because some crawlers treat a failing `robots.txt` as "disallow everything". It logs a warning, and marks those responses `Cache-Control: no-store` so the stored policy returns as soon as the API answers again.

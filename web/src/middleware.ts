@@ -9,7 +9,10 @@ export const onRequest = defineMiddleware((_, next) =>
     const headers = new Headers(response.headers);
 
     if (contentType.includes("text/html") || contentType.includes("text/markdown")) {
-      headers.set("Content-Signal", contentSignal(await siteAIPolicy()));
+      const resolved = await siteAIPolicy();
+      headers.set("Content-Signal", contentSignal(resolved.policy));
+      // A page that signals the environment fallback must not stay cached past the outage.
+      if (!resolved.stored) headers.set("Cache-Control", "no-store");
     }
     if (contentType.includes("text/html")) {
       headers.set("Speculation-Rules", '"/speculationrules.json"');

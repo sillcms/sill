@@ -1,0 +1,66 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { readAIPolicy, robotsText, tdmReservation } from "../lib/aipolicy";
+import { robotsResponse } from "./robots.txt";
+import { tdmrepResponse } from "./_tdmrep";
+
+const site = new URL("https://example.test/");
+const env = { SITE_AI_SEARCH: "yes", SITE_AI_INPUT: "no", SITE_AI_TRAIN: "no" };
+
+let restore: () => void;
+beforeEach(() => {
+  const fetch = spyOn(globalThis, "fetch");
+  const warn = console.warn;
+  const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  console.warn = () => {};
+  restore = () => {
+    fetch.mockRestore();
+    console.warn = warn;
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+});
+afterEach(() => restore());
+
+function settingsFetch(response: () => Response) {
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => response(), { preconnect: globalThis.fetch.preconnect }));
+}
+
+describe("AI policy routes when the settings fetch throws", () => {
+  beforeEach(() =>
+    settingsFetch(() => {
+      throw new Error("connection refused");
+    }),
+  );
+
+  test("robots.txt is the environment output byte for byte and is not cached", async () => {
+    const response = await robotsResponse(site);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(robotsText(readAIPolicy(), new URL("sitemap-index.xml", site)));
+    expect(response.headers.get("X-Cache-Tags")).toBeNull();
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  test("tdmrep.json is the environment output byte for byte and is not cached", async () => {
+    const response = await tdmrepResponse();
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(JSON.stringify(tdmReservation(readAIPolicy()), null, 2));
+    expect(response.headers.get("X-Cache-Tags")).toBeNull();
+  });
+});
+
+describe("AI policy routes with stored settings", () => {
+  beforeEach(() =>
+    settingsFetch(() => new Response(JSON.stringify({ data: { languages: {}, agent_settings: { ai_policy: { ai_train: true } } } }), { status: 200 })),
+  );
+
+  test("robots.txt and tdmrep.json carry the site cache tag", async () => {
+    for (const response of [await robotsResponse(site), await tdmrepResponse()]) {
+      expect(response.headers.get("X-Cache-Tags")).toBe("site");
+      expect(response.headers.get("Cache-Control")).toBeNull();
+    }
+    expect(await (await robotsResponse(site)).text()).toContain("ai-train=yes");
+  });
+});

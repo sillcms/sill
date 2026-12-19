@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { ApiError } from "./api/client";
 import { entries, entriesPage, previewEntry, publishedEntry, searchEntries, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
 import { mustAt } from "../test-utils";
+import { resolveAIPolicy } from "./aipolicy";
 
 function recorder(status: number, payload?: unknown) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -259,13 +260,33 @@ describe("siteSettings in one request", () => {
         return siteAIPolicy();
       });
       expect(calls.length).toBe(1);
-      expect(policy.train).toBe(true);
-      expect(policy.crawlers).toEqual({ GPTBot: "block" });
+      expect(policy.stored).toBe(true);
+      expect(policy.policy.train).toBe(true);
+      expect(policy.policy.crawlers).toEqual({ GPTBot: "block" });
 
       await withRequestSettings(() => siteAIPolicy());
       expect(calls.length).toBe(2);
     } finally {
       globalThis.fetch = original;
+    }
+  });
+});
+
+describe("siteAIPolicy when the settings read fails", () => {
+  test("falls back to the environment policy and warns once per request", async () => {
+    const refuse = async (): Promise<Response> => {
+      throw new Error("connection refused");
+    };
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(refuse, { preconnect: globalThis.fetch.preconnect }));
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const results = await withRequestSettings(() => Promise.all([siteAIPolicy(), siteAIPolicy()]));
+      expect(results.map((r) => r.stored)).toEqual([false, false]);
+      expect(mustAt(results, 0).policy).toEqual(resolveAIPolicy(undefined));
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      fetch.mockRestore();
+      warn.mockRestore();
     }
   });
 });
