@@ -28,7 +28,7 @@ function notFound(): Response {
   });
 }
 
-export const GET: APIRoute = async ({ props, request, site }) => {
+export const GET: APIRoute = async ({ locals, props, request, site }) => {
   let entry: Entry | undefined;
   let langs: Language[];
   let settings: SiteSettings | undefined;
@@ -48,6 +48,7 @@ export const GET: APIRoute = async ({ props, request, site }) => {
   }
 
   if (!entry) return notFound();
+  locals.entryAIUsage = entry.seo.ai_usage;
   const canonical = entry.seo.canonical || new URL(entryPath(entry, langs, settings), site!).href;
   return new Response(entryMarkdown(entry, canonical), {
     headers: {

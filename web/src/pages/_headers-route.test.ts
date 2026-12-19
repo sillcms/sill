@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { readAIPolicy, staticHeaders } from "../lib/aipolicy";
+import type { Entry, Language } from "../lib/cms";
+import { headersResponse } from "./_headers";
+
+const env = { SITE_AI_SEARCH: "yes", SITE_AI_INPUT: "yes", SITE_AI_TRAIN: "yes" };
+const langs: Language[] = [{ code: "en", url_prefix: "en", is_default: true, direction: "ltr" }];
+
+function entry(slug: string, seo: Entry["seo"]): Entry {
+  return { id: slug, type: "post", slug, lang: "en", translation_group: slug, title: slug, body: [], seo, updated_at: "2026-12-01T00:00:00Z", published_at: "2026-12-01T00:00:00Z" };
+}
+
+let restore: () => void;
+let served: Entry[] = [];
+beforeEach(() => {
+  const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const fetch = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      async (input: string | URL | Request) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.pathname.endsWith("/languages")) return Response.json({ data: langs });
+        if (url.pathname.endsWith("/settings")) return Response.json({ data: { languages: {} } });
+        if (url.pathname.endsWith("/entries")) return Response.json({ data: served, next_cursor: null, counts: { en: served.length } });
+        return new Response("not found", { status: 404 });
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    ),
+  );
+  restore = () => {
+    fetch.mockRestore();
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+});
+afterEach(() => restore());
+
+async function headersFile(): Promise<string> {
+  return (await headersResponse()).text();
+}
+
+test("entries without seo.ai_usage leave _headers byte for byte as before", async () => {
+  served = [entry("plain", {}), entry("empty", { ai_usage: {} })];
+  expect(await headersFile()).toBe(staticHeaders(readAIPolicy(env)));
+  expect(await headersFile()).toBe(
+    '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=yes\n  Speculation-Rules: "/speculationrules.json"\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n',
+  );
+});
+
+test("an entry with ai_train=false gets exact blocks for its page and its Markdown copy", async () => {
+  served = [entry("plain", {}), entry("no-training", { ai_usage: { ai_train: false } })];
+  const file = await headersFile();
+  const blocks = file.split("\n\n");
+  expect(blocks[0]).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=yes");
+  expect(blocks.slice(2)).toEqual([
+    "/blog/no-training/\n  Content-Signal: search=yes, ai-input=yes, ai-train=no",
+    "/blog/no-training.md\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n",
+  ]);
+  expect(file).not.toContain("plain");
+});

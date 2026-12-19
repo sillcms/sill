@@ -155,6 +155,7 @@ if (resolution.kind === "search") {
     ]),
   );
   Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
+  Astro.locals.entryAIUsage = entry.seo.ai_usage;
   if (!surfaceOn(settings, "markdown_copies")) Astro.response.headers.set(markdownCopiesHeader, "off");
 } else if (archive) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader([...termCacheTags(archive.term, archive.translations), ...coverCacheTags(archive.entries)]));

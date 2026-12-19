@@ -34,6 +34,26 @@ SITE_AI_TRAIN=no
 
 A non-empty stored `robots_txt` replaces the whole `/robots.txt`, policy lines included.
 
+## Override the policy for one entry
+
+An entry can set its own value for any of the three uses in `seo.ai_usage` (`search`, `ai_input`, `ai_train`, each `true` or `false`; see the [API reference](../reference/api.md)). A value the entry sets wins over the site value in either direction; a use the entry leaves out follows the site. For example, `{"ai_train": false}` on one post while the site allows training sends `Content-Signal: search=yes, ai-input=yes, ai-train=no` on that post's page and its `.md` copy, and every other page keeps the site value.
+
+An entry can also allow a use the site reserves: `{"ai_train": true}` on a site with training off sends `ai-train=yes` for that page. The site check does not flag that case yet (#679).
+
+Only the page and its Markdown copy change. `robots.txt`, `tdmrep.json` and every other response keep the site policy, because `robots.txt` cannot express a per-page signal. In server mode the renderer sets the header on the page it rendered. A static build adds one block per overriding page to `dist/_headers`, for example:
+
+```text title="dist/_headers"
+/blog/no-training/
+  Content-Signal: search=yes, ai-input=yes, ai-train=no
+
+/blog/no-training.md
+  Content-Signal: search=yes, ai-input=yes, ai-train=no
+```
+
+The front door applies such a block only to the one file its path names, and reads nothing from it but `Content-Signal`. A path with a pattern (`*`, `:name`) or any character outside letters, digits, `-` and `_` is ignored. With no entry setting `ai_usage`, `_headers` is the same as before.
+
+A host that applies `_headers` itself (rather than the front door) adds a page block's headers to the `/*` block's, and may join the two `Content-Signal` values; check how your host merges headers before relying on per-entry values there.
+
 ## Switch agent files and structured data
 
 `agent_settings.surfaces` and `agent_settings.json_ld` turn parts of the public site off. Every switch except `search_for_agents` is on unless the stored settings turn it off; no environment variable sets them. Settings → Agents has a switch for Markdown copies, `llms.txt`, `llms-full.txt`, `AGENTS.md`, `sitemap.md`, each JSON-LD type and search for agents, each with a note on what turning it off does; the `llms.txt`, `llms-full.txt`, `AGENTS.md`, `sitemap.md` and search switches link to the live address. They save through the same form as the AI usage policy, so a stale save is refused, and only users with the `settings:manage` capability see the tab's controls.
@@ -77,7 +97,7 @@ The last three ask the public site through `GET /api/v1/admin/agents/preview`, s
 The renderer publishes the selected policy in these forms:
 
 - `/robots.txt` includes a `Content-Signal` directive and blocks each crawler whose purpose is disabled or whose own rule is `block`.
-- HTML and Markdown responses include the same `Content-Signal` value.
+- HTML and Markdown responses include the same `Content-Signal` value, or the entry's own when it [overrides the policy](#override-the-policy-for-one-entry).
 - Static builds write `dist/_headers` for hosts that apply that file. It sets `Content-Signal` on every file, including CSS, scripts and images, while server mode sends it only on HTML and Markdown; crawlers ignore it on assets.
 - `/.well-known/tdmrep.json` reserves text-and-data-mining rights when training is not allowed and releases the reservation when it is.
 

@@ -90,9 +90,40 @@ export function tdmReservation(policy: AIPolicy): Array<{ location: string; "tdm
   return [{ location: "/", "tdm-reservation": policy.train ? 0 : 1 }];
 }
 
-export function staticHeaders(policy: AIPolicy, noindex = false): string {
+/** An entry's own AI usage (seo.ai_usage); an absent value inherits the site's. */
+export type EntryAIUsage = { search?: boolean; ai_input?: boolean; ai_train?: boolean };
+
+/** The policy for one entry's page: each value the entry sets wins over the site's, in either direction. */
+export function entryAIPolicy(site: AIPolicy, usage: EntryAIUsage | undefined): AIPolicy {
+  return {
+    ...site,
+    search: usage?.search ?? site.search,
+    input: usage?.ai_input ?? site.input,
+    train: usage?.ai_train ?? site.train,
+  };
+}
+
+export function hasAIUsage(usage: EntryAIUsage | undefined): boolean {
+  return usage?.search !== undefined || usage?.ai_input !== undefined || usage?.ai_train !== undefined;
+}
+
+/** A page whose Content-Signal differs from the site's: its exact path and its policy. */
+export type PageAIPolicy = { path: string; policy: AIPolicy };
+
+// Matches headerPathRe in api/internal/sitecache/static.go: a block path is one
+// exact page, never a pattern (`*`, `:name`) or anything that could end the line.
+const headerPathRe = /^\/(?:[A-Za-z0-9_-]+\/)*(?:[A-Za-z0-9_-]+\.md)?$/;
+
+export function safeHeaderPath(path: string): boolean {
+  return headerPathRe.test(path);
+}
+
+export function staticHeaders(policy: AIPolicy, noindex = false, pages: readonly PageAIPolicy[] = []): string {
   const lines = ["/*", `  Content-Signal: ${contentSignal(policy)}`, `  Speculation-Rules: "/speculationrules.json"`];
   if (noindex) lines.push("  X-Robots-Tag: noindex, nofollow");
   lines.push("", "/speculationrules.json", "  Content-Type: application/speculationrules+json");
+  for (const page of pages) {
+    if (safeHeaderPath(page.path)) lines.push("", page.path, `  Content-Signal: ${contentSignal(page.policy)}`);
+  }
   return `${lines.join("\n")}\n`;
 }

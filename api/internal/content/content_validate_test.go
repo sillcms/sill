@@ -83,3 +83,39 @@ func assertValid(t *testing.T, err error, valid bool, field string) {
 		t.Fatalf("field = %q, want %q", ve.Field, field)
 	}
 }
+
+func TestValidateSEOAIUsage(t *testing.T) {
+	tests := []struct {
+		name  string
+		seo   string
+		valid bool
+	}{
+		{"absent", `{}`, true},
+		{"empty object", `{"ai_usage":{}}`, true},
+		{"all set", `{"ai_usage":{"search":true,"ai_input":false,"ai_train":false}}`, true},
+		{"one set", `{"ai_usage":{"ai_train":false}}`, true},
+		{"string yes", `{"ai_usage":{"ai_train":"yes"}}`, false},
+		{"string no", `{"ai_usage":{"ai_train":"no"}}`, false},
+		{"number", `{"ai_usage":{"search":1}}`, false},
+		{"null value", `{"ai_usage":{"ai_input":null}}`, false},
+		{"unknown key", `{"ai_usage":{"ai-train":false}}`, false},
+		{"null object", `{"ai_usage":null}`, false},
+		{"array", `{"ai_usage":[false]}`, false},
+		{"string", `{"ai_usage":"no"}`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{Type: "post", Slug: "seo", Lang: "en", Title: "T", SEO: json.RawMessage(tc.seo)}
+			err := in.validate()
+			if tc.valid {
+				if err != nil {
+					t.Fatalf("validate(%s) = %v, want nil", tc.seo, err)
+				}
+				return
+			}
+			if _, ok := errors.AsType[AIUsageError](err); !ok {
+				t.Fatalf("validate(%s) = %v, want AIUsageError", tc.seo, err)
+			}
+		})
+	}
+}

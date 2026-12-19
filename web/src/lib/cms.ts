@@ -1,7 +1,7 @@
 // Read-only client for the CMS public API. In static mode it runs at build
 // time; in server mode it runs inside the private renderer.
 export type Language = { code: string; url_prefix: string; is_default: boolean; direction: "ltr" | "rtl" };
-export type Seo = { title?: string; description?: string; canonical?: string; robots?: string; og_image?: string };
+export type Seo = { title?: string; description?: string; canonical?: string; robots?: string; og_image?: string; ai_usage?: EntryAIUsage };
 export type Entry = {
   id: string;
   type: "post" | "page";
@@ -82,7 +82,7 @@ export type PTBlock = {
 };
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveAIPolicy, type AgentSettings, type AIPolicy } from "./aipolicy";
+import { resolveAIPolicy, type AgentSettings, type AIPolicy, type EntryAIUsage } from "./aipolicy";
 import { ApiError, createClient, type PublicPaths } from "./api/client";
 import { cacheTagsHeader, siteCacheTags } from "./cache-tags";
 import { isStaticOutput } from "./mode";
