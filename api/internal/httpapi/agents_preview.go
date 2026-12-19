@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,14 +9,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/net/html"
 
 	"gocms/api/internal/redirects"
 )
@@ -28,8 +30,6 @@ const (
 )
 
 var previewParams = []string{"kind", "entry", "lang"}
-
-var jsonLDScript = regexp.MustCompile(`(?is)<script\b[^>]*\btype\s*=\s*["']?application/ld\+json["']?[^>]*>(.*?)</script\s*>`)
 
 // agentPreview is what the public site answered. Status 0 with Error set
 // means the site could not be reached at all.
@@ -123,15 +123,77 @@ func previewPath(ctx context.Context, pool *pgxpool.Pool, kind, entry, lang stri
 
 // previewURL puts path under SITE_URL. The path is set as a path, never
 // parsed as a URL, so a slug or prefix holding "//", "@" or "?" stays on the
-// site's host.
+// site's host. The base path keeps its escaping, so a "%2F" in SITE_URL is
+// sent as "%2F". A path with a "." or ".." segment, encoded or not, is
+// refused: a client or proxy would resolve it out from under SITE_URL's base.
 func previewURL(siteURL, path string) (string, error) {
 	site, err := url.Parse(strings.TrimRight(siteURL, "/"))
 	if siteURL == "" || err != nil || site.Host == "" || (site.Scheme != "http" && site.Scheme != "https") {
 		// The raw value may carry credentials, so it is neither returned nor logged.
 		return "", fiber.NewError(fiber.StatusConflict, "SITE_URL is not set to an http(s) address")
 	}
-	u := url.URL{Scheme: site.Scheme, User: site.User, Host: site.Host, Path: site.Path + path}
+	u := url.URL{
+		Scheme:  site.Scheme,
+		User:    site.User,
+		Host:    site.Host,
+		Path:    site.Path + path,
+		RawPath: site.EscapedPath() + (&url.URL{Path: path}).EscapedPath(),
+	}
+	if hasDotSegment(u.Path) {
+		return "", fiber.NewError(fiber.StatusUnprocessableEntity, "the public path has a dot segment")
+	}
 	return u.String(), nil
+}
+
+// hasDotSegment reports a "." or ".." segment in a decoded path, whether it
+// was split by "/" or by a backslash some servers treat the same way.
+func hasDotSegment(decoded string) bool {
+	for _, seg := range strings.FieldsFunc(decoded, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonLDBlocks returns the valid JSON bodies of the <script> elements whose
+// type attribute is application/ld+json. It tokenizes the page, so a ">" in
+// another attribute, a data-type decoy or a script in a comment does not count.
+func jsonLDBlocks(page []byte) []json.RawMessage {
+	var blocks []json.RawMessage
+	z := html.NewTokenizer(bytes.NewReader(page))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return blocks
+		case html.StartTagToken:
+			name, hasAttr := z.TagName()
+			if string(name) != "script" || !hasAttr || !isJSONLDScript(z) {
+				continue
+			}
+			var text strings.Builder
+			for tt := z.Next(); tt == html.TextToken; tt = z.Next() {
+				text.Write(z.Text())
+			}
+			if block := json.RawMessage(strings.TrimSpace(text.String())); json.Valid(block) {
+				blocks = append(blocks, block)
+			}
+		}
+	}
+}
+
+// isJSONLDScript reads the attributes of the tag the tokenizer just returned;
+// like a browser, it uses the first type attribute.
+func isJSONLDScript(z *html.Tokenizer) bool {
+	for {
+		key, val, more := z.TagAttr()
+		if string(key) == "type" {
+			return strings.EqualFold(strings.TrimSpace(string(val)), "application/ld+json")
+		}
+		if !more {
+			return false
+		}
+	}
 }
 
 func fetchPreview(ctx context.Context, kind, path, target string) agentPreview {
@@ -151,21 +213,29 @@ func fetchPreview(ctx context.Context, kind, path, target string) agentPreview {
 	out.ContentType = res.Header.Get("Content-Type")
 	body, err := io.ReadAll(io.LimitReader(res.Body, previewBodyLimit+1))
 	if err != nil {
+		// A read that fails part way (a timeout, a dropped connection) leaves
+		// a partial body, which must not look like the whole file.
 		out.Error = reachErrState(err)
+		out.Truncated = true
 	}
 	if len(body) > previewBodyLimit {
 		body = body[:previewBodyLimit]
 		out.Truncated = true
 	}
 	if kind != previewJSONLD {
-		out.Body = strings.ToValidUTF8(string(body), "\uFFFD")
+		text := strings.ToValidUTF8(string(body), "\uFFFD")
+		if len(text) > previewBodyLimit {
+			// Replacing a split character can grow the text past the cap.
+			cut := previewBodyLimit
+			for cut > 0 && !utf8.RuneStart(text[cut]) {
+				cut--
+			}
+			text = text[:cut]
+			out.Truncated = true
+		}
+		out.Body = text
 		return out
 	}
-	for _, m := range jsonLDScript.FindAllSubmatch(body, -1) {
-		block := json.RawMessage(strings.TrimSpace(string(m[1])))
-		if json.Valid(block) {
-			out.JSONLD = append(out.JSONLD, block)
-		}
-	}
+	out.JSONLD = jsonLDBlocks(body)
 	return out
 }

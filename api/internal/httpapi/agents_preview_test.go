@@ -221,3 +221,37 @@ func TestAgentPreviewCapsTheBody(t *testing.T) {
 		t.Errorf("exactly %d bytes: truncated = %v, body %d", limit, got.Truncated, len(got.Body))
 	}
 }
+
+// The site is asked for exactly the escaped base path of SITE_URL, and a
+// language prefix of ".." is refused before any request leaves.
+func TestAgentPreviewSendsTheEscapedBasePathAndRefusesDotSegments(t *testing.T) {
+	rec := &previewSite{}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec.mu.Lock()
+		rec.paths = append(rec.paths, r.RequestURI)
+		rec.mu.Unlock()
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(site.Close)
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.SiteURL = site.URL + "/a%2Fb/" })
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "xd") })
+
+	id := seoEntry(t, pool, "post", "hello", "published", `{}`, `[]`).String()
+	if got := getPreview(t, app, "kind=markdown&entry="+id).Data; got.Status != http.StatusOK {
+		t.Errorf("preview = %+v, want 200", got)
+	}
+	if seen := rec.seen(); len(seen) != 1 || seen[0] != "/a%2Fb/blog/hello.md" {
+		t.Errorf("site was asked for %v, want [/a%%2Fb/blog/hello.md]", seen)
+	}
+
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('xd', '..')`); err != nil {
+		t.Fatal(err)
+	}
+	dotted := seoEntryIn(t, pool, "xd", "post", "a", nil, "published", `{}`, `[]`).String()
+	if status, body := request(t, app, http.MethodGet, "/api/v1/admin/agents/preview?kind=jsonld&entry="+dotted, adminToken, ""); status != http.StatusUnprocessableEntity {
+		t.Errorf("prefix .. = %d %s, want 422", status, body)
+	}
+	if seen := rec.seen(); len(seen) != 1 {
+		t.Errorf("a dot-segment path reached the site: %v", seen)
+	}
+}
