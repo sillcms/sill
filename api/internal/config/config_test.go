@@ -93,6 +93,28 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadReadsRequestRateLimits(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.PublicSearchRate != 60 || cfg.AdminSearchRate != 120 || cfg.EntrySaveRate != 120 {
+		t.Fatalf("default limits = %d %d %d, want 60 120 120", cfg.PublicSearchRate, cfg.AdminSearchRate, cfg.EntrySaveRate)
+	}
+	t.Setenv("PUBLIC_SEARCH_RATE", "0")
+	t.Setenv("ADMIN_SEARCH_RATE", "7")
+	t.Setenv("ENTRY_SAVE_RATE", "9")
+	cfg, err = Load()
+	if err != nil || cfg.PublicSearchRate != 0 || cfg.AdminSearchRate != 7 || cfg.EntrySaveRate != 9 {
+		t.Fatalf("limits = %d %d %d, %v; want 0 7 9", cfg.PublicSearchRate, cfg.AdminSearchRate, cfg.EntrySaveRate, err)
+	}
+	t.Setenv("ENTRY_SAVE_RATE", "-1")
+	if _, err := Load(); err == nil {
+		t.Fatal("a negative ENTRY_SAVE_RATE was accepted")
+	}
+}
+
 func TestLoadReadsAnalyticsAPIKeyAsSecret(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("ANALYTICS_API_KEY", "pm-check-key-123")

@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -443,14 +442,11 @@ func allow(c fiber.Ctx, checks ...rateLimitState) error {
 			blocked = i
 		}
 	}
-	c.Set("RateLimit-Limit", strconv.Itoa(report.max))
-	c.Set("RateLimit-Remaining", strconv.Itoa(report.decision.Remaining))
-	c.Set("RateLimit-Reset", strconv.Itoa(int(math.Ceil(report.decision.ResetAfter.Seconds()))))
+	setRateLimitHeaders(c, report.max, report.decision)
 	if blocked == -1 {
 		return nil
 	}
-	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(math.Ceil(checks[blocked].decision.RetryAfter.Seconds()))))
-	return fiber.NewError(fiber.StatusTooManyRequests, "too many attempts, try again later")
+	return refuseRateLimited(c, checks[blocked].decision.RetryAfter, "too many attempts, try again later")
 }
 
 // A TLS-terminating proxy hands the API plain HTTP, so an https SITE_URL marks

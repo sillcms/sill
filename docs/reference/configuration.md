@@ -21,6 +21,9 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL |
 | `SITE_RENDER_MODE` | `live` | Public rendering mode, `live` or `static`, until an administrator saves the `render_mode` site setting |
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
+| `PUBLIC_SEARCH_RATE` | `60` | Public search requests the API accepts per client per minute (client keyed like `PUBLIC_API_RATE`); `0` turns the limit off. Counted per API instance |
+| `ADMIN_SEARCH_RATE` | `120` | Admin search requests per signed-in user per minute; `0` turns the limit off. Counted per API instance |
+| `ENTRY_SAVE_RATE` | `120` | Entry creates, saves and autosaves per signed-in user per minute (the editor autosaves at most every 2 seconds); `0` turns the limit off. Counted per API instance |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |

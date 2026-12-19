@@ -10,6 +10,9 @@ import (
 type RateLimiter struct {
 	Max    int
 	Window time.Duration
+	// Now reads the clock; nil uses time.Now. Tests set it to step through
+	// minutes without waiting.
+	Now func() time.Time
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
@@ -38,6 +41,9 @@ func (l *RateLimiter) Decide(key string) RateLimitDecision {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
+	if l.Now != nil {
+		now = l.Now()
+	}
 	if len(l.buckets) > 10000 {
 		for k, b := range l.buckets {
 			if !now.Before(b.reset) {
