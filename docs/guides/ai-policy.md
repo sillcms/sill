@@ -28,7 +28,7 @@ SITE_AI_TRAIN=no
 
 ## Rules for one crawler
 
-`agent_settings.ai_crawlers` maps a crawler's user agent to `allow` or `block`, and that rule wins over the crawler's purpose. For example, `{"GPTBot": "block"}` with training allowed blocks GPTBot alone. The names are the user agents listed in `web/src/lib/aipolicy.ts`; the API refuses any other.
+`agent_settings.ai_crawlers` maps a crawler's user agent to `allow` or `block`, and that rule wins over the crawler's purpose. For example, `{"GPTBot": "block"}` with training allowed blocks GPTBot alone. When a training crawler is `allow` while the site-wide training setting is `no`, the rule lifts only that crawler's `Disallow` in `robots.txt`; `Content-Signal` and `tdmrep.json` keep the site-wide training setting. The names are the user agents listed in `web/src/lib/aipolicy.ts`; the API refuses any other.
 
 A non-empty stored `robots_txt` replaces the whole `/robots.txt`, policy lines included.
 
