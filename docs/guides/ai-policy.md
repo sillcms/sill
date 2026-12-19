@@ -10,6 +10,8 @@ Each use is a yes-or-no switch. The site takes each switch from the first of the
 2. The environment variable (`SITE_AI_SEARCH`, `SITE_AI_INPUT`, `SITE_AI_TRAIN`).
 3. The built-in default.
 
+Settings → Agents sets the stored values: a switch per use and a rule per crawler. A switch with nothing stored says "Following the server default" and shows the value from the environment.
+
 Set each policy variable to `yes` or `no`:
 
 - `SITE_AI_SEARCH` controls search use. It is published as `search=` in Content-Signal, which covers ordinary search indexing as well as AI search, so `no` asks every compliant search engine, Google included, not to use the pages for search. It also blocks the AI search crawlers listed in `web/src/lib/aipolicy.ts`.

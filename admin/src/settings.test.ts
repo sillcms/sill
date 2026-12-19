@@ -19,6 +19,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     effective_render_mode: 'live',
     language_fallback: { post: 'hide', page: 'hide' },
     agent_settings: { ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} },
+    ai_policy_default: { search: true, ai_input: true, ai_train: false },
     languages: {},
     ...extra,
   };

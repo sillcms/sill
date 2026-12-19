@@ -101,6 +101,12 @@ type Config struct {
 	MailFrom     string
 	AdminURL     string
 	OIDC         OIDC
+
+	// SiteAISearch, SiteAIInput and SiteAITrain are the AI usage policy the
+	// renderer applies while agent_settings stores no value; the admin shows them.
+	SiteAISearch bool
+	SiteAIInput  bool
+	SiteAITrain  bool
 }
 
 func Load() (Config, error) {
@@ -483,6 +489,25 @@ func Load() (Config, error) {
 		}
 	default:
 		return c, errors.New("SITE_RENDER_MODE must be live or static")
+	}
+	for _, p := range []struct {
+		name     string
+		fallback string
+		dst      *bool
+	}{
+		{"SITE_AI_SEARCH", "yes", &c.SiteAISearch},
+		{"SITE_AI_INPUT", "yes", &c.SiteAIInput},
+		{"SITE_AI_TRAIN", "no", &c.SiteAITrain},
+	} {
+		// The defaults and values of web/aipolicy-env.mjs, which reads the same variables.
+		switch getenv(p.name, p.fallback) {
+		case "yes":
+			*p.dst = true
+		case "no":
+			*p.dst = false
+		default:
+			return c, fmt.Errorf("%s must be yes or no", p.name)
+		}
 	}
 	siteURL, err := url.Parse(c.SiteURL)
 	if err != nil || siteURL.Host == "" || (siteURL.Scheme != "http" && siteURL.Scheme != "https") {

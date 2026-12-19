@@ -151,3 +151,93 @@
 .ag-body a:hover {
   text-decoration: underline;
 }
+
+.ag-policy {
+  display: grid;
+  gap: var(--sp-16);
+  margin-bottom: var(--sp-24);
+}
+
+.ag-switches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--sp-16) var(--sp-24);
+}
+
+.ag-switch {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-4);
+}
+
+.ag-source {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink2);
+}
+
+.ag-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--link);
+  cursor: pointer;
+}
+
+.ag-link:hover {
+  text-decoration: underline;
+}
+
+.ag-crawlers td:first-child {
+  padding-block: var(--sp-8);
+}
+
+.ag-crawler {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ag-note {
+  display: block;
+  margin-bottom: var(--sp-2);
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+
+.ag-crawlers a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  font-size: var(--text-sm);
+  color: var(--link);
+  text-decoration: none;
+}
+
+.ag-crawlers a:hover {
+  text-decoration: underline;
+}
+
+.ag-crawlers td:nth-child(2) {
+  white-space: nowrap;
+}
+
+.ui-radio-group.ag-rule {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: var(--sp-4) var(--sp-12);
+}
+
+.ag-save {
+  justify-content: flex-start;
+}
+
+/* Phone: the rule choices take their own line under the crawler. */
+@media (max-width: 767px) {
+  .pg-stack .ui-tbl td.ag-rule-cell {
+    flex-basis: 100%;
+    padding-block: var(--sp-4);
+  }
+}

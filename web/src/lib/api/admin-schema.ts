@@ -5460,6 +5460,12 @@ export interface components {
              */
             home_entry_id?: string | null;
         };
+        /** @description Read-only. The AI usage policy from the server environment: SITE_AI_SEARCH, SITE_AI_INPUT and SITE_AI_TRAIN, then the built-in default (yes, yes, no). A switch that agent_settings.ai_policy leaves unset follows this value. */
+        AIPolicyDefault: {
+            search: boolean;
+            ai_input: boolean;
+            ai_train: boolean;
+        };
         /** @description What the site tells AI agents and crawlers. A missing switch is not set: an ai_policy value then follows its environment variable (SITE_AI_SEARCH, SITE_AI_INPUT or SITE_AI_TRAIN), and a surface or JSON-LD switch its default. Stored values win over the environment. Leave the whole object out of a PUT to keep the stored values. */
         AgentSettings: {
             ai_policy?: {
@@ -5501,6 +5507,7 @@ export interface components {
         };
         SiteSettings: {
             agent_settings: components["schemas"]["AgentSettings"];
+            ai_policy_default: components["schemas"]["AIPolicyDefault"];
             /**
              * Format: uuid
              * @description Live image in the media library used as og:image for entries without their own; null for none

@@ -14,6 +14,7 @@ import {
   sourceURL,
   storedOff,
 } from '../../../agents';
+import { AgentPolicyForm } from '../../../agent-policy-form';
 import { sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
 import { deployHistoryQuery } from '../../../deploys';
@@ -69,8 +70,8 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
           <div>
             <h2 id="ag-intro-title">Everything agents see, in one place</h2>
             <p>
-              AI assistants and search engines read your site through these doors. Nothing here changes a setting yet;
-              the switches arrive in a later release.
+              AI assistants and search engines read your site through these doors. Set what AI may do with your
+              content and which crawlers may visit below; the other switches arrive in a later release.
             </p>
             {unknown > 0 && (
               <p>
@@ -83,6 +84,7 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
             {checking ? 'Checking…' : `${ready} of ${total} ready${unknown > 0 ? `, ${unknown} unknown` : ''}`}
           </p>
         </section>
+        <AgentPolicyForm settings={settings} />
         <div className="ag-grid">
           {agentCards.map((card) => (
             <AgentCardView

@@ -18951,6 +18951,27 @@
           }
         }
       },
+      "AIPolicyDefault": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Read-only. The AI usage policy from the server environment: SITE_AI_SEARCH, SITE_AI_INPUT and SITE_AI_TRAIN, then the built-in default (yes, yes, no). A switch that agent_settings.ai_policy leaves unset follows this value.",
+        "required": [
+          "search",
+          "ai_input",
+          "ai_train"
+        ],
+        "properties": {
+          "search": {
+            "type": "boolean"
+          },
+          "ai_input": {
+            "type": "boolean"
+          },
+          "ai_train": {
+            "type": "boolean"
+          }
+        }
+      },
       "AgentSettings": {
         "type": "object",
         "additionalProperties": false,
@@ -19060,6 +19081,7 @@
         "type": "object",
         "required": [
           "agent_settings",
+          "ai_policy_default",
           "seo_templates",
           "default_language",
           "google_site_verification",
@@ -19078,6 +19100,9 @@
         "properties": {
           "agent_settings": {
             "$ref": "#/components/schemas/AgentSettings"
+          },
+          "ai_policy_default": {
+            "$ref": "#/components/schemas/AIPolicyDefault"
           },
           "default_share_image_id": {
             "type": [

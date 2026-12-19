@@ -653,3 +653,21 @@ func TestRenderModeLogUsesModeReadUnderLock(t *testing.T) {
 		t.Fatalf("render mode log = %q, want the static to live change after the other save", line)
 	}
 }
+
+func TestSettingsReportAIPolicyDefault(t *testing.T) {
+	store := NewStore(testdb.Open(t), &testdb.Notifier{})
+	store.AIPolicyDefault = AIPolicyDefault{Search: false, AIInput: true, AITrain: true}
+	ctx := t.Context()
+
+	got, err := store.Get(ctx)
+	if err != nil || got.AIPolicyDefault != store.AIPolicyDefault {
+		t.Fatalf("get ai_policy_default = %+v, %v; want %+v", got.AIPolicyDefault, err, store.AIPolicyDefault)
+	}
+	got, err = store.Put(ctx, uuid.New(), Input{AgentSettings: &AgentSettings{AIPolicy: AIPolicy{AITrain: new(false)}}})
+	if err != nil || got.AIPolicyDefault != store.AIPolicyDefault {
+		t.Fatalf("put ai_policy_default = %+v, %v; want %+v", got.AIPolicyDefault, err, store.AIPolicyDefault)
+	}
+	if got.AgentSettings.AIPolicy.AITrain == nil || *got.AgentSettings.AIPolicy.AITrain {
+		t.Fatalf("stored ai_train = %v, want false over the default", got.AgentSettings.AIPolicy.AITrain)
+	}
+}
