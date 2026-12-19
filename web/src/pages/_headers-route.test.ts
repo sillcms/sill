@@ -73,4 +73,6 @@ test("a page a language shows by fallback gets the entry's block, as server mode
   const signal = "Content-Signal: search=yes, ai-input=yes, ai-train=no";
   expect(file).toContain(`/blog/no-training/\n  ${signal}`);
   expect(file).toContain(`/de/blog/no-training/\n  ${signal}`);
+  // Static mode builds no Markdown copy for the fallback page, so it gets no block.
+  expect(file).not.toContain("/de/blog/no-training.md");
 });

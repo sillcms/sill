@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { getViteConfig } from "astro/config";
+import { experimental_AstroContainer } from "astro/container";
+import type { AstroComponentFactory } from "astro/runtime/server/index.js";
+import { createServer, type ViteDevServer } from "vite";
 import type { EntryAIUsage } from "./lib/aipolicy";
 import type { Entry } from "./lib/cms";
 import { markdownCopyResponse } from "./pages/[...path].md";
@@ -82,8 +85,36 @@ test("the .md route hands an overriding entry's ai_usage to the middleware", asy
   expect(await markdownSignal({})).toBe(siteSignal);
 });
 
-// The page route is an .astro file, which bun cannot render, so its assignment is read from source.
-test("the page route hands the entry's ai_usage to the middleware", () => {
-  const page = readFileSync(new URL("./pages/[...path].astro", import.meta.url), "utf8");
-  expect(page).toContain("Astro.locals.entryAIUsage = entry.seo.ai_usage;");
+// The real .astro route renders through Astro's container, loaded by a Vite dev server
+// because bun cannot compile .astro files itself.
+let vite: ViteDevServer;
+let pageRoute: AstroComponentFactory;
+let container: experimental_AstroContainer;
+beforeAll(async () => {
+  const config = await getViteConfig({ appType: "custom", logLevel: "silent", server: { middlewareMode: true } })({ command: "serve", mode: "test" });
+  vite = await createServer(config);
+  const route = await vite.ssrLoadModule("/src/pages/[...path].astro");
+  if (!isComponent(route.default)) throw new Error("the page route has no default component");
+  pageRoute = route.default;
+  container = await experimental_AstroContainer.create({ astroConfig: { site: "https://example.test" } });
+});
+afterAll(() => vite.close());
+
+function isComponent(value: unknown): value is AstroComponentFactory {
+  return typeof value === "function";
+}
+
+async function pageSignal(usage: EntryAIUsage): Promise<string | null> {
+  served = post(usage);
+  const locals: App.Locals = {};
+  const request = new Request("https://example.test/blog/no-training/");
+  const response = await withSiteHeaders(locals, () => container.renderToResponse(pageRoute, { request, params: { path: "blog/no-training" }, locals }));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("text/html");
+  return response.headers.get("Content-Signal");
+}
+
+test("the page route hands the entry's ai_usage to the middleware", async () => {
+  expect(await pageSignal({ ai_train: false })).toBe("search=yes, ai-input=yes, ai-train=no");
+  expect(await pageSignal({})).toBe(siteSignal);
 });

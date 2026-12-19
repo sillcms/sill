@@ -16,18 +16,19 @@ export async function headersResponse(): Promise<Response> {
   const mirrors = surfaceOn(settings, "markdown_copies");
   const pages: PageAIPolicy[] = [];
   // Pages a language shows by fallback carry the shown entry's override, as in server mode.
+  // Static mode builds no Markdown copy for a fallback page, so only its HTML page gets a block.
   const shown = [
-    ...staticEntryPaths(all, langs, settings),
+    ...staticEntryPaths(all, langs, settings).map(({ entry, path }) => ({ entry, path, fallback: false })),
     ...fallbackEntryPaths(all, langs, settings).flatMap(({ entry, path }) => {
       const found = findShown(all, entry, langs, settings);
-      return found ? [{ entry: found, path }] : [];
+      return found ? [{ entry: found, path, fallback: true }] : [];
     }),
   ];
-  for (const { entry, path } of shown) {
+  for (const { entry, path, fallback } of shown) {
     if (!hasAIUsage(entry.seo.ai_usage)) continue;
     const policy = entryAIPolicy(site.policy, entry.seo.ai_usage);
     pages.push({ path, policy });
-    const mirror = mirrors ? markdownMirrorPath(path) : "";
+    const mirror = mirrors && !fallback ? markdownMirrorPath(path) : "";
     if (mirror) pages.push({ path: mirror, policy });
   }
   return new Response(staticHeaders(site.policy, noindex, pages), {
