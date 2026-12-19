@@ -76,7 +76,8 @@ describe('seoProblems', () => {
     expect(inherited.map((p) => p.message)).toEqual(['This entry is hidden from search engines']);
     expect(inherited[0]?.hint).toContain('content type');
     expect(messages({ robots: 'index', typeNoindex: true })).toEqual([]);
-    expect(messages({ robots: '', typeNoindex: undefined })).toEqual([]);
+    expect(messages({ robots: '', typeNoindex: undefined })).toEqual(['Search visibility not confirmed']);
+    expect(messages({ robots: 'index', typeNoindex: undefined })).toEqual([]);
   });
 
   test('a cover image without alt text is listed', () => {

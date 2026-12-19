@@ -71,7 +71,7 @@ export function seoProblems(input: SeoCheckInput): SeoProblem[] {
       out.push({
         id: 'share-image',
         message: 'Share image not confirmed',
-        hint: 'Your role cannot see the site default image. Choose one here, or add a cover image.',
+        hint: 'The site default image could not be confirmed. Choose one here, or add a cover image.',
         field: 'seo-share-image',
       });
     } else {
@@ -98,6 +98,12 @@ export function seoProblems(input: SeoCheckInput): SeoProblem[] {
       id: 'noindex',
       message: 'This entry is hidden from search engines',
       hint: 'Its content type is set to noindex in Settings. Give this entry its own robots value to override that.',
+    });
+  } else if (input.robots.trim() === '' && input.typeNoindex === undefined) {
+    out.push({
+      id: 'noindex',
+      message: 'Search visibility not confirmed',
+      hint: "This entry follows its content type's search setting, which could not be checked. Give it its own robots value to be sure.",
     });
   } else if (hiddenFromSearch(input.robots)) {
     out.push({
