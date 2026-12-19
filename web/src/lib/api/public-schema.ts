@@ -394,7 +394,7 @@ export interface components {
             };
         };
         PublicSiteSettings: {
-            agent_settings: components["schemas"]["AgentSettings"];
+            agent_settings?: components["schemas"]["AgentSettings"];
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
             default_share_image?: string;
             google_site_verification?: string;

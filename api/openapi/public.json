@@ -1326,7 +1326,6 @@
       "PublicSiteSettings": {
         "type": "object",
         "required": [
-          "agent_settings",
           "analytics",
           "languages"
         ],

@@ -181,7 +181,7 @@ type Public struct {
 	RenderMode             string                    `json:"-"`
 	LanguageFallback       LanguageFallback          `json:"language_fallback"`
 	Languages              map[string]PublicLanguage `json:"languages"`
-	AgentSettings          AgentSettings             `json:"agent_settings"`
+	AgentSettings          *AgentSettings            `json:"agent_settings,omitempty"`
 }
 
 type PublicLanguage struct {
@@ -393,6 +393,8 @@ func checkText(s string, limit int, field string) error {
 type Store struct {
 	pool   *pgxpool.Pool
 	notify deploy.PublicChangeNotifier
+	// agentSettingsWarned keeps a corrupted out-of-band value from logging on every read.
+	agentSettingsWarned sync.Once
 	// DefaultRenderMode applies while render_mode has never been saved; empty
 	// means RenderLive.
 	DefaultRenderMode string
@@ -696,6 +698,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	var google, bing *string
 	var shareKey, renderMode *string
 	var analyticsProvider, analyticsSiteID *string
+	var rawAgents []byte
 	t := &out.SEOTemplates
 	err := s.pool.QueryRow(ctx, `SELECT s.google_site_verification, s.bing_site_verification,
 			s.seo_title_template, s.seo_description_template, s.seo_category_title_template, s.seo_category_description_template,
@@ -712,11 +715,24 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
 		&out.LanguageFallback.Post, &out.LanguageFallback.Page,
-		&analyticsProvider, &analyticsSiteID, &out.AgentSettings)
+		&analyticsProvider, &analyticsSiteID, &rawAgents)
 	if errors.Is(err, pgx.ErrNoRows) {
 		out.LanguageFallback = LanguageFallback{Post: FallbackHide, Page: FallbackHide}
+		out.AgentSettings = &AgentSettings{AICrawlers: map[string]string{}}
 	} else if err != nil {
 		return out, err
+	} else {
+		agents := AgentSettings{}
+		if err := json.Unmarshal(rawAgents, &agents); err != nil {
+			s.agentSettingsWarned.Do(func() {
+				logging.FromContext(ctx).WarnContext(ctx, "stored agent settings ignored", "event", "settings.agent_settings_invalid", "err", err)
+			})
+		} else {
+			if agents.AICrawlers == nil {
+				agents.AICrawlers = map[string]string{}
+			}
+			out.AgentSettings = &agents
+		}
 	}
 	out.RenderMode = s.renderMode(renderMode)
 	out.GoogleSiteVerification = deref(google)
@@ -726,9 +742,6 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	}
 	if analyticsProvider != nil && analyticsSiteID != nil {
 		out.Analytics = &PublicAnalytics{Provider: *analyticsProvider, SiteID: *analyticsSiteID}
-	}
-	if out.AgentSettings.AICrawlers == nil {
-		out.AgentSettings.AICrawlers = map[string]string{}
 	}
 	rows, err := s.pool.Query(ctx, `SELECT s.lang, s.site_name, s.tagline, s.description, e.type, e.slug
 		FROM site_language_settings s
