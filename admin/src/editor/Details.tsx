@@ -34,12 +34,14 @@ export function Details({
   onSlugEdit,
   onSchedule,
   canPickTags,
+  onCoverPick,
 }: {
   entry: Entry;
   slugHelp: string;
   onSlugEdit: () => void;
   onSchedule: (() => void) | undefined;
   canPickTags: boolean;
+  onCoverPick?: (cover: { id: string; alt: string } | null) => void;
 }) {
   const {
     register,
@@ -167,6 +169,7 @@ export function Details({
         title="Cover image"
         onPick={(m) => {
           setCover({ url: m.url, name: m.filename });
+          onCoverPick?.({ id: m.id, alt: m.alt });
           setValue('cover_media_id', m.id, { shouldDirty: true });
         }}
       />

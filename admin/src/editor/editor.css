@@ -453,6 +453,86 @@
   color: var(--err);
 }
 
+/* The SEO tab's "N things to fix" banner. A real border, not a shadow, so it
+   still shows in forced colors. */
+.ed-seo-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-bd);
+  border-radius: var(--r-lg);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: var(--text-sm);
+}
+
+.ed-seo-checks[data-tone='ok'] {
+  border-color: var(--ok-bd);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.ed-seo-checks-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.ed-seo-checks-title svg {
+  flex: none;
+}
+
+.ed-seo-checks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ed-seo-check {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-items: flex-start;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 6px 4px 24px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+button.ed-seo-check {
+  cursor: pointer;
+}
+
+button.ed-seo-check:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+button.ed-seo-check:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+.ed-seo-check-msg {
+  font-weight: 500;
+}
+
+.ed-seo-check-hint {
+  color: var(--ink2);
+  font-size: var(--text-xs);
+}
+
 .ed-serp {
   display: flex;
   flex-direction: column;

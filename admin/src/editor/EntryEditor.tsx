@@ -102,6 +102,7 @@ export function EntryEditor({
   const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
   const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
   const timeZonePhrase = site.data?.timezone ? 'the site time zone' : session.data?.time_zone ? 'your time zone' : 'the browser time zone';
+  const [pickedCover, setPickedCover] = useState<{ id: string; alt: string } | null>(null);
   const [cancellingSchedule, setCancellingSchedule] = useState(false);
   const [conflict, setConflict] = useState(false);
   // flush() checks for a conflict after awaiting a save, before a re-render
@@ -773,6 +774,7 @@ export function EntryEditor({
               onSlugEdit={() => setSlugFollows(false)}
               onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
               canPickTags={session.data ? canPickTags(session.data) : false}
+              onCoverPick={setPickedCover}
             />
             <hr className="ed-hr" />
             <span id="body-label" className="visually-hidden">
@@ -809,6 +811,7 @@ export function EntryEditor({
 
         <SidePanel
           entry={entry}
+          pickedCover={pickedCover}
           tab={tab}
           onTab={setTab}
           open={panelOpen}
