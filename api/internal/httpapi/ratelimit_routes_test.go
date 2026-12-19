@@ -1,19 +1,24 @@
 package httpapi_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/testdb"
 )
 
 // searchCall sends a public search as client, a forwarded address.
@@ -74,7 +79,7 @@ func TestPublicSearchLimitZeroIsOff(t *testing.T) {
 }
 
 func TestAdminSearchAndEntrySavesAreLimitedPerUser(t *testing.T) {
-	app, _ := newApp(t, func(d *httpapi.Deps) { d.AdminSearchRate = 2; d.EntrySaveRate = 3 })
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.AdminSearchRate = 2; d.EntrySaveRate = 3 })
 	// A search without q is a 422 after the limiter, so the test needs no media store.
 	for i := range 2 {
 		if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/search", adminToken, ""); status != http.StatusUnprocessableEntity {
@@ -100,5 +105,92 @@ func TestAdminSearchAndEntrySavesAreLimitedPerUser(t *testing.T) {
 		if status, _ := request(t, app, call.method, call.path, adminToken, `{}`); status != http.StatusTooManyRequests {
 			t.Fatalf("%s %s past the limit = %d, want 429", call.method, call.path, status)
 		}
+	}
+	// A changed body does not reset the count.
+	if status, _ := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken, `{"title":"other"}`); status != http.StatusTooManyRequests {
+		t.Fatalf("save with another body past the limit = %d, want 429", status)
+	}
+	// Another user has their own count.
+	second, _, err := auth.NewStore(pool).CreateToken(t.Context(), testdb.User(t, pool, "administrator"), "second", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/search", second, ""); status != http.StatusUnprocessableEntity {
+		t.Fatalf("second user's admin search = %d, want 422 (not limited)", status)
+	}
+	for _, call := range calls {
+		if status, _ := request(t, app, call.method, call.path, second, `{}`); status == http.StatusTooManyRequests {
+			t.Fatalf("second user's %s %s refused by the first user's count", call.method, call.path)
+		}
+	}
+}
+
+// frontDoorFor puts a front door in front of the API app. trusted lists the
+// proxies whose X-Forwarded-For the front door believes.
+func frontDoorFor(t *testing.T, app *fiber.App, trusted ...string) *fiber.App {
+	t.Helper()
+	api := httptest.NewServer(adaptor.FiberApp(app))
+	t.Cleanup(api.Close)
+	door, err := sitecache.NewApp(sitecache.Config{
+		Origin:         "http://renderer.invalid",
+		APIOrigin:      api.URL,
+		Cache:          sitecache.NewMemoryStore(1 << 20),
+		Timeout:        5 * time.Second,
+		TrustedProxies: trusted,
+	})
+	if err != nil {
+		t.Fatalf("front door: %v", err)
+	}
+	return door
+}
+
+// Every request the front door forwards comes from the front door's own
+// address, so the API must count the visitor the front door resolved.
+func TestPublicSearchBehindTheFrontDoorCountsEachVisitor(t *testing.T) {
+	apiTrusted, err := sitecache.ParseTrustedProxies([]string{"127.0.0.1/32"}) // the front door's address as the API sees it
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.PublicSearchRate = 2; d.TrustedProxies = apiTrusted })
+	base := searchPath(t, pool)
+	n := 0
+	search := func(door *fiber.App, visitor string) int {
+		t.Helper()
+		n++ // a new query each time, so the front door's cache never answers
+		req := httptest.NewRequest(http.MethodGet, base+"x"+strconv.Itoa(n), nil)
+		if visitor != "" {
+			req.Header.Set("X-Forwarded-For", visitor)
+		}
+		resp, err := door.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// app.Test connects from 0.0.0.0, which this front door trusts.
+	door := frontDoorFor(t, app, "0.0.0.0/32")
+	for _, visitor := range []string{"203.0.113.1", "203.0.113.2"} {
+		for i := range 2 {
+			if status := search(door, visitor); status != http.StatusOK {
+				t.Fatalf("visitor %s search %d = %d, want 200: visitors must not share a bucket", visitor, i+1, status)
+			}
+		}
+	}
+	if status := search(door, "203.0.113.1"); status != http.StatusTooManyRequests {
+		t.Fatalf("visitor 1's third search = %d, want 429", status)
+	}
+
+	// A front door that trusts no proxy ignores X-Forwarded-For from its
+	// client, so a spoofed address does not buy a new bucket.
+	open := frontDoorFor(t, app)
+	for i := range 2 {
+		if status := search(open, fmt.Sprintf("198.51.100.%d", i+1)); status != http.StatusOK {
+			t.Fatalf("untrusted client search %d = %d, want 200", i+1, status)
+		}
+	}
+	if status := search(open, "198.51.100.99"); status != http.StatusTooManyRequests {
+		t.Fatalf("third search with a fresh spoofed address = %d, want 429", status)
 	}
 }

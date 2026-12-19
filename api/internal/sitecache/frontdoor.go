@@ -1274,7 +1274,10 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	}
 	req.Header.Set("X-Forwarded-Host", c.Host())
 	req.Header.Set("X-Forwarded-Proto", c.Scheme())
-	if ip := c.IP(); ip != "" {
+	// The visitor behind this door's trusted proxies, not the proxy itself, so
+	// the API's per-client limits count each visitor on their own. An address
+	// the visitor sends in X-Forwarded-For counts only for a trusted peer.
+	if ip := publicAPIClientIP(c, d.trustedProxies); ip != "" && ip != "unknown" {
 		req.Header.Set("X-Forwarded-For", ip)
 	}
 

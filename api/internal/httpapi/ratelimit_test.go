@@ -95,6 +95,7 @@ func TestLimitByZeroTurnsTheLimitOff(t *testing.T) {
 // admin/src/autosave.ts), so five minutes of steady typing is 150 saves.
 func TestDefaultEntrySaveLimitHoldsForFiveMinutesOfAutosaves(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ENTRY_SAVE_RATE", "")
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -107,5 +108,29 @@ func TestDefaultEntrySaveLimitHoldsForFiveMinutesOfAutosaves(t *testing.T) {
 			t.Fatalf("autosave %d at %s was refused", i+1, now.Format("15:04:05"))
 		}
 		now = now.Add(2 * time.Second)
+	}
+}
+
+func TestLimitByResetHeadersFollowTheClockAndReplenishAtExpiry(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	l := newRateLimiter(2)
+	l.Now = func() time.Time { return now }
+	app := limitedApp(t, l)
+
+	if r := hit(t, app, ""); r.StatusCode != http.StatusOK || r.Header.Get("RateLimit-Reset") != "60" {
+		t.Fatalf("first = %d reset %q, want 200 and 60", r.StatusCode, r.Header.Get("RateLimit-Reset"))
+	}
+	now = now.Add(20 * time.Second)
+	if r := hit(t, app, ""); r.StatusCode != http.StatusOK || r.Header.Get("RateLimit-Reset") != "40" || r.Header.Get("RateLimit-Remaining") != "0" {
+		t.Fatalf("second = %d reset %q remaining %q, want 200, 40 and 0", r.StatusCode, r.Header.Get("RateLimit-Reset"), r.Header.Get("RateLimit-Remaining"))
+	}
+	now = now.Add(10 * time.Second)
+	r := hit(t, app, "")
+	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") != "30" || r.Header.Get("RateLimit-Reset") != "30" {
+		t.Fatalf("refusal = %d Retry-After %q RateLimit-Reset %q, want 429, 30 and 30", r.StatusCode, r.Header.Get("Retry-After"), r.Header.Get("RateLimit-Reset"))
+	}
+	now = now.Add(30 * time.Second) // the window ends exactly now
+	if r := hit(t, app, ""); r.StatusCode != http.StatusOK || r.Header.Get("RateLimit-Remaining") != "1" || r.Header.Get("RateLimit-Reset") != "60" {
+		t.Fatalf("first at reset = %d remaining %q reset %q, want 200, 1 and 60", r.StatusCode, r.Header.Get("RateLimit-Remaining"), r.Header.Get("RateLimit-Reset"))
 	}
 }

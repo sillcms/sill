@@ -16,7 +16,18 @@ type RateLimiter struct {
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
+	// maxKeys caps live buckets. Client keys come from request addresses, so a
+	// flood of fresh ones must not grow the map.
+	maxKeys   int
+	lastSweep time.Time
+	// overflow is shared by every new key while buckets is full, so a flood of
+	// fresh keys is limited as one client and evicts nobody's count.
+	overflow *bucket
 }
+
+// rateLimiterMaxKeys is the live-key cap, the same as the front door's public
+// API limiter.
+const rateLimiterMaxKeys = 100_000
 
 type bucket struct {
 	count int
@@ -24,7 +35,7 @@ type bucket struct {
 }
 
 func NewRateLimiter(maxAttempts int, window time.Duration) *RateLimiter {
-	return &RateLimiter{Max: maxAttempts, Window: window, buckets: map[string]*bucket{}}
+	return &RateLimiter{Max: maxAttempts, Window: window, buckets: map[string]*bucket{}, maxKeys: rateLimiterMaxKeys}
 }
 
 // RateLimitDecision is the state of one fixed window after counting an attempt.
@@ -44,15 +55,25 @@ func (l *RateLimiter) Decide(key string) RateLimitDecision {
 	if l.Now != nil {
 		now = l.Now()
 	}
-	if len(l.buckets) > 10000 {
+	// Expired buckets are swept at most once per window, so the scan cost does
+	// not depend on how many requests arrive.
+	if now.Sub(l.lastSweep) >= max(l.Window, time.Second) {
 		for k, b := range l.buckets {
 			if !now.Before(b.reset) {
 				delete(l.buckets, k)
 			}
 		}
+		l.lastSweep = now
 	}
 	b, ok := l.buckets[key]
-	if !ok || !now.Before(b.reset) {
+	if !ok && len(l.buckets) >= l.maxKeys {
+		// Full of live keys: new ones share the overflow bucket.
+		b = l.overflow
+		if b == nil || !now.Before(b.reset) {
+			b = &bucket{reset: now.Add(l.Window)}
+			l.overflow = b
+		}
+	} else if !ok || !now.Before(b.reset) {
 		b = &bucket{reset: now.Add(l.Window)}
 		l.buckets[key] = b
 	}
