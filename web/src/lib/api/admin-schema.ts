@@ -2110,6 +2110,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/seo-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Site check: SEO and AI-answer flags
+         * @description Published entries whose served page hurts search or AI answers, newest first, each with its flag codes. Drafts, scheduled, private and trashed entries never appear. The flags follow what the renderer serves: SEO title and description after type templates, the excerpt and the language's default description; the share image after the cover and the site default; sitemap and llms.txt membership. seo_title_long and seo_description_long mean longer than 60 and 160 characters. image_alt_missing lists the media ids of body images with no alt text. total counts the flagged entries matching every filter; checked and summary cover all published entries matching lang and type. limit defaults to 50 and is clamped to 100. Needs entries:read.
+         */
+        get: operations["getSeoCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/exports": {
         parameters: {
             query?: never;
@@ -3752,6 +3772,21 @@ export interface components {
             to: string;
             visitors: number;
             pageviews: number;
+        };
+        SeoCheckEntry: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            lang: string;
+            /** @enum {string} */
+            type: "post" | "page";
+            flags: components["schemas"]["SeoCheckFlag"][];
+        };
+        SeoCheckFlag: {
+            /** @enum {string} */
+            code: "seo_title_missing" | "seo_title_long" | "seo_description_missing" | "seo_description_long" | "excerpt_missing" | "image_alt_missing" | "share_image_missing" | "not_in_sitemap" | "not_in_llms_txt" | "noindex_linked_from_menu";
+            /** @description Media items behind image_alt_missing; absent for other codes */
+            media_ids?: string[];
         };
         AnalyticsSummary: {
             current: components["schemas"]["AnalyticsPeriod"];
@@ -10678,6 +10713,52 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSeoCheck: {
+        parameters: {
+            query?: {
+                /** @description Only entries with this flag */
+                flag?: "seo_title_missing" | "seo_title_long" | "seo_description_missing" | "seo_description_long" | "excerpt_missing" | "image_alt_missing" | "share_image_missing" | "not_in_sitemap" | "not_in_llms_txt" | "noindex_linked_from_menu";
+                /** @description Only entries in this language */
+                lang?: string;
+                /** @description Only entries of this type */
+                type?: "post" | "page";
+                /** @description Rows to return; default 50, at most 100 */
+                limit?: number;
+                /** @description Flagged entries to skip */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SeoCheckEntry"][];
+                        /** @description Flagged entries matching every filter */
+                        total: number;
+                        /** @description Published entries checked (lang and type filters only) */
+                        checked: number;
+                        /** @description Entries per flag code among the checked entries; every code is present */
+                        summary: {
+                            [key: string]: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -188,6 +188,7 @@ func New(d Deps) *fiber.App {
 	registerTranslationRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
 	registerAnalyticsReportRoutes(adm, d)
+	registerSeoCheckRoutes(adm, d)
 	registerBackupRoutes(adm, d)
 	registerExportRoutes(adm, d)
 	registerImportRoutes(adm, d)

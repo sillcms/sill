@@ -70,6 +70,7 @@ GET /api/v1/admin/integrations/analytics 2
 GET /api/v1/admin/integrations/analytics/status 2
 GET /api/v1/admin/analytics/summary 2
 GET /api/v1/admin/analytics/top-pages 2
+GET /api/v1/admin/seo-check 2
 GET /api/v1/admin/backups 2
 GET /api/v1/admin/backups/status 2
 GET /api/v1/admin/backups/drills 2

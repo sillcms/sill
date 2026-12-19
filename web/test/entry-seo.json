@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "own SEO fields win over templates and fallbacks",
+      "settings": {
+        "seo_templates": { "post": { "title": "%title% | %site%", "description": "Read %description%", "noindex": true }, "page": { "title": "", "description": "", "noindex": false } },
+        "default_share_image": "/media/default.png",
+        "languages": { "en": { "site_name": "Sill", "description": "Language default" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hello", "excerpt": "The excerpt", "cover_url": "/media/cover.png", "seo": { "title": "Own title", "description": "Own description", "robots": "index, follow", "og_image": "/media/own.png" } },
+      "want": { "title": "Own title", "description": "Own description", "robots": "index, follow", "og_image": "/media/own.png", "noindex": false }
+    },
+    {
+      "name": "type templates render with the excerpt and site name",
+      "settings": {
+        "seo_templates": { "post": { "title": "%title% | %site%", "description": "Read: %description% %unknown%", "noindex": false }, "page": { "title": "", "description": "", "noindex": false } },
+        "default_share_image": "",
+        "languages": { "en": { "site_name": "Sill", "description": "Language default" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hello", "excerpt": "The excerpt", "cover_url": "", "seo": { "title": "", "description": "", "robots": "", "og_image": "" } },
+      "want": { "title": "Hello | Sill", "description": "Read: The excerpt %unknown%", "robots": "", "og_image": "", "noindex": false }
+    },
+    {
+      "name": "no template falls back to the excerpt, the cover and the type's noindex",
+      "settings": {
+        "seo_templates": { "post": { "title": "", "description": "", "noindex": false }, "page": { "title": "", "description": "", "noindex": true } },
+        "default_share_image": "/media/default.png",
+        "languages": { "en": { "site_name": "Sill", "description": "Language default" } }
+      },
+      "entry": { "type": "page", "lang": "en", "title": "About", "excerpt": "About us", "cover_url": "/media/cover.png", "seo": { "title": "", "description": "", "robots": "", "og_image": "" } },
+      "want": { "title": "About", "description": "About us", "robots": "noindex", "og_image": "/media/cover.png", "noindex": true }
+    },
+    {
+      "name": "blank text falls back to the language description and the default share image",
+      "settings": {
+        "seo_templates": { "post": { "title": "", "description": "", "noindex": false }, "page": { "title": "", "description": "", "noindex": false } },
+        "default_share_image": "/media/default.png",
+        "languages": { "en": { "site_name": "Sill", "description": "Language default" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hello", "excerpt": "  ", "cover_url": "", "seo": { "title": " ", "description": "  ", "robots": " ", "og_image": "" } },
+      "want": { "title": "Hello", "description": "Language default", "robots": "", "og_image": "/media/default.png", "noindex": false }
+    },
+    {
+      "name": "nothing to fall back on serves no description or share image",
+      "settings": {
+        "seo_templates": { "post": { "title": "", "description": "", "noindex": false }, "page": { "title": "", "description": "", "noindex": false } },
+        "default_share_image": "",
+        "languages": { "en": { "site_name": "", "description": "" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hello", "excerpt": "", "cover_url": "", "seo": { "title": "", "description": "", "robots": "", "og_image": "" } },
+      "want": { "title": "Hello", "description": "", "robots": "", "og_image": "", "noindex": false }
+    },
+    {
+      "name": "an entry's own robots wins over its type's noindex, and noindex matches in any case",
+      "settings": {
+        "seo_templates": { "post": { "title": "", "description": "", "noindex": false }, "page": { "title": "", "description": "", "noindex": true } },
+        "default_share_image": "",
+        "languages": { "en": { "site_name": "Sill", "description": "" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hidden", "excerpt": "", "cover_url": "", "seo": { "title": "", "description": "", "robots": "NOINDEX, follow", "og_image": "" } },
+      "want": { "title": "Hidden", "description": "", "robots": "NOINDEX, follow", "og_image": "", "noindex": true }
+    }
+  ]
+}
