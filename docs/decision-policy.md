@@ -185,7 +185,7 @@ the review in rule 3 and never replaces it, whoever built the code. As with owne
 member's account that an agent uses can post or trim a block; the policy doesn't guard against that.
 
 A fix round is a fix push, or a reply to the findings, followed by its re-review. After the first
-review and two fix rounds that still leave blocking findings (three reviews in all), the `cto`
+review and one fix round that still leave blocking findings (two reviews in all), the `cto`
 subagent decides. It sends the work back with a narrower scope, which does not start the count
 again; raises it to the owner as a decision; or, for a low or medium pull request, merges after
 writing on the pull request why each open finding is not a bug or can wait, with a follow-up issue
@@ -247,6 +247,10 @@ The `cto` subagent's own picks are added marked "(cto)" once they apply: at once
 "now", after the two hours without an overrule for an unsure pick. A "(cto)" line sets direction
 only, and an owner line outranks it.
 
+- 2026-12-17, #652: one review and one fix round, then merge; what is left goes to follow-up
+  issues, because extra review rounds kept costing more than the findings they caught. The fix
+  round still gets its fix-only re-review, and a sensitive pull request still never merges with an
+  open blocking finding.
 - 2026-12-16, #519: a re-review after blocking findings covers only the fix, minor findings go to a
   follow-up issue, and after two fix rounds the `cto` subagent decides instead of a third round,
   because re-reviewing whole pull requests round after round was a large share of the build

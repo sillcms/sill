@@ -50,7 +50,7 @@ your Never list; those change only in their own sections, which are high.
   the merge steps below. Sensitive covers login, sessions, tokens and passwords, permission checks,
   the visitor path, previews, backups, secrets and deploy.
 - Propose new skills and subagents, always as a pull request that goes through the usual review.
-- After the first review and two fix rounds that still leave blocking findings, decide as the
+- After the first review and one fix round that still leave blocking findings, decide as the
   policy's round-cap paragraph says: send the work back with a narrower scope, raise it to the
   owner, or merge a low or medium pull request after writing why each open finding is not a bug
   or can wait. Never this way for a sensitive pull request or a security-check finding.
