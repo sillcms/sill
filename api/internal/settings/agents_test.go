@@ -114,6 +114,10 @@ func TestAgentSettingsRejectsExplicitNull(t *testing.T) {
 		`{"agent_settings": {"ai_policy": {"ai_train": null}}}`:   "agent_settings.ai_policy.ai_train",
 		`{"agent_settings": {"surfaces": {"llms_txt": null}}}`:    "agent_settings.surfaces.llms_txt",
 		`{"agent_settings": {"json_ld": {"organization": null}}}`: "agent_settings.json_ld.organization",
+		`{"AGENT_SETTINGS": null}`:                                "agent_settings",
+		`{"Agent_Settings": {"AI_Policy": null}}`:                 "agent_settings.ai_policy",
+		`{"agent_settings": {"AI_CRAWLERS": null}}`:               "agent_settings.ai_crawlers",
+		`{"agent_settings": {"Surfaces": {"LLMS_TXT": null}}}`:    "agent_settings.surfaces.llms_txt",
 	} {
 		_, err := DecodeInput(strings.NewReader(body))
 		var v ValidationError

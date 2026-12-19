@@ -82,13 +82,22 @@ func (a *AgentSettings) normalize() error {
 
 // rejectAgentNulls fails on an explicit null for agent_settings or any of its
 // members. Decoding turns null into an empty value, which a PUT would store
-// over the whole configuration; only omitting a field keeps what is stored.
+// over the whole configuration. Keys are matched with strings.EqualFold, the
+// rule encoding/json uses for struct fields, so a differently cased key
+// cannot slip past the check and still reach the struct.
 func rejectAgentNulls(body []byte) error {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(body, &top) != nil {
 		return nil
 	}
-	return rejectNulls("agent_settings", top["agent_settings"], 3)
+	for name, raw := range top {
+		if strings.EqualFold(name, "agent_settings") {
+			if err := rejectNulls("agent_settings", raw, 3); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // rejectNulls checks raw, a value at path, and descends depth object levels.
@@ -97,7 +106,10 @@ func rejectNulls(path string, raw json.RawMessage, depth int) error {
 		return nil
 	}
 	if string(bytes.TrimSpace(raw)) == "null" {
-		return ValidationError{Msg: path + " must not be null; omit it to keep the stored value", Field: path}
+		if path == "agent_settings" {
+			return ValidationError{Msg: "agent_settings must not be null; omit agent_settings entirely to keep the stored settings, or send the complete object to replace them", Field: path}
+		}
+		return ValidationError{Msg: path + " must not be null; a supplied agent_settings replaces all stored agent settings, so send every member with a value", Field: path}
 	}
 	if depth == 0 {
 		return nil
@@ -107,14 +119,16 @@ func rejectNulls(path string, raw json.RawMessage, depth int) error {
 		return nil
 	}
 	for name, v := range obj {
-		if name == "ai_crawlers" {
+		// Report the canonical lower-case field name whatever the key's case.
+		canon := strings.ToLower(name)
+		if canon == "ai_crawlers" {
 			// Rule names are user data; only the map itself must not be null.
-			if err := rejectNulls(path+"."+name, v, 0); err != nil {
+			if err := rejectNulls(path+"."+canon, v, 0); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := rejectNulls(path+"."+name, v, depth-1); err != nil {
+		if err := rejectNulls(path+"."+canon, v, depth-1); err != nil {
 			return err
 		}
 	}
