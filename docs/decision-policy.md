@@ -189,7 +189,7 @@ review and one fix round that still leave blocking findings (two reviews in all)
 subagent decides. For a low or medium pull request it merges after writing on the pull request
 why each open finding is not a bug or can wait, with a follow-up issue for each one that can wait;
 it sends the work back with a narrower scope (which does not start the count again) or raises it to
-the owner as a decision only when an open finding can't wait. This is the one case where rule 5 is met without the reviewer's
+the owner as a decision when an open finding can't wait or when this merge isn't allowed. This is the one case where rule 5 is met without the reviewer's
 agreement. An open blocking finding on a sensitive pull request, or from the security check, is
 never merged this way. A review with no verdict, or one that could not finish, is not a round.
 

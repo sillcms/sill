@@ -52,9 +52,9 @@ your Never list; those change only in their own sections, which are high.
 - Propose new skills and subagents, always as a pull request that goes through the usual review.
 - After the first review and one fix round that still leave blocking findings, decide as the
   policy's round-cap paragraph says: merge a low or medium pull request after writing why each
-  open finding is not a bug or can wait, with a follow-up issue for each; send the work back with a
-  narrower scope or raise it to the owner only when a finding can't wait. Never merge this way
-  for a sensitive pull request or a security-check finding.
+  open finding is not a bug or can wait, with a follow-up issue for each one that can wait; send the
+  work back with a narrower scope or raise it to the owner when a finding can't wait or this merge
+  isn't allowed. Never merge this way for a sensitive pull request or a security-check finding.
 
 ## Merge steps
 
