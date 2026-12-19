@@ -45,7 +45,9 @@ func (d *frontDoor) serveAPICatalog(c fiber.Ctx) error {
 		c.Set(fiber.HeaderAllow, "GET, HEAD")
 		return c.SendStatus(fiber.StatusMethodNotAllowed)
 	}
-	c.Set(fiber.HeaderCacheControl, apiDiscoveryCacheControl)
+	// The catalog follows the search_for_agents switch, so a shared cache must
+	// not keep an answer from before a settings save.
+	c.Set(fiber.HeaderCacheControl, "no-store")
 	c.Set(fiber.HeaderLink, apiCatalogLink)
 	c.Set(fiber.HeaderContentType, apiCatalogContentType)
 	if c.Method() == http.MethodHead {

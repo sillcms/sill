@@ -41,8 +41,11 @@ func TestAgentSearchThroughFrontDoorIsPublishedOnly(t *testing.T) {
 	for _, status := range []string{"draft", "scheduled", "private", "trash"} {
 		insertSearchEntry(t, pool, lang, status, word+" "+draftWord, "", "")
 	}
+	// The same word in a second active language must not leak into this one.
+	otherLang := publicAPILanguage(t, pool)
+	otherSlug := insertSearchEntry(t, pool, otherLang, "published", word, "", "")
 
-	search := func(q string) searchResponse {
+	search := func(lang, q string) searchResponse {
 		t.Helper()
 		resp, err := door.Test(httptest.NewRequest(http.MethodGet, "/.well-known/search?lang="+lang+"&q="+q, nil), fiber.TestConfig{Timeout: 10 * time.Second})
 		if err != nil {
@@ -60,10 +63,13 @@ func TestAgentSearchThroughFrontDoorIsPublishedOnly(t *testing.T) {
 		return got
 	}
 
-	if got := search(word); len(got.Data) != 1 || got.Data[0].Slug != visible {
+	if got := search(lang, word); len(got.Data) != 1 || got.Data[0].Slug != visible {
 		t.Fatalf("results = %+v, want only the published %s", got.Data, visible)
 	}
-	if got := search(draftWord); len(got.Data) != 0 {
+	if got := search(otherLang, word); len(got.Data) != 1 || got.Data[0].Slug != otherSlug {
+		t.Fatalf("%s results = %+v, want only its own entry %s", otherLang, got.Data, otherSlug)
+	}
+	if got := search(lang, draftWord); len(got.Data) != 0 {
 		t.Fatalf("unpublished titles found: %+v", got.Data)
 	}
 }

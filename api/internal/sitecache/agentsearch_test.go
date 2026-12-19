@@ -21,6 +21,12 @@ func newAgentSearchDoor(t *testing.T, upstream http.Handler, behavior *SiteBehav
 
 func catalogListsSearch(t *testing.T, app *fiber.App) bool {
 	t.Helper()
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		status, header, _ := request(t, app, method, apiCatalogPath, nil)
+		if status != http.StatusOK || header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s api-catalog = %d Cache-Control %q, want 200 no-store", method, status, header.Get("Cache-Control"))
+		}
+	}
 	status, _, body := request(t, app, http.MethodGet, apiCatalogPath, nil)
 	if status != http.StatusOK {
 		t.Fatalf("api-catalog = %d %s", status, body)
