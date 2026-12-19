@@ -247,6 +247,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET /api/v1/admin/integrations/analytics/status` | editor | Analytics connection status: `connected`, `provider`, `api_key_set` and `last_visit_at` (`null` until a sync has seen a visit). `api_key_set` only says `ANALYTICS_API_KEY` is configured; the key is never returned. Needs `integrations:read` |
 | `GET /api/v1/admin/analytics/summary` | editor | Visitors and page views for the last 7 days against the 7 before, with the change, from the totals the hourly sync stores (no provider call). `409` when no site is connected or `ANALYTICS_API_KEY` is not set. Needs `integrations:read` |
 | `GET /api/v1/admin/analytics/top-pages` | editor | The week's top pages as `{path, views}`, most viewed first, from the stored sync. `limit` defaults to 50, at most 100. `409` as for the summary. Needs `integrations:read` |
+| `GET /api/v1/admin/seo-check` | user | Site check: published entries whose page hurts search or AI answers, newest first, as `{id, title, lang, type, flags: [{code, media_ids?}]}`. Filters `flag`, `lang` and `type`; `limit` defaults to 50, at most 100, with `offset`. `total` counts the flagged entries matching every filter; `checked` and `summary` (entries per flag code) cover every published entry matching `lang` and `type`. Drafts, scheduled, private and trashed entries never appear, nor do entries in inactive languages. A caller who may not edit any entry sees only their own entries, in the list and in the counts. Needs `entries:read`. See [Site check flags](#site-check-flags) |
 | `GET/POST /api/v1/admin/exports` | administrator | Export run history, newest first (`limit` default 50, max 100, and `offset`); or start one from `{"format","types","langs","include_drafts","include_media"}`. `format` is `json` (JSON lines in the format `sill entries import` reads) or `wxr` (WordPress eXtended RSS). Trashed entries are never exported; drafts and private entries only with `include_drafts`. With `include_media` the file is a zip: `export.xml` for WXR or `entries.jsonl` plus `media.jsonl` for JSON, the used media files under `media/<storage key>`, and `manifest.json` with each file's size and SHA-256. Starting counts the matching entries per type and per language (`total`, `counts`) and answers `202`; `422` when nothing matches. Needs `exports:manage` |
 | `GET /api/v1/admin/exports/:id` | administrator | One run: `status` (`queued`, `running`, `succeeded`, `failed`), `progress` (entries written), `error` (why the last attempt failed), `expires_at` and `downloadable` |
 | `GET /api/v1/admin/exports/:id/download` | administrator | The export file as an attachment; `409` until the run has succeeded, `410` once it has expired (seven days after it finished). Files live in `EXPORT_DIR` |
@@ -345,6 +346,25 @@ instead of falling back to the media library. `width` and `height` are positive 
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.
+
+### Site check flags
+
+`GET /api/v1/admin/seo-check` judges what the public site serves, with the renderer's fallbacks applied:
+
+| Code | When |
+|---|---|
+| `seo_title_missing` | The page title is empty after the entry's SEO title, its type's title template and the entry title |
+| `seo_title_long` | That title is longer than 60 characters |
+| `seo_description_missing` | The meta description is empty after the entry's SEO description, its type's description template, the excerpt and the language's default description |
+| `seo_description_long` | That description is longer than 160 characters |
+| `excerpt_missing` | The entry has no excerpt |
+| `image_alt_missing` | A body image or gallery item has no alt text and is not decorative. An image block takes the media library's alt text for the entry's language; a gallery item does not. `media_ids` lists the media items |
+| `share_image_missing` | No share image after the entry's own, its cover and the site default |
+| `not_in_sitemap` | The entry is noindex (its own robots value, or its type's noindex default) |
+| `not_in_llms_txt` | `llms.txt` is switched off, the entry is not a page or one of its language's 50 newest posts, or Markdown copies are on and the entry has none (a page with slug `index` in a language without a URL prefix) |
+| `noindex_linked_from_menu` | The entry is noindex and a menu item links to it |
+
+Title templates use the language's site name, or `SITE_NAME` when the language has none. Unset, the API counts with `Sill`, the same default `web` uses. If you set a custom `SITE_NAME`, set the same value on both the `api` and `web` services, or the check counts title lengths against a different name than the pages serve.
 
 ### Redirect rules
 

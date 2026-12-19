@@ -1,0 +1,70 @@
+{
+  "cases": [
+    {
+      "name": "own SEO fields win over templates and fallbacks",
+      "settings": {
+        "seo_templates": { "post": { "title": "%title% | %site%", "description": "Read %description%", "noindex": true }, "page": { "title": "", "description": "", "noindex": false } },
+        "default_share_image": "/media/default.png",
+        "languages": { "en": { "site_name": "Sill", "description": "Language default" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hello", "excerpt": "The excerpt", "cover_url": "/media/cover.png", "seo": { "title": "Own title", "description": "Own description", "robots": "index, follow", "og_image": "/media/own.png" } },
+      "want": { "title": "Own title", "description": "Own description", "robots": "index, follow", "og_image": "/media/own.png", "noindex": false }
+    },
+    {
+      "name": "type templates render with the excerpt and site name",
+      "settings": {
+        "seo_templates": { "post": { "title": "%title% | %site%", "description": "Read: %description% %unknown%", "noindex": false }, "page": { "title": "", "description": "", "noindex": false } },
+        "default_share_image": "",
+        "languages": { "en": { "site_name": "Sill", "description": "Language default" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hello", "excerpt": "The excerpt", "cover_url": "", "seo": { "title": "", "description": "", "robots": "", "og_image": "" } },
+      "want": { "title": "Hello | Sill", "description": "Read: The excerpt %unknown%", "robots": "", "og_image": "", "noindex": false }
+    },
+    {
+      "name": "no template falls back to the excerpt, the cover and the type's noindex",
+      "settings": {
+        "seo_templates": { "post": { "title": "", "description": "", "noindex": false }, "page": { "title": "", "description": "", "noindex": true } },
+        "default_share_image": "/media/default.png",
+        "languages": { "en": { "site_name": "Sill", "description": "Language default" } }
+      },
+      "entry": { "type": "page", "lang": "en", "title": "About", "excerpt": "About us", "cover_url": "/media/cover.png", "seo": { "title": "", "description": "", "robots": "", "og_image": "" } },
+      "want": { "title": "About", "description": "About us", "robots": "noindex", "og_image": "/media/cover.png", "noindex": true }
+    },
+    {
+      "name": "blank text falls back to the language description and the default share image",
+      "settings": {
+        "seo_templates": { "post": { "title": "", "description": "", "noindex": false }, "page": { "title": "", "description": "", "noindex": false } },
+        "default_share_image": "/media/default.png",
+        "languages": { "en": { "site_name": "Sill", "description": "Language default" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hello", "excerpt": "  ", "cover_url": "", "seo": { "title": " ", "description": "  ", "robots": " ", "og_image": "" } },
+      "want": { "title": "Hello", "description": "Language default", "robots": "", "og_image": "/media/default.png", "noindex": false }
+    },
+    {
+      "name": "nothing to fall back on serves no description or share image",
+      "settings": {
+        "seo_templates": { "post": { "title": "", "description": "", "noindex": false }, "page": { "title": "", "description": "", "noindex": false } },
+        "default_share_image": "",
+        "languages": { "en": { "site_name": "", "description": "" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hello", "excerpt": "", "cover_url": "", "seo": { "title": "", "description": "", "robots": "", "og_image": "" } },
+      "want": { "title": "Hello", "description": "", "robots": "", "og_image": "", "noindex": false }
+    },
+    {
+      "name": "an entry's own robots wins over its type's noindex, and noindex matches in any case",
+      "settings": {
+        "seo_templates": { "post": { "title": "", "description": "", "noindex": false }, "page": { "title": "", "description": "", "noindex": true } },
+        "default_share_image": "",
+        "languages": { "en": { "site_name": "Sill", "description": "" } }
+      },
+      "entry": { "type": "post", "lang": "en", "title": "Hidden", "excerpt": "", "cover_url": "", "seo": { "title": "", "description": "", "robots": "NOINDEX, follow", "og_image": "" } },
+      "want": { "title": "Hidden", "description": "", "robots": "NOINDEX, follow", "og_image": "", "noindex": true }
+    },
+    {"name": "an empty stored site name takes the SITE_NAME fallback: a 55-character title becomes 62", "settings": {"seo_templates": {"post": {"title": "%title% | %site%", "description": "", "noindex": false}, "page": {"title": "", "description": "", "noindex": false}}, "default_share_image": "", "languages": {"en": {"site_name": "", "description": ""}}}, "entry": {"type": "post", "lang": "en", "title": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "excerpt": "", "cover_url": "", "seo": {"title": "", "description": "", "robots": "", "og_image": ""}}, "want": {"title": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA | Sill", "description": "", "robots": "", "og_image": "", "noindex": false}},
+    {"name": "an empty stored site name takes the SITE_NAME fallback: a 58-character title becomes 65", "settings": {"seo_templates": {"post": {"title": "%title% | %site%", "description": "", "noindex": false}, "page": {"title": "", "description": "", "noindex": false}}, "default_share_image": "", "languages": {"en": {"site_name": "", "description": ""}}}, "entry": {"type": "post", "lang": "en", "title": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "excerpt": "", "cover_url": "", "seo": {"title": "", "description": "", "robots": "", "og_image": ""}}, "want": {"title": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB | Sill", "description": "", "robots": "", "og_image": "", "noindex": false}},
+    {"name": "a byte order mark alone is blank text", "settings": {"seo_templates": {"post": {"title": "", "description": "", "noindex": false}, "page": {"title": "", "description": "", "noindex": false}}, "default_share_image": "/media/default.png", "languages": {"en": {"site_name": "Sill", "description": "Language default"}}}, "entry": {"type": "post", "lang": "en", "title": "Hello", "excerpt": "\ufeff", "cover_url": "", "seo": {"title": "\ufeff", "description": "\ufeff", "robots": "\ufeff", "og_image": "\ufeff"}}, "want": {"title": "Hello", "description": "Language default", "robots": "", "og_image": "/media/default.png", "noindex": false}},
+    {"name": "a next line character (U+0085) alone is text, as trim() keeps it", "settings": {"seo_templates": {"post": {"title": "", "description": "", "noindex": false}, "page": {"title": "", "description": "", "noindex": false}}, "default_share_image": "/media/default.png", "languages": {"en": {"site_name": "Sill", "description": "Language default"}}}, "entry": {"type": "post", "lang": "en", "title": "Hello", "excerpt": "\u0085", "cover_url": "", "seo": {"title": "\u0085", "description": "\u0085", "robots": "\u0085", "og_image": "\u0085"}}, "want": {"title": "\u0085", "description": "\u0085", "robots": "\u0085", "og_image": "\u0085", "noindex": false}}
+  ],
+  "site_name_fallback": "Sill",
+  "llms": {"languages": [{"code": "en", "url_prefix": "", "is_default": true, "direction": "ltr"}, {"code": "fr", "url_prefix": "fr", "is_default": false, "direction": "ltr"}], "cases": [{"name": "llms.txt lists every page and the newest 50 posts of each language", "settings": {"languages": {}}, "entries": [{"type": "post", "lang": "en", "slug": "en-post", "count": 51}, {"type": "post", "lang": "fr", "slug": "fr-post", "count": 1}, {"type": "page", "lang": "en", "slug": "about", "count": 1}], "excluded": ["en-post-51"]}, {"name": "a page without a Markdown copy is left out while Markdown copies are on", "settings": {"languages": {}}, "entries": [{"type": "page", "lang": "en", "slug": "index", "count": 1}, {"type": "page", "lang": "en", "slug": "about", "count": 1}], "excluded": ["index"]}, {"name": "with Markdown copies off the same page is linked as HTML", "settings": {"languages": {}, "agent_settings": {"surfaces": {"markdown_copies": false}}}, "entries": [{"type": "page", "lang": "en", "slug": "index", "count": 1}, {"type": "page", "lang": "en", "slug": "about", "count": 1}], "excluded": []}]}
+}

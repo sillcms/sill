@@ -87,11 +87,14 @@ type Config struct {
 	MCPPublicURL       string
 	SiteURL            string
 	SiteNoindex        bool
-	PublicAPIRate      int
-	TrustedProxies     []string
-	TokenMaxLifetime   time.Duration
-	SessionRetention   time.Duration
-	Environment        string
+	// SiteName is the renderer's fallback site name (SITE_NAME), used when a
+	// language has none of its own.
+	SiteName         string
+	PublicAPIRate    int
+	TrustedProxies   []string
+	TokenMaxLifetime time.Duration
+	SessionRetention time.Duration
+	Environment      string
 	// MailDriver is "" (no email), smtp or log.
 	MailDriver   string
 	SMTPHost     string
@@ -163,6 +166,7 @@ func Load() (Config, error) {
 		MCPPublicURL:       os.Getenv("MCP_PUBLIC_URL"),
 		SiteURL:            getenv("SITE_URL", "http://localhost:8080"),
 		SiteNoindex:        os.Getenv("SITE_NOINDEX") == "1",
+		SiteName:           getenv("SITE_NAME", "Sill"),
 		PublicAPIRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
 		Environment:        getenv("APP_ENV", "production"),

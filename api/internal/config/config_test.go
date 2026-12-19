@@ -313,6 +313,22 @@ func TestLoadReadsSiteNoindex(t *testing.T) {
 	}
 }
 
+func TestLoadReadsSiteName(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("SITE_NAME", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SiteName != "Sill" {
+		t.Fatalf("SiteName = %q with SITE_NAME unset, want Sill", cfg.SiteName)
+	}
+	t.Setenv("SITE_NAME", "Acme")
+	if cfg, err = Load(); err != nil || cfg.SiteName != "Acme" {
+		t.Fatalf("SiteName = %q, %v with SITE_NAME=Acme", cfg.SiteName, err)
+	}
+}
+
 func TestLoadReadsMCPPublicURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("MCP_PUBLIC_URL", "https://cms.example.com/mcp")

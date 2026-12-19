@@ -38,14 +38,16 @@ import (
 )
 
 type Deps struct {
-	Pool          *pgxpool.Pool
-	Store         *content.Store
-	Releases      *releases.Store
-	Redirects     *redirects.Store
-	Auth          *auth.Store
-	Deploys       *deploy.Notifier
-	DeployHooks   *deploy.HookStore
-	SiteURL       string
+	Pool        *pgxpool.Pool
+	Store       *content.Store
+	Releases    *releases.Store
+	Redirects   *redirects.Store
+	Auth        *auth.Store
+	Deploys     *deploy.Notifier
+	DeployHooks *deploy.HookStore
+	SiteURL     string
+	// SiteName is the renderer's fallback site name (SITE_NAME).
+	SiteName      string
 	Media         *media.Store
 	MediaMaxBytes int64
 	LogRequests   bool
@@ -188,6 +190,7 @@ func New(d Deps) *fiber.App {
 	registerTranslationRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
 	registerAnalyticsReportRoutes(adm, d)
+	registerSeoCheckRoutes(adm, d)
 	registerBackupRoutes(adm, d)
 	registerExportRoutes(adm, d)
 	registerImportRoutes(adm, d)

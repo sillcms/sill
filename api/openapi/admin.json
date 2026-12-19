@@ -7712,6 +7712,135 @@
         }
       }
     },
+    "/api/v1/admin/seo-check": {
+      "get": {
+        "operationId": "getSeoCheck",
+        "summary": "Site check: SEO and AI-answer flags",
+        "description": "Published entries whose served page hurts search or AI answers, newest first, each with its flag codes. Drafts, scheduled, private and trashed entries never appear. The flags follow what the renderer serves: SEO title and description after type templates, the excerpt and the language's default description; the share image after the cover and the site default; sitemap and llms.txt membership. seo_title_long and seo_description_long mean longer than 60 and 160 characters. image_alt_missing lists the media ids of body images with no alt text. total counts the flagged entries matching every filter; checked and summary cover all published entries matching lang and type. limit defaults to 50 and is clamped to 100. Needs entries:read.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "name": "flag",
+            "in": "query",
+            "description": "Only entries with this flag",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "seo_title_missing",
+                "seo_title_long",
+                "seo_description_missing",
+                "seo_description_long",
+                "excerpt_missing",
+                "image_alt_missing",
+                "share_image_missing",
+                "not_in_sitemap",
+                "not_in_llms_txt",
+                "noindex_linked_from_menu"
+              ]
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "description": "Only entries in this language",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only entries of this type",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "post",
+                "page"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Rows to return; default 50, at most 100",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Flagged entries to skip",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "total",
+                    "checked",
+                    "summary"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SeoCheckEntry"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Flagged entries matching every filter"
+                    },
+                    "checked": {
+                      "type": "integer",
+                      "description": "Published entries checked (lang and type filters only)"
+                    },
+                    "summary": {
+                      "type": "object",
+                      "description": "Entries per flag code among the checked entries; every code is present",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/exports": {
       "get": {
         "operationId": "listExports",
@@ -14138,6 +14267,72 @@
           },
           "pageviews": {
             "type": "integer"
+          }
+        }
+      },
+      "SeoCheckEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "lang",
+          "type",
+          "flags"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "post",
+              "page"
+            ]
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeoCheckFlag"
+            }
+          }
+        }
+      },
+      "SeoCheckFlag": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "seo_title_missing",
+              "seo_title_long",
+              "seo_description_missing",
+              "seo_description_long",
+              "excerpt_missing",
+              "image_alt_missing",
+              "share_image_missing",
+              "not_in_sitemap",
+              "not_in_llms_txt",
+              "noindex_linked_from_menu"
+            ]
+          },
+          "media_ids": {
+            "type": "array",
+            "description": "Media items behind image_alt_missing; absent for other codes",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
