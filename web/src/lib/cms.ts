@@ -271,6 +271,7 @@ export type SiteSettings = {
   seo_templates?: TermSeoTemplates;
   default_share_image?: string;
   language_fallback?: LanguageFallback;
+  robots_txt?: string;
   languages: Record<string, LanguageSettings>;
   agent_settings?: AgentSettings;
 };
