@@ -158,7 +158,8 @@ func hasDotSegment(decoded string) bool {
 
 // jsonLDBlocks returns the valid JSON bodies of the <script> elements whose
 // type attribute is application/ld+json. It tokenizes the page, so a ">" in
-// another attribute, a data-type decoy or a script in a comment does not count.
+// another attribute, a data-type decoy or a script in a comment does not count,
+// and a script without its </script> end tag is left out.
 func jsonLDBlocks(page []byte) []json.RawMessage {
 	var blocks []json.RawMessage
 	z := html.NewTokenizer(bytes.NewReader(page))
@@ -172,8 +173,14 @@ func jsonLDBlocks(page []byte) []json.RawMessage {
 				continue
 			}
 			var text strings.Builder
-			for tt := z.Next(); tt == html.TextToken; tt = z.Next() {
+			tt := z.Next()
+			for ; tt == html.TextToken; tt = z.Next() {
 				text.Write(z.Text())
+			}
+			// A script the body cap cut off ends at EOF, not </script>; its
+			// text may be a valid JSON prefix of a different value, so skip it.
+			if tt != html.EndTagToken {
+				continue
 			}
 			if block := json.RawMessage(strings.TrimSpace(text.String())); json.Valid(block) {
 				blocks = append(blocks, block)

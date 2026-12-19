@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -9,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 )
 
@@ -129,16 +127,29 @@ func TestFetchPreviewCapsFinalTextAtTheLimit(t *testing.T) {
 	}
 }
 
-func TestFetchPreviewMarksATimedOutReadAsTruncated(t *testing.T) {
+func TestJSONLDBlocksDropsAScriptCutOffAtEOF(t *testing.T) {
+	// The cap cut "12" after "1": "1" is valid JSON but not the page's value.
+	page := `<script type="application/ld+json">{"first":1}</script>
+<script type="application/ld+json">1`
+	got := jsonLDBlocks([]byte(page))
+	if len(got) != 1 || string(got[0]) != `{"first":1}` {
+		t.Errorf("jsonLDBlocks = %s, want the complete first block only", got)
+	}
+}
+
+func TestFetchPreviewMarksAFailedReadAsTruncated(t *testing.T) {
+	// The site promises 100 bytes, sends 6 and closes, so the read fails mid-body.
 	target := servePreview(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Length", "100")
-		_, _ = w.Write([]byte("# Half"))
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n# Half")
+		_ = buf.Flush()
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	got := fetchPreview(ctx, previewMarkdown, "/x.md", target)
+	got := fetchPreview(t.Context(), previewMarkdown, "/x.md", target)
 	if got.Status != http.StatusOK || got.Error == "" || !got.Truncated || got.Body != "# Half" {
 		t.Errorf("preview = %+v, want status 200, an error, truncated and the partial body", got)
 	}
