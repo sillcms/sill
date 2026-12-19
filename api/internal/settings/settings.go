@@ -722,8 +722,12 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	} else if err != nil {
 		return out, err
 	} else {
-		agents := AgentSettings{}
-		if err := json.Unmarshal(rawAgents, &agents); err != nil {
+		var agents *AgentSettings
+		err := json.Unmarshal(rawAgents, &agents)
+		if err == nil && agents == nil {
+			err = errors.New("agent_settings is null")
+		}
+		if err != nil {
 			s.agentSettingsWarned.Do(func() {
 				logging.FromContext(ctx).WarnContext(ctx, "stored agent settings ignored", "event", "settings.agent_settings_invalid", "err", err)
 			})
@@ -731,7 +735,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			if agents.AICrawlers == nil {
 				agents.AICrawlers = map[string]string{}
 			}
-			out.AgentSettings = &agents
+			out.AgentSettings = agents
 		}
 	}
 	out.RenderMode = s.renderMode(renderMode)

@@ -545,17 +545,16 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if (method == http.MethodGet || method == http.MethodHead) && c.Path() == botauth.DirectoryPath {
 		return d.serveBotDirectory(c, method == http.MethodHead)
 	}
+	isRobots := c.Path() == "/robots.txt"
+	if isRobots && d.noindex && (method == http.MethodGet || method == http.MethodHead) {
+		c.Set("X-Robots-Tag", "noindex, nofollow")
+		return d.serveRobots(c, noindexRobotsTxt, method == http.MethodHead)
+	}
 	if d.siteBehavior != nil {
 		// A failed read serves the site as usual rather than taking it down.
 		if b, err := d.siteBehavior(requestContext(c)); err == nil {
-			isRobots := c.Path() == "/robots.txt"
 			if isRobots && b.RobotsTxt != "" && (method == http.MethodGet || method == http.MethodHead) {
-				body := b.RobotsTxt
-				if d.noindex {
-					body = noindexRobotsTxt
-					c.Set("X-Robots-Tag", "noindex, nofollow")
-				}
-				return d.serveRobots(c, body, method == http.MethodHead)
+				return d.serveRobots(c, b.RobotsTxt, method == http.MethodHead)
 			}
 			if b.MaintenanceMode && !isRobots {
 				return serveMaintenance(c, method == http.MethodHead)

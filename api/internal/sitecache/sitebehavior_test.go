@@ -125,6 +125,44 @@ func TestNoindexWinsOverStoredRobotsTxt(t *testing.T) {
 	}
 }
 
+func TestNoindexBlocksGeneratedRobotsTxt(t *testing.T) {
+	files := staticFixtureFiles()
+	files["robots.txt"] = "User-agent: *\nAllow: /\n"
+	outputDir, _ := staticSite(t, files)
+
+	tests := []struct {
+		name     string
+		behavior SiteBehavior
+		readErr  error
+	}{
+		{name: "no stored file", behavior: SiteBehavior{Static: true}},
+		{name: "settings read fails", readErr: errors.New("settings unavailable")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			behavior := tt.behavior
+			do, _ := newBehaviorDoor(t, &behavior, tt.readErr, func(cfg *Config) {
+				cfg.Noindex = true
+				cfg.StaticDir = outputDir
+			})
+
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				resp, body := do(method, "/robots.txt")
+				want := "User-agent: *\nDisallow: /\n"
+				if method == http.MethodHead {
+					want = ""
+				}
+				if resp.StatusCode != http.StatusOK || body != want {
+					t.Fatalf("%s robots.txt with noindex = %d %q, want 200 %q", method, resp.StatusCode, body, want)
+				}
+				if got := resp.Header.Get("X-Robots-Tag"); got != "noindex, nofollow" {
+					t.Fatalf("%s robots.txt X-Robots-Tag = %q, want noindex, nofollow", method, got)
+				}
+			}
+		})
+	}
+}
+
 func TestRenderModeSwitchesBetweenRendererAndStaticBuild(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
