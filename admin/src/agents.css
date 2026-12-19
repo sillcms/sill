@@ -1,0 +1,153 @@
+.ag-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-12) var(--sp-24);
+  margin-bottom: var(--sp-16);
+  padding: var(--sp-16);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--fill);
+}
+
+.ag-intro > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.ag-intro h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ag-intro p {
+  margin: var(--sp-4) 0 0;
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+
+.ag-intro .ag-ready {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.ag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--sp-16);
+}
+
+.ag-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: var(--sp-16);
+  gap: var(--sp-12);
+}
+
+.ag-card header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-8);
+}
+
+.ag-card h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ag-body {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-8);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--sub);
+}
+
+.ag-body p {
+  margin: 0;
+}
+
+.ag-serves {
+  color: var(--mut);
+}
+
+.ag-down {
+  color: var(--err);
+}
+
+.ag-urls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.ag-urls code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--ink2);
+  overflow-wrap: anywhere;
+}
+
+.ag-stored {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-md);
+  background: var(--fill);
+}
+
+.ag-stored div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-12);
+}
+
+.ag-stored dt {
+  color: var(--mut);
+}
+
+.ag-stored dd {
+  margin: 0;
+  color: var(--ink2);
+  font-weight: 500;
+}
+
+.ag-card footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-16);
+  padding-top: var(--sp-12);
+  border-top: 1px solid var(--line2);
+  font-size: var(--text-sm);
+}
+
+.ag-card footer a,
+.ag-body a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--link);
+  text-decoration: none;
+}
+
+.ag-body a {
+  display: inline;
+}
+
+.ag-card footer a:hover,
+.ag-body a:hover {
+  text-decoration: underline;
+}

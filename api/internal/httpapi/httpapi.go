@@ -182,6 +182,7 @@ func New(d Deps) *fiber.App {
 	registerMenuRoutes(adm, d)
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
+	registerAgentRoutes(adm, d)
 	registerCacheRoutes(adm, d)
 	registerLanguageRoutes(adm, d)
 	registerTranslationRoutes(adm, d)
