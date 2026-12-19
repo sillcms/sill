@@ -17,6 +17,7 @@ import {
   storedOff,
 } from '../../../agents';
 import { AgentPolicyForm, AgentSwitchField } from '../../../agent-policy-form';
+import { type CloudflareCard, cloudflareCards, cloudflareChecked } from '../../../agents-cloudflare';
 import { AgentPreviews, previewTabs } from '../../../agent-previews';
 import { sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
@@ -126,6 +127,7 @@ function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck:
           tab={tab}
           onTabChange={(next) => void navigate({ search: (prev) => ({ ...prev, tab: next }), replace: true })}
         />
+        <CloudflareSection />
       </Page>
     </SettingsLayout>
   );
@@ -245,4 +247,55 @@ function LastBuild() {
   const base = last?.finished_at ? `Last successful build: ${formatDateTime(last.finished_at)}` : 'No successful build in the recent history.';
   const note = latest && latest.status !== 'succeeded' ? ` The latest run ${latest.status === 'running' ? 'is still running' : 'failed'}.` : '';
   return <p className="ag-serves">{latest ? base + note : 'No builds yet.'}</p>;
+}
+
+function CloudflareSection() {
+  return (
+    <section className="ag-cf" aria-labelledby="ag-cf-title">
+      <h2 id="ag-cf-title">Cloudflare</h2>
+      <p className="ag-serves">
+        If your site runs behind Cloudflare, these features change what agents get. They are set in your Cloudflare
+        dashboard, not here.
+      </p>
+      <div className="ag-grid">
+        {cloudflareCards.map((card) => <CloudflareCardView key={card.id} card={card} />)}
+      </div>
+    </section>
+  );
+}
+
+function CloudflareCardView({ card }: { card: CloudflareCard }) {
+  const titleId = `ag-cf-${card.id}`;
+  return (
+    <article className="pg-card ag-card" aria-labelledby={titleId}>
+      <header>
+        <h3 id={titleId}>{card.title}</h3>
+      </header>
+      <div className="ag-body">
+        <p>{card.does}</p>
+        <dl className="ag-cf-facts">
+          <div>
+            <dt>Cost</dt>
+            <dd>{card.cost}</dd>
+          </div>
+          <div>
+            <dt>Risk</dt>
+            <dd>{card.risk}</dd>
+          </div>
+          <div>
+            <dt>With Sill</dt>
+            <dd>{card.ours}</dd>
+          </div>
+        </dl>
+        <p className="ag-serves">Figures checked {cloudflareChecked}.</p>
+      </div>
+      <footer>
+        {card.sources.map((source) => (
+          <a key={source.url} href={source.url} target="_blank" rel="noreferrer">
+            {source.label}<span className="visually-hidden"> for {card.title}</span> <ExternalLink size={13} aria-hidden />
+          </a>
+        ))}
+      </footer>
+    </article>
+  );
 }
