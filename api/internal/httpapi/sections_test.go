@@ -195,3 +195,27 @@ func TestEntryPlainTextUnchangedWithoutSections(t *testing.T) {
 		t.Errorf("entry_plain_text(sections) = %q, want %q", got, want)
 	}
 }
+
+// A hidden section's legacy children path, a field its type does not define
+// and a second FAQ item must each behave: hidden and unknown text never reach
+// search, and FAQ items read whole in item order.
+func TestEntryPlainTextPerSectionType(t *testing.T) {
+	_, pool := testApp(t)
+	for _, tc := range []struct{ name, body, want string }{
+		{"hidden children", `[{"_type":"sectionCta","heading":"Shown","settings":{"hidden":true},"children":[{"text":"leak"}]},{"_type":"block","children":[{"text":"plain"}]}]`, "plain"},
+		{"visible section ignores children", `[{"_type":"sectionCta","heading":"Shown","children":[{"text":"leak"}]}]`, "Shown"},
+		{"unknown field", `[{"_type":"sectionHero","heading":"H","text":"future","quote":"q","cards":[{"title":"t"}]}]`, "H"},
+		{"faq order", `[{"_type":"sectionFaq","items":[{"question":"Q1","answer":[{"_type":"block","children":[{"text":"A1"}]}]},{"question":"Q2","answer":[{"_type":"block","children":[{"text":"A2"}]}]}]}]`, "Q1 A1 Q2 A2"},
+		{"cards order", `[{"_type":"sectionCards","heading":"H","cards":[{"title":"T1","text":"X1"},{"title":"T2","text":"X2"}]}]`, "H T1 X1 T2 X2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			if err := pool.QueryRow(t.Context(), `SELECT entry_plain_text($1::jsonb)`, tc.body).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("entry_plain_text = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

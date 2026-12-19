@@ -331,8 +331,12 @@ func optionalChoice(obj map[string]any, key string, allowed []string, path strin
 	return nil
 }
 
-// sectionText is the text of a section in reading order: the fields
-// entry_plain_text indexes for search.
+// sectionText is the translatable text of a section in reading order, taken
+// from the fields of its own type only: a field the type does not define is
+// ignored, so an unknown field stored for a future shape never counts. It
+// holds every field a translator edits, button labels and image alt text
+// included, which is a superset of what entry_plain_text indexes for search.
+// Each card, FAQ item and logo is read whole before the next one.
 func sectionText(b map[string]any) string {
 	var parts []string
 	add := func(v any) {
@@ -340,22 +344,56 @@ func sectionText(b map[string]any) string {
 			parts = append(parts, s)
 		}
 	}
-	for _, key := range []string{"heading", "subheading", "text", "quote", "name", "role"} {
-		add(b[key])
+	alt := func(v any) {
+		if img, ok := v.(map[string]any); ok {
+			add(img["alt"])
+		}
 	}
-	for _, c := range objects(b["cards"]) {
-		add(c["title"])
-		add(c["text"])
-	}
-	for _, item := range objects(b["items"]) {
-		add(item["question"])
-		for _, block := range objects(item["answer"]) {
+	blocks := func(v any) {
+		for _, block := range objects(v) {
 			add(blockText(block))
 		}
 	}
-	for _, column := range objects(b["columns"]) {
-		for _, block := range objects(column["blocks"]) {
-			add(blockText(block))
+	switch b["_type"] {
+	case "sectionHero":
+		add(b["heading"])
+		add(b["subheading"])
+		for _, button := range objects(b["buttons"]) {
+			add(button["text"])
+		}
+		alt(b["image"])
+	case "sectionColumns":
+		for _, column := range objects(b["columns"]) {
+			blocks(column["blocks"])
+		}
+	case "sectionCards":
+		add(b["heading"])
+		for _, c := range objects(b["cards"]) {
+			add(c["title"])
+			add(c["text"])
+			alt(c["image"])
+		}
+	case "sectionCta":
+		add(b["heading"])
+		add(b["text"])
+		if button, ok := b["button"].(map[string]any); ok {
+			add(button["text"])
+		}
+	case "sectionFaq":
+		add(b["heading"])
+		for _, item := range objects(b["items"]) {
+			add(item["question"])
+			blocks(item["answer"])
+		}
+	case "sectionQuote":
+		add(b["quote"])
+		add(b["name"])
+		add(b["role"])
+		alt(b["photo"])
+	case "sectionLogos":
+		add(b["heading"])
+		for _, logo := range objects(b["logos"]) {
+			add(logo["alt"])
 		}
 	}
 	return strings.Join(parts, " ")

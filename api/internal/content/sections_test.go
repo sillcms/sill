@@ -3,6 +3,7 @@ package content
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -150,5 +151,31 @@ func TestParagraphProgressCountsSections(t *testing.T) {
 	total, translated := paragraphProgress(source, translation)
 	if total != 3 || translated != 2 {
 		t.Fatalf("paragraphProgress = %d, %d; want 3, 2 (the untranslated FAQ counts but is not translated)", total, translated)
+	}
+}
+
+func TestParagraphProgressSeesAltTextButtonsAndIgnoresUnknownFields(t *testing.T) {
+	logos := `{"_type":"sectionLogos","logos":[{"src":"/media/a.png","alt":"Acme","width":1,"height":1}]%s}`
+	hero := `{"_type":"sectionHero","heading":"Hi","buttons":[{"text":"%s","href":"/"}]}`
+	for _, tc := range []struct {
+		name, source, translation string
+		want                      int
+	}{
+		{"alt text only", fmt.Sprintf(logos, ""), strings.Replace(fmt.Sprintf(logos, ""), "Acme", "Acmé", 1), 1},
+		{"button label only", fmt.Sprintf(hero, "Go"), fmt.Sprintf(hero, "Ir"), 1},
+		{"unknown field only", fmt.Sprintf(logos, ""), fmt.Sprintf(logos, `,"text":"changed"`), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var source, translation []any
+			if err := json.Unmarshal([]byte("["+tc.source+"]"), &source); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte("["+tc.translation+"]"), &translation); err != nil {
+				t.Fatal(err)
+			}
+			if total, got := paragraphProgress(source, translation); total != 1 || got != tc.want {
+				t.Errorf("paragraphProgress = %d, %d; want 1, %d", total, got, tc.want)
+			}
+		})
 	}
 }
