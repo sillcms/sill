@@ -13,18 +13,36 @@ export type SeoCheckInput = {
   excerpt: string;
   ogImage: string;
   robots: string;
-  body: readonly PTObject[];
+  // Images in the body without alt text, counted when the body changes (see countMissingAlt).
+  bodyMissingAlt: number;
   hasCover: boolean;
   // The cover as the editor loaded it, null for none or one picked since; its alt text lives on the media item.
   cover: { alt: string } | null;
   // The site's default share image; undefined when this session cannot read settings.
   siteShareImage: boolean | undefined;
+  // Whether the entry's content type is noindex by default; undefined when this session cannot read settings.
+  typeNoindex: boolean | undefined;
 };
+
+// Search engines count characters as people do, so an emoji is one, not two UTF-16 units.
+export function charCount(text: string): number {
+  let n = 0;
+  for (const _ of text) n++;
+  return n;
+}
+
+export function countMissingAlt(body: readonly PTObject[]): number {
+  let n = 0;
+  for (const b of body) {
+    if (b._type === 'image' && b.decorative !== true && (typeof b.alt !== 'string' || b.alt.trim() === '')) n++;
+  }
+  return n;
+}
 
 export function seoProblems(input: SeoCheckInput): SeoProblem[] {
   const out: SeoProblem[] = [];
-  const title = input.seoTitle.length;
-  if (title === 0) {
+  const title = charCount(input.seoTitle);
+  if (input.seoTitle.trim() === '') {
     out.push({ id: 'title-empty', message: 'Search title is empty', hint: 'Write the title people see in search results.', field: 'seo-title-input' });
   } else if (title > SEO_LIMITS.title) {
     out.push({
@@ -34,8 +52,8 @@ export function seoProblems(input: SeoCheckInput): SeoProblem[] {
       field: 'seo-title-input',
     });
   }
-  const description = input.description.length;
-  if (description === 0) {
+  const description = charCount(input.description);
+  if (input.description.trim() === '') {
     out.push({ id: 'description-empty', message: 'Description is empty', hint: 'Sum up the entry in a sentence or two.', field: 'seo-description' });
   } else if (description > SEO_LIMITS.description) {
     out.push({
@@ -48,8 +66,17 @@ export function seoProblems(input: SeoCheckInput): SeoProblem[] {
   if (input.excerpt.trim() === '') {
     out.push({ id: 'excerpt', message: 'No excerpt', hint: 'Add one with Quick edit in the entries list; lists and AI answers use it.' });
   }
-  if (input.ogImage === '' && !input.hasCover && input.siteShareImage === false) {
-    out.push({ id: 'share-image', message: 'No share image', hint: 'Choose one, or add a cover image.', field: 'seo-share-image' });
+  if (input.ogImage.trim() === '' && !input.hasCover && input.siteShareImage !== true) {
+    if (input.siteShareImage === undefined) {
+      out.push({
+        id: 'share-image',
+        message: 'Share image not confirmed',
+        hint: 'Your role cannot see the site default image. Choose one here, or add a cover image.',
+        field: 'seo-share-image',
+      });
+    } else {
+      out.push({ id: 'share-image', message: 'No share image', hint: 'Choose one, or add a cover image.', field: 'seo-share-image' });
+    }
   }
   if (input.cover && input.cover.alt.trim() === '') {
     out.push({
@@ -58,9 +85,7 @@ export function seoProblems(input: SeoCheckInput): SeoProblem[] {
       hint: 'Describe it in Media, then reload this entry.',
     });
   }
-  const missingAlt = input.body.filter(
-    (b) => b._type === 'image' && b.decorative !== true && (typeof b.alt !== 'string' || b.alt.trim() === ''),
-  ).length;
+  const missingAlt = input.bodyMissingAlt;
   if (missingAlt > 0) {
     out.push({
       id: 'body-alt',
@@ -68,7 +93,13 @@ export function seoProblems(input: SeoCheckInput): SeoProblem[] {
       hint: 'Select each image and describe it, or mark it decorative.',
     });
   }
-  if (hiddenFromSearch(input.robots)) {
+  if (input.robots.trim() === '' && input.typeNoindex === true) {
+    out.push({
+      id: 'noindex',
+      message: 'This entry is hidden from search engines',
+      hint: 'Its content type is set to noindex in Settings. Give this entry its own robots value to override that.',
+    });
+  } else if (hiddenFromSearch(input.robots)) {
     out.push({
       id: 'noindex',
       message: 'This entry is hidden from search engines',
@@ -82,4 +113,18 @@ export function seoProblems(input: SeoCheckInput): SeoProblem[] {
 export function seoSummary(count: number): string {
   if (count === 0) return 'Nothing to fix';
   return `${count} ${count === 1 ? 'thing' : 'things'} to fix before this ranks well.`;
+}
+
+type CoverRef = { id: string; alt: string };
+
+// The cover whose alt text the checks read: one picked since the entry loaded, else the loaded one, if it is still chosen.
+export function currentCover(coverId: string | null, picked: CoverRef | null | undefined, loaded: CoverRef | undefined): CoverRef | null {
+  if (picked && picked.id === coverId) return picked;
+  return loaded && loaded.id === coverId ? loaded : null;
+}
+
+// Whether the site settings make this content type noindex by default.
+export function typeIsNoindex(templates: object, type: string): boolean {
+  const own = Object.entries(templates).find(([key]) => key === type)?.[1];
+  return typeof own === 'object' && own !== null && 'noindex' in own && own.noindex === true;
 }

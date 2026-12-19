@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Image as ImageIcon, TriangleAlert } from 'lucide-react';
 import { Link, useMatch, useNavigate } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useController, useFormContext } from 'react-hook-form';
 import { sessionQuery } from '../api';
 import { can } from '../capabilities';
@@ -25,13 +25,22 @@ import { Select } from '../ui/Select';
 import { Dialog } from '../ui/Overlay';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
-import { SEO_LIMITS, type SeoField, seoProblems, seoSummary } from './seo-checks';
+import { charCount, countMissingAlt, currentCover, typeIsNoindex, SEO_LIMITS, type SeoField, seoProblems, seoSummary } from './seo-checks';
 import { hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
 
 // The SEO tab: search title and description with counters, the search result
 // they make, the share image and a switch for noindex. Canonical and a typed
 // share image address sit under "More search settings".
-export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: string }) {
+export function SeoPanel({
+  entry,
+  defaultTitle,
+  pickedCover,
+}: {
+  entry: Entry;
+  defaultTitle: string;
+  // The cover picked since the entry loaded, with the alt text of its media item.
+  pickedCover?: { id: string; alt: string } | null;
+}) {
   const {
     register,
     watch,
@@ -56,25 +65,26 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
     'cover_media_id',
   ]);
   const tab = useRef<HTMLDivElement>(null);
-  // A cover picked since the entry loaded has no alt text here; the check waits for a reload.
-  const cover = entry.cover && entry.cover.id === coverId ? entry.cover : null;
+  const cover = currentCover(coverId, pickedCover, entry.cover);
+  const bodyMissingAlt = useMemo(() => countMissingAlt(body), [body]);
   const problems = seoProblems({
     seoTitle: title,
     description,
     excerpt: entry.excerpt,
     ogImage,
     robots,
-    body,
+    bodyMissingAlt,
     hasCover: coverId !== null,
     cover,
     siteShareImage: settings.data ? Boolean(settings.data.default_share_image_id) : undefined,
+    typeNoindex: settings.data ? typeIsNoindex(settings.data.seo_templates, entry.type) : undefined,
   });
   const focusField = (field: SeoField) => {
     const el = tab.current?.querySelector<HTMLElement>(field === 'seo-hide' ? '[role="switch"]' : `#${field}`);
     el?.focus();
   };
-  const titleCount = seoCount(title.length, SEO_LIMITS.title, 'title');
-  const descriptionCount = seoCount(description.length, SEO_LIMITS.description, 'description');
+  const titleCount = seoCount(charCount(title), SEO_LIMITS.title, 'title');
+  const descriptionCount = seoCount(charCount(description), SEO_LIMITS.description, 'description');
   const urlField = (name: 'canonical' | 'og_image', label: string, help: string) => (
     <div className="ui-field">
       <label className="ui-label" htmlFor={`seo-${name}`}>
@@ -106,7 +116,7 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
           {seoSummary(problems.length)}
         </h2>
         {problems.length > 0 && (
-          <ul className="ed-seo-checks-list">
+          <ul className="ed-seo-checks-list" role="list">
             {problems.map((p) => {
               const field = p.field;
               const text = (

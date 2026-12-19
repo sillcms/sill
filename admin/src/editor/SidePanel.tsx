@@ -53,6 +53,7 @@ export function SidePanel({
   onBeforeTranslate,
   onMarkUpToDate,
   markingUpToDate,
+  pickedCover,
 }: {
   entry: Entry;
   tab: PanelTab;
@@ -72,6 +73,7 @@ export function SidePanel({
   onBeforeTranslate: () => Promise<unknown>;
   onMarkUpToDate: () => void;
   markingUpToDate: boolean;
+  pickedCover: { id: string; alt: string } | null;
 }) {
   const phone = useSyncExternalStore(subscribeLayout, phoneLayout, serverLayout);
   const host = useRef<HTMLDivElement>(null);
@@ -92,7 +94,7 @@ export function SidePanel({
                 </IconButton>
                 <div className="ed-side-body">
                   <TabPanel value="seo">
-                    <SeoPanel entry={entry} defaultTitle={title} />
+                    <SeoPanel entry={entry} defaultTitle={title} pickedCover={pickedCover} />
                     <div className="ed-side-extra">
                       <OutlinePanel headings={outline} onSelect={onOutlineSelect} />
                       <AnalysisPanel />
