@@ -62,6 +62,16 @@ Settings → Agents shows administrators the readiness section first and "Search
 
 The list needs the `entries:read` capability, not `settings:manage`, so editors and authors, who have no Settings menu link, open it at `/settings/agents`, where it sits below the note that only administrators manage settings. Authors and contributors see only their own entries. A session without `entries:read` sees why instead of the list.
 
+## Preview what agents read
+
+The Previews section at the bottom of Settings → Agents shows how one published entry looks from outside. Pick an entry, then a tab:
+
+- **Search result** and **Social card** show the search title, description and share image as the entry's SEO tab sets them, with the same fallbacks: the entry title and the language's tagline.
+- **JSON-LD** lists the types in the page's `application/ld+json` graph and the JSON itself. It shows what the public site serves now, so a type switched off above appears absent once the site has picked up the change.
+- **Markdown copy** shows the entry's `.md` copy, and **llms.txt** the site's `llms.txt` for the language you pick.
+
+The last three ask the public site through `GET /api/v1/admin/agents/preview`, so they show what `SITE_URL` serves now, with the status it answered. A file switched off in the stored settings says "Switched off in Agents settings", a site that does not answer says "Not reachable", and a file over 256 KB is cut off with a note. Fetched files are shown as text, never rendered. The section needs `settings:manage`, like the switches.
+
 ## Published signals
 
 The renderer publishes the selected policy in these forms:
