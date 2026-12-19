@@ -233,7 +233,10 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), idempotentCreate(d), func(c fiber.Ctx) error {
+	// Creates, saves and autosaves share one count per user.
+	perUserSave := newRateLimiter(d.EntrySaveRate)
+	saveLimit := limitBy(perUserSave, byUser, "too many saves, try again in a minute")
+	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), saveLimit, idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindEntryInput(c)
 		if err != nil {
 			return err
@@ -270,7 +273,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusCreated, e)
 	})
-	adm.Put("/entries/:id", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
+	adm.Put("/entries/:id", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), saveLimit, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err

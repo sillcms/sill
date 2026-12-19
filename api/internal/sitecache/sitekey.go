@@ -1,0 +1,24 @@
+package sitecache
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+// SiteKeyHeader carries the site key from the front door to its renderer and
+// the API, and from the renderer to the API.
+const SiteKeyHeader = "X-Sill-Site-Key"
+
+// NewSiteKey returns a random key for one process's front door. It is never
+// sent to visitors.
+func NewSiteKey() string { return rand.Text() }
+
+// FromSite reports whether c carries key in SiteKeyHeader, so it came from
+// this site's own front door or from the renderer that door called. An empty
+// key matches nothing.
+func FromSite(c fiber.Ctx, key string) bool {
+	got := c.Get(SiteKeyHeader)
+	return key != "" && got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(key)) == 1
+}

@@ -89,8 +89,12 @@ type Config struct {
 	SiteNoindex        bool
 	// SiteName is the renderer's fallback site name (SITE_NAME), used when a
 	// language has none of its own.
-	SiteName         string
-	PublicAPIRate    int
+	SiteName      string
+	PublicAPIRate int
+	// Requests a minute per client (public search) or per user; 0 is no limit.
+	PublicSearchRate int
+	AdminSearchRate  int
+	EntrySaveRate    int
 	TrustedProxies   []string
 	TokenMaxLifetime time.Duration
 	SessionRetention time.Duration
@@ -168,6 +172,9 @@ func Load() (Config, error) {
 		SiteNoindex:        os.Getenv("SITE_NOINDEX") == "1",
 		SiteName:           getenv("SITE_NAME", "Sill"),
 		PublicAPIRate:      120,
+		PublicSearchRate:   60,
+		AdminSearchRate:    120,
+		EntrySaveRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
 		Environment:        getenv("APP_ENV", "production"),
 		MailDriver:         os.Getenv("MAIL_DRIVER"),
@@ -337,6 +344,18 @@ func Load() (Config, error) {
 			return c, errors.New("PUBLIC_API_RATE must be a non-negative integer")
 		}
 		c.PublicAPIRate = n
+	}
+	for _, rate := range []struct {
+		name string
+		to   *int
+	}{{"PUBLIC_SEARCH_RATE", &c.PublicSearchRate}, {"ADMIN_SEARCH_RATE", &c.AdminSearchRate}, {"ENTRY_SAVE_RATE", &c.EntrySaveRate}} {
+		if v := os.Getenv(rate.name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return c, errors.New(rate.name + " must be a non-negative integer")
+			}
+			*rate.to = n
+		}
 	}
 	if v := os.Getenv("TRUSTED_PROXIES"); v != "" {
 		for _, proxy := range strings.Split(v, ",") {

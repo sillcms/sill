@@ -102,20 +102,25 @@ type Config struct {
 	HTTPClient   *http.Client
 	// OAuthAPITransport, when set, carries OAuth API requests inside this process.
 	OAuthAPITransport http.RoundTripper
-	Timeout           time.Duration
-	CacheTTL          time.Duration
-	Now               func() time.Time
-	Media             storage.Driver
-	StaticDir         string
-	Noindex           bool
-	PublicAPIRate     int
-	PublicAPIOff      bool
-	TrustedProxies    []string
-	LogRequests       bool
-	ReadyCheck        health.Check
-	BotAuthKey        *botauth.Key
-	BotVerifier       *botauth.Verifier
-	MeterProvider     metric.MeterProvider
+	// SiteKey, when set, goes in SiteKeyHeader on the two requests the door
+	// sends without the visitor's credentials after its own per-visitor search
+	// limit allowed them: the search page render and the proxied public API
+	// search. The API need not count those again. No other request carries it.
+	SiteKey        string
+	Timeout        time.Duration
+	CacheTTL       time.Duration
+	Now            func() time.Time
+	Media          storage.Driver
+	StaticDir      string
+	Noindex        bool
+	PublicAPIRate  int
+	PublicAPIOff   bool
+	TrustedProxies []string
+	LogRequests    bool
+	ReadyCheck     health.Check
+	BotAuthKey     *botauth.Key
+	BotVerifier    *botauth.Verifier
+	MeterProvider  metric.MeterProvider
 	// SiteBehavior is read on every page request, so it must not query the
 	// database.
 	SiteBehavior func(context.Context) (SiteBehavior, error)
@@ -149,6 +154,7 @@ type frontDoor struct {
 	client           *http.Client
 	oauthClient      *http.Client
 	oauthInProcess   bool
+	siteKey          string
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
@@ -265,7 +271,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
-		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
+		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL, pageStaleIfError),
 		entryControl: cacheControlValue(cacheTTL, entryStaleIfError),
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
@@ -1235,6 +1241,10 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 	return writeOriginResponse(c, resp, c.Method() == http.MethodHead)
 }
 
+// siteKeyLocal marks a request whose fetch may carry the site key. Only a
+// search that the door's own limiter allowed sets it.
+type siteKeyLocal struct{}
+
 func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestPath string, preserveCredentials bool) (*originResponse, error) {
 	target := *origin
 	// requestPath is still percent-encoded; setting it as Path alone would
@@ -1265,6 +1275,11 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 		req = req.WithContext(context.WithValue(req.Context(), frontDoorClientKeyContextKey{}, ClientKey(c, d.trustedProxies)))
 	}
 	copyRequestHeaders(req, c)
+	// Only this door sets the site key; a visitor's copy never passes.
+	req.Header.Del(SiteKeyHeader)
+	if !preserveCredentials && d.siteKey != "" && c.Locals(siteKeyLocal{}) != nil {
+		req.Header.Set(SiteKeyHeader, d.siteKey)
+	}
 	if !preserveCredentials && (method == http.MethodGet || method == http.MethodHead) {
 		// A page render may be shared with every visitor, so it must not depend on
 		// who asked: no credentials, and no conditional or partial requests.
@@ -1274,7 +1289,10 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	}
 	req.Header.Set("X-Forwarded-Host", c.Host())
 	req.Header.Set("X-Forwarded-Proto", c.Scheme())
-	if ip := c.IP(); ip != "" {
+	// The visitor behind this door's trusted proxies, not the proxy itself, so
+	// the API's per-client limits count each visitor on their own. An address
+	// the visitor sends in X-Forwarded-For counts only for a trusted peer.
+	if ip := publicAPIClientIP(c, d.trustedProxies); ip != "" && ip != "unknown" {
 		req.Header.Set("X-Forwarded-For", ip)
 	}
 

@@ -159,8 +159,17 @@ export const menu = async (location: string, lang: string) =>
   (await getOptional<{ data: Menu }>(`/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
 export const redirects = async () => (await get<{ data: Redirect[] }>("/redirects")).data;
 
-export async function searchEntries(lang: string, query: string, limit = 20, fetcher?: typeof fetch): Promise<SearchResult> {
-  const api = createClient<PublicPaths>({ baseUrl: publicAPIBase, fetch: fetcher ?? fetch });
+// The front door sends its site key with each render; passing it on marks the
+// search as already limited per visitor at the door, so the API does not count
+// every visitor in this renderer's one bucket.
+export const siteKeyHeader = "x-sill-site-key";
+
+export async function searchEntries(lang: string, query: string, limit = 20, fetcher?: typeof fetch, siteKey?: string | null): Promise<SearchResult> {
+  const api = createClient<PublicPaths>({
+    baseUrl: publicAPIBase,
+    fetch: fetcher ?? fetch,
+    ...(siteKey ? { headers: { [siteKeyHeader]: siteKey } } : {}),
+  });
   try {
     const result = await api("get", "/search", { query: { q: query, lang, limit } });
     return { ok: true, hits: result.data };

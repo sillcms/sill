@@ -71,9 +71,13 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		c.Set(fiber.HeaderLink, publicAPILink)
 		return c.Next()
 	})
-	get := func(path string, handler fiber.Handler) {
-		api.Get(path, handler)
-		api.Head(path, handler)
+	get := func(path string, handler fiber.Handler, more ...fiber.Handler) {
+		rest := make([]any, len(more))
+		for i, h := range more {
+			rest[i] = h
+		}
+		api.Get(path, handler, rest...)
+		api.Head(path, handler, rest...)
 	}
 
 	get("/languages", func(c fiber.Ctx) error {
@@ -168,7 +172,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more), "counts": counts})
 	})
-	get("/search", func(c fiber.Ctx) error {
+	get("/search", unlessFromSite(d, limitBy(newRateLimiter(d.PublicSearchRate), byClient(d), "too many searches, try again in a minute")), func(c fiber.Ctx) error {
 		query := strings.TrimSpace(c.Query("q"))
 		if query == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "q is required")

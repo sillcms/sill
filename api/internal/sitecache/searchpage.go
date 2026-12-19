@@ -61,6 +61,7 @@ func (d *frontDoor) handleSearchPage(c fiber.Ctx, method string) error {
 		return searchPageRateLimited(c, decision)
 	}
 	logging.SetCacheStatus(c, "miss")
+	c.Locals(siteKeyLocal{}, true)
 
 	resp, err := d.group.Do(http.MethodGet+" "+cacheKey, func() (*originResponse, error) {
 		return d.fetch(c, http.MethodGet)

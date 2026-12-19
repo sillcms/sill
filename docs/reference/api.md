@@ -50,6 +50,22 @@ Error responses are RFC 9457 problem details with the `application/problem+json`
 
 Every API response carries `X-Request-Id`. The server reuses the request's header value when it is an RFC 9110 token of at most 64 characters and otherwise generates a UUID. Problem responses carry the same value in `request_id`, and the log line for a 500 response includes it.
 
+## Rate limits
+
+A limited route counts each request against a one-minute window and sets `RateLimit-Limit`, `RateLimit-Remaining` (requests left in the window) and `RateLimit-Reset` (seconds until it resets) on every response it passes. Past the limit it answers 429 with `Retry-After` in seconds, the same three headers (`RateLimit-Remaining` is `0`) and a problem body with code `rate_limited`.
+
+| Route | Counted per | Setting (default a minute) |
+| --- | --- | --- |
+| `GET /api/public/v1/search` (also served as `/.well-known/search`) | Client address | `PUBLIC_SEARCH_RATE` (60) |
+| `GET /api/v1/admin/search` | Signed-in user | `ADMIN_SEARCH_RATE` (120) |
+| `POST /api/v1/admin/entries`, `PUT /api/v1/admin/entries/:id` (autosaves included) | Signed-in user | `ENTRY_SAVE_RATE` (120) |
+
+`0` turns a limit off, so these three settings mean unlimited at `0`; `PUBLIC_API_RATE=0` is different and disables the public API. The editor autosaves at most every 2 seconds, so steady typing stays well under the entry limit. The client address is the connecting address unless the request comes from a `TRUSTED_PROXIES` CIDR, which makes the rightmost untrusted `X-Forwarded-For` hop count.
+
+Behind the front door, the API sees every visitor's search from one address: the front door's own, or the renderer's for the `/search/` page. Those requests carry a site key that the front door makes at startup and shares with the API in memory; the renderer passes on the key the front door sent it. The front door already limits search per visitor (30 uncached searches a minute), so `PUBLIC_SEARCH_RATE` does not count requests with that key, and visitors never share it. Requests without the key, or with a wrong one, are direct callers and count under their connecting address. The front door drops a site key a visitor sends.
+
+`TRUSTED_PROXIES` is therefore not needed for the front door or the renderer, and must not list them or a broad internal network. It lists only proxies in front of the site, such as Caddy or a load balancer, so that the front door, and the API for direct callers coming through such a proxy, see the visitor's address instead of the proxy's. The front door and the API share the setting. When it is empty, `X-Forwarded-For` is ignored, so a client cannot choose its own key. Counts live in memory, so limits are per instance: each API process counts on its own and N instances allow up to N times the limit. A shared limit across instances is not built.
+
 ## Users, roles and tokens
 
 Roles follow WordPress' capability model:

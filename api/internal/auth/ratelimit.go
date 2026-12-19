@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"hash/maphash"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -10,10 +12,32 @@ import (
 type RateLimiter struct {
 	Max    int
 	Window time.Duration
+	// Now reads the clock; nil uses time.Now. Tests set it to step through
+	// minutes without waiting.
+	Now func() time.Time
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
+	// maxKeys caps live buckets. Client keys come from request addresses, so a
+	// flood of fresh ones must not grow the map.
+	maxKeys   int
+	lastSweep time.Time
+	// overflow holds the counts of new keys while buckets is full. Each key
+	// hashes to one of rateLimiterOverflowBuckets, so a flood of fresh keys
+	// evicts nobody's count and uses up only the overflow buckets it lands in.
+	overflow     []bucket
+	overflowSeed maphash.Seed
+	// fullLogged is when the limiter last logged that it was full.
+	fullLogged time.Time
 }
+
+// rateLimiterMaxKeys is the live-key cap, the same as the front door's public
+// API limiter.
+const rateLimiterMaxKeys = 100_000
+
+// rateLimiterOverflowBuckets is how many shared buckets new keys spread over
+// once the limiter is full.
+const rateLimiterOverflowBuckets = 1024
 
 type bucket struct {
 	count int
@@ -21,7 +45,7 @@ type bucket struct {
 }
 
 func NewRateLimiter(maxAttempts int, window time.Duration) *RateLimiter {
-	return &RateLimiter{Max: maxAttempts, Window: window, buckets: map[string]*bucket{}}
+	return &RateLimiter{Max: maxAttempts, Window: window, buckets: map[string]*bucket{}, maxKeys: rateLimiterMaxKeys}
 }
 
 // RateLimitDecision is the state of one fixed window after counting an attempt.
@@ -38,15 +62,23 @@ func (l *RateLimiter) Decide(key string) RateLimitDecision {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if len(l.buckets) > 10000 {
+	if l.Now != nil {
+		now = l.Now()
+	}
+	// Expired buckets are swept at most once per window, so the scan cost does
+	// not depend on how many requests arrive.
+	if now.Sub(l.lastSweep) >= max(l.Window, time.Second) {
 		for k, b := range l.buckets {
 			if !now.Before(b.reset) {
 				delete(l.buckets, k)
 			}
 		}
+		l.lastSweep = now
 	}
 	b, ok := l.buckets[key]
-	if !ok || !now.Before(b.reset) {
+	if !ok && len(l.buckets) >= l.maxKeys {
+		b = l.overflowBucket(key, now)
+	} else if !ok || !now.Before(b.reset) {
 		b = &bucket{reset: now.Add(l.Window)}
 		l.buckets[key] = b
 	}
@@ -59,6 +91,30 @@ func (l *RateLimiter) Decide(key string) RateLimitDecision {
 	decision.Allowed = true
 	decision.Remaining = l.Max - b.count
 	return decision
+}
+
+// overflowBucket is the shared bucket a new key counts in while the limiter is
+// full of live keys. The caller holds l.mu.
+func (l *RateLimiter) overflowBucket(key string, now time.Time) *bucket {
+	if now.Sub(l.fullLogged) >= max(l.Window, time.Second) {
+		slog.Warn("rate limiter full; new clients share overflow buckets",
+			"keys", len(l.buckets), "limit", l.Max, "window", l.Window.String())
+		l.fullLogged = now
+	}
+	if l.overflow == nil {
+		l.overflow = make([]bucket, rateLimiterOverflowBuckets)
+		l.overflowSeed = maphash.MakeSeed()
+	}
+	b := &l.overflow[l.overflowIndex(key)]
+	if !now.Before(b.reset) {
+		*b = bucket{reset: now.Add(l.Window)}
+	}
+	return b
+}
+
+// overflowIndex is the overflow bucket key counts in.
+func (l *RateLimiter) overflowIndex(key string) uint64 {
+	return maphash.String(l.overflowSeed, key) % rateLimiterOverflowBuckets
 }
 
 // Allow counts one attempt for key. When the key is over its limit it returns
