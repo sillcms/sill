@@ -103,3 +103,55 @@ func TestAgentSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("after a save without agent_settings = %+v, %v; want the stored values kept", got.AgentSettings, err)
 	}
 }
+
+func TestAgentSettingsRejectsExplicitNull(t *testing.T) {
+	for body, field := range map[string]string{
+		`{"agent_settings": null}`:                                "agent_settings",
+		`{"agent_settings": {"ai_policy": null}}`:                 "agent_settings.ai_policy",
+		`{"agent_settings": {"ai_crawlers": null}}`:               "agent_settings.ai_crawlers",
+		`{"agent_settings": {"surfaces": null}}`:                  "agent_settings.surfaces",
+		`{"agent_settings": {"json_ld": null}}`:                   "agent_settings.json_ld",
+		`{"agent_settings": {"ai_policy": {"ai_train": null}}}`:   "agent_settings.ai_policy.ai_train",
+		`{"agent_settings": {"surfaces": {"llms_txt": null}}}`:    "agent_settings.surfaces.llms_txt",
+		`{"agent_settings": {"json_ld": {"organization": null}}}`: "agent_settings.json_ld.organization",
+	} {
+		_, err := DecodeInput(strings.NewReader(body))
+		var v ValidationError
+		if !errors.As(err, &v) || v.Field != field {
+			t.Errorf("DecodeInput(%s) = %v, want a validation error on %s", body, err, field)
+		}
+	}
+}
+
+func TestAgentSettingsOmittedIsKeptAndNullRejectionPreservesStore(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	in, err := DecodeInput(strings.NewReader(`{"agent_settings": {"ai_policy": {"ai_train": true}, "ai_crawlers": {"GPTBot": "block"}}}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, err := store.Put(ctx, uuid.Nil, in); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+
+	if _, err := DecodeInput(strings.NewReader(`{"agent_settings": {"ai_policy": null}}`)); err == nil {
+		t.Fatal("null ai_policy accepted")
+	}
+	got, err := store.Get(ctx)
+	if err != nil || got.AgentSettings.AIPolicy.AITrain == nil || got.AgentSettings.AICrawlers["GPTBot"] != CrawlerBlock {
+		t.Fatalf("after a rejected null = %+v, %v; want the stored values kept", got.AgentSettings, err)
+	}
+
+	in, err = DecodeInput(strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("decode omitted: %v", err)
+	}
+	if _, err := store.Put(ctx, uuid.Nil, in); err != nil {
+		t.Fatalf("put omitted: %v", err)
+	}
+	if got, err = store.Get(ctx); err != nil || got.AgentSettings.AIPolicy.AITrain == nil {
+		t.Fatalf("after omitting agent_settings = %+v, %v; want the stored values kept", got.AgentSettings, err)
+	}
+}

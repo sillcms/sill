@@ -6,6 +6,7 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -208,7 +209,11 @@ var (
 // DecodeInput parses a PUT body, rejecting any key that is not a setting.
 func DecodeInput(r io.Reader) (Input, error) {
 	var in Input
-	dec := json.NewDecoder(r)
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return in, ValidationError{Msg: "invalid JSON body"}
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		if m := fieldRe.FindStringSubmatch(err.Error()); m != nil {
@@ -218,6 +223,9 @@ func DecodeInput(r io.Reader) (Input, error) {
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return in, ValidationError{Msg: "invalid JSON body"}
+	}
+	if err := rejectAgentNulls(raw); err != nil {
+		return in, err
 	}
 	return in, nil
 }

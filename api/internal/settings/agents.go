@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -73,6 +75,47 @@ func (a *AgentSettings) normalize() error {
 				Msg:   fmt.Sprintf("agent_settings.ai_crawlers: %s must be allow or block", name),
 				Field: "agent_settings.ai_crawlers",
 			}
+		}
+	}
+	return nil
+}
+
+// rejectAgentNulls fails on an explicit null for agent_settings or any of its
+// members. Decoding turns null into an empty value, which a PUT would store
+// over the whole configuration; only omitting a field keeps what is stored.
+func rejectAgentNulls(body []byte) error {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil {
+		return nil
+	}
+	return rejectNulls("agent_settings", top["agent_settings"], 3)
+}
+
+// rejectNulls checks raw, a value at path, and descends depth object levels.
+func rejectNulls(path string, raw json.RawMessage, depth int) error {
+	if raw == nil {
+		return nil
+	}
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return ValidationError{Msg: path + " must not be null; omit it to keep the stored value", Field: path}
+	}
+	if depth == 0 {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return nil
+	}
+	for name, v := range obj {
+		if name == "ai_crawlers" {
+			// Rule names are user data; only the map itself must not be null.
+			if err := rejectNulls(path+"."+name, v, 0); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := rejectNulls(path+"."+name, v, depth-1); err != nil {
+			return err
 		}
 	}
 	return nil
