@@ -55,7 +55,15 @@ func registerAgentRoutes(adm fiber.Router, d Deps) {
 func agentReachability(ctx context.Context, siteURL string) agentReach {
 	out := make(map[string]string, len(agentPaths))
 	base := strings.TrimRight(siteURL, "/")
-	if u, err := url.Parse(base); err == nil && u.User != nil {
+	u, err := url.Parse(base)
+	if err != nil {
+		// The raw value may carry credentials, so it is neither returned nor logged.
+		for _, p := range agentPaths {
+			out[p] = reachError
+		}
+		return agentReach{Paths: out}
+	}
+	if u.User != nil {
 		// Credentials in SITE_URL are used for the checks but never returned or logged.
 		shown := *u
 		shown.User = nil
@@ -98,21 +106,27 @@ func reach(ctx context.Context, url string) string {
 	}
 	switch {
 	case err != nil:
-		var timeout interface{ Timeout() bool }
-		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
-			return reachError
-		}
-		var opErr *net.OpError
-		var dnsErr *net.DNSError
-		if (errors.As(err, &opErr) && opErr.Op == "dial") || errors.As(err, &dnsErr) {
-			return reachNotReachable
-		}
-		return reachError
+		return reachErrState(err)
 	case status == http.StatusOK:
 		return reachOn
 	default:
 		return reachNotReachable
 	}
+}
+
+// A timeout is checked first: a DNS lookup that timed out is also a
+// *net.DNSError, and it says nothing about whether the site is down.
+func reachErrState(err error) string {
+	var timeout interface{ Timeout() bool }
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		return reachError
+	}
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if (errors.As(err, &opErr) && opErr.Op == "dial") || errors.As(err, &dnsErr) {
+		return reachNotReachable
+	}
+	return reachError
 }
 
 func reachStatus(ctx context.Context, method, url string) (int, error) {
