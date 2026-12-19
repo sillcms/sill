@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { type ReadinessResult, readinessQuery } from './agent-readiness';
 import { type Profile, sessionQuery } from './api';
 import { formatDateTime } from './format';
 import { seoCheckQuery } from './seo-check';
@@ -59,8 +60,14 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   };
 }
 
-async function renderAgents(role: Profile['role'], stored: Partial<SiteSettings> = {}, bots: SignedBot[] = []): Promise<string> {
+async function renderAgents(
+  role: Profile['role'],
+  stored: Partial<SiteSettings> = {},
+  lastRun: ReadinessResult | null = null,
+  bots: SignedBot[] = [],
+): Promise<string> {
   const client = new QueryClient();
+  client.setQueryData(readinessQuery.queryKey, lastRun);
   client.setQueryData(signedBotsQuery.queryKey, bots);
   client.setQueryData(sessionQuery.queryKey, profile(role));
   client.setQueryData(settingsQuery.queryKey, settings(stored));
@@ -182,6 +189,51 @@ test('a user without the settings capability sees no Cloudflare section', async 
   expect(html).not.toContain('id="ag-cf-title"');
 });
 
+const lastRun: ReadinessResult = {
+  score: 67,
+  passed: 2,
+  total: 3,
+  target: 'https://example.org',
+  ran_at: '2026-12-19T10:00:00Z',
+  checks: [
+    { id: 'robots-txt', title: 'robots.txt', status: 'pass', meaning: 'Crawlers read robots.txt first.', fix: 'Serve /robots.txt.', message: 'Found 3 groups.' },
+    { id: 'llms-txt', title: 'llms.txt', status: 'fail', meaning: 'A guide for language models.', fix: 'Switch llms.txt on.', message: 'The site sent <script>alert(1)</script>' },
+    { id: 'x-robots-tag', title: 'No blocking X-Robots-Tag', status: 'pass', meaning: 'A noindex header hides the page.', fix: 'Remove it.', message: '' },
+  ],
+};
+
+test('before the first run the score says Not run yet and offers Run', async () => {
+  const html = await renderAgents('administrator');
+  expect(html).toContain('Readiness score');
+  expect(html).toContain('Not run yet');
+  expect(html).toMatch(/<button[^>]*>Run<\/button>/);
+});
+
+test('the last run shows the score, the time and each check by group', async () => {
+  const html = await renderAgents('administrator', {}, lastRun);
+  expect(html).toContain('67<span class="ag-score-of">/100</span>');
+  expect(html).toContain('2 of 3 checks pass. Checked ');
+  expect(html).toContain('against https://example.org.');
+  expect(html).toMatch(/<button[^>]*>Run again<\/button>/);
+  expect(html.indexOf('What agents may do')).toBeLessThan(html.indexOf('What agents can read'));
+  expect(html).toContain('Switch llms.txt on.');
+  // Only the failing check links to its card, and the card has that id.
+  expect(count(html, 'How to fix')).toBe(1);
+  expect(html).toContain('href="#ag-card-llms-txt"');
+  expect(html).toContain('id="ag-card-llms-txt"');
+});
+
+test('a check message from the site renders as text, not HTML', async () => {
+  const html = await renderAgents('administrator', {}, lastRun);
+  expect(html).toContain('The site sent &lt;script&gt;alert(1)&lt;/script&gt;');
+  expect(html).not.toContain('<script>alert(1)</script>');
+});
+
+test('a user without the settings capability sees no readiness score', async () => {
+  const html = await renderAgents('editor', {}, lastRun);
+  expect(html).not.toContain('Readiness score');
+});
+
 const botsCard = (html: string) => html.slice(html.indexOf('id="ag-bots-title"'), html.indexOf('</article>', html.indexOf('id="ag-bots-title"')));
 
 test('with no signed bots seen the card shows the empty state and the explainer', async () => {
@@ -195,7 +247,7 @@ test('with no signed bots seen the card shows the empty state and the explainer'
 
 test('a signed bot shows its unverified name, last seen time, count and last answer', async () => {
   const card = botsCard(
-    await renderAgents('administrator', {}, [
+    await renderAgents('administrator', {}, null, [
       {
         agent: '<b>crawler.example</b>',
         key_id: 'poqkLGiym',

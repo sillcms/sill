@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentCards, jsonLdKeys, mcpAddress, probe, reachOf, readiness, sourceURL, storedOff, surfaceKeys, switchDefaults } from './agents';
+import { agentCards, jsonLdKeys, mcpAddress, probe, reachOf, sourceURL, storedOff, surfaceKeys, switchDefaults } from './agents';
 import { settingsSections } from './settings-sections';
 
 const root = join(import.meta.dir, '..', '..');
@@ -111,10 +111,6 @@ test('stored values show, and Default when nothing is stored', () => {
   if (!md) throw new Error('no markdown card');
   expect(storedOff(md, {})).toBe(false);
   expect(storedOff(md, { surfaces: { markdown_copies: false } })).toBe(true);
-});
-
-test('only reachable URLs count as ready', () => {
-  expect(readiness([{ state: 'on' }, { state: 'unknown' }, { state: 'down' }, undefined])).toEqual({ ready: 1, unknown: 1, total: 4 });
 });
 
 test('the server check maps to on, not reachable and unknown', () => {

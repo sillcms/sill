@@ -271,9 +271,3 @@ export const mcpAddressQuery = (siteURL: string) =>
     retry: false,
     staleTime: 30_000,
   });
-
-// "N of M ready" counts the cards checked against the public site.
-export function readiness(reaches: (Reach | undefined)[]): { ready: number; unknown: number; total: number } {
-  const count = (state: Reach['state']) => reaches.filter((r) => r?.state === state).length;
-  return { ready: count('on'), unknown: count('unknown'), total: reaches.length };
-}
