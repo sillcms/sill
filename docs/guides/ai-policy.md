@@ -56,6 +56,12 @@ A save applies a switch the same way as the policy: it purges the `site` tag, so
 
 `surfaces.search_for_agents` is the one switch that is off unless the stored settings turn it on. When on, the site answers `GET /.well-known/search?q=<words>&lang=<code>` with the same published-only results as the public search, and `/.well-known/api-catalog` lists the address; when off, the address answers `404` and the catalog leaves it out. It shares the public search's cache and rate limits, so turning it on adds no load beyond more searches. A save applies it as soon as its purge reaches the front door. The [public API reference](../reference/public-api.md#search-for-agents) has the details.
 
+## Find entries to fix
+
+Settings → Agents opens with "Search and AI search": the published entries whose page hurts search results or AI answers, from `GET /api/v1/admin/seo-check` (the flags are listed in the [API reference](../reference/api.md#site-check-flags)). It says how many entries to fix, has a filter for each problem with its count, and lists each entry's title, language, type and problems, 25 to a page. Select a row to open the entry in the editor with its SEO tab showing. An entry leaves the list once a published change fixes it.
+
+The list needs the `entries:read` capability, not `settings:manage`, so editors and authors see it below the note that only administrators manage settings. Authors and contributors see only their own entries. A session without `entries:read` sees why instead of the list.
+
 ## Published signals
 
 The renderer publishes the selected policy in these forms:
