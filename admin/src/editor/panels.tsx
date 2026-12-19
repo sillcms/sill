@@ -23,6 +23,7 @@ import { Button } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { Select } from '../ui/Select';
 import { Dialog } from '../ui/Overlay';
+import { SearchPreview } from '../search-preview';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { charCount, countMissingAlt, currentCover, typeIsNoindex, SEO_LIMITS, type SeoField, seoProblems, seoSummary } from './seo-checks';
@@ -175,11 +176,12 @@ export function SeoPanel({
         <div className="ui-label" id="search-preview-label">
           Search preview
         </div>
-        <div className="ed-serp" aria-labelledby="search-preview-label" role="group">
-          <span className="ed-serp-path">{searchPath(site.data?.site_url, slug)}</span>
-          <span className="ed-serp-title">{title || defaultTitle || 'Untitled'}</span>
-          <span className="ed-serp-desc">{description || tagline}</span>
-        </div>
+        <SearchPreview
+          labelledBy="search-preview-label"
+          path={searchPath(site.data?.site_url, slug)}
+          title={title || defaultTitle || 'Untitled'}
+          description={description || tagline}
+        />
       </div>
       <div className="ed-col ed-col-tight">
         <div className="ui-label">Share image</div>

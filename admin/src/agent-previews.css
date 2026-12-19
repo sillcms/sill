@@ -1,0 +1,85 @@
+.ag-previews {
+  margin-block: var(--sp-16);
+}
+
+.ag-preview {
+  display: grid;
+  gap: var(--sp-12);
+  padding-top: var(--sp-16);
+  min-width: 0;
+}
+
+.ag-preview-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ag-preview-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Fetched files are shown as text, never as HTML; long lines wrap so the
+   block scrolls only vertically, also on a phone. */
+.ag-preview-text {
+  margin: 0;
+  max-block-size: 28rem;
+  overflow: auto;
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--fill);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ag-social {
+  display: grid;
+  max-inline-size: 32rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.ag-social > img {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 1.91 / 1;
+  object-fit: cover;
+  border-bottom: 1px solid var(--line);
+}
+
+.ag-social > h3 {
+  margin: 0;
+  padding: var(--sp-12) var(--sp-12) 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ag-social > p {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-12) var(--sp-12);
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+
+.ag-social > h3:last-child {
+  padding-bottom: var(--sp-12);
+}

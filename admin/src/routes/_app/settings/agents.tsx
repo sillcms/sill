@@ -1,5 +1,5 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ExternalLink } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { z } from 'zod';
@@ -17,6 +17,7 @@ import {
   storedOff,
 } from '../../../agents';
 import { AgentPolicyForm, AgentSwitchField } from '../../../agent-policy-form';
+import { AgentPreviews, previewTabs } from '../../../agent-previews';
 import { sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
 import { deployHistoryQuery } from '../../../deploys';
@@ -35,6 +36,8 @@ import '../../../site-check.css';
 const AgentsSearch = z.object({
   flag: z.enum(seoCheckCodes).optional().catch(undefined),
   page: z.number().int().positive().default(1).catch(1),
+  preview: z.uuid().optional().catch(undefined),
+  tab: z.enum(previewTabs).default('search').catch('search'),
 });
 
 export const Route = createFileRoute('/_app/settings/agents')({
@@ -75,6 +78,8 @@ function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck:
   );
   // Probed cards link to the address the server checked, not the editable setting.
   const checkedSite = reachability?.base_url || site;
+  const { preview, tab } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   const { ready, unknown, total } = readiness(probed.map((card) => reaches.get(card.id)));
   return (
     <SettingsLayout active="agents">
@@ -114,6 +119,13 @@ function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck:
             ))}
           </div>
         </AgentPolicyForm>
+        <AgentPreviews
+          settings={settings}
+          entryId={preview}
+          onEntryChange={(id) => void navigate({ search: (prev) => ({ ...prev, preview: id }), replace: true })}
+          tab={tab}
+          onTabChange={(next) => void navigate({ search: (prev) => ({ ...prev, tab: next }), replace: true })}
+        />
       </Page>
     </SettingsLayout>
   );

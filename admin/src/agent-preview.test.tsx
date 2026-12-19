@@ -1,0 +1,133 @@
+/// <reference types="bun" />
+import { expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { type AgentPreview, jsonLdTypes, previewState, socialCard } from './agent-preview';
+import { AgentPreviews, PreviewBody } from './agent-previews';
+import type { AgentSettings } from './agents';
+import { type Entry, entryQuery } from './entries';
+import { siteQuery } from './nav';
+import type { SiteSettings } from './settings';
+
+const on: AgentSettings = { ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} };
+const markdownOff: AgentSettings = { ...on, surfaces: { markdown_copies: false } };
+
+function settings(agent: AgentSettings = on): SiteSettings {
+  return {
+    seo_templates: {},
+    default_language: 'en',
+    google_site_verification: '',
+    bing_site_verification: '',
+    timezone: 'UTC',
+    site_url: 'https://example.org',
+    maintenance_mode: false,
+    robots_txt: '',
+    scheduled_publishing: true,
+    require_approval: false,
+    render_mode: null,
+    effective_render_mode: 'live',
+    language_fallback: { post: 'hide', page: 'hide' },
+    agent_settings: agent,
+    ai_policy_default: { search: true, ai_input: true, ai_train: false },
+    languages: { en: { site_name: 'Example site', tagline: 'News', description: '', home_entry_id: null } },
+  };
+}
+
+function preview(extra: Partial<AgentPreview>): AgentPreview {
+  return { kind: 'markdown', path: '/blog/hello.md', status: 200, truncated: false, ...extra };
+}
+
+const id = '11111111-1111-4111-8111-111111111111';
+
+function entry(seo: Entry['seo']): Entry {
+  return {
+    id,
+    type: 'post',
+    slug: 'hello',
+    lang: 'en',
+    translation_group: 'g1',
+    status: 'published',
+    title: 'Hello world',
+    body: [],
+    seo,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    translation_status: 'done',
+    source_changed: false,
+    excerpt: '',
+    version: 1,
+  };
+}
+
+test('jsonLdTypes lists every type in the graph once, in page order', () => {
+  const blocks = [
+    {
+      '@context': 'https://schema.org',
+      '@graph': [{ '@type': 'WebSite' }, { '@type': 'Organization' }, { '@type': ['BlogPosting', 'WebSite'] }, { '@type': 'BreadcrumbList' }],
+    },
+    [{ '@type': 'Person' }],
+    'not an object',
+  ];
+  expect(jsonLdTypes(blocks)).toEqual(['WebSite', 'Organization', 'BlogPosting', 'BreadcrumbList', 'Person']);
+});
+
+test('the stored switch, not the 404, decides that a file is switched off', () => {
+  expect(previewState('markdown', preview({ status: 404 }), markdownOff)).toEqual({ state: 'off', status: 404 });
+  expect(previewState('markdown', preview({ status: 404 }), on)).toEqual({ state: 'failed', message: 'The site answered 404.' });
+  expect(previewState('llms', preview({ kind: 'llms', status: 404 }), { ...on, surfaces: { llms_txt: false } }).state).toBe('off');
+  expect(previewState('jsonld', preview({ kind: 'jsonld', status: 0, error: 'not_reachable' }), on).state).toBe('unreachable');
+});
+
+test('the social card uses the SEO title, description and share image, falling back like the SEO tab', () => {
+  const s = settings();
+  expect(socialCard(entry({ title: 'SEO title', description: 'SEO text', og_image: '/media/share.jpg' }), s)).toEqual({
+    title: 'SEO title',
+    description: 'SEO text',
+    image: '/media/share.jpg',
+  });
+  expect(socialCard(entry({}), s)).toEqual({ title: 'Hello world', description: 'News', image: '' });
+});
+
+test('a switched-off Markdown copy says so and shows the status', () => {
+  const html = renderToStaticMarkup(<PreviewBody kind="markdown" preview={preview({ status: 404, body: 'Not found' })} settings={settings(markdownOff)} />);
+  expect(html).toContain('Switched off in Agents settings');
+  expect(html).toContain('/blog/hello.md answered 404');
+  expect(html).not.toContain('Not found');
+});
+
+test('a fetched file is shown as text, never as HTML, with a note when cut off', () => {
+  const html = renderToStaticMarkup(
+    <PreviewBody kind="markdown" preview={preview({ body: '# Hi <script>alert(1)</script>', truncated: true })} settings={settings()} />,
+  );
+  expect(html).toContain('&lt;script&gt;');
+  expect(html).not.toContain('<script>');
+  expect(html).toContain('cut off at 256 KB');
+});
+
+test('an unreachable site shows Not reachable', () => {
+  const html = renderToStaticMarkup(<PreviewBody kind="llms" preview={preview({ kind: 'llms', path: '/llms.txt', status: 0, error: 'not_reachable' })} settings={settings()} />);
+  expect(html).toContain('Not reachable');
+});
+
+test('the JSON-LD tab lists the graph types and the parsed JSON', () => {
+  const block = { '@graph': [{ '@type': 'WebSite' }, { '@type': 'BlogPosting', headline: '<b>x</b>' }] };
+  const html = renderToStaticMarkup(<PreviewBody kind="jsonld" preview={preview({ kind: 'jsonld', path: '/blog/hello/', json_ld: [block] })} settings={settings()} />);
+  expect(html).toContain('WebSite');
+  expect(html).toContain('BlogPosting');
+  expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
+});
+
+test('the picked entry shows its search result from the SEO fields', () => {
+  const client = new QueryClient();
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(entryQuery(id).queryKey, entry({ title: 'SEO title', description: 'SEO text' }));
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <AgentPreviews settings={settings()} entryId={id} onEntryChange={() => {}} tab="search" onTabChange={() => {}} />
+    </QueryClientProvider>,
+  );
+  expect(html).toContain('Previews');
+  expect(html).toContain('example.org › hello');
+  expect(html).toContain('SEO title');
+  expect(html).toContain('SEO text');
+});
