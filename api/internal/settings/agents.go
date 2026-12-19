@@ -26,6 +26,14 @@ type AIPolicy struct {
 	AITrain *bool `json:"ai_train,omitempty"`
 }
 
+// AIPolicyDefault is the AI usage policy from the server environment, which
+// a switch follows while AIPolicy leaves it unset.
+type AIPolicyDefault struct {
+	Search  bool `json:"search"`
+	AIInput bool `json:"ai_input"`
+	AITrain bool `json:"ai_train"`
+}
+
 // AgentSurfaces switches the files published for agents. SearchForAgents
 // defaults to off, the rest to on.
 type AgentSurfaces struct {

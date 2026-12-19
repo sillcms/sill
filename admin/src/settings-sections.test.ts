@@ -23,6 +23,7 @@ test('a section-only form retains other sections and inactive language values in
     google_site_verification: '', bing_site_verification: '',
     language_fallback: { post: 'default', page: 'hide' },
     agent_settings: { ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} },
+    ai_policy_default: { search: true, ai_input: true, ai_train: false },
     languages: {
       en: { site_name: 'Example', tagline: 'News', description: 'English summary', home_entry_id: null },
       fr: { site_name: 'Archives', tagline: '', description: 'Résumé', home_entry_id: null },

@@ -1,0 +1,107 @@
+/// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import { expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { type Profile, sessionQuery } from './api';
+import { type SiteSettings, settingsQuery } from './settings';
+import { Route as AgentsRoute } from './routes/_app/settings/agents';
+
+function profile(role: Profile['role']): Profile {
+  return {
+    id: 'u1',
+    email: 'a@example.com',
+    name: 'Admin',
+    role,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    display_name: '',
+    time_zone: '',
+    theme: 'system',
+    avatar_media_id: null,
+    avatar_url: null,
+    email_managed_by: null,
+    password_change_due: false,
+    password_age_days: null,
+    can_publish: true,
+    capabilities: capabilitiesFor(role),
+    edits_own_published: editsOwnPublished(role),
+  };
+}
+
+function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
+  return {
+    seo_templates: {},
+    default_language: 'en',
+    google_site_verification: '',
+    bing_site_verification: '',
+    timezone: 'UTC',
+    site_url: 'https://example.org',
+    maintenance_mode: false,
+    robots_txt: '',
+    scheduled_publishing: true,
+    require_approval: false,
+    render_mode: null,
+    effective_render_mode: 'live',
+    language_fallback: { post: 'hide', page: 'hide' },
+    agent_settings: { ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} },
+    ai_policy_default: { search: true, ai_input: true, ai_train: false },
+    languages: {
+      en: { site_name: 'Example site', tagline: 'News', description: 'The example site', home_entry_id: null },
+      fr: { site_name: 'Site français', tagline: '', description: '', home_entry_id: null },
+    },
+    ...extra,
+  };
+}
+
+async function renderAgents(role: Profile['role'], stored: Partial<SiteSettings> = {}): Promise<string> {
+  const client = new QueryClient();
+  client.setQueryData(sessionQuery.queryKey, profile(role));
+  client.setQueryData(settingsQuery.queryKey, settings(stored));
+  const component = AgentsRoute.options.component;
+  if (!component) throw new Error('the agents route has no component');
+  const root = createRootRoute();
+  const page = createRoute({ getParentRoute: () => root, path: '/settings/agents', component });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ['/settings/agents'] }),
+    isServer: true,
+    origin: 'http://admin.test',
+  });
+  await router.load();
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+const count = (html: string, text: string) => html.split(text).length - 1;
+
+test('with nothing stored each switch shows the server default and says it follows it', async () => {
+  const html = await renderAgents('administrator', { ai_policy_default: { search: true, ai_input: false, ai_train: true } });
+  expect(count(html, 'Following the server default')).toBe(3);
+  expect(html).toContain('Following the server default (on).');
+  expect(html).toContain('Following the server default (off).');
+  expect(html).toContain('aria-label="Rule for GPTBot"');
+  expect(html).toContain('Allowed, follows AI training');
+  expect(html).toContain('also asks ordinary search engines');
+});
+
+test('a stored switch says it is set here and offers the server default back', async () => {
+  const html = await renderAgents('administrator', {
+    agent_settings: { ai_policy: { ai_train: true }, ai_crawlers: { GPTBot: 'block' }, surfaces: {}, json_ld: {} },
+  });
+  expect(count(html, 'Following the server default')).toBe(2);
+  expect(html).toContain('Set here. Server default: off.');
+  expect(html).toContain('Blocked on its own');
+  expect(html).toContain('Allowed, follows AI training');
+});
+
+test('a user without the settings capability sees no controls', async () => {
+  const html = await renderAgents('editor');
+  expect(html).toContain('Only administrators can manage settings.');
+  expect(html).not.toContain('aria-label="AI usage policy"');
+  expect(html).not.toContain('Rule for GPTBot');
+});

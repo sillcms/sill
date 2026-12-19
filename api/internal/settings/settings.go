@@ -79,6 +79,7 @@ type Settings struct {
 	LanguageFallback       LanguageFallback            `json:"language_fallback"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	AgentSettings          AgentSettings               `json:"agent_settings"`
+	AIPolicyDefault        AIPolicyDefault             `json:"ai_policy_default"`
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
 }
 
@@ -399,6 +400,9 @@ type Store struct {
 	// StaticBuilds reports that the static publisher is configured. Without it
 	// render_mode static is refused, and a stored static reads as live.
 	StaticBuilds bool
+	// AIPolicyDefault is the policy the renderer applies to a switch that
+	// agent_settings does not store, from SITE_AI_SEARCH, SITE_AI_INPUT and SITE_AI_TRAIN.
+	AIPolicyDefault AIPolicyDefault
 	// CDNTest sends a harmless purge with the configured CDN credentials; nil
 	// means CDN purging is not configured.
 	CDNTest func(context.Context) error
@@ -411,6 +415,7 @@ func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 func (s *Store) Get(ctx context.Context) (Settings, error) {
 	out, err := get(ctx, s.pool)
 	out.EffectiveRenderMode = s.renderMode(out.RenderMode)
+	out.AIPolicyDefault = s.AIPolicyDefault
 	return out, err
 }
 
@@ -596,6 +601,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		return Settings{}, err
 	}
 	after.EffectiveRenderMode = s.renderMode(after.RenderMode)
+	after.AIPolicyDefault = s.AIPolicyDefault
 	if after.EffectiveRenderMode != modeBefore {
 		logging.FromContext(ctx).InfoContext(ctx, "render mode changed", "event", "settings.render_mode_changed",
 			"from", modeBefore, "to", after.EffectiveRenderMode, "actor_id", actor)
