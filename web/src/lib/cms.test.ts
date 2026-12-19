@@ -322,10 +322,21 @@ describe("siteAIPolicy when the settings read fails", () => {
     };
     globalThis.fetch = Object.assign(ordered, { preconnect: original.preconnect });
     const warn = spyOn(console, "warn").mockImplementation(() => {});
+    let allowPolicy: () => void = () => {};
+    const policyPaused = new Promise<void>((resolve) => {
+      allowPolicy = resolve;
+    });
     try {
-      const before = withRequestSettings(() => siteAIPolicy());
+      const before = withRequestSettings(async () => {
+        // The HTML path reads the settings while rendering and resolves the
+        // AI policy only after the page finishes.
+        void siteSettings();
+        await policyPaused;
+        return siteAIPolicy();
+      });
       const after = await withRequestSettings(() => siteAIPolicy());
       expect(after.policy.train).toBe(false);
+      allowPolicy();
       releaseOld(new Response(JSON.stringify(settings(true)), { status: 200 }));
       expect((await before).policy.train).toBe(true);
       const down = await withRequestSettings(() => siteAIPolicy());

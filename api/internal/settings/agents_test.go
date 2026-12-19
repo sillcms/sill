@@ -92,7 +92,7 @@ func TestAgentSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("public: %v", err)
 	}
-	if pub.AgentSettings.AIPolicy.AITrain == nil || !*pub.AgentSettings.AIPolicy.AITrain || pub.AgentSettings.AICrawlers["GPTBot"] != CrawlerBlock {
+	if pub.AgentSettings == nil || pub.AgentSettings.AIPolicy.AITrain == nil || !*pub.AgentSettings.AIPolicy.AITrain || pub.AgentSettings.AICrawlers["GPTBot"] != CrawlerBlock {
 		t.Fatalf("public agent settings = %+v, want the stored values", pub.AgentSettings)
 	}
 

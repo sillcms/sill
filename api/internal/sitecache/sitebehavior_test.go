@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func newBehaviorDoor(t *testing.T, behavior *SiteBehavior, readErr error) (func(method, path string) (*http.Response, string), *atomic.Int32) {
+func newBehaviorDoor(t *testing.T, behavior *SiteBehavior, readErr error, configure ...func(*Config)) (func(method, path string) (*http.Response, string), *atomic.Int32) {
 	t.Helper()
 	var renders atomic.Int32
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -23,14 +23,18 @@ func newBehaviorDoor(t *testing.T, behavior *SiteBehavior, readErr error) (func(
 		_, _ = io.WriteString(w, "rendered "+r.URL.Path)
 	}))
 	t.Cleanup(origin.Close)
-	app, err := NewApp(Config{
+	cfg := Config{
 		Origin:  origin.URL,
 		Cache:   NewMemoryStore(1 << 20),
 		Timeout: time.Second,
 		SiteBehavior: func(context.Context) (SiteBehavior, error) {
 			return *behavior, readErr
 		},
-	})
+	}
+	for _, edit := range configure {
+		edit(&cfg)
+	}
+	app, err := NewApp(cfg)
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
@@ -101,6 +105,61 @@ func TestRobotsTxtOverride(t *testing.T) {
 	}
 	if renders.Load() != before {
 		t.Fatal("robots.txt override reached the renderer")
+	}
+}
+
+func TestNoindexWinsOverStoredRobotsTxt(t *testing.T) {
+	behavior := &SiteBehavior{RobotsTxt: "User-agent: *\nAllow: /\n"}
+	do, renders := newBehaviorDoor(t, behavior, nil, func(cfg *Config) { cfg.Noindex = true })
+
+	before := renders.Load()
+	resp, body := do(http.MethodGet, "/robots.txt")
+	if resp.StatusCode != http.StatusOK || body != "User-agent: *\nDisallow: /\n" {
+		t.Fatalf("robots.txt with noindex = %d %q, want 200 with all crawling blocked", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("X-Robots-Tag"); got != "noindex, nofollow" {
+		t.Fatalf("robots.txt X-Robots-Tag = %q, want noindex, nofollow", got)
+	}
+	if renders.Load() != before {
+		t.Fatal("noindex robots.txt reached the renderer")
+	}
+}
+
+func TestNoindexBlocksGeneratedRobotsTxt(t *testing.T) {
+	files := staticFixtureFiles()
+	files["robots.txt"] = "User-agent: *\nAllow: /\n"
+	outputDir, _ := staticSite(t, files)
+
+	tests := []struct {
+		name     string
+		behavior SiteBehavior
+		readErr  error
+	}{
+		{name: "no stored file", behavior: SiteBehavior{Static: true}},
+		{name: "settings read fails", readErr: errors.New("settings unavailable")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			behavior := tt.behavior
+			do, _ := newBehaviorDoor(t, &behavior, tt.readErr, func(cfg *Config) {
+				cfg.Noindex = true
+				cfg.StaticDir = outputDir
+			})
+
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				resp, body := do(method, "/robots.txt")
+				want := "User-agent: *\nDisallow: /\n"
+				if method == http.MethodHead {
+					want = ""
+				}
+				if resp.StatusCode != http.StatusOK || body != want {
+					t.Fatalf("%s robots.txt with noindex = %d %q, want 200 %q", method, resp.StatusCode, body, want)
+				}
+				if got := resp.Header.Get("X-Robots-Tag"); got != "noindex, nofollow" {
+					t.Fatalf("%s robots.txt X-Robots-Tag = %q, want noindex, nofollow", method, got)
+				}
+			}
+		})
 	}
 }
 

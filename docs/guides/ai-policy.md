@@ -30,7 +30,7 @@ SITE_AI_TRAIN=no
 
 ## Rules for one crawler
 
-`agent_settings.ai_crawlers` maps a crawler's user agent to `allow` or `block`, and that rule wins over the crawler's purpose. For example, `{"GPTBot": "block"}` with training allowed blocks GPTBot alone. The names are the user agents listed in `web/src/lib/aipolicy.ts`; the API refuses any other.
+`agent_settings.ai_crawlers` maps a crawler's user agent to `allow` or `block`, and that rule wins over the crawler's purpose. For example, `{"GPTBot": "block"}` with training allowed blocks GPTBot alone. When a training crawler is `allow` while the site-wide training setting is `no`, the rule lifts only that crawler's `Disallow` in `robots.txt`; `Content-Signal` and `tdmrep.json` keep the site-wide training setting. The names are the user agents listed in `web/src/lib/aipolicy.ts`; the API refuses any other.
 
 A non-empty stored `robots_txt` replaces the whole `/robots.txt`, policy lines included.
 
@@ -43,8 +43,8 @@ The renderer publishes the selected policy in these forms:
 - Static builds write `dist/_headers` for hosts that apply that file. It sets `Content-Signal` on every file, including CSS, scripts and images, while server mode sends it only on HTML and Markdown; crawlers ignore it on assets.
 - `/.well-known/tdmrep.json` reserves text-and-data-mining rights when training is not allowed and releases the reservation when it is.
 
-Training opt-out does not add `noai`, `noimageai`, `noindex`, or bot-scoped `X-Robots-Tag` directives. Those directives can make a page unavailable for uses that remain enabled. When `SITE_NOINDEX=1`, the site continues to block all crawling in `robots.txt` and sends only `X-Robots-Tag: noindex, nofollow`. A custom `robots.txt` stored in Site settings still wins in server mode: the front door serves it before the renderer applies `SITE_NOINDEX`, so a stored `Allow: /` stays in effect.
+Training opt-out does not add `noai`, `noimageai`, `noindex`, or bot-scoped `X-Robots-Tag` directives. Those directives can make a page unavailable for uses that remain enabled. When `SITE_NOINDEX=1`, the site blocks all crawling in `robots.txt` and sends `X-Robots-Tag: noindex, nofollow` even when a custom `robots.txt` is stored; the deployment switch wins over the stored file in server mode and in static exports.
 
-Saving the settings applies a stored change without a restart: the save purges the `site` tag, so cached pages, `robots.txt` and `tdmrep.json` render again with the new policy, and in static mode it queues a rebuild that writes new `_headers`, `robots.txt` and `tdmrep.json`. Changing an environment variable still needs a renderer restart and a purge of the `site` tag.
+Saving the settings applies a stored change without a restart: the save purges the `site` tag, so cached pages, `robots.txt` and `tdmrep.json` render again with the new policy, and in static mode it queues a rebuild that writes new `_headers`, `robots.txt` and `tdmrep.json`. `SITE_NOINDEX` is read by both the API (front door) and the renderer; set it on both services, restart both, and purge the `site` tag. Changing a `SITE_AI_*` variable needs a renderer restart and the same purge.
 
 When the renderer cannot read the settings, it publishes the last stored policy it read since it started, so your opt-outs hold through an outage, and falls back to the environment policy (then the default) only if it has not read the settings yet. It never fails, because some crawlers treat a failing `robots.txt` as "disallow everything". It logs a warning, and marks those responses `Cache-Control: no-store` so the current stored policy returns as soon as the API answers again.

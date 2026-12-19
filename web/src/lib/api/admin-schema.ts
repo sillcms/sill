@@ -5605,7 +5605,7 @@ export interface components {
             site_id: string;
         };
         PublicSiteSettings: {
-            agent_settings: components["schemas"]["AgentSettings"];
+            agent_settings?: components["schemas"]["AgentSettings"];
             /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
             analytics: components["schemas"]["PublicAnalytics"] | null;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */

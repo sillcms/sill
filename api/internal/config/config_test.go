@@ -301,6 +301,18 @@ func TestLoadReadsSiteURLAndSigningKey(t *testing.T) {
 	}
 }
 
+func TestLoadReadsSiteNoindex(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("SITE_NOINDEX", "1")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.SiteNoindex {
+		t.Fatal("SiteNoindex = false with SITE_NOINDEX=1")
+	}
+}
+
 func TestLoadReadsMCPPublicURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("MCP_PUBLIC_URL", "https://cms.example.com/mcp")

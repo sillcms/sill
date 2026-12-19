@@ -64,3 +64,40 @@ describe("AI policy routes with stored settings", () => {
     expect(await (await robotsResponse(site)).text()).toContain("ai-train=yes");
   });
 });
+
+describe("robots.txt with a stored override", () => {
+  test("the exported body is a non-empty stored file verbatim", async () => {
+    const stored = "User-agent: *\nDisallow: /private/\n";
+    settingsFetch(() => new Response(JSON.stringify({ data: { languages: {}, robots_txt: stored } }), { status: 200 }));
+
+    const response = await robotsResponse(site);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(stored);
+    expect(response.headers.get("X-Cache-Tags")).toBe("site");
+  });
+
+  test("a stored file wins over crawler rules", async () => {
+    const stored = "User-agent: *\nAllow: /\n";
+    settingsFetch(
+      () =>
+        new Response(JSON.stringify({ data: { languages: {}, robots_txt: stored, agent_settings: { ai_crawlers: { GPTBot: "block" } } } }), { status: 200 }),
+    );
+
+    const response = await robotsResponse(site);
+    expect(await response.text()).toBe(stored);
+  });
+
+  test("SITE_NOINDEX wins over a stored file", async () => {
+    const stored = "User-agent: *\nAllow: /\n";
+    settingsFetch(() => new Response(JSON.stringify({ data: { languages: {}, robots_txt: stored } }), { status: 200 }));
+    const previous = process.env.SITE_NOINDEX;
+    process.env.SITE_NOINDEX = "1";
+    try {
+      const response = await robotsResponse(site);
+      expect(await response.text()).toBe("User-agent: *\nDisallow: /\n");
+    } finally {
+      if (previous === undefined) delete process.env.SITE_NOINDEX;
+      else process.env.SITE_NOINDEX = previous;
+    }
+  });
+});

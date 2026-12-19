@@ -19338,7 +19338,6 @@
       "PublicSiteSettings": {
         "type": "object",
         "required": [
-          "agent_settings",
           "analytics",
           "seo_templates",
           "languages"
