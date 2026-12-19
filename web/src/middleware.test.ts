@@ -87,18 +87,18 @@ test("the .md route hands an overriding entry's ai_usage to the middleware", asy
 
 // The real .astro route renders through Astro's container, loaded by a Vite dev server
 // because bun cannot compile .astro files itself.
-let vite: ViteDevServer;
+let vite: ViteDevServer | undefined;
 let pageRoute: AstroComponentFactory;
 let container: experimental_AstroContainer;
 beforeAll(async () => {
-  const config = await getViteConfig({ appType: "custom", logLevel: "silent", server: { middlewareMode: true } })({ command: "serve", mode: "test" });
+  const config = await getViteConfig({ appType: "custom", logLevel: "silent", server: { middlewareMode: true, hmr: false } })({ command: "serve", mode: "test" });
   vite = await createServer(config);
   const route = await vite.ssrLoadModule("/src/pages/[...path].astro");
   if (!isComponent(route.default)) throw new Error("the page route has no default component");
   pageRoute = route.default;
   container = await experimental_AstroContainer.create({ astroConfig: { site: "https://example.test" } });
 });
-afterAll(() => vite.close());
+afterAll(() => vite?.close());
 
 function isComponent(value: unknown): value is AstroComponentFactory {
   return typeof value === "function";
