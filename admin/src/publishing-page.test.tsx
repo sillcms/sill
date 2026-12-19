@@ -119,6 +119,18 @@ async function mount(role: Profile['role'], start: string) {
   return { host, router, queryClient };
 }
 
+// Polls inside act until the page shows what the test expects, so a slow CI
+// run waits longer instead of asserting on a half-refreshed card.
+async function waitFor(check: () => boolean, what: string, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+}
+
 async function settle(ms = 30) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
@@ -152,11 +164,14 @@ test('with the event stream down, polling that first sees a finished run refresh
   await act(async () => {
     await queryClient.refetchQueries({ queryKey: deployKeys.history(1) });
   });
-  await settle();
+  const liveCard = () => [...host.querySelectorAll('section, div')].find((el) => el.textContent?.startsWith('Live site'));
+  await waitFor(
+    () => liveCard()?.textContent?.includes('New Publisher') === true && host.textContent?.includes('HTTP 200') === true,
+    'the live card and hooks to show the new run',
+  );
 
   expect(liveCalls()).toBeGreaterThan(before);
-  const liveCard = [...host.querySelectorAll('section, div')].find((el) => el.textContent?.startsWith('Live site'));
-  expect(liveCard?.textContent).toContain('New Publisher');
+  expect(liveCard()?.textContent).toContain('New Publisher');
   expect(host.textContent).toContain('HTTP 200');
 });
 
