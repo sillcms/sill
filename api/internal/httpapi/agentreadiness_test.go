@@ -93,7 +93,7 @@ func TestAgentReadinessCooldown(t *testing.T) {
 
 func TestAgentReadinessRefusedAddressDoesNotSpendTheCooldown(t *testing.T) {
 	good := readinessSite(t)
-	for name, siteURL := range map[string]string{"empty": "", "ftp": "ftp://example.com", "query": good + "/?token=abc"} {
+	for name, siteURL := range map[string]string{"empty": "", "ftp": "ftp://example.com", "query": good + "/?token=abc", "escaped slash": good + "/teams/a%2Fb"} {
 		app, _ := newApp(t, func(d *httpapi.Deps) {
 			d.SiteURL = siteURL
 			d.ReadinessLocal = true

@@ -6,8 +6,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 )
@@ -193,12 +195,72 @@ func TestRunProbesFromACleanedBase(t *testing.T) {
 }
 
 func TestRunStartsTheDeadlineBeforeValidation(t *testing.T) {
-	// A cancelled parent context makes the DNS lookup of a name fail at once;
-	// the point is that Run uses the context it was given for validation too.
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := NewRunner(false).Run(ctx, "http://some-name.invalid", nil); !errors.Is(err, ErrSite) {
+	r := NewRunner(false)
+	var hasDeadline, called bool
+	r.lookup = func(ctx context.Context, _, _ string) ([]netip.Addr, error) {
+		called = true
+		_, hasDeadline = ctx.Deadline()
+		return nil, errors.New("stub: no answer")
+	}
+	// The parent context has no deadline, so one seen by the lookup is the run's.
+	if _, err := r.Run(context.Background(), "http://some-name.example", nil); !errors.Is(err, ErrSite) {
 		t.Fatalf("err = %v", err)
+	}
+	if !called || !hasDeadline {
+		t.Fatalf("lookup called = %v, with a deadline = %v; the lookup must run under the run's deadline", called, hasDeadline)
+	}
+}
+
+func TestRunRefusesAnEscapedBasePath(t *testing.T) {
+	for _, u := range []string{"http://example.com/teams/a%2Fb", "http://example.com/a/%2E%2E/b"} {
+		_, err := NewRunner(true).Run(t.Context(), u, nil)
+		var ae AddressError
+		if !errors.As(err, &ae) {
+			t.Errorf("Run(%q) err = %v, want AddressError", u, err)
+		}
+	}
+}
+
+func TestRunKeepsAPlainEscapedBasePath(t *testing.T) {
+	var paths []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.EscapedPath())
+		mu.Unlock()
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	res, err := NewRunner(true).Run(t.Context(), srv.URL+"/my%20blog/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Target != srv.URL+"/my%20blog" {
+		t.Fatalf("target = %q", res.Target)
+	}
+	for _, p := range paths {
+		if !strings.HasPrefix(p, "/my%20blog/") {
+			t.Errorf("probe %q is not under the base", p)
+		}
+	}
+}
+
+func TestRunDoesNotFollowARedirectWithCredentials(t *testing.T) {
+	var hits atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/landing" {
+			hits.Add(1)
+			return
+		}
+		http.Redirect(w, r, "http://user:pw@"+strings.TrimPrefix(srv.URL, "http://")+"/landing", http.StatusFound)
+	}))
+	defer srv.Close()
+	if _, err := NewRunner(true).Run(t.Context(), srv.URL, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("followed a redirect with credentials %d times", n)
 	}
 }
 
@@ -263,6 +325,7 @@ func TestMarkdownMirrorNeedsATextBody(t *testing.T) {
 	for name, tc := range map[string]struct{ ct, body string }{
 		"empty":  {"text/markdown", ""},
 		"binary": {"image/png", "\x89PNG"},
+		"prefix": {"text/plainx", "# Site"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/index.md" {
@@ -318,6 +381,10 @@ func TestBotDifferential(t *testing.T) {
 			_, _ = w.Write([]byte("<html><head><title>Home</title></head><body>wait</body></html>"))
 		}, false},
 		"403": {func(w http.ResponseWriter) { w.WriteHeader(http.StatusForbidden) }, false},
+		"206 with the same page": {func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("<html><head><title>Home</title></head><body>" + strings.Repeat("<p>Readable words on the page.</p>", 20) + "</body></html>"))
+		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := NewRunner(true).Run(t.Context(), botSite(t, tc.page).URL, nil)
@@ -363,6 +430,29 @@ func TestTruncatedPageIsReported(t *testing.T) {
 	c := byID(res, "json-ld")
 	if c.Status != StatusFail || !strings.Contains(c.Message, "only the start was read") {
 		t.Fatalf("json-ld = %+v", c)
+	}
+}
+
+func TestTruncatedCountsSayTheyMayBeIncomplete(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><head><title>Home</title><script type="application/ld+json">{"@type":"WebSite"}</script></head><body>` +
+			strings.Repeat("<p>words words words</p>", bodyLimit/10) + "</body></html>"))
+	}))
+	defer srv.Close()
+	res, err := NewRunner(true).Run(t.Context(), srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := byID(res, "json-ld"); c.Status != StatusPass || !strings.Contains(c.Message, "may be incomplete") {
+		t.Errorf("json-ld = %+v", c)
+	}
+	if c := byID(res, "bot-ua-differential"); c.Status != StatusPass || !strings.Contains(c.Message, "only the first 512 KiB") {
+		t.Errorf("bot-ua-differential = %+v", c)
 	}
 }
 

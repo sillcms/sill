@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -90,6 +91,8 @@ type Runner struct {
 	// development. Production leaves it false.
 	allowPrivate bool
 	now          func() time.Time
+	// lookup resolves the site's host for Validate; tests replace it.
+	lookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
 
 	mu   sync.Mutex
 	last *Result
@@ -99,7 +102,12 @@ type Runner struct {
 // to dial a non-public address, so a hostname that changes its answer after
 // Validate is still stopped.
 func NewRunner(allowPrivate bool) *Runner {
-	return &Runner{client: newClient(allowPrivate), allowPrivate: allowPrivate, now: time.Now}
+	return &Runner{
+		client:       newClient(allowPrivate),
+		allowPrivate: allowPrivate,
+		now:          time.Now,
+		lookup:       net.DefaultResolver.LookupNetIP,
+	}
 }
 
 func newClient(allowPrivate bool) *http.Client {
@@ -109,10 +117,11 @@ func newClient(allowPrivate bool) *http.Client {
 	} else {
 		c = botauth.PublicHTTPClient(requestTimeout)
 	}
-	// A redirect is followed only within the site's own host, so a page that
-	// sends the run elsewhere is not fetched.
+	// A redirect is followed only within the site's own host and never to an
+	// address with credentials, so a page that sends the run elsewhere is not
+	// fetched.
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) > maxRedirects || req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme {
+		if len(via) > maxRedirects || req.URL.User != nil || req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme {
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -129,7 +138,8 @@ func (r *Runner) Last() *Result {
 
 // parseBase turns the site address into a cleaned base URL (scheme, host and
 // path, no trailing slash). It refuses credentials, a query and a fragment,
-// which would be sent with or break every probe URL.
+// which would be sent with or break every probe URL, and a path whose escapes
+// carry meaning (such as %2F inside a segment), which cleaning would change.
 func parseBase(siteURL string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(siteURL))
 	if err != nil || u.Host == "" || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -138,11 +148,21 @@ func parseBase(siteURL string) (*url.URL, error) {
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(siteURL, "#") {
 		return nil, AddressError("SITE_URL must not contain credentials, a query or a fragment")
 	}
-	clean := path.Clean("/" + u.Path)
-	if clean == "/" {
-		clean = ""
+	// An empty RawPath means the path's escaping is Go's default, which leaves
+	// "/" and "." unescaped, so cleaning the escaped form keeps its segments.
+	unsupported := AddressError("SITE_URL path must not contain escaped slashes, dots or other escapes that change it")
+	if u.RawPath != "" {
+		return nil, unsupported
 	}
-	return &url.URL{Scheme: u.Scheme, Host: u.Host, Path: clean}, nil
+	clean := path.Clean("/" + u.EscapedPath())
+	unescaped, err := url.PathUnescape(clean)
+	if err != nil || unescaped != path.Clean("/"+u.Path) {
+		return nil, unsupported
+	}
+	if clean == "/" {
+		clean, unescaped = "", ""
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host, Path: unescaped, RawPath: clean}, nil
 }
 
 // Validate refuses a site address that is not an http(s) URL with a host, and,
@@ -170,7 +190,7 @@ func (r *Runner) validateHost(ctx context.Context, u *url.URL) error {
 		}
 		return nil
 	}
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	addrs, err := r.lookup(ctx, "ip", host)
 	if err != nil || len(addrs) == 0 {
 		return fmt.Errorf("%w: SITE_URL host does not resolve", ErrSite)
 	}
@@ -271,6 +291,15 @@ func (r response) note() string {
 		return " (the page is over 512 KiB, so only the start was read)"
 	}
 	return ""
+}
+
+// size is the body's length for a message; a truncated body is only a prefix,
+// so its length says only that the page is longer than the limit.
+func (r response) size() string {
+	if r.truncated {
+		return "over 512 KiB (only the first 512 KiB read)"
+	}
+	return fmt.Sprintf("%d bytes", len(r.body))
 }
 
 func (r response) contentType() string { return strings.ToLower(r.header.Get("Content-Type")) }
@@ -453,8 +482,9 @@ var definitions = []definition{
 		run: func(s map[string]response) (bool, string) {
 			r := s["index-md"]
 			ct := r.contentType()
+			mt, _, _ := mime.ParseMediaType(ct)
 			if r.ok() && len(bytes.TrimSpace(r.body)) > 0 && !looksHTML(r) &&
-				(strings.HasPrefix(ct, "text/markdown") || strings.HasPrefix(ct, "text/plain")) {
+				(mt == "text/markdown" || mt == "text/plain") {
 				return true, "/index.md is served"
 			}
 			return false, fmt.Sprintf("/index.md is not served as Markdown (%s, content type %q)", describe(r), ct)
@@ -504,6 +534,9 @@ var definitions = []definition{
 			n := countJSONLD(r.body)
 			if n == 0 {
 				return false, "No JSON-LD block on the home page" + r.note()
+			}
+			if r.truncated {
+				return true, fmt.Sprintf("%d JSON-LD block(s) in the first 512 KiB; the page is longer, so the count may be incomplete", n)
 			}
 			return true, fmt.Sprintf("%d JSON-LD block(s)", n)
 		},
@@ -562,12 +595,13 @@ var definitions = []definition{
 			if !home.ok2xx() || len(bytes.TrimSpace(home.body)) == 0 {
 				return false, "A browser does not get a page (" + describe(home) + "), so there is nothing to compare"
 			}
+			truncated := home.truncated
 			for _, bot := range []struct {
 				name string
 				r    response
 			}{{"GPTBot", s["home-gptbot"]}, {"ClaudeBot", s["home-claude"]}} {
 				r := bot.r
-				if !r.ok2xx() {
+				if !r.ok2xx() || r.status != home.status {
 					return false, fmt.Sprintf("%s gets %s, a browser gets HTTP %d", bot.name, describe(r), home.status)
 				}
 				if pageTitle(r.body) != pageTitle(home.body) {
@@ -575,10 +609,15 @@ var definitions = []definition{
 				}
 				short, long := min(len(r.body), len(home.body)), max(len(r.body), len(home.body))
 				if float64(short) < minBotLength*float64(long) {
-					return false, fmt.Sprintf("%s gets a page of %d bytes, a browser gets %d", bot.name, len(r.body), len(home.body))
+					return false, fmt.Sprintf("%s gets a page of %s, a browser gets %s", bot.name, r.size(), home.size())
 				}
+				truncated = truncated || r.truncated
 			}
-			return true, fmt.Sprintf("GPTBot and ClaudeBot get the same page as a browser (HTTP %d)", home.status)
+			msg := fmt.Sprintf("GPTBot and ClaudeBot get the same page as a browser (HTTP %d)", home.status)
+			if truncated {
+				msg += "; a page is over 512 KiB, so only the first 512 KiB were compared"
+			}
+			return true, msg
 		},
 	},
 	{
