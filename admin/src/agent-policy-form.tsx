@@ -35,7 +35,8 @@ function onOff(value: boolean): string {
 export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
   const queryClient = useQueryClient();
   const formId = useId();
-  const [readUpdatedAt, setReadUpdatedAt] = useState(settings.updated_at);
+  // The settings this form last read or saved. A save builds from these, so a reload after a 409 feeds the next save.
+  const [base, setBase] = useState(settings);
   const [conflict, setConflict] = useState(false);
   const [reloading, setReloading] = useState(false);
   const defaults: PolicyDefault = settings.ai_policy_default;
@@ -54,12 +55,12 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
   const values = watch();
 
   const save = useMutation({
-    mutationFn: (next: AgentPolicyFormValues) => saveSettings(agentPolicyInput(settings, next, readUpdatedAt)),
+    mutationFn: (next: AgentPolicyFormValues) => saveSettings(agentPolicyInput(base, next, base.updated_at)),
     meta: { errorToast: false },
     onSuccess: (saved) => {
       queryClient.setQueryData(settingsQuery.queryKey, saved);
       void queryClient.invalidateQueries({ queryKey: reachabilityQuery.queryKey });
-      setReadUpdatedAt(saved.updated_at);
+      setBase(saved);
       setConflict(false);
       reset(agentPolicyFormValues(saved.agent_settings));
       showToast(saved.effective_render_mode === 'static' ? 'Saved. The site is rebuilding with the new rules.' : 'Saved. The site cache is cleared, so the new rules apply now.');
@@ -74,7 +75,8 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
     },
   });
 
-  const unsaved = isDirty || save.isPending;
+  const busy = save.isPending;
+  const unsaved = isDirty || busy;
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
     enableBeforeUnload: () => unsaved,
@@ -85,7 +87,7 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
     setReloading(true);
     try {
       const fresh = await queryClient.query({ ...settingsQuery, staleTime: 0 });
-      setReadUpdatedAt(fresh.updated_at);
+      setBase(fresh);
       setConflict(false);
       reset(agentPolicyFormValues(fresh.agent_settings));
     } catch (err) {
@@ -122,7 +124,7 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
                   control={control}
                   name={sw.key}
                   render={({ field }) => (
-                    <Switch checked={effective} onCheckedChange={field.onChange}>
+                    <Switch checked={effective} disabled={busy} onCheckedChange={field.onChange}>
                       {sw.label}
                     </Switch>
                   )}
@@ -134,7 +136,7 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
                   ) : (
                     <>
                       Set here. Server default: {onOff(defaults[sw.key])}.{' '}
-                      <button type="button" className="ag-link" onClick={() => setValue(sw.key, null, { shouldDirty: true })}>
+                      <button type="button" className="ag-link" disabled={busy} onClick={() => setValue(sw.key, null, { shouldDirty: true })}>
                         Use the server default<span className="visually-hidden"> for {sw.label}</span>
                       </button>
                     </>
@@ -175,7 +177,7 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
                         control={control}
                         name={`crawlers.${crawler.userAgent}`}
                         render={({ field }) => (
-                          <RadioGroup label={`Rule for ${crawler.userAgent}`} className="ag-rule" value={field.value} onValueChange={field.onChange}>
+                          <RadioGroup label={`Rule for ${crawler.userAgent}`} className="ag-rule" disabled={busy} value={field.value} onValueChange={field.onChange}>
                             <Radio value="follow">Follow policy</Radio>
                             <Radio value="allow">Allow</Radio>
                             <Radio value="block">Block</Radio>

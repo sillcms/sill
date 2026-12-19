@@ -29,12 +29,38 @@ function settings(agent_settings: SiteSettings['agent_settings']): SiteSettings 
   };
 }
 
+// Reads every entry of AI_CRAWLERS, whatever its line breaks, and refuses a list it cannot read in full.
+function webCrawlers(src: string): string[][] {
+  const start = src.indexOf('AI_CRAWLERS: readonly AICrawler[] = [');
+  const end = src.indexOf('] as const;', start);
+  if (start < 0 || end < 0) throw new Error('AI_CRAWLERS not found in web/src/lib/aipolicy.ts');
+  const body = src
+    .slice(start, end)
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n');
+  const entries = [...body.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1] ?? '');
+  expect(entries.length).toBe(body.split('userAgent').length - 1);
+  return entries.map((entry) => ['userAgent', 'purpose', 'source'].map((key) => entry.match(new RegExp(`${key}:\\s*"([^"]+)"`))?.[1] ?? `missing ${key}`));
+}
+
+const aipolicySource = () => readFileSync(join(import.meta.dir, '..', '..', 'web', 'src', 'lib', 'aipolicy.ts'), 'utf8');
+const adminList = () => ADMIN_CRAWLERS.map((c) => [c.userAgent, c.purpose, c.source]);
+
 test('the admin crawler list matches AI_CRAWLERS in the renderer', () => {
-  const src = readFileSync(join(import.meta.dir, '..', '..', 'web', 'src', 'lib', 'aipolicy.ts'), 'utf8');
-  const list = src.slice(src.indexOf('AI_CRAWLERS'));
-  const web = [...list.matchAll(/userAgent: "([^"]+)", purpose: "([^"]+)", source: "([^"]+)"/g)].map((m) => [m[1] ?? '', m[2] ?? '', m[3] ?? '']);
+  const web = webCrawlers(aipolicySource());
   expect(web.length).toBeGreaterThan(0);
-  expect(ADMIN_CRAWLERS.map((c) => [c.userAgent, c.purpose, c.source])).toEqual(web);
+  expect(adminList()).toEqual(web);
+});
+
+test('the drift check fails when the renderer gains, loses or changes a crawler', () => {
+  const src = aipolicySource();
+  const fake = `  {\n    userAgent: "FakeBot",\n    purpose: "search",\n    source: "https://example.org/fakebot",\n  },\n`;
+  const gained = src.replace('] as const;', `${fake}] as const;`);
+  expect(webCrawlers(gained)).not.toEqual(adminList());
+  expect(webCrawlers(gained)).toHaveLength(ADMIN_CRAWLERS.length + 1);
+  expect(webCrawlers(src.replace(/^ *\{ userAgent: "CCBot".*\n/m, ''))).toHaveLength(ADMIN_CRAWLERS.length - 1);
+  expect(webCrawlers(src.replace('userAgent: "GPTBot", purpose: "ai-train"', 'userAgent: "GPTBot", purpose: "search"'))).not.toEqual(adminList());
 });
 
 test('with nothing stored every switch follows the server default and every crawler the policy', () => {
