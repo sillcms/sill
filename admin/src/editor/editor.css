@@ -574,6 +574,20 @@ button.ed-seo-check:focus-visible {
   color: var(--ink);
 }
 
+.ed-ai-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ed-ai-usage legend {
+  padding: 0;
+}
+
 .ed-more summary {
   font-size: var(--text-sm);
   font-weight: 500;

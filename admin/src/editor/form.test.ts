@@ -50,3 +50,24 @@ test('the cover goes out as set, and null clears it', () => {
   expect(toInput(entry, values).cover_media_id).toBeNull();
   expect(formValues(entry).cover_media_id).toBeNull();
 });
+
+function withAIUsage(ai_usage: Record<string, boolean>): Entry {
+  const seo = { ...entry.seo, ai_usage };
+  return { ...entry, seo };
+}
+
+test('AI usage reads the stored choices and writes only the uses that do not follow the site', () => {
+  const withUsage = withAIUsage({ ai_train: false, search: true });
+  const values = formValues(withUsage);
+  expect(values.seo.ai_usage).toEqual({ search: 'allow', ai_input: 'follow', ai_train: 'block' });
+  values.seo.ai_usage.search = 'follow';
+  expect(Reflect.get(toInput(withUsage, values).seo ?? {}, 'ai_usage')).toEqual({ ai_train: false });
+});
+
+test('Follow the site on every use removes seo.ai_usage instead of storing the site value', () => {
+  const withUsage = withAIUsage({ ai_train: false });
+  const values = formValues(withUsage);
+  values.seo.ai_usage.ai_train = 'follow';
+  expect(Object.hasOwn(toInput(withUsage, values).seo ?? {}, 'ai_usage')).toBe(false);
+  expect(Object.hasOwn(toInput(entry, formValues(entry)).seo ?? {}, 'ai_usage')).toBe(false);
+});

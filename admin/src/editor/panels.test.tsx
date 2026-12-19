@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { FormProvider, useForm } from 'react-hook-form';
 import { type Profile, sessionQuery } from '../api';
 import type { Entry } from '../entries';
-import { settingsQuery } from '../settings';
+import { type SiteSettings, settingsQuery } from '../settings';
 import { type EntryFormValues, formValues } from './form';
 import { SeoPanel } from './panels';
 
@@ -93,4 +93,38 @@ test('the SEO panel makes no settings request for an editor', async () => {
   unsubscribe();
 
   expect(requests.filter((url) => url.endsWith('/api/v1/admin/settings'))).toEqual([]);
+});
+
+test('the AI usage rows name the site value next to Follow the site', () => {
+  const client = new QueryClient();
+  client.setQueryData(sessionQuery.queryKey, profile('administrator'));
+  const settings: SiteSettings = {
+    seo_templates: {},
+    default_language: 'en',
+    google_site_verification: '',
+    bing_site_verification: '',
+    timezone: 'UTC',
+    site_url: 'https://example.org',
+    maintenance_mode: false,
+    robots_txt: '',
+    scheduled_publishing: true,
+    require_approval: false,
+    render_mode: null,
+    effective_render_mode: 'live',
+    language_fallback: { post: 'hide', page: 'hide' },
+    agent_settings: { ai_policy: { search: false }, ai_crawlers: {}, surfaces: {}, json_ld: {} },
+    ai_policy_default: { search: true, ai_input: true, ai_train: false },
+    languages: {},
+  };
+  client.setQueryData(settingsQuery.queryKey, settings);
+
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  expect(html).toContain('AI usage for this page');
+  expect(html).toContain('Follow the site (search: not allowed)');
+  expect(html).toContain('Follow the site (AI input: allowed)');
+  expect(html).toContain('Follow the site (training: not allowed)');
 });
