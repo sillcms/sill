@@ -6408,6 +6408,64 @@
         }
       }
     },
+    "/api/v1/admin/signed-bots": {
+      "get": {
+        "operationId": "listSignedBots",
+        "summary": "List verified bots seen on the public site",
+        "description": "Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps at most 10,000 bots, the oldest last_seen going first. Needs settings:manage.",
+        "tags": ["settings"],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["key_id", "agent", "first_seen", "last_seen", "count", "last_treatment"],
+                        "properties": {
+                          "key_id": { "type": "string", "description": "The keyid the bot signed with." },
+                          "agent": { "type": "string", "description": "Host of the key directory the bot declared in Signature-Agent." },
+                          "first_seen": { "type": "string", "format": "date-time" },
+                          "last_seen": { "type": "string", "format": "date-time" },
+                          "count": { "type": "integer", "format": "int64", "description": "Verified requests recorded." },
+                          "last_treatment": { "type": "string", "enum": ["served", "rate_limited", "refused", "error"] }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/agents/reachability": {
       "get": {
         "operationId": "getAgentReachability",

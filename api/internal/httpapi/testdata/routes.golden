@@ -61,6 +61,7 @@ GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
 GET /api/v1/admin/agents/reachability 2
 GET /api/v1/admin/agents/preview 2
+GET /api/v1/admin/signed-bots 2
 GET /api/v1/admin/agent-readiness 2
 GET /api/v1/admin/cache 2
 GET /api/v1/admin/languages 2

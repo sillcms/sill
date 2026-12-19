@@ -177,16 +177,30 @@ var globalUnicast6 = netip.MustParsePrefix("2000::/3")
 // Signature-Agent. It returns nil without doing work when any header is absent.
 // req.RemoteAddr identifies the client for the directory fetch budget.
 func (v *Verifier) VerifyRequest(ctx context.Context, req *http.Request) error {
+	_, err := v.Verify(ctx, req)
+	return err
+}
+
+// Bot names a bot whose signature verified: the key id it signed with and the
+// host of the key directory it declared in Signature-Agent.
+type Bot struct {
+	KeyID string
+	Agent string
+}
+
+// Verify is VerifyRequest that also returns the verified bot. The Bot is the
+// zero value when the request carries no signature headers or verification fails.
+func (v *Verifier) Verify(ctx context.Context, req *http.Request) (Bot, error) {
 	if req.Header.Get("Signature") == "" || req.Header.Get("Signature-Input") == "" || req.Header.Get("Signature-Agent") == "" {
-		return nil
+		return Bot{}, nil
 	}
 	inputs, err := parseSignatureInput(req.Header.Get("Signature-Input"))
 	if err != nil {
-		return ErrBadSignature
+		return Bot{}, ErrBadSignature
 	}
 	signatures, err := parseSignatureHeader(req.Header.Get("Signature"))
 	if err != nil {
-		return ErrBadSignature
+		return Bot{}, ErrBadSignature
 	}
 	// Only the first eligible signature is checked, so one request costs at most one
 	// directory lookup however many signatures it carries.
@@ -204,23 +218,24 @@ func (v *Verifier) VerifyRequest(ctx context.Context, req *http.Request) error {
 		// signature cannot be checked against keys from a member it did not sign.
 		agentURL, err := signatureAgentURL(req.Header.Get("Signature-Agent"), member)
 		if err != nil {
-			return ErrBadSignature
+			return Bot{}, ErrBadSignature
 		}
 		keys, err := v.directoryKeys(ctx, clientKey(req.RemoteAddr), agentURL)
 		if err != nil {
-			return err
+			return Bot{}, err
 		}
 		host := directoryHost(agentURL)
 		if !verifySignature(req, input, signature, keys) {
 			v.logBadSignature(host)
-			return ErrBadSignature
+			return Bot{}, ErrBadSignature
 		}
 		if v.firstLogThisHour(v.goodLogged, host) {
 			slog.Info("verified web bot signature", "agent_host", host)
 		}
-		return nil
+		keyID, _ := inputParam(input.params, "keyid", "string")
+		return Bot{KeyID: keyID, Agent: host}, nil
 	}
-	return ErrBadSignature
+	return Bot{}, ErrBadSignature
 }
 
 func clientKey(remoteAddr string) string {
