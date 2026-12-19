@@ -23,7 +23,9 @@ test("shared entry SEO cases match the web SEO rules", () => {
 });
 
 test("shared llms.txt cases list the same entries as the renderer", () => {
-  const langs = cases.llms.languages as Language[];
+  const langs: Language[] = cases.llms.languages.map((l) => ({
+    code: l.code, url_prefix: l.url_prefix, is_default: l.is_default, direction: l.direction === "rtl" ? "rtl" : "ltr",
+  }));
   for (const c of cases.llms.cases) {
     const entries: Entry[] = [];
     for (const group of c.entries) {
@@ -37,9 +39,11 @@ test("shared llms.txt cases list the same entries as the renderer", () => {
         });
       }
     }
-    const text = llmsText(entries, langs, "https://example.com", "Sill", "", c.settings as SiteSettings);
+    const settings: SiteSettings = c.settings;
+    const text = llmsText(entries, langs, "https://example.com", "Sill", "", settings);
     const listed = entries.filter((entry) => text.includes(`- [${entry.slug}](`)).map((entry) => entry.slug);
-    const want = entries.map((entry) => entry.slug).filter((slug) => !c.excluded.includes(slug));
+    const excluded: string[] = c.excluded;
+    const want = entries.map((entry) => entry.slug).filter((slug) => !excluded.includes(slug));
     expect({ name: c.name, listed }).toEqual({ name: c.name, listed: want });
   }
 });

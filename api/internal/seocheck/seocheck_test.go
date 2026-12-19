@@ -90,13 +90,15 @@ func TestLLMsMembersMatchWebCases(t *testing.T) {
 	for _, c := range file.LLMs.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			var rows []row
+			places := map[[2]string]int64{}
 			for _, g := range c.Entries {
 				for i := 1; i <= g.Count; i++ { // 1 is the newest
 					slug := g.Slug
 					if g.Count > 1 {
 						slug = fmt.Sprintf("%s-%d", g.Slug, i)
 					}
-					rows = append(rows, row{id: uuid.New(), typ: g.Type, lang: g.Lang, slug: slug, title: slug})
+					places[[2]string{g.Lang, g.Type}]++
+					rows = append(rows, row{id: uuid.New(), typ: g.Type, lang: g.Lang, slug: slug, title: slug, place: places[[2]string{g.Lang, g.Type}]})
 				}
 			}
 			members := llmsMembers(rows, langs, c.Settings)

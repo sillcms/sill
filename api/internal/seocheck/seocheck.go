@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -136,6 +137,9 @@ type row struct {
 	seo         Seo
 	coverURL    string
 	images      []image
+	// place is 1 for the newest published entry of its language and type,
+	// counted over every author.
+	place int64
 }
 
 // Check builds the report. It reads every published entry in the filter's
@@ -207,16 +211,23 @@ func (s *Store) languages(ctx context.Context) ([]redirects.Language, error) {
 
 // published loads the published entries newest first, as the renderer's
 // entry list orders them, with their body images pulled out in SQL so the
-// rest of the body never leaves the database.
+// rest of the body never leaves the database. Each entry's place among the
+// newest entries of its language and type is counted over every author, as
+// llms.txt counts it, before the author filter drops other authors' entries.
 func (s *Store) published(ctx context.Context, f Filter) ([]row, error) {
 	rows, err := s.pool.Query(ctx, `SELECT e.id, e.type, e.slug, e.lang, e.title, e.excerpt, e.seo,
 			COALESCE((SELECT '/media/' || m.storage_key FROM media m WHERE m.id = e.cover_media_id AND m.status = 'live'), ''),
 			jsonb_path_query_array(e.body, '$[*] ? (@._type == "image")'),
-			jsonb_path_query_array(e.body, '$[*] ? (@._type == "gallery").images[*]')
-		FROM entries e
-		WHERE e.status = 'published' AND ($1 = '' OR e.lang = $1) AND ($2 = '' OR e.type = $2)
-			AND ($3::uuid IS NULL OR e.author_id = $3)
-			AND e.lang IN (SELECT code FROM languages WHERE active)
+			jsonb_path_query_array(e.body, '$[*] ? (@._type == "gallery").images[*]'),
+			e.place
+		FROM (
+			SELECT id, type, slug, lang, title, excerpt, seo, cover_media_id, body, author_id, published_at,
+				row_number() OVER (PARTITION BY lang, type ORDER BY published_at DESC NULLS LAST, id DESC) AS place
+			FROM entries
+			WHERE status = 'published' AND ($1 = '' OR lang = $1) AND ($2 = '' OR type = $2)
+				AND lang IN (SELECT code FROM languages WHERE active)
+		) e
+		WHERE $3::uuid IS NULL OR e.author_id = $3
 		ORDER BY e.published_at DESC NULLS LAST, e.id DESC`, f.Lang, f.Type, f.AuthorID)
 	if err != nil {
 		return nil, fmt.Errorf("load published entries: %w", err)
@@ -224,7 +235,7 @@ func (s *Store) published(ctx context.Context, f Filter) ([]row, error) {
 	out, err := pgx.CollectRows(rows, func(cr pgx.CollectableRow) (row, error) {
 		var r row
 		var seo, blocks, gallery []byte
-		if err := cr.Scan(&r.id, &r.typ, &r.slug, &r.lang, &r.title, &r.excerpt, &seo, &r.coverURL, &blocks, &gallery); err != nil {
+		if err := cr.Scan(&r.id, &r.typ, &r.slug, &r.lang, &r.title, &r.excerpt, &seo, &r.coverURL, &blocks, &gallery, &r.place); err != nil {
 			return r, err
 		}
 		// A malformed stored value counts as empty, as it renders.
@@ -394,20 +405,19 @@ func libraryAlt(m mediaFile, lang string, defaultLang bool) string {
 }
 
 // llmsMembers mirrors llmsText: with the file switched on, it lists every
-// page and the newest 50 posts of each language, each by a link that
-// must exist (with Markdown copies on, the entry's Markdown copy).
+// page and the newest 50 posts of each language (by place, so over every
+// author), each by a link that must exist (with Markdown copies on, the
+// entry's Markdown copy).
 func llmsMembers(entries []row, langs []redirects.Language, site settings.Public) map[uuid.UUID]bool {
 	out := map[uuid.UUID]bool{}
 	if !surfaceOn(site, func(s settings.AgentSurfaces) *bool { return s.LLMsTxt }) {
 		return out
 	}
 	mirrors := surfaceOn(site, func(s settings.AgentSurfaces) *bool { return s.MarkdownCopies })
-	posts := map[string]int{}
-	for _, r := range entries { // newest first
+	for _, r := range entries {
 		switch r.typ {
 		case "post":
-			posts[r.lang]++
-			if posts[r.lang] > llmsPostsPerLanguage {
+			if r.place > llmsPostsPerLanguage {
 				continue
 			}
 		case "page":
@@ -527,8 +537,19 @@ func renderTemplate(template, title, description, siteName string) string {
 
 // hasText and firstText mirror firstText in web/src/lib/terms.ts: a value
 // counts when it has non-space text, and is returned as stored. Whitespace is
-// what JavaScript's trim() strips, which includes U+FEFF.
-func hasText(s string) bool { return strings.TrimSpace(strings.ReplaceAll(s, "\uFEFF", "")) != "" }
+// what JavaScript's trim() strips (jsSpace).
+func hasText(s string) bool { return strings.TrimFunc(s, jsSpace) != "" }
+
+// jsSpace reports whether trim() strips r: Unicode space separators (Zs),
+// the ASCII controls tab to carriage return, U+FEFF and the two line and
+// paragraph separators. Unlike unicode.IsSpace, it keeps U+0085.
+func jsSpace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', '\uFEFF', '\u2028', '\u2029':
+		return true
+	}
+	return unicode.Is(unicode.Zs, r)
+}
 
 func firstText(values ...string) string {
 	for _, v := range values {

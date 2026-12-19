@@ -364,7 +364,7 @@ when their role would also let them edit the entry already in that group.
 | `not_in_llms_txt` | `llms.txt` is switched off, the entry is not a page or one of its language's 50 newest posts, or Markdown copies are on and the entry has none (a page with slug `index` in a language without a URL prefix) |
 | `noindex_linked_from_menu` | The entry is noindex and a menu item links to it |
 
-Title templates use the language's site name, or `SITE_NAME` when the language has none. Set `SITE_NAME` on the `api` service as well as on `web`, or the check counts title lengths against an empty site name.
+Title templates use the language's site name, or `SITE_NAME` when the language has none. Unset, the API counts with `Sill`, the same default `web` uses. If you set a custom `SITE_NAME`, set the same value on both the `api` and `web` services, or the check counts title lengths against a different name than the pages serve.
 
 ### Redirect rules
 

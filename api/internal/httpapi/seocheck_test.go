@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"testing"
@@ -252,5 +253,34 @@ func TestSeoCheckShowsOwnEntriesToCallersWhoCannotEditAny(t *testing.T) {
 	admin := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }, "")
 	if admin.Checked != 2 || admin.Summary[seocheck.SEODescriptionMissing] != 2 {
 		t.Errorf("administrator: checked %d, summary %d; want 2 and 2", admin.Checked, admin.Summary[seocheck.SEODescriptionMissing])
+	}
+}
+
+// llms.txt lists the newest 50 posts of a language whoever wrote them, so a
+// contributor's post behind 50 newer posts by others is left out, even though
+// it is the only post in their own report.
+func TestSeoCheckRanksLLMsTxtPostsOverEveryAuthor(t *testing.T) {
+	app, pool := newApp(t)
+	contributor := testdb.User(t, pool, "contributor")
+	token, _, err := auth.NewStore(pool).CreateToken(t.Context(), contributor, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := testdb.User(t, pool, "author")
+	own := seoEntryIn(t, pool, "en", "post", "own", &contributor, "published", `{}`, `[]`)
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET published_at = now() - interval '1 day' WHERE id = $1`, own); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		seoEntryIn(t, pool, "en", "post", fmt.Sprintf("newer-%d", i), &other, "published", `{}`, `[]`)
+	}
+
+	got := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, token, "") }, "")
+	flags, ok := flagsOf(got, own)
+	if !ok || got.Checked != 1 || got.Total != 1 || len(got.Data) != 1 {
+		t.Fatalf("contributor report = %+v, want only their own post", got)
+	}
+	if !hasFlag(flags, seocheck.NotInLLMsTxt) || got.Summary[seocheck.NotInLLMsTxt] != 1 {
+		t.Errorf("own post flags %v, summary %d; want not_in_llms_txt counted once", flags, got.Summary[seocheck.NotInLLMsTxt])
 	}
 }
