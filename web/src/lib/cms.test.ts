@@ -305,6 +305,39 @@ describe("siteAIPolicy when the settings read fails", () => {
     }
   });
 
+  test("a slow read from before a save does not replace a newer stored policy", async () => {
+    resetLastStoredAIPolicy();
+    const original = globalThis.fetch;
+    const settings = (train: boolean) => ({ data: { languages: {}, agent_settings: { ai_policy: { ai_train: train } } } });
+    let releaseOld: (r: Response) => void = () => {};
+    const oldRead = new Promise<Response>((resolve) => {
+      releaseOld = resolve;
+    });
+    let calls = 0;
+    const ordered = async (): Promise<Response> => {
+      calls += 1;
+      if (calls === 1) return oldRead;
+      if (calls === 2) return new Response(JSON.stringify(settings(false)), { status: 200 });
+      throw new Error("connection refused");
+    };
+    globalThis.fetch = Object.assign(ordered, { preconnect: original.preconnect });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const before = withRequestSettings(() => siteAIPolicy());
+      const after = await withRequestSettings(() => siteAIPolicy());
+      expect(after.policy.train).toBe(false);
+      releaseOld(new Response(JSON.stringify(settings(true)), { status: 200 }));
+      expect((await before).policy.train).toBe(true);
+      const down = await withRequestSettings(() => siteAIPolicy());
+      expect(down.stored).toBe(false);
+      expect(down.policy.train).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+      warn.mockRestore();
+      resetLastStoredAIPolicy();
+    }
+  });
+
   test("falls back to the environment policy and warns once per request", async () => {
     resetLastStoredAIPolicy();
     const refuse = async (): Promise<Response> => {

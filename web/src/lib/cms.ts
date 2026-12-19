@@ -303,19 +303,28 @@ export type SiteAIPolicy = { policy: AIPolicy; stored: boolean };
 // The last policy read from the stored settings. An outage serves it, so an
 // owner's opt-out is not reversed by the environment defaults.
 let lastStoredPolicy: AIPolicy | undefined;
+// Reads can finish out of order; only a read started after the remembered one
+// may replace it, so a slow read from before a save can't restore the old policy.
+let readsStarted = 0;
+let lastStoredRead = 0;
 
 /** Forgets the last stored policy, as at renderer start. For tests. */
 export function resetLastStoredAIPolicy(): void {
   lastStoredPolicy = undefined;
+  lastStoredRead = 0;
 }
 
 // robots.txt and the AI signals never fail on a settings read: some crawlers
 // treat a failing robots.txt as "disallow everything".
 export function siteAIPolicy(): Promise<SiteAIPolicy> {
   const resolve = async (): Promise<SiteAIPolicy> => {
+    const read = ++readsStarted;
     try {
       const policy = resolveAIPolicy((await siteSettings()).agent_settings);
-      lastStoredPolicy = policy;
+      if (read > lastStoredRead) {
+        lastStoredPolicy = policy;
+        lastStoredRead = read;
+      }
       return { policy, stored: true };
     } catch (error) {
       const kept = lastStoredPolicy;
