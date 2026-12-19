@@ -1184,7 +1184,7 @@ func (d *frontDoor) htmlWithoutMirror(c fiber.Ctx, path, upstreamPath string) (E
 	if err != nil || !ok {
 		return Entry{}, false
 	}
-	if hasMarkdownLink(entry.Header) {
+	if hasMarkdownLink(entry.Header, upstreamPath) {
 		return Entry{}, false
 	}
 	return entry, true

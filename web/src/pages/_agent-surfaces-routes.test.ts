@@ -129,10 +129,13 @@ describe("switched-off agent files", () => {
   });
 
   test("with Markdown copies off no file links a .md copy", async () => {
+    const on = serve(stored({}));
+    expect(await (await llmsTxtResponse(site)).text()).toContain("/blog/example-post.md");
+    on.mockRestore();
     const fetch = serve(stored({ surfaces: { markdown_copies: false } }));
     for (const render of Object.values(routes)) {
       const text = await (await render(site)).text();
-      expect(text).not.toMatch(/https:\/\/example\.test\/(?!sitemap\.md)\S*\.md\b/);
+      expect(text).not.toContain("example-post.md");
       expect(text).not.toContain("Accept: text/markdown");
     }
     const llms = await (await llmsTxtResponse(site)).text();

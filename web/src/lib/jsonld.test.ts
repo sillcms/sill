@@ -98,3 +98,34 @@ test("with Organization off nothing refers to it", () => {
   expect(json).not.toContain("#organization");
   for (const [, id] of json.matchAll(/"@id":"([^"]+#[^"]+)"/g)) expect(ids.has(id ?? "")).toBe(true);
 });
+
+const jsonLdTypes = ["organization", "website", "article", "breadcrumbs"] as const;
+type JsonLdType = (typeof jsonLdTypes)[number];
+const typesOf: Record<JsonLdType, string[]> = {
+  organization: ["Organization"],
+  website: ["WebSite"],
+  article: ["BlogPosting", "WebPage"],
+  breadcrumbs: ["BreadcrumbList"],
+};
+const idSuffix: Record<JsonLdType, string> = { organization: "#organization", website: "#website", article: "#article", breadcrumbs: "#breadcrumb" };
+
+// Every @type and @id anywhere in the value, nested objects and arrays included.
+function walk(value: unknown, found: { types: string[]; ids: string[] } = { types: [], ids: [] }) {
+  if (Array.isArray(value)) for (const item of value) walk(item, found);
+  else if (value && typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "@type" && typeof child === "string") found.types.push(child);
+      else if (key === "@id" && typeof child === "string") found.ids.push(child);
+      else walk(child, found);
+    }
+  }
+  return found;
+}
+
+test("a switched-off type appears nowhere in the graph, nested values included", () => {
+  for (const off of jsonLdTypes) {
+    const { types, ids } = walk(graphWith({ [off]: false }));
+    for (const type of typesOf[off]) expect(types).not.toContain(type);
+    for (const id of ids) expect(id.endsWith(idSuffix[off])).toBe(false);
+  }
+});

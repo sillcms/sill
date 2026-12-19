@@ -147,9 +147,13 @@ func addMarkdownHeaders(header http.Header, requestPath string) {
 	header.Add("Link", link)
 }
 
-func hasMarkdownLink(header http.Header) bool {
+// hasMarkdownLink reports whether the header carries the alternate Link to the
+// page's own Markdown mirror, the one addMarkdownHeaders writes. A Markdown
+// link with another rel or target does not count.
+func hasMarkdownLink(header http.Header, mirror string) bool {
+	want := `<` + mirror + `>; rel="alternate"; type="text/markdown"`
 	for _, link := range header.Values("Link") {
-		if strings.Contains(link, `type="text/markdown"`) {
+		if link == want {
 			return true
 		}
 	}

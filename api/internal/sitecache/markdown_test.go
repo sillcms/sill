@@ -353,3 +353,26 @@ func TestMarkdownCopiesOffServesHTMLWithoutLinkAndCachesIt(t *testing.T) {
 		t.Fatalf("origin paths = %v, want %v (the second negotiated request is a cache hit)", paths, want)
 	}
 }
+
+func TestHasMarkdownLinkNeedsTheAlternateToTheMirror(t *testing.T) {
+	const mirror = "/blog/hello.md"
+	tests := []struct {
+		name string
+		link string
+		want bool
+	}{
+		{"own mirror", `</blog/hello.md>; rel="alternate"; type="text/markdown"`, true},
+		{"help link", `</docs/help.md>; rel="help"; type="text/markdown"`, false},
+		{"alternate to another page", `</blog/other.md>; rel="alternate"; type="text/markdown"`, false},
+		{"help link to the mirror", `</blog/hello.md>; rel="help"; type="text/markdown"`, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			header := http.Header{}
+			header.Add("Link", test.link)
+			if got := hasMarkdownLink(header, mirror); got != test.want {
+				t.Fatalf("hasMarkdownLink(%q) = %v, want %v", test.link, got, test.want)
+			}
+		})
+	}
+}
