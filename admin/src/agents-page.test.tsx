@@ -156,3 +156,25 @@ test('a switched-off file shows Off rather than not reachable', async () => {
   expect(llms).toContain('>Off<');
   expect(llms).not.toContain('Not reachable');
 });
+
+test('the Cloudflare section shows four cards with cost, risk, the checked date and sources', async () => {
+  const html = await renderAgents('administrator');
+  const section = html.slice(html.indexOf('id="ag-cf-title"'));
+  for (const id of ['search-for-agents', 'markdown-for-agents', 'ai-crawl-control', 'pay-per-crawl']) {
+    const start = section.indexOf(`id="ag-cf-${id}"`);
+    expect(start).toBeGreaterThan(-1);
+    const card = section.slice(start, section.indexOf('</article>', start));
+    expect(card).toContain('<dt>Cost</dt>');
+    expect(card).toContain('<dt>Risk</dt>');
+    expect(card).toContain('Figures checked 2026-12-19.');
+    expect(card).toMatch(/href="https:\/\/(developers|blog)\.cloudflare\.com\//);
+  }
+  expect(section).toContain(
+    '1,000 semantic and 1,000 full-text queries a month are included, then $0.75 per 1,000 semantic queries and $0.10 per 1,000 full-text queries',
+  );
+});
+
+test('a user without the settings capability sees no Cloudflare section', async () => {
+  const html = await renderAgents('editor');
+  expect(html).not.toContain('id="ag-cf-title"');
+});

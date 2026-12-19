@@ -262,3 +262,36 @@
   display: inline-flex;
   min-block-size: 24px;
 }
+
+.ag-cf {
+  display: grid;
+  gap: var(--sp-12);
+  margin-top: var(--sp-24);
+}
+
+.ag-cf h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ag-cf > p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.ag-cf-facts {
+  display: grid;
+  gap: var(--sp-8);
+  margin: 0;
+}
+
+.ag-cf-facts dt {
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.ag-cf-facts dd {
+  margin: 0;
+}
