@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentCards, mcpAddress, probe, reachOf, readiness, sourceURL, storedOff } from './agents';
+import { agentCards, jsonLdKeys, mcpAddress, probe, reachOf, readiness, sourceURL, storedOff, surfaceKeys, switchDefaults } from './agents';
 import { settingsSections } from './settings-sections';
 
 const root = join(import.meta.dir, '..', '..');
@@ -31,6 +31,38 @@ test('the cards #51 names are all present', () => {
 });
 
 const res = (status: number, body = '') => new Response(body, { status });
+
+test('the switch defaults are what the site does with nothing stored', async () => {
+  // Loaded by path so the admin type check does not follow the site's imports.
+  const sitePath = join(root, 'web', 'src', 'lib', 'agentswitches.ts');
+  const { jsonLdOn, surfaceOn } = await import(sitePath);
+  for (const key of jsonLdKeys) expect(switchDefaults.json_ld[key]).toBe(jsonLdOn({ agent_settings: {} }, key));
+  for (const key of surfaceKeys) {
+    if (key !== 'search_for_agents') expect(switchDefaults.surfaces[key]).toBe(surfaceOn({ agent_settings: {} }, key));
+  }
+  // The front door reads this one (sitecache/discovery.go); it is off unless stored.
+  expect(switchDefaults.surfaces.search_for_agents).toBe(false);
+});
+
+test('every switch appears on exactly one card', () => {
+  const keys = agentCards.flatMap((c) => c.switches ?? []).map((sw) => `${sw.group}.${sw.key}`);
+  expect(keys.sort()).toEqual([...surfaceKeys.map((k) => `surfaces.${k}`), ...jsonLdKeys.map((k) => `json_ld.${k}`)].sort());
+});
+
+test('a card is off when its main switches are off, by setting or by default', () => {
+  const card = (id: string) => {
+    const found = agentCards.find((c) => c.id === id);
+    if (!found) throw new Error(`no ${id} card`);
+    return found;
+  };
+  expect(storedOff(card('llms-txt'), {})).toBe(false);
+  expect(storedOff(card('llms-txt'), { surfaces: { llms_full_txt: false } })).toBe(false);
+  expect(storedOff(card('llms-txt'), { surfaces: { llms_txt: false } })).toBe(true);
+  expect(storedOff(card('search-for-agents'), {})).toBe(true);
+  expect(storedOff(card('search-for-agents'), { surfaces: { search_for_agents: true } })).toBe(false);
+  expect(storedOff(card('structured-data'), { json_ld: { breadcrumbs: false } })).toBe(false);
+  expect(storedOff(card('sitemaps'), { surfaces: { sitemap_md: false } })).toBe(false);
+});
 
 test('a readable 200 is on and another status is not reachable', async () => {
   expect(await probe('https://s.example/llms.txt', async () => res(200))).toEqual({ state: 'on' });

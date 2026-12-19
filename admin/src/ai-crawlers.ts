@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AgentSettings } from './agents';
+import { type AgentSettings, jsonLdKeys, surfaceKeys, switchDefaults } from './agents';
 import type { SiteSettings, SiteSettingsInput } from './settings';
 import { settingsFormValues, settingsInput } from './settings';
 
@@ -59,6 +59,15 @@ export const AgentPolicyFormSchema = z.object({
   ai_input: z.boolean().nullable(),
   ai_train: z.boolean().nullable(),
   crawlers: z.record(z.string(), crawlerChoice),
+  surfaces: z.object({
+    markdown_copies: z.boolean(),
+    llms_txt: z.boolean(),
+    llms_full_txt: z.boolean(),
+    agents_md: z.boolean(),
+    sitemap_md: z.boolean(),
+    search_for_agents: z.boolean(),
+  }),
+  json_ld: z.object({ organization: z.boolean(), website: z.boolean(), article: z.boolean(), breadcrumbs: z.boolean() }),
 });
 export type AgentPolicyFormValues = z.infer<typeof AgentPolicyFormSchema>;
 
@@ -70,7 +79,24 @@ export function agentPolicyFormValues(agents: AgentSettings): AgentPolicyFormVal
     ai_input: agents.ai_policy?.ai_input ?? null,
     ai_train: agents.ai_policy?.ai_train ?? null,
     crawlers,
+    surfaces: { ...switchDefaults.surfaces, ...agents.surfaces },
+    json_ld: { ...switchDefaults.json_ld, ...agents.json_ld },
   };
+}
+
+// A switch nobody set stays unset while it keeps its default, so the stored
+// settings only record what an administrator chose.
+function storedSwitches<K extends string>(
+  keys: readonly K[],
+  stored: Partial<Record<K, boolean>> | undefined,
+  values: Record<K, boolean>,
+  defaults: Record<K, boolean>,
+): Partial<Record<K, boolean>> {
+  const out: Partial<Record<K, boolean>> = { ...stored };
+  for (const key of keys) {
+    if (stored?.[key] !== undefined || values[key] !== defaults[key]) out[key] = values[key];
+  }
+  return out;
 }
 
 export type PolicyDefault = SiteSettings['ai_policy_default'];
@@ -108,6 +134,12 @@ export function agentPolicyInput(settings: SiteSettings, values: AgentPolicyForm
   }
   return {
     ...settingsInput(settingsFormValues(settings, []), updatedAt),
-    agent_settings: { ...settings.agent_settings, ai_policy, ai_crawlers },
+    agent_settings: {
+      ...settings.agent_settings,
+      ai_policy,
+      ai_crawlers,
+      surfaces: storedSwitches(surfaceKeys, settings.agent_settings.surfaces, values.surfaces, switchDefaults.surfaces),
+      json_ld: storedSwitches(jsonLdKeys, settings.agent_settings.json_ld, values.json_ld, switchDefaults.json_ld),
+    },
   };
 }

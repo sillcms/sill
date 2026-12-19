@@ -1,9 +1,9 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { ExternalLink, Save } from 'lucide-react';
-import { useId, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { type ReactNode, useId, useState } from 'react';
+import { Controller, FormProvider, useForm, useFormContext } from 'react-hook-form';
 import {
   ADMIN_CRAWLERS,
   AgentPolicyFormSchema,
@@ -16,7 +16,7 @@ import {
   policySwitches,
   purposeLabel,
 } from './ai-crawlers';
-import { reachabilityQuery } from './agents';
+import { type AgentSwitch, publicURL, reachabilityQuery } from './agents';
 import { ApiError, errorText } from './api';
 import { applyServerErrors } from './form-errors';
 import { saveSettings, settingsQuery, type SiteSettings } from './settings';
@@ -32,7 +32,11 @@ function onOff(value: boolean): string {
   return value ? 'on' : 'off';
 }
 
-export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
+const saveKey = ['agents', 'save'];
+
+// The policy, the crawler rules and the cards' switches save together, so one
+// save never overwrites another made from the same page.
+export function AgentPolicyForm({ settings, children }: { settings: SiteSettings; children?: ReactNode }) {
   const queryClient = useQueryClient();
   const formId = useId();
   // The settings this form last read or saved. A save builds from these, so a reload after a 409 feeds the next save.
@@ -40,6 +44,10 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
   const [conflict, setConflict] = useState(false);
   const [reloading, setReloading] = useState(false);
   const defaults: PolicyDefault = settings.ai_policy_default;
+  const form = useForm<AgentPolicyFormValues>({
+    resolver: zodResolver(AgentPolicyFormSchema),
+    defaultValues: agentPolicyFormValues(settings.agent_settings),
+  });
   const {
     control,
     handleSubmit,
@@ -48,13 +56,11 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
     setError,
     watch,
     formState: { errors, isDirty },
-  } = useForm<AgentPolicyFormValues>({
-    resolver: zodResolver(AgentPolicyFormSchema),
-    defaultValues: agentPolicyFormValues(settings.agent_settings),
-  });
+  } = form;
   const values = watch();
 
   const save = useMutation({
+    mutationKey: saveKey,
     mutationFn: (next: AgentPolicyFormValues) => saveSettings(agentPolicyInput(base, next, base.updated_at)),
     meta: { errorToast: false },
     onSuccess: (saved) => {
@@ -63,7 +69,7 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
       setBase(saved);
       setConflict(false);
       reset(agentPolicyFormValues(saved.agent_settings));
-      showToast(saved.effective_render_mode === 'static' ? 'Saved. The site is rebuilding with the new rules.' : 'Saved. The site cache is cleared, so the new rules apply now.');
+      showToast(saved.effective_render_mode === 'static' ? 'Saved. The site is rebuilding with the new settings.' : 'Saved. The site cache is cleared, so the new settings apply now.');
     },
     onError: (err) => {
       if (err instanceof ApiError && err.status === 409) {
@@ -98,6 +104,7 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
   }
 
   return (
+    <FormProvider {...form}>
     <form id={formId} className="ag-policy" aria-label="AI usage policy" noValidate onSubmit={handleSubmit((next) => save.mutate(next))}>
       <FormAlert errors={errors} />
       {conflict && (
@@ -196,9 +203,10 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
           </Table>
         </div>
       </Card>
+      {children}
       <div className="pg-row ag-save">
         <Button type="submit" variant="primary" disabled={save.isPending || !isDirty}>
-          <Save size={16} aria-hidden /><span>{save.isPending ? 'Saving…' : 'Save AI rules'}</span>
+          <Save size={16} aria-hidden /><span>{save.isPending ? 'Saving…' : 'Save agent settings'}</span>
         </Button>
         <span aria-live="polite" className="pg-note">
           {save.isPending ? 'Saving…' : isDirty ? 'Unsaved changes.' : ''}
@@ -206,8 +214,8 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
       </div>
       <p className="pg-note">
         {settings.effective_render_mode === 'static'
-          ? 'After you save, the site rebuilds; robots.txt changes when the build finishes.'
-          : 'After you save, the site clears its cache; robots.txt changes on the next request.'}{' '}
+          ? 'After you save, the site rebuilds; robots.txt and the agent files change when the build finishes.'
+          : 'After you save, the site clears its cache; robots.txt and the agent files change on the next request.'}{' '}
         A custom robots.txt in Settings → SEO replaces these rules.
       </p>
       <Dialog
@@ -215,7 +223,7 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
         onOpenChange={(open) => !open && blocker.reset?.()}
         size="sm"
         title="Leave without saving?"
-        description={save.isPending ? 'A save is still running.' : 'Your AI rule changes are not saved yet.'}
+        description={save.isPending ? 'A save is still running.' : 'Your agent setting changes are not saved yet.'}
         footer={
           <>
             <Button onClick={() => blocker.proceed?.()}>Leave</Button>
@@ -226,5 +234,34 @@ export function AgentPolicyForm({ settings }: { settings: SiteSettings }) {
         }
       />
     </form>
+    </FormProvider>
+  );
+}
+
+// A card's switch, saved with the rest of AgentPolicyForm, which must wrap it.
+export function AgentSwitchField({ sw, site }: { sw: AgentSwitch; site: string }) {
+  const { control } = useFormContext<AgentPolicyFormValues>();
+  const busy = useIsMutating({ mutationKey: saveKey }) > 0;
+  const name = sw.group === 'surfaces' ? (`surfaces.${sw.key}` as const) : (`json_ld.${sw.key}` as const);
+  return (
+    <div className="ag-switch">
+      <div className="ag-switch-row">
+        <Controller
+          control={control}
+          name={name}
+          render={({ field }) => (
+            <Switch checked={field.value} disabled={busy} onCheckedChange={field.onChange}>
+              {sw.label}
+            </Switch>
+          )}
+        />
+        {sw.preview && site !== '' && (
+          <a href={publicURL(site, sw.preview)} target="_blank" rel="noreferrer">
+            View<span className="visually-hidden"> {sw.preview}</span> <ExternalLink size={13} aria-hidden />
+          </a>
+        )}
+      </div>
+      <p className="pg-note">{sw.off}</p>
+    </div>
   );
 }

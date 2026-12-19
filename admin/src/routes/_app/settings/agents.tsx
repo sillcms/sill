@@ -14,7 +14,7 @@ import {
   sourceURL,
   storedOff,
 } from '../../../agents';
-import { AgentPolicyForm } from '../../../agent-policy-form';
+import { AgentPolicyForm, AgentSwitchField } from '../../../agent-policy-form';
 import { sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
 import { deployHistoryQuery } from '../../../deploys';
@@ -71,7 +71,7 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
             <h2 id="ag-intro-title">Everything agents see, in one place</h2>
             <p>
               AI assistants and search engines read your site through these doors. Set what AI may do with your
-              content and which crawlers may visit below; the other switches arrive in a later release.
+              content, which crawlers may visit and which files the site publishes for agents, then save once.
             </p>
             {unknown > 0 && (
               <p>
@@ -84,20 +84,21 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
             {checking ? 'Checking…' : `${ready} of ${total} ready${unknown > 0 ? `, ${unknown} unknown` : ''}`}
           </p>
         </section>
-        <AgentPolicyForm settings={settings} />
-        <div className="ag-grid">
-          {agentCards.map((card) => (
-            <AgentCardView
-              key={card.id}
-              card={card}
-              site={card.probe ? checkedSite : site}
-              settings={settings.agent_settings}
-              reach={reaches.get(card.id)}
-              checking={checking && card.probe !== undefined}
-              showBuilds={showBuilds}
-            />
-          ))}
-        </div>
+        <AgentPolicyForm settings={settings}>
+          <div className="ag-grid">
+            {agentCards.map((card) => (
+              <AgentCardView
+                key={card.id}
+                card={card}
+                site={card.probe ? checkedSite : site}
+                settings={settings.agent_settings}
+                reach={reaches.get(card.id)}
+                checking={checking && card.probe !== undefined}
+                showBuilds={showBuilds}
+              />
+            ))}
+          </div>
+        </AgentPolicyForm>
       </Page>
     </SettingsLayout>
   );
@@ -106,6 +107,8 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
 function chip(card: AgentCard, settings: AgentSettings, reach: Reach | undefined, checking: boolean): { tone: BadgeTone; text: string } {
   if (card.status === 'not-built') return { tone: 'default', text: 'Not built yet' };
   if (card.status === 'on') return { tone: 'ok', text: 'On' };
+  // A file switched off answers 404 on purpose, so the probe is not asked.
+  if (storedOff(card, settings)) return { tone: 'default', text: 'Off' };
   if (card.probe) {
     if (checking) return { tone: 'default', text: 'Checking' };
     if (!reach) return { tone: 'warn', text: 'Unknown' };
@@ -113,7 +116,7 @@ function chip(card: AgentCard, settings: AgentSettings, reach: Reach | undefined
     if (reach.state === 'unknown') return { tone: 'warn', text: 'Unknown' };
     return { tone: 'err', text: 'Not reachable' };
   }
-  return storedOff(card, settings) ? { tone: 'default', text: 'Off' } : { tone: 'ok', text: 'On' };
+  return { tone: 'ok', text: 'On' };
 }
 
 function AgentCardView({
@@ -132,6 +135,7 @@ function AgentCardView({
   showBuilds: boolean;
 }) {
   const status = chip(card, settings, reach, checking);
+  const off = storedOff(card, settings);
   const urls = site === '' ? [] : [card.probe, ...(card.extra ?? [])].filter((p) => p !== undefined).map((p) => publicURL(site, p));
   const rows = card.stored?.(settings) ?? [];
   const titleId = `ag-${card.id}`;
@@ -144,14 +148,14 @@ function AgentCardView({
       <div className="ag-body">
         <p>{card.does}</p>
         <p className="ag-serves">For: {card.serves}</p>
-        {reach?.state === 'down' && (
+        {!off && reach?.state === 'down' && (
           <p className="ag-down">
             {reach.status ? `The site answered ${reach.status}.` : 'The site did not return this file.'}
           </p>
         )}
         {card.id === 'mcp' && <McpDetails site={site} />}
         {card.id === 'markdown-copies' && <p className="ag-serves">Example: any page address with .md on the end.</p>}
-        {card.id === 'sitemaps' && showBuilds && <LastBuild />}
+        {(card.id === 'sitemaps' || card.id === 'llms-txt') && showBuilds && <LastBuild />}
         {urls.length > 0 && (
           <ul className="ag-urls" aria-label="Addresses">
             {urls.map((url) => <li key={url}><code>{url}</code></li>)}
@@ -166,6 +170,11 @@ function AgentCardView({
               </div>
             ))}
           </dl>
+        )}
+        {card.switches && (
+          <div className="ag-card-switches">
+            {card.switches.map((sw) => <AgentSwitchField key={sw.key} sw={sw} site={site} />)}
+          </div>
         )}
       </div>
       <footer>

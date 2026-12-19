@@ -104,4 +104,28 @@ test('a user without the settings capability sees no controls', async () => {
   expect(html).toContain('Only administrators can manage settings.');
   expect(html).not.toContain('aria-label="AI usage policy"');
   expect(html).not.toContain('Rule for GPTBot');
+  expect(html).not.toContain('Publish llms.txt');
+  expect(html).not.toContain('role="switch"');
+});
+
+test('each card switch shows its effect when off and a View link to its file', async () => {
+  const html = await renderAgents('administrator');
+  for (const label of ['Serve Markdown copies', 'Publish llms.txt', 'Include full text', 'Publish AGENTS.md', 'Breadcrumbs', 'Publish sitemap.md', 'Answer searches from agents']) {
+    expect(html).toContain(label);
+  }
+  expect(html).toContain('Off: /llms.txt answers 404');
+  expect(count(html, 'Safe to turn off')).toBe(4);
+  expect(html).toContain('href="https://example.org/llms.txt"');
+  expect(html).toContain('href="https://example.org/llms-full.txt"');
+  expect(html).toContain('href="https://example.org/.well-known/search?q=hello"');
+  expect(count(html, 'role="switch"')).toBe(3 + 10);
+});
+
+test('a switched-off file shows Off rather than not reachable', async () => {
+  const html = await renderAgents('administrator', {
+    agent_settings: { ai_policy: {}, ai_crawlers: {}, surfaces: { llms_txt: false }, json_ld: {} },
+  });
+  const llms = html.slice(html.indexOf('id="ag-llms-txt"'), html.indexOf('id="ag-agents-md"'));
+  expect(llms).toContain('>Off<');
+  expect(llms).not.toContain('Not reachable');
 });
