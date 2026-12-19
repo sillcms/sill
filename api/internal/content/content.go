@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1185,6 +1184,13 @@ func (in *Input) validate() error {
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
 		return ValidationError{Msg: "seo must be an object", Field: "seo"}
 	}
+	// ai_usage is checked first so a malformed value answers 400 even when
+	// another SEO field is also invalid.
+	if usage, present := seo["ai_usage"]; present {
+		if err := validateAIUsage(usage, present); err != nil {
+			return err
+		}
+	}
 	for _, key := range []string{"title", "description", "robots", "canonical", "og_image"} {
 		v, present := seo[key]
 		if !present {
@@ -1198,8 +1204,7 @@ func (in *Input) validate() error {
 			return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
 		}
 	}
-	usage, present := seo["ai_usage"]
-	return validateAIUsage(usage, present)
+	return nil
 }
 
 // AIUsageError is a malformed seo.ai_usage. It answers 400, as a malformed
@@ -1222,7 +1227,7 @@ func validateAIUsage(v any, present bool) error {
 	}
 	for key, value := range usage {
 		if !slices.Contains(aiUsageKeys, key) {
-			return AIUsageError{Msg: "seo.ai_usage: unknown key " + strconv.Quote(key) + " (known: search, ai_input, ai_train)"}
+			return AIUsageError{Msg: "seo.ai_usage has an unknown key (known: search, ai_input, ai_train)"}
 		}
 		if _, ok := value.(bool); !ok {
 			return AIUsageError{Msg: "seo.ai_usage." + key + " must be true, false or absent"}

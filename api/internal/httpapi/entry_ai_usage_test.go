@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -29,6 +30,20 @@ func TestEntryAIUsageThroughAPI(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &problem); err != nil || problem.Code != "validation" || len(problem.Errors) != 1 || problem.Errors[0].Field != "seo.ai_usage" {
 		t.Fatalf("problem = %s, want a validation problem on seo.ai_usage", raw)
+	}
+
+	body["seo"] = map[string]any{"canonical": "relative", "ai_usage": nil}
+	if status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editor, body); status != http.StatusBadRequest {
+		t.Fatalf("create with canonical error and ai_usage null = %d %s, want 400", status, raw)
+	}
+	body["seo"] = map[string]any{"canonical": "relative"}
+	if status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editor, body); status != http.StatusUnprocessableEntity {
+		t.Fatalf("create with canonical error only = %d %s, want 422", status, raw)
+	}
+	body["seo"] = map[string]any{"ai_usage": map[string]any{strings.Repeat("x", 500): true}}
+	status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editor, body)
+	if status != http.StatusBadRequest || strings.Contains(string(raw), "xxxx") {
+		t.Fatalf("create with a long unknown key = %d %s, want 400 without the key echoed", status, raw)
 	}
 
 	body["seo"] = map[string]any{"ai_usage": map[string]any{"ai_train": false}}

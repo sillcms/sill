@@ -12,15 +12,19 @@ function entry(slug: string, seo: Entry["seo"]): Entry {
 
 let restore: () => void;
 let served: Entry[] = [];
+let servedLangs: Language[] = langs;
+let servedSettings: object = { languages: {} };
 beforeEach(() => {
+  servedLangs = langs;
+  servedSettings = { languages: {} };
   const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
   const fetch = spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(
       async (input: string | URL | Request) => {
         const url = new URL(input instanceof Request ? input.url : input);
-        if (url.pathname.endsWith("/languages")) return Response.json({ data: langs });
-        if (url.pathname.endsWith("/settings")) return Response.json({ data: { languages: {} } });
+        if (url.pathname.endsWith("/languages")) return Response.json({ data: servedLangs });
+        if (url.pathname.endsWith("/settings")) return Response.json({ data: servedSettings });
         if (url.pathname.endsWith("/entries")) return Response.json({ data: served, next_cursor: null, counts: { en: served.length } });
         return new Response("not found", { status: 404 });
       },
@@ -59,4 +63,14 @@ test("an entry with ai_train=false gets exact blocks for its page and its Markdo
     "/blog/no-training.md\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n",
   ]);
   expect(file).not.toContain("plain");
+});
+
+test("a page a language shows by fallback gets the entry's block, as server mode applies it", async () => {
+  servedLangs = [...langs, { code: "de", url_prefix: "de", is_default: false, direction: "ltr" }];
+  servedSettings = { languages: {}, language_fallback: { post: "default" } };
+  served = [entry("no-training", { ai_usage: { ai_train: false } })];
+  const file = await headersFile();
+  const signal = "Content-Signal: search=yes, ai-input=yes, ai-train=no";
+  expect(file).toContain(`/blog/no-training/\n  ${signal}`);
+  expect(file).toContain(`/de/blog/no-training/\n  ${signal}`);
 });

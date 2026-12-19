@@ -40,7 +40,7 @@ An entry can set its own value for any of the three uses in `seo.ai_usage` (`sea
 
 An entry can also allow a use the site reserves: `{"ai_train": true}` on a site with training off sends `ai-train=yes` for that page. The site check does not flag that case yet (#679).
 
-Only the page and its Markdown copy change. `robots.txt`, `tdmrep.json` and every other response keep the site policy, because `robots.txt` cannot express a per-page signal. In server mode the renderer sets the header on the page it rendered. A static build adds one block per overriding page to `dist/_headers`, for example:
+Only the page and its Markdown copy change. `robots.txt`, `tdmrep.json` and every other response keep the site policy, because `robots.txt` cannot express a per-page signal. In server mode the renderer sets the header on the page it rendered. A static build adds one block per overriding page to `dist/_headers`, including the pages a language shows by fallback from a default-language entry, for example:
 
 ```text title="dist/_headers"
 /blog/no-training/

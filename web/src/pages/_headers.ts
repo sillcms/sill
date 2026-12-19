@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { surfaceOn } from "../lib/agentswitches";
 import { entryAIPolicy, hasAIUsage, staticHeaders, type PageAIPolicy } from "../lib/aipolicy";
 import { entries, languages, siteAIPolicy, siteSettings } from "../lib/cms";
+import { fallbackEntryPaths, findShown } from "../lib/fallback";
 import { markdownMirrorPath } from "../lib/markdown";
 import { staticEntryPaths } from "../lib/paths";
 
@@ -14,7 +15,15 @@ export async function headersResponse(): Promise<Response> {
   const [site, all, langs, settings] = await Promise.all([siteAIPolicy(), entries(), languages(), siteSettings()]);
   const mirrors = surfaceOn(settings, "markdown_copies");
   const pages: PageAIPolicy[] = [];
-  for (const { entry, path } of staticEntryPaths(all, langs, settings)) {
+  // Pages a language shows by fallback carry the shown entry's override, as in server mode.
+  const shown = [
+    ...staticEntryPaths(all, langs, settings),
+    ...fallbackEntryPaths(all, langs, settings).flatMap(({ entry, path }) => {
+      const found = findShown(all, entry, langs, settings);
+      return found ? [{ entry: found, path }] : [];
+    }),
+  ];
+  for (const { entry, path } of shown) {
     if (!hasAIUsage(entry.seo.ai_usage)) continue;
     const policy = entryAIPolicy(site.policy, entry.seo.ai_usage);
     pages.push({ path, policy });
