@@ -27,6 +27,7 @@ DELETE /api/v1/admin/tokens/:id none=401 administrator=passed author=passed cont
 DELETE /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/webhooks/:id none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/agent-readiness none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/agents/preview none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/agents/reachability none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/analytics/summary none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -130,6 +131,7 @@ PATCH /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 
 PATCH /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/tokens/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/agent-readiness/run none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/:id/restore none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/drills none=401 administrator=passed author=403 contributor=403 editor=403

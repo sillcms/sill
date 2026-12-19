@@ -104,6 +104,9 @@ type Deps struct {
 	AnalyticsAPIKeySet bool
 	// Analytics serves the stored visit reports.
 	Analytics *analytics.Store
+	// ReadinessLocal lets the readiness check run against a private
+	// or loopback SITE_URL, for local development.
+	ReadinessLocal bool
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -194,6 +197,7 @@ func New(d Deps) *fiber.App {
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
 	registerAgentRoutes(adm, d)
+	registerAgentReadinessRoutes(adm, d)
 	registerCacheRoutes(adm, d)
 	registerLanguageRoutes(adm, d)
 	registerTranslationRoutes(adm, d)

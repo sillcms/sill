@@ -36,3 +36,7 @@ The baseline is a real scan of the Compose stack on 2026-12-07 with one publishe
 | `agents-md` | [#111](https://github.com/itaides/go-cms/issues/111) |
 
 When a change makes a failing check pass, run the scan and commit the new report as `baseline.json`, so the gate protects that check too.
+
+## Run the checks from the admin API
+
+`POST /api/v1/admin/agent-readiness/run` runs the checks that need only HTTP against `SITE_URL` and returns the score with each check's `status`, `meaning` and `fix`; `GET /api/v1/admin/agent-readiness` returns the last result. It ports 15 of the 16 scored checks. `ard-catalog` is not ported: Sill serves no ARD catalog yet, so there is nothing to compare against. The shell scan stays the full scan, and its score differs from the API's by that one check.

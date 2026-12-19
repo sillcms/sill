@@ -6547,6 +6547,240 @@
         }
       }
     },
+    "/api/v1/admin/agent-readiness/run": {
+      "post": {
+        "operationId": "runAgentReadiness",
+        "summary": "Run the agent-readiness checks against the public site",
+        "tags": [
+          "settings"
+        ],
+        "description": "Fetches fixed public paths (robots.txt, llms.txt, AGENTS.md, a few pages and others) from the configured SITE_URL and scores 15 checks that need only HTTP. A redirect to another host is not followed. In production a SITE_URL that is or resolves to a private, loopback or link-local address is refused with 422. One run is allowed per minute; a second answers 429 with Retry-After. The result is kept in memory until the API restarts. scripts/agent-readiness.sh stays the full scan; its ard-catalog check is not ported.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "score",
+                        "passed",
+                        "total",
+                        "target",
+                        "ran_at",
+                        "checks"
+                      ],
+                      "properties": {
+                        "score": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "description": "The share of checks that passed."
+                        },
+                        "passed": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        },
+                        "target": {
+                          "type": "string",
+                          "description": "The site address that was checked, without credentials."
+                        },
+                        "ran_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "checks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "title",
+                              "status",
+                              "meaning",
+                              "fix",
+                              "message"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "description": "Check id, such as llms-txt."
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pass",
+                                  "fail"
+                                ]
+                              },
+                              "meaning": {
+                                "type": "string",
+                                "description": "Why the check matters to an agent."
+                              },
+                              "fix": {
+                                "type": "string",
+                                "description": "What to change so the check passes."
+                              },
+                              "message": {
+                                "type": "string",
+                                "description": "What this run saw."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agent-readiness": {
+      "get": {
+        "operationId": "getAgentReadiness",
+        "summary": "The last agent-readiness result",
+        "tags": [
+          "settings"
+        ],
+        "description": "Returns the result of the last run since the API started, or 404 before the first run.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "score",
+                        "passed",
+                        "total",
+                        "target",
+                        "ran_at",
+                        "checks"
+                      ],
+                      "properties": {
+                        "score": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "description": "The share of checks that passed."
+                        },
+                        "passed": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        },
+                        "target": {
+                          "type": "string",
+                          "description": "The site address that was checked, without credentials."
+                        },
+                        "ran_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "checks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "title",
+                              "status",
+                              "meaning",
+                              "fix",
+                              "message"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "description": "Check id, such as llms-txt."
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pass",
+                                  "fail"
+                                ]
+                              },
+                              "meaning": {
+                                "type": "string",
+                                "description": "Why the check matters to an agent."
+                              },
+                              "fix": {
+                                "type": "string",
+                                "description": "What to change so the check passes."
+                              },
+                              "message": {
+                                "type": "string",
+                                "description": "What this run saw."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/settings": {
       "get": {
         "operationId": "getSettings",
