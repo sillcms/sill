@@ -25,7 +25,7 @@ func TestAPICatalogLinkset(t *testing.T) {
 	if got, want := header.Get("Content-Type"), `application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"`; got != want {
 		t.Fatalf("Content-Type = %q, want %q", got, want)
 	}
-	if got, want := header.Get("Cache-Control"), "public, max-age=300"; got != want {
+	if got, want := header.Get("Cache-Control"), "no-store"; got != want {
 		t.Fatalf("Cache-Control = %q, want %q", got, want)
 	}
 	if got, want := header.Get("Link"), `</.well-known/api-catalog>; rel="api-catalog"`; got != want {

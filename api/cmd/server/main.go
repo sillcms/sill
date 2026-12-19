@@ -317,7 +317,8 @@ func main() {
 			p, err := settingsCache.Public(ctx)
 			return sitecache.SiteBehavior{
 				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt,
-				Static: p.RenderMode == sitesettings.RenderStatic,
+				Static:          p.RenderMode == sitesettings.RenderStatic,
+				SearchForAgents: p.AgentSettings != nil && p.AgentSettings.Surfaces.SearchForAgents != nil && *p.AgentSettings.Surfaces.SearchForAgents,
 			}, err
 		},
 	}

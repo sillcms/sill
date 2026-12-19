@@ -13,6 +13,7 @@ import (
 
 const (
 	apiCatalogPath           = "/.well-known/api-catalog"
+	agentSearchPath          = "/.well-known/search"
 	openAPIDiscoveryPath     = "/openapi.json"
 	apiCatalogLink           = `</.well-known/api-catalog>; rel="api-catalog"`
 	apiDiscoveryCacheControl = "public, max-age=300"
@@ -44,13 +45,41 @@ func (d *frontDoor) serveAPICatalog(c fiber.Ctx) error {
 		c.Set(fiber.HeaderAllow, "GET, HEAD")
 		return c.SendStatus(fiber.StatusMethodNotAllowed)
 	}
-	c.Set(fiber.HeaderCacheControl, apiDiscoveryCacheControl)
+	// The catalog follows the search_for_agents switch, so a shared cache must
+	// not keep an answer from before a settings save.
+	c.Set(fiber.HeaderCacheControl, "no-store")
 	c.Set(fiber.HeaderLink, apiCatalogLink)
 	c.Set(fiber.HeaderContentType, apiCatalogContentType)
 	if c.Method() == http.MethodHead {
 		return c.Send(nil)
 	}
+	if d.searchForAgents(c) {
+		return c.Send(apidiscovery.CatalogWithSearch)
+	}
 	return c.Send(apidiscovery.Catalog)
+}
+
+// searchForAgents reads the stored switch from the settings snapshot the purge
+// listener keeps in memory, so a settings save takes effect without a query
+// per request.
+func (d *frontDoor) searchForAgents(c fiber.Ctx) bool {
+	if d.siteBehavior == nil {
+		return false
+	}
+	b, err := d.siteBehavior(requestContext(c))
+	return err == nil && b.SearchForAgents
+}
+
+// serveAgentSearch answers /.well-known/search as the public search: same
+// published-only results, cache key, cache headers and per-client budgets.
+func (d *frontDoor) serveAgentSearch(c fiber.Ctx) error {
+	if !d.searchForAgents(c) {
+		// A cache in front must not keep this 404 once the switch turns on.
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		return c.SendStatus(fiber.StatusNotFound)
+	}
+	c.Path(publicAPISearchPath)
+	return d.handlePublicAPI(c)
 }
 
 func (d *frontDoor) serveOpenAPI(c fiber.Ctx) error {
