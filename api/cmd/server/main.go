@@ -241,6 +241,11 @@ func main() {
 		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
 	})
 
+	signedBots := botauth.NewSeenStore(pool)
+	go signedBots.Run(ctx, 15*time.Second, func(err error) {
+		slog.Warn("signed bot flush", "event", "botauth.seen_flush_failed", "err", err)
+	})
+
 	var publicSettings sitesettings.PublicSource = settingsStore
 	// The front door reads maintenance mode and robots.txt from this cache on
 	// every request, so it exists even when the page cache is off.
@@ -305,6 +310,7 @@ func main() {
 		PurgeGate:      purgeGate,
 		Redirects:      redirectLookup,
 		RedirectHits:   redirectHits,
+		BotSeen:        signedBots,
 		NotFound:       redirectStore,
 		CacheTTL:       cfg.PageCacheTTL,
 		CDNTagHeader:   cdnTagHeader(cfg),

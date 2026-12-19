@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -337,5 +338,74 @@ func TestIncomingBotFetchBudgetIsPerForwardedClient(t *testing.T) {
 				t.Fatalf("second forwarded client fetched = %v, want %v", got, tc.secondFetches)
 			}
 		})
+	}
+}
+
+type botSeenRecorder struct {
+	mu    sync.Mutex
+	bots  []botauth.Bot
+	kinds []string
+}
+
+func (r *botSeenRecorder) Record(bot botauth.Bot, treatment string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.bots, r.kinds = append(r.bots, bot), append(r.kinds, treatment)
+}
+
+func TestVerifiedBotIsRecordedAndUnsignedRequestsAreNot(t *testing.T) {
+	key := frontDoorBotKey(t)
+	directoryBody, err := key.DirectoryJSON()
+	if err != nil {
+		t.Fatalf("DirectoryJSON: %v", err)
+	}
+	agentDirectory := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", botauth.DirectoryContentType)
+		_, _ = w.Write(directoryBody)
+	}))
+	t.Cleanup(agentDirectory.Close)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("page"))
+	}))
+	t.Cleanup(server.Close)
+	seen := &botSeenRecorder{}
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second, BotVerifier: botauth.NewVerifier(agentDirectory.Client()), BotSeen: seen})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	signer, err := botauth.NewSigner(key, agentDirectory.URL)
+	if err != nil {
+		t.Fatalf("NewSigner: %v", err)
+	}
+	botRequest, err := http.NewRequest(http.MethodGet, "http://example.com/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer.SignRequest(botRequest)
+	headers := map[string]string{
+		"Signature-Agent": botRequest.Header.Get("Signature-Agent"),
+		"Signature-Input": botRequest.Header.Get("Signature-Input"),
+		"Signature":       botRequest.Header.Get("Signature"),
+	}
+
+	for range 10 {
+		request(t, app, http.MethodGet, "/", nil)
+	}
+	if len(seen.bots) != 0 {
+		t.Fatalf("unsigned requests recorded %+v", seen.bots)
+	}
+	badSignature := headers["Signature"][:len(headers["Signature"])-3] + "A" + headers["Signature"][len(headers["Signature"])-2:]
+	request(t, app, http.MethodGet, "/", map[string]string{"Signature-Agent": headers["Signature-Agent"], "Signature-Input": headers["Signature-Input"], "Signature": badSignature})
+	if len(seen.bots) != 0 {
+		t.Fatalf("bad signature recorded %+v", seen.bots)
+	}
+
+	if status, _, _ := request(t, app, http.MethodGet, "/", headers); status != http.StatusOK {
+		t.Fatalf("signed status = %d", status)
+	}
+	wantHost := strings.TrimPrefix(agentDirectory.URL, "https://")
+	if len(seen.bots) != 1 || seen.bots[0].KeyID != key.KeyID() || seen.bots[0].Agent != wantHost || seen.kinds[0] != botauth.TreatmentServed {
+		t.Fatalf("recorded %+v %v, want key %q agent %q served", seen.bots, seen.kinds, key.KeyID(), wantHost)
 	}
 }

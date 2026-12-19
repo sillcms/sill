@@ -1709,6 +1709,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/signed-bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List verified bots seen on the public site
+         * @description Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept. Counts reach the list within a minute. Needs settings:manage.
+         */
+        get: operations["listSignedBots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agents/reachability": {
         parameters: {
             query?: never;
@@ -9987,6 +10007,50 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listSignedBots: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @description The keyid the bot signed with. */
+                            key_id: string;
+                            /** @description Host of the key directory the bot declared in Signature-Agent. */
+                            agent: string;
+                            /** Format: date-time */
+                            first_seen: string;
+                            /** Format: date-time */
+                            last_seen: string;
+                            /**
+                             * Format: int64
+                             * @description Verified requests recorded.
+                             */
+                            count: number;
+                            /** @enum {string} */
+                            last_treatment: "served" | "rate_limited" | "refused";
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

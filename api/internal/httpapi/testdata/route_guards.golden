@@ -109,6 +109,7 @@ GET /api/v1/admin/session/oidc/start none=passed administrator=passed author=pas
 GET /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/setup none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/signed-bots none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/site none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/sitemap none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed

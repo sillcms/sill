@@ -85,6 +85,12 @@ type RedirectHitRecorder interface {
 	RecordHit(id uuid.UUID)
 }
 
+// BotRecorder is implemented by botauth.SeenStore. Record must not block,
+// because it runs while the visitor waits.
+type BotRecorder interface {
+	Record(bot botauth.Bot, treatment string)
+}
+
 // NotFoundRecorder is implemented by redirects.Store.
 type NotFoundRecorder interface {
 	RecordNotFound(ctx context.Context, hit redirects.NotFoundHit) (redirects.NotFound, error)
@@ -98,8 +104,11 @@ type Config struct {
 	Cache        Store
 	Redirects    RedirectLookup
 	RedirectHits RedirectHitRecorder
-	NotFound     NotFoundRecorder
-	HTTPClient   *http.Client
+	// BotSeen, when set, is told about each request whose Web Bot Auth
+	// signature verified.
+	BotSeen    BotRecorder
+	NotFound   NotFoundRecorder
+	HTTPClient *http.Client
 	// OAuthAPITransport, when set, carries OAuth API requests inside this process.
 	OAuthAPITransport http.RoundTripper
 	// SiteKey, when set, goes in SiteKeyHeader on the two requests the door
@@ -176,6 +185,7 @@ type frontDoor struct {
 	trustedProxies   []*net.IPNet
 	botAuthKey       *botauth.Key
 	botVerifier      *botauth.Verifier
+	botSeen          BotRecorder
 	metrics          *frontDoorMetrics
 	noindex          bool
 	siteBehavior     func(context.Context) (SiteBehavior, error)
@@ -282,7 +292,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
 		imageLimiter:  newPublicAPIRateLimiter(imageRenderRate, now),
 		beaconLimiter: newPublicAPIRateLimiter(notFoundBeaconRate, now),
-		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
+		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier, botSeen: cfg.BotSeen,
 		metrics: metrics, noindex: cfg.Noindex, siteBehavior: cfg.SiteBehavior,
 	}
 	app := fiber.New(fiber.Config{
@@ -305,8 +315,12 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.Use(metrics.middleware())
 	}
 	app.Use(func(c fiber.Ctx) error {
-		door.verifyBot(c)
-		return c.Next()
+		bot := door.verifyBot(c)
+		err := c.Next()
+		if bot.KeyID != "" && door.botSeen != nil {
+			door.botSeen.Record(bot, botTreatment(c, err))
+		}
+		return err
 	})
 	if !door.publicAPIOff {
 		app.Use(func(c fiber.Ctx) error {
@@ -364,17 +378,38 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	return app, nil
 }
 
-func (d *frontDoor) verifyBot(c fiber.Ctx) {
+// botTreatment says how the door answered a verified bot's request.
+func botTreatment(c fiber.Ctx, err error) string {
+	status := c.Response().StatusCode()
+	var fe *fiber.Error
+	if errors.As(err, &fe) {
+		status = fe.Code
+	}
+	switch status {
+	case fiber.StatusTooManyRequests:
+		return botauth.TreatmentRateLimited
+	case fiber.StatusUnauthorized, fiber.StatusForbidden:
+		return botauth.TreatmentRefused
+	}
+	return botauth.TreatmentServed
+}
+
+// verifyBot returns the bot whose signature verified, or the zero Bot.
+func (d *frontDoor) verifyBot(c fiber.Ctx) botauth.Bot {
 	if c.Get("Signature") == "" || c.Get("Signature-Input") == "" || c.Get("Signature-Agent") == "" {
-		return
+		return botauth.Bot{}
 	}
 	req, err := http.NewRequestWithContext(requestContext(c), c.Method(), c.Scheme()+"://"+c.Host()+c.OriginalURL(), nil)
 	if err != nil {
-		return
+		return botauth.Bot{}
 	}
 	copyRequestHeaders(req, c)
 	req.RemoteAddr = publicAPIClientIP(c, d.trustedProxies)
-	_ = d.botVerifier.VerifyRequest(requestContext(c), req)
+	bot, err := d.botVerifier.Verify(requestContext(c), req)
+	if err != nil {
+		return botauth.Bot{}
+	}
+	return bot
 }
 
 func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
