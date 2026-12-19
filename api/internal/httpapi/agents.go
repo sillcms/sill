@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -29,16 +30,18 @@ const (
 	reachBodyLimit    = 4 << 10
 )
 
-// reachClient is shared so checks reuse connections. A redirect to another
-// host is not followed: its 3xx counts as the answer.
+// reachClient is shared so checks reuse connections. No redirect is followed:
+// a 3xx answer means the requested file is not served at that address.
 var reachClient = &http.Client{
 	Timeout: 3 * time.Second,
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 3 || req.URL.Host != via[0].URL.Host {
-			return http.ErrUseLastResponse
-		}
-		return nil
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
 	},
+}
+
+type agentReach struct {
+	BaseURL string            `json:"base_url"`
+	Paths   map[string]string `json:"paths"`
 }
 
 func registerAgentRoutes(adm fiber.Router, d Deps) {
@@ -49,14 +52,24 @@ func registerAgentRoutes(adm fiber.Router, d Deps) {
 
 // The admin runs on another origin than the public site, which sends no CORS
 // headers on these files, so the browser cannot check them itself.
-func agentReachability(ctx context.Context, siteURL string) map[string]string {
+func agentReachability(ctx context.Context, siteURL string) agentReach {
 	out := make(map[string]string, len(agentPaths))
 	base := strings.TrimRight(siteURL, "/")
+	if u, err := url.Parse(base); err == nil && u.User != nil {
+		// Credentials in SITE_URL are used for the checks but never returned or logged.
+		shown := *u
+		shown.User = nil
+		return checkAgentPaths(ctx, base, strings.TrimRight(shown.String(), "/"), out)
+	}
+	return checkAgentPaths(ctx, base, base, out)
+}
+
+func checkAgentPaths(ctx context.Context, base, shown string, out map[string]string) agentReach {
 	if base == "" {
 		for _, p := range agentPaths {
 			out[p] = reachUnknown
 		}
-		return out
+		return agentReach{Paths: out}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -74,8 +87,8 @@ func agentReachability(ctx context.Context, siteURL string) map[string]string {
 		})
 	}
 	wg.Wait()
-	slog.DebugContext(ctx, "agent reachability", "site", base, "result", out)
-	return out
+	slog.DebugContext(ctx, "agent reachability", "site", shown, "result", out)
+	return agentReach{BaseURL: shown, Paths: out}
 }
 
 func reach(ctx context.Context, url string) string {
@@ -85,6 +98,10 @@ func reach(ctx context.Context, url string) string {
 	}
 	switch {
 	case err != nil:
+		var timeout interface{ Timeout() bool }
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+			return reachError
+		}
 		var opErr *net.OpError
 		var dnsErr *net.DNSError
 		if (errors.As(err, &opErr) && opErr.Op == "dial") || errors.As(err, &dnsErr) {

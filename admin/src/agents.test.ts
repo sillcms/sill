@@ -47,7 +47,7 @@ test('a CORS-blocked file that answers opaquely is unknown, a dead site is not r
   expect(await probe('https://s.example/robots.txt', dead)).toEqual({ state: 'down' });
 });
 
-test('the MCP address comes from /.well-known/mcp, and a 404 means private', async () => {
+test('the MCP address comes from /.well-known/mcp, and a readable 404 means private, a hidden reply stays unknown', async () => {
   let asked = '';
   const card = async (url: string) => {
     asked = url;
@@ -61,7 +61,7 @@ test('the MCP address comes from /.well-known/mcp, and a 404 means private', asy
     if (init.mode === 'no-cors') return new Response(null, { status: 200 });
     throw new TypeError('Failed to fetch');
   };
-  expect(await mcpAddress('https://s.example', hidden404)).toEqual({ state: 'private' });
+  expect(await mcpAddress('https://s.example', hidden404)).toEqual({ state: 'unknown' });
 });
 
 test('stored values show, and Default when nothing is stored', () => {

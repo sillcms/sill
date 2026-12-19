@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"gocms/api/internal/httpapi"
@@ -12,18 +13,28 @@ import (
 
 func reachability(t *testing.T, siteURL string) map[string]string {
 	t.Helper()
+	return reachabilityBody(t, siteURL).Data.Paths
+}
+
+type reachBody struct {
+	Data struct {
+		BaseURL string            `json:"base_url"`
+		Paths   map[string]string `json:"paths"`
+	} `json:"data"`
+}
+
+func reachabilityBody(t *testing.T, siteURL string) reachBody {
+	t.Helper()
 	app, _ := newApp(t, func(d *httpapi.Deps) { d.SiteURL = siteURL })
 	status, raw := request(t, app, http.MethodGet, "/api/v1/admin/agents/reachability", adminToken, "")
 	if status != http.StatusOK {
 		t.Fatalf("status = %d %s", status, raw)
 	}
-	var body struct {
-		Data map[string]string `json:"data"`
-	}
+	var body reachBody
 	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatalf("decode %s: %v", raw, err)
 	}
-	return body.Data
+	return body
 }
 
 func TestAgentReachabilityChecksTheSite(t *testing.T) {
@@ -41,7 +52,7 @@ func TestAgentReachabilityChecksTheSite(t *testing.T) {
 			methods = append(methods, r.Method)
 			w.WriteHeader(http.StatusOK)
 		case "/AGENTS.md":
-			http.Redirect(w, r, "https://elsewhere.example/AGENTS.md", http.StatusFound)
+			http.Redirect(w, r, "/robots.txt", http.StatusFound)
 		default:
 			http.NotFound(w, r)
 		}
@@ -102,5 +113,17 @@ func TestAgentReachabilityRefusesAnEditor(t *testing.T) {
 	_, token := shellUser(t, pool, "editor")
 	if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/agents/reachability", token, ""); status != http.StatusForbidden {
 		t.Fatalf("editor status = %d %s, want 403", status, raw)
+	}
+}
+
+func TestAgentReachabilityReturnsTheBaseURLWithoutCredentials(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer site.Close()
+	got := reachabilityBody(t, "http://user:secret@"+strings.TrimPrefix(site.URL, "http://")+"/")
+	if want := site.URL; got.Data.BaseURL != want {
+		t.Errorf("base_url = %q, want %q", got.Data.BaseURL, want)
+	}
+	if got.Data.Paths["/robots.txt"] != "on" {
+		t.Errorf("robots = %q, want on", got.Data.Paths["/robots.txt"])
 	}
 }

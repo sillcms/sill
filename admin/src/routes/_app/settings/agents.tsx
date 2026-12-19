@@ -52,8 +52,14 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
   const { data: settings } = useSuspenseQuery(settingsQuery);
   const info = settingsSections.find((item) => item.id === 'agents') ?? settingsSections[0];
   const site = settings.site_url;
-  const { data: reachability, isPending: checking } = useQuery(reachabilityQuery);
-  const reaches = new Map(probed.map((card) => [card.id, checking ? undefined : reachOf(reachability?.[card.probe ?? ''])]));
+  const { data: reachability, isPending: checking, isError: checkFailed } = useQuery(reachabilityQuery);
+  // After a failed refetch the cache still holds the last good answer; it is
+  // not shown as current.
+  const reaches = new Map(
+    probed.map((card) => [card.id, checking ? undefined : reachOf(checkFailed ? undefined : reachability?.paths[card.probe ?? ''])]),
+  );
+  // Probed cards link to the address the server checked, not the editable setting.
+  const checkedSite = reachability?.base_url || site;
   const { ready, unknown, total } = readiness(probed.map((card) => reaches.get(card.id)));
   return (
     <SettingsLayout active="agents">
@@ -82,7 +88,7 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
             <AgentCardView
               key={card.id}
               card={card}
-              site={site}
+              site={card.probe ? checkedSite : site}
               settings={settings.agent_settings}
               reach={reaches.get(card.id)}
               checking={checking && card.probe !== undefined}
@@ -195,11 +201,10 @@ function McpDetails({ site }: { site: string }) {
 
 function LastBuild() {
   const { data } = useQuery(deployHistoryQuery(1));
-  const last = data?.runs.find((run) => run.status === 'succeeded' && run.finished_at);
   if (!data) return null;
-  return (
-    <p className="ag-serves">
-      {last?.finished_at ? `Last build: ${formatDateTime(last.finished_at)}` : 'No finished build yet.'}
-    </p>
-  );
+  const latest = data.runs[0];
+  const last = data.runs.find((run) => run.status === 'succeeded' && run.finished_at);
+  const base = last?.finished_at ? `Last successful build: ${formatDateTime(last.finished_at)}` : 'No successful build in the recent history.';
+  const note = latest && latest.status !== 'succeeded' ? ` The latest run ${latest.status === 'running' ? 'is still running' : 'failed'}.` : '';
+  return <p className="ag-serves">{latest ? base + note : 'No builds yet.'}</p>;
 }

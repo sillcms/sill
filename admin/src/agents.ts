@@ -185,8 +185,8 @@ export async function probe(url: string, fetcher: ProbeFetch = fetch, signal: Ab
   }
 }
 
-type Reachability = operations['getAgentReachability']['responses'][200]['content']['application/json']['data'];
-export type ReachState = Reachability[string];
+export type Reachability = operations['getAgentReachability']['responses'][200]['content']['application/json']['data'];
+export type ReachState = Reachability['paths'][string];
 
 // The public site sends no CORS headers on these files, so the API checks
 // them from the server and the browser asks it once for all of them.
@@ -205,9 +205,9 @@ export function reachOf(state: ReachState | undefined): Reach {
 
 export type McpAddress = { state: 'public'; url: string } | { state: 'private' } | { state: 'unknown' };
 
-// /.well-known/mcp exists only when MCP_PUBLIC_URL is set, and its handler
-// always allows any origin. So a reply the browser hides (the site's own 404
-// has no CORS header) means the file is not there: the address is private.
+// /.well-known/mcp exists only when MCP_PUBLIC_URL is set. Only a 404 the
+// browser can read confirms the address is private; a reply it hides (no CORS
+// header) looks the same for a 404 and for a gateway error, so it stays unknown.
 export async function mcpAddress(siteURL: string, fetcher: ProbeFetch = fetch, signal: AbortSignal | null = null): Promise<McpAddress> {
   const url = publicURL(siteURL, '/.well-known/mcp');
   let res: Response;
@@ -215,8 +215,7 @@ export async function mcpAddress(siteURL: string, fetcher: ProbeFetch = fetch, s
     res = await fetcher(url, { cache: 'no-store', signal });
   } catch (err) {
     if (signal?.aborted) throw err;
-    const reach = await probe(url, fetcher, signal);
-    return reach.state === 'unknown' ? { state: 'private' } : { state: 'unknown' };
+    return { state: 'unknown' };
   }
   if (res.status === 404) return { state: 'private' };
   if (!res.ok) return { state: 'unknown' };
