@@ -62,6 +62,7 @@ GET /api/v1/admin/settings 2
 GET /api/v1/admin/agents/reachability 2
 GET /api/v1/admin/agents/preview 2
 GET /api/v1/admin/signed-bots 2
+GET /api/v1/admin/agent-readiness 2
 GET /api/v1/admin/cache 2
 GET /api/v1/admin/languages 2
 GET /api/v1/admin/translations/summary 2
@@ -180,6 +181,7 @@ POST /api/v1/admin/terms/bulk-delete 2
 POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/terms/:id/merge 2
+POST /api/v1/admin/agent-readiness/run 2
 POST /api/v1/admin/cache/clear 2
 POST /api/v1/admin/cache/purge 3
 POST /api/v1/admin/cache/cdn/test 2

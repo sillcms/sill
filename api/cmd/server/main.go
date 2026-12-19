@@ -419,6 +419,7 @@ func main() {
 		CacheOff:           cfg.PageCache == "off",
 		AnalyticsAPIKeySet: cfg.AnalyticsAPIKey != "",
 		Analytics:          analyticsStore,
+		ReadinessLocal:     cfg.Environment != "production",
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
