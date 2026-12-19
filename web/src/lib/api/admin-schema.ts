@@ -4048,6 +4048,15 @@ export interface components {
                 menu_items_created: number;
                 /** @description Navigation items not created because their menu was already imported or skipped */
                 menu_items_skipped: number;
+                /** @description Posts and pages the import did not create because their converted content failed Sill's content checks, such as a body over 2,000 blocks. The rest of the run carries on. Absent from reports of runs that finished before this list existed */
+                entry_errors?: {
+                    /** @description The post or page's WordPress post ID */
+                    source_id: string;
+                    /** @description post or page */
+                    type: string;
+                    title: string;
+                    reason: string;
+                }[];
                 /** @description Navigation items the import could not represent, with a safe reason that does not include the item target URL */
                 menu_item_errors: {
                     /** @description The menu item's WordPress post ID */
@@ -6036,7 +6045,7 @@ export interface components {
         ReleaseVersion: {
             title: string;
             excerpt: string;
-            /** @description The entry body blocks */
+            /** @description The entry body blocks, at most 2,000 top-level blocks on save; a body stored before that limit still loads */
             body: unknown;
         };
         ReleaseComparison: {

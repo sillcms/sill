@@ -294,7 +294,7 @@ func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef stri
 }
 
 func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UUID) (*executeState, error) {
-	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}, MenuErrors: []MenuError{}, MenuItemErrors: []MenuItemError{}, PermalinkConflicts: []PermalinkConflict{}, PermalinkNotices: []string{}}}
+	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, EntryErrors: []EntryError{}, MediaErrors: []MediaItemError{}, MenuErrors: []MenuError{}, MenuItemErrors: []MenuItemError{}, PermalinkConflicts: []PermalinkConflict{}, PermalinkNotices: []string{}}}
 	var raw []byte
 	err := w.pool.QueryRow(ctx, `SELECT elements_done, state FROM wordpress_import_checkpoints WHERE run_id = $1`, runID).
 		Scan(&state.done, &raw)
@@ -311,6 +311,9 @@ func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UU
 	}
 	if state.report.AccountFollowUp == nil {
 		state.report.AccountFollowUp = []AccountFollowUp{}
+	}
+	if state.report.EntryErrors == nil {
+		state.report.EntryErrors = []EntryError{}
 	}
 	if state.report.MediaErrors == nil {
 		state.report.MediaErrors = []MediaItemError{}
@@ -1492,7 +1495,14 @@ func (w *ExecuteWorker) processEntry(ctx context.Context, tx pgx.Tx, runID uuid.
 			coverMediaID = content.OptionalID{Set: true, ID: &id}
 		}
 	}
-	entries, _, err := w.content.ImportEntriesTx(ctx, tx, []content.ImportEntry{{
+	// The entry is written under a savepoint so one that fails Sill's content
+	// checks, such as a body over the block limit, is recorded as failed and
+	// the run carries on.
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	entries, _, err := w.content.ImportEntriesTx(ctx, sp, []content.ImportEntry{{
 		Input: content.Input{
 			Type:         kind,
 			Slug:         slug,
@@ -1511,6 +1521,19 @@ func (w *ExecuteWorker) processEntry(ctx context.Context, tx pgx.Tx, runID uuid.
 		UpdatedAt:   updatedAt,
 	}})
 	if err != nil {
+		if rbErr := sp.Rollback(ctx); rbErr != nil {
+			return rbErr
+		}
+		var validation content.ValidationError
+		if !errors.As(err, &validation) {
+			return err
+		}
+		state.report.EntryErrors = append(state.report.EntryErrors, EntryError{
+			SourceID: postID, Type: kind, Title: truncateBytes(title, 500), Reason: validation.Msg,
+		})
+		return markImportFailureTx(ctx, tx, runID, sourceRef, obj, validation.Msg)
+	}
+	if err := sp.Commit(ctx); err != nil {
 		return err
 	}
 	entry := entries[0]

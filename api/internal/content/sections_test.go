@@ -16,6 +16,9 @@ func TestSectionSchemas(t *testing.T) {
 	column := `{"blocks":[` + text("c") + `]}`
 	columns := func(n int) string { return strings.TrimSuffix(strings.Repeat(column+",", n), ",") }
 	btn := `{"text":"Go","href":"/go/"}`
+	repeat := func(item string, n int) string { return strings.TrimSuffix(strings.Repeat(item+",", n), ",") }
+	faqItem := `{"question":"q","answer":[` + text("a") + `]}`
+	logo := `{"src":"/media/l.png","alt":"A","width":10,"height":10}`
 	tests := []struct {
 		name      string
 		block     string
@@ -51,6 +54,8 @@ func TestSectionSchemas(t *testing.T) {
 		{"columns nested columns", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"sectionColumns","columns":[` + columns(2) + `]}]}]}`, "body[0].columns[1].blocks[0]._type", false},
 		{"columns bad block", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"image","src":"/x.png"}]}]}`, "body[0].columns[1].blocks[0].src", false},
 		{"columns unknown block", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"embedHTML"}]}]}`, "body[0].columns[1].blocks[0]._type", false},
+		{"column at block limit", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[` + repeat(text("c"), MaxColumnBlocks) + `]}]}`, "", true},
+		{"column over block limit", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[` + repeat(text("c"), MaxColumnBlocks+1) + `]}]}`, "body[0].columns[1].blocks", false},
 		{"columns unknown version", `{"_type":"sectionColumns","schemaVersion":99,"gap":"wide","columns":[` + columns(2) + `]}`, "", true},
 
 		{"cards 2", `{"_type":"sectionCards","heading":"h","cards":[` + cards(2) + `]}`, "", true},
@@ -74,6 +79,8 @@ func TestSectionSchemas(t *testing.T) {
 		{"faq no answer", `{"_type":"sectionFaq","items":[{"question":"q","answer":[]}]}`, "body[0].items[0].answer", false},
 		{"faq image answer", `{"_type":"sectionFaq","items":[{"question":"q","answer":[` + `{"_type":"image","src":"/media/a.png","alt":"","width":1,"height":1}]}]}`, "body[0].items[0].answer[0]", false},
 		{"faq bad span", `{"_type":"sectionFaq","items":[{"question":"q","answer":[{"_type":"block","children":[{"text":1}]}]}]}`, "body[0].items[0].answer[0].children[0].text", false},
+		{"faq at item limit", `{"_type":"sectionFaq","items":[` + repeat(faqItem, MaxFaqItems) + `]}`, "", true},
+		{"faq over item limit", `{"_type":"sectionFaq","items":[` + repeat(faqItem, MaxFaqItems+1) + `]}`, "body[0].items", false},
 		{"faq unknown version", `{"_type":"sectionFaq","schemaVersion":99,"items":[{"question":"q","answer":[` + text("a") + `]}]}`, "", true},
 
 		{"quote", `{"_type":"sectionQuote","quote":"Great","name":"Ann","role":"CEO","photo":` + img + `}`, "", true},
@@ -86,6 +93,8 @@ func TestSectionSchemas(t *testing.T) {
 		{"logos empty", `{"_type":"sectionLogos","logos":[]}`, "body[0].logos", false},
 		{"logo no alt", `{"_type":"sectionLogos","logos":[{"src":"/media/l.png","width":10,"height":10}]}`, "body[0].logos[0].alt", false},
 		{"logo bad href", `{"_type":"sectionLogos","logos":[{"src":"/media/l.png","alt":"A","width":10,"height":10,"href":"javascript:x"}]}`, "body[0].logos[0].href", false},
+		{"logos at limit", `{"_type":"sectionLogos","logos":[` + repeat(logo, MaxSectionLogos) + `]}`, "", true},
+		{"logos over limit", `{"_type":"sectionLogos","logos":[` + repeat(logo, MaxSectionLogos+1) + `]}`, "body[0].logos", false},
 		{"logos unknown version", `{"_type":"sectionLogos","schemaVersion":99,"logos":[` + img + `]}`, "", true},
 
 		// A future section type is unknown, like any other unknown block.
@@ -115,6 +124,22 @@ func TestSectionSchemas(t *testing.T) {
 				t.Fatalf("error field %q path %q type %q, want body %q %q (%s)", ve.Field, ve.Path, ve.BlockType, tc.wantPath, head.Type, ve.Msg)
 			}
 		})
+	}
+}
+
+func TestBodyBlockLimit(t *testing.T) {
+	block := `{"_type":"divider"}`
+	body := func(n int) json.RawMessage {
+		return json.RawMessage(`[` + strings.TrimSuffix(strings.Repeat(block+",", n), ",") + `]`)
+	}
+	at := Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: body(MaxBodyBlocks)}
+	if err := at.validate(); err != nil {
+		t.Fatalf("body of %d blocks: %v, want valid", MaxBodyBlocks, err)
+	}
+	over := Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: body(MaxBodyBlocks + 1)}
+	var ve ValidationError
+	if err := over.validate(); !errors.As(err, &ve) || ve.Field != "body" || !strings.Contains(ve.Msg, fmt.Sprint(MaxBodyBlocks)) {
+		t.Fatalf("body of %d blocks: %v, want a body ValidationError naming the limit", MaxBodyBlocks+1, err)
 	}
 }
 

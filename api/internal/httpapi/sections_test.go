@@ -219,3 +219,36 @@ func TestEntryPlainTextPerSectionType(t *testing.T) {
 		})
 	}
 }
+
+// A body stored before the block limits still loads; only saving one over a
+// limit is refused, with a 422 that names the body.
+func TestEntryBodyOverLimitLoadsButCannotBeSaved(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	lang := publicAPILanguage(t, pool)
+	slug := "limits-" + uuid.NewString()[:8]
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editor,
+		map[string]any{"type": "page", "slug": slug, "lang": lang, "title": "Long"})
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	id := decodeData[content.Entry](t, raw).ID
+	over := `[` + strings.TrimSuffix(strings.Repeat(`{"_type":"divider"},`, content.MaxBodyBlocks+1), ",") + `]`
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET body = $2 WHERE id = $1`, id, over); err != nil {
+		t.Fatal(err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries/"+id.String(), editor, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET stored over-limit body: %d %s", status, raw)
+	}
+	var blocks []json.RawMessage
+	if err := json.Unmarshal(decodeData[content.Entry](t, raw).Body, &blocks); err != nil || len(blocks) != content.MaxBodyBlocks+1 {
+		t.Fatalf("GET body holds %d blocks (%v), want %d", len(blocks), err, content.MaxBodyBlocks+1)
+	}
+	status, raw = putEntry(t, app, pool, id, editor, map[string]any{
+		"type": "page", "slug": slug, "lang": lang, "title": "Long", "body": json.RawMessage(over),
+	})
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"body"`) {
+		t.Fatalf("save over-limit body: %d %s, want 422 naming body", status, raw)
+	}
+}

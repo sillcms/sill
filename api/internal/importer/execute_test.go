@@ -1337,3 +1337,42 @@ func TestExecuteWorkerRejectsUnexpectedRun(t *testing.T) {
 		t.Fatalf("missing run job err = %v, want nil so River does not retry forever", err)
 	}
 }
+
+func TestExecuteWorkerRecordsEntryOverBlockLimitAndContinues(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	huge := strings.Repeat("<!-- wp:paragraph --><p>Line</p><!-- /wp:paragraph -->\n", content.MaxBodyBlocks+1)
+	wxr := wxrTestDocument(
+		wxrTestPost(101, huge, ""),
+		wxrTestPost(102, `<p>A normal post.</p>`, ""),
+	)
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.Status != "succeeded" || got.ImportReport == nil {
+		t.Fatalf("run = %q report %+v, want success despite the oversized post", got.Status, got.ImportReport)
+	}
+	report := got.ImportReport
+	if report.EntriesCreated != 1 || len(report.EntryErrors) != 1 {
+		t.Fatalf("report = %+v, want one entry created and one entry error", report)
+	}
+	entryErr := report.EntryErrors[0]
+	if entryErr.SourceID != "101" || entryErr.Type != "post" || !strings.Contains(entryErr.Reason, fmt.Sprint(content.MaxBodyBlocks)) {
+		t.Fatalf("entry error = %+v, want post 101 refused over the block limit", entryErr)
+	}
+	if n := tableCount(t, pool, "entries"); n != 1 {
+		t.Fatalf("entries = %d, want only the normal post", n)
+	}
+	if _, targetType, reason := importMapRow(t, pool, "post", "101"); targetType != "failed" || reason != entryErr.Reason {
+		t.Fatalf("map row = %q %q, want failed with the block limit reason", targetType, reason)
+	}
+}

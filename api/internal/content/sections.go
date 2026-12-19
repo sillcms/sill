@@ -19,6 +19,12 @@ const (
 	MinSectionCards   = 2
 	MaxSectionCards   = 6
 	MaxHeroButtons    = 2
+	// These bound the work one body adds to search indexing and rendering.
+	// Bodies stored before the limits still load; only saving one over a
+	// limit is refused.
+	MaxColumnBlocks = 200
+	MaxFaqItems     = 100
+	MaxSectionLogos = 100
 )
 
 // These sections validate the blocks they hold through blockSchemas, which
@@ -127,6 +133,9 @@ func sectionColumnsV1(b map[string]any) *blockProblem {
 		if !ok {
 			return &blockProblem{at + ".blocks", "column blocks must be an array"}
 		}
+		if len(blocks) > MaxColumnBlocks {
+			return &blockProblem{at + ".blocks", fmt.Sprintf("a column holds at most %d blocks", MaxColumnBlocks)}
+		}
 		for k, raw := range blocks {
 			bt := fmt.Sprintf("%s.blocks[%d]", at, k)
 			block, ok := raw.(map[string]any)
@@ -208,6 +217,9 @@ func sectionFaqV1(b map[string]any) *blockProblem {
 	if !ok || len(items) == 0 {
 		return &blockProblem{".items", "items must be a non-empty array"}
 	}
+	if len(items) > MaxFaqItems {
+		return &blockProblem{".items", fmt.Sprintf("items must hold at most %d questions", MaxFaqItems)}
+	}
 	for j, raw := range items {
 		at := fmt.Sprintf(".items[%d]", j)
 		item, ok := raw.(map[string]any)
@@ -261,6 +273,9 @@ func sectionLogosV1(b map[string]any) *blockProblem {
 	logos, ok := b["logos"].([]any)
 	if !ok || len(logos) == 0 {
 		return &blockProblem{".logos", "logos must be a non-empty array"}
+	}
+	if len(logos) > MaxSectionLogos {
+		return &blockProblem{".logos", fmt.Sprintf("logos must hold at most %d logos", MaxSectionLogos)}
 	}
 	for j, raw := range logos {
 		at := fmt.Sprintf(".logos[%d]", j)

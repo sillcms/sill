@@ -52,7 +52,15 @@ const ImportedHTMLType = "importedHtml"
 // MaxImportedHTML is the largest html an imported HTML block may hold, in bytes.
 const MaxImportedHTML = 256 << 10
 
+// MaxBodyBlocks is the most top-level blocks a body may hold. It sits far
+// above any real page and bounds the work one body adds to search indexing.
+// A body stored over it still loads; only saving one is refused.
+const MaxBodyBlocks = 2000
+
 func validateBody(blocks []map[string]any) error {
+	if len(blocks) > MaxBodyBlocks {
+		return ValidationError{Msg: fmt.Sprintf("body must hold at most %d blocks", MaxBodyBlocks), Field: "body"}
+	}
 	for i, b := range blocks {
 		path := fmt.Sprintf("body[%d]", i)
 		t, _ := b["_type"].(string)
