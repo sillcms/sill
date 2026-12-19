@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Image as ImageIcon } from 'lucide-react';
+import { CircleCheck, Image as ImageIcon, TriangleAlert } from 'lucide-react';
 import { Link, useMatch, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useController, useFormContext } from 'react-hook-form';
 import { sessionQuery } from '../api';
 import { can } from '../capabilities';
@@ -25,10 +25,8 @@ import { Select } from '../ui/Select';
 import { Dialog } from '../ui/Overlay';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
+import { SEO_LIMITS, type SeoField, seoProblems, seoSummary } from './seo-checks';
 import { hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
-
-
-const SEO_LIMITS = { title: 60, description: 160 } as const;
 
 // The SEO tab: search title and description with counters, the search result
 // they make, the share image and a switch for noindex. Canonical and a typed
@@ -48,7 +46,33 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
   const site = useQuery(siteQuery);
   const [picking, setPicking] = useState(false);
   const tagline = settings.data?.languages[entry.lang]?.tagline ?? '';
-  const [title, description, robots, ogImage, slug] = watch(['seo.title', 'seo.description', 'seo.robots', 'seo.og_image', 'slug']);
+  const [title, description, robots, ogImage, slug, body, coverId] = watch([
+    'seo.title',
+    'seo.description',
+    'seo.robots',
+    'seo.og_image',
+    'slug',
+    'body',
+    'cover_media_id',
+  ]);
+  const tab = useRef<HTMLDivElement>(null);
+  // A cover picked since the entry loaded has no alt text here; the check waits for a reload.
+  const cover = entry.cover && entry.cover.id === coverId ? entry.cover : null;
+  const problems = seoProblems({
+    seoTitle: title,
+    description,
+    excerpt: entry.excerpt,
+    ogImage,
+    robots,
+    body,
+    hasCover: coverId !== null,
+    cover,
+    siteShareImage: settings.data ? Boolean(settings.data.default_share_image_id) : undefined,
+  });
+  const focusField = (field: SeoField) => {
+    const el = tab.current?.querySelector<HTMLElement>(field === 'seo-hide' ? '[role="switch"]' : `#${field}`);
+    el?.focus();
+  };
   const titleCount = seoCount(title.length, SEO_LIMITS.title, 'title');
   const descriptionCount = seoCount(description.length, SEO_LIMITS.description, 'description');
   const urlField = (name: 'canonical' | 'og_image', label: string, help: string) => (
@@ -75,7 +99,37 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
   );
 
   return (
-    <div className="ed-tab">
+    <div className="ed-tab" ref={tab}>
+      <section className="ed-seo-checks" data-tone={problems.length ? 'warn' : 'ok'} aria-labelledby="seo-checks-title">
+        <h2 id="seo-checks-title" className="ed-seo-checks-title">
+          {problems.length ? <TriangleAlert size={16} aria-hidden /> : <CircleCheck size={16} aria-hidden />}
+          {seoSummary(problems.length)}
+        </h2>
+        {problems.length > 0 && (
+          <ul className="ed-seo-checks-list">
+            {problems.map((p) => {
+              const field = p.field;
+              const text = (
+                <>
+                  <span className="ed-seo-check-msg">{p.message}</span>
+                  <span className="ed-seo-check-hint">{p.hint}</span>
+                </>
+              );
+              return (
+                <li key={p.id}>
+                  {field ? (
+                    <button type="button" className="ed-seo-check" onClick={() => focusField(field)}>
+                      {text}
+                    </button>
+                  ) : (
+                    <div className="ed-seo-check">{text}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
       <div className="ui-field">
         <label className="ui-label" htmlFor="seo-title-input">
           Search title
@@ -132,7 +186,7 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
             </div>
           </div>
         ) : (
-          <button type="button" className="ed-drop" onClick={() => setPicking(true)}>
+          <button type="button" id="seo-share-image" className="ed-drop" onClick={() => setPicking(true)}>
             <ImageIcon size={16} aria-hidden />
             Choose from media
           </button>
