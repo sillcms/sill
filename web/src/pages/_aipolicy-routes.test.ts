@@ -86,4 +86,18 @@ describe("robots.txt with a stored override", () => {
     const response = await robotsResponse(site);
     expect(await response.text()).toBe(stored);
   });
+
+  test("SITE_NOINDEX wins over a stored file", async () => {
+    const stored = "User-agent: *\nAllow: /\n";
+    settingsFetch(() => new Response(JSON.stringify({ data: { languages: {}, robots_txt: stored } }), { status: 200 }));
+    const previous = process.env.SITE_NOINDEX;
+    process.env.SITE_NOINDEX = "1";
+    try {
+      const response = await robotsResponse(site);
+      expect(await response.text()).toBe("User-agent: *\nDisallow: /\n");
+    } finally {
+      if (previous === undefined) delete process.env.SITE_NOINDEX;
+      else process.env.SITE_NOINDEX = previous;
+    }
+  });
 });

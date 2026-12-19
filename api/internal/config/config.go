@@ -86,6 +86,7 @@ type Config struct {
 	CMSAPIURL          string
 	MCPPublicURL       string
 	SiteURL            string
+	SiteNoindex        bool
 	PublicAPIRate      int
 	TrustedProxies     []string
 	TokenMaxLifetime   time.Duration
@@ -155,6 +156,7 @@ func Load() (Config, error) {
 		CMSAPIURL:          getenv("CMS_API_URL", "http://localhost:8795"),
 		MCPPublicURL:       os.Getenv("MCP_PUBLIC_URL"),
 		SiteURL:            getenv("SITE_URL", "http://localhost:8080"),
+		SiteNoindex:        os.Getenv("SITE_NOINDEX") == "1",
 		PublicAPIRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
 		Environment:        getenv("APP_ENV", "production"),

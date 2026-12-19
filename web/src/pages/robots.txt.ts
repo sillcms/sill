@@ -8,7 +8,7 @@ export async function robotsResponse(site: URL | undefined): Promise<Response> {
   const settingsRead = siteSettings().catch(() => undefined);
   const resolved = await siteAIPolicy();
   const stored = (await settingsRead)?.robots_txt;
-  const body = stored || robotsText(resolved.policy, new URL("sitemap-index.xml", base), noindex);
+  const body = !noindex && stored ? stored : robotsText(resolved.policy, new URL("sitemap-index.xml", base), noindex);
   return new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", ...aiPolicyCacheHeaders(resolved) } });
 }
 

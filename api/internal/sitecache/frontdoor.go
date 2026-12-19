@@ -47,6 +47,8 @@ const (
 )
 const imageCacheControl = "public, max-age=31536000"
 
+const noindexRobotsTxt = "User-agent: *\nDisallow: /\n"
+
 // mediaCacheControl makes browsers and CDNs revalidate an original, because a
 // replace overwrites the bytes at its key; the ETag keeps that a 304.
 const mediaCacheControl = "public, max-age=0, must-revalidate"
@@ -105,6 +107,7 @@ type Config struct {
 	Now               func() time.Time
 	Media             storage.Driver
 	StaticDir         string
+	Noindex           bool
 	PublicAPIRate     int
 	PublicAPIOff      bool
 	TrustedProxies    []string
@@ -166,6 +169,7 @@ type frontDoor struct {
 	botAuthKey       *botauth.Key
 	botVerifier      *botauth.Verifier
 	metrics          *frontDoorMetrics
+	noindex          bool
 	siteBehavior     func(context.Context) (SiteBehavior, error)
 }
 
@@ -271,7 +275,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		imageLimiter:  newPublicAPIRateLimiter(imageRenderRate, now),
 		beaconLimiter: newPublicAPIRateLimiter(notFoundBeaconRate, now),
 		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
-		metrics: metrics, siteBehavior: cfg.SiteBehavior,
+		metrics: metrics, noindex: cfg.Noindex, siteBehavior: cfg.SiteBehavior,
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true,
@@ -546,7 +550,12 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		if b, err := d.siteBehavior(requestContext(c)); err == nil {
 			isRobots := c.Path() == "/robots.txt"
 			if isRobots && b.RobotsTxt != "" && (method == http.MethodGet || method == http.MethodHead) {
-				return d.serveRobots(c, b.RobotsTxt, method == http.MethodHead)
+				body := b.RobotsTxt
+				if d.noindex {
+					body = noindexRobotsTxt
+					c.Set("X-Robots-Tag", "noindex, nofollow")
+				}
+				return d.serveRobots(c, body, method == http.MethodHead)
 			}
 			if b.MaintenanceMode && !isRobots {
 				return serveMaintenance(c, method == http.MethodHead)

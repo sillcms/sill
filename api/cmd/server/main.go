@@ -304,6 +304,7 @@ func main() {
 		CacheTTL:       cfg.PageCacheTTL,
 		CDNTagHeader:   cdnTagHeader(cfg),
 		Media:          mediaDriver,
+		Noindex:        cfg.SiteNoindex,
 		PublicAPIRate:  cfg.PublicAPIRate,
 		PublicAPIOff:   cfg.PublicAPIRate == 0,
 		TrustedProxies: cfg.TrustedProxies,
