@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useSuspenseQuery } from '@tanstack/react-query';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ExternalLink } from 'lucide-react';
 import {
@@ -6,9 +6,10 @@ import {
   agentCards,
   type AgentSettings,
   mcpAddressQuery,
-  probeQuery,
   publicURL,
   type Reach,
+  reachabilityQuery,
+  reachOf,
   readiness,
   sourceURL,
   storedOff,
@@ -51,12 +52,9 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
   const { data: settings } = useSuspenseQuery(settingsQuery);
   const info = settingsSections.find((item) => item.id === 'agents') ?? settingsSections[0];
   const site = settings.site_url;
-  const reaches = useQueries({
-    queries: probed.map((card) => ({ ...probeQuery(publicURL(site, card.probe ?? '/')), enabled: site !== '' })),
-  });
-  const reachOf = new Map(probed.map((card, i) => [card.id, reaches[i]?.data]));
-  const { ready, unknown, total } = readiness(probed.map((card) => reachOf.get(card.id)));
-  const checking = reaches.some((r) => r.isPending);
+  const { data: reachability, isPending: checking } = useQuery(reachabilityQuery);
+  const reaches = new Map(probed.map((card) => [card.id, checking ? undefined : reachOf(reachability?.[card.probe ?? ''])]));
+  const { ready, unknown, total } = readiness(probed.map((card) => reaches.get(card.id)));
   return (
     <SettingsLayout active="agents">
       <Page>
@@ -70,13 +68,13 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
             </p>
             {unknown > 0 && (
               <p>
-                Unknown means the site answered, but the browser does not let the admin read the reply from another
-                address. Open the link to check it.
+                Unknown means the server could not finish the check: its SITE_URL is not set, or the check failed.
+                Open the link to check it.
               </p>
             )}
           </div>
           <p className="ag-ready" aria-live="polite">
-            {site === '' ? 'Set the site address in General to check' : checking ? 'Checking…' : `${ready} of ${total} ready${unknown > 0 ? `, ${unknown} unknown` : ''}`}
+            {checking ? 'Checking…' : `${ready} of ${total} ready${unknown > 0 ? `, ${unknown} unknown` : ''}`}
           </p>
         </section>
         <div className="ag-grid">
@@ -86,8 +84,8 @@ function AgentsData({ showBuilds }: { showBuilds: boolean }) {
               card={card}
               site={site}
               settings={settings.agent_settings}
-              reach={reachOf.get(card.id)}
-              checking={site !== '' && (reaches[probed.indexOf(card)]?.isPending ?? false)}
+              reach={reaches.get(card.id)}
+              checking={checking && card.probe !== undefined}
               showBuilds={showBuilds}
             />
           ))}
@@ -140,7 +138,7 @@ function AgentCardView({
         <p className="ag-serves">For: {card.serves}</p>
         {reach?.state === 'down' && (
           <p className="ag-down">
-            {reach.status ? `The site answered ${reach.status}.` : 'The site did not answer.'}
+            {reach.status ? `The site answered ${reach.status}.` : 'The site did not return this file.'}
           </p>
         )}
         {card.id === 'mcp' && <McpDetails site={site} />}

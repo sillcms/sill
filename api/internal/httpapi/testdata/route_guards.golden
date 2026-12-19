@@ -27,6 +27,7 @@ DELETE /api/v1/admin/tokens/:id none=401 administrator=passed author=passed cont
 DELETE /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/webhooks/:id none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/agents/reachability none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/analytics/summary none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/analytics/top-pages none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/backups none=401 administrator=passed author=403 contributor=403 editor=403

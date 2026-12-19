@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentCards, mcpAddress, probe, readiness, sourceURL, storedOff } from './agents';
+import { agentCards, mcpAddress, probe, reachOf, readiness, sourceURL, storedOff } from './agents';
 import { settingsSections } from './settings-sections';
 
 const root = join(import.meta.dir, '..', '..');
@@ -82,4 +82,17 @@ test('stored values show, and Default when nothing is stored', () => {
 
 test('only reachable URLs count as ready', () => {
   expect(readiness([{ state: 'on' }, { state: 'unknown' }, { state: 'down' }, undefined])).toEqual({ ready: 1, unknown: 1, total: 4 });
+});
+
+test('the server check maps to on, not reachable and unknown', () => {
+  expect(reachOf('on')).toEqual({ state: 'on' });
+  expect(reachOf('not_reachable')).toEqual({ state: 'down' });
+  expect(reachOf('error')).toEqual({ state: 'unknown' });
+  expect(reachOf('unknown')).toEqual({ state: 'unknown' });
+  expect(reachOf(undefined)).toEqual({ state: 'unknown' });
+});
+
+test('every probed card names a path the server checks', () => {
+  const checked = ['/robots.txt', '/llms.txt', '/AGENTS.md', '/.well-known/api-catalog', '/sitemap-index.xml'];
+  for (const card of agentCards) if (card.probe) expect(checked).toContain(card.probe);
 });

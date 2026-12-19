@@ -1,5 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { components } from '../../web/src/lib/api/admin-schema';
+import type { components, operations } from '../../web/src/lib/api/admin-schema';
+import { api } from './api';
 
 export type AgentSettings = components['schemas']['AgentSettings'];
 
@@ -184,13 +185,23 @@ export async function probe(url: string, fetcher: ProbeFetch = fetch, signal: Ab
   }
 }
 
-export const probeQuery = (url: string) =>
-  queryOptions({
-    queryKey: ['agents', 'probe', url],
-    queryFn: ({ signal }) => probe(url, fetch, signal),
-    retry: false,
-    staleTime: 30_000,
-  });
+type Reachability = operations['getAgentReachability']['responses'][200]['content']['application/json']['data'];
+export type ReachState = Reachability[string];
+
+// The public site sends no CORS headers on these files, so the API checks
+// them from the server and the browser asks it once for all of them.
+export const reachabilityQuery = queryOptions({
+  queryKey: ['agents', 'reachability'],
+  queryFn: async ({ signal }) => (await api<{ data: Reachability }>('/agents/reachability', { signal })).data,
+  retry: false,
+  staleTime: 30_000,
+});
+
+export function reachOf(state: ReachState | undefined): Reach {
+  if (state === 'on') return { state: 'on' };
+  if (state === 'not_reachable') return { state: 'down' };
+  return { state: 'unknown' };
+}
 
 export type McpAddress = { state: 'public'; url: string } | { state: 'private' } | { state: 'unknown' };
 
