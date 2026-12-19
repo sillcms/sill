@@ -81,6 +81,8 @@ export type PTBlock = {
   language?: string;
 };
 
+import { AsyncLocalStorage } from "node:async_hooks";
+import { resolveAIPolicy, type AgentSettings, type AIPolicy } from "./aipolicy";
 import { ApiError, createClient, type PublicPaths } from "./api/client";
 import { isStaticOutput } from "./mode";
 
@@ -269,13 +271,31 @@ export type SiteSettings = {
   default_share_image?: string;
   language_fallback?: LanguageFallback;
   languages: Record<string, LanguageSettings>;
+  agent_settings?: AgentSettings;
 };
 
 // A static build renders every page from one snapshot, so it asks once.
 let buildSettings: Promise<SiteSettings> | undefined;
+// In server mode one request reads the settings once: the middleware needs the
+// AI policy for Content-Signal and must not add a second read to the page's.
+const requestSettings = new AsyncLocalStorage<{ settings?: Promise<SiteSettings> }>();
+
+export function withRequestSettings<T>(fn: () => T): T {
+  return requestSettings.run({}, fn);
+}
+
 export function siteSettings(): Promise<SiteSettings> {
   const load = async () => (await get<{ data: SiteSettings }>("/settings")).data;
-  if (!isStaticOutput) return load();
-  buildSettings ??= load();
-  return buildSettings;
+  if (isStaticOutput) {
+    buildSettings ??= load();
+    return buildSettings;
+  }
+  const scope = requestSettings.getStore();
+  if (!scope) return load();
+  scope.settings ??= load();
+  return scope.settings;
+}
+
+export async function siteAIPolicy(): Promise<AIPolicy> {
+  return resolveAIPolicy((await siteSettings()).agent_settings);
 }

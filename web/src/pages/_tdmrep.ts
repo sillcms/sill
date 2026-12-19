@@ -1,7 +1,8 @@
 import type { APIRoute } from "astro";
-import { aiPolicy, tdmReservation } from "../lib/aipolicy";
+import { tdmReservation } from "../lib/aipolicy";
+import { siteAIPolicy } from "../lib/cms";
 
-export const GET: APIRoute = () =>
-  new Response(JSON.stringify(tdmReservation(aiPolicy), null, 2), {
+export const GET: APIRoute = async () =>
+  new Response(JSON.stringify(tdmReservation(await siteAIPolicy()), null, 2), {
     headers: { "content-type": "application/json; charset=utf-8" },
   });

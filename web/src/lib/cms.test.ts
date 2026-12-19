@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { entries, entriesPage, previewEntry, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
+import { entries, entriesPage, previewEntry, publishedEntry, searchEntries, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
 import { mustAt } from "../test-utils";
 
 function recorder(status: number, payload?: unknown) {
@@ -245,5 +245,27 @@ describe("previewEntry", () => {
     const error = await previewEntry("pv_x", fetch).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(Error);
     expect(String(error)).toContain("CMS /preview: 500");
+  });
+});
+
+describe("siteSettings in one request", () => {
+  test("reads the settings once per request and resolves the stored AI policy from that read", async () => {
+    const original = globalThis.fetch;
+    const { calls, fetch } = recorder(200, { data: { languages: {}, agent_settings: { ai_policy: { ai_train: true }, ai_crawlers: { GPTBot: "block" } } } });
+    globalThis.fetch = fetch;
+    try {
+      const policy = await withRequestSettings(async () => {
+        await siteSettings();
+        return siteAIPolicy();
+      });
+      expect(calls.length).toBe(1);
+      expect(policy.train).toBe(true);
+      expect(policy.crawlers).toEqual({ GPTBot: "block" });
+
+      await withRequestSettings(() => siteAIPolicy());
+      expect(calls.length).toBe(2);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });

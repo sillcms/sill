@@ -4,6 +4,12 @@ Configure how automated AI services may use the public site. The renderer applie
 
 ## Choose the allowed uses
 
+Each use is a yes-or-no switch. The site takes each switch from the first of these that sets it:
+
+1. The stored agent settings (`agent_settings.ai_policy` in `PUT /api/v1/admin/settings`: `search`, `ai_input`, `ai_train`).
+2. The environment variable (`SITE_AI_SEARCH`, `SITE_AI_INPUT`, `SITE_AI_TRAIN`).
+3. The built-in default.
+
 Set each policy variable to `yes` or `no`:
 
 - `SITE_AI_SEARCH` controls search use. It is published as `search=` in Content-Signal, which covers ordinary search indexing as well as AI search, so `no` asks every compliant search engine, Google included, not to use the pages for search. It also blocks the AI search crawlers listed in `web/src/lib/aipolicy.ts`.
@@ -20,15 +26,21 @@ SITE_AI_INPUT=yes
 SITE_AI_TRAIN=no
 ```
 
+## Rules for one crawler
+
+`agent_settings.ai_crawlers` maps a crawler's user agent to `allow` or `block`, and that rule wins over the crawler's purpose. For example, `{"GPTBot": "block"}` with training allowed blocks GPTBot alone. The names are the user agents listed in `web/src/lib/aipolicy.ts`; the API refuses any other.
+
+A non-empty stored `robots_txt` replaces the whole `/robots.txt`, policy lines included.
+
 ## Published signals
 
 The renderer publishes the selected policy in these forms:
 
-- `/robots.txt` includes a `Content-Signal` directive and blocks each crawler whose purpose is disabled.
+- `/robots.txt` includes a `Content-Signal` directive and blocks each crawler whose purpose is disabled or whose own rule is `block`.
 - HTML and Markdown responses include the same `Content-Signal` value.
 - Static builds write `dist/_headers` for hosts that apply that file. It sets `Content-Signal` on every file, including CSS, scripts and images, while server mode sends it only on HTML and Markdown; crawlers ignore it on assets.
-- `/.well-known/tdmrep.json` reserves text-and-data-mining rights when `SITE_AI_TRAIN=no` and releases the reservation when it is `yes`.
+- `/.well-known/tdmrep.json` reserves text-and-data-mining rights when training is not allowed and releases the reservation when it is.
 
 Training opt-out does not add `noai`, `noimageai`, `noindex`, or bot-scoped `X-Robots-Tag` directives. Those directives can make a page unavailable for uses that remain enabled. When `SITE_NOINDEX=1`, the site continues to block all crawling in `robots.txt` and sends only `X-Robots-Tag: noindex, nofollow`.
 
-Changing a setting needs a renderer restart. Pages already in the front-door cache keep the old `Content-Signal` header until they expire or are purged, so purge the `site` tag after a change.
+Saving the settings applies a stored change without a restart: the save purges the `site` tag, so cached pages render again with the new `Content-Signal`, and in static mode it queues a rebuild that writes new `_headers`, `robots.txt` and `tdmrep.json`. Changing an environment variable still needs a renderer restart and a purge of the `site` tag.
