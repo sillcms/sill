@@ -1184,6 +1184,13 @@ func (in *Input) validate() error {
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
 		return ValidationError{Msg: "seo must be an object", Field: "seo"}
 	}
+	// ai_usage is checked first so a malformed value answers 400 even when
+	// another SEO field is also invalid.
+	if usage, present := seo["ai_usage"]; present {
+		if err := validateAIUsage(usage, present); err != nil {
+			return err
+		}
+	}
 	for _, key := range []string{"title", "description", "robots", "canonical", "og_image"} {
 		v, present := seo[key]
 		if !present {
@@ -1195,6 +1202,35 @@ func (in *Input) validate() error {
 		}
 		if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
 			return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+		}
+	}
+	return nil
+}
+
+// AIUsageError is a malformed seo.ai_usage. It answers 400, as a malformed
+// site AI policy does when its JSON body fails to decode.
+type AIUsageError struct{ Msg string }
+
+func (e AIUsageError) Error() string { return e.Msg }
+
+// aiUsageKeys are the purposes an entry may override; an absent key inherits
+// the site value.
+var aiUsageKeys = []string{"search", "ai_input", "ai_train"}
+
+func validateAIUsage(v any, present bool) error {
+	if !present {
+		return nil
+	}
+	usage, ok := v.(map[string]any)
+	if !ok {
+		return AIUsageError{Msg: "seo.ai_usage must be an object"}
+	}
+	for key, value := range usage {
+		if !slices.Contains(aiUsageKeys, key) {
+			return AIUsageError{Msg: "seo.ai_usage has an unknown key (known: search, ai_input, ai_train)"}
+		}
+		if _, ok := value.(bool); !ok {
+			return AIUsageError{Msg: "seo.ai_usage." + key + " must be true, false or absent"}
 		}
 	}
 	return nil

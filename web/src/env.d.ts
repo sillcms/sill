@@ -27,3 +27,10 @@ declare module "*.astro" {
   const component: (props: any) => any;
   export default component;
 }
+
+declare namespace App {
+  interface Locals {
+    /** The AI usage of the entry this response rendered; the middleware sets its Content-Signal from it. */
+    entryAIUsage?: import("./lib/aipolicy").EntryAIUsage | undefined;
+  }
+}

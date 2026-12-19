@@ -28,13 +28,15 @@ function notFound(): Response {
   });
 }
 
-export const GET: APIRoute = async ({ props, request, site }) => {
+type MarkdownContext = { locals: App.Locals; props: Partial<Props>; request: Request; site: URL };
+
+export async function markdownCopyResponse({ locals, props, request, site }: MarkdownContext): Promise<Response> {
   let entry: Entry | undefined;
   let langs: Language[];
   let settings: SiteSettings | undefined;
 
   if (isStaticOutput) {
-    const staticProps = props as Partial<Props>;
+    const staticProps = props;
     entry = staticProps.entry;
     langs = staticProps.langs ?? [];
     settings = staticProps.settings;
@@ -48,11 +50,14 @@ export const GET: APIRoute = async ({ props, request, site }) => {
   }
 
   if (!entry) return notFound();
-  const canonical = entry.seo.canonical || new URL(entryPath(entry, langs, settings), site!).href;
+  locals.entryAIUsage = entry.seo.ai_usage;
+  const canonical = entry.seo.canonical || new URL(entryPath(entry, langs, settings), site).href;
   return new Response(entryMarkdown(entry, canonical), {
     headers: {
       "content-type": "text/markdown; charset=utf-8",
       "X-Cache-Tags": cacheTagsHeader(entryCacheTags(entry)),
     },
   });
-};
+}
+
+export const GET: APIRoute = ({ locals, props, request, site }) => markdownCopyResponse({ locals, props, request, site: site! });

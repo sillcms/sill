@@ -98,6 +98,9 @@ func mapError(err error) errorMapping {
 		mapping.logCause = false
 		return mapping
 	}
+	if usage, ok := errors.AsType[content.AIUsageError](err); ok {
+		return errorMapping{status: fiber.StatusBadRequest, detail: usage.Msg, code: "validation", field: "seo.ai_usage"}
+	}
 	if detail, field, ok := validationError(err); ok {
 		mapping := errorMapping{status: fiber.StatusUnprocessableEntity, detail: detail, code: "validation", field: field}
 		if block, ok := errors.AsType[blockValidationFailure](err); ok {

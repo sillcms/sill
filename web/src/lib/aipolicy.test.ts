@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AI_CRAWLERS, contentSignal, readAIPolicy, resolveAIPolicy, robotsText, staticHeaders, tdmReservation } from "./aipolicy";
+import { AI_CRAWLERS, contentSignal, entryAIPolicy, hasAIUsage, readAIPolicy, resolveAIPolicy, robotsText, safeHeaderPath, staticHeaders, tdmReservation } from "./aipolicy";
 
 const sitemap = new URL("https://example.com/sitemap-index.xml");
 
@@ -124,4 +124,25 @@ test("SITE_NOINDEX still blocks the whole site whatever is stored", () => {
   const policy = resolveAIPolicy({ ai_policy: { ai_train: true }, ai_crawlers: { GPTBot: "allow" } }, {});
   expect(robotsText(policy, sitemap, true)).toBe("User-agent: *\nDisallow: /\n");
   expect(staticHeaders(policy, true)).toContain("X-Robots-Tag: noindex, nofollow");
+});
+
+test("an entry's AI usage overrides the site value in either direction; absent inherits", () => {
+  const site = { search: true, input: false, train: true, crawlers: { GPTBot: "block" as const } };
+  expect(entryAIPolicy(site, undefined)).toEqual(site);
+  expect(entryAIPolicy(site, {})).toEqual(site);
+  expect(entryAIPolicy(site, { ai_train: false })).toEqual({ ...site, train: false });
+  expect(entryAIPolicy(site, { ai_input: true, search: false })).toEqual({ ...site, input: true, search: false });
+  expect(hasAIUsage(undefined)).toBe(false);
+  expect(hasAIUsage({})).toBe(false);
+  expect(hasAIUsage({ search: false })).toBe(true);
+});
+
+test("static headers add one exact block per page and skip any path that could match other pages", () => {
+  const site = readAIPolicy({});
+  const page = { ...site, train: false };
+  const crafted = ["/*", "/en/*", "/en/:slug/", "/en/a b/", "/en/a/\n/*", "/en/../x/", "/en/./x/", "/en/x", "en/x/", "//x/", "/en/x.html", "/en/x/\r\n  Content-Signal: x"];
+  const headers = staticHeaders(site, false, [{ path: "/en/kept/", policy: page }, ...crafted.map((path) => ({ path, policy: page }))]);
+  expect(headers).toBe(`${staticHeaders(site)}\n/en/kept/\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n`);
+  for (const path of crafted) expect(safeHeaderPath(path)).toBe(false);
+  for (const path of ["/", "/index.md", "/en/a-b/", "/en/a-b.md", "/blog/x_1/"]) expect(safeHeaderPath(path)).toBe(true);
 });

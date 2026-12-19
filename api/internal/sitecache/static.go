@@ -11,6 +11,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -32,13 +33,20 @@ type staticFiles struct {
 
 	mu          sync.Mutex
 	headersRoot string
-	headers     [][2]string
+	headers     buildHeaders
 }
 
-// siteHeaders returns the build's site-wide headers: the "/*" block of its
-// _headers file, which carries the AI usage policy and noindex. Parsed once per
-// build, so serving a file costs no extra read.
-func (s *staticFiles) siteHeaders(root string) [][2]string {
+// buildHeaders is a build's _headers file: the site-wide "/*" block, which
+// carries the AI usage policy and noindex, and the Content-Signal of each page
+// whose entry overrides that policy, keyed by the file the page serves.
+type buildHeaders struct {
+	site    [][2]string
+	signals map[string]string
+}
+
+// siteHeaders returns the build's headers. Parsed once per build, so serving a
+// file costs no extra read.
+func (s *staticFiles) siteHeaders(root string) buildHeaders {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if root == s.headersRoot {
@@ -48,27 +56,75 @@ func (s *staticFiles) siteHeaders(root string) [][2]string {
 	return s.headers
 }
 
-func parseSiteHeaders(file string) [][2]string {
+// headerPathRe matches safeHeaderPath in web/src/lib/aipolicy.ts: a page block
+// names one page exactly. A pattern (`*`, `:name`) or any other path is
+// ignored, so no block can reach a page it does not name.
+var headerPathRe = regexp.MustCompile(`^/(?:[A-Za-z0-9_-]+/)*(?:[A-Za-z0-9_-]+\.md)?$`)
+
+// headerPathFile returns the build file a page block's path serves.
+func headerPathFile(path string) (string, bool) {
+	if !headerPathRe.MatchString(path) {
+		return "", false
+	}
+	rel := strings.TrimPrefix(path, "/")
+	if rel == "" || strings.HasSuffix(rel, "/") {
+		rel += "index.html"
+	}
+	return rel, true
+}
+
+func parseSiteHeaders(file string) buildHeaders {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return nil
+		return buildHeaders{}
 	}
-	var out [][2]string
+	var out buildHeaders
 	inSite := false
+	page := ""
 	for _, line := range strings.Split(string(data), "\n") {
 		if line == "" || !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
-			inSite = strings.TrimSpace(line) == "/*"
-			continue
-		}
-		if !inSite {
+			path := strings.TrimSpace(line)
+			inSite = path == "/*"
+			page, _ = headerPathFile(path)
 			continue
 		}
 		name, value, ok := strings.Cut(strings.TrimSpace(line), ":")
-		if ok && name != "" {
-			out = append(out, [2]string{strings.TrimSpace(name), strings.TrimSpace(value)})
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		switch {
+		case !ok || name == "":
+		case inSite:
+			out.site = append(out.site, [2]string{name, value})
+		case page != "" && strings.EqualFold(name, "Content-Signal"):
+			if out.signals == nil {
+				out.signals = map[string]string{}
+			}
+			out.signals[page] = value
 		}
 	}
 	return out
+}
+
+// forFile returns the headers for one served file: the site's, with the
+// page's own Content-Signal when its entry overrides the site policy.
+func (h buildHeaders) forFile(root, file string) [][2]string {
+	if len(h.signals) == 0 {
+		return h.site
+	}
+	rel, err := filepath.Rel(root, file)
+	if err != nil {
+		return h.site
+	}
+	signal, ok := h.signals[filepath.ToSlash(rel)]
+	if !ok {
+		return h.site
+	}
+	out := make([][2]string, 0, len(h.site)+1)
+	for _, header := range h.site {
+		if !strings.EqualFold(header[0], "Content-Signal") {
+			out = append(out, header)
+		}
+	}
+	return append(out, [2]string{"Content-Signal", signal})
 }
 
 // applySiteHeaders matches web/src/middleware.ts in server mode: Content-Signal
@@ -124,7 +180,7 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 		}
 		data, readErr := os.ReadFile(file)
 		if readErr == nil {
-			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers, strings.HasPrefix(requestPath, "/_astro/"))
+			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers.forFile(root, file), strings.HasPrefix(requestPath, "/_astro/"))
 		}
 	}
 	if missing != nil {
@@ -133,7 +189,7 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 	recordStaticNotFound(notFound, notFoundHit(c, requestPath))
 	if file := s.resolveOne("404.html"); file != "" {
 		if data, readErr := os.ReadFile(file); readErr == nil {
-			return writeStaticFile(c, fiber.StatusNotFound, file, data, head, headers, false)
+			return writeStaticFile(c, fiber.StatusNotFound, file, data, head, headers.site, false)
 		}
 	}
 	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
