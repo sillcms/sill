@@ -125,6 +125,7 @@ test('the JSON-LD tab lists the graph types and the parsed JSON', () => {
 test('the picked entry shows its search result from the SEO fields', () => {
   const client = new QueryClient();
   client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(languagesQuery.queryKey, [lang('en', '', true)]);
   client.setQueryData(entryQuery(id).queryKey, entry({ title: 'SEO title', description: 'SEO text' }));
   const html = renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -158,6 +159,34 @@ test('a localized entry shows its prefixed public path', () => {
     </QueryClientProvider>,
   );
   expect(html).toContain('example.org › fr › blog › bonjour');
+});
+
+function localizedSearchTab(client: QueryClient): string {
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(entryQuery(id).queryKey, { ...entry({}), lang: 'fr', slug: 'bonjour' });
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <AgentPreviews settings={settings()} entryId={id} onEntryChange={() => {}} tab="search" onTabChange={() => {}} />
+    </QueryClientProvider>,
+  );
+}
+
+test('the address waits while the languages load instead of guessing a path', () => {
+  const html = localizedSearchTab(new QueryClient());
+  expect(html).toContain('Loading address…');
+  expect(html).not.toContain('example.org › blog › bonjour');
+});
+
+test('the address says unavailable when the languages fail to load', () => {
+  // A failed query with no data would retry on mount and read as pending.
+  const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+  client
+    .getQueryCache()
+    .build(client, { queryKey: languagesQuery.queryKey })
+    .setState({ status: 'error', error: new Error('down'), fetchStatus: 'idle', errorUpdateCount: 1 });
+  const html = localizedSearchTab(client);
+  expect(html).toContain('Address unavailable');
+  expect(html).not.toContain('example.org › blog › bonjour');
 });
 
 test('a draft picked through ?preview= gets no tabs content and no fetches', () => {

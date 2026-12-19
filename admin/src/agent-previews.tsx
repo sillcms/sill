@@ -86,16 +86,15 @@ export function AgentPreviews({
             <div className="ag-preview">
               {withEntry((e) => {
                 const card = socialCard(e, settings);
+                // The language prefix comes from the languages list, so the
+                // address waits for it rather than showing a path without one.
+                let path = 'Loading address…';
+                if (languages.isError) path = 'Address unavailable';
+                else if (languages.data) path = searchResultPath(site.data?.site_url, entryPublicPath(e, languages.data));
                 return (
                   <>
                     <span className="ui-label" id="ag-serp-label">Search result</span>
-                    <SearchPreview
-                      labelledBy="ag-serp-label"
-                      path={searchResultPath(site.data?.site_url, entryPublicPath(e, languages.data ?? []))}
-                      title={card.title}
-                      description={card.description}
-                    />
-                  </>
+                    <SearchPreview labelledBy="ag-serp-label" path={path} title={card.title} description={card.description} />                  </>
                 );
               })}
             </div>
