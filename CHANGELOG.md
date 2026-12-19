@@ -17,7 +17,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Admin screens:** Home dashboard, review screen comparing a draft with the live entry, account security for two-step sign-in and passkeys, site settings, languages, invites, and the redesigned entry list, entry editor and media library.
 - **Accounts:** user invitations, password reset and change with policy rules, and single sign-on with OpenID Connect.
 - **Invitations:** join from an invite with single sign-on when the provider's verified email matches the invite, and ask the inviter for a new invite when the link has expired.
-- **SEO and AI search:** the entry editor's SEO tab lists SEO issues and updates as you type. Site settings store the AI usage policy, allow and block rules per AI crawler, and switches for agent surfaces and JSON-LD (`agent_settings` in the admin and public settings APIs). A Settings → Agents tab shows them and checks that the site's agent files can be reached. The public site follows the stored policy in `robots.txt`, the Content-Signal header and `tdmrep.json`, falling back to the `SITE_AI_*` environment settings.
+- **SEO and AI search:** the entry editor's SEO tab lists SEO issues and updates as you type. Site settings store the AI usage policy, allow and block rules per AI crawler, and switches for agent surfaces and JSON-LD (`agent_settings` in the admin and public settings APIs). On the Settings → Agents tab an administrator sets the three AI usage switches (AI search, AI input, AI training) and allows or blocks each AI crawler, sees the server default when nothing is stored, and checks that the site's agent files can be reached. The public site follows the stored policy in `robots.txt`, the Content-Signal header and `tdmrep.json`, falling back to the `SITE_AI_*` environment settings.
 - **Shared page cache** on Redis or Valkey for more than one API instance.
 - **Trash retention:** trashed entries are deleted after 30 days, with a countdown in the admin.
 - **MCP:** a `search_entries` tool over the entry full-text index.
@@ -25,6 +25,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Changed
 
+- `SITE_NOINDEX=1` now wins over a custom `robots.txt` stored in Site settings: the site serves `Disallow: /` and `X-Robots-Tag: noindex, nofollow`. Set it on both the API and the site services.
+- A static export now serves the stored custom `robots.txt`, as server mode does.
+- The API refuses to start when a `SITE_AI_*` variable is set to anything but `yes` or `no`, as the site renderer already did.
+- A stored AI usage setting the server can't read is left out of the public settings, so the site falls back to the defaults instead of failing.
 - New row IDs are time-ordered v7 UUIDs, except media rows created by a signed upload, which keep random IDs so the upload address can't be guessed.
 - Signed-in and preview responses are always private, and private responses strip CDN-specific cache headers.
 - Resized images are cached for a year (`max-age=31536000`).
