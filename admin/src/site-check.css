@@ -1,5 +1,5 @@
 .sc {
-  margin-top: var(--sp-32);
+  margin-bottom: var(--sp-24);
 }
 
 .sc h2 {
@@ -46,10 +46,14 @@
   background: var(--fill);
 }
 
-.sc-flag[aria-current='true'] {
+.sc-flag[aria-current] {
   border-color: var(--ink);
-  background: var(--fill);
-  font-weight: 600;
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.sc-flag[aria-current] .sc-count {
+  color: inherit;
 }
 
 .sc-count {

@@ -98,6 +98,7 @@ function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck:
             {checking ? 'Checking…' : `${ready} of ${total} ready${unknown > 0 ? `, ${unknown} unknown` : ''}`}
           </p>
         </section>
+        {siteCheck}
         <AgentPolicyForm settings={settings}>
           <div className="ag-grid">
             {agentCards.map((card) => (
@@ -113,7 +114,6 @@ function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck:
             ))}
           </div>
         </AgentPolicyForm>
-        {siteCheck}
       </Page>
     </SettingsLayout>
   );

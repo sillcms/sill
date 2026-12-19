@@ -16,6 +16,10 @@ import { Badge } from './ui/Badge';
 import { EmptyState, LoadError, SkeletonRows } from './ui/Page';
 import { Pagination, Table } from './ui/Table';
 
+// The router sets aria-current="page" on a link it finds active, replacing
+// ours; exact search matching keeps "All problems" from matching a filter.
+const EXACT = { exact: true, includeSearch: true } as const;
+
 const TYPE_LABELS: Record<SeoCheckEntry['type'], string> = { post: 'Post', page: 'Page' };
 
 // The site check follows entries:read, not settings:manage: the API scopes the
@@ -60,7 +64,13 @@ function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; pa
       {data && (
         <ul className="sc-flags" aria-label="Problems">
           <li>
-            <Link to="/settings/agents" search={{ page: 1 }} className="sc-flag" aria-current={flag ? undefined : 'true'}>
+            <Link
+              to="/settings/agents"
+              search={{ page: 1 }}
+              activeOptions={EXACT}
+              className="sc-flag"
+              aria-current={flag ? undefined : 'true'}
+            >
               All problems
             </Link>
           </li>
@@ -71,6 +81,7 @@ function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; pa
                 <Link
                   to="/settings/agents"
                   search={{ flag: code, page: 1 }}
+                  activeOptions={EXACT}
                   className="sc-flag"
                   aria-current={code === flag ? 'true' : undefined}
                 >
