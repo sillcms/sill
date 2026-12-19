@@ -23,9 +23,10 @@ test('every card links to a source file that exists in the repository', () => {
   );
 });
 
+// Signed bots has its own card below the grid (#627).
 test('the cards #51 names are all present', () => {
   expect(agentCards.map((c) => c.id)).toEqual([
-    'ai-policy', 'crawler-rules', 'signed-bots', 'markdown-copies', 'llms-txt', 'agents-md',
+    'ai-policy', 'crawler-rules', 'markdown-copies', 'llms-txt', 'agents-md',
     'api-catalog', 'mcp', 'structured-data', 'sitemaps', 'search-for-agents',
   ]);
 });

@@ -24,12 +24,14 @@ import { can } from '../../../capabilities';
 import { deployHistoryQuery } from '../../../deploys';
 import { formatDateTime } from '../../../format';
 import { settingsQuery } from '../../../settings';
+import { botName, signedBotsQuery, treatmentLabels, webBotAuthSources } from '../../../signed-bots';
 import { SettingsLayout } from '../../../settings-layout';
 import { seoCheckCodes } from '../../../seo-check';
 import { settingsSections } from '../../../settings-sections';
 import { SiteCheckSection } from '../../../site-check';
 import { Badge, type BadgeTone } from '../../../ui/Badge';
-import { Page, PageHeader } from '../../../ui/Page';
+import { EmptyState, LoadError, Page, PageHeader, SkeletonRows } from '../../../ui/Page';
+import { Table } from '../../../ui/Table';
 import { settingsLoader } from './index';
 import '../../../agents.css';
 import '../../../site-check.css';
@@ -120,6 +122,7 @@ function AgentsData({ showBuilds, siteCheck }: { showBuilds: boolean; siteCheck:
             ))}
           </div>
         </AgentPolicyForm>
+        <SignedBotsCard />
         <AgentPreviews
           settings={settings}
           entryId={preview}
@@ -247,6 +250,70 @@ function LastBuild() {
   const base = last?.finished_at ? `Last successful build: ${formatDateTime(last.finished_at)}` : 'No successful build in the recent history.';
   const note = latest && latest.status !== 'succeeded' ? ` The latest run ${latest.status === 'running' ? 'is still running' : 'failed'}.` : '';
   return <p className="ag-serves">{latest ? base + note : 'No builds yet.'}</p>;
+}
+
+// Only administrators reach this card: AgentsPage renders AgentsData for
+// settings:manage, the capability the signed-bots route requires.
+function SignedBotsCard() {
+  const { data, isPending, isError, refetch } = useQuery(signedBotsQuery);
+  return (
+    <article className="pg-card ag-card ag-bots" aria-labelledby="ag-bots-title">
+      <header>
+        <h3 id="ag-bots-title">Signed bots</h3>
+        <Badge tone="ok">On</Badge>
+      </header>
+      <div className="ag-body">
+        <p>
+          Some crawlers sign each request with Web Bot Auth: the signature names a key, and the key is published in a
+          directory on the crawler's own host. Sill checks the signature on every signed request and lists here the
+          bots whose signature was valid in the last 30 days.
+        </p>
+        <p className="ag-serves">
+          The name is what the bot declared, the host of its key directory and its key id. A valid signature proves the
+          request came from whoever holds that key, not who owns the host, so the names are unverified.
+        </p>
+        {isError && !data ? (
+          <LoadError what="the signed bots" onRetry={() => void refetch()} />
+        ) : (
+          <div className="pg-tbl pg-wide pg-stack">
+            <Table label="Signed bots">
+              <thead>
+                <tr>
+                  <th scope="col">Bot (unverified)</th>
+                  <th scope="col">Key id</th>
+                  <th scope="col">Last seen</th>
+                  <th scope="col">Requests</th>
+                  <th scope="col">Last answer</th>
+                </tr>
+              </thead>
+              <tbody>
+                {isPending && <SkeletonRows rows={2} cols={5} />}
+                {data?.map((bot) => (
+                  <tr key={`${bot.agent} ${bot.key_id}`}>
+                    <td>{botName(bot)}</td>
+                    <td data-label="Key id">
+                      <code>{bot.key_id}</code>
+                    </td>
+                    <td data-label="Last seen">{formatDateTime(bot.last_seen)}</td>
+                    <td data-label="Requests">{bot.count.toLocaleString()}</td>
+                    <td data-label="Last answer">{treatmentLabels[bot.last_treatment] ?? bot.last_treatment}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            {data?.length === 0 && <EmptyState title="No signed bots seen in the last 30 days" />}
+          </div>
+        )}
+      </div>
+      <footer>
+        {webBotAuthSources.map((source) => (
+          <a key={source.url} href={source.url} target="_blank" rel="noreferrer">
+            {source.label}<span className="visually-hidden"> for signed bots</span> <ExternalLink size={13} aria-hidden />
+          </a>
+        ))}
+      </footer>
+    </article>
+  );
 }
 
 function CloudflareSection() {

@@ -84,14 +84,6 @@ export const agentCards: AgentCard[] = [
     },
   },
   {
-    id: 'signed-bots',
-    title: 'Signed bots',
-    does: 'Recognises crawlers that sign their requests, so a real bot can be told from one using its name. Settings for it arrive in a later release.',
-    serves: 'Crawlers that sign requests with Web Bot Auth.',
-    status: 'not-built',
-    source: 'api/internal/botauth/verify.go',
-  },
-  {
     id: 'markdown-copies',
     title: 'Markdown copies',
     does: 'Serves a plain Markdown copy of every page at the same address with .md on the end. Agents read it without the menus and scripts of the page.',

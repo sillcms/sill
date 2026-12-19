@@ -5,8 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { type Profile, sessionQuery } from './api';
+import { formatDateTime } from './format';
 import { seoCheckQuery } from './seo-check';
 import { type SiteSettings, settingsQuery } from './settings';
+import { type SignedBot, signedBotsQuery } from './signed-bots';
 import { settingsLoader } from './routes/_app/settings/index';
 import { Route as AgentsRoute } from './routes/_app/settings/agents';
 
@@ -57,8 +59,9 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   };
 }
 
-async function renderAgents(role: Profile['role'], stored: Partial<SiteSettings> = {}): Promise<string> {
+async function renderAgents(role: Profile['role'], stored: Partial<SiteSettings> = {}, bots: SignedBot[] = []): Promise<string> {
   const client = new QueryClient();
+  client.setQueryData(signedBotsQuery.queryKey, bots);
   client.setQueryData(sessionQuery.queryKey, profile(role));
   client.setQueryData(settingsQuery.queryKey, settings(stored));
   client.setQueryData(seoCheckQuery({ flag: undefined, page: 1 }).queryKey, {
@@ -177,4 +180,47 @@ test('the Cloudflare section shows four cards with cost, risk, the checked date 
 test('a user without the settings capability sees no Cloudflare section', async () => {
   const html = await renderAgents('editor');
   expect(html).not.toContain('id="ag-cf-title"');
+});
+
+const botsCard = (html: string) => html.slice(html.indexOf('id="ag-bots-title"'), html.indexOf('</article>', html.indexOf('id="ag-bots-title"')));
+
+test('with no signed bots seen the card shows the empty state and the explainer', async () => {
+  const card = botsCard(await renderAgents('administrator'));
+  expect(card).toContain('No signed bots seen in the last 30 days');
+  expect(card).toContain('sign each request with Web Bot Auth');
+  expect(card).toContain('so the names are unverified');
+  expect(card).toContain('href="https://datatracker.ietf.org/doc/draft-meunier-web-bot-auth-architecture/"');
+  expect(card).not.toContain('Not built yet');
+});
+
+test('a signed bot shows its unverified name, last seen time, count and last answer', async () => {
+  const card = botsCard(
+    await renderAgents('administrator', {}, [
+      {
+        agent: '<b>crawler.example</b>',
+        key_id: 'poqkLGiym',
+        first_seen: '2026-12-18T10:00:00Z',
+        last_seen: '2026-12-19T12:30:00Z',
+        count: 1234,
+        last_treatment: 'rate_limited',
+      },
+    ]),
+  );
+  expect(card).not.toContain('No signed bots seen');
+  expect(card).toContain('Bot (unverified)');
+  // The name is self-declared, so it renders as text, never as markup or a link.
+  expect(card).toContain('&lt;b&gt;crawler.example&lt;/b&gt;');
+  expect(card).not.toContain('href="https://crawler.example');
+  expect(card).toContain('<code>poqkLGiym</code>');
+  expect(card).toContain(formatDateTime('2026-12-19T12:30:00Z'));
+  expect(card).toContain((1234).toLocaleString());
+  expect(card).toContain('Rate limited');
+});
+
+test('a user without the settings capability sees no signed bots card', async () => {
+  for (const role of ['editor', 'author'] as const) {
+    const html = await renderAgents(role);
+    expect(html).not.toContain('id="ag-bots-title"');
+    expect(html).not.toContain('Signed bots');
+  }
 });
