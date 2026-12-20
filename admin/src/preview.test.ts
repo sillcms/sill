@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
-import { createPreviewLink } from './preview';
+import { createPreviewLink, sendLivePreview } from './preview';
 import { mustAt } from './test-utils';
 
 function fakeFetch(status: number, body: unknown) {
@@ -29,5 +29,18 @@ describe('createPreviewLink', () => {
     const err = await createPreviewLink('e1', new Date(), fetcher).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status: 403 });
+  });
+});
+
+describe('sendLivePreview', () => {
+  test('puts the unsaved fields to the entry and returns the frame address', async () => {
+    const { calls, fetcher } = fakeFetch(200, { data: { token: 'lp_x', url: 'https://site.test/preview/lp_x/', expires_at: '2026-12-20T10:30:00Z' } });
+    const input = { type: 'post' as const, slug: 'hello', lang: 'en', title: 'Unsaved', body: [] };
+    const preview = await sendLivePreview('e1', input, fetcher);
+    expect(preview.url).toBe('https://site.test/preview/lp_x/');
+    const call = mustAt(calls, 0);
+    expect(call.url).toBe('/api/v1/admin/entries/e1/live-preview');
+    expect(call.method).toBe('PUT');
+    expect(call.body).toEqual(input);
   });
 });

@@ -3018,6 +3018,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/live-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Send the editor's unsaved fields for the live preview
+         * @description Needs a browser session, entries:read and the right to edit the entry (entries:edit_own on your own entry or entries:edit_any). Takes the same body as an entry update and saves nothing: the fields stay in server memory for 30 minutes after the last send and open only while the session that sent them is signed in. The same session and entry keep one token, so the preview frame reloads at the same address. A personal or OAuth token answers 403.
+         */
+        put: operations["putLivePreview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/releases": {
         parameters: {
             query?: never;
@@ -5287,6 +5307,14 @@ export interface components {
             revoked_at: string | null;
             /** @enum {string} */
             status: "active" | "expired" | "revoked";
+        };
+        LivePreview: {
+            /** @description Starts with lp_. Identifies the draft to the renderer. */
+            token: string;
+            /** @description The site address that draws the draft in the active theme */
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         CreatedPreviewLink: components["schemas"]["PreviewLink"] & {
             /** @description Plaintext pv_ token, shown only once */
@@ -12881,6 +12909,40 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putLivePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LivePreview"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

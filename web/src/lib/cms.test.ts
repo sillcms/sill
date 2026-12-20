@@ -243,6 +243,7 @@ describe("previewEntry", () => {
 
   test.each([
     [410, "expired"],
+    [401, "signed-out"],
     [404, "not-found"],
   ] as const)("maps HTTP %i to the %s state", async (status, state) => {
     const { fetch } = recorder(status, { status });

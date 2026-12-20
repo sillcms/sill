@@ -6,8 +6,10 @@ import { EntryEditor } from '../../../editor/EntryEditor';
 import { type Entry, entryQuery } from '../../../entries';
 
 // ?tab=seo opens the side panel on the SEO tab, for links from the site check.
+// ?preview=on opens the live preview beside the fields.
 const EntryEditorSearch = z.object({
   tab: z.enum(['seo']).optional().catch(undefined),
+  preview: z.enum(['on']).optional().catch(undefined),
 });
 
 export const Route = createFileRoute('/_app/entries/$id')({
@@ -18,7 +20,7 @@ export const Route = createFileRoute('/_app/entries/$id')({
 
 function EntryPage() {
   const { id } = Route.useParams();
-  const { tab } = Route.useSearch();
+  const { tab, preview } = Route.useSearch();
   const queryClient = useQueryClient();
   const { data: entry } = useSuspenseQuery(entryQuery(id));
   // Autosave updates the cached entry, so the editor is keyed by id and a
@@ -31,5 +33,5 @@ function EntryPage() {
     setGeneration((g) => g + 1);
   }
 
-  return <EntryEditor key={`${id}:${generation}`} entry={entry} onReload={(fresh) => void reload(fresh)} openSeo={tab === 'seo'} />;
+  return <EntryEditor key={`${id}:${generation}`} entry={entry} onReload={(fresh) => void reload(fresh)} openSeo={tab === 'seo'} startLivePreview={preview === 'on'} />;
 }

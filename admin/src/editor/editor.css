@@ -992,7 +992,7 @@ button.ed-seo-check:focus-visible {
     display: none;
   }
 
-  .ed-top-preview .ed-top-label {
+  :is(.ed-top-preview, .ed-top-live) .ed-top-label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1791,5 +1791,131 @@ button.ed-seo-check:focus-visible {
 @media (prefers-reduced-motion: no-preference) {
   .sec-card {
     transition: box-shadow var(--dur-pop) var(--ease-out);
+  }
+}
+
+/* Live preview: the draft in the site's theme beside the fields. The frame
+   keeps the chosen device width and scrolls inside the pane. */
+.ed-top-live[aria-pressed='true'] {
+  background: var(--fill);
+}
+
+.ed-live {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 57px;
+  block-size: calc(100dvh - 57px);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.ed-live-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ed-live-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.ed-live-widths {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: clip;
+}
+
+.ed-live-width {
+  border: 0;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--mut);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.ed-live-width + .ed-live-width {
+  border-left: 1px solid var(--line);
+}
+
+.ed-live-width[aria-pressed='true'] {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.ed-live-width:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.ed-live-state {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-size: var(--text-xs);
+  color: var(--mut);
+}
+
+.ed-live-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  background: var(--fill);
+}
+
+.ed-live-frame {
+  display: block;
+  margin-inline: auto;
+  block-size: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.ed-live-frame[data-width='desktop'] {
+  inline-size: 1280px;
+}
+
+.ed-live-frame[data-width='tablet'] {
+  inline-size: 768px;
+}
+
+.ed-live-frame[data-width='phone'] {
+  inline-size: 390px;
+}
+
+.ed-live-empty {
+  padding: 24px;
+}
+
+/* Side by side the fields and the preview share the room evenly. */
+@media (width >= 1100px) {
+  .ed[data-live] {
+    flex-wrap: nowrap;
+  }
+
+  .ed[data-live] .ed-main {
+    flex: 1 1 0;
+    padding-inline: 32px;
+  }
+}
+
+/* Below 1100 px the fields keep the width; the preview opens over them,
+   full width under the top bar, until it is closed. */
+@media (width < 1100px) {
+  .ed-live {
+    position: fixed;
+    inset: 57px 0 0;
+    z-index: 40;
+    block-size: auto;
+    border-left: 0;
   }
 }

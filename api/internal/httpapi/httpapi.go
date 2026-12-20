@@ -23,6 +23,7 @@ import (
 	"gocms/api/internal/importer"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
+	"gocms/api/internal/livepreview"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
@@ -69,6 +70,9 @@ type Deps struct {
 	SettingsCache settings.PublicSource
 	Webhooks      *webhooks.Store
 	Previews      *previews.Store
+	// LivePreviews holds the editor's unsaved drafts for the live preview;
+	// nil gets a fresh in-memory store.
+	LivePreviews *livepreview.Store
 	// TrustedProxies decides which X-Forwarded-For hops count when limiting
 	// logins by client address.
 	TrustedProxies []*net.IPNet
@@ -120,6 +124,9 @@ func readTimeout(bodyLimit int) time.Duration {
 func New(d Deps) *fiber.App {
 	if d.Events == nil {
 		d.Events = adminevents.NewHub()
+	}
+	if d.LivePreviews == nil {
+		d.LivePreviews = livepreview.NewStore()
 	}
 	bodyLimit := 4 << 20
 	if d.MediaMaxBytes > 0 {
@@ -192,6 +199,7 @@ func New(d Deps) *fiber.App {
 	registerRevisionRoutes(adm, d)
 	registerDraftRoutes(adm, d)
 	registerPreviewRoutes(adm, d)
+	registerLivePreviewRoutes(adm, d)
 	registerMediaRoutes(adm, d)
 	registerMenuRoutes(adm, d)
 	registerTermRoutes(adm, d)
