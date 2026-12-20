@@ -32,6 +32,7 @@ fi
 (
   cd web
   bun install --frozen-lockfile >/dev/null
+  bun audit --audit-level=high
   ../scripts/gen-api-types.sh --check
   bun check --no-script -p tsconfig.json
   bunx astro check
@@ -40,6 +41,7 @@ fi
 (
   cd admin
   bun install --frozen-lockfile >/dev/null
+  bun audit --audit-level=high
   bun run typecheck
   bun run build >/dev/null
   bun test --isolate
