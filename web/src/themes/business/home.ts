@@ -1,4 +1,5 @@
 import type { Entry, PTBlock, SiteSettings } from "../../lib/cms";
+import { isSection } from "../../lib/sections";
 import { homeFor } from "../../lib/site";
 
 export function isHomeEntry(entry: Pick<Entry, "type" | "slug" | "lang">, settings: SiteSettings): boolean {
@@ -6,10 +7,18 @@ export function isHomeEntry(entry: Pick<Entry, "type" | "slug" | "lang">, settin
   return entry.type === home.type && entry.slug === home.slug;
 }
 
+// Splits the home page body at each h2; a page section stands alone, since it
+// brings its own background and spacing.
 export function homeSections(blocks: PTBlock[]): PTBlock[][] {
   const sections: PTBlock[][] = [];
   let current: PTBlock[] = [];
   for (const block of blocks) {
+    if (isSection(block)) {
+      if (current.length > 0) sections.push(current);
+      sections.push([block]);
+      current = [];
+      continue;
+    }
     if (block._type === "block" && block.style === "h2" && current.length > 0) {
       sections.push(current);
       current = [];

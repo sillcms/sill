@@ -1,6 +1,7 @@
 import { jsonLdOn } from "./agentswitches";
 import type { Entry, Language, SiteSettings } from "./cms";
 import { blogPath, entryPath, homePath } from "./paths";
+import { faqPageJsonLd } from "./sections";
 
 export type JsonLdOptions = {
   entry: Entry;
@@ -59,11 +60,14 @@ export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName,
     itemListElement: trail.map((item, index) => ({ "@type": "ListItem", position: index + 1, ...item })),
   };
 
+  // The visible questions of the page's FAQ sections, as one FAQPage node.
+  const faq = faqPageJsonLd(entry.body, `${canonical}#faq`);
   const graph = [
     ...(jsonLdOn(settings, "website") ? [website] : []),
     ...(withOrganization ? [organization] : []),
     ...(jsonLdOn(settings, "article") ? [page] : []),
     ...(jsonLdOn(settings, "breadcrumbs") ? [breadcrumbs] : []),
+    ...(faq ? [faq] : []),
   ];
   return { "@context": "https://schema.org", "@graph": graph };
 }

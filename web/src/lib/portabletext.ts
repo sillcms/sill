@@ -8,7 +8,7 @@ const esc = (s: string) =>
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
 // or "/\t/evil" would leave the site.
-const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
+export const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
 
 const decorators = new Map([["strong", "strong"], ["em", "em"], ["code", "code"], ["underline", "u"]]);
 const MAX_LIST_LEVEL = 8;

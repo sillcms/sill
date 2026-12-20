@@ -405,8 +405,13 @@ stored before the limits still loads and reads as it was. A WordPress import lis
 Section text (headings, subheadings, text, quotes with name and role, card titles and text, FAQ questions and
 answers, and the text blocks in columns) is searched like body text; a section with `settings.hidden` true is left
 out of search. Revisions, restore and translation progress cover sections like other blocks; translation progress
-counts each section like a paragraph. Until the site renders sections, public entry responses (and so the site, the
-Markdown copy, feeds and preview links) omit them.
+counts each section like a paragraph.
+
+Public entry responses return each section as stored, any `schemaVersion` or later field included, with three
+changes: a section with `settings.hidden` true is left out, so the site, the Markdown copy and preview links never
+show it; the blocks in its columns and FAQ answers are cleaned like top-level blocks (imported HTML dropped, unsafe
+links dropped, image srcs absolute); and its own image srcs are made absolute. The bundled themes render all seven
+types; see [Page sections in themes](../guides/page-sections.md).
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.

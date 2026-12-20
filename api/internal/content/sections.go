@@ -35,9 +35,7 @@ func init() {
 	blockSchemas["sectionFaq"] = []blockSchema{sectionFaqV1}
 }
 
-// IsSection reports whether blockType is a page section. Sections are stored
-// in the body like other blocks but are not rendered until the public site
-// supports them (#683).
+// IsSection reports whether blockType is a page section.
 func IsSection(blockType string) bool {
 	_, known := blockSchemas[blockType]
 	return known && strings.HasPrefix(blockType, SectionTypePrefix)

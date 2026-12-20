@@ -1,0 +1,66 @@
+# Page sections in themes
+
+A page body can hold page sections: a hero, columns, cards, a call to action, an FAQ, a quote and a logo strip. Their
+fields are listed in the [API reference](../reference/api.md). This page is for people who write or change a theme.
+
+## How a section reaches the page
+
+`web/src/components/PortableText.astro` renders a body. When it meets a block whose `_type` starts with `section`, it
+hands it to `web/src/components/Section.astro`, which writes one `<section>` per block:
+
+- The section is named by its heading (`aria-labelledby`), or by `aria-label` when it has none. Section headings are
+  `<h2>`, card titles `<h3>`, so a page keeps its single `<h1>`.
+- Cards and logos are lists (`<ul>`). The FAQ is native `<details>` and `<summary>`, with no script.
+- A hero image loads with high priority; every other section image loads lazily.
+- Column blocks render like body blocks. Imported HTML and nested sections in a column never render.
+- A section marked hidden on the site renders nothing. The public API already leaves it out, so it is not in the page,
+  the Markdown copy or search.
+- A section type the site does not know renders nothing and is logged like an unknown block.
+
+The same component renders the live site and `OUTPUT=static`, so a static export holds the same HTML.
+
+## Settings become class names
+
+Section settings never become CSS values. Each maps to one class from a fixed list:
+
+| Setting | Classes |
+|---|---|
+| `background` | `cms-section-bg-default`, `-muted`, `-accent`, `-dark` |
+| `spacing` | `cms-section-space-none`, `-small`, `-medium`, `-large` |
+| `width` | `cms-section-width-narrow`, `-normal`, `-wide`, `-full` |
+| hero `alignment` | `cms-hero-align-left`, `-center`, `-right` |
+| CTA `style: accent` | `cms-cta-accent` |
+
+A value outside the list falls back to the first default (`default`, `medium`, `normal`, `left`). `anchorId` becomes
+the section's `id`.
+
+## Styling sections in a theme
+
+`web/src/components/sections.css` holds the shared layout and draws every color from the theme tokens
+(`--color-bg`, `--color-surface`, `--color-text`, `--color-accent`, `--color-on-accent`, `--color-border`), so a theme
+with its own tokens already gets its own look. Colored backgrounds use the token pairs the token tests hold to WCAG
+AA; `dark` uses the light scheme's text and background colors, so it stays dark in both schemes.
+
+Columns, cards and the hero use CSS grid with container queries on the section, not viewport breakpoints, so a
+section fits whatever column the theme puts it in.
+
+For anything beyond the tokens, add `sections.css` beside the theme's `singular.astro`, import it there, and scope
+every rule to the theme, since a build bundles every theme's CSS:
+
+```css
+:where(html[data-theme="mytheme"]) {
+  .cms-card {
+    border-radius: 0;
+  }
+}
+```
+
+Keep it a `.css` file: `web/test/inline.test.ts` fails on a `<style>` element or a `style` attribute.
+
+## Markdown and structured data
+
+The Markdown copy writes each visible section in order as plain Markdown: headings for section headings and card
+titles, links for buttons, a `###` heading per FAQ question followed by its answer, a block quote with the name and
+role, and a list of logo names.
+
+The page's JSON-LD gets one `FAQPage` node holding every question and answer from its visible FAQ sections.

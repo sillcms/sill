@@ -55,7 +55,37 @@ const entries = [
     translations: [],
     terms: [],
   },
+  {
+    id: "00000000-0000-4000-8000-000000000003",
+    type: "page",
+    slug: "sections",
+    lang: "en",
+    translation_group: "00000000-0000-4000-8000-000000000013",
+    title: "Fixture sections",
+    body: sectionsFixture(),
+    seo: {},
+    published_at: "2026-01-03T00:00:00Z",
+    updated_at: "2026-01-03T00:00:00Z",
+    translations: [],
+    terms: [],
+  },
 ];
+// One of each page section, with every setting a section takes, and a hidden
+// one that must not reach the page.
+function sectionsFixture() {
+  const text = (value: string) => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }] });
+  return [
+    { _type: "sectionHero", _key: "hero", heading: "Fixture hero", subheading: "Sub", buttons: [{ text: "Start", href: "/start/" }], alignment: "center", settings: { background: "dark", spacing: "large", width: "full", anchorId: "top" } },
+    { _type: "sectionColumns", _key: "cols", columns: [{ blocks: [text("Column one")] }, { blocks: [text("Column two")] }, { blocks: [text("Column three")] }], settings: { width: "wide" } },
+    { _type: "sectionCards", _key: "cards", heading: "Cards", cards: [{ title: "Card one", text: "One", href: "/one/" }, { title: "Card two" }], settings: { background: "muted" } },
+    { _type: "sectionCta", _key: "cta", heading: "Fixture call", text: "Act now", button: { text: "Go", href: "/go/" }, style: "accent" },
+    { _type: "sectionFaq", _key: "faq", heading: "Questions", items: [{ question: "Fixture question?", answer: [text("Fixture answer.")] }], settings: { spacing: "small" } },
+    { _type: "sectionQuote", _key: "quote", quote: "Fixture quote", name: "Ada", role: "Engineer", settings: { width: "narrow" } },
+    { _type: "sectionLogos", _key: "logos", heading: "Logos", logos: [{ src: "/logo.svg", alt: "Logo", width: 120, height: 40 }] },
+    { _type: "sectionCta", _key: "off", heading: "Hidden fixture", button: { text: "No", href: "/no/" }, settings: { hidden: true } },
+  ];
+}
+
 const settings = {
   analytics: { provider: "plausible", site_id: "example.com" },
   languages: {
@@ -291,6 +321,12 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));
   }
   expect(problems).toEqual([]);
+  const sectionsPage = readFileSync(join(staticOut, "sections", "index.html"), "utf8");
+  for (const part of ["cms-section-hero", "cms-columns-3", "cms-section-cards", "cms-cta-accent", "<summary>Fixture question?</summary>", "cms-section-quote", "cms-section-logos"]) {
+    expect(sectionsPage).toContain(part);
+  }
+  expect(sectionsPage).not.toContain("Hidden fixture");
+  expect(sectionsPage.match(/"@type":"FAQPage"/g)?.length).toBe(1);
   // Analytics is the only third-party script, so a host CSP allows one extra origin.
   const scriptOrigins = new Set(externalScriptOrigins(serverHTML));
   for (const file of walkFiles(staticOut, ".html")) {

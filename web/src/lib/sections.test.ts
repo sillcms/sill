@@ -1,0 +1,105 @@
+import { expect, test } from "bun:test";
+import type { PTBlock } from "./cms";
+import { jsonLdGraph } from "./jsonld";
+import { entryMarkdown, portableTextMarkdown } from "./markdown";
+import { buttons, columnBlocks, faqPageJsonLd, sectionClasses, sectionId, visibleBlocks } from "./sections";
+
+const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
+
+test("settings map only to class names from the fixed lists", () => {
+  const block: PTBlock = { _type: "sectionCta", heading: "H", style: "accent", settings: { background: "dark", spacing: "large", width: "full" } };
+  expect(sectionClasses(block)).toEqual([
+    "cms-section", "cms-section-cta", "cms-section-bg-dark", "cms-section-space-large", "cms-section-width-full", "cms-cta-accent",
+  ]);
+  const hostile: PTBlock = { _type: "sectionHero", heading: "H", alignment: "x; color: red", settings: { background: "red\" onload=\"x", spacing: 4, width: "100vw" } };
+  expect(sectionClasses(hostile)).toEqual([
+    "cms-section", "cms-section-hero", "cms-section-bg-default", "cms-section-space-medium", "cms-section-width-normal", "cms-hero-align-left",
+  ]);
+});
+
+test("a section id is its valid anchor, else one made from its key or position", () => {
+  expect(sectionId({ _type: "sectionFaq", settings: { anchorId: "faq" } }, "3")).toEqual({ id: "faq", anchored: true });
+  expect(sectionId({ _type: "sectionFaq", _key: "a b\"<c", settings: { anchorId: "1bad" } }, "3")).toEqual({ id: "section-abc", anchored: false });
+  expect(sectionId({ _type: "sectionFaq" }, "3")).toEqual({ id: "section-3", anchored: false });
+});
+
+test("hidden sections leave the visible blocks", () => {
+  const shown: PTBlock = { _type: "sectionQuote", quote: "Q" };
+  const hidden: PTBlock = { _type: "sectionQuote", quote: "Gone", settings: { hidden: true } };
+  expect(visibleBlocks([text("a"), hidden, shown])).toEqual([text("a"), shown]);
+});
+
+test("buttons keep only safe targets", () => {
+  const block: PTBlock = { _type: "sectionHero", heading: "H", buttons: [{ text: "Ok", href: "/ok/" }, { text: "Bad", href: "javascript:alert(1)" }, { text: "Ext", href: "https://example.com/" }] };
+  expect(buttons(block)).toEqual([{ text: "Ok", href: "/ok/" }, { text: "Ext", href: "https://example.com/" }]);
+});
+
+test("a column never shows imported HTML or a nested section", () => {
+  const column = { blocks: [{ _type: "importedHtml", html: "<script>x</script>" }, { _type: "sectionHero", heading: "H" }, text("kept")] };
+  expect(columnBlocks(column)).toEqual([text("kept")]);
+});
+
+const faq = (heading: string, hidden = false): PTBlock => ({
+  _type: "sectionFaq",
+  heading,
+  items: [{ question: `${heading} question?`, answer: [text(`${heading} answer.`), text("Second line.")] }],
+  ...(hidden ? { settings: { hidden: true } } : {}),
+});
+
+test("FAQ sections make one FAQPage with each visible question", () => {
+  const node = faqPageJsonLd([faq("One"), text("between"), faq("Two"), faq("Off", true)], "https://x.test/p/#faq");
+  expect(node).toEqual({
+    "@type": "FAQPage",
+    "@id": "https://x.test/p/#faq",
+    mainEntity: [
+      { "@type": "Question", name: "One question?", acceptedAnswer: { "@type": "Answer", text: "One answer.\n\nSecond line." } },
+      { "@type": "Question", name: "Two question?", acceptedAnswer: { "@type": "Answer", text: "Two answer.\n\nSecond line." } },
+    ],
+  });
+  expect(faqPageJsonLd([text("no faq")], "x")).toBeNull();
+});
+
+test("the page's JSON-LD graph holds the FAQPage", () => {
+  const entry = { id: "1", type: "page" as const, lang: "en", slug: "help", translation_group: "g", title: "Help", body: [faq("One")], seo: {}, updated_at: "2026-01-01T00:00:00Z" };
+  const graph = jsonLdGraph({ entry, langs: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" as const }], site: "https://x.test/", canonical: "https://x.test/help/", siteName: "X" });
+  expect(graph["@graph"].filter((node) => node["@type"] === "FAQPage")).toHaveLength(1);
+});
+
+test("sections read as Markdown in order, without the hidden one", () => {
+  const body: PTBlock[] = [
+    { _type: "sectionHero", heading: "Welcome", subheading: "Build *fast*", buttons: [{ text: "Start", href: "/start/" }] },
+    { _type: "sectionColumns", columns: [{ blocks: [text("Left")] }, { blocks: [{ _type: "importedHtml", html: "<b>x</b>" }, text("Right")] }] },
+    { _type: "sectionCards", heading: "Features", cards: [{ title: "Fast", text: "Very", href: "/fast/" }, { title: "Safe" }] },
+    { _type: "sectionCta", heading: "Hidden CTA", button: { text: "No", href: "/no/" }, settings: { hidden: true } },
+    { _type: "sectionCta", heading: "Ready?", text: "Join us", button: { text: "Sign up", href: "/signup/" } },
+    faq("Help"),
+    { _type: "sectionQuote", quote: "Great tool", name: "Ada", role: "Engineer" },
+    { _type: "sectionLogos", heading: "Trusted by", logos: [{ src: "/media/a.png", alt: "Acme", width: 1, height: 1, href: "https://acme.test/" }, { src: "/media/b.png", alt: "", decorative: true, width: 1, height: 1 }] },
+    { _type: "sectionFuture", heading: "Unknown" },
+  ];
+  expect(portableTextMarkdown(body)).toBe(
+    [
+      "## Welcome",
+      "Build \\*fast\\*",
+      "[Start](/start/)",
+      "Left",
+      "Right",
+      "## Features",
+      "### [Fast](/fast/)",
+      "Very",
+      "### Safe",
+      "## Ready?",
+      "Join us",
+      "[Sign up](/signup/)",
+      "## Help",
+      "### Help question?",
+      "Help answer.",
+      "Second line.",
+      "> Great tool\n>\n> — Ada, Engineer",
+      "## Trusted by",
+      "- [Acme](https://acme.test/)",
+    ].join("\n\n") + "\n",
+  );
+  const entry = { id: "1", type: "page" as const, lang: "en", slug: "p", translation_group: "g", title: "P", body, seo: {}, updated_at: "2026-01-01T00:00:00Z" };
+  expect(entryMarkdown(entry, "https://x.test/p/")).not.toContain("Hidden CTA");
+});

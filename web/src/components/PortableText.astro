@@ -5,9 +5,17 @@ import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import CmsImage from "./CmsImage.astro";
 import { isStaticOutput } from "../lib/mode";
 import { placeholderSrc } from "../lib/placeholder";
+import { isSection, sectionHidden } from "../lib/sections";
+import Section from "./Section.astro";
 
-type Item = { html: string } | { image: PTImage };
-const { blocks, onUnknown = () => {} } = Astro.props as { blocks: PTBlock[]; onUnknown?: (type: string) => void };
+type Item = { html: string } | { image: PTImage } | { section: PTBlock; position: string };
+interface Props {
+  blocks: PTBlock[];
+  onUnknown?: (type: string) => void;
+  // Makes section ids unique when a theme renders one body in several parts.
+  idPrefix?: string;
+}
+const { blocks, onUnknown = () => {}, idPrefix = "" } = Astro.props;
 const origin = mediaOrigin;
 const items: Item[] = [];
 let text: PTBlock[] = [];
@@ -15,7 +23,12 @@ const flush = () => {
   if (text.length) items.push({ html: toHTML(text, onUnknown) });
   text = [];
 };
-for (const block of blocks) {
+for (const [index, block] of blocks.entries()) {
+  if (isSection(block)) {
+    flush();
+    if (!sectionHidden(block)) items.push({ section: block, position: `${idPrefix}${index + 1}` });
+    continue;
+  }
   if (block._type !== "image") {
     text.push(block);
     continue;
@@ -29,6 +42,7 @@ flush();
 ---
 {items.map((item) => {
   if ("html" in item) return <Fragment set:html={item.html} />;
+  if ("section" in item) return <Section block={item.section} position={item.position} onUnknown={onUnknown} />;
   // A placeholder adds a second <img>, which <picture> may not hold, so those
   // images sit in a span that themes style like <picture>.
   const Frame = placeholderSrc(item.image) ? "span" : "picture";

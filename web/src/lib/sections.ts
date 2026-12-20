@@ -1,0 +1,141 @@
+// Page sections (#682) as the public site reads them. Every value comes from
+// the stored body, so each reader checks the shape again: a section the API
+// let through under a later schema must not break the page.
+import type { PTBlock } from "./cms";
+import { safeHref } from "./portabletext";
+
+export const sectionTypes = ["sectionHero", "sectionColumns", "sectionCards", "sectionCta", "sectionFaq", "sectionQuote", "sectionLogos"] as const;
+export type SectionType = (typeof sectionTypes)[number];
+
+export type Obj = Record<string, unknown>;
+export type SectionButton = { text: string; href: string };
+
+// Settings map to class names from these lists only, never to CSS values.
+const backgrounds = ["default", "muted", "accent", "dark"];
+const spacings = ["none", "small", "medium", "large"];
+const widths = ["narrow", "normal", "wide", "full"];
+const alignments = ["left", "center", "right"];
+const anchorPattern = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+/** Reports whether block is a page section, known to this site or not. */
+export function isSection(block: PTBlock): boolean {
+  return typeof block._type === "string" && block._type.startsWith("section");
+}
+
+export function isKnownSection(type: string): type is SectionType {
+  return sectionTypes.some((known) => known === type);
+}
+
+function settingsOf(block: PTBlock): Obj {
+  return isObj(block.settings) ? block.settings : {};
+}
+
+export function sectionHidden(block: PTBlock): boolean {
+  return isSection(block) && settingsOf(block).hidden === true;
+}
+
+/** blocks without the sections marked hidden on the site. */
+export function visibleBlocks(blocks: PTBlock[]): PTBlock[] {
+  return blocks.filter((block) => !sectionHidden(block));
+}
+
+function choice(value: unknown, allowed: string[], fallback: string): string {
+  return typeof value === "string" && allowed.includes(value) ? value : fallback;
+}
+
+export function sectionClasses(block: PTBlock): string[] {
+  const settings = settingsOf(block);
+  const kind = block._type.slice("section".length).toLowerCase();
+  const classes = [
+    "cms-section",
+    `cms-section-${kind}`,
+    `cms-section-bg-${choice(settings.background, backgrounds, "default")}`,
+    `cms-section-space-${choice(settings.spacing, spacings, "medium")}`,
+    `cms-section-width-${choice(settings.width, widths, "normal")}`,
+  ];
+  if (block._type === "sectionHero") classes.push(`cms-hero-align-${choice(block.alignment, alignments, "left")}`);
+  if (block._type === "sectionCta" && block.style === "accent") classes.push("cms-cta-accent");
+  if (block._type === "sectionColumns") classes.push(`cms-columns-${objects(block.columns).length === 3 ? 3 : 2}`);
+  return classes;
+}
+
+/** The section's id: its anchor id when valid, else one made from its key or position. */
+export function sectionId(block: PTBlock, fallback: string): { id: string; anchored: boolean } {
+  const anchor = settingsOf(block).anchorId;
+  if (typeof anchor === "string" && anchorPattern.test(anchor)) return { id: anchor, anchored: true };
+  const key = typeof block._key === "string" ? block._key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) : "";
+  return { id: `section-${key || fallback}`, anchored: false };
+}
+
+export function isObj(value: unknown): value is Obj {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+export function objects(value: unknown): Obj[] {
+  return Array.isArray(value) ? value.filter(isObj) : [];
+}
+
+/** value as text blocks, for an FAQ answer or a column. */
+export function blocksOf(value: unknown): PTBlock[] {
+  return objects(value).filter((block): block is PTBlock => typeof block._type === "string");
+}
+
+/** A button or link target the site may follow, or "" for one it refuses. */
+export function href(value: unknown): string {
+  const target = text(value);
+  return target && safeHref(target) === target ? target : "";
+}
+
+export function buttons(block: PTBlock): SectionButton[] {
+  const list = block._type === "sectionCta" ? [block.button] : Array.isArray(block.buttons) ? block.buttons : [];
+  return list.filter(isObj).flatMap((button) => {
+    const label = text(button.text).trim();
+    const target = href(button.href);
+    return label && target ? [{ text: label, href: target }] : [];
+  });
+}
+
+/** The blocks a column shows: text, lists and images, never imported HTML or a nested section. */
+export function columnBlocks(column: Obj): PTBlock[] {
+  return blocksOf(column.blocks).filter((block) => block._type !== "importedHtml" && !isSection(block));
+}
+
+/** The plain text of text blocks, one paragraph per block. */
+export function plainText(blocks: PTBlock[]): string {
+  return blocks
+    .filter((block) => block._type === "block")
+    .map((block) => (block.children ?? []).map((span) => span.text ?? "").join(""))
+    .filter((paragraph) => paragraph.trim() !== "")
+    .join("\n\n");
+}
+
+export type FaqItem = { question: string; answer: PTBlock[] };
+
+export function faqItems(block: PTBlock): FaqItem[] {
+  return objects(block.items).flatMap((item) => {
+    const question = text(item.question).trim();
+    const answer = blocksOf(item.answer).filter((b) => b._type === "block");
+    return question && answer.length ? [{ question, answer }] : [];
+  });
+}
+
+/**
+ * One FAQPage node for every question in the page's visible FAQ sections, or
+ * null when it has none, so a page never carries two.
+ */
+export function faqPageJsonLd(blocks: PTBlock[], id: string) {
+  const questions = visibleBlocks(blocks)
+    .filter((block) => block._type === "sectionFaq")
+    .flatMap(faqItems)
+    .map(({ question, answer }) => ({
+      "@type": "Question",
+      name: question,
+      acceptedAnswer: { "@type": "Answer", text: plainText(answer) },
+    }))
+    .filter((q) => q.acceptedAnswer.text !== "");
+  return questions.length ? { "@type": "FAQPage", "@id": id, mainEntity: questions } : null;
+}
