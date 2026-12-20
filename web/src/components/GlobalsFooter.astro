@@ -1,0 +1,35 @@
+---
+// The contact details and footer text from Settings > Globals, for a theme's
+// footer. Renders nothing when none of them has a value.
+import { globalLinks, globalText, type Globals } from "../lib/globals";
+import { safeHref } from "../lib/portabletext";
+import "./globals-footer.css";
+
+interface Props {
+  globals: Globals;
+}
+const { globals } = Astro.props;
+const address = globalText(globals, "address");
+const phone = globalText(globals, "phone");
+const email = globalText(globals, "email");
+const social = globalLinks(globals, "social_links");
+const footerText = globalText(globals, "footer_text");
+const dial = phone.replace(/[^\d+]/g, "");
+---
+{(address || phone || email || social.length > 0 || footerText) && (
+  <div class="site-globals">
+    {(address || phone || email) && (
+      <address class="site-globals-contact">
+        {address && <span class="site-globals-address">{address}</span>}
+        {phone && (dial ? <a href={`tel:${dial}`}>{phone}</a> : <span>{phone}</span>)}
+        {email && <a href={safeHref(`mailto:${email}`)}>{email}</a>}
+      </address>
+    )}
+    {social.length > 0 && (
+      <ul class="site-globals-social" aria-label="Social links">
+        {social.map((link) => <li><a href={safeHref(link.href)}>{link.label}</a></li>)}
+      </ul>
+    )}
+    {footerText && <p class="site-globals-text">{footerText}</p>}
+  </div>
+)}

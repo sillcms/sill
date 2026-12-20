@@ -124,3 +124,53 @@ describe('edits', () => {
     expect(mustAt(out, 4)).toEqual({ ...originalBlock, style: 'h3' });
   });
 });
+
+describe('global values', () => {
+  const withGlobal = [
+    {
+      _type: 'block',
+      _key: 'b1',
+      style: 'normal',
+      markDefs: [{ _type: 'global', _key: 'g1', key: 'phone' }],
+      children: [
+        { _type: 'span', _key: 's1', text: 'Call ', marks: [] },
+        { _type: 'span', _key: 's2', text: '555 0100', marks: ['g1'] },
+      ],
+    },
+  ];
+
+  test('a stored global opens as a global mark and comes back byte-identical', () => {
+    const doc = throughEditor(withGlobal);
+    const inserted = mustAt(mustAt(doc.content, 0).content, 1);
+    expect(inserted.marks?.find((m) => m.type === MARK.global)?.attrs).toEqual({ key: 'g1', global: 'phone' });
+    expect(JSON.stringify(fromEditor(doc))).toBe(JSON.stringify(withGlobal));
+  });
+
+  test('a global inserted in the editor gets a definition', () => {
+    n = 0;
+    const doc = throughEditor([]);
+    doc.content = [
+      {
+        type: NODE.text,
+        content: [
+          { type: 'text', text: 'Call ' },
+          { type: 'text', text: '555 0100', marks: [{ type: MARK.global, attrs: { key: null, global: 'phone' } }] },
+        ],
+      },
+    ];
+    const block = mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0);
+    expect(block.markDefs).toEqual([{ _type: 'global', _key: 'k1', key: 'phone' }]);
+    expect(block.children).toEqual([
+      { _type: 'span', _key: 'k2', text: 'Call ', marks: [] },
+      { _type: 'span', _key: 'k3', text: '555 0100', marks: ['k1'] },
+    ]);
+  });
+
+  test('deleting the inserted text removes its definition, so the page no longer counts as using it', () => {
+    const doc = throughEditor(withGlobal);
+    const block = mustAt(doc.content, 0);
+    block.content = [mustAt(block.content, 0)];
+    const out = mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0);
+    expect(out.markDefs).toEqual([]);
+  });
+});

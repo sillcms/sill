@@ -19,6 +19,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
+	"gocms/api/internal/globals"
 	"gocms/api/internal/health"
 	"gocms/api/internal/importer"
 	"gocms/api/internal/integrations"
@@ -52,6 +53,7 @@ type Deps struct {
 	MediaMaxBytes int64
 	LogRequests   bool
 	Menus         *menus.Store
+	Globals       *globals.Store
 	Terms         *terms.Store
 	Settings      *settings.Store
 	Languages     *languages.Store
@@ -194,6 +196,7 @@ func New(d Deps) *fiber.App {
 	registerPreviewRoutes(adm, d)
 	registerMediaRoutes(adm, d)
 	registerMenuRoutes(adm, d)
+	registerGlobalRoutes(adm, d)
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
 	registerAgentRoutes(adm, d)

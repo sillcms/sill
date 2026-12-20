@@ -340,6 +340,20 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, menu)
 	})
+	get("/globals/:lang", func(c fiber.Ctx) error {
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		if !activeLanguage(langs, c.Params("lang")) {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		values, err := d.Globals.Public(c.Context(), c.Params("lang"))
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, values)
+	})
 	get("/openapi.json", func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")
 		return c.Send(openapi.Public)

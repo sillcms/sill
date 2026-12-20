@@ -76,7 +76,8 @@ export type PTBlock = {
   listItem?: "bullet" | "number";
   level?: number;
   children?: PTSpan[];
-  markDefs?: { _key: string; _type: string; href?: string }[];
+  // key names the global a "global" definition inserts (lib/globals.ts).
+  markDefs?: { _key: string; _type: string; href?: string; key?: string }[];
   code?: string;
   language?: string;
   // Page sections and later block shapes carry fields of their own; lib/sections.ts reads them.
@@ -159,6 +160,9 @@ export const entriesPage = async (lang: string, type: string, limit: number, off
 
 export const menu = async (location: string, lang: string) =>
   (await getOptional<{ data: Menu }>(`/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
+// Public globals by key in one language; an inactive language has none.
+export const globalValues = async (lang: string): Promise<Record<string, unknown>> =>
+  (await getOptional<{ data: Record<string, unknown> }>(`/globals/${esc(lang)}`))?.data ?? {};
 export const redirects = async () => (await get<{ data: Redirect[] }>("/redirects")).data;
 
 // The front door sends its site key with each render; passing it on marks the

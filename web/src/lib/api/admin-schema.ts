@@ -2348,6 +2348,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/globals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List globals
+         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block.
+         */
+        get: operations["listGlobals"];
+        put?: never;
+        /**
+         * Create a global
+         * @description Needs settings:manage. Purges every page.
+         */
+        post: operations["createGlobal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/globals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a global */
+        get: operations["getGlobal"];
+        /**
+         * Replace a global's label, type, visibility and values
+         * @description Needs settings:manage. Purges every page.
+         */
+        put: operations["updateGlobal"];
+        post?: never;
+        /**
+         * Delete a global
+         * @description Needs settings:manage. Text blocks that insert it show nothing in its place.
+         */
+        delete: operations["deleteGlobal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/globals/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries whose body or draft inserts a global
+         * @description Needs settings:manage. At most 100 entries; trashed entries are left out.
+         */
+        get: operations["getGlobalUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/terms": {
         parameters: {
             query?: never;
@@ -4866,6 +4935,49 @@ export interface components {
             /** @description An entry item whose entry was deleted; set when a single menu is read, saved or copied, not in the menu list */
             entry_deleted?: boolean;
             children: components["schemas"]["MenuItem"][];
+        };
+        Global: {
+            /** Format: uuid */
+            id: string;
+            /** @description What themes read as globals.<key> and text blocks insert; fixed once created */
+            key: string;
+            label: string;
+            type: components["schemas"]["GlobalType"];
+            /** @description Whether the public API and the site show the value */
+            public: boolean;
+            /** @description One value per language code; a language without one falls back to the default language */
+            values: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        GlobalInput: {
+            /** @description Required on create; ignored on update */
+            key?: string;
+            label: string;
+            type: components["schemas"]["GlobalType"];
+            /** @description Defaults to true on create; unchanged on update when absent */
+            public?: boolean;
+            /** @description Replaces every language's value; a null or empty value removes that language's value */
+            values?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * @description text and long_text values are strings, link an object with label and href, image an object with src (a /media/ path) and alt, links a list of link objects
+         * @enum {string}
+         */
+        GlobalType: "text" | "long_text" | "link" | "image" | "links";
+        GlobalUse: {
+            /** Format: uuid */
+            id: string;
+            type: string;
+            lang: string;
+            title: string;
+            status: string;
         };
         /** @description id and timestamps are absent for an unknown public menu */
         Menu: {
@@ -11308,6 +11420,180 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listGlobals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Global"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlobalInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Global"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Global"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlobalInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Global"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getGlobalUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["GlobalUse"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

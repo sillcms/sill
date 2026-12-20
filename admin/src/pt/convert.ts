@@ -26,7 +26,7 @@ export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw', section: '
 // The page section types the editor edits (admin/src/editor/sections.ts); a
 // section of another type stays a raw block.
 export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionCards', 'sectionCta', 'sectionFaq', 'sectionQuote', 'sectionLogos']);
-export const MARK = { span: 'ptSpan', link: 'ptLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
+export const MARK = { span: 'ptSpan', link: 'ptLink', global: 'ptGlobal', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
 
 // Portable Text decorator name to the editor mark that shows it.
 const DECORATORS: Record<string, string> = { strong: 'bold', em: 'italic', code: 'code', underline: 'underline' };
@@ -116,6 +116,7 @@ const textBlock: Converter = {
           // goes on the next save as a link the editor removed.
         } else if (def?._type === 'link' && (def.href === undefined || typeof def.href === 'string'))
           marks.push({ type: MARK.link, attrs: { key: name, href: def.href ?? null } });
+        else if (def?._type === 'global' && typeof def.key === 'string') marks.push({ type: MARK.global, attrs: { key: name, global: def.key } });
         else if (def) marks.push({ type: MARK.annotation, attrs: { key: name, type: def._type } });
         else marks.push({ type: MARK.decorator, attrs: { name } });
       }
@@ -166,12 +167,23 @@ const textBlock: Converter = {
           const href = (m.attrs?.href as string | null) ?? null;
           if (!key) {
             // A link added in the editor: one definition per distinct href.
-            const existing = newDefs.find((d) => d.href === (href ?? undefined));
+            const existing = newDefs.find((d) => d._type === 'link' && d.href === (href ?? undefined));
             key = existing ? (existing._key as string) : keySource();
             if (!existing) newDefs.push({ _type: 'link', _key: key, href: href ?? undefined });
           }
           links.set(key, href);
           names.push(key);
+        } else if (m.type === MARK.global) {
+          const stored = m.attrs?.key;
+          const global = m.attrs?.global;
+          let key = typeof stored === 'string' ? stored : null;
+          if (!key && typeof global === 'string') {
+            // A global inserted in the editor: one definition per global.
+            const existing = newDefs.find((d) => d._type === 'global' && d.key === global);
+            key = existing && typeof existing._key === 'string' ? existing._key : keySource();
+            if (!existing) newDefs.push({ _type: 'global', _key: key, key: global });
+          }
+          if (key) names.push(key);
         } else if (m.type === MARK.annotation) names.push(m.attrs?.key as string);
         else if (m.type === MARK.decorator) names.push(m.attrs?.name as string);
       }
@@ -213,8 +225,8 @@ const textBlock: Converter = {
       markDefs = [];
       for (const def of origDefs ?? []) {
         const key = def._key as string;
-        // A link the editor removed goes; a definition nothing used stays.
-        if (def._type !== 'link' || !(a.referenced as string[] | undefined)?.includes(key)) markDefs.push(def);
+        // A link or global the editor removed goes; a definition nothing used stays.
+        if ((def._type !== 'link' && def._type !== 'global') || !(a.referenced as string[] | undefined)?.includes(key)) markDefs.push(def);
         else if (used.has(key)) {
           const href = links.get(key);
           markDefs.push(href === undefined || href === def.href ? def : assemble(Object.keys(def), { ...def, href }));

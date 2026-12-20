@@ -154,6 +154,20 @@ const PtLink = Mark.create({
   },
 });
 
+// A global value inserted in text. The stored text is only a stand-in: the
+// site shows the global's current value in its place.
+const PtGlobal = Mark.create({
+  name: MARK.global,
+  inclusive: false,
+  excludes: '',
+  addAttributes() {
+    return { key: stored(), global: { default: null, rendered: false } };
+  },
+  renderHTML({ mark }) {
+    return ['span', { class: 'pt-global', title: `Global value: ${String(mark.attrs.global)}` }, 0];
+  },
+});
+
 const PtAnnotation = Mark.create({
   name: MARK.annotation,
   excludes: '',
@@ -217,6 +231,7 @@ export function ptExtensions(sectionView: NodeViewRenderer | null = null): Exten
     PtCode,
     PtSpan,
     PtLink,
+    PtGlobal,
     PtAnnotation,
     PtDecorator,
   ];
