@@ -37,6 +37,7 @@ GET /api/v1/admin/security/oidc-policy 2
 GET /api/v1/admin/session/email-change 2
 GET /api/v1/admin/me/preferences 2
 GET /api/v1/admin/entry-views 2
+GET /api/v1/admin/entry-views/columns 2
 GET /api/v1/admin/entry-views/:id 2
 GET /api/v1/admin/notifications 2
 GET /api/v1/admin/me/notification-preferences 2
@@ -241,6 +242,7 @@ PUT /api/v1/admin/security/oidc-policy 2
 PUT /api/v1/admin/session/avatar 1
 PUT /api/v1/admin/me/preferences 2
 PUT /api/v1/admin/entry-views/default 3
+PUT /api/v1/admin/entry-views/columns 3
 PUT /api/v1/admin/entry-views/:id 3
 PUT /api/v1/admin/me/notification-preferences 2
 PUT /api/v1/admin/redirects/:id 2

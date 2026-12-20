@@ -23,13 +23,14 @@ type Dialogs = 'save' | 'rename' | 'delete' | undefined;
 // what the list shows now, so Save view and Overwrite store exactly that.
 export function EntryViewsMenu({
   activeId,
+  modified,
   current,
-  canShare,
   onOpen,
 }: {
   activeId: string | undefined;
+  // The filters were changed after the view opened.
+  modified: boolean;
   current: ViewConfig;
-  canShare: boolean;
   // undefined opens the list with no view: every entry, nothing filtered.
   onOpen: (view: EntryView | undefined) => void;
 }) {
@@ -37,10 +38,12 @@ export function EntryViewsMenu({
   const views = useQuery(entryViewsQuery);
   const [dialog, setDialog] = useState<Dialogs>();
   const all = views.data?.views ?? [];
+  const canSave = views.data?.canSave ?? false;
+  const canShare = views.data?.canShare ?? false;
   const mine = all.filter((v) => !v.shared);
   const shared = all.filter((v) => v.shared);
   const active = all.find((v) => v.id === activeId);
-  const defaultId = views.data?.default_view_id ?? null;
+  const defaultId = views.data?.defaultId ?? null;
   const changed = () => queryClient.invalidateQueries({ queryKey: entryViewKeys.all });
 
   const save = useMutation({
@@ -62,6 +65,8 @@ export function EntryViewsMenu({
     mutationFn: (view: EntryView) => updateEntryView(view.id, { name: view.name, config: current }),
     onSuccess: async (_, view) => {
       await changed();
+      // Reopen it so the address carries the view alone, not the edits.
+      onOpen(view);
       showToast(`Updated “${view.name}” with the current filters and columns.`);
     },
   });
@@ -96,7 +101,7 @@ export function EntryViewsMenu({
         label="Views"
         trigger={
           <Button size="sm" className="el-views-btn">
-            {active ? active.name : 'All entries'}
+            {active ? (modified ? `${active.name} (edited)` : active.name) : 'All entries'}
           </Button>
         }
       >
@@ -104,16 +109,18 @@ export function EntryViewsMenu({
         {mine.length > 0 && <MenuGroup label="My views">{mine.map(row)}</MenuGroup>}
         {shared.length > 0 && <MenuGroup label="Shared views">{shared.map(row)}</MenuGroup>}
         <MenuSeparator />
-        <MenuItem onClick={() => setDialog('save')}>Save view…</MenuItem>
+        {canSave && <MenuItem onClick={() => setDialog('save')}>Save view…</MenuItem>}
         {active && (
           <>
             {active.can_edit && (
               <MenuItem onClick={() => overwrite.mutate(active)}>Overwrite “{active.name}” with these</MenuItem>
             )}
             {active.can_edit && <MenuItem onClick={() => setDialog('rename')}>Rename…</MenuItem>}
-            <MenuItem onClick={() => makeDefault.mutate(active.id === defaultId ? null : active.id)}>
-              {active.id === defaultId ? 'Stop opening this view first' : 'Open this view first'}
-            </MenuItem>
+            {canSave && (
+              <MenuItem onClick={() => makeDefault.mutate(active.id === defaultId ? null : active.id)}>
+                {active.id === defaultId ? 'Stop opening this view first' : 'Open this view first'}
+              </MenuItem>
+            )}
             {active.can_edit && (
               <MenuItem danger onClick={() => setDialog('delete')}>
                 Delete…

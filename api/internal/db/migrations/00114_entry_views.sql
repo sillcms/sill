@@ -27,3 +27,12 @@ CREATE TABLE IF NOT EXISTS entry_view_defaults (
 );
 CREATE INDEX IF NOT EXISTS entry_view_defaults_view_idx ON entry_view_defaults (view_id);
 
+-- entry_list_columns: the columns one user shows in the entries list, for one
+-- content type ('all' when the list is not narrowed to a type).
+CREATE TABLE IF NOT EXISTS entry_list_columns (
+    user_id      uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    content_type text NOT NULL CHECK (content_type IN ('all', 'post', 'page')),
+    columns      jsonb NOT NULL CHECK (jsonb_typeof(columns) = 'array'),
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, content_type)
+);

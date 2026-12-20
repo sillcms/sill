@@ -116,7 +116,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		for _, id := range []struct {
 			name string
 			dst  **uuid.UUID
-		}{{"author", &f.Author}, {"tag", &f.Tag}} {
+		}{{"author", &f.Author}, {"tag", &f.Tag}, {"category", &f.Category}} {
 			if raw := c.Query(id.name); raw != "" {
 				v, err := uuid.Parse(raw)
 				if err != nil {

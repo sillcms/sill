@@ -23,9 +23,12 @@ import (
 const (
 	maxNameRunes   = 80
 	maxConfigBytes = 8 << 10
-	// MaxPersonal and MaxShared bound the lists the picker loads whole.
+	// MaxPersonal and MaxShared cap how many views one scope holds.
 	MaxPersonal = 50
 	MaxShared   = 100
+	// DefaultLimit and MaxLimit bound one page of the list.
+	DefaultLimit = 50
+	MaxLimit     = 100
 )
 
 // ValidationError is input the API refuses with 422.
@@ -39,9 +42,13 @@ func (e ValidationError) Error() string { return e.Msg }
 // ValidationField names the input field the message belongs to.
 func (e ValidationError) ValidationField() string { return e.Field }
 
-// Actor names who is asking: their id and whether they may change shared views.
+// Actor names who is asking and what they may write. ManageOwn is
+// preferences:manage_own, which every write route needs; ManageShared is
+// settings:manage, which a shared view needs on top. Both are the caller's
+// effective capabilities, token scopes included.
 type Actor struct {
 	ID           uuid.UUID
+	ManageOwn    bool
 	ManageShared bool
 }
 
@@ -65,11 +72,16 @@ type View struct {
 	UpdatedAt time.Time       `json:"updated_at"`
 }
 
-// List is what the picker needs: the views the caller can see and the one
-// their entries list opens with, if any.
+// List is one page of the views the caller can see, personal first. Total
+// counts every visible view. DefaultView is the caller's default view whichever
+// page it sits on. CanSave and CanShare say which writes the caller may make.
 type List struct {
 	Views         []View     `json:"views"`
+	Total         int64      `json:"total"`
 	DefaultViewID *uuid.UUID `json:"default_view_id"`
+	DefaultView   *View      `json:"default_view"`
+	CanSave       bool       `json:"can_save"`
+	CanShare      bool       `json:"can_share"`
 }
 
 type Store struct{ pool *pgxpool.Pool }
@@ -90,22 +102,34 @@ func scan(row pgx.Row, a Actor) (View, error) {
 }
 
 func canEdit(owner *uuid.UUID, a Actor) bool {
+	if !a.ManageOwn {
+		return false
+	}
 	if owner == nil {
 		return a.ManageShared
 	}
 	return *owner == a.ID
 }
 
-// List returns the caller's own views, then the shared ones, by name.
-func (s *Store) List(ctx context.Context, a Actor) (List, error) {
+// List returns a page of the caller's own views, then the shared ones, by
+// name. A limit outside 1..MaxLimit becomes DefaultLimit or MaxLimit.
+func (s *Store) List(ctx context.Context, a Actor, limit, offset int) (List, error) {
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	limit = min(limit, MaxLimit)
+	offset = max(offset, 0)
+	out := List{Views: []View{}, CanSave: a.ManageOwn, CanShare: a.ManageOwn && a.ManageShared}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM entry_views v WHERE v.owner_id IS NULL OR v.owner_id = $1`, a.ID).Scan(&out.Total); err != nil {
+		return List{}, fmt.Errorf("count entry views: %w", err)
+	}
 	rows, err := s.pool.Query(ctx, `SELECT `+cols+` FROM entry_views v
 		WHERE v.owner_id IS NULL OR v.owner_id = $1
-		ORDER BY v.owner_id IS NULL, lower(v.name), v.id`, a.ID)
+		ORDER BY v.owner_id IS NULL, lower(v.name), v.id LIMIT $2 OFFSET $3`, a.ID, limit, offset)
 	if err != nil {
 		return List{}, fmt.Errorf("list entry views: %w", err)
 	}
 	defer rows.Close()
-	out := List{Views: []View{}}
 	for rows.Next() {
 		v, err := scan(rows, a)
 		if err != nil {
@@ -119,6 +143,12 @@ func (s *Store) List(ctx context.Context, a Actor) (List, error) {
 	err = s.pool.QueryRow(ctx, `SELECT view_id FROM entry_view_defaults WHERE user_id = $1`, a.ID).Scan(&out.DefaultViewID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return List{}, fmt.Errorf("load default entry view: %w", err)
+	}
+	if out.DefaultViewID != nil {
+		v, err := s.Get(ctx, a, *out.DefaultViewID)
+		if err == nil {
+			out.DefaultView = &v
+		}
 	}
 	return out, nil
 }
@@ -142,11 +172,15 @@ func clean(in Input) (string, json.RawMessage, error) {
 	if name == "" || utf8.RuneCountInString(name) > maxNameRunes {
 		return "", nil, ValidationError{Msg: fmt.Sprintf("name must be 1 to %d characters", maxNameRunes), Field: "name"}
 	}
-	var obj map[string]json.RawMessage
-	if len(in.Config) > maxConfigBytes || json.Unmarshal(in.Config, &obj) != nil || obj == nil {
-		return "", nil, ValidationError{Msg: fmt.Sprintf("config must be a JSON object of at most %d bytes", maxConfigBytes), Field: "config"}
+	cfg, err := ParseConfig(in.Config)
+	if err != nil {
+		return "", nil, err
 	}
-	return name, in.Config, nil
+	norm, err := cfg.Normalized()
+	if err != nil {
+		return "", nil, fmt.Errorf("encode entry view config: %w", err)
+	}
+	return name, norm, nil
 }
 
 func isUnique(err error) bool {
@@ -265,6 +299,61 @@ func (s *Store) SetDefault(ctx context.Context, a Actor, id *uuid.UUID) error {
 		ON CONFLICT (user_id) DO UPDATE SET view_id = EXCLUDED.view_id`, a.ID, *id)
 	if err != nil {
 		return fmt.Errorf("set default entry view: %w", err)
+	}
+	return nil
+}
+
+// Columns returns the columns the user chose for a content type ('all', 'post'
+// or 'page'), or nil when they never chose any.
+func (s *Store) Columns(ctx context.Context, a Actor, contentType string) ([]Column, error) {
+	if err := validType(contentType); err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	err := s.pool.QueryRow(ctx, `SELECT columns FROM entry_list_columns WHERE user_id = $1 AND content_type = $2`, a.ID, contentType).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load entry list columns: %w", err)
+	}
+	var cols []Column
+	if err := json.Unmarshal(raw, &cols); err != nil {
+		return nil, fmt.Errorf("decode entry list columns: %w", err)
+	}
+	return cols, nil
+}
+
+// SetColumns stores the user's columns for a content type; an empty list
+// forgets the choice.
+func (s *Store) SetColumns(ctx context.Context, a Actor, contentType string, cols []Column) error {
+	if err := validType(contentType); err != nil {
+		return err
+	}
+	if err := ValidateColumns(cols, "columns"); err != nil {
+		return err
+	}
+	if len(cols) == 0 {
+		if _, err := s.pool.Exec(ctx, `DELETE FROM entry_list_columns WHERE user_id = $1 AND content_type = $2`, a.ID, contentType); err != nil {
+			return fmt.Errorf("clear entry list columns: %w", err)
+		}
+		return nil
+	}
+	raw, err := json.Marshal(cols)
+	if err != nil {
+		return fmt.Errorf("encode entry list columns: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `INSERT INTO entry_list_columns (user_id, content_type, columns) VALUES ($1, $2, $3)
+		ON CONFLICT (user_id, content_type) DO UPDATE SET columns = EXCLUDED.columns, updated_at = now()`, a.ID, contentType, raw)
+	if err != nil {
+		return fmt.Errorf("save entry list columns: %w", err)
+	}
+	return nil
+}
+
+func validType(t string) error {
+	if t != "all" && t != "post" && t != "page" {
+		return ValidationError{Msg: "type must be all, post or page", Field: "type"}
 	}
 	return nil
 }

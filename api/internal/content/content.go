@@ -120,7 +120,9 @@ type Entry struct {
 	CanWithdrawReview *bool      `json:"can_withdraw_review,omitempty"`
 	// Tags is set only by ListPage, RevisionNote and UpdatedBy by ListPage and
 	// WithAudit.
-	Tags         []TermSummary `json:"tags,omitempty"`
+	Tags []TermSummary `json:"tags,omitempty"`
+	// Categories is set by ListPage with Tags.
+	Categories   []TermSummary `json:"categories,omitempty"`
 	RevisionNote string        `json:"revision_note,omitempty"`
 	UpdatedBy    *UpdatedBy    `json:"updated_by,omitempty"`
 	// The fields from CreatedBy to RevisionCount are set only by WithAudit,
@@ -406,6 +408,8 @@ type ListFilter struct {
 	// caller may see, so ListPage's author counts honour it and ignore Author.
 	Author *uuid.UUID
 	Tag    *uuid.UUID
+	// Category is the category the caller filters by.
+	Category *uuid.UUID
 	// UpdatedFrom is inclusive and UpdatedTo exclusive.
 	UpdatedFrom *time.Time
 	UpdatedTo   *time.Time
@@ -543,8 +547,8 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Limit = min(f.Limit, 100)
 	f.Offset = max(f.Offset, 0)
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+`
-		ORDER BY `+listOrders[f.Sort]+` LIMIT $19 OFFSET $20`,
+		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+` AND `+listCategorized+`
+		ORDER BY `+listOrders[f.Sort]+` LIMIT $20 OFFSET $21`,
 		append(f.args(), f.Limit, f.Offset)...))
 	if err != nil {
 		return nil, err

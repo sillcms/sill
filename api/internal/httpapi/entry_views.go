@@ -18,7 +18,9 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 	views := entryviews.NewStore(d.Pool)
 	actor := func(c fiber.Ctx) entryviews.Actor {
 		u, _ := auth.UserFromContext(c)
-		return entryviews.Actor{ID: u.ID, ManageShared: u.Has(auth.CapSettingsManage)}
+		// Has narrows a role's capabilities by the token's scopes, so a scoped
+		// token without settings:manage cannot touch shared views.
+		return entryviews.Actor{ID: u.ID, ManageOwn: u.Has(auth.CapPreferencesManageOwn), ManageShared: u.Has(auth.CapSettingsManage)}
 	}
 	fail := func(err error) error {
 		if errors.Is(err, entryviews.ErrForbidden) {
@@ -30,7 +32,11 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 	write := auth.Require(auth.CapPreferencesManageOwn)
 
 	adm.Get("/entry-views", read, func(c fiber.Ctx) error {
-		list, err := views.List(c.Context(), actor(c))
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		list, err := views.List(c.Context(), actor(c), limit, offset)
 		if err != nil {
 			return err
 		}
@@ -59,6 +65,29 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		if err := views.SetDefault(c.Context(), actor(c), in.ViewID); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Get("/entry-views/columns", read, func(c fiber.Ctx) error {
+		cols, err := views.Columns(c.Context(), actor(c), c.Query("type", "all"))
+		if err != nil {
+			return err
+		}
+		if cols == nil {
+			cols = []entryviews.Column{}
+		}
+		return sendData(c, fiber.StatusOK, fiber.Map{"type": c.Query("type", "all"), "columns": cols})
+	})
+	adm.Put("/entry-views/columns", read, write, func(c fiber.Ctx) error {
+		in, err := bindBody[struct {
+			Type    string              `json:"type"`
+			Columns []entryviews.Column `json:"columns"`
+		}](c)
+		if err != nil {
+			return err
+		}
+		if err := views.SetColumns(c.Context(), actor(c), in.Type, in.Columns); err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)

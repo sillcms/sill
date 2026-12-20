@@ -59,6 +59,7 @@ GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=
 GET /api/v1/admin/entries/counts none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entry-views none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entry-views/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/entry-views/columns none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/events none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id none=401 administrator=passed author=403 contributor=403 editor=403
@@ -227,6 +228,7 @@ PUT /api/v1/admin/entries/:id none=401 administrator=passed author=passed contri
 PUT /api/v1/admin/entries/:id/assignees none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entry-views/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+PUT /api/v1/admin/entry-views/columns none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entry-views/default none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/integrations/analytics none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/me/notification-preferences none=401 administrator=passed author=passed contributor=passed editor=passed

@@ -33,6 +33,10 @@ const listWhere = `($1::uuid IS NULL OR author_id = $1)
 const listTagged = `($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
 	WHERE et.entry_id = entries.id AND et.term_id = $10))`
 
+// listCategorized is the category filter ($19).
+const listCategorized = `($19::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
+	WHERE et.entry_id = entries.id AND et.term_id = $19))`
+
 // maxTagCounts caps EntryPage.TagCounts: a site can have thousands of tags.
 const maxTagCounts = 100
 
@@ -74,7 +78,7 @@ func (f ListFilter) args() []any {
 	}
 	return []any{f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Assignee,
 		f.Author, f.Tag, f.UpdatedFrom, f.UpdatedTo, f.PublishMonth, monthEnd, f.ImportedHTML, f.ReviewState,
-		f.PublishFrom, f.PublishTo}
+		f.PublishFrom, f.PublishTo, f.Category}
 }
 
 // AuthorCount is how many listed entries one author has. ID is nil for
@@ -112,6 +116,8 @@ type EntryPage struct {
 	StatusCounts map[string]int64 `json:"status_counts"`
 	AuthorCounts []AuthorCount    `json:"author_counts"`
 	TagCounts    []TagCount       `json:"tag_counts"`
+	// CategoryCounts is TagCounts for categories; it ignores the category filter.
+	CategoryCounts []TagCount `json:"category_counts"`
 }
 
 // ListPage is ListAll with the total, the status, author and tag counts, and
@@ -121,24 +127,28 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 	if err != nil {
 		return EntryPage{}, err
 	}
-	page := EntryPage{Data: list, StatusCounts: make(map[string]int64, len(statuses)), AuthorCounts: []AuthorCount{}, TagCounts: []TagCount{}}
+	page := EntryPage{Data: list, StatusCounts: make(map[string]int64, len(statuses)), AuthorCounts: []AuthorCount{}, TagCounts: []TagCount{}, CategoryCounts: []TagCount{}}
 	for status := range statuses {
 		page.StatusCounts[status] = 0
 	}
 	rows, err := s.pool.Query(ctx, `WITH base AS MATERIALIZED (
 			SELECT id, status, author_id, ($4 = '' OR status = $4) AS status_ok, ($9::uuid IS NULL OR author_id = $9) AS author_ok,
-				`+listTagged+` AS tag_ok
+				`+listTagged+` AS tag_ok, `+listCategorized+` AS cat_ok
 			FROM entries WHERE `+listWhere+`)
 		SELECT 'stage' AS kind, status AS stage, NULL::uuid AS id, ''::text AS name, count(*) AS n
-		FROM base WHERE author_ok AND tag_ok GROUP BY status
+		FROM base WHERE author_ok AND tag_ok AND cat_ok GROUP BY status
 		UNION ALL
 		SELECT 'author', NULL, b.author_id, coalesce(nullif(u.display_name, ''), u.name, ''), count(*)
 		FROM base b LEFT JOIN users u ON u.id = b.author_id
-		WHERE b.status_ok AND b.tag_ok GROUP BY b.author_id, u.display_name, u.name
+		WHERE b.status_ok AND b.tag_ok AND b.cat_ok GROUP BY b.author_id, u.display_name, u.name
 		UNION ALL
 		SELECT 'tag', NULL, t.id, t.name, count(*)
 		FROM base b JOIN entry_terms et ON et.entry_id = b.id JOIN terms t ON t.id = et.term_id AND t.taxonomy = 'tag'
-		WHERE b.status_ok AND b.author_ok GROUP BY t.id, t.name
+		WHERE b.status_ok AND b.author_ok AND b.cat_ok GROUP BY t.id, t.name
+		UNION ALL
+		SELECT 'category', NULL, t.id, t.name, count(*)
+		FROM base b JOIN entry_terms et ON et.entry_id = b.id JOIN terms t ON t.id = et.term_id AND t.taxonomy = 'category'
+		WHERE b.status_ok AND b.author_ok AND b.tag_ok GROUP BY t.id, t.name
 		ORDER BY n DESC, name`, f.args()...)
 	if err != nil {
 		return EntryPage{}, err
@@ -159,6 +169,8 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 			}
 		case kind == "author":
 			page.AuthorCounts = append(page.AuthorCounts, a)
+		case kind == "category" && a.ID != nil && len(page.CategoryCounts) < maxTagCounts:
+			page.CategoryCounts = append(page.CategoryCounts, TagCount{ID: *a.ID, Name: a.Name, Count: a.Count})
 		case kind == "tag" && a.ID != nil && len(page.TagCounts) < maxTagCounts:
 			page.TagCounts = append(page.TagCounts, TagCount{ID: *a.ID, Name: a.Name, Count: a.Count})
 		}
@@ -224,7 +236,7 @@ func (s *Store) entryTags(ctx context.Context, list []Entry) error {
 	}
 	rows, err := s.pool.Query(ctx, `SELECT et.entry_id, t.id, t.taxonomy, t.slug, t.name
 		FROM entry_terms et JOIN terms t ON t.id = et.term_id
-		WHERE et.entry_id = ANY($1) AND t.taxonomy = 'tag' ORDER BY t.name, t.id`, ids)
+		WHERE et.entry_id = ANY($1) AND t.taxonomy IN ('tag', 'category') ORDER BY t.name, t.id`, ids)
 	if err != nil {
 		return err
 	}
@@ -232,7 +244,11 @@ func (s *Store) entryTags(ctx context.Context, list []Entry) error {
 	var t TermSummary
 	_, err = pgx.ForEachRow(rows, []any{&entryID, &t.ID, &t.Taxonomy, &t.Slug, &t.Name}, func() error {
 		i := at[entryID]
-		list[i].Tags = append(list[i].Tags, t)
+		if t.Taxonomy == "category" {
+			list[i].Categories = append(list[i].Categories, t)
+		} else {
+			list[i].Tags = append(list[i].Tags, t)
+		}
 		return nil
 	})
 	return err

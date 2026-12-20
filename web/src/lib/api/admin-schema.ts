@@ -3514,7 +3514,7 @@ export interface paths {
         };
         /**
          * List the saved views of the entries list
-         * @description The caller's own views and the shared ones, with the view the caller's list opens with. Needs entries:read.
+         * @description One page of the caller's own views, then the shared ones, by name, with the view the caller's list opens with and what the caller may write. limit defaults to 50 and is at most 100. Needs entries:read.
          */
         get: operations["listEntryViews"];
         put?: never;
@@ -3523,6 +3523,30 @@ export interface paths {
          * @description A shared view also needs settings:manage. A user has at most 50 personal views and the site at most 100 shared ones.
          */
         post: operations["createEntryView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entry-views/columns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the columns the caller chose for the entries list
+         * @description Per user and content type. An empty list means the caller never chose, so the admin's defaults apply. Needs entries:read.
+         */
+        get: operations["getEntryListColumns"];
+        /**
+         * Save the columns the caller chose for the entries list
+         * @description An empty list forgets the choice. Needs entries:read and preferences:manage_own.
+         */
+        put: operations["setEntryListColumns"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4488,6 +4512,8 @@ export interface components {
             can_withdraw_review?: boolean;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
+            /** @description Admin entry list only, the entry's categories by name; absent when it has none. */
+            categories?: components["schemas"]["TermSummary"][];
             /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
             revision_note?: string;
             /** @description Admin entry list and detail only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
@@ -6043,19 +6069,42 @@ export interface components {
             /** @description IANA time zone; defaults to UTC */
             time_zone?: string;
         };
+        EntryViewColumn: {
+            /** @enum {string} */
+            id: "stage" | "author" | "note" | "by" | "updated" | "tags" | "categories" | "lang" | "published";
+            shown: boolean;
+        };
+        /** @description Search, filters, sort and columns of the entries list, at most 8 KB. Unknown keys and invalid values are a 422. */
+        EntryViewConfig: {
+            /** @enum {string} */
+            type?: "post" | "page";
+            lang?: string;
+            /** @enum {string} */
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** Format: uuid */
+            author?: string;
+            /** Format: uuid */
+            tag?: string;
+            /** Format: uuid */
+            category?: string;
+            q?: string;
+            /** @enum {string} */
+            sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date" | "scheduled_at";
+            /** @description Each column at most once */
+            columns?: components["schemas"]["EntryViewColumn"][];
+        };
         EntryViewInput: {
             name: string;
             /** @description Only read on create. */
             shared?: boolean;
-            /** @description Search, filters, sort and columns of the entries list, at most 8 KB. */
-            config: Record<string, never>;
+            config: components["schemas"]["EntryViewConfig"];
         };
         EntryView: {
             /** Format: uuid */
             id: string;
             name: string;
             shared: boolean;
-            config: Record<string, never>;
+            config: components["schemas"]["EntryViewConfig"];
             can_edit: boolean;
             /** Format: uuid */
             created_by: string | null;
@@ -6068,6 +6117,17 @@ export interface components {
         };
         EntryViewList: {
             views: components["schemas"]["EntryView"][];
+            /**
+             * Format: int64
+             * @description Every view the caller can see, across pages
+             */
+            total: number;
+            /** @description The default view itself, whichever page it sits on */
+            default_view: components["schemas"]["EntryView"] | null;
+            /** @description The caller may write personal views (preferences:manage_own) */
+            can_save: boolean;
+            /** @description The caller may also write shared views (settings:manage) */
+            can_share: boolean;
             /** Format: uuid */
             default_view_id: string | null;
         };
@@ -7028,6 +7088,8 @@ export interface operations {
                 author?: string;
                 /** @description Lists only entries with this tag or category; a value that is not a UUID is a 422 */
                 tag?: string;
+                /** @description Lists only entries in this category, on top of any tag filter; a value that is not a UUID is a 422 */
+                category?: string;
                 /** @description Lists entries last edited on or after this UTC day (YYYY-MM-DD) */
                 updated_from?: string;
                 /** @description Lists entries last edited on or before this UTC day (YYYY-MM-DD) */
@@ -7086,6 +7148,14 @@ export interface operations {
                         }[];
                         /** @description Entries per tag, with every filter applied except tag, most entries first; at most the 100 most used tags */
                         tag_counts: {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            /** Format: int64 */
+                            count: number;
+                        }[];
+                        /** @description Entries per category, with every filter applied except category, most entries first; at most the 100 most used categories */
+                        category_counts: {
                             /** Format: uuid */
                             id: string;
                             name: string;
@@ -13972,7 +14042,10 @@ export interface operations {
     };
     listEntryViews: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14022,6 +14095,67 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getEntryListColumns: {
+        parameters: {
+            query?: {
+                type?: "all" | "post" | "page";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            type: string;
+                            columns: components["schemas"]["EntryViewColumn"][];
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setEntryListColumns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    type: "all" | "post" | "page";
+                    columns: components["schemas"]["EntryViewColumn"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

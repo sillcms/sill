@@ -2,7 +2,10 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -15,16 +18,21 @@ import (
 const viewsPath = "/api/v1/admin/entry-views"
 
 type viewJSON struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Shared  bool   `json:"shared"`
-	CanEdit bool   `json:"can_edit"`
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Shared  bool            `json:"shared"`
+	CanEdit bool            `json:"can_edit"`
+	Config  json.RawMessage `json:"config"`
 }
 
 type viewList struct {
 	Data struct {
 		Views         []viewJSON `json:"views"`
+		Total         int64      `json:"total"`
 		DefaultViewID *string    `json:"default_view_id"`
+		DefaultView   *viewJSON  `json:"default_view"`
+		CanSave       bool       `json:"can_save"`
+		CanShare      bool       `json:"can_share"`
 	} `json:"data"`
 }
 
@@ -62,9 +70,25 @@ func TestEntryViewsPersonalLifecycle(t *testing.T) {
 	alice := tokenForUser(t, store, testdb.User(t, pool, "editor"), nil)
 	bob := tokenForUser(t, store, testdb.User(t, pool, "editor"), nil)
 
-	v := createView(t, app, alice, `{"name":"Live news","config":{"status":"published","tag":"x","columns":[{"id":"stage","shown":true}]}}`)
+	catID := uuid.NewString()
+	v := createView(t, app, alice, `{"name":"Live news","config":{"status":"published","category":"`+catID+`","sort":"title","columns":[{"id":"stage","shown":true},{"id":"by","shown":true},{"id":"author","shown":false}]}}`)
 	if v.Shared || !v.CanEdit {
 		t.Fatalf("created view = %+v, want personal and editable", v)
+	}
+	// The saved filters and columns come back exactly as chosen.
+	wantConfig := `{"status":"published","category":"` + catID + `","sort":"title","columns":[{"id":"stage","shown":true},{"id":"by","shown":true},{"id":"author","shown":false}]}`
+	if !sameJSON(t, v.Config, wantConfig) {
+		t.Fatalf("created config = %s, want %s", v.Config, wantConfig)
+	}
+	if got := viewsFor(t, app, alice).Data.Views; len(got) != 1 || !sameJSON(t, got[0].Config, wantConfig) {
+		t.Fatalf("listed config = %+v, want %s", got, wantConfig)
+	}
+	status, out := request(t, app, http.MethodGet, viewsPath+"/"+v.ID, alice, "")
+	var one struct {
+		Data viewJSON `json:"data"`
+	}
+	if err := json.Unmarshal(out, &one); status != http.StatusOK || err != nil || !sameJSON(t, one.Data.Config, wantConfig) {
+		t.Fatalf("get view = %d %s, want config %s", status, out, wantConfig)
 	}
 	if status, _ := request(t, app, http.MethodPost, viewsPath, alice, `{"name":"live NEWS","config":{}}`); status != http.StatusConflict {
 		t.Fatalf("duplicate name = %d, want 409", status)
@@ -90,7 +114,7 @@ func TestEntryViewsPersonalLifecycle(t *testing.T) {
 	}
 
 	// Rename, set default, then delete: the picker and the default go with it.
-	if status, out := request(t, app, http.MethodPut, viewsPath+"/"+v.ID, alice, `{"name":"Live","config":{"status":"published"}}`); status != http.StatusOK {
+	if status, out := request(t, app, http.MethodPut, viewsPath+"/"+v.ID, alice, `{"name":"Live","config":{"status":"draft","type":"page"}}`); status != http.StatusOK {
 		t.Fatalf("rename = %d: %s", status, out)
 	}
 	if status, _ := request(t, app, http.MethodPut, viewsPath+"/default", alice, `{"view_id":"`+v.ID+`"}`); status != http.StatusNoContent {
@@ -100,12 +124,146 @@ func TestEntryViewsPersonalLifecycle(t *testing.T) {
 	if len(l.Data.Views) != 1 || l.Data.Views[0].Name != "Live" || l.Data.DefaultViewID == nil || *l.Data.DefaultViewID != v.ID {
 		t.Fatalf("list after rename = %+v", l.Data)
 	}
+	if !sameJSON(t, l.Data.Views[0].Config, `{"type":"page","status":"draft"}`) {
+		t.Fatalf("overwritten config = %s, want the new filters only", l.Data.Views[0].Config)
+	}
+	if l.Data.DefaultView == nil || l.Data.DefaultView.ID != v.ID {
+		t.Fatalf("default_view = %+v, want the default itself", l.Data.DefaultView)
+	}
 	if status, _ := request(t, app, http.MethodDelete, viewsPath+"/"+v.ID, alice, ""); status != http.StatusNoContent {
 		t.Fatalf("delete = %d, want 204", status)
 	}
 	l = viewsFor(t, app, alice)
 	if len(l.Data.Views) != 0 || l.Data.DefaultViewID != nil {
 		t.Fatalf("list after delete = %+v", l.Data)
+	}
+}
+
+func TestEntryViewsRefuseInvalidConfig(t *testing.T) {
+	app, pool := newApp(t)
+	store := auth.NewStore(pool)
+	alice := tokenForUser(t, store, testdb.User(t, pool, "editor"), nil)
+	good := createView(t, app, alice, `{"name":"Good","config":{"status":"draft"}}`)
+	bad := []string{
+		`{"tag":"x"}`,
+		`{"category":"not-a-uuid"}`,
+		`{"author":"nope"}`,
+		`{"status":"archived"}`,
+		`{"type":"media"}`,
+		`{"sort":"-secret"}`,
+		`{"lang":"English!"}`,
+		`{"q":"` + strings.Repeat("a", 201) + `"}`,
+		`{"unknown":true}`,
+		`{"columns":[{"id":"password","shown":true}]}`,
+		`{"columns":[{"id":"stage","shown":true},{"id":"stage","shown":false}]}`,
+		`{"columns":"stage"}`,
+		`null`,
+	}
+	for _, cfg := range bad {
+		body := `{"name":"Bad","config":` + cfg + `}`
+		if status, out := request(t, app, http.MethodPost, viewsPath, alice, body); status != http.StatusUnprocessableEntity {
+			t.Errorf("create with config %s = %d, want 422: %s", cfg, status, out)
+		}
+		if status, out := request(t, app, http.MethodPut, viewsPath+"/"+good.ID, alice, body); status != http.StatusUnprocessableEntity {
+			t.Errorf("update with config %s = %d, want 422: %s", cfg, status, out)
+		}
+	}
+	if got := viewsFor(t, app, alice).Data.Views; len(got) != 1 || !sameJSON(t, got[0].Config, `{"status":"draft"}`) {
+		t.Fatalf("views after refused writes = %+v, want the good view untouched", got)
+	}
+}
+
+func TestEntryViewsListIsBounded(t *testing.T) {
+	app, pool := newApp(t)
+	store := auth.NewStore(pool)
+	alice := tokenForUser(t, store, testdb.User(t, pool, "editor"), nil)
+	var last viewJSON
+	for i := range 12 {
+		last = createView(t, app, alice, fmt.Sprintf(`{"name":"View %02d","config":{}}`, i))
+	}
+	if status, _ := request(t, app, http.MethodPut, viewsPath+"/default", alice, `{"view_id":"`+last.ID+`"}`); status != http.StatusNoContent {
+		t.Fatalf("set default = %d", status)
+	}
+	get := func(q string) viewList {
+		status, body := request(t, app, http.MethodGet, viewsPath+q, alice, "")
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d: %s", q, status, body)
+		}
+		var l viewList
+		if err := json.Unmarshal(body, &l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	first := get("?limit=5")
+	if len(first.Data.Views) != 5 || first.Data.Total != 12 {
+		t.Fatalf("first page = %d views, total %d, want 5 of 12", len(first.Data.Views), first.Data.Total)
+	}
+	// The default is on the last page, yet the first response resolves it.
+	if first.Data.DefaultView == nil || first.Data.DefaultView.ID != last.ID {
+		t.Fatalf("default_view = %+v, want %s", first.Data.DefaultView, last.ID)
+	}
+	rest := get("?limit=5&offset=10")
+	if len(rest.Data.Views) != 2 || rest.Data.Views[1].ID != last.ID {
+		t.Fatalf("last page = %+v, want the final two views", rest.Data.Views)
+	}
+	if got := len(get("").Data.Views); got != 12 {
+		t.Fatalf("default page returned %d views, want 12", got)
+	}
+	if got := len(get("?limit=100000").Data.Views); got != 12 {
+		t.Fatalf("clamped page returned %d views, want 12", got)
+	}
+	if status, _ := request(t, app, http.MethodGet, viewsPath+"?offset=-1", alice, ""); status != http.StatusBadRequest {
+		t.Fatalf("negative offset = %d, want 400", status)
+	}
+}
+
+func TestEntryColumnsArePerUserAndType(t *testing.T) {
+	app, pool := newApp(t)
+	store := auth.NewStore(pool)
+	alice := tokenForUser(t, store, testdb.User(t, pool, "editor"), nil)
+	bob := tokenForUser(t, store, testdb.User(t, pool, "editor"), nil)
+	readOnly := tokenForUser(t, store, testdb.User(t, pool, "editor"), []string{"entries:read"})
+	cols := func(token, typ string) string {
+		status, body := request(t, app, http.MethodGet, viewsPath+"/columns?type="+typ, token, "")
+		if status != http.StatusOK {
+			t.Fatalf("get columns %s = %d: %s", typ, status, body)
+		}
+		var out struct {
+			Data struct {
+				Columns json.RawMessage `json:"columns"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return string(out.Data.Columns)
+	}
+	mine := `[{"id":"stage","shown":true},{"id":"by","shown":true},{"id":"author","shown":false}]`
+	if status, out := request(t, app, http.MethodPut, viewsPath+"/columns", alice, `{"type":"post","columns":`+mine+`}`); status != http.StatusNoContent {
+		t.Fatalf("put columns = %d: %s", status, out)
+	}
+	if got := cols(alice, "post"); got != mine {
+		t.Fatalf("alice posts = %s, want %s", got, mine)
+	}
+	for _, other := range []struct{ token, typ string }{{alice, "page"}, {alice, "all"}, {bob, "post"}} {
+		if got := cols(other.token, other.typ); got != "[]" {
+			t.Fatalf("columns for %s = %s, want none", other.typ, got)
+		}
+	}
+	for _, body := range []string{`{"type":"media","columns":[]}`, `{"type":"post","columns":[{"id":"x","shown":true}]}`} {
+		if status, _ := request(t, app, http.MethodPut, viewsPath+"/columns", alice, body); status != http.StatusUnprocessableEntity {
+			t.Fatalf("put %s = %d, want 422", body, status)
+		}
+	}
+	if status, _ := request(t, app, http.MethodPut, viewsPath+"/columns", readOnly, `{"type":"post","columns":`+mine+`}`); status != http.StatusForbidden {
+		t.Fatalf("put without preferences:manage_own = %d, want 403", status)
+	}
+	if status, _ := request(t, app, http.MethodPut, viewsPath+"/columns", alice, `{"type":"post","columns":[]}`); status != http.StatusNoContent {
+		t.Fatalf("clear columns = %d", status)
+	}
+	if got := cols(alice, "post"); got != "[]" {
+		t.Fatalf("after clearing = %s, want none", got)
 	}
 }
 
@@ -144,6 +302,55 @@ func TestEntryViewsSharedNeedSettingsManage(t *testing.T) {
 	}
 }
 
+// A token narrows what the administrator behind it may do: without
+// settings:manage it cannot write shared views, and without
+// preferences:manage_own it cannot write any, and the list says so.
+func TestEntryViewsScopedAdministratorToken(t *testing.T) {
+	app, pool := newApp(t)
+	store := auth.NewStore(pool)
+	id := testdb.User(t, pool, "administrator")
+	full := tokenForUser(t, store, id, nil)
+	shared := createView(t, app, full, `{"name":"Team","shared":true,"config":{}}`)
+	personal := createView(t, app, full, `{"name":"Mine","config":{}}`)
+
+	noShare := tokenForUser(t, store, id, []string{"entries:read", "preferences:manage_own"})
+	if status, _ := request(t, app, http.MethodPost, viewsPath, noShare, `{"name":"Team 2","shared":true,"config":{}}`); status != http.StatusForbidden {
+		t.Fatalf("shared create without settings:manage = %d, want 403", status)
+	}
+	if status, _ := request(t, app, http.MethodPut, viewsPath+"/"+shared.ID, noShare, `{"name":"Renamed","config":{}}`); status != http.StatusForbidden {
+		t.Fatalf("shared update without settings:manage = %d, want 403", status)
+	}
+	if status, _ := request(t, app, http.MethodDelete, viewsPath+"/"+shared.ID, noShare, ""); status != http.StatusForbidden {
+		t.Fatalf("shared delete without settings:manage = %d, want 403", status)
+	}
+	l := viewsFor(t, app, noShare).Data
+	if !l.CanSave || l.CanShare {
+		t.Fatalf("capabilities = save %v share %v, want save only", l.CanSave, l.CanShare)
+	}
+	for _, v := range l.Views {
+		if v.CanEdit != !v.Shared {
+			t.Fatalf("view %q shared=%v can_edit=%v, want only the personal one editable", v.Name, v.Shared, v.CanEdit)
+		}
+	}
+	if status, _ := request(t, app, http.MethodPut, viewsPath+"/"+personal.ID, noShare, `{"name":"Mine 2","config":{}}`); status != http.StatusOK {
+		t.Fatalf("personal update = %d, want 200", status)
+	}
+
+	readOnly := tokenForUser(t, store, id, []string{"entries:read", "settings:manage"})
+	l = viewsFor(t, app, readOnly).Data
+	if l.CanSave || l.CanShare {
+		t.Fatalf("capabilities = save %v share %v, want neither", l.CanSave, l.CanShare)
+	}
+	for _, v := range l.Views {
+		if v.CanEdit {
+			t.Fatalf("view %q is editable for a token without preferences:manage_own", v.Name)
+		}
+	}
+	if status, _ := request(t, app, http.MethodDelete, viewsPath+"/"+personal.ID, readOnly, ""); status != http.StatusForbidden {
+		t.Fatalf("personal delete without preferences:manage_own = %d, want 403", status)
+	}
+}
+
 func TestEntryViewsNeedTokenScope(t *testing.T) {
 	app, pool := newApp(t)
 	store := auth.NewStore(pool)
@@ -160,6 +367,20 @@ func TestEntryViewsNeedTokenScope(t *testing.T) {
 	if status, _ := request(t, app, http.MethodPost, viewsPath, readOnly, `{"name":"A","config":{}}`); status != http.StatusForbidden {
 		t.Fatalf("create without preferences:manage_own = %d, want 403", status)
 	}
+}
+
+// sameJSON compares two JSON documents ignoring key order, which jsonb
+// does not keep.
+func sameJSON(t *testing.T, got json.RawMessage, want string) bool {
+	t.Helper()
+	var a, b any
+	if err := json.Unmarshal(got, &a); err != nil {
+		t.Fatalf("response JSON %s: %v", got, err)
+	}
+	if err := json.Unmarshal([]byte(want), &b); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 func tokenForUser(t *testing.T, store *auth.Store, userID uuid.UUID, scopes []string) string {
