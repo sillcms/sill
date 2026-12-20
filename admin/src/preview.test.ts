@@ -5,9 +5,9 @@ import { createPreviewLink, sendLivePreview } from './preview';
 import { mustAt } from './test-utils';
 
 function fakeFetch(status: number, body: unknown) {
-  const calls: { url: string; method?: string | undefined; body: unknown }[] = [];
+  const calls: { url: string; method?: string | undefined; body: unknown; revision?: string | undefined }[] = [];
   const fetcher: Fetcher = async (url, init) => {
-    calls.push({ url, method: init.method, body: JSON.parse(String(init.body)) });
+    calls.push({ url, method: init.method, body: JSON.parse(String(init.body)), revision: new Headers(init.headers).get('X-Live-Preview-Revision') ?? undefined });
     return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   };
   return { calls, fetcher };
@@ -36,11 +36,12 @@ describe('sendLivePreview', () => {
   test('puts the unsaved fields to the entry and returns the frame address', async () => {
     const { calls, fetcher } = fakeFetch(200, { data: { token: 'lp_x', url: 'https://site.test/preview/lp_x/', expires_at: '2026-12-20T10:30:00Z' } });
     const input = { type: 'post' as const, slug: 'hello', lang: 'en', title: 'Unsaved', body: [] };
-    const preview = await sendLivePreview('e1', input, fetcher);
+    const preview = await sendLivePreview('e1', input, 42, fetcher);
     expect(preview.url).toBe('https://site.test/preview/lp_x/');
     const call = mustAt(calls, 0);
     expect(call.url).toBe('/api/v1/admin/entries/e1/live-preview');
     expect(call.method).toBe('PUT');
     expect(call.body).toEqual(input);
+    expect(call.revision).toBe('42');
   });
 });

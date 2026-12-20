@@ -1,10 +1,10 @@
-import { useMutation } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { errorText } from '../api';
 import type { EntryInput } from '../entries';
 import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
+import { createReloader, createSender } from './livePreviewSync';
 
 const PREVIEW_WIDTHS = [
   { key: 'desktop', label: 'Desktop', px: 1280 },
@@ -20,7 +20,16 @@ const SEND_DELAY_MS = 1000;
 // another tab shows the sign-in prompt instead of the last draft.
 const RECHECK_MS = 15_000;
 
+// The draft expires on the server 30 minutes after its last send. While the pane
+// is open it sends again well before that, even when nothing was typed.
+const KEEPALIVE_MS = 5 * 60_000;
+
 const RELOAD_MESSAGE = 'sill:live-preview:reload';
+const ACK_MESSAGE = 'sill:live-preview:ack';
+// The pane repeats a reload request this often, up to RELOAD_TRIES times, then
+// reloads the frame itself.
+const RELOAD_RETRY_MS = 600;
+const RELOAD_TRIES = 4;
 
 // The framed page may run scripts but must not reach the admin. With the site
 // on another origin, the same-origin flag lets the theme load its fonts and
@@ -46,25 +55,69 @@ export function LivePreview({
   // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
   const [url, setUrl] = useState<string | null>(null);
+  const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const urlRef = useRef<string | null>(null);
+  // Whether the frame has finished loading, and whether a draft arrived while it was still loading.
+  const loadedRef = useRef(false);
+  const reloadAfterLoadRef = useRef(false);
+  const lastSentRef = useRef<EntryInput | null>(null);
 
-  const reloadFrame = () => frameRef.current?.contentWindow?.postMessage(RELOAD_MESSAGE, '*');
+  const reloaderRef = useRef<ReturnType<typeof createReloader> | null>(null);
+  const senderRef = useRef<ReturnType<typeof createSender<EntryInput, { url: string }>> | null>(null);
 
-  const send = useMutation({
-    mutationFn: (input: EntryInput) => sendLivePreview(entryId, input),
-    meta: { errorToast: false },
-    onSuccess: (preview) => {
-      if (preview.url === url) reloadFrame();
-      else setUrl(preview.url);
-    },
-  });
+  // The first draft goes at once; later ones wait for typing to pause.
+  const sent = useRef(false);
+
+  useEffect(() => {
+    const reloader = createReloader({
+      post: () => frameRef.current?.contentWindow?.postMessage(RELOAD_MESSAGE, '*'),
+      hardReload: () => {
+        if (frameRef.current && urlRef.current) frameRef.current.setAttribute('src', urlRef.current);
+      },
+      retryMs: RELOAD_RETRY_MS,
+      maxTries: RELOAD_TRIES,
+    });
+    reloaderRef.current = reloader;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data === ACK_MESSAGE && event.source === frameRef.current?.contentWindow) reloader.ack();
+    };
+    window.addEventListener('message', onMessage);
+    const sender = createSender<EntryInput, { url: string }>({
+      send: (input, revision) => sendLivePreview(entryId, input, revision),
+      onStart: () => setState((prev) => ({ ...prev, pending: true })),
+      onSuccess: (preview, input) => {
+        lastSentRef.current = input;
+        setState({ pending: false, error: null });
+        if (preview.url !== urlRef.current) {
+          urlRef.current = preview.url;
+          loadedRef.current = false;
+          setUrl(preview.url);
+        } else if (loadedRef.current) {
+          loadedRef.current = false;
+          reloader.request();
+        } else {
+          // Still loading: the document may have been fetched before this draft arrived.
+          reloadAfterLoadRef.current = true;
+        }
+      },
+      onError: (error) => setState({ pending: false, error }),
+    });
+    senderRef.current = sender;
+    return () => {
+      window.removeEventListener('message', onMessage);
+      reloader.cancel();
+      sender.dispose();
+      senderRef.current = null;
+      reloaderRef.current = null;
+      sent.current = false;
+    };
+  }, [entryId]);
 
   const sendNow = useEffectEvent(() => {
     const input = read();
-    if (input) send.mutate(input);
+    if (input) senderRef.current?.submit(input);
   });
-  // The first draft goes at once; later ones wait for typing to pause.
-  const sent = useRef(false);
   useEffect(() => {
     if (!sent.current) {
       sent.current = true;
@@ -75,11 +128,38 @@ export function LivePreview({
     return () => window.clearTimeout(timer);
   }, [changes]);
 
+  // Sends the last good draft again so it does not expire, even while the form
+  // has an error and nothing new can be read.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const input = read() ?? lastSentRef.current;
+      if (input) senderRef.current?.submit(input);
+    }, KEEPALIVE_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Reloads the frame now and then, so a session that ended in another tab
+  // shows the sign-in prompt instead of the last draft, and a frame that
+  // failed to load tries again.
   useEffect(() => {
     if (!url) return;
-    const timer = window.setInterval(reloadFrame, RECHECK_MS);
+    const timer = window.setInterval(() => {
+      loadedRef.current = false;
+      reloaderRef.current?.request();
+    }, RECHECK_MS);
     return () => window.clearInterval(timer);
   }, [url]);
+
+  const onFrameLoad = () => {
+    loadedRef.current = true;
+    if (reloadAfterLoadRef.current) {
+      reloadAfterLoadRef.current = false;
+      loadedRef.current = false;
+      reloaderRef.current?.request();
+    }
+  };
+
+  const failed = state.error !== null;
 
   const px = PREVIEW_WIDTHS.find((w) => w.key === width)?.px ?? 1280;
 
@@ -97,7 +177,7 @@ export function LivePreview({
           ))}
         </div>
         <span className="ed-live-state" role="status">
-          {send.isError ? `Not updated: ${errorText(send.error)}` : send.isPending ? 'Updating…' : ''}
+          {failed ? `Not updated: ${errorText(state.error)}` : state.pending ? 'Updating…' : ''}
         </span>
         <IconButton label="Close preview" onClick={onClose}>
           <X size={16} aria-hidden />
@@ -111,11 +191,12 @@ export function LivePreview({
             data-width={width}
             title={`Preview at ${px} px wide`}
             src={url}
+            onLoad={onFrameLoad}
             sandbox={frameSandbox(url, window.location.origin)}
             referrerPolicy="no-referrer"
           />
         ) : (
-          <p className="ed-muted ed-live-empty">{send.isError ? 'The preview could not be drawn.' : 'Drawing the preview…'}</p>
+          <p className="ed-muted ed-live-empty">{failed ? 'The preview could not be drawn.' : 'Drawing the preview…'}</p>
         )}
       </div>
     </section>

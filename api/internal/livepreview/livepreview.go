@@ -21,22 +21,47 @@ import (
 // can tell one from a share link's token.
 const TokenPrefix = "lp_"
 
-// TTL is how long a draft opens after its last update. The editor sends a
-// fresh copy while the pane is open, so only an abandoned pane runs out.
+// TTL is how long a draft opens after its last update. The editor's pane
+// resends its draft well inside this while it is open, so only an abandoned
+// pane runs out.
 const TTL = 30 * time.Minute
 
-// maxDrafts bounds memory: one signed-in editor holds one draft per entry.
-const maxDrafts = 1000
+// Limits on what the store holds in memory. A draft over MaxDraftBytes is
+// refused. A session holds at most MaxSessionDrafts drafts, and the store at
+// most MaxTotalBytes. When a session reaches either limit its own oldest
+// drafts go first; another session's drafts are never evicted.
+const (
+	MaxDraftBytes    = 512 << 10
+	MaxSessionDrafts = 20
+	MaxTotalBytes    = 64 << 20
+)
 
-// ErrNotFound means no draft has the token, or it has run out.
-var ErrNotFound = errors.New("live preview not found")
+// sweepEvery is how often expired drafts are reclaimed while any are held.
+const sweepEvery = time.Minute
+
+var (
+	// ErrNotFound means no draft has the token, or it has run out.
+	ErrNotFound = errors.New("live preview not found")
+	// ErrTooLarge means the draft is over MaxDraftBytes.
+	ErrTooLarge = errors.New("live preview draft is too large")
+	// ErrFull means the store's byte budget has no room even after dropping the
+	// sender's own older drafts.
+	ErrFull = errors.New("live preview store is full")
+)
 
 // Draft is one editor's unsaved copy of an entry.
 type Draft struct {
 	EntryID   uuid.UUID
 	SessionID uuid.UUID
+	UserID    uuid.UUID
 	Input     content.Input
 	ExpiresAt time.Time
+	// Revision is the pane's counter for the update that wrote this draft.
+	Revision int64
+
+	size    int
+	updated time.Time
+	token   string
 }
 
 type key struct {
@@ -50,6 +75,8 @@ type Store struct {
 	now    func() time.Time
 	drafts map[string]*Draft
 	tokens map[key]string
+	bytes  int
+	timer  *time.Timer
 }
 
 // NewStore returns an empty store.
@@ -62,39 +89,97 @@ func IsToken(token string) bool {
 	return strings.HasPrefix(token, TokenPrefix)
 }
 
-// Put saves the session's draft of the entry and returns its token. The same
-// session and entry keep one token, so the editor's frame keeps its address
-// and reloads in place.
-func (s *Store) Put(sessionID, entryID uuid.UUID, in content.Input) (string, time.Time, error) {
+// Put saves the session's draft of the entry and returns its token. size is
+// the length of the request body the draft came from. The same session and
+// entry keep one token, so the editor's frame keeps its address and reloads in
+// place. A revision older than the one the store holds is ignored: a slow
+// earlier request cannot put older text over a newer draft, and the held
+// draft's token is returned.
+func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size int, revision int64) (string, time.Time, error) {
+	if size > MaxDraftBytes {
+		return "", time.Time{}, ErrTooLarge
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	s.sweep(now)
 	k := key{session: sessionID, entry: entryID}
-	expires := now.Add(TTL)
 	if token, ok := s.tokens[k]; ok {
-		s.drafts[token] = &Draft{EntryID: entryID, SessionID: sessionID, Input: in, ExpiresAt: expires}
-		return token, expires, nil
+		held := s.drafts[token]
+		if revision < held.Revision {
+			return token, held.ExpiresAt, nil
+		}
+		s.bytes += size - held.size
+		held.Input, held.size, held.Revision = in, size, revision
+		held.ExpiresAt, held.updated = now.Add(TTL), now
+		s.makeRoom(sessionID, token, false, 0)
+		if s.bytes > MaxTotalBytes {
+			s.drop(token)
+			return "", time.Time{}, ErrFull
+		}
+		return token, held.ExpiresAt, nil
 	}
-	if len(s.drafts) >= maxDrafts {
-		return "", time.Time{}, errors.New("live preview store is full")
+	if !s.makeRoom(sessionID, "", true, size) {
+		return "", time.Time{}, ErrFull
 	}
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", time.Time{}, err
 	}
 	token := TokenPrefix + hex.EncodeToString(random[:])
-	s.drafts[token] = &Draft{EntryID: entryID, SessionID: sessionID, Input: in, ExpiresAt: expires}
+	d := &Draft{
+		EntryID: entryID, SessionID: sessionID, UserID: userID, Input: in,
+		ExpiresAt: now.Add(TTL), Revision: revision, size: size, updated: now, token: token,
+	}
+	s.drafts[token] = d
 	s.tokens[k] = token
-	return token, expires, nil
+	s.bytes += size
+	s.arm()
+	return token, d.ExpiresAt, nil
 }
 
-// Open returns the draft for token, or ErrNotFound.
+// makeRoom evicts the session's oldest drafts, never keep's, until the session
+// is under its draft cap with room for one more draft of the given size when
+// adding and the store is under its byte budget. It reports
+// whether there is room.
+func (s *Store) makeRoom(sessionID uuid.UUID, keep string, adding bool, size int) bool {
+	extra := 0
+	if adding {
+		extra = 1
+	}
+	for {
+		var count int
+		var oldest *Draft
+		for _, d := range s.drafts {
+			if d.SessionID != sessionID {
+				continue
+			}
+			count++
+			if d.token != keep && (oldest == nil || d.updated.Before(oldest.updated)) {
+				oldest = d
+			}
+		}
+		if count+extra <= MaxSessionDrafts && s.bytes+size <= MaxTotalBytes {
+			return true
+		}
+		if oldest == nil {
+			return false
+		}
+		s.drop(oldest.token)
+	}
+}
+
+// Open returns the draft for token, or ErrNotFound. An expired draft is
+// dropped on the spot.
 func (s *Store) Open(token string) (Draft, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.drafts[token]
-	if !ok || !s.now().Before(d.ExpiresAt) {
+	if !ok {
+		return Draft{}, ErrNotFound
+	}
+	if !s.now().Before(d.ExpiresAt) {
+		s.drop(token)
 		return Draft{}, ErrNotFound
 	}
 	return *d, nil
@@ -107,6 +192,44 @@ func (s *Store) Forget(token string) {
 	s.drop(token)
 }
 
+// ForgetSession drops every draft the user's session sent. Sign-out and
+// revoking a session call it; a session id that is not the user's drops nothing.
+func (s *Store) ForgetSession(userID, sessionID uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for token, d := range s.drafts {
+		if d.SessionID == sessionID && d.UserID == userID {
+			s.drop(token)
+		}
+	}
+}
+
+// ForgetUserExcept drops the drafts of every session of the user but keep.
+// Signing out the user's other sessions calls it.
+func (s *Store) ForgetUserExcept(userID, keep uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for token, d := range s.drafts {
+		if d.UserID == userID && d.SessionID != keep {
+			s.drop(token)
+		}
+	}
+}
+
+// Sweep drops every expired draft.
+func (s *Store) Sweep() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweep(s.now())
+}
+
+// Stats reports how many drafts and bytes the store holds.
+func (s *Store) Stats() (drafts, bytes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.drafts), s.bytes
+}
+
 func (s *Store) sweep(now time.Time) {
 	for token, d := range s.drafts {
 		if !now.Before(d.ExpiresAt) {
@@ -115,11 +238,29 @@ func (s *Store) sweep(now time.Time) {
 	}
 }
 
+// arm schedules the next sweep unless one is waiting. The timer stops itself
+// when the store is empty, so an idle store runs nothing.
+func (s *Store) arm() {
+	if s.timer != nil {
+		return
+	}
+	s.timer = time.AfterFunc(sweepEvery, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.timer = nil
+		s.sweep(s.now())
+		if len(s.drafts) > 0 {
+			s.arm()
+		}
+	})
+}
+
 func (s *Store) drop(token string) {
 	d, ok := s.drafts[token]
 	if !ok {
 		return
 	}
+	s.bytes -= d.size
 	delete(s.drafts, token)
 	delete(s.tokens, key{session: d.SessionID, entry: d.EntryID})
 }

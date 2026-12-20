@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -10,6 +11,9 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/livepreview"
 )
+
+// LivePreviewRevisionHeader carries the pane's send counter.
+const LivePreviewRevisionHeader = "X-Live-Preview-Revision"
 
 type livePreview struct {
 	Token     string    `json:"token"`
@@ -44,6 +48,9 @@ func registerLivePreviewRoutes(adm fiber.Router, d Deps) {
 		if !canLivePreview(u, e) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
+		if len(c.Body()) > livepreview.MaxDraftBytes {
+			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "the draft is too large for a live preview")
+		}
 		in, err := bindEntryInput(c)
 		if err != nil {
 			return err
@@ -51,7 +58,13 @@ func registerLivePreviewRoutes(adm fiber.Router, d Deps) {
 		if _, err := content.WithDraft(e, in); err != nil {
 			return err
 		}
-		token, expires, err := d.LivePreviews.Put(sess.ID, id, in)
+		// The pane numbers its sends; a missing or bad number counts as 0, which
+		// never replaces a draft that carries one.
+		revision, _ := strconv.ParseInt(c.Get(LivePreviewRevisionHeader), 10, 64)
+		token, expires, err := d.LivePreviews.Put(sess.ID, u.ID, id, in, len(c.Body()), revision)
+		if errors.Is(err, livepreview.ErrFull) {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "live preview is busy; try again shortly")
+		}
 		if err != nil {
 			return err
 		}

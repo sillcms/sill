@@ -41,9 +41,13 @@ export function revokePreviewLink(entryId: string, linkId: string) {
 export type LivePreview = components['schemas']['LivePreview'];
 
 // Sends the editor's unsaved fields to the live preview. Nothing is saved; the
-// same session and entry keep one address, so the frame reloads in place.
-export function sendLivePreview(entryId: string, input: EntryInput, fetcher?: Fetcher) {
-  return api<{ data: LivePreview }>(`/entries/${entryId}/live-preview`, { method: 'PUT', body: JSON.stringify(input) }, fetcher).then(
-    (r) => r.data,
-  );
+// same session and entry keep one address, so the frame reloads in place. The
+// revision grows with every send from a pane; the server ignores one older than
+// the draft it holds, so a slow request cannot put older text over newer.
+export function sendLivePreview(entryId: string, input: EntryInput, revision: number, fetcher?: Fetcher) {
+  return api<{ data: LivePreview }>(
+    `/entries/${entryId}/live-preview`,
+    { method: 'PUT', body: JSON.stringify(input), headers: { 'X-Live-Preview-Revision': String(revision) } },
+    fetcher,
+  ).then((r) => r.data);
 }
