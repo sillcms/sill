@@ -17,6 +17,7 @@ GET /api/public/v1/terms 1
 GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries 1
 GET /api/public/v1/terms/:taxonomy/:lang/:slug 1
 GET /api/public/v1/menus/:location/:lang 1
+GET /api/public/v1/globals/:lang 1
 GET /api/public/v1/openapi.json 1
 GET /api/public/v1 1
 GET /api/v1/admin/password-reset/requirements 1
@@ -55,6 +56,9 @@ GET /api/v1/admin/media/:id/usage 2
 GET /api/v1/admin/media/:id/translations/:lang 2
 GET /api/v1/admin/menus 2
 GET /api/v1/admin/menus/:id 2
+GET /api/v1/admin/globals 2
+GET /api/v1/admin/globals/:id 2
+GET /api/v1/admin/globals/:id/usage 2
 GET /api/v1/admin/terms 2
 GET /api/v1/admin/terms/:id 2
 GET /api/v1/admin/entries/:id/terms 2
@@ -128,6 +132,7 @@ HEAD /api/public/v1/terms 1
 HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries 1
 HEAD /api/public/v1/terms/:taxonomy/:lang/:slug 1
 HEAD /api/public/v1/menus/:location/:lang 1
+HEAD /api/public/v1/globals/:lang 1
 HEAD /api/public/v1/openapi.json 1
 HEAD /api/public/v1 1
 HEAD /api/v1/admin 1
@@ -176,6 +181,7 @@ POST /api/v1/admin/media/folders 2
 POST /api/v1/admin/media/move 2
 POST /api/v1/admin/menus/:location/:lang 2
 POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang 2
+POST /api/v1/admin/globals 2
 POST /api/v1/admin/terms/move 2
 POST /api/v1/admin/terms/bulk-delete 2
 POST /api/v1/admin/terms/bulk-translate 2
@@ -243,6 +249,7 @@ PUT /api/v1/admin/entries/:id/live-preview 3
 PUT /api/v1/admin/media/:id/file 2
 PUT /api/v1/admin/media/:id/translations/:lang 2
 PUT /api/v1/admin/menus/:location/:lang 2
+PUT /api/v1/admin/globals/:id 2
 PUT /api/v1/admin/terms/:id 2
 PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
@@ -272,6 +279,7 @@ DELETE /api/v1/admin/entries/:id/preview-links/:linkId 2
 DELETE /api/v1/admin/media/folders/:id 2
 DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
+DELETE /api/v1/admin/globals/:id 2
 DELETE /api/v1/admin/terms/:id 2
 DELETE /api/v1/admin/backups/:id 2
 DELETE /api/v1/admin/webhooks/:id 2

@@ -60,6 +60,9 @@ export type Redirect = {
 export type MenuItem = { label: string; href?: string; new_tab: boolean; children?: MenuItem[] };
 export type Menu = { id?: string; location: string; lang: string; name: string; items: MenuItem[] };
 export type PTSpan = { _type: "span"; text: string; marks?: string[] };
+// An inserted global: names the global by key; lib/globals.ts puts its current
+// value in place before the body is rendered.
+export type PTGlobalRef = { _type: "global"; _key?: string; key: string };
 export type PTBlock = {
   _type: string;
   _key?: string;
@@ -75,7 +78,7 @@ export type PTBlock = {
   style?: string;
   listItem?: "bullet" | "number";
   level?: number;
-  children?: PTSpan[];
+  children?: (PTSpan | PTGlobalRef)[];
   markDefs?: { _key: string; _type: string; href?: string }[];
   code?: string;
   language?: string;
@@ -159,6 +162,9 @@ export const entriesPage = async (lang: string, type: string, limit: number, off
 
 export const menu = async (location: string, lang: string) =>
   (await getOptional<{ data: Menu }>(`/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
+// Public globals by key in one language; an inactive language has none.
+export const globalValues = async (lang: string): Promise<Record<string, unknown>> =>
+  (await getOptional<{ data: Record<string, unknown> }>(`/globals/${esc(lang)}`))?.data ?? {};
 export const redirects = async () => (await get<{ data: Redirect[] }>("/redirects")).data;
 
 // The front door sends its site key with each render; passing it on marks the

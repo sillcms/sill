@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query';
 import { type Editor, Extension } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
+import { type Global, globalsQuery, pickableGlobals, pickerSummary } from '../globals';
 import {
   activeBlockType,
   applyTextType,
@@ -18,6 +20,7 @@ import type { ReviewThread, ThreadAnchor } from '../review';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Choice';
 import { Dialog, Tooltip } from '../ui/Overlay';
+import { LoadError } from '../ui/Page';
 import { Select } from '../ui/Select';
 import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor, threadAt } from './comments';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
@@ -77,6 +80,7 @@ export function BodyEditor({
   const [slash, setSlash] = useState<Slash | null>(null);
   const dismissedAt = useRef<string | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
+  const [globalOpen, setGlobalOpen] = useState(false);
   const [imageDialog, setImageDialog] = useState<{ mode: 'insert' | 'edit'; attrs: ImageAttrs } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -290,6 +294,9 @@ export function BodyEditor({
         <button type="button" tabIndex={-1} aria-pressed={state.link} onClick={() => setLinkOpen(true)}>
           Link
         </button>
+        <button type="button" tabIndex={-1} aria-haspopup="dialog" onClick={() => setGlobalOpen(true)}>
+          Global value
+        </button>
         <button
           type="button"
           tabIndex={-1}
@@ -403,6 +410,22 @@ export function BodyEditor({
           else chain.setMark(MARK.link, { key: editor.getAttributes(MARK.link).key ?? null, href }).run();
         }}
       />
+      {globalOpen && (
+        <GlobalDialog
+          onClose={() => {
+            setGlobalOpen(false);
+            editor.commands.focus();
+          }}
+          onPick={(global) => {
+            setGlobalOpen(false);
+            editor
+              .chain()
+              .focus()
+              .insertContent({ type: NODE.global, attrs: { key: null, global: global.key } })
+              .run();
+          }}
+        />
+      )}
       <ImageDialog
         state={imageDialog}
         onClose={() => {
@@ -417,6 +440,40 @@ export function BodyEditor({
         }}
       />
     </div>
+  );
+}
+
+// Mounted only while open, so the globals list is fetched only when needed.
+function GlobalDialog({ onClose, onPick }: { onClose: () => void; onPick: (global: Global) => void }) {
+  const { data: all, isPending, isError, refetch } = useQuery(globalsQuery);
+  const data = all && pickableGlobals(all);
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      size="sm"
+      title="Insert a global value"
+      description="The page shows the global's current value, so a later change in Settings, Globals updates every page that uses it."
+      footer={<Button onClick={onClose}>Cancel</Button>}
+    >
+      {isPending && <p className="ui-help">Loading globals…</p>}
+      {isError && <LoadError what="globals" onRetry={() => void refetch()} />}
+      {data && data.length === 0 && <p className="ui-help">No globals yet. An administrator adds them in Settings, Globals.</p>}
+      {data && data.length > 0 && (
+        <ul className="global-pick">
+          {data.map((global) => (
+            <li key={global.id}>
+              <button type="button" className="global-pick-item" onClick={() => onPick(global)}>
+                <span>{global.label}</span>
+                <span className="ui-help">{pickerSummary(global) || 'No value yet'}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
   );
 }
 

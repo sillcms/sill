@@ -1794,6 +1794,46 @@ button.ed-seo-check:focus-visible {
   }
 }
 
+.global-pick {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.global-pick-item {
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  gap: 2px;
+  inline-size: 100%;
+  block-size: auto;
+  white-space: normal;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.global-pick-item > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.global-pick-item:hover {
+  background: var(--muted);
+}
+
+.global-pick-item:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 1px;
+}
+
 /* Live preview: the draft in the site's theme beside the fields. The frame
    keeps the chosen device width and scrolls inside the pane. */
 .ed-top-live[aria-pressed='true'] {

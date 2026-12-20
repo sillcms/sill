@@ -154,6 +154,31 @@ const PtLink = Mark.create({
   },
 });
 
+// A global value inserted in text: one atomic piece that names the global, so
+// typing or formatting cannot split it or change its text. The editor shows
+// the key; the site shows the current value.
+const PtGlobal = Node.create({
+  name: NODE.global,
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  marks: '',
+  addAttributes() {
+    return { key: stored(), global: { default: null, rendered: false }, rest: stored({}), order: stored() };
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-global]', getAttrs: (el) => ({ global: el.getAttribute('data-global') }) }];
+  },
+  renderHTML({ node }) {
+    const key = String(node.attrs.global);
+    return ['span', { class: 'pt-global', 'data-global': key, title: `Global value: ${key}` }, key];
+  },
+  renderText({ node }) {
+    return `{${String(node.attrs.global)}}`;
+  },
+});
+
 const PtAnnotation = Mark.create({
   name: MARK.annotation,
   excludes: '',
@@ -217,6 +242,7 @@ export function ptExtensions(sectionView: NodeViewRenderer | null = null): Exten
     PtCode,
     PtSpan,
     PtLink,
+    PtGlobal,
     PtAnnotation,
     PtDecorator,
   ];

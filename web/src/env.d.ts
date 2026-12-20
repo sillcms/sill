@@ -32,5 +32,7 @@ declare namespace App {
   interface Locals {
     /** The AI usage of the entry this response rendered; the middleware sets its Content-Signal from it. */
     entryAIUsage?: import("./lib/aipolicy").EntryAIUsage | undefined;
+    /** Globals fetched for this request, by language, shared by the route and its layout (lib/globals.ts). */
+    globals?: Map<string, Promise<Record<string, unknown>>>;
   }
 }

@@ -562,6 +562,45 @@
           }
         }
       }
+    },
+    "/globals/{lang}": {
+      "get": {
+        "operationId": "getGlobals",
+        "summary": "Read the public globals in one language",
+        "description": "Maps each public global's key to its value in lang, or in the default language when lang has none. A global with no value is left out.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LangPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Global values by key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
     }
   },
   "components": {
