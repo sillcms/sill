@@ -145,9 +145,14 @@ func (s *Store) List(ctx context.Context, a Actor, limit, offset int) (List, err
 		return List{}, fmt.Errorf("load default entry view: %w", err)
 	}
 	if out.DefaultViewID != nil {
+		// A default the caller can no longer see is simply not resolved; any
+		// other failure is real.
 		v, err := s.Get(ctx, a, *out.DefaultViewID)
-		if err == nil {
+		switch {
+		case err == nil:
 			out.DefaultView = &v
+		case !errors.Is(err, db.ErrNotFound):
+			return List{}, err
 		}
 	}
 	return out, nil
