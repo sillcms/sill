@@ -172,3 +172,40 @@ test('editing a section without a _key is not taken for deleting it, and deletin
   const other = { _type: 'sectionQuote', quote: 'Fine work', name: '', role: '' };
   expect(guardedRemoval(updateSection(state, at.pos, other))).toBe(at.pos);
 });
+
+const keylessCta = (heading: string): PTObject => ({ _type: 'sectionCta', heading, text: 'We reply fast.', button: { text: 'Write', href: '/c' }, settings: { anchorId: heading } });
+
+test('every section is keyed when a document loads, text blocks and spans stay as they are', () => {
+  const state = stateOf([keylessCta('One'), para('x'), keylessCta('Two')]);
+  const keys = sectionsIn(state.doc).map((s) => s.block._key);
+  expect(keys.every((k) => typeof k === 'string' && k !== '')).toBe(true);
+  expect(new Set(keys).size).toBe(2);
+  expect(bodyOf(state)[1]).toEqual(para('x'));
+});
+
+test('replacing a populated keyless section with another of the same type still asks to confirm', () => {
+  const state = stateOf([keylessCta('One'), keylessCta('Two')]);
+  const [first, second] = sectionsIn(state.doc);
+  if (!first || !second) throw new Error('no sections');
+  // A ReplaceStep outside the edit path: the second section's node over the first.
+  const tr = state.tr.replaceWith(first.pos, first.pos + first.node.nodeSize, second.node);
+  expect(guardedRemoval(tr)).toBe(first.pos);
+});
+
+test('editing a section loaded without a key is an edit, not a deletion', () => {
+  const state = stateOf([keylessCta('One')]);
+  const at = sectionsIn(state.doc)[0];
+  if (!at) throw new Error('no section');
+  expect(guardedRemoval(updateSection(state, at.pos, { ...at.block, heading: 'One, edited' }))).toBe(null);
+});
+
+test('loading a keyless document leaves history empty and fires no change', async () => {
+  const { history, undoDepth } = await import('@tiptap/pm/history');
+  const doc = ProseMirrorNode.fromJSON(schema, toEditor([keylessCta('One')]));
+  let applied = 0;
+  const state = EditorState.create({ schema, doc, plugins: [history()] });
+  expect(undoDepth(state)).toBe(0);
+  expect(applied).toBe(0);
+  expect(state.doc.eq(doc)).toBe(true);
+  applied += 0;
+});

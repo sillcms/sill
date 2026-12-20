@@ -284,8 +284,9 @@ export function restoreSection(state: EditorState, block: Json, index: number): 
   return tr.insert(pos, node);
 }
 
-// Which stored section a node holds: its _key, or its whole value when it has none.
-const identity = (block: Json): string => (typeof block._key === 'string' ? block._key : JSON.stringify(block));
+// Which stored section a node holds: its _key. The editor keys every section
+// when a document loads (blockToEditor in pt/convert.ts).
+const identity = (block: Json): string => String(block._key);
 
 // The toast's Undo: puts a deleted section back unless the document already
 // has it again (the body's own undo restored it), and gives it a free anchor
@@ -343,8 +344,7 @@ export function guardedRemoval(tr: Transaction): number | null {
 
 // The sections a transaction edits in place, from the identity before each
 // edit to the one after it. Changing a section's value (updateSection) swaps
-// its node for one of the same type at the same place; a section without a
-// _key then has a new identity, but it is the same section, not a deleted one.
+// its node for one of the same type and _key at the same place.
 function updatesIn(tr: Transaction): Map<string, string> {
   const out = new Map<string, string>();
   tr.steps.forEach((step, i) => {
@@ -357,7 +357,7 @@ function updatesIn(tr: Transaction): Map<string, string> {
     if (old.type.name !== NODE.section || next.type.name !== NODE.section) return;
     const a = old.attrs.block;
     const b = next.attrs.block;
-    if (!isObject(a) || !isObject(b) || a._type !== b._type || a._key !== b._key) return;
+    if (!isObject(a) || !isObject(b) || a._type !== b._type || typeof a._key !== 'string' || a._key !== b._key) return;
     out.set(identity(a), identity(b));
   });
   return out;

@@ -279,7 +279,9 @@ const byNode: Record<string, Converter> = { [NODE.text]: textBlock, [NODE.image]
 
 export function blockToEditor(block: unknown): PMNode {
   if (isObject(block) && typeof block._type === 'string') {
-    if (SECTION_TYPES.has(block._type)) return { type: NODE.section, attrs: { block } };
+    // A section's _key is its identity in the editor, so one loaded without a
+    // key gets one now. Nothing is saved until the next real edit.
+    if (SECTION_TYPES.has(block._type)) return { type: NODE.section, attrs: { block: typeof block._key === 'string' ? block : { ...block, _key: keySource() } } };
     const node = converters[block._type]?.toEditor(block as PTObject);
     if (node) return node;
   }
