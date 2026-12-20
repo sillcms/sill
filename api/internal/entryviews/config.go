@@ -3,6 +3,7 @@ package entryviews
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -42,6 +43,30 @@ type Config struct {
 	Columns  []Column   `json:"columns,omitempty"`
 }
 
+// UnmarshalJSON takes a column only as {"id": string, "shown": bool}: both
+// keys present, neither null, nothing else. A missing shown must not quietly
+// become a hidden column.
+func (c *Column) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil || raw == nil {
+		return errors.New("a column must be an object")
+	}
+	id, okID := raw["id"]
+	shown, okShown := raw["shown"]
+	if len(raw) != 2 || !okID || !okShown {
+		return errors.New(`a column must have exactly the keys "id" and "shown"`)
+	}
+	var out struct {
+		ID    *string `json:"id"`
+		Shown *bool   `json:"shown"`
+	}
+	if json.Unmarshal(id, &out.ID) != nil || out.ID == nil || json.Unmarshal(shown, &out.Shown) != nil || out.Shown == nil {
+		return errors.New("a column id must be a string and shown a boolean")
+	}
+	c.ID, c.Shown = *out.ID, *out.Shown
+	return nil
+}
+
 func invalid(field, format string, args ...any) error {
 	return ValidationError{Msg: fmt.Sprintf(format, args...), Field: field}
 }
@@ -70,6 +95,17 @@ func ParseConfig(raw json.RawMessage) (Config, error) {
 	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return c, invalid("config", "config must be a JSON object")
+	}
+	// A null filter would decode as an absent one; refuse it so what is
+	// stored is exactly what was sent.
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		return c, invalid("config", "config must be a JSON object")
+	}
+	for k, v := range keys {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return c, invalid("config."+k, "%s must not be null; leave it out instead", k)
+		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

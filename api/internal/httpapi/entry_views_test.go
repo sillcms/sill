@@ -158,6 +158,17 @@ func TestEntryViewsRefuseInvalidConfig(t *testing.T) {
 		`{"columns":[{"id":"stage","shown":true},{"id":"stage","shown":false}]}`,
 		`{"columns":"stage"}`,
 		`null`,
+		`{"columns":[{"id":"author"}]}`,
+		`{"columns":[{"shown":true}]}`,
+		`{"columns":[{"id":"author","shown":null}]}`,
+		`{"columns":[{"id":null,"shown":true}]}`,
+		`{"columns":[{"id":"author","shown":"yes"}]}`,
+		`{"columns":[{"id":"author","shown":true,"width":3}]}`,
+		`{"columns":[null]}`,
+		`{"columns":null}`,
+		`{"status":null}`,
+		`{"author":null}`,
+		`{"q":null}`,
 	}
 	for _, cfg := range bad {
 		body := `{"name":"Bad","config":` + cfg + `}`
@@ -207,11 +218,16 @@ func TestEntryViewsListIsBounded(t *testing.T) {
 	if len(rest.Data.Views) != 2 || rest.Data.Views[1].ID != last.ID {
 		t.Fatalf("last page = %+v, want the final two views", rest.Data.Views)
 	}
-	if got := len(get("").Data.Views); got != 12 {
-		t.Fatalf("default page returned %d views, want 12", got)
+	// More visible views than either bound, so both bounds must cut the page.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entry_views (name, config)
+		SELECT 'Shared ' || lpad(i::text, 3, '0'), '{}' FROM generate_series(1, 108) i`); err != nil {
+		t.Fatal(err)
 	}
-	if got := len(get("?limit=100000").Data.Views); got != 12 {
-		t.Fatalf("clamped page returned %d views, want 12", got)
+	if l := get(""); len(l.Data.Views) != 50 || l.Data.Total != 120 {
+		t.Fatalf("default page = %d of %d views, want 50 of 120", len(l.Data.Views), l.Data.Total)
+	}
+	if l := get("?limit=100000"); len(l.Data.Views) != 100 || l.Data.Total != 120 {
+		t.Fatalf("clamped page = %d of %d views, want 100 of 120", len(l.Data.Views), l.Data.Total)
 	}
 	if status, _ := request(t, app, http.MethodGet, viewsPath+"?offset=-1", alice, ""); status != http.StatusBadRequest {
 		t.Fatalf("negative offset = %d, want 400", status)
@@ -254,6 +270,13 @@ func TestEntryColumnsArePerUserAndType(t *testing.T) {
 	for _, body := range []string{`{"type":"media","columns":[]}`, `{"type":"post","columns":[{"id":"x","shown":true}]}`} {
 		if status, _ := request(t, app, http.MethodPut, viewsPath+"/columns", alice, body); status != http.StatusUnprocessableEntity {
 			t.Fatalf("put %s = %d, want 422", body, status)
+		}
+	}
+	// A column without shown, or with a null, is a malformed body, not a
+	// hidden column.
+	for _, body := range []string{`{"type":"post","columns":[{"id":"author"}]}`, `{"type":"post","columns":[{"id":"author","shown":null}]}`} {
+		if status, _ := request(t, app, http.MethodPut, viewsPath+"/columns", alice, body); status != http.StatusBadRequest {
+			t.Fatalf("put %s = %d, want 400", body, status)
 		}
 	}
 	if status, _ := request(t, app, http.MethodPut, viewsPath+"/columns", readOnly, `{"type":"post","columns":`+mine+`}`); status != http.StatusForbidden {
