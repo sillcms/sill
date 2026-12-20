@@ -21,8 +21,9 @@ const dial = phone.replace(/[^\d+]/g, "");
     {(address || phone || email) && (
       <address class="site-globals-contact">
         {address && <span class="site-globals-address">{address}</span>}
-        {phone && (dial ? <a href={`tel:${dial}`}>{phone}</a> : <span>{phone}</span>)}
-        {email && <a href={safeHref(`mailto:${email}`)}>{email}</a>}
+        {/* Digits and addresses read left to right on a right-to-left page too. */}
+        {phone && (dial ? <a href={`tel:${dial}`} dir="ltr">{phone}</a> : <span dir="ltr">{phone}</span>)}
+        {email && <a href={safeHref(`mailto:${email}`)} dir="ltr">{email}</a>}
       </address>
     )}
     {social.length > 0 && (
