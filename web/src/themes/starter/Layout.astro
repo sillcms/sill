@@ -4,6 +4,8 @@ import Analytics from "../../components/Analytics.astro";
 import LanguageSwitcher from "../../components/LanguageSwitcher.astro";
 import { feedPath } from "../../lib/feed";
 import MenuList from "../../components/MenuList.astro";
+import GlobalsFooter from "../../components/GlobalsFooter.astro";
+import { loadGlobals } from "../../lib/globals";
 import type { LanguageLink } from "../../lib/language-links";
 import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks, type NavLink } from "../../lib/menus";
 import { isStaticOutput } from "../../lib/mode";
@@ -25,7 +27,7 @@ const links = languageLinks ?? langs.map((item) => ({
   href: homePath(item.code, langs),
   current: item.code === lang,
 }));
-const [headerMenu, footerMenu] = await Promise.all([loadMenu(HEADER_MENU, lang), loadMenu(FOOTER_MENU, lang)]);
+const [headerMenu, footerMenu, globals] = await Promise.all([loadMenu(HEADER_MENU, lang), loadMenu(FOOTER_MENU, lang), loadGlobals(lang, Astro.locals)]);
 const headerLinks = navLinks(headerMenu, [
   { label: "Home", href: homePath(lang, langs), newTab: false, children: [] },
   { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [] },
@@ -80,6 +82,7 @@ const footerLinks = navLinks(footerMenu, []);
           <MenuList links={footerLinks} />
         </nav>
       )}
+      <GlobalsFooter globals={globals} />
       <p>Powered by Sill.</p>
     </footer>
     <script>

@@ -20,6 +20,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/globals"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/previews"
@@ -63,6 +64,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Store:        content.NewStore(pool, notifier),
 		Redirects:    redirectStore,
 		Menus:        menus.NewStore(pool, notifier),
+		Globals:      globals.NewStore(pool, notifier),
 		Terms:        terms.NewStore(pool, notifier),
 		Media:        media.NewStore(pool, nil, notifier, nil),
 		Auth:         auth.NewStore(pool),

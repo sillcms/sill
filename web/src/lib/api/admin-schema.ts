@@ -2348,6 +2348,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/globals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List globals
+         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals.
+         */
+        get: operations["listGlobals"];
+        put?: never;
+        /**
+         * Create a global
+         * @description Needs settings:manage. Purges every page.
+         */
+        post: operations["createGlobal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/globals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a global
+         * @description Needs settings:manage, entries:edit_own or entries:edit_any. Without settings:manage a hidden (public: false) global returns 404.
+         */
+        get: operations["getGlobal"];
+        /**
+         * Replace a global's label, type, visibility and values
+         * @description Needs settings:manage. Purges every page.
+         */
+        put: operations["updateGlobal"];
+        post?: never;
+        /**
+         * Delete a global
+         * @description Needs settings:manage. Text blocks that insert it show nothing in its place.
+         */
+        delete: operations["deleteGlobal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/globals/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries whose body or draft inserts a global
+         * @description Needs settings:manage. At most 100 entries; trashed entries are left out.
+         */
+        get: operations["getGlobalUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/terms": {
         parameters: {
             query?: never;
@@ -3018,6 +3090,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/live-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Send the editor's unsaved fields for the live preview
+         * @description Needs a browser session, entries:read and the right to edit the entry (entries:edit_own on your own entry or entries:edit_any). Takes the same body as an entry update and saves nothing: the fields stay in server memory for 30 minutes after the last send and open only while the session that sent them is signed in. The same session and entry keep one token, so the preview frame reloads at the same address. A personal or OAuth token answers 403.
+         */
+        put: operations["putLivePreview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/releases": {
         parameters: {
             query?: never;
@@ -3500,6 +3592,99 @@ export interface paths {
         put: operations["putMyNotificationPreferences"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entry-views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the saved views of the entries list
+         * @description One page of the caller's own views, then the shared ones, by name, with the view the caller's list opens with and what the caller may write. limit defaults to 50 and is at most 100. Needs entries:read.
+         */
+        get: operations["listEntryViews"];
+        put?: never;
+        /**
+         * Save a view of the entries list
+         * @description A shared view also needs settings:manage. A user has at most 50 personal views and the site at most 100 shared ones.
+         */
+        post: operations["createEntryView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entry-views/columns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the columns the caller chose for the entries list
+         * @description Per user and content type. An empty list means the caller never chose, so the admin's defaults apply. Needs entries:read.
+         */
+        get: operations["getEntryListColumns"];
+        /**
+         * Save the columns the caller chose for the entries list
+         * @description An empty list forgets the choice. Needs entries:read and preferences:manage_own.
+         */
+        put: operations["setEntryListColumns"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entry-views/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the view the caller's entries list opens with
+         * @description A null view_id clears it.
+         */
+        put: operations["setDefaultEntryView"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entry-views/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one saved view */
+        get: operations["getEntryView"];
+        /**
+         * Rename a saved view or replace its config
+         * @description Needs the view's owner, or settings:manage for a shared view.
+         */
+        put: operations["updateEntryView"];
+        post?: never;
+        /**
+         * Delete a saved view
+         * @description Needs the view's owner, or settings:manage for a shared view.
+         */
+        delete: operations["deleteEntryView"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4419,6 +4604,8 @@ export interface components {
             can_withdraw_review?: boolean;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
+            /** @description Admin entry list only, the entry's categories by name; absent when it has none. */
+            categories?: components["schemas"]["TermSummary"][];
             /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
             revision_note?: string;
             /** @description Admin entry list and detail only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
@@ -4867,6 +5054,49 @@ export interface components {
             entry_deleted?: boolean;
             children: components["schemas"]["MenuItem"][];
         };
+        Global: {
+            /** Format: uuid */
+            id: string;
+            /** @description What themes read as globals.<key> and text blocks insert; fixed once created */
+            key: string;
+            label: string;
+            type: components["schemas"]["GlobalType"];
+            /** @description Whether the public API and the site show the value */
+            public: boolean;
+            /** @description One value per language code; a language without one falls back to the default language */
+            values: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        GlobalInput: {
+            /** @description Required on create; ignored on update */
+            key?: string;
+            label: string;
+            type: components["schemas"]["GlobalType"];
+            /** @description Defaults to true on create; unchanged on update when absent */
+            public?: boolean;
+            /** @description Replaces every language's value; a null or empty value removes that language's value */
+            values?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * @description text and long_text values are strings, link an object with label and href, image an object with src (a /media/ path) and alt, links a list of link objects
+         * @enum {string}
+         */
+        GlobalType: "text" | "long_text" | "link" | "image" | "links";
+        GlobalUse: {
+            /** Format: uuid */
+            id: string;
+            type: string;
+            lang: string;
+            title: string;
+            status: string;
+        };
         /** @description id and timestamps are absent for an unknown public menu */
         Menu: {
             /** Format: uuid */
@@ -5287,6 +5517,14 @@ export interface components {
             revoked_at: string | null;
             /** @enum {string} */
             status: "active" | "expired" | "revoked";
+        };
+        LivePreview: {
+            /** @description Starts with lp_. Identifies the draft to the renderer. */
+            token: string;
+            /** @description The site address that draws the draft in the active theme */
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         CreatedPreviewLink: components["schemas"]["PreviewLink"] & {
             /** @description Plaintext pv_ token, shown only once */
@@ -5973,6 +6211,68 @@ export interface components {
             end: string;
             /** @description IANA time zone; defaults to UTC */
             time_zone?: string;
+        };
+        EntryViewColumn: {
+            /** @enum {string} */
+            id: "stage" | "author" | "note" | "by" | "updated" | "tags" | "categories" | "lang" | "published";
+            shown: boolean;
+        };
+        /** @description Search, filters, sort and columns of the entries list, at most 8 KB. Unknown keys and invalid values are a 422. */
+        EntryViewConfig: {
+            /** @enum {string} */
+            type?: "post" | "page";
+            lang?: string;
+            /** @enum {string} */
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** Format: uuid */
+            author?: string;
+            /** Format: uuid */
+            tag?: string;
+            /** Format: uuid */
+            category?: string;
+            q?: string;
+            /** @enum {string} */
+            sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date" | "scheduled_at";
+            /** @description Each column at most once */
+            columns?: components["schemas"]["EntryViewColumn"][];
+        };
+        EntryViewInput: {
+            name: string;
+            /** @description Only read on create. */
+            shared?: boolean;
+            config: components["schemas"]["EntryViewConfig"];
+        };
+        EntryView: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            shared: boolean;
+            config: components["schemas"]["EntryViewConfig"];
+            can_edit: boolean;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: uuid */
+            updated_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        EntryViewList: {
+            views: components["schemas"]["EntryView"][];
+            /**
+             * Format: int64
+             * @description Every view the caller can see, across pages
+             */
+            total: number;
+            /** @description The default view itself, whichever page it sits on */
+            default_view: components["schemas"]["EntryView"] | null;
+            /** @description The caller may write personal views (preferences:manage_own) */
+            can_save: boolean;
+            /** @description The caller may also write shared views (settings:manage) */
+            can_share: boolean;
+            /** Format: uuid */
+            default_view_id: string | null;
         };
         UserPreferences: {
             /** @description Admin interface language tag such as en or he; empty means the admin default */
@@ -6933,6 +7233,8 @@ export interface operations {
                 author?: string;
                 /** @description Lists only entries with this tag or category; a value that is not a UUID is a 422 */
                 tag?: string;
+                /** @description Lists only entries in this category, on top of any tag filter; a value that is not a UUID is a 422 */
+                category?: string;
                 /** @description Lists entries last edited on or after this UTC day (YYYY-MM-DD) */
                 updated_from?: string;
                 /** @description Lists entries last edited on or before this UTC day (YYYY-MM-DD) */
@@ -6991,6 +7293,14 @@ export interface operations {
                         }[];
                         /** @description Entries per tag, with every filter applied except tag, most entries first; at most the 100 most used tags */
                         tag_counts: {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            /** Format: int64 */
+                            count: number;
+                        }[];
+                        /** @description Entries per category, with every filter applied except category, most entries first; at most the 100 most used categories */
+                        category_counts: {
                             /** Format: uuid */
                             id: string;
                             name: string;
@@ -11313,6 +11623,180 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listGlobals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Global"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlobalInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Global"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Global"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlobalInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Global"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getGlobalUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["GlobalUse"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listTerms: {
         parameters: {
             query?: {
@@ -12886,6 +13370,40 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    putLivePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LivePreview"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listReleases: {
         parameters: {
             query?: {
@@ -13872,6 +14390,244 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryViews: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EntryViewList"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createEntryView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryViewInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EntryView"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getEntryListColumns: {
+        parameters: {
+            query?: {
+                type?: "all" | "post" | "page";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            type: string;
+                            columns: components["schemas"]["EntryViewColumn"][];
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setEntryListColumns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    type: "all" | "post" | "page";
+                    columns: components["schemas"]["EntryViewColumn"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setDefaultEntryView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    view_id: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getEntryView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EntryView"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateEntryView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryViewInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EntryView"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteEntryView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

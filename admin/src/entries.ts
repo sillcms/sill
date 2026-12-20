@@ -36,6 +36,7 @@ export type EntryListFilters = {
   status?: EntryStatus | undefined;
   author?: string | undefined;
   tag?: string | undefined;
+  category?: string | undefined;
   q?: string | undefined;
   sort?: EntrySort | undefined;
   reviewState?: EntryReviewState | undefined;
@@ -58,7 +59,7 @@ export const entryKeys = {
 
 export function entryListParams(f: EntryListFilters): URLSearchParams {
   const q = new URLSearchParams({ limit: String(f.perPage), offset: String((f.page - 1) * f.perPage) });
-  for (const key of ['type', 'lang', 'status', 'author', 'tag', 'q', 'sort'] as const) {
+  for (const key of ['type', 'lang', 'status', 'author', 'tag', 'category', 'q', 'sort'] as const) {
     const value = f[key];
     if (value) q.set(key, value);
   }

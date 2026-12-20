@@ -1,6 +1,7 @@
 // CommonMark representation of the CMS's Portable Text bodies. The output is
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { Entry, PTBlock, PTSpan } from "./cms";
+import { textSpans } from "./pt-spans";
 import { buttons, columnBlocks, faqItems, href, isObj, isSection, objects, sectionHidden, text, type SectionButton } from "./sections";
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
@@ -58,7 +59,7 @@ function destination(href: string): string {
 }
 
 function inline(block: PTBlock): string {
-  const spans = (block.children ?? [])
+  const spans = textSpans(block)
     .map((span: PTSpan) => {
       const marks = new Set(span.marks ?? []);
       let text = marks.has("code") ? codeSpan(span.text ?? "") : escapeInlineText(span.text ?? "");
@@ -146,7 +147,7 @@ function renderList(blocks: PTBlock[]): string {
 function codeBlock(block: PTBlock): string {
   const code = typeof block.code === "string"
     ? block.code
-    : (block.children ?? []).map((span) => span.text ?? "").join("");
+    : textSpans(block).map((span) => span.text ?? "").join("");
   const language = (block.language ?? "").replace(/[^\w+.#-]/g, "");
   const runs = code.match(/`+/g) ?? [];
   const longest = runs.reduce((max, run) => Math.max(max, run.length), 0);

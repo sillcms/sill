@@ -1,11 +1,11 @@
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Bot, Languages, ListChecks, Rocket, Search, Settings2 } from 'lucide-react';
+import { Bot, Braces, Languages, ListChecks, Rocket, Search, Settings2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { settingsSections } from './settings-sections';
 import { Select } from './ui/Select';
 import './settings-layout.css';
 
-const icons = { general: Settings2, languages: Languages, seo: Search, editorial: ListChecks, publishing: Rocket, agents: Bot };
+const icons = { general: Settings2, languages: Languages, globals: Braces, seo: Search, editorial: ListChecks, publishing: Rocket, agents: Bot };
 
 export function SettingsLayout({ active, children }: { active: typeof settingsSections[number]['id']; children: ReactNode }) {
   const navigate = useNavigate();

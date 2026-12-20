@@ -122,7 +122,8 @@ function mockCMS(): Server {
       req.on("data", (chunk) => (body += chunk));
       req.on("end", () => {
         const { token } = JSON.parse(body) as { token: string };
-        if (token === "pv_draft") return json(res, { data: { ...entries[0], title: "Fixture draft" } });
+        if (token === "pv_draft" || token === "lp_draft") return json(res, { data: { ...entries[0], title: "Fixture draft" } });
+        if (token === "lp_signedout") return json(res, { error: "sign in" }, 401);
         if (token === "pv_expired") return json(res, { error: "gone" }, 410);
         return json(res, { error: "not found" }, 404);
       });
@@ -292,7 +293,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     serverHTML = await response.text();
     speculationRules = response.headers.get("speculation-rules");
     serverNotFoundHTML = await (await fetch(`http://127.0.0.1:${port}/no-such-page/`)).text();
-    for (const token of ["pv_draft", "pv_expired", "pv_unknown"]) {
+    for (const token of ["pv_draft", "pv_expired", "pv_unknown", "lp_draft", "lp_signedout"]) {
       const preview = await fetch(`http://127.0.0.1:${port}/preview/${token}/`);
       previews.push({
         token,
@@ -309,9 +310,16 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     ["pv_draft", 200, "private, no-store"],
     ["pv_expired", 410, "private, no-store"],
     ["pv_unknown", 404, "private, no-store"],
+    ["lp_draft", 200, "private, no-store"],
+    ["lp_signedout", 401, "private, no-store"],
   ]);
   expect(previews[0]?.html).toContain("Fixture draft");
+  expect(previews[0]?.html).not.toContain("/live-preview.js");
   expect(previews[1]?.html).toContain("This preview link has expired");
+  expect(previews[3]?.html).toContain("Fixture draft");
+  expect(previews[3]?.html).toContain('src="/live-preview.js"');
+  expect(previews[4]?.html).toContain("Sign in to see this preview");
+  expect(previews[4]?.html).not.toContain("Fixture draft");
 
   const problems = inlineHTMLProblems(serverHTML, "server /");
   problems.push(...inlineHTMLProblems(serverNotFoundHTML, "server 404"));
