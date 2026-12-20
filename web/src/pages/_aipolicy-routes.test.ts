@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { readAIPolicy, robotsText, tdmReservation } from "../lib/aipolicy";
+import { resetLastStoredAIPolicy } from "../lib/cms";
 import { robotsResponse } from "./robots.txt";
 import { tdmrepResponse } from "./_tdmrep";
 
@@ -8,6 +9,9 @@ const env = { SITE_AI_SEARCH: "yes", SITE_AI_INPUT: "no", SITE_AI_TRAIN: "no" };
 
 let restore: () => void;
 beforeEach(() => {
+  // The outage cases must not inherit lastStoredPolicy, which is shared process-wide.
+  // https://github.com/sillcms/sill/issues/696
+  resetLastStoredAIPolicy();
   const fetch = spyOn(globalThis, "fetch");
   const warn = console.warn;
   const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
@@ -22,7 +26,10 @@ beforeEach(() => {
     }
   };
 });
-afterEach(() => restore());
+afterEach(() => {
+  restore();
+  resetLastStoredAIPolicy();
+});
 
 function settingsFetch(response: () => Response) {
   spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => response(), { preconnect: globalThis.fetch.preconnect }));
