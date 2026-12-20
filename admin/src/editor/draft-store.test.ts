@@ -68,7 +68,7 @@ test('a restore lays only the editor\'s changed fields over the entry as saved n
   const newer = { ...values, body: [{ _type: 'block', _key: 'n' }] };
   const plan = planRestore(newer, draftOf());
   expect(plan?.conflicts).toEqual([]);
-  expect(plan?.replaceNewer).toEqual({ ...newer, title: 'My title' });
+  expect(plan?.replaceNewer).toEqual({ title: 'My title' });
   expect(plan?.lines).toEqual(['Title: “Saved title” → “My title”']);
 });
 
@@ -76,11 +76,9 @@ test('a field someone else saved after the editor opened is a conflict, kept unl
   const newer = { ...values, title: 'Their title', body: [{ _type: 'block', _key: 'n' }] };
   const plan = planRestore(newer, draftOf());
   expect(plan?.conflicts).toEqual(['Title']);
-  expect(plan?.keepNewer.title).toBe('Their title');
-  expect(plan?.replaceNewer.title).toBe('My title');
-  // The body was not the editor's change: both choices keep the newer body.
-  expect(plan?.keepNewer.body).toEqual(newer.body);
-  expect(plan?.replaceNewer.body).toEqual(newer.body);
+  // The body was not the editor's change: neither choice touches it.
+  expect(plan?.keepNewer).toEqual({});
+  expect(plan?.replaceNewer).toEqual({ title: 'My title' });
 });
 
 test('comment text alone is worth restoring, and an unchanged draft is not', () => {
@@ -129,4 +127,10 @@ test('a draft saved without storage is readable in this tab and writes nothing t
   expect(saveDraft(null, 'u1', 'e1', kept(edited), now)).toBe(false);
   expect(s.length).toBe(0);
   expect(readDraft(s, 'u1', 'e1', now)?.values.title).toBe('My title');
+});
+
+test('a draft made at the revision still saved has no conflicts', () => {
+  const plan = planRestore(values, draftOf({ baseVersion: 4 }), 4);
+  expect(plan?.conflicts).toEqual([]);
+  expect(plan?.keepNewer).toEqual({ title: 'My title' });
 });

@@ -52,7 +52,7 @@ import { NewCommentDialog } from './CommentsPanel';
 import { commentDrafts } from './comment-drafts';
 import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
-import { RestoreDraftNotice, useKeepDraftOnSessionEnd } from './KeptDraft';
+import { applyRestore, RestoreDraftNotice, useKeepDraftOnSessionEnd } from './KeptDraft';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
@@ -755,9 +755,9 @@ export function EntryEditor({
               <RestoreDraftNotice
                 userId={session.data.id}
                 entry={entry}
-                onRestore={(values, comments) => {
-                  reset(values, { keepDefaultValues: true });
-                  setRestoredBody(values.body);
+                onRestore={(changes, comments) => {
+                  applyRestore(form, changes);
+                  if (changes.body) setRestoredBody(changes.body);
                   if (comments) {
                     commentDrafts.restore(entry.id, comments);
                     if (comments.thread) setCommentDraft(comments.thread.anchor);

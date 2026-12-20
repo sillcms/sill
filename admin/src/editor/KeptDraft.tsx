@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import type { UseFormReturn } from 'react-hook-form';
 import type { Entry } from '../entries';
 import { useSessionState } from '../SessionDialogs';
 import { Button } from '../ui/Button';
@@ -28,14 +29,29 @@ export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: st
   }, [ended, signedOut]);
 }
 
+// Lays a restore's changed fields over the form as it is now, so edits made
+// while the notice was open stay. The form stays dirty against its saved defaults.
+export function applyRestore(form: Pick<UseFormReturn<EntryFormValues>, 'getValues' | 'reset'>, changes: Partial<EntryFormValues>) {
+  form.reset({ ...form.getValues(), ...changes }, { keepDefaultValues: true });
+}
+
 // Offers the values kept by useKeepDraftOnSessionEnd when the editor opens
 // again, with a short list of what the editor changed. A field someone else
-// saved in the meantime is named, and replacing it takes its own button.
-export function RestoreDraftNotice({ userId, entry, onRestore }: { userId: string; entry: Entry; onRestore: (values: EntryFormValues, comments: ReturnType<typeof commentDrafts.snapshot>) => void }) {
-  const [kept] = useState(() => {
-    const draft = readDraft(browserStorage(), userId, entry.id);
-    return draft ? planRestore(formValues(entry), draft) : null;
-  });
+// saved in the meantime is named, and replacing it takes its own button. The
+// plan follows the entry as it is now, revision included, and a restore hands
+// over only the changed fields, so whatever changed while the notice was open
+// stays.
+export function RestoreDraftNotice({
+  userId,
+  entry,
+  onRestore,
+}: {
+  userId: string;
+  entry: Entry;
+  onRestore: (changes: Partial<EntryFormValues>, comments: ReturnType<typeof commentDrafts.snapshot>) => void;
+}) {
+  const [draft] = useState(() => readDraft(browserStorage(), userId, entry.id));
+  const kept = useMemo(() => (draft ? planRestore(formValues(entry), draft, entry.version) : null), [draft, entry]);
   const [open, setOpen] = useState(kept !== null);
   // Nothing worth offering: the kept copy has no use.
   useEffect(() => {
@@ -47,8 +63,8 @@ export function RestoreDraftNotice({ userId, entry, onRestore }: { userId: strin
     removeDraft(browserStorage(), userId, entry.id);
     setOpen(false);
   };
-  const restore = (values: EntryFormValues) => {
-    onRestore(values, kept.comments);
+  const restore = (changes: Partial<EntryFormValues>) => {
+    onRestore(changes, kept.comments);
     close();
   };
   const conflicted = kept.conflicts.length > 0;

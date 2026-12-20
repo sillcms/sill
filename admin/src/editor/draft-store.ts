@@ -166,29 +166,33 @@ export type Restore = {
   lines: string[];
   // Saved after the editor opened, by someone else, in a field the editor also changed.
   conflicts: string[];
-  // The saved entry with only the editor's changes laid over it, newer saved fields kept.
-  keepNewer: EntryFormValues;
-  // The editor's whole snapshot: replaces the newer saved fields.
-  replaceNewer: EntryFormValues;
+  // Only the editor's changed fields, without the conflicted ones: laid over
+  // the form as it is at restore time, so newer saved fields and edits made
+  // while the notice was open stay.
+  keepNewer: Partial<EntryFormValues>;
+  // Every field the editor changed: replaces the newer saved ones too.
+  replaceNewer: Partial<EntryFormValues>;
   comments: CommentDrafts | null;
 };
 
-// Compares the draft's base with the entry as saved now. Null when nothing
-// is worth offering: no changed field and no comment text.
-export function planRestore(saved: EntryFormValues, draft: StoredDraft): Restore | null {
+// Compares the draft's base with the entry as saved now, at revision version.
+// Null when nothing is worth offering: no changed field and no comment text.
+export function planRestore(saved: EntryFormValues, draft: StoredDraft, version?: number): Restore | null {
   const changed = changedFields(draft.base, draft.values);
   const comments = draft.comments && (draft.comments.thread || Object.keys(draft.comments.replies).length > 0) ? draft.comments : null;
   // A changed field already equal to the saved one has nothing to restore.
   const open = changed.filter((f) => !same(saved[f], draft.values[f]));
   if (open.length === 0 && !comments) return null;
-  const conflicts = open.filter((f) => !same(saved[f], draft.base[f]));
-  const keepNewer: EntryFormValues = { ...saved };
-  const replaceNewer: EntryFormValues = { ...saved };
+  // The revision the edits started from is still the saved one: nobody saved since.
+  const unmoved = version !== undefined && version === draft.baseVersion;
+  const conflicts = unmoved ? [] : open.filter((f) => !same(saved[f], draft.base[f]));
+  const keepNewer: Partial<EntryFormValues> = {};
+  const replaceNewer: Partial<EntryFormValues> = {};
   for (const f of open) {
     Object.assign(replaceNewer, { [f]: draft.values[f] });
     if (!conflicts.includes(f)) Object.assign(keepNewer, { [f]: draft.values[f] });
   }
-  const lines = draftDiff(draft.base, { ...draft.base, ...Object.fromEntries(open.map((f) => [f, draft.values[f]])) });
+  const lines = draftDiff(draft.base, { ...draft.base, ...replaceNewer });
   if (comments) lines.push('Comment text');
   return { lines, conflicts: conflicts.map((f) => LABEL[f]), keepNewer, replaceNewer, comments };
 }
