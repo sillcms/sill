@@ -17,5 +17,5 @@ test('focus mode is remembered separately for each user', () => {
 });
 
 test('word count includes title and rich body text but not structural values', () => {
-  expect(wordCount(['A short title', { type: 'paragraph', content: [{ type: 'text', text: 'Three more words' }] }])).toBe(6);
+  expect(wordCount(['A short title', [{ _type: 'block', children: [{ _type: 'span', text: 'Three more words' }] }]])).toBe(6);
 });

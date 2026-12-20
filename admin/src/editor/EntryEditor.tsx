@@ -872,7 +872,7 @@ export function EntryEditor({
         />
 
         {focusMode && <div className="ed-focus-bar" data-visible={focusBar || undefined} onMouseLeave={() => setFocusBar(false)} role="status">
-          <span>{saving || isDirty ? 'Saving…' : 'Saved'}</span>
+          <span>{saveText}</span>
           <span>{wordCount([title, body])} words</span>
           <Button size="sm" onClick={() => toggleFocusMode(false)}>Exit focus</Button>
         </div>}

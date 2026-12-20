@@ -19,7 +19,7 @@ export function wordCount(value: unknown): number {
     if (typeof part === 'string') text.push(part);
     else if (Array.isArray(part)) part.forEach(collect);
     else if (part && typeof part === 'object') Object.entries(part).forEach(([key, child]) => {
-      if (key === 'text' || key === 'content') collect(child);
+      if (key === 'text' || key === 'content' || key === 'children') collect(child);
     });
   }
   collect(value);
