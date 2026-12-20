@@ -13125,7 +13125,7 @@
       "get": {
         "operationId": "getMyPreferences",
         "summary": "Read the signed-in user's admin preferences",
-        "description": "A user who has saved none gets an empty admin_locale and an empty home_sections list.",
+        "description": "A user who has saved none gets an empty admin_locale, an empty home_sections list and editor_focus_mode false.",
         "tags": [
           "session"
         ],
@@ -20585,6 +20585,10 @@
             "items": {
               "$ref": "#/components/schemas/HomeSection"
             }
+          },
+          "editor_focus_mode": {
+            "type": "boolean",
+            "description": "Whether the entry editor opens in focus mode"
           }
         }
       },

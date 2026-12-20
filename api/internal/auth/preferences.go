@@ -28,9 +28,11 @@ var (
 // Preferences are one user's admin interface choices. An empty AdminLocale
 // means the admin's default language; HomeSections lists the Home sections in
 // display order, and a section missing from it keeps the admin's default place.
+// EditorFocusMode remembers whether the entry editor opens in focus mode.
 type Preferences struct {
-	AdminLocale  string        `json:"admin_locale"`
-	HomeSections []HomeSection `json:"home_sections"`
+	AdminLocale     string        `json:"admin_locale"`
+	HomeSections    []HomeSection `json:"home_sections"`
+	EditorFocusMode bool          `json:"editor_focus_mode"`
 }
 
 type HomeSection struct {
@@ -41,8 +43,9 @@ type HomeSection struct {
 // Raw fields tell an omitted key, which resets the preference, from an
 // explicit null, which is rejected; pointers cannot tell the two apart.
 type preferencesWire struct {
-	AdminLocale  json.RawMessage `json:"admin_locale"`
-	HomeSections json.RawMessage `json:"home_sections"`
+	AdminLocale     json.RawMessage `json:"admin_locale"`
+	HomeSections    json.RawMessage `json:"home_sections"`
+	EditorFocusMode json.RawMessage `json:"editor_focus_mode"`
 }
 
 type homeSectionWire struct {
@@ -68,6 +71,11 @@ func DecodePreferences(r io.Reader) (Preferences, error) {
 	}
 	if p.AdminLocale != "" && (len(p.AdminLocale) > 35 || !adminLocaleRe.MatchString(p.AdminLocale)) {
 		return p, ValidationError{Msg: "admin_locale must be a language tag such as en or he", Field: "admin_locale"}
+	}
+	if w.EditorFocusMode != nil {
+		if err := decodeNonNull(w.EditorFocusMode, &p.EditorFocusMode, "editor_focus_mode"); err != nil {
+			return p, err
+		}
 	}
 	var sections []homeSectionWire
 	if w.HomeSections != nil {
@@ -122,8 +130,8 @@ func decodeStrict(r io.Reader, v any) error {
 func (s *Store) Preferences(ctx context.Context, userID uuid.UUID) (Preferences, error) {
 	p := Preferences{HomeSections: []HomeSection{}}
 	err := s.pool.QueryRow(ctx,
-		`SELECT admin_locale, home_sections FROM user_preferences WHERE user_id = $1`, userID,
-	).Scan(&p.AdminLocale, &p.HomeSections)
+		`SELECT admin_locale, home_sections, editor_focus_mode FROM user_preferences WHERE user_id = $1`, userID,
+	).Scan(&p.AdminLocale, &p.HomeSections, &p.EditorFocusMode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, nil
 	}
@@ -137,11 +145,12 @@ func (s *Store) Preferences(ctx context.Context, userID uuid.UUID) (Preferences,
 // DecodePreferences.
 func (s *Store) PutPreferences(ctx context.Context, userID uuid.UUID, p Preferences) (Preferences, error) {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO user_preferences (user_id, admin_locale, home_sections)
-		VALUES ($1, $2, $3)
+		INSERT INTO user_preferences (user_id, admin_locale, home_sections, editor_focus_mode)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (user_id) DO UPDATE
-		SET admin_locale = EXCLUDED.admin_locale, home_sections = EXCLUDED.home_sections, updated_at = now()`,
-		userID, p.AdminLocale, p.HomeSections)
+		SET admin_locale = EXCLUDED.admin_locale, home_sections = EXCLUDED.home_sections,
+			editor_focus_mode = EXCLUDED.editor_focus_mode, updated_at = now()`,
+		userID, p.AdminLocale, p.HomeSections, p.EditorFocusMode)
 	if err != nil {
 		return Preferences{}, fmt.Errorf("save preferences: %w", err)
 	}
