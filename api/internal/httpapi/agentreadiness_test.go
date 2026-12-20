@@ -93,7 +93,7 @@ func TestAgentReadinessCooldown(t *testing.T) {
 
 func TestAgentReadinessRefusedAddressDoesNotSpendTheCooldown(t *testing.T) {
 	good := readinessSite(t)
-	for name, siteURL := range map[string]string{"empty": "", "ftp": "ftp://example.com", "query": good + "/?token=abc", "escaped slash": good + "/teams/a%2Fb"} {
+	for name, siteURL := range map[string]string{"empty": "", "ftp": "ftp://example.com", "query": good + "/?token=sekret-query", "escaped slash": good + "/teams/a%2Fb"} {
 		app, _ := newApp(t, func(d *httpapi.Deps) {
 			d.SiteURL = siteURL
 			d.ReadinessLocal = true
@@ -103,7 +103,7 @@ func TestAgentReadinessRefusedAddressDoesNotSpendTheCooldown(t *testing.T) {
 			if status != http.StatusConflict {
 				t.Fatalf("%s call %d = %d %s, want 409 both times", name, i, status, raw)
 			}
-			if strings.Contains(string(raw), "abc") {
+			if strings.Contains(string(raw), "sekret-query") {
 				t.Fatalf("%s: the refusal repeats the query: %s", name, raw)
 			}
 		}
