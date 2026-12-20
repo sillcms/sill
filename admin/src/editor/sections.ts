@@ -7,6 +7,7 @@
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
+import { ReplaceStep } from '@tiptap/pm/transform';
 import { NODE, type PTObject } from '../pt/convert';
 
 export type Json = Record<string, unknown>;
@@ -238,6 +239,12 @@ export function sectionsIn(doc: PMNode): SectionAt[] {
   return out;
 }
 
+// Where the section holding exactly this stored value sits now, or null when
+// the document no longer has it (deleted, replaced or edited since).
+export function positionOfSection(doc: PMNode, block: Json): number | null {
+  return sectionsIn(doc).find((s) => s.block === block)?.pos ?? null;
+}
+
 export function anchorsIn(doc: PMNode, except?: number): Set<string> {
   const taken = new Set<string>();
   for (const s of sectionsIn(doc)) {
@@ -319,8 +326,41 @@ export function removeSection(state: EditorState, pos: number): Transaction {
 export function guardedRemoval(tr: Transaction): number | null {
   if (!tr.docChanged || tr.getMeta(SECTION_DELETE) === true || isHistoryTransaction(tr)) return null;
   const kept = new Set(sectionsIn(tr.doc).map((s) => identity(s.block)));
-  const gone = sectionsIn(tr.before).find((s) => !kept.has(identity(s.block)) && sectionHasContent(s.block));
+  const updated = updatesIn(tr);
+  const survives = (block: Json): boolean => {
+    let id = identity(block);
+    // Each step renames a section at most once, so the chain ends.
+    for (let i = 0; i <= tr.steps.length && !kept.has(id); i++) {
+      const next = updated.get(id);
+      if (next === undefined) return false;
+      id = next;
+    }
+    return kept.has(id);
+  };
+  const gone = sectionsIn(tr.before).find((s) => !survives(s.block) && sectionHasContent(s.block));
   return gone ? gone.pos : null;
+}
+
+// The sections a transaction edits in place, from the identity before each
+// edit to the one after it. Changing a section's value (updateSection) swaps
+// its node for one of the same type at the same place; a section without a
+// _key then has a new identity, but it is the same section, not a deleted one.
+function updatesIn(tr: Transaction): Map<string, string> {
+  const out = new Map<string, string>();
+  tr.steps.forEach((step, i) => {
+    const doc = tr.docs[i];
+    if (!doc || !(step instanceof ReplaceStep)) return;
+    const { from, to, slice } = step;
+    const old = doc.nodeAt(from);
+    const next = slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1 ? slice.content.firstChild : null;
+    if (!old || !next || from + old.nodeSize !== to) return;
+    if (old.type.name !== NODE.section || next.type.name !== NODE.section) return;
+    const a = old.attrs.block;
+    const b = next.attrs.block;
+    if (!isObject(a) || !isObject(b) || a._type !== b._type || a._key !== b._key) return;
+    out.set(identity(a), identity(b));
+  });
+  return out;
 }
 
 export function topIndex(doc: PMNode, pos: number): number {

@@ -8,6 +8,7 @@ import { ptExtensions } from '../pt/extensions';
 import {
   anchorsIn,
   duplicateAt,
+  guardedRemoval,
   insertSection,
   movedText,
   moveSection,
@@ -153,4 +154,21 @@ test('a section counts as holding content once someone wrote in it', () => {
 test('a collapsed section sums itself up in one line', () => {
   expect(sectionSummary(section('sectionCta', 'c'))).toBe('Call to action: Ready to start?');
   expect(sectionSummary({ _type: 'sectionLogos', logos: [] })).toBe('Logos');
+});
+
+test('editing a section without a _key is not taken for deleting it, and deleting it still is', () => {
+  const keyless: PTObject = { _type: 'sectionCta', heading: 'Talk to us', text: 'We reply fast.', button: { text: 'Write', href: '/c' }, settings: { anchorId: 'talk' } };
+  const state = stateOf([keyless, para('after')]);
+  const at = sectionsIn(state.doc)[0];
+  if (!at) throw new Error('no section');
+  const edits = [
+    { ...at.block, heading: 'Talk to us today' },
+    { ...at.block, settings: { anchorId: 'contact' } },
+    { ...at.block, collapsed: true },
+  ];
+  for (const next of edits) expect(guardedRemoval(updateSection(state, at.pos, next))).toBe(null);
+  expect(guardedRemoval(state.tr.delete(at.pos, at.pos + at.node.nodeSize))).toBe(at.pos);
+  // A different section put in its place is not an edit of it.
+  const other = { _type: 'sectionQuote', quote: 'Fine work', name: '', role: '' };
+  expect(guardedRemoval(updateSection(state, at.pos, other))).toBe(at.pos);
 });

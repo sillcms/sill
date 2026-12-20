@@ -44,6 +44,7 @@ import {
   moveSection,
   newSection,
   objects,
+  positionOfSection,
   removeSection,
   restoreDeleted,
   SECTION_TYPES,
@@ -194,7 +195,9 @@ export function SectionLayer({
   const dragFrom = useRef<number | null>(null);
   const [focusAt, setFocusAt] = useState<FocusTarget | null>(null);
   const [announcement, setAnnouncement] = useState('');
-  const [confirming, setConfirming] = useState<{ pos: number; label: string } | null>(null);
+  // The section the confirmation asks about, by its stored value: the
+  // document can change while the dialog is open, so the delete finds it again.
+  const [confirming, setConfirming] = useState<{ block: Json; label: string } | null>(null);
   // Set when the confirmation deleted the section, so the dialog leaves focus to the layer.
   const deleted = useRef(false);
   // The Undo toasts still open, closed when edit rights go.
@@ -256,7 +259,7 @@ export function SectionLayer({
         if (!mayEdit()) return;
         const node = editor.state.doc.nodeAt(pos);
         if (!node || !isObject(node.attrs.block)) return;
-        setConfirming({ pos, label: sectionType(node.attrs.block._type)?.label ?? 'Section' });
+        setConfirming({ block: node.attrs.block, label: sectionType(node.attrs.block._type)?.label ?? 'Section' });
       }),
   );
 
@@ -325,7 +328,7 @@ export function SectionLayer({
     if (!node || !isObject(node.attrs.block)) return;
     const block = node.attrs.block;
     const index = topIndex(editor.state.doc, pos);
-    const ordinal = sections.findIndex((s) => s.pos === pos);
+    const ordinal = sectionsIn(editor.state.doc).findIndex((s) => s.pos === pos);
     const label = sectionType(block._type)?.label ?? 'Section';
     editor.view.dispatch(removeSection(editor.state, pos));
     const left = sectionsIn(editor.state.doc).length;
@@ -397,7 +400,7 @@ export function SectionLayer({
                 onDelete={() => {
                   const pos = host.getPos();
                   if (pos === undefined) return;
-                  if (sectionHasContent(section.block)) setConfirming({ pos, label: labelOf(index) });
+                  if (sectionHasContent(section.block)) setConfirming({ block: section.block, label: labelOf(index) });
                   else remove(pos);
                 }}
                 onDragStart={(e) => {
@@ -451,9 +454,10 @@ export function SectionLayer({
             <Button
               variant="danger"
               onClick={() => {
-                const pos = confirming?.pos;
+                const block = confirming?.block;
                 setConfirming(null);
-                if (pos === undefined || !mayEdit()) return;
+                const pos = block === undefined ? null : positionOfSection(editor.state.doc, block);
+                if (pos === null || !mayEdit()) return;
                 deleted.current = true;
                 remove(pos);
               }}
@@ -651,8 +655,14 @@ export function SectionCard({
               size="sm"
               onClick={() => {
                 // An anchor the page cannot store stays on screen until it is fixed.
-                if (anchorError) settingsRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-                else setSettingsOpen(false);
+                if (anchorError) {
+                  settingsRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+                  return;
+                }
+                // A draft refused earlier (its id was taken then) may be free
+                // now: what the field shows is what the section keeps.
+                if (anchor !== stored) setSetting('anchorId', anchor === '' ? undefined : anchor);
+                setSettingsOpen(false);
               }}
             >
               Done

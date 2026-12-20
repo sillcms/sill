@@ -8,7 +8,7 @@ import type { PTObject } from '../pt/convert';
 import { toastManager } from '../toast';
 import { BodyEditor } from './BodyEditor';
 import { SectionCard } from './SectionEditor';
-import { sectionType } from './sections';
+import { moveSection, removeSection, sectionType } from './sections';
 
 // Interaction tests: the real body editor with its section layer, mounted in happy-dom.
 
@@ -220,6 +220,44 @@ test('the editor deletes an empty section, and undo of an added section still wo
   expect(keysOf(editor)).toEqual(['cards', 'text:after']);
 });
 
+test('a pending delete confirmation deletes the section it asked about after the sections moved', async () => {
+  const { editor } = await mount([section('sectionCards', 'cards', { heading: 'Our work' }), section('sectionCta', 'cta', { heading: 'Call us' }), para('after')]);
+  await act(async () => {
+    editor.commands.setNodeSelection(0);
+  });
+  await act(async () => {
+    editor.view.someProp('handleKeyDown', (f) => f(editor.view, new KeyboardEvent('keydown', { key: 'Backspace' })));
+  });
+  await settle();
+  expect(document.body.textContent).toContain('Delete this Cards?');
+  // Another change reorders the page while the dialog is open: the CTA now sits where Cards was.
+  await act(async () => {
+    const tr = moveSection(editor.state, 0, 1);
+    if (tr) editor.view.dispatch(tr);
+  });
+  expect(keysOf(editor)).toEqual(['cta', 'cards', 'text:after']);
+  await click(button(document.body, 'Delete section'));
+  expect(keysOf(editor)).toEqual(['cta', 'text:after']);
+});
+
+test('a pending delete confirmation deletes nothing once its section left the document', async () => {
+  const { editor } = await mount([section('sectionCards', 'cards', { heading: 'Our work' }), section('sectionCta', 'cta', { heading: 'Call us' }), para('after')]);
+  await act(async () => {
+    editor.commands.setNodeSelection(0);
+  });
+  await act(async () => {
+    editor.view.someProp('handleKeyDown', (f) => f(editor.view, new KeyboardEvent('keydown', { key: 'Backspace' })));
+  });
+  await settle();
+  expect(document.body.textContent).toContain('Delete this Cards?');
+  await act(async () => {
+    editor.view.dispatch(removeSection(editor.state, 0));
+  });
+  expect(keysOf(editor)).toEqual(['cta', 'text:after']);
+  await click(button(document.body, 'Delete section'));
+  expect(keysOf(editor)).toEqual(['cta', 'text:after']);
+});
+
 // ---- 6: deleting the last section ------------------------------------------------------
 
 test('deleting the only section focuses Add section, and the next added section gets focus', async () => {
@@ -283,7 +321,9 @@ test('losing edit rights closes an open delete confirmation and disarms the toas
 
 // ---- 4 and 8: the card's own fields -----------------------------------------------------------
 
-function CardHarness({ initial, onBlock, external }: { initial: Record<string, unknown>; onBlock: (b: Record<string, unknown>) => void; external: { set?: (b: Record<string, unknown>) => void } }) {
+type External = { set?: (b: Record<string, unknown>) => void; taken?: ReadonlySet<string> };
+
+function CardHarness({ initial, onBlock, external }: { initial: Record<string, unknown>; onBlock: (b: Record<string, unknown>) => void; external: External }) {
   const [block, setBlock] = useState(initial);
   external.set = setBlock;
   return (
@@ -299,7 +339,7 @@ function CardHarness({ initial, onBlock, external }: { initial: Record<string, u
         onBlock(next);
         setBlock(next);
       }}
-      onAnchorTaken={(id) => id === 'taken'}
+      onAnchorTaken={(id) => (external.taken ?? new Set(['taken'])).has(id)}
       onHandleKey={noop}
       onHandleBlur={noop}
       onMove={noop}
@@ -318,7 +358,7 @@ async function mountCard(initial: Record<string, unknown>) {
   document.body.append(host);
   const root = createRoot(host);
   const sent: Record<string, unknown>[] = [];
-  const external: { set?: (b: Record<string, unknown>) => void } = {};
+  const external: External = {};
   await act(async () => root.render(<CardHarness initial={initial} onBlock={(b) => sent.push(b)} external={external} />));
   cleanups.push(async () => {
     await act(async () => root.unmount());
@@ -329,6 +369,9 @@ async function mountCard(initial: Record<string, unknown>) {
     sent,
     replace: async (b: Record<string, unknown>) => {
       await act(async () => external.set?.(b));
+    },
+    setTaken: (ids: string[]) => {
+      external.taken = new Set(ids);
     },
   };
 }
@@ -384,4 +427,25 @@ test('Done keeps the settings open while the anchor field shows an error', async
   await type(anchorInput(host), 'free');
   await click(button(host, 'Done'));
   expect(host.querySelector('.sec-settings') === null).toBe(true);
+});
+
+test('Done stores an anchor draft that was taken when typed and is free by then', async () => {
+  const anchorOf = (b: Record<string, unknown> | undefined) => {
+    const settings = b?.settings;
+    return settings && typeof settings === 'object' && 'anchorId' in settings ? settings.anchorId : undefined;
+  };
+  const block = section('sectionCta', 'c', { settings: { anchorId: 'first' } });
+  const { host, sent, replace, setTaken } = await mountCard(block);
+  await click(button(host, 'Call to action settings'));
+  await type(anchorInput(host), 'taken');
+  expect(host.textContent).toContain('Another section uses this anchor id.');
+  expect(anchorOf(sent.at(-1))).not.toBe('taken');
+  // Another change frees the id; this section's stored anchor is still 'first'.
+  setTaken([]);
+  await replace({ ...block });
+  expect(host.textContent).not.toContain('Another section uses this anchor id.');
+  expect(anchorInput(host).value).toBe('taken');
+  await click(button(host, 'Done'));
+  expect(host.querySelector('.sec-settings') === null).toBe(true);
+  expect(anchorOf(sent.at(-1))).toBe('taken');
 });
