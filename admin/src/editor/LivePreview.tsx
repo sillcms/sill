@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { errorText } from '../api';
+import { ApiError, errorText } from '../api';
 import type { EntryInput } from '../entries';
 import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
@@ -39,6 +39,12 @@ export function frameSandbox(url: string, adminOrigin: string): string {
   return new URL(url, adminOrigin).origin === adminOrigin ? 'allow-scripts' : 'allow-scripts allow-same-origin';
 }
 
+// Whether the server turned the draft itself down, as opposed to a failure
+// that sending the same draft again may get past.
+function refused(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
+
 export function LivePreview({
   entryId,
   read,
@@ -61,8 +67,11 @@ export function LivePreview({
   // Whether the frame has finished loading, and whether a draft arrived while it was still loading.
   const loadedRef = useRef(false);
   const reloadAfterLoadRef = useRef(false);
-  // The newest valid draft handed to the sender, sent or still queued.
+  // What the keepalive renews while the form has an error: the newest draft
+  // handed to the sender, sent or still queued, until the server refuses it.
   const lastSubmittedRef = useRef<EntryInput | null>(null);
+  // The newest draft the server accepted.
+  const lastAcceptedRef = useRef<EntryInput | null>(null);
 
   const reloaderRef = useRef<ReturnType<typeof createReloader> | null>(null);
   const senderRef = useRef<ReturnType<typeof createSender<EntryInput, { url: string }>> | null>(null);
@@ -87,7 +96,8 @@ export function LivePreview({
     const sender = createSender<EntryInput, { url: string }>({
       send: (input, revision) => sendLivePreview(entryId, input, revision),
       onStart: () => setState((prev) => ({ ...prev, pending: true })),
-      onSuccess: (preview) => {
+      onSuccess: (preview, input) => {
+        lastAcceptedRef.current = input;
         setState({ pending: false, error: null });
         if (preview.url !== urlRef.current) {
           urlRef.current = preview.url;
@@ -101,7 +111,12 @@ export function LivePreview({
           reloadAfterLoadRef.current = true;
         }
       },
-      onError: (error) => setState({ pending: false, error }),
+      onError: (error, input) => {
+        // A refused draft will be refused again, so the keepalive falls back to
+        // the last accepted one, unless a newer draft is already queued.
+        if (refused(error) && lastSubmittedRef.current === input) lastSubmittedRef.current = lastAcceptedRef.current;
+        setState({ pending: false, error });
+      },
     });
     senderRef.current = sender;
     return () => {
@@ -134,7 +149,8 @@ export function LivePreview({
 
   // Sends the current fields again so the draft does not expire. While the
   // form has an error it renews the newest valid draft submitted, even one
-  // still in flight, so an older one never goes out after it.
+  // still in flight, so an older one never goes out after it; once the server
+  // refuses that draft, it renews the last one the server accepted.
   const keepAlive = useEffectEvent(() => {
     const input = read() ?? lastSubmittedRef.current;
     if (input) submit(input);

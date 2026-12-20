@@ -9,7 +9,7 @@ export function createSender<T, R>(opts: {
   send: (input: T, revision: number) => Promise<R>;
   onStart: () => void;
   onSuccess: (result: R, input: T) => void;
-  onError: (error: unknown) => void;
+  onError: (error: unknown, input: T) => void;
   // Starts above any revision an earlier pane of the same entry used.
   firstRevision?: number;
 }) {
@@ -25,7 +25,7 @@ export function createSender<T, R>(opts: {
       const result = await opts.send(input, ++revision);
       if (!disposed) opts.onSuccess(result, input);
     } catch (error) {
-      if (!disposed) opts.onError(error);
+      if (!disposed) opts.onError(error, input);
     }
     inFlight = false;
     const next = pending;

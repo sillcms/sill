@@ -77,7 +77,15 @@ async function advance(ms: number) {
 }
 
 // The API: newest revision wins; each accepted send renews the draft.
-type Server = { title: string | null; revision: number; expires: number; hold: Promise<void> | null; sends: string[] };
+type Server = {
+  title: string | null;
+  revision: number;
+  expires: number;
+  hold: Promise<void> | null;
+  sends: string[];
+  // Titles the server refuses as too large.
+  tooLarge: Set<string>;
+};
 let server: Server;
 
 function served(): string | null {
@@ -161,7 +169,7 @@ beforeEach(() => {
     clearTimeout: clear,
     clearInterval: clear,
   });
-  server = { title: null, revision: Number.NEGATIVE_INFINITY, expires: 0, hold: null, sends: [] };
+  server = { title: null, revision: Number.NEGATIVE_INFINITY, expires: 0, hold: null, sends: [], tooLarge: new Set() };
   frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false };
   globalThis.fetch = Object.assign(
     async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -169,6 +177,9 @@ beforeEach(() => {
       const revision = Number(new Headers(init?.headers).get('X-Live-Preview-Revision'));
       server.sends.push(body.title);
       if (server.hold) await server.hold;
+      if (server.tooLarge.has(body.title)) {
+        return Response.json({ status: 413, detail: 'The draft is too large to preview.' }, { status: 413 });
+      }
       if (revision >= server.revision) {
         server.title = body.title;
         server.revision = revision;
@@ -231,6 +242,47 @@ test('keepalive while the form has an error renews the newest submitted draft, n
   expect(server.sends.slice(2)).not.toContain('v1');
   expect(served()).toBe('v2');
   expect(frame.shown).toBe('v2');
+});
+
+test('keepalive while the form has an error renews the last accepted draft, not one the server rejected', async () => {
+  await openOnV1();
+  // v2 is too large, and the server refuses it.
+  server.tooLarge.add('v2');
+  await render(() => draft('v2'), 1);
+  await advance(1000);
+  expect(server.sends).toEqual(['v1', 'v2']);
+  expect(host.textContent).toContain('Not updated');
+  // The form turns invalid, and nothing more is typed for longer than the
+  // server keeps a draft.
+  await render(() => null, 2);
+  await advance(TTL_MS + 5 * MINUTE);
+  expect(server.sends.slice(2)).not.toContain('v2');
+  expect(served()).toBe('v1');
+  expect(frame.shown).toBe('v1');
+});
+
+test('a rejection does not displace a newer draft waiting behind it', async () => {
+  await openOnV1();
+  // v2 goes out, is slow to answer, and will be refused; v3 waits behind it.
+  let release = () => {};
+  server.hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.tooLarge.add('v2');
+  await render(() => draft('v2'), 1);
+  await advance(1000);
+  await render(() => draft('v3'), 2);
+  await advance(1000);
+  await render(() => null, 3);
+  server.hold = null;
+  await act(async () => {
+    release();
+    await flush();
+  });
+  await advance(TTL_MS + 5 * MINUTE);
+  expect(server.sends.slice(3)).not.toContain('v1');
+  expect(served()).toBe('v3');
+  expect(frame.shown).toBe('v3');
 });
 
 test('an edit that lands while the frame is first loading is drawn once the frame loads', async () => {
