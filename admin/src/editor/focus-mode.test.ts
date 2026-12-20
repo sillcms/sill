@@ -2,6 +2,7 @@
 import '../test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import {
+  escapeUnused,
   FOCUS_MODE_EVENT,
   focusModeEscapeOwned,
   installEditorKeys,
@@ -27,7 +28,7 @@ test('an Escape another editor control handled does not exit focus mode', () => 
   stop();
 });
 
-test("ProseMirror's prevented Escape without an owning control still exits focus mode", () => {
+test('a prevented Escape inside the body editor does not exit focus mode', () => {
   const exits: Array<boolean | undefined> = [];
   const stop = installEditorKeys({ focusMode: () => true, toggleFocusMode: (next) => exits.push(next), save: () => {} });
   const editor = document.createElement('div');
@@ -37,8 +38,18 @@ test("ProseMirror's prevented Escape without an owning control still exits focus
 
   editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 
-  expect(exits).toEqual([false]);
+  expect(exits).toEqual([]);
   stop();
+});
+
+test('ProseMirror is told to leave an Escape alone only when no editor control is open', () => {
+  const escape = () => new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+  expect(escapeUnused(escape(), false)).toBe(true);
+  expect(escapeUnused(escape(), true)).toBe(false);
+  const used = escape();
+  used.preventDefault();
+  expect(escapeUnused(used, false)).toBe(false);
+  expect(escapeUnused(new KeyboardEvent('keydown', { key: 'Enter' }), false)).toBe(false);
 });
 
 test('Escape inside a dialog or open menu does not exit focus mode', () => {

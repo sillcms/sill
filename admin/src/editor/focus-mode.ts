@@ -40,10 +40,16 @@ export function installEditorKeys(actions: EditorKeyActions): () => void {
 export function focusModeEscapeOwned(event: KeyboardEvent): boolean {
   if (event.isComposing) return true;
   if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null) return true;
-  if (!event.defaultPrevented) return false;
-  // ProseMirror prevents Escape whether or not an editor control used it;
-  // editor controls that own the key stop its propagation instead.
-  return !(event.target instanceof Element && event.target.closest('.pt-editor'));
+  // A handler that used the key prevented it. The body editor keeps
+  // ProseMirror from preventing an Escape nothing in it used (escapeUnused).
+  return event.defaultPrevented;
+}
+
+// ProseMirror prevents every Escape in the editor, used or not. The body
+// editor returns this from handleDOMEvents.keydown, so ProseMirror leaves an
+// unused Escape alone and focus mode can tell it from one a control handled.
+export function escapeUnused(event: KeyboardEvent, controlOpen: boolean): boolean {
+  return event.key === 'Escape' && !controlOpen && !event.defaultPrevented;
 }
 
 export function moveFocusForFocusMode(

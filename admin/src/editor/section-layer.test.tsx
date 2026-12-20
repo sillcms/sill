@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import type { PTObject } from '../pt/convert';
 import { toastManager } from '../toast';
 import { BodyEditor } from './BodyEditor';
+import { installEditorKeys } from './focus-mode';
 import { SectionCard } from './SectionEditor';
 import { moveSection, removeSection, sectionType } from './sections';
 
@@ -131,6 +132,57 @@ const keysOf = (editor: Editor) => {
 };
 
 const page = () => [section('sectionHero', 'hero'), para('between'), section('sectionCards', 'cards'), section('sectionCta', 'cta')];
+
+// ---- Escape and focus mode: a control in the editor that used Escape keeps it -------
+
+function focusModeOn() {
+  const exits: Array<boolean | undefined> = [];
+  const stop = installEditorKeys({ focusMode: () => true, toggleFocusMode: (next) => exits.push(next), save: noop });
+  cleanups.push(async () => stop());
+  return exits;
+}
+
+test('Escape that cancels a keyboard lift does not also leave focus mode', async () => {
+  const exits = focusModeOn();
+  const { host } = await mount(page());
+  const handle = handles(host)[0];
+  if (!handle) throw new Error('no handle');
+  handle.focus();
+  await press(handle, ' ');
+  await press(handle, 'ArrowDown');
+  await press(document.activeElement instanceof HTMLElement ? document.activeElement : handle, 'Escape');
+  expect(host.textContent).toContain('Move cancelled. Hero is back at position 1 of 3.');
+  expect(exits).toEqual([]);
+});
+
+test('Escape that closes the slash menu does not also leave focus mode', async () => {
+  const exits = focusModeOn();
+  const { host, editor } = await mount([para('x')]);
+  await act(async () => {
+    editor.chain().focus().setTextSelection({ from: 1, to: 2 }).insertContent('/').run();
+  });
+  await settle();
+  expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+  await act(async () => {
+    editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(host.querySelector('[role="listbox"]')).toBeNull();
+  expect(exits).toEqual([]);
+});
+
+test('Escape in the body text with no control open leaves focus mode', async () => {
+  const exits = focusModeOn();
+  const { editor } = await mount([para('words')]);
+  await act(async () => {
+    editor.commands.focus('end');
+  });
+  // ProseMirror reads keyCode, as browsers send it, to decide it captures Escape.
+  await act(async () => {
+    editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+  });
+  expect(exits).toEqual([false]);
+});
 
 // ---- 1 and 2: a keyboard lift is transient until it drops -----------------------------
 
