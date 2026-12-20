@@ -67,8 +67,8 @@ test("the page's JSON-LD graph holds the FAQPage", () => {
 });
 
 test("install commands keep only one-line commands, labels optional", () => {
-  const block: PTBlock = { _type: "sectionInstall", commands: [{ label: " Docker ", command: "docker compose up " }, { command: "" }, { command: "a\nb" }, "x", { command: "make" }] };
-  expect(installCommands(block)).toEqual([{ label: "Docker", command: "docker compose up" }, { label: "", command: "make" }]);
+  const block: PTBlock = { _type: "sectionInstall", commands: [{ label: " Docker ", command: "docker compose up " }, { command: "" }, { command: "a\nb" }, "x", { command: " make" }] };
+  expect(installCommands(block)).toEqual([{ label: "Docker", command: "docker compose up " }, { label: "", command: " make" }]);
 });
 
 test("sections read as Markdown in order, without the hidden one", () => {
