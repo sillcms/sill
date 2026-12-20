@@ -58,7 +58,9 @@ function profile(role: Profile['role']): Profile {
 
 // A small server: views, a default, columns per content type, and a log of the
 // entry lists it was asked for.
-function backend(over: { views?: ViewRow[]; defaultId?: string | null; canSave?: boolean; columns?: Record<string, unknown[]> } = {}) {
+function backend(
+  over: { views?: ViewRow[]; defaultId?: string | null; canSave?: boolean; columns?: Record<string, unknown[]>; columnDelays?: number[] } = {},
+) {
   const state = {
     views: over.views ?? [
       { id: LIVE, name: 'Live news', shared: false, can_edit: true, config: { status: 'published', category: NEWS, type: 'post', columns: COLUMNS } },
@@ -69,7 +71,11 @@ function backend(over: { views?: ViewRow[]; defaultId?: string | null; canSave?:
     columns: over.columns ?? {},
     lists: new Array<URLSearchParams>(),
     columnWrites: new Array<{ type: string; columns: unknown[] }>(),
+    // How long each column write takes, in order; later writes take none.
+    columnDelays: over.columnDelays ?? [],
+    viewWrites: new Array<{ method: string; body: unknown }>(),
   };
+  const ViewBody = z.object({ name: z.string(), shared: z.boolean().optional(), config: z.record(z.string(), z.unknown()) });
   const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
   globalThis.fetch = Object.assign(
     async (input: string | URL | Request, init?: RequestInit) => {
@@ -87,6 +93,20 @@ function backend(over: { views?: ViewRow[]; defaultId?: string | null; canSave?:
           category_counts: [{ id: NEWS, name: 'News', count: 3 }],
         });
       }
+      if (path === '/entry-views' && init?.method === 'POST') {
+        const body = ViewBody.parse(JSON.parse(String(init.body)));
+        state.viewWrites.push({ method: 'POST', body });
+        const row = { id: `44444444-4444-4444-8444-${String(state.views.length).padStart(12, '0')}`, name: body.name, shared: false, can_edit: true, config: body.config };
+        state.views.push(row);
+        return json({ data: { ...row, created_by: null, updated_by: null } });
+      }
+      const one = state.views.find((v) => path === `/entry-views/${v.id}`);
+      if (one && init?.method === 'PUT') {
+        const body = ViewBody.parse(JSON.parse(String(init.body)));
+        state.viewWrites.push({ method: 'PUT', body });
+        Object.assign(one, { name: body.name, config: body.config });
+        return new Response(null, { status: 204 });
+      }
       if (path === '/entry-views') {
         const def = state.views.find((v) => v.id === state.defaultId) ?? null;
         return json({
@@ -102,6 +122,8 @@ function backend(over: { views?: ViewRow[]; defaultId?: string | null; canSave?:
       }
       if (path === '/entry-views/columns' && init?.method === 'PUT') {
         const body = z.object({ type: z.string(), columns: z.array(z.unknown()) }).parse(JSON.parse(String(init.body)));
+        const delay = state.columnDelays.shift() ?? 0;
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
         state.columns[body.type] = body.columns;
         state.columnWrites.push(body);
         return new Response(null, { status: 204 });
@@ -251,31 +273,161 @@ test('column choices are read from and saved to the server for the content type'
   expect(server.columnWrites).toEqual([]);
 });
 
-test('hiding Author, showing Updated by and moving Stage first is kept on the server and survives a reload', async () => {
+// Clicks a button in the page whose text includes the given words.
+async function press(host: HTMLElement, text: string) {
+  const button = [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent?.includes(text));
+  if (!button) throw new Error(`no button "${text}"`);
+  await act(async () => {
+    button.click();
+  });
+}
+
+// Clicks the open menu's item with exactly this text.
+async function choose(text: string) {
+  const items = () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+  await settle(() => items().some((m) => m.textContent?.trim().startsWith(text)));
+  await act(async () => {
+    items()
+      .find((m) => m.textContent?.trim().startsWith(text))
+      ?.click();
+  });
+}
+
+// The View menu's column controls; the menu must be open.
+const columnSwitch = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="switch"]')].find((s) => s.closest("label")?.textContent?.trim() === `Show ${label}`)?.closest("label");
+async function click(el: HTMLElement | null | undefined) {
+  if (!el) throw new Error('no control');
+  await act(async () => {
+    el.click();
+  });
+}
+async function openColumns(host: HTMLElement) {
+  const view = [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent?.trim() === 'View');
+  await click(view);
+  await settle(() => document.body.textContent?.includes('Always shown') === true);
+}
+
+test('hiding Author, showing Tags and moving Updated by up is kept on the server and survives a reload', async () => {
   const server = backend();
   const first = await mount('/entries');
   await settle(() => headers(first.host).includes('Author'));
-  const view = [...first.host.querySelectorAll('button')].find((b) => b.textContent?.includes('View') && !b.textContent.includes('All'));
-  await act(async () => {
-    view?.click();
-  });
-  const control = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"], button[aria-label="${label}"]`);
-  await settle(() => document.body.textContent?.includes('Always shown') === true);
-  const toggle = [...document.querySelectorAll<HTMLElement>('[role="switch"]')].find((s) => s.closest('li')?.textContent?.includes('Author'));
-  await act(async () => {
-    toggle?.click();
-  });
-  await settle(() => server.columnWrites.length > 0);
-  const saved = server.columnWrites.at(-1);
-  expect(saved?.type).toBe('all');
-  expect(saved?.columns).toContainEqual({ id: 'author', shown: false });
-  expect(saved?.columns).toContainEqual({ id: 'by', shown: true });
-  expect(control('Move Updated by up')).not.toBeNull();
+  expect(headers(first.host)).not.toContain('Tags');
+  await openColumns(first.host);
+  await click(columnSwitch('Author'));
+  await settle(() => server.columnWrites.length === 1);
+  await click(columnSwitch('Tags'));
+  await settle(() => server.columnWrites.length === 2);
+  await click(document.querySelector<HTMLElement>('[aria-label="Move Updated by up"]'));
+  await settle(() => server.columnWrites.length === 3);
+  const saved = server.columns.all;
+  expect(server.columnWrites.at(-1)?.type).toBe('all');
+  expect(saved?.slice(0, 6)).toEqual([
+    { id: 'stage', shown: true },
+    { id: 'author', shown: false },
+    { id: 'by', shown: true },
+    { id: 'note', shown: true },
+    { id: 'updated', shown: true },
+    { id: 'tags', shown: true },
+  ]);
   await first.unmount();
   document.body.innerHTML = '';
 
   const again = await mount('/entries');
-  await settle(() => !headers(again.host).includes('Author') && headers(again.host).length > 0);
-  expect(headers(again.host)).toContain('Updated by');
+  await settle(() => headers(again.host).includes('Tags'));
+  expect(headers(again.host)).toEqual(['Name', 'Stage', 'Updated by', 'Revision note', 'Updated', 'Tags']);
   await again.unmount();
+});
+
+test('two quick column changes are stored in the order they were made', async () => {
+  // The first save is slow; the second must not land before it and be undone.
+  const server = backend({ columnDelays: [120] });
+  const page = await mount('/entries');
+  await settle(() => headers(page.host).includes('Author'));
+  await openColumns(page.host);
+  await click(columnSwitch('Author'));
+  await settle(() => !headers(page.host).includes('Author'));
+  // The first save is still on its way when the second change is made.
+  expect(server.columnWrites).toEqual([]);
+  await click(columnSwitch('Tags'));
+  await settle(() => server.columnWrites.length === 2);
+  await settle(() => headers(page.host).includes('Tags'));
+  expect(server.columns.all).toContainEqual({ id: 'tags', shown: true });
+  expect(server.columns.all).toContainEqual({ id: 'author', shown: false });
+  expect(headers(page.host)).not.toContain('Author');
+  await page.unmount();
+});
+
+test('reopening a view drops column edits that were never saved to it', async () => {
+  backend();
+  const page = await mount(`/entries?view=${LIVE}`);
+  await settle(() => headers(page.host).length > 0 && !headers(page.host).includes('Author'));
+  await openColumns(page.host);
+  await click(columnSwitch('Author'));
+  await settle(() => headers(page.host).includes('Author'));
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  await press(page.host, 'Live news');
+  await choose('All entries');
+  await settle(() => !('view' in page.router.state.location.search));
+  await press(page.host, 'All entries');
+  await choose('Live news');
+  await settle(() => page.router.state.location.search.view === LIVE);
+  await settle(() => !headers(page.host).includes('Author'));
+  expect(headers(page.host).slice(0, 3)).toEqual(['Name', 'Stage', 'Updated by']);
+  await page.unmount();
+});
+
+test('a view saved with Published, News and its own columns reopens exactly that through the picker', async () => {
+  const server = backend({ views: [] });
+  const page = await mount('/entries');
+  await settle(() => headers(page.host).includes('Author'));
+
+  await press(page.host, 'Stage');
+  await choose('Published');
+  await settle(() => lastList(server)?.get('status') === 'published');
+  await press(page.host, 'Category');
+  await choose('News');
+  await settle(() => lastList(server)?.get('category') === NEWS);
+  await openColumns(page.host);
+  await click(columnSwitch('Author'));
+  await click(document.querySelector<HTMLElement>('[aria-label="Move Updated by up"]'));
+  await settle(() => server.columnWrites.length === 2);
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  await press(page.host, 'All entries');
+  await choose('Save view');
+  await settle(() => document.querySelector('form.el-views-form input') !== null);
+  const name = document.querySelector<HTMLInputElement>('form.el-views-form input');
+  await act(async () => {
+    if (!name) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'Published news');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    document.querySelector<HTMLElement>('form.el-views-form button[type="submit"]')?.click();
+  });
+  await settle(() => server.views.length === 1);
+  const stored = server.views[0];
+  expect(stored?.name).toBe('Published news');
+  expect(stored?.config).toMatchObject({ status: 'published', category: NEWS });
+  expect(z.array(z.object({ id: z.string() })).parse(stored?.config.columns).map((c) => c.id).slice(0, 4)).toEqual(['stage', 'author', 'by', 'note']);
+  await settle(() => page.router.state.location.search.view === stored?.id);
+
+  // Leave the view, and change the columns outside it.
+  await press(page.host, 'Published news');
+  await choose('All entries');
+  await settle(() => lastList(server)?.get('status') === null && lastList(server)?.get('category') === null);
+  await openColumns(page.host);
+  await click(columnSwitch('Author'));
+  await settle(() => headers(page.host).includes('Author'));
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  // Reopening it brings back its filters and its columns, not the newer ones.
+  await press(page.host, 'All entries');
+  await choose('Published news');
+  await settle(() => lastList(server)?.get('status') === 'published' && lastList(server)?.get('category') === NEWS);
+  await settle(() => !headers(page.host).includes('Author'));
+  expect(headers(page.host)).toEqual(['Name', 'Stage', 'Updated by', 'Revision note', 'Updated']);
+  await page.unmount();
 });

@@ -47,6 +47,7 @@ import {
 } from '../../../entry-list';
 import { EntryViewsMenu } from '../../../entry-views-menu';
 import {
+  type ColumnScope,
   columnScope,
   effectiveFilters,
   entryColumnsQuery,
@@ -102,6 +103,7 @@ export const Route = createFileRoute('/_app/entries/')({
 // The most ids POST /entries/bulk takes in one request.
 const BULK_MAX = 100;
 const PHONE = '(max-width: 767px)';
+const SAVE_COLUMNS = ['entry-columns', 'save'];
 const NO_FILTERS = { status: undefined, author: undefined, tag: undefined, category: undefined, q: undefined };
 
 function subscribePhone(onChange: () => void) {
@@ -147,19 +149,42 @@ function EntriesPage() {
   // Columns edited where they cannot be kept: in a view that saved columns, or
   // by someone who may not save preferences. Overwrite keeps them in the view.
   const [local, setLocal] = useState<{ key: string; columns: Column[] }>();
-  const localKey = activeView?.config.columns ? `view:${activeView.id}` : `type:${scope}`;
+  // The key holds the view's saved columns, so a view saved again elsewhere
+  // shows its new columns rather than an older edit.
+  const localKey = activeView?.config.columns ? `view:${activeView.id}:${JSON.stringify(activeView.config.columns)}` : `type:${scope}`;
   const canSave = views.data?.canSave ?? false;
   const columns = completeColumns(
     (local?.key === localKey ? local.columns : undefined) ?? activeView?.config.columns ?? savedColumns.data ?? undefined,
   );
+  // Column saves run one at a time, and each sends the newest choice for its
+  // scope when it starts, so a slow earlier save can never land last. The
+  // server copy is read back only once no save is left.
+  const pendingColumns = useRef(new Map<ColumnScope, Column[]>());
   const saveColumns = useMutation({
-    mutationFn: (next: Column[]) => saveEntryColumns(scope, next),
-    onMutate: (next) => queryClient.setQueryData(entryColumnsQuery(scope).queryKey, next),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: entryViewKeys.columns }),
+    mutationKey: SAVE_COLUMNS,
+    scope: { id: 'entry-columns' },
+    mutationFn: async (target: ColumnScope) => {
+      const next = pendingColumns.current.get(target);
+      if (!next) return;
+      pendingColumns.current.delete(target);
+      await saveEntryColumns(target, next);
+    },
+    onSettled: async () => {
+      // This save still counts as running here, so 1 means it is the last.
+      if (queryClient.isMutating({ mutationKey: SAVE_COLUMNS }) <= 1) {
+        await queryClient.invalidateQueries({ queryKey: entryViewKeys.columns });
+      }
+    },
   });
   function changeColumns(next: Column[]) {
-    if (activeView?.config.columns || !canSave) setLocal({ key: localKey, columns: next });
-    else saveColumns.mutate(next);
+    if (activeView?.config.columns || !canSave) {
+      setLocal({ key: localKey, columns: next });
+      return;
+    }
+    pendingColumns.current.set(scope, next);
+    void queryClient.cancelQueries({ queryKey: entryColumnsQuery(scope).queryKey });
+    queryClient.setQueryData(entryColumnsQuery(scope).queryKey, next);
+    saveColumns.mutate(scope);
   }
   const waitingForView = Boolean(search.view) && views.isPending;
   const list = useQuery({
@@ -194,6 +219,9 @@ function EntriesPage() {
   // language the page was opened for.
   function openView(view: EntryView | undefined, replace = false) {
     setSelected([]);
+    // Unsaved column edits belong to the visit, not the view: opening or
+    // leaving a view shows its saved columns again.
+    setLocal(undefined);
     void navigate({
       search: (prev) => ({
         page: 1,
