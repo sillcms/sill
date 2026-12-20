@@ -449,3 +449,31 @@ test('Done stores an anchor draft that was taken when typed and is free by then'
   expect(host.querySelector('.sec-settings') === null).toBe(true);
   expect(anchorOf(sent.at(-1))).toBe('taken');
 });
+
+test('loading a document of keyless sections changes nothing: no change, not dirty, no undo; the first edit saves their keys', async () => {
+  const keyless = (heading: string): PTObject => {
+    const { _key, ...rest } = section('sectionCta', 'x');
+    return { ...rest, heading };
+  };
+  const { host, editor, changes } = await mount([keyless('One'), para('between'), keyless('Two')]);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(changes.length).toBe(0);
+  expect(editor.can().undo()).toBe(false);
+  const keys: unknown[] = [];
+  editor.state.doc.forEach((n) => {
+    if (n.attrs.block) keys.push(n.attrs.block._key);
+  });
+  expect(keys.length).toBe(2);
+  expect(keys.every((k) => typeof k === 'string' && k !== '')).toBe(true);
+  expect(new Set(keys).size).toBe(2);
+  // One real edit: type into the paragraph between the sections.
+  await act(async () => {
+    editor.chain().focus('end').insertContentAt(editor.state.doc.child(0).nodeSize + 1, 'z').run();
+  });
+  await settle();
+  expect(changes.length).toBeGreaterThan(0);
+  const saved = changes[changes.length - 1] ?? [];
+  const savedKeys = saved.filter((b) => b._type === 'sectionCta').map((b) => b._key);
+  expect(savedKeys).toEqual(keys);
+  void host;
+});

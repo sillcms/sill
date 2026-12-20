@@ -7,7 +7,6 @@
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
-import { ReplaceStep } from '@tiptap/pm/transform';
 import { NODE, type PTObject } from '../pt/convert';
 
 export type Json = Record<string, unknown>;
@@ -286,14 +285,14 @@ export function restoreSection(state: EditorState, block: Json, index: number): 
 
 // Which stored section a node holds: its _key. The editor keys every section
 // when a document loads (blockToEditor in pt/convert.ts).
-const identity = (block: Json): string => String(block._key);
+const identity = (block: Json): string | null => (typeof block._key === 'string' && block._key !== '' ? block._key : null);
 
 // The toast's Undo: puts a deleted section back unless the document already
 // has it again (the body's own undo restored it), and gives it a free anchor
 // id when another section took its old one meanwhile.
 export function restoreDeleted(state: EditorState, block: Json, index: number): Transaction | null {
   const id = identity(block);
-  if (sectionsIn(state.doc).some((s) => identity(s.block) === id)) return null;
+  if (id !== null && sectionsIn(state.doc).some((s) => identity(s.block) === id)) return null;
   const anchor = str(settingsOf(block).anchorId);
   const taken = anchorsIn(state.doc);
   const restored = anchor && taken.has(anchor) ? { ...block, settings: { ...settingsOf(block), anchorId: uniqueAnchor(anchor, taken) } } : block;
@@ -327,40 +326,11 @@ export function removeSection(state: EditorState, pos: number): Transaction {
 export function guardedRemoval(tr: Transaction): number | null {
   if (!tr.docChanged || tr.getMeta(SECTION_DELETE) === true || isHistoryTransaction(tr)) return null;
   const kept = new Set(sectionsIn(tr.doc).map((s) => identity(s.block)));
-  const updated = updatesIn(tr);
-  const survives = (block: Json): boolean => {
-    let id = identity(block);
-    // Each step renames a section at most once, so the chain ends.
-    for (let i = 0; i <= tr.steps.length && !kept.has(id); i++) {
-      const next = updated.get(id);
-      if (next === undefined) return false;
-      id = next;
-    }
-    return kept.has(id);
-  };
-  const gone = sectionsIn(tr.before).find((s) => !survives(s.block) && sectionHasContent(s.block));
-  return gone ? gone.pos : null;
-}
-
-// The sections a transaction edits in place, from the identity before each
-// edit to the one after it. Changing a section's value (updateSection) swaps
-// its node for one of the same type and _key at the same place.
-function updatesIn(tr: Transaction): Map<string, string> {
-  const out = new Map<string, string>();
-  tr.steps.forEach((step, i) => {
-    const doc = tr.docs[i];
-    if (!doc || !(step instanceof ReplaceStep)) return;
-    const { from, to, slice } = step;
-    const old = doc.nodeAt(from);
-    const next = slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1 ? slice.content.firstChild : null;
-    if (!old || !next || from + old.nodeSize !== to) return;
-    if (old.type.name !== NODE.section || next.type.name !== NODE.section) return;
-    const a = old.attrs.block;
-    const b = next.attrs.block;
-    if (!isObject(a) || !isObject(b) || a._type !== b._type || typeof a._key !== 'string' || a._key !== b._key) return;
-    out.set(identity(a), identity(b));
+  const gone = sectionsIn(tr.before).find((s) => {
+    const id = identity(s.block);
+    return (id === null || !kept.has(id)) && sectionHasContent(s.block);
   });
-  return out;
+  return gone ? gone.pos : null;
 }
 
 export function topIndex(doc: PMNode, pos: number): number {

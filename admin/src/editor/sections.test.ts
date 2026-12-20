@@ -192,20 +192,36 @@ test('replacing a populated keyless section with another of the same type still 
   expect(guardedRemoval(tr)).toBe(first.pos);
 });
 
-test('editing a section loaded without a key is an edit, not a deletion', () => {
+test('editing a section loaded without a key keeps the key it was given on load, and is not a deletion', () => {
   const state = stateOf([keylessCta('One')]);
   const at = sectionsIn(state.doc)[0];
   if (!at) throw new Error('no section');
-  expect(guardedRemoval(updateSection(state, at.pos, { ...at.block, heading: 'One, edited' }))).toBe(null);
+  const key = at.block._key;
+  expect(typeof key).toBe('string');
+  const edit = updateSection(state, at.pos, { ...at.block, heading: 'One, edited' });
+  expect(guardedRemoval(edit)).toBe(null);
+  expect(sectionsIn(edit.doc)[0]?.block._key).toBe(key);
 });
 
-test('loading a keyless document leaves history empty and fires no change', async () => {
-  const { history, undoDepth } = await import('@tiptap/pm/history');
-  const doc = ProseMirrorNode.fromJSON(schema, toEditor([keylessCta('One')]));
-  let applied = 0;
-  const state = EditorState.create({ schema, doc, plugins: [history()] });
-  expect(undoDepth(state)).toBe(0);
-  expect(applied).toBe(0);
-  expect(state.doc.eq(doc)).toBe(true);
-  applied += 0;
+test('a section with no string key is never taken for one that survives', () => {
+  const state = stateOf([keylessCta('One')]);
+  const at = sectionsIn(state.doc)[0];
+  if (!at) throw new Error('no section');
+  const { _key, ...unkeyed } = at.block;
+  expect(guardedRemoval(updateSection(state, at.pos, unkeyed))).toBe(at.pos);
+});
+
+test('sections made after load carry a string key: added, duplicated and restored', () => {
+  const type = sectionType('sectionCta');
+  if (!type) throw new Error('no type');
+  const added: PTObject = { _type: type.type, ...newSection(type, new Set()) };
+  expect(typeof added._key).toBe('string');
+  const state = stateOf([added, para('x')]);
+  const dup = duplicateAt(state, 0);
+  if (!dup) throw new Error('no duplicate');
+  const keys = sectionsIn(dup.doc).map((s) => s.block._key);
+  expect(keys.every((k) => typeof k === 'string')).toBe(true);
+  expect(new Set(keys).size).toBe(2);
+  const restored = restoreSection(state, added, 1);
+  expect(sectionsIn(restored.doc).every((s) => typeof s.block._key === 'string')).toBe(true);
 });
