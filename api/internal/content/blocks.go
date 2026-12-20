@@ -42,6 +42,7 @@ var blockSchemas = map[string][]blockSchema{
 	"sectionCta":        {sectionCtaV1},
 	"sectionQuote":      {sectionQuoteV1},
 	"sectionLogos":      {sectionLogosV1},
+	"sectionInstall":    {sectionInstallV1},
 	"sectionComparison": {sectionComparisonV1},
 }
 
@@ -56,10 +57,10 @@ const MaxImportedHTML = 256 << 10
 
 // MaxBodyBlocks is the most top-level blocks a body may hold, and
 // MaxBodyNodes the most blocks at every level together: top-level blocks plus
-// the column blocks, FAQ questions and answer blocks, cards, logos, buttons
-// and comparison rows inside sections. Both sit far above any real page and bound the work one
-// body adds to search indexing. A body stored over them still loads; only
-// saving one is refused.
+// the column blocks, FAQ questions and answer blocks, cards, logos, install
+// commands, buttons and comparison rows inside sections. Both sit far above
+// any real page and bound the work one body adds to search indexing. A body
+// stored over them still loads; only saving one is refused.
 const (
 	MaxBodyBlocks = 2000
 	MaxBodyNodes  = 3000
@@ -98,7 +99,7 @@ func blockNodes(t string, b map[string]any) int {
 	if !IsSection(t) {
 		return n
 	}
-	for _, key := range []string{"buttons", "cards", "logos", "rows"} {
+	for _, key := range []string{"buttons", "cards", "logos", "commands", "rows"} {
 		items, _ := b[key].([]any)
 		n += len(items)
 	}

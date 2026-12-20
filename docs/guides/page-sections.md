@@ -1,12 +1,12 @@
 # Page sections in themes
 
-A page body can hold page sections: a hero, columns, cards, a call to action, an FAQ, a quote, a logo strip and a
-comparison table. Their
+A page body can hold page sections: a hero, columns, cards, a call to action, an FAQ, a quote, a logo strip,
+install commands and a comparison table. Their
 fields are listed in the [API reference](../reference/api.md). This page is for people who write or change a theme.
 
 ## Editing sections
 
-In the entry editor, **Add section** under the body adds one of the eight types with starter content and its own
+In the entry editor, **Add section** under the body adds one of the nine types with starter content and its own
 anchor id. Each section is a card whose header bar has a drag handle, move up, move down, duplicate, collapse, settings
 and delete. With the keyboard, focus the handle, press Space to lift the section, the arrow keys to move it and Space to
 drop it; Escape puts it back, and a screen reader hears each step. Duplicate gives the copy a new anchor id. Collapse is
@@ -34,6 +34,10 @@ hands it to `web/src/components/Section.astro`, which writes one `<section>` per
 - Column blocks render like body blocks. Imported HTML and nested sections in a column never render.
 - A section marked hidden on the site renders nothing. The public API already leaves it out, so it is not in the page,
   the Markdown copy or search.
+- An install section writes each command in `<pre><code>`, its label in a paragraph above it, one box after
+  another. `web/src/scripts/copy-command.ts` adds a **Copy** button to each box, so with JavaScript off there is no
+  button and the command is plain, selectable text. The button copies the command without a trailing newline, reads
+  **Copied** for three seconds and announces it through a polite `role="status"` region; focus stays on it.
 - A section type the site does not know renders nothing and is logged like an unknown block.
 
 The same component renders the live site and `OUTPUT=static`, so a static export holds the same HTML.
@@ -80,6 +84,7 @@ Keep it a `.css` file: `web/test/inline.test.ts` fails on a `<style>` element or
 
 The Markdown copy writes each visible section in order as plain Markdown: headings for section headings and card
 titles, links for buttons, a `###` heading per FAQ question followed by its answer, a block quote with the name and
-role, a list of logo names, and a Markdown table per comparison table, rows and columns in the page's order.
+role, a list of logo names, each install command as a fenced code block under its label, and a Markdown table per
+comparison table, rows and columns in the page's order.
 
 The page's JSON-LD gets one `FAQPage` node holding every question and answer from its visible FAQ sections.

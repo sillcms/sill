@@ -2,7 +2,7 @@
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { Entry, PTBlock, PTSpan } from "./cms";
 import { textSpans } from "./pt-spans";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, isObj, isSection, objects, sectionHidden, text, type SectionButton } from "./sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionHidden, text, type SectionButton } from "./sections";
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
 // or "/\t/evil" would leave the site.
@@ -248,6 +248,14 @@ function sectionMarkdown(block: PTBlock): string {
       parts.push(lines.map((line) => (line ? `> ${line}` : ">")).join("\n"));
       break;
     }
+    case "sectionInstall":
+      heading(block.heading);
+      paragraph(block.intro);
+      for (const item of installCommands(block)) {
+        paragraph(item.label);
+        parts.push(codeBlock({ _type: "code", code: item.command }));
+      }
+      break;
     case "sectionLogos": {
       heading(block.heading);
       const names = objects(block.logos).flatMap((logo) => {

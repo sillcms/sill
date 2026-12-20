@@ -5,7 +5,7 @@ import type { PTBlock } from "./cms";
 import { textSpans } from "./pt-spans";
 import { safeHref } from "./portabletext";
 
-export const sectionTypes = ["sectionHero", "sectionColumns", "sectionCards", "sectionCta", "sectionFaq", "sectionQuote", "sectionLogos", "sectionComparison"] as const;
+export const sectionTypes = ["sectionHero", "sectionColumns", "sectionCards", "sectionCta", "sectionFaq", "sectionQuote", "sectionLogos", "sectionInstall", "sectionComparison"] as const;
 export type SectionType = (typeof sectionTypes)[number];
 
 export type Obj = Record<string, unknown>;
@@ -112,6 +112,18 @@ export function plainText(blocks: PTBlock[]): string {
     .map((block) => textSpans(block).map((span) => span.text ?? "").join(""))
     .filter((paragraph) => paragraph.trim() !== "")
     .join("\n\n");
+}
+
+export type InstallCommand = { label: string; command: string };
+
+/** The commands of an install section that hold a one-line command. */
+export function installCommands(block: PTBlock): InstallCommand[] {
+  return objects(block.commands).flatMap((item) => {
+    const command = text(item.command);
+    // trim() only spots a blank command: the stored value is copied as is, so
+    // a leading space (shell history) or a trailing one survives.
+    return command.trim() && !/[\r\n]/.test(command) ? [{ label: text(item.label).trim(), command }] : [];
+  });
 }
 
 export type FaqItem = { question: string; answer: PTBlock[] };

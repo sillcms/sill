@@ -724,9 +724,10 @@ function SettingsFields({
 
 type Patch = (patch: Json) => void;
 
-function TextField({ label, value, onChange, editable, long, required }: { label: string; value: unknown; onChange: (v: string) => void; editable: boolean; long?: boolean; required?: boolean }) {
+function TextField({ label, value, onChange, editable, long, required, max }: { label: string; value: unknown; onChange: (v: string) => void; editable: boolean; long?: boolean; required?: boolean; max?: number }) {
   const text = str(value);
-  const error = required && editable && text.trim() === '' ? `${label} is required.` : undefined;
+  const tooLong = max !== undefined && editable && [...text].length > max;
+  const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : undefined;
   return (
     <Field label={label} error={error}>
       {long ? (
@@ -898,6 +899,29 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           />
         </>
       );
+    case 'sectionInstall':
+      return (
+        <>
+          {text('heading', 'Heading')}
+          {text('intro', 'Intro', { long: true })}
+          <ItemList
+            label="Commands"
+            noun="command"
+            items={objects(block.commands)}
+            min={1}
+            max={5}
+            editable={editable}
+            onChange={(commands) => set({ commands })}
+            create={() => ({ label: '', command: '' })}
+            render={(c, update) => (
+              <>
+                <TextField label="Label" value={c.label} editable={editable} onChange={(label) => update({ ...c, label })} />
+                <TextField label="Command" required max={300} value={c.command} editable={editable} onChange={(command) => update({ ...c, command })} />
+              </>
+            )}
+          />
+        </>
+      );
     case 'sectionComparison':
       return (
         <>
@@ -1022,7 +1046,7 @@ function ButtonFields({ value, editable, onChange }: { value: Json; editable: bo
   );
 }
 
-// Cards, FAQ questions, hero buttons and logos: each row moves up or down and
+// Cards, FAQ questions, hero buttons, logos and commands: each row moves up or down and
 // is removed with its own buttons, inside the limits the API sets.
 function ItemList({
   label,

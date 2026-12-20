@@ -5,8 +5,9 @@ import type { PTBlock } from "../lib/cms";
 import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import { isStaticOutput } from "../lib/mode";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, isKnownSection, isObj, objects, sectionClasses, sectionId, text } from "../lib/sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, text } from "../lib/sections";
 import CmsImage from "./CmsImage.astro";
+import InstallCommands from "./InstallCommands.astro";
 import PortableText from "./PortableText.astro";
 import "./sections.css";
 
@@ -29,7 +30,7 @@ const type = block._type;
 const { id, anchored } = sectionId(block, position);
 const headingId = `${id}-heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
-const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards" };
+const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command" };
 const classes = sectionClasses(block);
 const actions = buttons(block);
 
@@ -44,11 +45,12 @@ const photo = type === "sectionQuote" ? await image(block.photo) : null;
 const logos = type === "sectionLogos"
   ? (await Promise.all(objects(block.logos).map(async (logo) => ({ image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
   : [];
+const commands = type === "sectionInstall" ? installCommands(block) : [];
 const comparison = type === "sectionComparison" ? comparisonTable(block) : { columns: [], rows: [] };
 const quote = { text: text(block.quote).trim(), name: text(block.name).trim(), role: text(block.role).trim() };
 const known = isKnownSection(type);
 if (!known) onUnknown(type);
-const empty = (type === "sectionHero" || type === "sectionCta") ? !heading : type === "sectionQuote" ? !quote.text : type === "sectionComparison" ? !heading || comparison.rows.length === 0 : false;
+const empty = (type === "sectionHero" || type === "sectionCta") ? !heading : type === "sectionQuote" ? !quote.text : type === "sectionInstall" ? commands.length === 0 : type === "sectionComparison" ? !heading || comparison.rows.length === 0 : false;
 const label = heading ? undefined : labels[type];
 ---
 {known && !empty && (
@@ -123,6 +125,12 @@ const label = heading ? undefined : labels[type];
             </figcaption>
           )}
         </figure>
+      )}
+      {type === "sectionInstall" && (
+        <>
+          {text(block.intro).trim() && <p class="cms-install-intro">{text(block.intro)}</p>}
+          <InstallCommands id={id} commands={commands} />
+        </>
       )}
       {type === "sectionComparison" && (
         <>

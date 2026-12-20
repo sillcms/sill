@@ -81,6 +81,7 @@ function sectionsFixture() {
     { _type: "sectionCta", _key: "cta", heading: "Fixture call", text: "Act now", button: { text: "Go", href: "/go/" }, style: "accent" },
     { _type: "sectionFaq", _key: "faq", heading: "Questions", items: [{ question: "Fixture question?", answer: [text("Fixture answer.")] }], settings: { spacing: "small" } },
     { _type: "sectionQuote", _key: "quote", quote: "Fixture quote", name: "Ada", role: "Engineer", settings: { width: "narrow" } },
+    { _type: "sectionInstall", _key: "install", heading: "Install", intro: "One step.", commands: [{ label: "Docker", command: "docker compose up" }, { command: "go install ./cmd/sill" }] },
     { _type: "sectionLogos", _key: "logos", heading: "Logos", logos: [{ src: "/logo.svg", alt: "Logo", width: 120, height: 40 }] },
     {
       _type: "sectionComparison",
@@ -343,7 +344,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   }
   expect(problems).toEqual([]);
   const sectionsPage = readFileSync(join(staticOut, "sections", "index.html"), "utf8");
-  for (const part of ["cms-section-hero", "cms-columns-3", "cms-section-cards", "cms-cta-accent", "<summary>Fixture question?</summary>", "cms-section-quote", "cms-section-logos"]) {
+  for (const part of ["cms-section-hero", "cms-columns-3", "cms-section-cards", "cms-cta-accent", "<summary>Fixture question?</summary>", "cms-section-quote", "cms-section-logos", "<pre><code>docker compose up</code></pre>", "data-copy-command"]) {
     expect(sectionsPage).toContain(part);
   }
   expect(sectionsPage).not.toContain("Hidden fixture");

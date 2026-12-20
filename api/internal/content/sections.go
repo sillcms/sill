@@ -27,6 +27,10 @@ const (
 	MaxFaqItems        = 100
 	MaxFaqAnswerBlocks = 20
 	MaxSectionLogos    = 100
+	MinInstallCommands = 1
+	MaxInstallCommands = 5
+	// MaxInstallCommand is the longest command, in characters.
+	MaxInstallCommand = 300
 
 	MinComparisonColumns = 2
 	MaxComparisonColumns = 6
@@ -303,6 +307,43 @@ func sectionLogosV1(b map[string]any) *blockProblem {
 	return nil
 }
 
+func sectionInstallV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if !optionalString(b, "heading") {
+		return &blockProblem{".heading", "heading must be a string"}
+	}
+	if !optionalString(b, "intro") {
+		return &blockProblem{".intro", "intro must be a string"}
+	}
+	commands, ok := b["commands"].([]any)
+	if !ok || len(commands) < MinInstallCommands || len(commands) > MaxInstallCommands {
+		return &blockProblem{".commands", fmt.Sprintf("commands must be an array of %d to %d", MinInstallCommands, MaxInstallCommands)}
+	}
+	for j, raw := range commands {
+		at := fmt.Sprintf(".commands[%d]", j)
+		command, ok := raw.(map[string]any)
+		if !ok {
+			return &blockProblem{at, "commands must be objects"}
+		}
+		if !optionalString(command, "label") {
+			return &blockProblem{at + ".label", "label must be a string"}
+		}
+		if p := requiredText(command, "command", at); p != nil {
+			return p
+		}
+		line, _ := command["command"].(string)
+		if strings.ContainsAny(line, "\r\n") {
+			return &blockProblem{at + ".command", "command must be one line"}
+		}
+		if utf8.RuneCountInString(line) > MaxInstallCommand {
+			return &blockProblem{at + ".command", fmt.Sprintf("command must be at most %d characters", MaxInstallCommand)}
+		}
+	}
+	return nil
+}
+
 // sectionComparisonV1 is a table of products by features: one cell per
 // column in every row, each yes, no, partial or a short text.
 func sectionComparisonV1(b map[string]any) *blockProblem {
@@ -507,6 +548,12 @@ func sectionText(b map[string]any) string {
 		add(b["name"])
 		add(b["role"])
 		alt(b["photo"])
+	case "sectionInstall":
+		add(b["heading"])
+		add(b["intro"])
+		for _, c := range objects(b["commands"]) {
+			add(c["label"])
+		}
 	case "sectionLogos":
 		add(b["heading"])
 		for _, logo := range objects(b["logos"]) {

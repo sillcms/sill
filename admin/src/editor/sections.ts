@@ -91,6 +91,13 @@ export const SECTION_TYPES: readonly SectionType[] = [
     starter: () => ({ heading: '', logos: [] }),
   },
   {
+    type: 'sectionInstall',
+    label: 'Install command',
+    description: 'A heading and one to five commands, each with a Copy button on the site.',
+    anchor: 'install',
+    starter: () => ({ heading: '', intro: '', commands: [{ label: '', command: '' }] }),
+  },
+  {
     type: 'sectionComparison',
     label: 'Comparison table',
     description: 'Products side by side: two to six columns and a row per feature.',
@@ -124,7 +131,8 @@ function blockText(block: Json): string {
 }
 
 // The visible text of a section in reading order, the fields sectionText in
-// the API reads.
+// the API reads, plus install commands: they are not translated, but a section
+// holding only a command still holds content.
 export function sectionText(s: Json): string[] {
   const out: string[] = [];
   const add = (v: unknown) => {
@@ -168,6 +176,14 @@ export function sectionText(s: Json): string[] {
     case 'sectionLogos':
       add(s.heading);
       objects(s.logos).forEach((l) => add(l.alt));
+      break;
+    case 'sectionInstall':
+      add(s.heading);
+      add(s.intro);
+      objects(s.commands).forEach((c) => {
+        add(c.label);
+        add(c.command);
+      });
       break;
     case 'sectionComparison':
       add(s.heading);

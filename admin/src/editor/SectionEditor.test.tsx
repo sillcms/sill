@@ -55,3 +55,11 @@ test('a collapsed section shows its one-line summary instead of its fields, and 
   expect(html).toContain('aria-expanded="false"');
   expect(card(false, { ...hero, collapsed: true })).toContain('Subheading');
 });
+
+test('an install section edits a label and a command per row, and flags a command over 300 characters', () => {
+  const install = { _type: 'sectionInstall', _key: 'i', heading: 'Install', commands: [{ label: 'Docker', command: 'docker compose up' }, { command: 'x'.repeat(301) }] };
+  const html = card(true, install);
+  for (const name of ['Heading', 'Intro', 'Commands', 'Label', 'Command', 'Add command', 'docker compose up']) expect(html).toContain(name);
+  expect(html).toContain('Command must be at most 300 characters.');
+  expect(html).not.toContain('Add at least one command');
+});
