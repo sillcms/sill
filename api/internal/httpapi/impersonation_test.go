@@ -93,6 +93,9 @@ func TestImpersonationFlow(t *testing.T) {
 		{http.MethodDelete, "/api/v1/admin/sessions/" + uuid.NewString(), ""},
 		{http.MethodPost, start, `{"reason":"nested"}`},
 		{http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{}`},
+		{http.MethodPut, "/api/v1/admin/me/preferences", `{}`},
+		{http.MethodPut, "/api/v1/admin/me/notification-preferences", `{}`},
+		{http.MethodPatch, "/api/v1/admin/notifications", `{}`},
 	}
 	for _, tc := range refused {
 		if r := cookieRequest(t, app, tc.method, tc.path, adminCookie, true, tc.body); r.StatusCode != http.StatusForbidden {

@@ -31,12 +31,3 @@ CREATE INDEX IF NOT EXISTS entries_updated_by_impersonator_idx ON entries (updat
 -- part in the deploy pipeline's lock order.
 ALTER TABLE pending_publish_changes ADD COLUMN IF NOT EXISTS impersonator_id uuid;
 ALTER TABLE deploys ADD COLUMN IF NOT EXISTS impersonator_id uuid;
-
--- +goose Down
-ALTER TABLE deploys DROP COLUMN IF EXISTS impersonator_id;
-ALTER TABLE pending_publish_changes DROP COLUMN IF EXISTS impersonator_id;
-DROP INDEX IF EXISTS entries_updated_by_impersonator_idx;
-ALTER TABLE entries DROP COLUMN IF EXISTS updated_by_impersonator;
-DROP INDEX IF EXISTS entry_revisions_impersonator_id_idx;
-ALTER TABLE entry_revisions DROP COLUMN IF EXISTS impersonator_id;
-DROP TABLE IF EXISTS impersonations;

@@ -81,7 +81,7 @@ func registerImpersonationRoutes(adm fiber.Router, d Deps) {
 
 // refuseDuringImpersonation stops an administrator who is viewing as another
 // user from changing that user's sign-in: password, two-step, passkeys,
-// tokens, email, profile and sessions, and from starting a further
+// tokens, email, profile, sessions, preferences and notifications, and from starting a further
 // impersonation. Signing out (DELETE /session) still works and ends it.
 func refuseDuringImpersonation(c fiber.Ctx) error {
 	sess, ok := auth.SessionFromContext(c)
@@ -112,6 +112,12 @@ func accountWriteRoute(method, path string) bool {
 		if p == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(p, prefix) {
 			return true
 		}
+	}
+	// The target's own preferences and notifications: viewing as them must not
+	// change what they see or are sent.
+	switch p {
+	case "/me/preferences", "/me/notification-preferences", "/notifications":
+		return true
 	}
 	return strings.HasPrefix(p, "/users/") && (strings.HasSuffix(p, "/impersonate") || strings.HasSuffix(p, "/tokens"))
 }

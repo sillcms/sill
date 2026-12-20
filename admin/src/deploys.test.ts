@@ -108,6 +108,11 @@ describe('row text', () => {
     expect(runActorLabel(run({ actor: null }))).toBe('System');
   });
 
+  test('runActorLabel names the administrator who was viewing as the actor', () => {
+    const viewed = run({ impersonator: { id: 'u2', name: 'Root Admin' } });
+    expect(runActorLabel(viewed)).toBe('Ada Admin (by Root Admin, viewing as)');
+  });
+
   test('runDetails shows where and why a run failed, progress and a hook status', () => {
     expect(
       runDetails(run({ status: 'failed', failed_page: '/blog/x', failure_reason: 'The build failed.', pages_done: 3, pages_total: null })),
