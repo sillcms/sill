@@ -25,7 +25,7 @@ export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw', section: '
 
 // The page section types the editor edits (admin/src/editor/sections.ts); a
 // section of another type stays a raw block.
-export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionCards', 'sectionCta', 'sectionFaq', 'sectionQuote', 'sectionLogos', 'sectionInstall']);
+export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionCards', 'sectionCta', 'sectionFaq', 'sectionQuote', 'sectionLogos', 'sectionInstall', 'sectionComparison']);
 export const MARK = { span: 'ptSpan', link: 'ptLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
 
 // Portable Text decorator name to the editor mark that shows it.

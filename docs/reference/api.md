@@ -398,6 +398,7 @@ In the shapes below, an image object has the image block's fields without `_type
 | `sectionQuote` | `quote` non-blank string; `name`? and `role`? strings; `photo`? image object |
 | `sectionLogos` | `heading`? string; `logos`: array of 1 to 100 image objects, each with an optional `href`, a site path or absolute http(s) URL |
 | `sectionInstall` | `heading`? string; `intro`? string; `commands`: array of 1 to 5 `{"label"?:string,"command":string}`, `command` non-blank, one line (no line break) and at most 300 characters. A command over that is a `422` at `body[i].commands[j].command` |
+| `sectionComparison` | `heading` non-blank string; `intro`? string; `columns`: array of 2 to 6 `{"heading":string,"highlighted"?:boolean}`, `heading` non-blank, at most one `highlighted` true; `rows`? array of at most 40 `{"label":string,"note"?:string,"cells":[...]}`, `label` non-blank, `cells` one per column, each `{"value":"yes"\|"no"\|"partial"}` or `{"value":"text","text":string}` with `text` non-blank and at most 120 characters. Another `value` is a `422` at `body[i].rows[j].cells[k].value` |
 
 Sections follow the versioning above and carry no version field: a later shape is registered next to the earlier
 one, and a section any registered shape accepts is stored as sent. Fields a shape does not name, such as a
@@ -406,14 +407,14 @@ section that no registered shape accepts is a `422`, like any other block, and s
 `section` that is not listed here.
 
 A body holds at most 2,000 top-level blocks and at most 3,000 blocks at all levels together: each top-level block
-counts one, and a section also counts each column block, FAQ question and answer block, card, logo, install command and button it
-holds. Saving a body over any of these or any per-section limit above is a `422` whose `field` is `body`; for the
+counts one, and a section also counts each column block, FAQ question and answer block, card, logo, install command,
+button and comparison row it holds. Saving a body over any of these or any per-section limit above is a `422` whose `field` is `body`; for the
 3,000 limit `path` names the top-level block that passes it, and for a per-section limit the array over it. A body
 stored before the limits still loads and reads as it was. A WordPress import lists a post or page over a limit in
 `import_report.entry_errors` and imports the rest.
 
 Section text (headings, subheadings, text, quotes with name and role, card titles and text, FAQ questions and
-answers, and the text blocks in columns) is searched like body text; a section with `settings.hidden` true is left
+answers, and the text blocks in columns) is searched like body text; comparison tables are not searched yet; a section with `settings.hidden` true is left
 out of search. Revisions, restore and translation progress cover sections like other blocks; translation progress
 counts each section like a paragraph. An install section's heading, intro and commands are not searched yet; its
 heading, intro and labels count for translation progress, its commands do not.
@@ -421,7 +422,7 @@ heading, intro and labels count for translation progress, its commands do not.
 Public entry responses return each section as stored, any `schemaVersion` or later field included, with three
 changes: a section with `settings.hidden` true is left out, so the site, the Markdown copy and preview links never
 show it; the blocks in its columns and FAQ answers are cleaned like top-level blocks (imported HTML dropped, unsafe
-links dropped, image srcs absolute); and its own image srcs are made absolute. The bundled themes render all eight
+links dropped, image srcs absolute); and its own image srcs are made absolute. The bundled themes render all nine
 types; see [Page sections in themes](../guides/page-sections.md).
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only

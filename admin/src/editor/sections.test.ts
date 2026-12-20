@@ -15,6 +15,7 @@ import {
   newSection,
   removeSection,
   restoreSection,
+  rowsForColumns,
   SECTION_TYPES,
   sectionHasContent,
   sectionsIn,
@@ -226,4 +227,28 @@ test('sections made after load carry a string key: added, duplicated and restore
   expect(new Set(keys).size).toBe(2);
   const restored = restoreSection(state, added, 1);
   expect(sectionsIn(restored.doc).every((s) => typeof s.block._key === 'string')).toBe(true);
+});
+
+test('moving, removing, adding or renaming a comparison column moves its cells in every row', () => {
+  const a = { heading: 'A' };
+  const b = { heading: 'B' };
+  const c = { heading: 'C' };
+  const rows = [{ label: 'R', cells: [{ value: 'yes' }, { value: 'no' }, { value: 'text', text: 'c' }] }];
+  const cells = (next: Record<string, unknown>[]) => rowsForColumns([a, b, c], next, rows)[0]?.cells;
+  expect(cells([b, a, c])).toEqual([{ value: 'no' }, { value: 'yes' }, { value: 'text', text: 'c' }]);
+  expect(cells([a, c])).toEqual([{ value: 'yes' }, { value: 'text', text: 'c' }]);
+  expect(cells([a, b, c, { heading: 'D' }])).toEqual([{ value: 'yes' }, { value: 'no' }, { value: 'text', text: 'c' }, { value: 'no' }]);
+  expect(cells([a, { heading: 'B2' }, c])).toEqual([{ value: 'yes' }, { value: 'no' }, { value: 'text', text: 'c' }]);
+});
+
+test('a new comparison section passes the API limits: a heading, 2 columns, one highlighted, one cell per column', () => {
+  const t = sectionType('sectionComparison');
+  if (!t) throw new Error('no comparison type');
+  expect(t.label).toBe('Comparison table');
+  const s = t.starter();
+  const columns = Array.isArray(s.columns) ? s.columns : [];
+  const rows = Array.isArray(s.rows) ? s.rows : [];
+  expect(columns).toHaveLength(2);
+  for (const row of rows) expect(row.cells).toHaveLength(columns.length);
+  expect(sectionSummary({ _type: 'sectionComparison', ...s })).toBe('Comparison table: How we compare');
 });

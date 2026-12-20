@@ -5,7 +5,7 @@ import type { PTBlock } from "../lib/cms";
 import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import { isStaticOutput } from "../lib/mode";
-import { buttons, columnBlocks, faqItems, href, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, text } from "../lib/sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, text } from "../lib/sections";
 import CmsImage from "./CmsImage.astro";
 import InstallCommands from "./InstallCommands.astro";
 import PortableText from "./PortableText.astro";
@@ -46,10 +46,11 @@ const logos = type === "sectionLogos"
   ? (await Promise.all(objects(block.logos).map(async (logo) => ({ image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
   : [];
 const commands = type === "sectionInstall" ? installCommands(block) : [];
+const comparison = type === "sectionComparison" ? comparisonTable(block) : { columns: [], rows: [] };
 const quote = { text: text(block.quote).trim(), name: text(block.name).trim(), role: text(block.role).trim() };
 const known = isKnownSection(type);
 if (!known) onUnknown(type);
-const empty = (type === "sectionHero" || type === "sectionCta") ? !heading : type === "sectionQuote" ? !quote.text : type === "sectionInstall" ? commands.length === 0 : false;
+const empty = (type === "sectionHero" || type === "sectionCta") ? !heading : type === "sectionQuote" ? !quote.text : type === "sectionInstall" ? commands.length === 0 : type === "sectionComparison" ? !heading || comparison.rows.length === 0 : false;
 const label = heading ? undefined : labels[type];
 ---
 {known && !empty && (
@@ -129,6 +130,42 @@ const label = heading ? undefined : labels[type];
         <>
           {text(block.intro).trim() && <p class="cms-install-intro">{text(block.intro)}</p>}
           <InstallCommands id={id} commands={commands} />
+        </>
+      )}
+      {type === "sectionComparison" && (
+        <>
+          {text(block.intro).trim() && <p class="cms-comparison-intro">{text(block.intro)}</p>}
+          {/* The heading above stays in view while the table scrolls; the caption names the table for screen readers. */}
+          <div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby={`${id}-caption`}>
+            <table class="cms-comparison">
+              <caption id={`${id}-caption`} class="cms-visually-hidden">{heading}</caption>
+              <thead>
+                <tr>
+                  <td></td>
+                  {comparison.columns.map((column) => (
+                    <th scope="col" class={column.highlighted ? "cms-comparison-highlight" : undefined}>{column.heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {comparison.rows.map((row) => (
+                  <tr>
+                    <th scope="row">
+                      {row.label}
+                      {row.note && <span class="cms-comparison-note">{row.note}</span>}
+                    </th>
+                    {row.cells.map((cell, i) => (
+                      <td class={comparison.columns[i]?.highlighted ? `cms-comparison-${cell.value} cms-comparison-highlight` : `cms-comparison-${cell.value}`}>
+                        {cell.value === "text"
+                          ? cell.text
+                          : <><span class="cms-comparison-icon" aria-hidden="true"></span><span class="cms-visually-hidden">{comparisonWords[cell.value]}</span></>}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
       {type === "sectionLogos" && (

@@ -37,6 +37,7 @@ import {
   guardedRemoval,
   insertSection,
   isObject,
+  rowsForColumns,
   type Json,
   liftedText,
   list,
@@ -921,9 +922,113 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           />
         </>
       );
+    case 'sectionComparison':
+      return (
+        <>
+          {text('heading', 'Heading', { required: true })}
+          {text('intro', 'Intro', { long: true })}
+          <ComparisonFields block={block} editable={editable} set={set} />
+        </>
+      );
     default:
       return null;
   }
+}
+
+const COMPARISON_VALUES = [
+  { value: 'yes', label: 'Yes' },
+  { value: 'no', label: 'No' },
+  { value: 'partial', label: 'Partial' },
+  { value: 'text', label: 'Text' },
+];
+// The API's limit on a text cell, in characters.
+const MAX_CELL_TEXT = 120;
+
+function ComparisonFields({ block, editable, set }: { block: Json; editable: boolean; set: Patch }) {
+  const columns = objects(block.columns);
+  const rows = objects(block.rows);
+  const newCell = (): Json => ({ value: 'no' });
+  const setColumns = (next: Json[]) => set({ columns: next, rows: rowsForColumns(columns, next, rows) });
+  return (
+    <>
+      <ItemList
+        label="Columns"
+        noun="column"
+        items={columns}
+        min={2}
+        max={6}
+        editable={editable}
+        onChange={setColumns}
+        create={() => ({ heading: 'New column' })}
+        render={(c, update) => (
+          <>
+            <TextField label="Column heading" required value={c.heading} editable={editable} onChange={(heading) => update({ ...c, heading })} />
+            <Switch
+              checked={c.highlighted === true}
+              disabled={!editable}
+              onCheckedChange={(on) => {
+                const next = columns.map((col) => withOptional(col, 'highlighted', undefined));
+                const at = columns.indexOf(c);
+                next[at] = withOptional({ ...c }, 'highlighted', on ? true : undefined);
+                set({ columns: next });
+              }}
+            >
+              Highlighted
+            </Switch>
+          </>
+        )}
+      />
+      <ItemList
+        label="Rows"
+        noun="row"
+        items={rows}
+        max={40}
+        editable={editable}
+        onChange={(next) => set({ rows: next })}
+        create={() => ({ label: 'New feature', cells: columns.map(newCell) })}
+        render={(r, update) => {
+          const cells = objects(r.cells);
+          const setCell = (i: number, cell: Json) => update({ ...r, cells: columns.map((_, j) => (j === i ? cell : (cells[j] ?? newCell()))) });
+          return (
+            <>
+              <TextField label="Feature" required value={r.label} editable={editable} onChange={(label) => update({ ...r, label })} />
+              <div className="sec-cells">
+                {columns.map((col, i) => {
+                  const cell = cells[i] ?? newCell();
+                  const value = str(cell.value) || 'no';
+                  const name = str(col.heading) || `Column ${i + 1}`;
+                  return (
+                    <div key={i} className="sec-cell">
+                      <Select
+                        label={name}
+                        value={value}
+                        disabled={!editable}
+                        options={COMPARISON_VALUES}
+                        onValueChange={(v) => setCell(i, v === 'text' ? { value: v, text: str(cell.text) } : { value: v })}
+                      />
+                      {value === 'text' && <CellText label={`${name} text`} value={cell.text} editable={editable} onChange={(t) => setCell(i, { value: 'text', text: t })} />}
+                    </div>
+                  );
+                })}
+              </div>
+              <TextField label="Note" value={r.note} editable={editable} onChange={(note) => update(withOptional(r, 'note', note || undefined))} />
+            </>
+          );
+        }}
+      />
+    </>
+  );
+}
+
+function CellText({ label, value, editable, onChange }: { label: string; value: unknown; editable: boolean; onChange: (v: string) => void }) {
+  const text = str(value);
+  const length = [...text].length;
+  const error = !editable ? undefined : text.trim() === '' ? `${label} is required.` : length > MAX_CELL_TEXT ? `At most ${MAX_CELL_TEXT} characters (${length} now).` : undefined;
+  return (
+    <Field label={label} error={error}>
+      <Input value={text} readOnly={!editable} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
 }
 
 function withOptional(obj: Json, key: string, value: unknown): Json {

@@ -108,6 +108,10 @@ func TestEntrySectionsThroughAdminAPI(t *testing.T) {
 		"long command":     {`[{"_type":"sectionInstall","commands":[{"command":"` + strings.Repeat("x", content.MaxInstallCommand+1) + `"}]}]`, "body[0].commands[0].command"},
 		"two-line command": {`[{"_type":"sectionInstall","commands":[{"label":"A","command":"a"},{"command":"a\nb"}]}]`, "body[0].commands[1].command"},
 		"six commands":     {`[{"_type":"sectionInstall","commands":[` + strings.TrimSuffix(strings.Repeat(`{"command":"x"},`, 6), ",") + `]}]`, "body[0].commands"},
+		// #751: seven comparison columns, a 121-character cell, an unknown cell value.
+		"seven comparison columns": {`[{"_type":"sectionComparison","heading":"H","columns":[` + strings.TrimSuffix(strings.Repeat(`{"heading":"C"},`, 7), ",") + `]}]`, "body[0].columns"},
+		"long comparison cell":     {`[{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[{"label":"L","cells":[{"value":"yes"},{"value":"text","text":"` + strings.Repeat("x", 121) + `"}]}]}]`, "body[0].rows[0].cells[1].text"},
+		"unknown comparison value": {`[{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[{"label":"L","cells":[{"value":"maybe"},{"value":"no"}]}]}]`, "body[0].rows[0].cells[0].value"},
 	} {
 		status, raw := save(tc.body)
 		if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"path":"`+tc.path+`"`) {
