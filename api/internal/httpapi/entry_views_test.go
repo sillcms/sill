@@ -169,6 +169,10 @@ func TestEntryViewsRefuseInvalidConfig(t *testing.T) {
 		`{"status":null}`,
 		`{"author":null}`,
 		`{"q":null}`,
+		`{"STATUS":"published"}`,
+		`{"Status":"published"}`,
+		`{"columns":[{"ID":"author","Shown":true}]}`,
+		`{"Columns":[{"id":"author","shown":true}]}`,
 	}
 	for _, cfg := range bad {
 		body := `{"name":"Bad","config":` + cfg + `}`

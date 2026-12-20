@@ -86,6 +86,8 @@ func ValidateColumns(cols []Column, field string) error {
 	return nil
 }
 
+var configKeys = []string{"type", "lang", "status", "author", "tag", "category", "q", "sort", "columns"}
+
 // ParseConfig decodes a config strictly and checks every value, so a stored
 // view always holds a configuration the list can open as written.
 func ParseConfig(raw json.RawMessage) (Config, error) {
@@ -103,6 +105,11 @@ func ParseConfig(raw json.RawMessage) (Config, error) {
 		return c, invalid("config", "config must be a JSON object")
 	}
 	for k, v := range keys {
+		// encoding/json matches keys case-insensitively; stored keys must be
+		// exactly the declared names.
+		if !slices.Contains(configKeys, k) {
+			return Config{}, invalid("config", "config must be a JSON object of known filters: type, lang, status, author, tag, category, q, sort and columns")
+		}
 		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			return c, invalid("config."+k, "%s must not be null; leave it out instead", k)
 		}
