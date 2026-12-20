@@ -29,11 +29,32 @@ export const globalsQuery = queryOptions({
   staleTime: 60_000,
 });
 
+// Always fetched fresh when the delete dialog opens: a cached list could miss
+// a page that started using the global since.
 export const globalUsageQuery = (id: string) =>
   queryOptions({
     queryKey: globalKeys.usage(id),
     queryFn: async ({ signal }) => (await api<{ data: GlobalUse[] }>(`/globals/${encodeURIComponent(id)}/usage`, { signal })).data,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
+
+// The globals a text block can insert. Images have no text to show in a
+// sentence, and a hidden global would show nothing on the site, so neither is
+// offered. The API already leaves hidden globals out for editors without
+// settings:manage; this also keeps them out of an administrator's picker.
+export function pickableGlobals(list: readonly Global[]): Global[] {
+  return list.filter((global) => global.public && global.type !== 'image');
+}
+
+// The value the picker shows for a global: the first language with one.
+export function pickerSummary(global: Global): string {
+  for (const value of Object.values(global.values)) {
+    const text = valueSummary(value);
+    if (text) return text;
+  }
+  return '';
+}
 
 export function createGlobal(input: GlobalInput) {
   return api<{ data: Global }>('/globals', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.data);

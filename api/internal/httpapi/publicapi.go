@@ -341,16 +341,12 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, menu)
 	})
 	get("/globals/:lang", func(c fiber.Ctx) error {
-		langs, err := d.Store.Languages(c.Context())
+		values, found, err := d.Globals.Public(c.Context(), c.Params("lang"))
 		if err != nil {
 			return err
 		}
-		if !activeLanguage(langs, c.Params("lang")) {
+		if !found {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
-		}
-		values, err := d.Globals.Public(c.Context(), c.Params("lang"))
-		if err != nil {
-			return err
 		}
 		return sendData(c, fiber.StatusOK, values)
 	})

@@ -8683,7 +8683,7 @@
       "get": {
         "operationId": "listGlobals",
         "summary": "List globals",
-        "description": "Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block.",
+        "description": "Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals.",
         "tags": [
           "globals"
         ],
@@ -8781,6 +8781,7 @@
       "get": {
         "operationId": "getGlobal",
         "summary": "Read a global",
+        "description": "Needs settings:manage, entries:edit_own or entries:edit_any. Without settings:manage a hidden (public: false) global returns 404.",
         "tags": [
           "globals"
         ],

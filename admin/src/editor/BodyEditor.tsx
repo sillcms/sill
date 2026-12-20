@@ -3,7 +3,7 @@ import { type Editor, Extension } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
-import { type Global, globalsQuery, valueSummary } from '../globals';
+import { type Global, globalsQuery, pickableGlobals, pickerSummary } from '../globals';
 import {
   activeBlockType,
   applyTextType,
@@ -421,7 +421,7 @@ export function BodyEditor({
             editor
               .chain()
               .focus()
-              .insertContent({ type: 'text', text: globalStandIn(global), marks: [{ type: MARK.global, attrs: { key: null, global: global.key } }] })
+              .insertContent({ type: NODE.global, attrs: { key: null, global: global.key } })
               .run();
           }}
         />
@@ -443,19 +443,10 @@ export function BodyEditor({
   );
 }
 
-// The text stored with an inserted global, shown in the editor and in places
-// that do not read globals: its current value, or its label when it has none.
-function globalStandIn(global: Global): string {
-  for (const value of Object.values(global.values)) {
-    const text = valueSummary(value);
-    if (text) return text;
-  }
-  return global.label;
-}
-
 // Mounted only while open, so the globals list is fetched only when needed.
 function GlobalDialog({ onClose, onPick }: { onClose: () => void; onPick: (global: Global) => void }) {
-  const { data, isPending, isError, refetch } = useQuery(globalsQuery);
+  const { data: all, isPending, isError, refetch } = useQuery(globalsQuery);
+  const data = all && pickableGlobals(all);
   return (
     <Dialog
       open
@@ -476,7 +467,7 @@ function GlobalDialog({ onClose, onPick }: { onClose: () => void; onPick: (globa
             <li key={global.id}>
               <button type="button" className="global-pick-item" onClick={() => onPick(global)}>
                 <span>{global.label}</span>
-                <span className="ui-help">{globalStandIn(global) === global.label ? 'No value yet' : globalStandIn(global)}</span>
+                <span className="ui-help">{pickerSummary(global) || 'No value yet'}</span>
               </button>
             </li>
           ))}

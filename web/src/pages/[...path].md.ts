@@ -51,7 +51,7 @@ export async function markdownCopyResponse({ locals, props, request, site }: Mar
   }
 
   if (!entry) return notFound();
-  entry = await withGlobals(entry);
+  entry = await withGlobals(entry, locals);
   locals.entryAIUsage = entry.seo.ai_usage;
   const canonical = entry.seo.canonical || new URL(entryPath(entry, langs, settings), site).href;
   return new Response(entryMarkdown(entry, canonical), {

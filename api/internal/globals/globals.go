@@ -204,27 +204,31 @@ func (s *Store) Usage(ctx context.Context, key string) ([]Use, error) {
 
 // Public returns the value of each public global in lang, or in the default
 // language when lang has none. A global with no value in either is left out.
-func (s *Store) Public(ctx context.Context, lang string) (map[string]json.RawMessage, error) {
-	rows, err := s.pool.Query(ctx, `SELECT g.key, coalesce(g."values" -> $1, g."values" -> l.code)
-		FROM globals g
-		LEFT JOIN languages l ON l.is_default
-		WHERE g.public`, lang)
+// found is false when lang is not an active language. The language check is
+// part of the same query, so a render costs one round trip.
+func (s *Store) Public(ctx context.Context, lang string) (values map[string]json.RawMessage, found bool, err error) {
+	rows, err := s.pool.Query(ctx, `SELECT g.key, coalesce(g."values" -> l.code, g."values" -> d.code)
+		FROM languages l
+		LEFT JOIN languages d ON d.is_default
+		LEFT JOIN globals g ON g.public
+		WHERE l.code = $1 AND l.active`, lang)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	out := map[string]json.RawMessage{}
 	for rows.Next() {
-		var key string
+		found = true
+		var key *string
 		var value json.RawMessage
 		if err := rows.Scan(&key, &value); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		if value != nil {
-			out[key] = value
+		if key != nil && value != nil {
+			out[*key] = value
 		}
 	}
-	return out, rows.Err()
+	return out, found, rows.Err()
 }
 
 // write runs a change and its deploy notification in one transaction. Every

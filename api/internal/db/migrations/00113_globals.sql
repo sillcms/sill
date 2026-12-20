@@ -20,6 +20,3 @@ INSERT INTO globals (key, label, type) VALUES
     ('social_links', 'Social links', 'links'),
     ('footer_text', 'Footer text', 'long_text')
 ON CONFLICT (key) DO NOTHING;
-
--- +goose Down
-DROP TABLE IF EXISTS globals;

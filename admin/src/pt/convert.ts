@@ -21,12 +21,12 @@ export type PMNode = {
 
 type Json = Record<string, unknown>;
 
-export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw', section: 'ptSection' } as const;
+export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw', section: 'ptSection', global: 'ptGlobal' } as const;
 
 // The page section types the editor edits (admin/src/editor/sections.ts); a
 // section of another type stays a raw block.
 export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionCards', 'sectionCta', 'sectionFaq', 'sectionQuote', 'sectionLogos']);
-export const MARK = { span: 'ptSpan', link: 'ptLink', global: 'ptGlobal', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
+export const MARK = { span: 'ptSpan', link: 'ptLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
 
 // Portable Text decorator name to the editor mark that shows it.
 const DECORATORS: Record<string, string> = { strong: 'bold', em: 'italic', code: 'code', underline: 'underline' };
@@ -67,6 +67,12 @@ type Converter = {
 
 const TEXT_MANAGED = ['_type', '_key', 'style', 'listItem', 'level', 'markDefs', 'children'] as const;
 const SPAN_MANAGED = ['_type', '_key', 'text', 'marks'] as const;
+const GLOBAL_MANAGED = ['_type', '_key', 'key'] as const;
+
+// An inserted global is an inline object that names the global by key and
+// stores no value, so a hidden or later changed value never lands in the body.
+// The site resolves the key when it renders the page (web/src/lib/globals.ts).
+const isGlobalRef = (c: Json) => c._type === 'global' && typeof c.key === 'string' && (c._key === undefined || typeof c._key === 'string');
 
 function textBlockUsable(b: PTObject): boolean {
   if (b.style !== undefined && typeof b.style !== 'string') return false;
@@ -80,6 +86,7 @@ function textBlockUsable(b: PTObject): boolean {
   if (b.children !== undefined) {
     if (!Array.isArray(b.children)) return false;
     for (const c of b.children) {
+      if (isObject(c) && isGlobalRef(c)) continue;
       if (!isObject(c) || c._type !== 'span' || typeof c.text !== 'string') return false;
       if (c.marks !== undefined && !isStringArray(c.marks)) return false;
       if (c._key !== undefined && typeof c._key !== 'string') return false;
@@ -99,6 +106,11 @@ const textBlock: Converter = {
     const children = (b.children as Json[] | undefined) ?? [];
     const content: PMNode[] = [];
     for (const span of children) {
+      if (span._type === 'global') {
+        const { rest: globalRest, order: globalOrder } = split(span, GLOBAL_MANAGED);
+        content.push({ type: NODE.global, attrs: { key: span._key ?? null, global: span.key, rest: globalRest, order: globalOrder } });
+        continue;
+      }
       const text = span.text as string;
       if (text === '') continue;
       const spanRest = split(span, SPAN_MANAGED);
@@ -116,7 +128,6 @@ const textBlock: Converter = {
           // goes on the next save as a link the editor removed.
         } else if (def?._type === 'link' && (def.href === undefined || typeof def.href === 'string'))
           marks.push({ type: MARK.link, attrs: { key: name, href: def.href ?? null } });
-        else if (def?._type === 'global' && typeof def.key === 'string') marks.push({ type: MARK.global, attrs: { key: name, global: def.key } });
         else if (def) marks.push({ type: MARK.annotation, attrs: { key: name, type: def._type } });
         else marks.push({ type: MARK.decorator, attrs: { name } });
       }
@@ -152,9 +163,14 @@ const textBlock: Converter = {
     const links = new Map<string, string | null>();
     const newDefs: Json[] = [];
 
-    type Group = { id: string; span: PMMark | undefined; names: string[]; text: string };
+    type Group = { id: string; span: PMMark | undefined; names: string[]; text: string; global?: Json };
     const groups: Group[] = [];
     for (const child of node.content ?? []) {
+      if (child.type === NODE.global) {
+        // Never joins a neighbour: an empty id matches no other group.
+        groups.push({ id: '', span: undefined, names: [], text: '', global: child.attrs ?? {} });
+        continue;
+      }
       const marks = child.marks ?? [];
       const span = marks.find((m) => m.type === MARK.span);
       const names: string[] = [];
@@ -167,23 +183,12 @@ const textBlock: Converter = {
           const href = (m.attrs?.href as string | null) ?? null;
           if (!key) {
             // A link added in the editor: one definition per distinct href.
-            const existing = newDefs.find((d) => d._type === 'link' && d.href === (href ?? undefined));
+            const existing = newDefs.find((d) => d.href === (href ?? undefined));
             key = existing ? (existing._key as string) : keySource();
             if (!existing) newDefs.push({ _type: 'link', _key: key, href: href ?? undefined });
           }
           links.set(key, href);
           names.push(key);
-        } else if (m.type === MARK.global) {
-          const stored = m.attrs?.key;
-          const global = m.attrs?.global;
-          let key = typeof stored === 'string' ? stored : null;
-          if (!key && typeof global === 'string') {
-            // A global inserted in the editor: one definition per global.
-            const existing = newDefs.find((d) => d._type === 'global' && d.key === global);
-            key = existing && typeof existing._key === 'string' ? existing._key : keySource();
-            if (!existing) newDefs.push({ _type: 'global', _key: key, key: global });
-          }
-          if (key) names.push(key);
         } else if (m.type === MARK.annotation) names.push(m.attrs?.key as string);
         else if (m.type === MARK.decorator) names.push(m.attrs?.name as string);
       }
@@ -192,12 +197,19 @@ const textBlock: Converter = {
       const id = JSON.stringify([span?.attrs ?? null, [...names].sort()]);
       const text = child.type === 'hardBreak' ? '\n' : (child.text ?? '');
       const last = groups[groups.length - 1];
-      if (last && last.id === id) last.text += text;
+      if (last && !last.global && last.id === id) last.text += text;
       else groups.push({ id, span, names, text });
     }
 
     const seenKeys = new Set<string>();
     const children: Json[] = groups.map((g) => {
+      if (g.global) {
+        let key = (g.global.key as string | null) ?? keySource();
+        // A copied global keeps its key; the copy gets a new one.
+        if (seenKeys.has(key)) key = keySource();
+        seenKeys.add(key);
+        return assemble(g.global.order, { _type: 'global', _key: key, key: g.global.global, ...((g.global.rest as Json) ?? {}) });
+      }
       const sa = g.span?.attrs;
       const origMarks = (sa?.marks as string[] | null | undefined) ?? null;
       let marks: string[] | undefined;
@@ -225,8 +237,8 @@ const textBlock: Converter = {
       markDefs = [];
       for (const def of origDefs ?? []) {
         const key = def._key as string;
-        // A link or global the editor removed goes; a definition nothing used stays.
-        if ((def._type !== 'link' && def._type !== 'global') || !(a.referenced as string[] | undefined)?.includes(key)) markDefs.push(def);
+        // A link the editor removed goes; a definition nothing used stays.
+        if (def._type !== 'link' || !(a.referenced as string[] | undefined)?.includes(key)) markDefs.push(def);
         else if (used.has(key)) {
           const href = links.get(key);
           markDefs.push(href === undefined || href === def.href ? def : assemble(Object.keys(def), { ...def, href }));

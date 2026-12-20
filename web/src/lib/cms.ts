@@ -60,6 +60,9 @@ export type Redirect = {
 export type MenuItem = { label: string; href?: string; new_tab: boolean; children?: MenuItem[] };
 export type Menu = { id?: string; location: string; lang: string; name: string; items: MenuItem[] };
 export type PTSpan = { _type: "span"; text: string; marks?: string[] };
+// An inserted global: names the global by key; lib/globals.ts puts its current
+// value in place before the body is rendered.
+export type PTGlobalRef = { _type: "global"; _key?: string; key: string };
 export type PTBlock = {
   _type: string;
   _key?: string;
@@ -75,9 +78,8 @@ export type PTBlock = {
   style?: string;
   listItem?: "bullet" | "number";
   level?: number;
-  children?: PTSpan[];
-  // key names the global a "global" definition inserts (lib/globals.ts).
-  markDefs?: { _key: string; _type: string; href?: string; key?: string }[];
+  children?: (PTSpan | PTGlobalRef)[];
+  markDefs?: { _key: string; _type: string; href?: string }[];
   code?: string;
   language?: string;
   // Page sections and later block shapes carry fields of their own; lib/sections.ts reads them.

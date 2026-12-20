@@ -154,17 +154,28 @@ const PtLink = Mark.create({
   },
 });
 
-// A global value inserted in text. The stored text is only a stand-in: the
-// site shows the global's current value in its place.
-const PtGlobal = Mark.create({
-  name: MARK.global,
-  inclusive: false,
-  excludes: '',
+// A global value inserted in text: one atomic piece that names the global, so
+// typing or formatting cannot split it or change its text. The editor shows
+// the key; the site shows the current value.
+const PtGlobal = Node.create({
+  name: NODE.global,
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  marks: '',
   addAttributes() {
-    return { key: stored(), global: { default: null, rendered: false } };
+    return { key: stored(), global: { default: null, rendered: false }, rest: stored({}), order: stored() };
   },
-  renderHTML({ mark }) {
-    return ['span', { class: 'pt-global', title: `Global value: ${String(mark.attrs.global)}` }, 0];
+  parseHTML() {
+    return [{ tag: 'span[data-global]', getAttrs: (el) => ({ global: el.getAttribute('data-global') }) }];
+  },
+  renderHTML({ node }) {
+    const key = String(node.attrs.global);
+    return ['span', { class: 'pt-global', 'data-global': key, title: `Global value: ${key}` }, key];
+  },
+  renderText({ node }) {
+    return `{${String(node.attrs.global)}}`;
   },
 });
 

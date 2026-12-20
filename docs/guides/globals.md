@@ -17,21 +17,29 @@ publish finishes. Globals have no drafts: a saved value is live.
 
 ## In a text block
 
-In the entry editor, **Global value** in the toolbar inserts a global into the text. The editor
-shows the value it had when inserted; the public site, the Markdown copy and previews always show
-the current value. A link global shows its label as a link. When the global is deleted, or is
-hidden, the page shows nothing in its place.
+In the entry editor, **Global value** in the toolbar inserts a global into the text. The picker
+offers public text, long text, link and link list globals; images have no text to show in a
+sentence. The inserted global is one piece the editor shows by its key: it cannot be typed into,
+and formatting the text around it leaves it whole.
+
+The entry stores only the key, stored in Portable Text as `{"_type":"global","_key":"…","key":"phone"}`
+among the block's children, never the value. The public site, the Markdown copy and previews put
+the current value in its place when they render the page, so the stored body, the public entries
+API and search never hold a global's value. A link global shows its label as a link. When the
+global is deleted, or is hidden, the page shows nothing in its place.
 
 Before a delete, Settings, Globals lists the pages whose text or working draft inserts the global.
+Delete stays off until that list has loaded.
 
-Inserting a global needs `entries:edit_own` or `entries:edit_any`. Changing globals needs
-`settings:manage`.
+Inserting a global needs `entries:edit_own` or `entries:edit_any`, and those users see only public
+globals. Hidden globals and changes to any global need `settings:manage`.
 
 ## In a theme
 
-A theme layout loads the values for the page's language with `loadGlobals(lang)` from
+A theme layout loads the values for the page's language with `loadGlobals(lang, Astro.locals)` from
 `web/src/lib/globals.ts` and reads them as `globals.<key>`. `globalText` and `globalLinks` return
-a value of the expected shape, or an empty one. The bundled themes show the contact details, social
+a value of the expected shape, or an empty one. Passing `Astro.locals` shares one fetch per
+language between the page and its layout. The bundled themes show the contact details, social
 links and footer text through `web/src/components/GlobalsFooter.astro`.
 
 The values come from `GET /api/public/v1/globals/:lang` (see

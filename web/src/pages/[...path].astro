@@ -140,7 +140,7 @@ if (resolution.kind === "search") {
 } else if (resolution.kind === "redirect") {
   return Astro.redirect(resolution.location, 301);
 }
-if (entry) entry = await withGlobals(entry);
+if (entry) entry = await withGlobals(entry, Astro.locals);
 
 if (resolution.kind === "search") {
   Astro.response.headers.set("Cache-Control", "no-store");

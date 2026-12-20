@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"slices"
+
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
@@ -8,8 +10,8 @@ import (
 )
 
 // registerGlobalRoutes serves the Globals screen and the block picker. Any
-// editor may read the fields to insert one in a text block; only
-// settings:manage may change them.
+// editor may read the public fields to insert one in a text block; only
+// settings:manage may see hidden fields or change any of them.
 func registerGlobalRoutes(adm fiber.Router, d Deps) {
 	read := auth.RequireAny(auth.CapSettingsManage, auth.CapEntriesEditOwn, auth.CapEntriesEditAny)
 	manage := auth.Require(auth.CapSettingsManage)
@@ -17,6 +19,9 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 		list, err := d.Globals.List(c.Context())
 		if err != nil {
 			return err
+		}
+		if !seesHiddenGlobals(c) {
+			list = slices.DeleteFunc(list, func(g globals.Global) bool { return !g.Public })
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
@@ -28,6 +33,9 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 		g, err := d.Globals.Get(c.Context(), id)
 		if err != nil {
 			return err
+		}
+		if !g.Public && !seesHiddenGlobals(c) {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
 		return sendData(c, fiber.StatusOK, g)
 	})
@@ -82,4 +90,12 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+// seesHiddenGlobals reports whether the caller may read globals that are not
+// public. An editor without settings:manage gets the same fields the public
+// site shows, so a hidden value never reaches the picker.
+func seesHiddenGlobals(c fiber.Ctx) bool {
+	u, ok := auth.UserFromContext(c)
+	return ok && u.Has(auth.CapSettingsManage)
 }

@@ -151,7 +151,7 @@ function GlobalsPage() {
   );
 }
 
-function DeleteGlobal({ global, onDone, onDeleted }: { global: Global; onDone: () => void; onDeleted: () => void }) {
+export function DeleteGlobal({ global, onDone, onDeleted }: { global: Global; onDone: () => void; onDeleted: () => void }) {
   const usage = useQuery(globalUsageQuery(global.id));
   const remove = useMutation({
     mutationFn: () => deleteGlobal(global.id),
@@ -163,6 +163,9 @@ function DeleteGlobal({ global, onDone, onDeleted }: { global: Global; onDone: (
     },
   });
   const uses = usage.data ?? [];
+  // The warning must show before a delete: a lookup that failed or is still
+  // refreshing a cached list leaves the delete button off.
+  const checked = usage.isSuccess && !usage.isFetching;
   return (
     <Dialog
       open
@@ -176,19 +179,20 @@ function DeleteGlobal({ global, onDone, onDeleted }: { global: Global; onDone: (
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="danger" disabled={remove.isPending || usage.isPending} onClick={() => remove.mutate()}>
+          <Button variant="danger" disabled={remove.isPending || !checked} onClick={() => remove.mutate()}>
             {remove.isPending ? 'Deleting…' : 'Delete global'}
           </Button>
         </>
       }
     >
-      {usage.isPending && <p className="pg-mut">Checking which pages use it…</p>}
-      {usage.isError && (
-        <p role="alert" className="pg-alert">
-          Could not check which pages use it: {errorText(usage.error)}
-        </p>
+      {usage.isFetching && <p className="pg-mut">Checking which pages use it…</p>}
+      {usage.isError && !usage.isFetching && (
+        <div role="alert" className="pg-alert">
+          <p>Could not check which pages use it: {errorText(usage.error)}</p>
+          <Button onClick={() => void usage.refetch()}>Check again</Button>
+        </div>
       )}
-      {usage.isSuccess &&
+      {checked &&
         (uses.length === 0 ? (
           <p>No page inserts this global in its text.</p>
         ) : (

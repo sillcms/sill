@@ -2,6 +2,7 @@
 // http(s), mailto and site-relative URLs. Unknown block types render nothing
 // and are reported, so a missing renderer is visible at build time.
 import type { PTBlock, PTSpan } from "./cms";
+import { textSpans } from "./pt-spans";
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -44,7 +45,7 @@ export function imageBlock(block: PTBlock, allowedOrigin: string): PTImage | nul
 }
 
 function spans(block: PTBlock): string {
-  return (block.children ?? [])
+  return textSpans(block)
     .map((span: PTSpan) => {
       let html = esc(span.text ?? "").replace(/\n/g, "<br>");
       for (const mark of span.marks ?? []) {

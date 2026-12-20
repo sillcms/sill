@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"gocms/api/internal/redirects"
@@ -124,7 +125,7 @@ func blockProblemOf(t string, b map[string]any) *blockProblem {
 	// Every block type except image has always had its children and
 	// markDefs checked, whatever its schema version.
 	if t != "image" {
-		if p := spanFieldsProblem(b); p != nil {
+		if p := spanFieldsProblem(t, b); p != nil {
 			return p
 		}
 	}
@@ -186,8 +187,9 @@ func codeBlockV1(b map[string]any) *blockProblem {
 	return nil
 }
 
-// spanFieldsProblem checks the Portable Text children and markDefs fields.
-func spanFieldsProblem(b map[string]any) *blockProblem {
+// spanFieldsProblem checks the Portable Text children and markDefs fields of a
+// block of type t. A text block may also hold inserted globals.
+func spanFieldsProblem(t string, b map[string]any) *blockProblem {
 	if raw, present := b["children"]; present {
 		children, ok := raw.([]any)
 		if !ok {
@@ -198,6 +200,12 @@ func spanFieldsProblem(b map[string]any) *blockProblem {
 			child, ok := c.(map[string]any)
 			if !ok {
 				return &blockProblem{at, "children must be objects"}
+			}
+			if t == "block" && child["_type"] == "global" {
+				if p := globalRefProblem(child); p != nil {
+					return &blockProblem{at + p.path, p.msg}
+				}
+				continue
 			}
 			if t, present := child["_type"]; present && t != "span" {
 				return &blockProblem{at + "._type", "child _type must be span"}
@@ -429,4 +437,24 @@ func stringArray(v any) bool {
 		}
 	}
 	return true
+}
+
+// globalRefKey matches a global's key (migration 00113).
+var globalRefKey = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+// globalRefProblem checks a global inserted in text: it names the global by
+// key and holds no value, which the site fills in when it renders the page.
+func globalRefProblem(child map[string]any) *blockProblem {
+	if key, ok := child["key"].(string); !ok || !globalRefKey.MatchString(key) {
+		return &blockProblem{".key", "global key must be a global's key"}
+	}
+	if !optionalString(child, "_key") {
+		return &blockProblem{"._key", "_key must be a string"}
+	}
+	for field := range child {
+		if field != "_type" && field != "_key" && field != "key" {
+			return &blockProblem{"." + field, "an inserted global holds only _type, _key and key"}
+		}
+	}
+	return nil
 }

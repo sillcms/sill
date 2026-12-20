@@ -51,8 +51,8 @@ func TestPublicFallsBackToTheDefaultLanguageAndHidesPrivateFields(t *testing.T) 
 		t.Fatalf("notifier calls = %v, want one site purge per write", calls)
 	}
 
-	he, err := store.Public(ctx, "he")
-	if err != nil {
+	he, found, err := store.Public(ctx, "he")
+	if err != nil || !found {
 		t.Fatalf("public he: %v", err)
 	}
 	if got := string(he[footer]); got != `"כותרת תחתונה"` {
@@ -67,12 +67,15 @@ func TestPublicFallsBackToTheDefaultLanguageAndHidesPrivateFields(t *testing.T) 
 		Values: map[string]json.RawMessage{"en": raw("English footer"), "he": raw("")}}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	he, err = store.Public(ctx, "he")
-	if err != nil {
+	he, found, err = store.Public(ctx, "he")
+	if err != nil || !found {
 		t.Fatalf("public he: %v", err)
 	}
 	if got := string(he[footer]); got != `"English footer"` {
 		t.Fatalf("he footer after removing its value = %s, want the English one", got)
+	}
+	if _, found, err := store.Public(ctx, "zz"); err != nil || found {
+		t.Fatalf("unknown language found = %v err %v, want not found", found, err)
 	}
 }
 

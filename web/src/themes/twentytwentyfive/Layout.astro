@@ -28,7 +28,7 @@ const links = languageLinks ?? langs.map((item) => ({
   href: homePath(item.code, langs),
   current: item.code === lang,
 }));
-const [headerMenu, footerMenu, globals] = await Promise.all([loadMenu(HEADER_MENU, lang), loadMenu(FOOTER_MENU, lang), loadGlobals(lang)]);
+const [headerMenu, footerMenu, globals] = await Promise.all([loadMenu(HEADER_MENU, lang), loadMenu(FOOTER_MENU, lang), loadGlobals(lang, Astro.locals)]);
 const headerLinks = navLinks(headerMenu, [
   { label: "Home", href: homePath(lang, langs), newTab: false, children: [] },
   { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [] },

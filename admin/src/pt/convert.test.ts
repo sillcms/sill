@@ -1,5 +1,6 @@
 /// <reference types="bun" />
 import { getSchema } from '@tiptap/core';
+import { Transform } from '@tiptap/pm/transform';
 import { describe, expect, test } from 'bun:test';
 import { fromEditor, MARK, NODE, type PMNode, setKeySource, toEditor } from './convert';
 import { ptExtensions } from './extensions';
@@ -131,22 +132,25 @@ describe('global values', () => {
       _type: 'block',
       _key: 'b1',
       style: 'normal',
-      markDefs: [{ _type: 'global', _key: 'g1', key: 'phone' }],
+      markDefs: [],
       children: [
         { _type: 'span', _key: 's1', text: 'Call ', marks: [] },
-        { _type: 'span', _key: 's2', text: '555 0100', marks: ['g1'] },
+        { _type: 'global', _key: 'g1', key: 'phone' },
+        { _type: 'span', _key: 's2', text: ' today.', marks: [] },
       ],
     },
   ];
 
-  test('a stored global opens as a global mark and comes back byte-identical', () => {
+  test('a stored global opens as one atomic node and comes back byte-identical', () => {
     const doc = throughEditor(withGlobal);
     const inserted = mustAt(mustAt(doc.content, 0).content, 1);
-    expect(inserted.marks?.find((m) => m.type === MARK.global)?.attrs).toEqual({ key: 'g1', global: 'phone' });
+    expect(inserted.type).toBe(NODE.global);
+    expect(inserted.attrs?.global).toBe('phone');
+    expect(schema.nodes[NODE.global]?.isAtom).toBe(true);
     expect(JSON.stringify(fromEditor(doc))).toBe(JSON.stringify(withGlobal));
   });
 
-  test('a global inserted in the editor gets a definition', () => {
+  test('a global inserted in the editor is stored as its key, never its value', () => {
     n = 0;
     const doc = throughEditor([]);
     doc.content = [
@@ -154,23 +158,41 @@ describe('global values', () => {
         type: NODE.text,
         content: [
           { type: 'text', text: 'Call ' },
-          { type: 'text', text: '555 0100', marks: [{ type: MARK.global, attrs: { key: null, global: 'phone' } }] },
+          { type: NODE.global, attrs: { key: null, global: 'phone' } },
         ],
       },
     ];
     const block = mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0);
-    expect(block.markDefs).toEqual([{ _type: 'global', _key: 'k1', key: 'phone' }]);
     expect(block.children).toEqual([
-      { _type: 'span', _key: 'k2', text: 'Call ', marks: [] },
-      { _type: 'span', _key: 'k3', text: '555 0100', marks: ['k1'] },
+      { _type: 'span', _key: 'k1', text: 'Call ', marks: [] },
+      { _type: 'global', _key: 'k2', key: 'phone' },
     ]);
+    expect(block.markDefs).toEqual([]);
   });
 
-  test('deleting the inserted text removes its definition, so the page no longer counts as using it', () => {
+  test('bold across a global formats the text around it and leaves the global whole', () => {
+    const doc = schema.nodeFromJSON(throughEditor(withGlobal));
+    const bold = must(schema.marks.bold).create();
+    const formatted = new Transform(doc).addMark(1, doc.content.size - 1, bold).doc;
+    const children = mustAt(fromEditor(formatted.toJSON() as PMNode), 0).children as { _type: string; marks?: string[] }[];
+    expect(children.filter((c) => c._type === 'global')).toEqual([{ _type: 'global', _key: 'g1', key: 'phone' }]);
+    expect(children.filter((c) => c._type === 'span').every((c) => c.marks?.includes('strong'))).toBe(true);
+  });
+
+  test('two inserts of the same global stay two references, and a copy gets its own key', () => {
+    const doc = throughEditor(withGlobal);
+    const block = mustAt(doc.content, 0);
+    const ref = mustAt(block.content, 1);
+    block.content = [ref, ref];
+    const children = mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0).children as { _type: string; _key: string }[];
+    expect(children.map((c) => c._type)).toEqual(['global', 'global']);
+    expect(new Set(children.map((c) => c._key)).size).toBe(2);
+  });
+
+  test('deleting the global removes it from the body', () => {
     const doc = throughEditor(withGlobal);
     const block = mustAt(doc.content, 0);
     block.content = [mustAt(block.content, 0)];
-    const out = mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0);
-    expect(out.markDefs).toEqual([]);
+    expect(JSON.stringify(fromEditor(schema.nodeFromJSON(doc).toJSON()))).not.toContain('global');
   });
 });

@@ -64,6 +64,33 @@ func TestGlobalsAPI(t *testing.T) {
 		t.Fatalf("token without the capability status = %d body %s, want 403", status, raw)
 	}
 
+	// A hidden global reaches only settings:manage, also through a scoped
+	// administrator token that may edit entries but not settings.
+	hiddenKey := "secret_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", admin,
+		map[string]any{"key": hiddenKey, "label": "Secret", "type": "text", "public": false, "values": map[string]any{"en": "hidden-value"}})
+	if status != fiber.StatusCreated {
+		t.Fatalf("create hidden status = %d body %s, want 201", status, raw)
+	}
+	hiddenPath := "/api/v1/admin/globals/" + decodeData[globals.Global](t, raw).ID.String()
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM globals WHERE key = $1`, hiddenKey) })
+	scopedEditor := token("administrator", string(auth.CapEntriesEditAny))
+	for name, tok := range map[string]string{"editor": editor, "author": author, "scoped token": scopedEditor} {
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", tok, nil)
+		if status != fiber.StatusOK || strings.Contains(string(raw), "hidden-value") || strings.Contains(string(raw), hiddenKey) {
+			t.Fatalf("%s list status = %d body %s, want 200 without the hidden global", name, status, raw)
+		}
+		if status, raw := apiRequest(t, app, http.MethodGet, hiddenPath, tok, nil); status != fiber.StatusNotFound {
+			t.Fatalf("%s hidden detail status = %d body %s, want 404", name, status, raw)
+		}
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", admin, nil); status != fiber.StatusOK || !strings.Contains(string(raw), hiddenKey) {
+		t.Fatalf("admin list status = %d body %s, want the hidden global", status, raw)
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, hiddenPath, admin, nil); status != fiber.StatusOK {
+		t.Fatalf("admin hidden detail status = %d body %s, want 200", status, raw)
+	}
+
 	update := map[string]any{"label": "Phone", "type": "text", "values": map[string]any{"en": "555 0199"}}
 	for _, tok := range []string{editor, author, mediaOnly} {
 		if status, raw = apiRequest(t, app, http.MethodPut, path, tok, update); status != fiber.StatusForbidden {
@@ -92,10 +119,19 @@ func TestGlobalsAPI(t *testing.T) {
 	entryID := uuid.New()
 	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body)
 		VALUES ($1, 'page', $2, 'en', $3, 'published', 'Contact', $4)`, entryID, "contact-"+key[6:], uuid.New(),
-		`[{"_type":"block","markDefs":[{"_type":"global","_key":"g","key":"`+key+`"}],"children":[{"_type":"span","text":"phone","marks":["g"]}]}]`); err != nil {
+		`[{"_type":"block","markDefs":[],"children":[{"_type":"span","text":"Call ","marks":[]},{"_type":"global","_key":"g","key":"`+key+`"}]}]`); err != nil {
 		t.Fatalf("insert entry: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM entries WHERE id = $1`, entryID) })
+	// The body stores the reference only, so neither the public entry nor
+	// search carries the value, whatever later happens to the global.
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/page/en/contact-"+key[6:], "", nil)
+	if status != fiber.StatusOK || strings.Contains(string(raw), "0199") || !strings.Contains(string(raw), `"_type":"global"`) {
+		t.Fatalf("public entry status = %d body %s, want the reference without the value", status, raw)
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/search?q=0199&lang=en", "", nil); status != fiber.StatusOK || strings.Contains(string(raw), entryID.String()) {
+		t.Fatalf("search status = %d body %s, want no match on the global's value", status, raw)
+	}
 	status, raw = apiRequest(t, app, http.MethodGet, path+"/usage", admin, nil)
 	if uses := decodeData[[]globals.Use](t, raw); status != fiber.StatusOK || len(uses) != 1 || uses[0].ID != entryID {
 		t.Fatalf("usage status = %d body %s, want the contact page", status, raw)

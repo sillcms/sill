@@ -15,13 +15,13 @@ if (preview.state === "not-found") Astro.response.status = 404;
 
 const theme = getTheme();
 const ThemeLayout = theme.Layout;
-const entry = preview.state === "ok" ? await withGlobals(preview.entry) : undefined;
+const entry = preview.state === "ok" ? await withGlobals(preview.entry, Astro.locals) : undefined;
 const EntryTemplate = ((entry &&
   themeTemplate(theme.meta.key, entry.type === "post" ? { kind: "single", type: "post", slug: entry.slug } : { kind: "page", slug: entry.slug })
     ?.component) ??
   theme.Entry) as ThemeComponent<EntryProps>;
 const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
-const releaseEntries = preview.state === "ok" ? await Promise.all((preview.releaseEntries ?? []).map(withGlobals)) : [];
+const releaseEntries = preview.state === "ok" ? await Promise.all((preview.releaseEntries ?? []).map((item) => withGlobals(item, Astro.locals))) : [];
 const templateFor = (item: EntryProps["entry"]) =>
   themeTemplate(theme.meta.key, item.type === "post" ? { kind: "single", type: "post", slug: item.slug } : { kind: "page", slug: item.slug })
     ?.component ?? theme.Entry;

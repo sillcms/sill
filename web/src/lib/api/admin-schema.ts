@@ -2357,7 +2357,7 @@ export interface paths {
         };
         /**
          * List globals
-         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block.
+         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals.
          */
         get: operations["listGlobals"];
         put?: never;
@@ -2379,7 +2379,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a global */
+        /**
+         * Read a global
+         * @description Needs settings:manage, entries:edit_own or entries:edit_any. Without settings:manage a hidden (public: false) global returns 404.
+         */
         get: operations["getGlobal"];
         /**
          * Replace a global's label, type, visibility and values
