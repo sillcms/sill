@@ -95,16 +95,6 @@ export function commentMarksPlugin(): Plugin<CommentMarks> {
   });
 }
 
-// The open thread whose marked text holds pos, for a click in the body.
-export function threadAt(state: EditorState, pos: number): string | null {
-  const marks = commentMarksKey.getState(state);
-  for (const t of marks?.threads ?? []) {
-    const range = anchorRange(state.doc, t.anchor);
-    if (range && pos >= range.from && pos <= range.to) return t.id;
-  }
-  return null;
-}
-
 // Whether two selections quote the same text of the same block. A comment
 // started on one selection is not opened on another that the editor moved to
 // while its edits were saving.

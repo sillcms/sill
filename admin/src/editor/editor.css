@@ -46,8 +46,28 @@
   padding: max(48px, env(safe-area-inset-top)) 24px max(120px, env(safe-area-inset-bottom));
 }
 
-.ed[data-focus] > :not(.ed-main, .ed-focus-bar) {
+.ed[data-focus] > :not(.ed-main, .ed-focus-bar, .ed-side-host) {
   display: none;
+}
+
+.ed[data-focus] .ed-side-host {
+  display: none;
+}
+
+.ed[data-focus][data-focus-comments] .ed-side-host {
+  display: contents;
+}
+
+.ed[data-focus] .ed-side {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 102;
+  width: min(360px, 100vw);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  overflow-y: auto;
 }
 
 .ed[data-focus] .ed-doc {
@@ -1523,6 +1543,11 @@ button.ed-seo-check:focus-visible {
     max-width: none;
     border: 0;
     overflow-y: auto;
+  }
+
+  .ed[data-focus] .ed-side {
+    width: 100vw;
+    border-left: 0;
   }
 
   .ed-phone-bar {
