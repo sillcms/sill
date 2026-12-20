@@ -36,6 +36,8 @@ GET /api/v1/admin/security/password-policy 1
 GET /api/v1/admin/security/oidc-policy 2
 GET /api/v1/admin/session/email-change 2
 GET /api/v1/admin/me/preferences 2
+GET /api/v1/admin/entry-views 2
+GET /api/v1/admin/entry-views/:id 2
 GET /api/v1/admin/notifications 2
 GET /api/v1/admin/me/notification-preferences 2
 GET /api/v1/admin/redirects 2
@@ -158,6 +160,7 @@ POST /api/v1/admin 1
 POST /api/v1/admin/password-check 2
 POST /api/v1/admin/session/email-change 1
 POST /api/v1/admin/session/email-change/resend 1
+POST /api/v1/admin/entry-views 3
 POST /api/v1/admin/redirects 3
 POST /api/v1/admin/redirects/test 2
 POST /api/v1/admin/redirects/import 2
@@ -237,6 +240,8 @@ PUT /api/v1/admin/security/password-policy 2
 PUT /api/v1/admin/security/oidc-policy 2
 PUT /api/v1/admin/session/avatar 1
 PUT /api/v1/admin/me/preferences 2
+PUT /api/v1/admin/entry-views/default 3
+PUT /api/v1/admin/entry-views/:id 3
 PUT /api/v1/admin/me/notification-preferences 2
 PUT /api/v1/admin/redirects/:id 2
 PUT /api/v1/admin/media/:id/file 2
@@ -264,6 +269,7 @@ DELETE /api/v1/admin/sessions/:id 2
 DELETE /api/v1/admin/session/avatar 1
 DELETE /api/v1/admin/session/account 1
 DELETE /api/v1/admin/session/email-change 1
+DELETE /api/v1/admin/entry-views/:id 3
 DELETE /api/v1/admin/redirects/:id 2
 DELETE /api/v1/admin/entries/:id/draft/schedule 2
 DELETE /api/v1/admin/entries/:id/draft 2

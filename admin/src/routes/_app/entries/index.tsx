@@ -43,6 +43,8 @@ import {
   TRASH_NOTICE,
   untitledSlug,
 } from '../../../entry-list';
+import { EntryViewsMenu } from '../../../entry-views-menu';
+import { type EntryView, entryViewsQuery, type ViewConfig } from '../../../entry-views';
 import { formatDateTime } from '../../../format';
 import { PageAction, useContentLanguage } from '../../../shell/Shell';
 import { invalidateEntryWrites } from '../../../nav';
@@ -71,6 +73,7 @@ const EntrySearch = z.object({
   tag: z.uuid().optional().catch(undefined),
   q: z.string().min(1).optional().catch(undefined),
   sort: z.enum(SORTS).optional().catch(undefined),
+  view: z.uuid().optional().catch(undefined),
 });
 
 type Search = z.infer<typeof EntrySearch>;
@@ -125,6 +128,7 @@ function EntriesPage() {
     placeholderData: keepPreviousData,
     enabled: languages.list !== undefined,
   });
+  const views = useQuery(entryViewsQuery);
   const [selected, setSelected] = useState<string[]>([]);
   // The language of every entry ever selected, so the bulk bar knows the
   // selection's language even for entries on another page.
@@ -142,8 +146,30 @@ function EntriesPage() {
     void navigate({ search: (prev) => ({ ...prev, page: clamped }), replace: true });
   }, [list.data, list.isPlaceholderData, perPage, search.page, navigate]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const defaultTried = useRef(false);
   const [quickEdit, setQuickEdit] = useState<Entry | undefined>();
   const now = new Date();
+
+  // A view replaces the filters and, when it saved them, the columns. Passing
+  // none clears the filters but keeps the content type and language.
+  function openView(view: EntryView | undefined, replace = false) {
+    setSelected([]);
+    if (view?.config.columns) setColumns(parseColumns(JSON.stringify(view.config.columns)));
+    const { columns: _columns, ...filters } = view?.config ?? {};
+    void navigate({
+      search: (prev) => ({ page: 1, ...(view ? { ...filters, view: view.id } : { type: prev.type, lang: prev.lang }) }),
+      replace,
+    });
+  }
+
+  // Opening Entries with no filters at all applies the user's default view, once.
+  const defaultView = views.data?.views.find((v) => v.id === views.data?.default_view_id);
+  const untouched = !(search.type || search.lang || search.status || search.author || search.tag || search.q || search.sort || search.view);
+  useEffect(() => {
+    if (defaultTried.current || !views.data) return;
+    defaultTried.current = true;
+    if (defaultView && untouched) openView(defaultView, true);
+  }, [views.data]);
 
   function setFilter(patch: Partial<Search>) {
     setSelected([]);
@@ -225,6 +251,16 @@ function EntriesPage() {
   const rows = page?.data ?? [];
   const title = search.type === 'page' ? 'Pages' : search.type === 'post' ? 'Posts' : 'Entries';
   const filtered = Boolean(search.status || search.author || search.tag || search.q);
+  const currentView: ViewConfig = {
+    type: search.type,
+    lang: search.lang,
+    status: search.status,
+    author: search.author,
+    tag: search.tag,
+    q: search.q,
+    sort: search.sort,
+    columns,
+  };
   const shown = columns.filter((c) => c.shown);
   const empty = <Empty filtered={filtered} onClear={() => setFilter(NO_FILTERS)} />;
   const allOnPage = rows.length > 0 && rows.every((e) => selected.includes(e.id));
@@ -252,6 +288,12 @@ function EntriesPage() {
           <TagFilter page={page} value={search.tag} onChange={(tag) => setFilter({ tag })} />
         </div>
         <span className="el-grow" />
+        <EntryViewsMenu
+          activeId={search.view}
+          current={currentView}
+          canShare={session.data ? can(session.data, 'settings:manage') : false}
+          onOpen={openView}
+        />
         {!phone && (
           <ViewMenu
             sort={search.sort}
