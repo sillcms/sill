@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, faqPageJsonLd, sectionClasses, sectionId, visibleBlocks } from "./sections";
+import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, sectionClasses, sectionId, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -113,4 +113,47 @@ test("Twenty Twenty-Five cards without a background inherit the section's text c
   expect(rule(".cms-card")).toMatch(/background:\s*transparent/);
   expect(rule(".cms-card")).toMatch(/color:\s*inherit/);
   expect(rule(".cms-card :is(h3, p)")).toMatch(/color:\s*inherit/);
+});
+
+const comparison = (rows: unknown[], extra: Partial<PTBlock> = {}): PTBlock => ({
+  _type: "sectionComparison",
+  heading: "Sill vs others",
+  intro: "How they compare.",
+  columns: [{ heading: "Sill", highlighted: true }, { heading: "Other | CMS" }, { heading: "Third", highlighted: true }],
+  rows,
+  ...extra,
+});
+
+test("a comparison table reads as a Markdown table in the same order", () => {
+  const body = [
+    comparison([
+      { label: "Free", cells: [{ value: "yes" }, { value: "no" }, { value: "partial" }] },
+      { label: "Price", note: "per month", cells: [{ value: "text", text: "€0 *forever*" }, { value: "text", text: "a | b" }, { value: "yes" }] },
+      { label: "Short row", cells: [{ value: "no" }] },
+      { cells: [{ value: "yes" }, { value: "yes" }, { value: "yes" }] },
+    ]),
+  ];
+  expect(portableTextMarkdown(body)).toBe(
+    [
+      "## Sill vs others",
+      "How they compare.",
+      [
+        "|  | Sill | Other \\| CMS | Third |",
+        "| --- | --- | --- | --- |",
+        "| Free | Yes | No | Partial |",
+        "| Price (per month) | €0 \\*forever\\* | a \\| b | Yes |",
+        "| Short row | No |  |  |",
+      ].join("\n"),
+    ].join("\n\n") + "\n",
+  );
+});
+
+test("a comparison without rows, or hidden, writes nothing", () => {
+  expect(portableTextMarkdown([comparison([])])).toBe("");
+  expect(portableTextMarkdown([comparison([{ label: "Free", cells: [{ value: "yes" }, { value: "no" }, { value: "no" }] }], { settings: { hidden: true } })])).toBe("");
+});
+
+test("a comparison table highlights at most one column", () => {
+  const table = comparisonTable(comparison([]));
+  expect(table.columns.map((column) => column.highlighted)).toEqual([true, false, false]);
 });

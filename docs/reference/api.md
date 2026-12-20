@@ -397,6 +397,7 @@ In the shapes below, an image object has the image block's fields without `_type
 | `sectionFaq` | `heading`? string; `items`: array of 1 to 100 `{"question":string,"answer":[...]}`, `question` non-blank, `answer` an array of 1 to 20 `block` text blocks |
 | `sectionQuote` | `quote` non-blank string; `name`? and `role`? strings; `photo`? image object |
 | `sectionLogos` | `heading`? string; `logos`: array of 1 to 100 image objects, each with an optional `href`, a site path or absolute http(s) URL |
+| `sectionComparison` | `heading` non-blank string; `intro`? string; `columns`: array of 2 to 6 `{"heading":string,"highlighted"?:boolean}`, `heading` non-blank, at most one `highlighted` true; `rows`? array of at most 40 `{"label":string,"note"?:string,"cells":[...]}`, `label` non-blank, `cells` one per column, each `{"value":"yes"\|"no"\|"partial"}` or `{"value":"text","text":string}` with `text` non-blank and at most 120 characters. Another `value` is a `422` at `body[i].rows[j].cells[k].value` |
 
 Sections follow the versioning above and carry no version field: a later shape is registered next to the earlier
 one, and a section any registered shape accepts is stored as sent. Fields a shape does not name, such as a
@@ -405,14 +406,14 @@ section that no registered shape accepts is a `422`, like any other block, and s
 `section` that is not listed here.
 
 A body holds at most 2,000 top-level blocks and at most 3,000 blocks at all levels together: each top-level block
-counts one, and a section also counts each column block, FAQ question and answer block, card, logo and button it
-holds. Saving a body over any of these or any per-section limit above is a `422` whose `field` is `body`; for the
+counts one, and a section also counts each column block, FAQ question and answer block, card, logo, button and
+comparison row it holds. Saving a body over any of these or any per-section limit above is a `422` whose `field` is `body`; for the
 3,000 limit `path` names the top-level block that passes it, and for a per-section limit the array over it. A body
 stored before the limits still loads and reads as it was. A WordPress import lists a post or page over a limit in
 `import_report.entry_errors` and imports the rest.
 
 Section text (headings, subheadings, text, quotes with name and role, card titles and text, FAQ questions and
-answers, and the text blocks in columns) is searched like body text; a section with `settings.hidden` true is left
+answers, and the text blocks in columns) is searched like body text; comparison tables are not searched yet; a section with `settings.hidden` true is left
 out of search. Revisions, restore and translation progress cover sections like other blocks; translation progress
 counts each section like a paragraph.
 

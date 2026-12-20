@@ -82,6 +82,19 @@ function sectionsFixture() {
     { _type: "sectionFaq", _key: "faq", heading: "Questions", items: [{ question: "Fixture question?", answer: [text("Fixture answer.")] }], settings: { spacing: "small" } },
     { _type: "sectionQuote", _key: "quote", quote: "Fixture quote", name: "Ada", role: "Engineer", settings: { width: "narrow" } },
     { _type: "sectionLogos", _key: "logos", heading: "Logos", logos: [{ src: "/logo.svg", alt: "Logo", width: 120, height: 40 }] },
+    {
+      _type: "sectionComparison",
+      _key: "compare",
+      heading: "Fixture comparison",
+      columns: [{ heading: "Sill", highlighted: true }, { heading: "Other" }, { heading: "Third" }],
+      rows: [
+        { label: "Row one", cells: [{ value: "yes" }, { value: "no" }, { value: "partial" }] },
+        { label: "Row two", cells: [{ value: "text", text: "Free" }, { value: "yes" }, { value: "no" }] },
+        { label: "Row three", note: "A note", cells: [{ value: "yes" }, { value: "yes" }, { value: "no" }] },
+        { label: "Row four", cells: [{ value: "no" }, { value: "partial" }, { value: "yes" }] },
+      ],
+    },
+    { _type: "sectionComparison", _key: "compare-off", heading: "Hidden comparison", columns: [{ heading: "A" }, { heading: "B" }], rows: [{ label: "R", cells: [{ value: "yes" }, { value: "no" }] }], settings: { hidden: true } },
     { _type: "sectionCta", _key: "off", heading: "Hidden fixture", button: { text: "No", href: "/no/" }, settings: { hidden: true } },
   ];
 }
@@ -334,6 +347,12 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     expect(sectionsPage).toContain(part);
   }
   expect(sectionsPage).not.toContain("Hidden fixture");
+  expect(sectionsPage).not.toContain("Hidden comparison");
+  expect(sectionsPage.match(/<table/g)?.length).toBe(1);
+  expect(sectionsPage).toMatch(/<div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby="([^"]+)"[^>]*>\s*<table class="cms-comparison"[^>]*>\s*<caption id="\1"[^>]*>Fixture comparison<\/caption>/);
+  expect(sectionsPage.match(/<th scope="col"/g)?.length).toBe(3);
+  expect(sectionsPage.match(/<th scope="row"/g)?.length).toBe(4);
+  expect(sectionsPage).toMatch(/<span class="cms-comparison-icon" aria-hidden="true"[^>]*><\/span><span class="cms-visually-hidden"[^>]*>Yes<\/span>/);
   expect(sectionsPage.match(/"@type":"FAQPage"/g)?.length).toBe(1);
   // Analytics is the only third-party script, so a host CSP allows one extra origin.
   const scriptOrigins = new Set(externalScriptOrigins(serverHTML));

@@ -1,4 +1,4 @@
-// Page sections in the body editor: the seven types the API accepts (see
+// Page sections in the body editor: the eight types the API accepts (see
 // "Page sections" in docs/reference/api.md), their starter content, and the
 // transactions that add, move, change, duplicate and remove one. A section is
 // one ptSection node holding its stored object, so the editor's own history
@@ -90,6 +90,17 @@ export const SECTION_TYPES: readonly SectionType[] = [
     anchor: 'logos',
     starter: () => ({ heading: '', logos: [] }),
   },
+  {
+    type: 'sectionComparison',
+    label: 'Comparison table',
+    description: 'Products side by side: two to six columns and a row per feature.',
+    anchor: 'comparison',
+    starter: () => ({
+      heading: 'How we compare',
+      columns: [{ heading: 'Us', highlighted: true }, { heading: 'Them' }],
+      rows: [{ label: 'A feature', cells: [{ value: 'yes' }, { value: 'no' }] }],
+    }),
+  },
 ];
 
 export function sectionType(type: unknown): SectionType | undefined {
@@ -158,8 +169,32 @@ export function sectionText(s: Json): string[] {
       add(s.heading);
       objects(s.logos).forEach((l) => add(l.alt));
       break;
+    case 'sectionComparison':
+      add(s.heading);
+      add(s.intro);
+      objects(s.columns).forEach((c) => add(c.heading));
+      objects(s.rows).forEach((r) => {
+        add(r.label);
+        objects(r.cells).forEach((c) => {
+          if (c.value === 'text') add(c.text);
+        });
+        add(r.note);
+      });
+      break;
   }
   return out;
+}
+
+// A comparison stores each row's cells by column position, so a column that
+// moves, goes or arrives moves, drops or adds that cell in every row. The
+// column list keeps the objects it did not change, which tells where each
+// one went; a changed one keeps its place.
+export function rowsForColumns(before: Json[], after: Json[], rows: Json[]): Json[] {
+  const from = after.map((c, j) => {
+    const at = before.indexOf(c);
+    return at >= 0 ? at : after.length === before.length ? j : -1;
+  });
+  return rows.map((r) => ({ ...r, cells: from.map((at) => objects(r.cells)[at] ?? { value: 'no' }) }));
 }
 
 function hasImage(s: Json): boolean {

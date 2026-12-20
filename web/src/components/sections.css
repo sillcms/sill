@@ -281,3 +281,93 @@
   max-inline-size: 10rem;
   object-fit: contain;
 }
+
+/* Comparison table (#751): a real table that scrolls inside its own focusable
+   wrapper, so a narrow screen scrolls the table and never the page. The row
+   headers stay in view while it scrolls. Yes, no and partial show a shape and
+   carry screen reader text, so colour never carries the meaning alone. */
+.cms-comparison-intro { margin-block: 0 var(--space-4); }
+
+/* position: relative keeps the screen reader text's absolute boxes inside the
+   scroller; otherwise a "Yes" in a column past the edge widens the page. */
+.cms-comparison-scroll {
+  position: relative;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.cms-comparison-scroll:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.cms-comparison {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.cms-comparison :is(th, td) {
+  min-inline-size: 7rem;
+  padding: var(--space-3);
+  border-block-end: 1px solid var(--color-border);
+  text-align: center;
+  vertical-align: top;
+}
+
+.cms-section:is(.cms-section-bg-accent, .cms-section-bg-dark) .cms-comparison :is(th, td) {
+  border-color: currentColor;
+}
+
+.cms-comparison thead th { font-weight: 700; }
+
+.cms-comparison tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  min-inline-size: 9rem;
+  background: var(--cms-section-bg, var(--color-bg));
+  font-weight: 600;
+  text-align: start;
+}
+
+.cms-comparison-note {
+  display: block;
+  font-size: 0.875em;
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+.cms-section:is(.cms-section-bg-accent, .cms-section-bg-dark) .cms-comparison-note { color: inherit; }
+
+.cms-comparison .cms-comparison-highlight {
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+
+.cms-comparison thead .cms-comparison-highlight {
+  border-block-start: 4px solid var(--color-accent);
+}
+
+.cms-section:is(.cms-section-bg-accent, .cms-section-bg-dark) .cms-comparison thead .cms-comparison-highlight {
+  border-block-start-color: currentColor;
+}
+
+.cms-comparison-icon::before {
+  font-size: 1.25em;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.cms-comparison-yes .cms-comparison-icon::before { content: "\2713" / ""; }
+.cms-comparison-no .cms-comparison-icon::before { content: "\2715" / ""; }
+.cms-comparison-partial .cms-comparison-icon::before { content: "\25D0" / ""; }
+
+.cms-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

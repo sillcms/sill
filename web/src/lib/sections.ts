@@ -5,7 +5,7 @@ import type { PTBlock } from "./cms";
 import { textSpans } from "./pt-spans";
 import { safeHref } from "./portabletext";
 
-export const sectionTypes = ["sectionHero", "sectionColumns", "sectionCards", "sectionCta", "sectionFaq", "sectionQuote", "sectionLogos"] as const;
+export const sectionTypes = ["sectionHero", "sectionColumns", "sectionCards", "sectionCta", "sectionFaq", "sectionQuote", "sectionLogos", "sectionComparison"] as const;
 export type SectionType = (typeof sectionTypes)[number];
 
 export type Obj = Record<string, unknown>;
@@ -139,4 +139,42 @@ export function faqPageJsonLd(blocks: PTBlock[], id: string) {
     }))
     .filter((q) => q.acceptedAnswer.text !== "");
   return questions.length ? { "@type": "FAQPage", "@id": id, mainEntity: questions } : null;
+}
+
+export type ComparisonValue = "yes" | "no" | "partial" | "text";
+export type ComparisonCell = { value: ComparisonValue; text: string };
+export type ComparisonTable = {
+  columns: { heading: string; highlighted: boolean }[];
+  rows: { label: string; note: string; cells: ComparisonCell[] }[];
+};
+
+/** What yes, no and partial cells say, to screen readers and in the Markdown copy. */
+export const comparisonWords: Record<Exclude<ComparisonValue, "text">, string> = { yes: "Yes", no: "No", partial: "Partial" };
+
+function comparisonCell(value: unknown): ComparisonCell {
+  const cell = isObj(value) ? value : {};
+  const kind = cell.value;
+  if (kind === "yes" || kind === "no" || kind === "partial") return { value: kind, text: "" };
+  return { value: "text", text: text(cell.text).trim() };
+}
+
+/**
+ * The columns and rows of a comparison section, each row holding exactly one
+ * cell per column. A row without a label is left out; no rows means the
+ * section shows nothing.
+ */
+export function comparisonTable(block: PTBlock): ComparisonTable {
+  let highlighted = false;
+  const columns = objects(block.columns).map((column) => {
+    const on = column.highlighted === true && !highlighted;
+    highlighted ||= on;
+    return { heading: text(column.heading).trim(), highlighted: on };
+  });
+  const rows = objects(block.rows).flatMap((row) => {
+    const label = text(row.label).trim();
+    if (!label) return [];
+    const cells = Array.isArray(row.cells) ? row.cells : [];
+    return [{ label, note: text(row.note).trim(), cells: columns.map((_, i) => comparisonCell(cells[i])) }];
+  });
+  return { columns, rows };
 }

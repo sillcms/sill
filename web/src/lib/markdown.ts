@@ -2,7 +2,7 @@
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { Entry, PTBlock, PTSpan } from "./cms";
 import { textSpans } from "./pt-spans";
-import { buttons, columnBlocks, faqItems, href, isObj, isSection, objects, sectionHidden, text, type SectionButton } from "./sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, isObj, isSection, objects, sectionHidden, text, type SectionButton } from "./sections";
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
 // or "/\t/evil" would leave the site.
@@ -171,6 +171,28 @@ function buttonLinks(list: SectionButton[]): string {
   return list.map((button) => link(button.text, button.href)).join(" · ");
 }
 
+// A table cell on one line, its pipes escaped so they do not split the cell.
+function tableCell(value: string): string {
+  return escapeInline(value.replace(/\s+/g, " ").trim()).replace(/\|/g, "\\|");
+}
+
+function comparisonMarkdown(block: PTBlock): string {
+  const { columns, rows } = comparisonTable(block);
+  if (rows.length === 0) return "";
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const lines = [
+    line(["", ...columns.map((column) => tableCell(column.heading))]),
+    line(["---", ...columns.map(() => "---")]),
+    ...rows.map((row) =>
+      line([
+        tableCell(row.note ? `${row.label} (${row.note})` : row.label),
+        ...row.cells.map((cell) => tableCell(cell.value === "text" ? cell.text : comparisonWords[cell.value])),
+      ]),
+    ),
+  ];
+  return lines.join("\n");
+}
+
 function sectionImage(value: unknown): string {
   return isObj(value) ? imageBlock({ ...value, _type: "image" }) : "";
 }
@@ -233,6 +255,14 @@ function sectionMarkdown(block: PTBlock): string {
         return name ? [`- ${link(name, href(logo.href))}`] : [];
       });
       parts.push(names.join("\n"));
+      break;
+    }
+    case "sectionComparison": {
+      const table = comparisonMarkdown(block);
+      if (!table) break;
+      heading(block.heading);
+      paragraph(block.intro);
+      parts.push(table);
       break;
     }
   }

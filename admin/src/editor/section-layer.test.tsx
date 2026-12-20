@@ -529,3 +529,35 @@ test('loading a document of keyless sections changes nothing: no change, not dir
   expect(savedKeys).toEqual(keys);
   void host;
 });
+
+test('Add section lists Comparison table; a column and a row go in, and the saved body keeps one cell per column', async () => {
+  const { host, changes } = await mount([para('intro')]);
+  const add = host.querySelector<HTMLElement>('.sec-add');
+  if (!add) throw new Error('no add');
+  await click(add);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.startsWith('Comparison table'));
+  if (!item) throw new Error('no Comparison table item');
+  await click(item);
+  await click(button(host, 'Add column'));
+  await click(button(host, 'Add row'));
+  const last = changes.at(-1)?.find((b) => b._type === 'sectionComparison');
+  if (!last) throw new Error('no comparison saved');
+  const columns = Array.isArray(last.columns) ? last.columns : [];
+  const rows = Array.isArray(last.rows) ? last.rows : [];
+  expect(columns).toHaveLength(3);
+  expect(rows).toHaveLength(2);
+  for (const row of rows) expect(row.cells).toHaveLength(3);
+});
+
+test('a reader without edit rights sees the comparison content and no edit controls', async () => {
+  const table = section('sectionComparison', 'c', {
+    heading: 'Sill vs others',
+    rows: [{ label: 'Free to use', cells: [{ value: 'yes' }, { value: 'text', text: 'Paid plans' }] }],
+  });
+  const { host, setEditable } = await mount([table]);
+  await setEditable(false);
+  const values = [...host.querySelectorAll<HTMLInputElement>('.sec-card input')].map((i) => i.value);
+  expect(values).toEqual(expect.arrayContaining(['Sill vs others', 'Us', 'Them', 'Free to use', 'Paid plans']));
+  expect([...host.querySelectorAll<HTMLInputElement>('.sec-card input')].every((i) => i.readOnly || i.disabled)).toBe(true);
+  for (const label of ['Add column', 'Add row', 'Remove row 1', 'Move column 1 up', 'Delete Comparison table']) expect(byLabel(host, label)).toBeNull();
+});
