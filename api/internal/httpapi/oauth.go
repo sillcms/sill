@@ -46,6 +46,10 @@ func registerOAuthRoutes(app *fiber.App, d Deps) {
 	app.Post("/oauth/authorize", limited, auth.FormMiddleware(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		sess, _ := auth.SessionFromContext(c)
+		// Granting an app is a token for u, which an impersonator may not mint.
+		if sess.Impersonation != nil {
+			return errViewingAs
+		}
 		scopes := strings.Fields(c.FormValue("scope"))
 		if err := d.Auth.ConsumeOAuthState(c.Context(), u, sess.ID, c.FormValue("client_id"), c.FormValue("redirect_uri"), scopes, c.FormValue("code_challenge"), c.FormValue("csrf_token")); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")

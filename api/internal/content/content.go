@@ -471,7 +471,8 @@ func recordUpdaterTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.
 		return nil
 	}
 	_, err := tx.Exec(ctx, `UPDATE entries SET updated_by = $2, updated_by_agent = $3,
-		revision_note = coalesce($4, revision_note) WHERE id = $1`, id, editor.ID, editor.Agent, note)
+		revision_note = coalesce($4, revision_note), updated_by_impersonator = $5 WHERE id = $1`,
+		id, editor.ID, editor.Agent, note, deploy.ImpersonatorFrom(ctx))
 	return err
 }
 

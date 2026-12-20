@@ -192,14 +192,17 @@ func twoFactorUser(c fiber.Ctx, d Deps) (*auth.User, bool, error) {
 	if cookie == "" {
 		return nil, false, fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 	}
-	u, _, err := d.Auth.ResolveSession(c.Context(), cookie)
+	u, sess, err := d.Auth.ResolveSession(c.Context(), cookie)
 	if err == nil {
+		if sess.Impersonation != nil && !auth.SafeMethod(c.Method()) {
+			return nil, false, errViewingAs
+		}
 		return u, true, nil
 	}
 	if !errors.Is(err, auth.ErrInvalidToken) {
 		return nil, false, err
 	}
-	u, sess, err := d.Auth.ResolvePendingSecondFactor(c.Context(), cookie)
+	u, sess, err = d.Auth.ResolvePendingSecondFactor(c.Context(), cookie)
 	if err == nil && sess.SecondFactorState == "pending_enrollment" {
 		return u, true, nil
 	}

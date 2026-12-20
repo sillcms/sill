@@ -226,6 +226,9 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		p.CanPublish = p.CanPublish && (u.Has(auth.CapEntriesPublishAny) || u.Has(auth.CapEntriesPublishOwn))
 		p.Capabilities = u.EffectiveCapabilities()
 		p.EditsOwnPublished = u.EditsOwnPublished()
+		if sess, ok := auth.SessionFromContext(c); ok {
+			p.Impersonation = sess.Impersonation
+		}
 		return sendData(c, fiber.StatusOK, p)
 	})
 	adm.Delete("/session", refuseOAuthToken, func(c fiber.Ctx) error {

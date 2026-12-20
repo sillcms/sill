@@ -114,8 +114,8 @@ func authenticateSession(c fiber.Ctx, store *Store, cfg MiddlewareConfig) error 
 		SetSessionCookie(c, sess.RefreshedToken, sess.ExpiresAt, secure)
 		ExpireLegacySessionCookie(c, secure)
 	}
-	cfg.authenticated(c, u)
 	c.Locals(sessionLocalsKey, sess)
+	cfg.authenticated(c, u)
 	return c.Next()
 }
 

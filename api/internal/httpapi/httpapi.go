@@ -191,8 +191,10 @@ func New(d Deps) *fiber.App {
 	registerOIDCRoutes(app, d)
 	secureCookie := strings.HasPrefix(d.SiteURL, "https://")
 	registerEventStreamRoute(app, d, secureCookie)
-	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}))
+	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}),
+		refuseDuringImpersonation)
 	registerSessionRoutes(adm, d)
+	registerImpersonationRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)
 	registerPreferenceRoutes(adm, d)
@@ -240,7 +242,13 @@ func New(d Deps) *fiber.App {
 }
 
 // creditDeployActor puts the signed-in user in the request context, so a store
-// that queues a deploy can name who made the change.
+// that queues a deploy can name who made the change. While an administrator
+// views as u, it also carries that administrator, for writes that record
+// their actor.
 func creditDeployActor(c fiber.Ctx, u *auth.User) {
-	c.SetContext(deploy.WithActor(c.Context(), u.ID))
+	ctx := deploy.WithActor(c.Context(), u.ID)
+	if sess, ok := auth.SessionFromContext(c); ok && sess.Impersonation != nil {
+		ctx = deploy.WithImpersonator(ctx, sess.Impersonation.AdministratorID)
+	}
+	c.SetContext(ctx)
 }

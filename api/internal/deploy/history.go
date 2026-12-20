@@ -30,10 +30,13 @@ type RunActor struct {
 // Run is one deploys row as the admin API shows it. It never carries the
 // detail column, which older rows filled with raw error text.
 type Run struct {
-	ID            int64      `json:"id"`
-	Kind          string     `json:"kind"`
-	Status        string     `json:"status"`
-	Actor         *RunActor  `json:"actor"`
+	ID     int64     `json:"id"`
+	Kind   string    `json:"kind"`
+	Status string    `json:"status"`
+	Actor  *RunActor `json:"actor"`
+	// Impersonator is the administrator who made the change while viewing
+	// the admin as Actor, or null.
+	Impersonator  *RunActor  `json:"impersonator"`
 	Summary       string     `json:"summary"`
 	StartedAt     time.Time  `json:"started_at"`
 	FinishedAt    *time.Time `json:"finished_at"`
@@ -59,22 +62,29 @@ var ErrRunNotFound = errors.New("deploy run not found")
 // actorExpr falls back to the payload while a running row waits for
 // creditRunActor, so crash recovery does not show the actor as deleted or system.
 const actorExpr = `COALESCE(deploys.actor_id, (deploys.payload->>'actor_id')::uuid)`
-const runFrom = ` FROM deploys LEFT JOIN users ON users.id = ` + actorExpr
+const runFrom = ` FROM deploys LEFT JOIN users ON users.id = ` + actorExpr +
+	` LEFT JOIN users impersonator ON impersonator.id = deploys.impersonator_id`
 const runColumns = `deploys.id, deploys.kind, deploys.status, ` + actorExpr + `, users.name, deploys.summary,
 	deploys.started_at, deploys.finished_at,
 	floor(extract(epoch FROM deploys.finished_at - deploys.started_at) * 1000)::bigint,
 	deploys.pages_total, deploys.pages_done, deploys.failed_page, deploys.failure_reason,
-	deploys.hook_name, deploys.hook_http_status`
+	deploys.hook_name, deploys.hook_http_status, impersonator.id, impersonator.name`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
 	var actorID *uuid.UUID
 	var actorName *string
+	var impersonatorID *uuid.UUID
+	var impersonatorName *string
 	err := row.Scan(&r.ID, &r.Kind, &r.Status, &actorID, &actorName, &r.Summary,
 		&r.StartedAt, &r.FinishedAt, &r.DurationMS,
-		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason, &r.HookName, &r.HTTPStatus)
+		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason, &r.HookName, &r.HTTPStatus,
+		&impersonatorID, &impersonatorName)
 	if actorID != nil && actorName != nil {
 		r.Actor = &RunActor{ID: *actorID, Name: *actorName}
+	}
+	if impersonatorID != nil && impersonatorName != nil {
+		r.Impersonator = &RunActor{ID: *impersonatorID, Name: *impersonatorName}
 	}
 	return r, err
 }

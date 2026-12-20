@@ -240,6 +240,9 @@ func passkeyUser(c fiber.Ctx, d Deps) (*auth.User, *auth.Session, error) {
 		setSessionCookie(c, d, sess.RefreshedToken, sess.ExpiresAt)
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 	}
+	if sess.Impersonation != nil && !auth.SafeMethod(c.Method()) {
+		return nil, nil, errViewingAs
+	}
 	return u, sess, nil
 }
 

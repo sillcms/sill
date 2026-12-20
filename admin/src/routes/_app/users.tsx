@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { z } from 'zod';
 import { sessionQuery } from '../../api';
 import { formatDate, formatDateTime } from '../../format';
+import { canViewAs, IMPERSONATIONS_PAGE_SIZE, impersonationsQuery } from '../../impersonation';
 import { InviteButton, invitedBy, InvitesTable } from '../../invites-ui';
 import { showToast } from '../../toast';
 import { Avatar } from '../../ui/Avatar';
@@ -38,11 +39,12 @@ import {
   userKeys,
   USERS_PAGE_SIZE,
 } from '../../users';
+import { ImpersonationsTable, ViewAsDialog } from '../../view-as-ui';
 import '../../screens.css';
 
 export const Route = createFileRoute('/_app/users')({
   validateSearch: z.object({
-    tab: z.enum(['people', 'invites']).default('people').catch('people'),
+    tab: z.enum(['people', 'invites', 'view-as']).default('people').catch('people'),
     page: z.number().int().positive().default(1).catch(1),
     q: z.string().max(200).optional().catch(undefined),
     role: z.enum(['administrator', 'editor', 'author', 'contributor']).optional().catch(undefined),
@@ -57,6 +59,7 @@ export const Route = createFileRoute('/_app/users')({
       void context.queryClient.query(pendingInvitesQuery).catch(noop);
     }
     if (deps.tab === 'invites') void context.queryClient.query(invitesQuery(deps.page)).catch(noop);
+    if (deps.tab === 'view-as') void context.queryClient.query(impersonationsQuery(deps.page)).catch(noop);
   },
   component: UsersPage,
 });
@@ -82,6 +85,12 @@ function UsersPage() {
     placeholderData: keepPreviousData,
     enabled: allowed && tab === 'invites',
   });
+  const viewAsLog = useQuery({
+    ...impersonationsQuery(tab === 'view-as' ? page : 1),
+    placeholderData: keepPreviousData,
+    enabled: allowed && tab === 'view-as',
+  });
+  const [viewAs, setViewAs] = useState<DirectoryUser | null>(null);
   const [pending, setPending] = useState<{ user: DirectoryUser; role: Role } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'deactivate' | 'reactivate' | 'delete' | 'unpublish'; user: DirectoryUser } | null>(null);
   const refresh = () => {
@@ -151,10 +160,11 @@ function UsersPage() {
         tabs={[
           { value: 'people', label: 'People', ...(counts && { count: counts.people }) },
           { value: 'invites', label: 'Invites', ...(counts && { count: counts.invites }) },
+          { value: 'view-as', label: 'View as log' },
         ]}
         value={tab}
         onValueChange={(next) => {
-          if (next === 'people' || next === 'invites') void navigate({ search: { tab: next, page: 1 } });
+          if (next === 'people' || next === 'invites' || next === 'view-as') void navigate({ search: { tab: next, page: 1 } });
         }}
       >
         <TabPanel value="people">
@@ -280,6 +290,7 @@ function UsersPage() {
                               </IconButton>
                             }
                           >
+                            {canViewAs(me, user) && <MenuItem onClick={() => setViewAs(user)}>View as…</MenuItem>}
                             {publishingIsWithdrawable(user.role) && !user.deactivated_at && (
                               user.can_publish ? (
                                 <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
@@ -340,7 +351,33 @@ function UsersPage() {
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
         </TabPanel>
+        <TabPanel value="view-as">
+          {viewAsLog.isError && !viewAsLog.data ? (
+            <div className="ui-tbl-wrap">
+              <LoadError what="the view as log" onRetry={() => void viewAsLog.refetch()} />
+            </div>
+          ) : (
+            <div className="pg-tbl pg-wide pg-stack">
+              <ImpersonationsTable
+                rows={viewAsLog.data ?? []}
+                loading={viewAsLog.isPending}
+                busy={viewAsLog.isPlaceholderData}
+              />
+              {!viewAsLog.isPending && viewAsLog.data?.length === 0 && (
+                <EmptyState title="Nobody has viewed the admin as another user yet." />
+              )}
+            </div>
+          )}
+          <PrevNext
+            label={`Page ${page}`}
+            prevDisabled={page === 1}
+            nextDisabled={viewAsLog.isPlaceholderData || !viewAsLog.data || viewAsLog.data.length < IMPERSONATIONS_PAGE_SIZE}
+            onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
+            onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
+          />
+        </TabPanel>
       </Tabs>
+      {viewAs && <ViewAsDialog user={viewAs} onDone={() => setViewAs(null)} />}
       <Card title="Roles">
         <dl className="pg-dl">
           {ROLE_NAMES.map((r) => (
