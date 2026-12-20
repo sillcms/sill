@@ -168,7 +168,8 @@ function ReplyForm({
     mutationFn: (body: string) => replyToThread(entryId, threadId, body),
     meta: { errorToast: false },
     onSuccess: () => {
-      reset();
+      // Empty, not the defaults: a box mounted after a restore starts with the kept text.
+      reset({ body: '' });
       commentDrafts.setReply(entryId, threadId, '');
       onAnnounce('Reply posted.');
       void queryClient.invalidateQueries({ queryKey: entryKeys.threads(entryId) });
