@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, faqPageJsonLd, sectionClasses, sectionId, visibleBlocks } from "./sections";
+import { buttons, columnBlocks, faqPageJsonLd, installCommands, sectionClasses, sectionId, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -66,6 +66,11 @@ test("the page's JSON-LD graph holds the FAQPage", () => {
   expect(graph["@graph"].filter((node) => node["@type"] === "FAQPage")).toHaveLength(1);
 });
 
+test("install commands keep only one-line commands, labels optional", () => {
+  const block: PTBlock = { _type: "sectionInstall", commands: [{ label: " Docker ", command: "docker compose up " }, { command: "" }, { command: "a\nb" }, "x", { command: "make" }] };
+  expect(installCommands(block)).toEqual([{ label: "Docker", command: "docker compose up" }, { label: "", command: "make" }]);
+});
+
 test("sections read as Markdown in order, without the hidden one", () => {
   const body: PTBlock[] = [
     { _type: "sectionHero", heading: "Welcome", subheading: "Build *fast*", buttons: [{ text: "Start", href: "/start/" }] },
@@ -76,6 +81,7 @@ test("sections read as Markdown in order, without the hidden one", () => {
     faq("Help"),
     { _type: "sectionQuote", quote: "Great tool", name: "Ada", role: "Engineer" },
     { _type: "sectionLogos", heading: "Trusted by", logos: [{ src: "/media/a.png", alt: "Acme", width: 1, height: 1, href: "https://acme.test/" }, { src: "/media/b.png", alt: "", decorative: true, width: 1, height: 1 }] },
+    { _type: "sectionInstall", heading: "Install", intro: "One step.", commands: [{ label: "Docker", command: "docker compose up" }, { command: "echo ```" }] },
     { _type: "sectionFuture", heading: "Unknown" },
   ];
   expect(portableTextMarkdown(body)).toBe(
@@ -101,6 +107,11 @@ test("sections read as Markdown in order, without the hidden one", () => {
       "> Great tool\n>\n> — Ada, Engineer",
       "## Trusted by",
       "- [Acme](https://acme.test/)",
+      "## Install",
+      "One step.",
+      "Docker",
+      "```\ndocker compose up\n```",
+      "````\necho ```\n````",
     ].join("\n\n") + "\n",
   );
   const entry = { id: "1", type: "page" as const, lang: "en", slug: "p", translation_group: "g", title: "P", body, seo: {}, updated_at: "2026-01-01T00:00:00Z" };

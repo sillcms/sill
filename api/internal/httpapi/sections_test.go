@@ -103,8 +103,11 @@ func TestEntrySectionsThroughAdminAPI(t *testing.T) {
 	// 2 and 3: four columns, and a section inside a column, are refused.
 	col := `{"blocks":[{"_type":"block","children":[{"_type":"span","text":"c"}]}]}`
 	for name, tc := range map[string]struct{ body, path string }{
-		"four columns": {`[{"_type":"sectionColumns","columns":[` + col + `,` + col + `,` + col + `,` + col + `]}]`, "body[0].columns"},
-		"nested hero":  {`[{"_type":"sectionColumns","columns":[` + col + `,{"blocks":[{"_type":"sectionHero","heading":"H"}]}]}]`, "body[0].columns[1].blocks[0]._type"},
+		"four columns":     {`[{"_type":"sectionColumns","columns":[` + col + `,` + col + `,` + col + `,` + col + `]}]`, "body[0].columns"},
+		"nested hero":      {`[{"_type":"sectionColumns","columns":[` + col + `,{"blocks":[{"_type":"sectionHero","heading":"H"}]}]}]`, "body[0].columns[1].blocks[0]._type"},
+		"long command":     {`[{"_type":"sectionInstall","commands":[{"command":"` + strings.Repeat("x", content.MaxInstallCommand+1) + `"}]}]`, "body[0].commands[0].command"},
+		"two-line command": {`[{"_type":"sectionInstall","commands":[{"label":"A","command":"a"},{"command":"a\nb"}]}]`, "body[0].commands[1].command"},
+		"six commands":     {`[{"_type":"sectionInstall","commands":[` + strings.TrimSuffix(strings.Repeat(`{"command":"x"},`, 6), ",") + `]}]`, "body[0].commands"},
 	} {
 		status, raw := save(tc.body)
 		if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"path":"`+tc.path+`"`) {

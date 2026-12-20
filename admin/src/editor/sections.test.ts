@@ -48,7 +48,7 @@ const para = (text: string): PTObject => ({
   children: [{ _type: 'span', _key: `s-${text}`, text, marks: [] }],
 });
 
-test('the editor knows the seven section types the converter turns into section nodes', () => {
+test('the editor knows the eight section types the converter turns into section nodes', () => {
   expect(SECTION_TYPES.map((t) => t.type).sort()).toEqual([...CONVERTED].sort());
 });
 
@@ -149,11 +149,13 @@ test('a section counts as holding content once someone wrote in it', () => {
   expect(sectionHasContent(section('sectionCards', 'b', { heading: 'Our work' }))).toBe(true);
   expect(sectionHasContent({ _type: 'sectionColumns', columns: [{ blocks: [] }, { blocks: [para('x')] }] })).toBe(true);
   expect(sectionHasContent({ _type: 'sectionHero', heading: '' })).toBe(false);
+  expect(sectionHasContent({ _type: 'sectionInstall', heading: '', intro: '', commands: [{ label: '', command: 'make' }] })).toBe(true);
 });
 
 test('a collapsed section sums itself up in one line', () => {
   expect(sectionSummary(section('sectionCta', 'c'))).toBe('Call to action: Ready to start?');
   expect(sectionSummary({ _type: 'sectionLogos', logos: [] })).toBe('Logos');
+  expect(sectionSummary({ _type: 'sectionInstall', commands: [{ command: 'docker compose up' }] })).toBe('Install command: docker compose up');
 });
 
 test('editing a section without a _key is not taken for deleting it, and deleting it still is', () => {
