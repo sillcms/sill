@@ -12,6 +12,7 @@ import {
   Languages,
   Layers,
   Loader,
+  Maximize2,
   MessageSquare,
   MessageSquareShare,
   MessageSquareX,
@@ -51,6 +52,7 @@ import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
+import { FOCUS_MODE_EVENT, readFocusMode, wordCount, writeFocusMode } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
@@ -113,6 +115,8 @@ export function EntryEditor({
   // could hand it the new state, so the saver writes this ref too.
   const conflictRef = useRef(false);
   const [status, setStatusLine] = useState('');
+  const [focusMode, setFocusMode] = useState(false);
+  const [focusBar, setFocusBar] = useState(false);
   const [autosaveFailed, setAutosaveFailed] = useState(false);
   const [changes, setChanges] = useState(0);
   const [outline, setOutline] = useState<OutlineHeading[]>([]);
@@ -229,10 +233,29 @@ export function EntryEditor({
 
   const autosave = useAutosave(versioned && !conflict, isDirty, saving, changes, () => void saver.save(true));
 
+  const toggleFocusMode = useEffectEvent((enabled?: boolean) => {
+    const next = enabled ?? !focusMode;
+    setFocusMode(next);
+    if (session.data) writeFocusMode(session.data.id, next);
+  });
+  useEffect(() => {
+    if (session.data) setFocusMode(readFocusMode(session.data.id));
+  }, [session.data]);
+
   // Ctrl/Cmd+S or the button while a save is in flight joins the saver's
   // queue: it goes after that save, with the version that save returns.
   const saveNow = handleSubmit(() => saver.save(false));
   const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
+    if (e.key === 'Escape' && focusMode) {
+      e.preventDefault();
+      toggleFocusMode(false);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      toggleFocusMode();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
       e.preventDefault();
       if (!conflict) void saveNow();
@@ -240,7 +263,12 @@ export function EntryEditor({
   });
   useEffect(() => {
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const toggle = () => toggleFocusMode();
+    window.addEventListener(FOCUS_MODE_EVENT, toggle);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener(FOCUS_MODE_EVENT, toggle);
+    };
   }, []);
 
   // Publishing and preview act on the stored entry, so edits are saved first,
@@ -672,6 +700,10 @@ export function EntryEditor({
         </span>
       </PageSlot>
       <PageSlot name="action">
+        <Button className="ed-focus-button" onClick={() => toggleFocusMode()} aria-pressed={focusMode}>
+          <Maximize2 size={16} aria-hidden />
+          <span className="ed-top-label">Focus mode</span>
+        </Button>
         <Button className="ed-top-preview" onClick={openPreview} disabled={conflict || preview.isPending} aria-busy={preview.isPending}>
           <Eye size={16} aria-hidden />
           <span className="ed-top-label">Preview</span>
@@ -715,7 +747,7 @@ export function EntryEditor({
         )}
       </PageSlot>
 
-      <div className="ed" data-panel={panelOpen ? 'open' : 'closed'} data-embedded={embedded || undefined}>
+      <div className="ed" data-panel={panelOpen ? 'open' : 'closed'} data-embedded={embedded || undefined} data-focus={focusMode || undefined} onMouseMove={() => focusMode && setFocusBar(true)}>
         <form className="ed-main" onSubmit={saveNow} noValidate aria-labelledby="entry-heading">
           <div className="ed-doc">
             <h1 id="entry-heading" className="visually-hidden">
@@ -772,15 +804,15 @@ export function EntryEditor({
                 {errors.title.message}
               </p>
             )}
-            <Details
+            {!focusMode && <Details
               entry={entry}
               slugHelp={slugFollows ? 'Follows the title until you edit it.' : 'Part of the page address.'}
               onSlugEdit={() => setSlugFollows(false)}
               onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
               canPickTags={session.data ? canPickTags(session.data) : false}
               onCoverPick={setPickedCover}
-            />
-            <hr className="ed-hr" />
+            />}
+            {!focusMode && <hr className="ed-hr" />}
             <span id="body-label" className="visually-hidden">
               Body
             </span>
@@ -814,7 +846,7 @@ export function EntryEditor({
           </div>
         </form>
 
-        <SidePanel
+        {!focusMode && <SidePanel
           entry={entry}
           pickedCover={pickedCover}
           tab={tab}
@@ -837,7 +869,13 @@ export function EntryEditor({
           onBeforeTranslate={flush}
           onMarkUpToDate={() => alignTranslation.mutate()}
           markingUpToDate={alignTranslation.isPending || conflict}
-        />
+        />}
+
+        {focusMode && <div className="ed-focus-bar" data-visible={focusBar || undefined} onMouseLeave={() => setFocusBar(false)} role="status">
+          <span>{saving || isDirty ? 'Saving…' : 'Saved'}</span>
+          <span>{wordCount([title, body])} words</span>
+          <Button size="sm" onClick={() => toggleFocusMode(false)}>Exit focus</Button>
+        </div>}
 
         <div className="ed-phone-bar">
           <Button size="lg" onClick={openPreview} disabled={conflict || preview.isPending}>
