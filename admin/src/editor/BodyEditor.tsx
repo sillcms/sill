@@ -19,7 +19,7 @@ import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Choice';
 import { Dialog, Tooltip } from '../ui/Overlay';
 import { Select } from '../ui/Select';
-import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor, threadAt } from './comments';
+import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor } from './comments';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
 import { AddSectionMenu, createSectionHosts, SectionLayer } from './SectionEditor';
 
@@ -102,10 +102,11 @@ export function BodyEditor({
         }
         return handleSlashKey(event);
       },
-      handleClick: (view, pos) => {
-        const id = threadAt(view.state, pos);
-        if (id) onMarkSelect(id);
-        return false;
+      handleDOMEvents: {
+        click: (_view, event) => {
+          const id = event.target instanceof Element ? event.target.closest('[data-thread]')?.getAttribute('data-thread') : null;
+          if (id) onMarkSelect(id);
+        },
       },
     },
     onCreate: ({ editor }) => onOutlineChange?.(buildOutline(editor.state.doc)),
@@ -171,6 +172,7 @@ export function BodyEditor({
     if (!current) return false;
     const options = matchBlockTypes(current.query);
     if (event.key === 'Escape') {
+      event.stopPropagation();
       dismissedAt.current = `/${current.query}`;
       setSlash(null);
       return true;

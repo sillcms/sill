@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { EntryEditor } from '../../../editor/EntryEditor';
 import { type Entry, entryQuery } from '../../../entries';
 import { bodyLines } from '../../../pt/diff';
+import { preferencesQuery } from '../../../preferences';
 import { entryTranslationsQuery, sourceOf, type TranslationAlignment, translationAlignmentQuery, translationSourceQuery } from '../../../translations';
 import { Badge } from '../../../ui/Badge';
 import { Button } from '../../../ui/Button';
@@ -15,6 +16,7 @@ export const Route = createFileRoute('/_app/translations/$id')({
     Promise.all([
       context.queryClient.query({ ...entryQuery(params.id), staleTime: 'static' }),
       context.queryClient.query({ ...entryTranslationsQuery(params.id), staleTime: 'static' }),
+      context.queryClient.query({ ...preferencesQuery, staleTime: 'static' }),
     ]),
   component: SideBySidePage,
 });

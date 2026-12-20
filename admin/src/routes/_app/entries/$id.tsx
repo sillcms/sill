@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { z } from 'zod';
 import { EntryEditor } from '../../../editor/EntryEditor';
 import { type Entry, entryQuery } from '../../../entries';
+import { preferencesQuery } from '../../../preferences';
 
 // ?tab=seo opens the side panel on the SEO tab, for links from the site check.
 const EntryEditorSearch = z.object({
@@ -12,7 +13,11 @@ const EntryEditorSearch = z.object({
 
 export const Route = createFileRoute('/_app/entries/$id')({
   validateSearch: EntryEditorSearch,
-  loader: ({ context, params }) => context.queryClient.query({ ...entryQuery(params.id), staleTime: 'static' }),
+  loader: ({ context, params }) =>
+    Promise.all([
+      context.queryClient.query({ ...entryQuery(params.id), staleTime: 'static' }),
+      context.queryClient.query({ ...preferencesQuery, staleTime: 'static' }),
+    ]),
   component: EntryPage,
 });
 

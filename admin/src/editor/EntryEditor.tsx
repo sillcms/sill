@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
 import {
   Check,
@@ -38,6 +38,7 @@ import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
+import { preferencesQuery, savePreferences } from '../preferences';
 import { createPreviewLink } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { PageSlot } from '../shell/Shell';
@@ -52,7 +53,7 @@ import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
-import { FOCUS_MODE_EVENT, readFocusMode, wordCount, writeFocusMode } from './focus-mode';
+import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
@@ -103,6 +104,7 @@ export function EntryEditor({
   const queryClient = useQueryClient();
   const versioned = supportsVersions(entry);
   const session = useQuery(sessionQuery);
+  const preferences = useSuspenseQuery(preferencesQuery);
   const site = useQuery(siteQuery);
   const publisher = session.data ? canPublish(entry, session.data) : false;
   const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
@@ -115,8 +117,9 @@ export function EntryEditor({
   // could hand it the new state, so the saver writes this ref too.
   const conflictRef = useRef(false);
   const [status, setStatusLine] = useState('');
-  const [focusMode, setFocusMode] = useState(false);
+  const [focusMode, setFocusMode] = useState(preferences.data.editor_focus_mode === true);
   const [focusBar, setFocusBar] = useState(false);
+  const [focusCommentsOpen, setFocusCommentsOpen] = useState(false);
   const [autosaveFailed, setAutosaveFailed] = useState(false);
   const [changes, setChanges] = useState(0);
   const [outline, setOutline] = useState<OutlineHeading[]>([]);
@@ -126,6 +129,8 @@ export function EntryEditor({
   const [sheet, setSheet] = useState(() => openSeo && window.matchMedia(PHONE).matches);
   const [tab, setTab] = useState<PanelTab>('seo');
   const bodyEditorRef = useRef<BodyEditorHandle>(null);
+  const edRef = useRef<HTMLDivElement>(null);
+  const focusWas = useRef(false);
   const [sending, setSending] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [releasing, setReleasing] = useState(false);
@@ -219,6 +224,12 @@ export function EntryEditor({
     }),
   );
 
+  const savePreference = useMutation({
+    mutationFn: savePreferences,
+    onSuccess: (saved) => queryClient.setQueryData(preferencesQuery.queryKey, saved),
+    meta: { errorMessage: 'Could not save the focus mode preference.' },
+  });
+
   function written(saved: Entry, endedReview = false) {
     saver.version = saved.version;
     queryClient.setQueryData<Entry>(entryKeys.detail(saved.id), (prev) => afterWrite(prev, saved, endedReview));
@@ -233,43 +244,42 @@ export function EntryEditor({
 
   const autosave = useAutosave(versioned && !conflict, isDirty, saving, changes, () => void saver.save(true));
 
-  const toggleFocusMode = useCallback((enabled?: boolean) => {
+  function toggleFocusMode(enabled?: boolean) {
     const next = enabled ?? !focusMode;
+    if (next === focusMode) return;
     setFocusMode(next);
-    if (session.data) writeFocusMode(session.data.id, next);
-  }, [focusMode, session.data]);
+    setFocusCommentsOpen(false);
+    const current = queryClient.getQueryData(preferencesQuery.queryKey) ?? preferences.data;
+    savePreference.mutate(withEditorFocusMode(current, next));
+  }
+
   useEffect(() => {
-    if (session.data) setFocusMode(readFocusMode(session.data.id));
-  }, [session.data]);
+    if (focusWas.current === focusMode) return;
+    focusWas.current = focusMode;
+    moveFocusForFocusMode(
+      focusMode,
+      edRef.current?.querySelector<HTMLElement>('.ed-title') ?? null,
+      document.querySelector<HTMLElement>('.ed-focus-button'),
+    );
+  }, [focusMode]);
 
   // Ctrl/Cmd+S or the button while a save is in flight joins the saver's
   // queue: it goes after that save, with the version that save returns.
   const saveNow = handleSubmit(() => saver.save(false));
-  const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
-    if (e.key === 'Escape' && focusMode) {
-      e.preventDefault();
-      toggleFocusMode(false);
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
-      e.preventDefault();
-      toggleFocusMode();
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      if (!conflict) void saveNow();
-    }
+  const focusModeActive = useEffectEvent(() => focusMode);
+  const toggleFocusModeKey = useEffectEvent((enabled?: boolean) => toggleFocusMode(enabled));
+  const saveFromKey = useEffectEvent(() => {
+    if (!conflict) void saveNow();
   });
   useEffect(() => {
-    window.addEventListener('keydown', onKey, true);
-    const toggle = () => toggleFocusMode();
+    const stopKeys = installEditorKeys({ focusMode: focusModeActive, toggleFocusMode: toggleFocusModeKey, save: saveFromKey });
+    const toggle = () => toggleFocusModeKey();
     window.addEventListener(FOCUS_MODE_EVENT, toggle);
     return () => {
-      window.removeEventListener('keydown', onKey, true);
+      stopKeys();
       window.removeEventListener(FOCUS_MODE_EVENT, toggle);
     };
-  }, [toggleFocusMode]);
+  }, []);
 
   // Publishing and preview act on the stored entry, so edits are saved first,
   // and a save that did not land stops the action. Resolves with the version
@@ -560,6 +570,11 @@ export function EntryEditor({
 
   function showPanel(next: PanelTab) {
     setTab(next);
+    if (focusMode) {
+      if (next === 'comments') setFocusCommentsOpen(true);
+      if (window.matchMedia(PHONE).matches) setSheet(true);
+      return;
+    }
     if (window.matchMedia(PHONE).matches) setSheet(true);
     else togglePanel(true);
   }
@@ -747,7 +762,15 @@ export function EntryEditor({
         )}
       </PageSlot>
 
-      <div className="ed" data-panel={panelOpen ? 'open' : 'closed'} data-embedded={embedded || undefined} data-focus={focusMode || undefined} onMouseMove={() => focusMode && setFocusBar(true)}>
+      <div
+        ref={edRef}
+        className="ed"
+        data-panel={(focusMode ? focusCommentsOpen : panelOpen) ? 'open' : 'closed'}
+        data-embedded={embedded || undefined}
+        data-focus={focusMode || undefined}
+        data-focus-comments={(focusMode && focusCommentsOpen) || undefined}
+        onMouseMove={() => focusMode && setFocusBar(true)}
+      >
         <form className="ed-main" onSubmit={saveNow} noValidate aria-labelledby="entry-heading">
           <div className="ed-doc">
             <h1 id="entry-heading" className="visually-hidden">
@@ -851,11 +874,13 @@ export function EntryEditor({
           pickedCover={pickedCover}
           tab={tab}
           onTab={setTab}
-          open={panelOpen}
+          open={focusMode ? focusCommentsOpen : panelOpen}
+          focusMode={focusMode}
           sheet={sheet}
           onClose={() => {
+            if (focusMode) setFocusCommentsOpen(false);
             setSheet(false);
-            if (!window.matchMedia(PHONE).matches) togglePanel(false);
+            if (!focusMode && !window.matchMedia(PHONE).matches) togglePanel(false);
           }}
           title={title}
           body={body}
