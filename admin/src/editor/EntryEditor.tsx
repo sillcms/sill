@@ -39,7 +39,7 @@ import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
-import { preferencesQuery, savePreferences } from '../preferences';
+import { preferencesQuery, savePreferences, type UserPreferences } from '../preferences';
 import { createPreviewLink } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { PageSlot } from '../shell/Shell';
@@ -54,7 +54,7 @@ import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
-import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
+import { FOCUS_MODE_EVENT, installEditorKeys, latestValueWriter, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
@@ -234,9 +234,18 @@ export function EntryEditor({
 
   const savePreference = useMutation({
     mutationFn: savePreferences,
-    onSuccess: (saved) => queryClient.setQueryData(preferencesQuery.queryKey, saved),
     meta: { errorMessage: 'Could not save the focus mode preference.' },
   });
+
+  // Toggles can come faster than the server answers; one write at a time keeps
+  // the last toggle as the stored one.
+  const mutatePreference = savePreference.mutateAsync;
+  const writePreference = useRef(
+    latestValueWriter(
+      (value: UserPreferences) => mutatePreference(value),
+      (saved) => queryClient.setQueryData(preferencesQuery.queryKey, saved),
+    ),
+  ).current;
 
   function written(saved: Entry, endedReview = false) {
     saver.version = saved.version;
@@ -258,7 +267,7 @@ export function EntryEditor({
     setFocusMode(next);
     setFocusCommentsOpen(false);
     const current = queryClient.getQueryData(preferencesQuery.queryKey) ?? preferences.data;
-    savePreference.mutate(withEditorFocusMode(current, next));
+    writePreference(withEditorFocusMode(current, next));
   }
 
   useEffect(() => {

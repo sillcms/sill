@@ -81,3 +81,36 @@ export function wordCount(value: unknown): number {
   collect(value);
   return text.join(' ').trim().split(/\s+/u).filter(Boolean).length;
 }
+
+// Writes one value at a time and, while a write is in flight, keeps only the
+// newest value to send next, so the last call always ends up stored. A saved
+// result is passed on only when nothing newer is waiting, so an older response
+// never overwrites a newer value.
+export function latestValueWriter<T>(
+  write: (value: T) => Promise<T>,
+  onSaved: (saved: T) => void,
+): (value: T) => void {
+  let pending: { value: T } | null = null;
+  let running = false;
+  async function drain() {
+    running = true;
+    try {
+      while (pending !== null) {
+        const { value } = pending;
+        pending = null;
+        try {
+          const saved = await write(value);
+          if (pending === null) onSaved(saved);
+        } catch {
+          // The write reports its own failure; a newer value still goes out.
+        }
+      }
+    } finally {
+      running = false;
+    }
+  }
+  return (value) => {
+    pending = { value };
+    if (!running) void drain();
+  };
+}

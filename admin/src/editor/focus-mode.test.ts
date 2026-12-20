@@ -6,6 +6,7 @@ import {
   FOCUS_MODE_EVENT,
   focusModeEscapeOwned,
   installEditorKeys,
+  latestValueWriter,
   moveFocusForFocusMode,
   withEditorFocusMode,
   wordCount,
@@ -124,4 +125,50 @@ test('word count includes title and rich body text but not structural values', (
 
 test('the command palette event name is stable', () => {
   expect(FOCUS_MODE_EVENT).toBe('sill:focus-mode');
+});
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('latestValueWriter stores the last value when the first write finishes late', async () => {
+  const stored: string[] = [];
+  const cache: string[] = [];
+  const releases: Array<() => void> = [];
+  const write = (value: string) =>
+    new Promise<string>((resolve) => {
+      releases.push(() => {
+        stored.push(value);
+        resolve(value);
+      });
+    });
+  const send = latestValueWriter(write, (saved) => cache.push(saved));
+  send('on');
+  send('off');
+  send('on-again');
+  send('off-last');
+  expect(releases).toHaveLength(1);
+  releases[0]?.();
+  await flush();
+  expect(releases).toHaveLength(2);
+  releases[1]?.();
+  await flush();
+  expect(stored).toEqual(['on', 'off-last']);
+  expect(cache).toEqual(['off-last']);
+});
+
+test('latestValueWriter keeps sending after a failed write', async () => {
+  const sent: string[] = [];
+  const cache: string[] = [];
+  const send = latestValueWriter(
+    async (value: string) => {
+      sent.push(value);
+      if (value === 'a') throw new Error('down');
+      return value;
+    },
+    (saved) => cache.push(saved),
+  );
+  send('a');
+  send('b');
+  await flush();
+  expect(sent).toEqual(['a', 'b']);
+  expect(cache).toEqual(['b']);
 });
