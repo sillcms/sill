@@ -1,0 +1,146 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/globals"
+	"gocms/api/internal/testdb"
+)
+
+func TestGlobalsAPI(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := t.Context()
+	authStore := auth.NewStore(pool)
+	token := func(role string, scopes ...string) string {
+		t.Helper()
+		plaintext, _, err := authStore.IssueToken(ctx, testdb.User(t, pool, role), auth.Credential{}, auth.NewToken{Name: "globals", Scopes: scopes})
+		if err != nil {
+			t.Fatalf("create %s token: %v", role, err)
+		}
+		return plaintext
+	}
+	admin := token("administrator")
+	editor := token("editor")
+	author := token("author")
+	mediaOnly := token("administrator", string(auth.CapMediaUpload))
+
+	key := "phone_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	body := map[string]any{"key": key, "label": "Phone", "type": "text", "values": map[string]any{"en": "555 0100"}}
+	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", editor, body); status != fiber.StatusForbidden {
+		t.Fatalf("editor create status = %d body %s, want 403", status, raw)
+	}
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", admin, body)
+	if status != fiber.StatusCreated {
+		t.Fatalf("admin create status = %d body %s, want 201", status, raw)
+	}
+	created := decodeData[globals.Global](t, raw)
+	path := "/api/v1/admin/globals/" + created.ID.String()
+	if status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", admin, body); status != fiber.StatusConflict {
+		t.Fatalf("duplicate key status = %d body %s, want 409", status, raw)
+	}
+
+	// Editors and authors read the list to pick a value in a block.
+	for name, tok := range map[string]string{"editor": editor, "author": author, "admin": admin} {
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", tok, nil)
+		if status != fiber.StatusOK {
+			t.Fatalf("%s list status = %d body %s, want 200", name, status, raw)
+		}
+		found := false
+		for _, g := range decodeData[[]globals.Global](t, raw) {
+			found = found || (g.Key == key && string(g.Values["en"]) == `"555 0100"`)
+		}
+		if !found {
+			t.Fatalf("%s list misses %s: %s", name, key, raw)
+		}
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", mediaOnly, nil); status != fiber.StatusForbidden {
+		t.Fatalf("token without the capability status = %d body %s, want 403", status, raw)
+	}
+
+	// A hidden global reaches only settings:manage, also through a scoped
+	// administrator token that may edit entries but not settings.
+	hiddenKey := "secret_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", admin,
+		map[string]any{"key": hiddenKey, "label": "Secret", "type": "text", "public": false, "values": map[string]any{"en": "hidden-value"}})
+	if status != fiber.StatusCreated {
+		t.Fatalf("create hidden status = %d body %s, want 201", status, raw)
+	}
+	hiddenPath := "/api/v1/admin/globals/" + decodeData[globals.Global](t, raw).ID.String()
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM globals WHERE key = $1`, hiddenKey) })
+	scopedEditor := token("administrator", string(auth.CapEntriesEditAny))
+	for name, tok := range map[string]string{"editor": editor, "author": author, "scoped token": scopedEditor} {
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", tok, nil)
+		if status != fiber.StatusOK || strings.Contains(string(raw), "hidden-value") || strings.Contains(string(raw), hiddenKey) {
+			t.Fatalf("%s list status = %d body %s, want 200 without the hidden global", name, status, raw)
+		}
+		if status, raw := apiRequest(t, app, http.MethodGet, hiddenPath, tok, nil); status != fiber.StatusNotFound {
+			t.Fatalf("%s hidden detail status = %d body %s, want 404", name, status, raw)
+		}
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", admin, nil); status != fiber.StatusOK || !strings.Contains(string(raw), hiddenKey) {
+		t.Fatalf("admin list status = %d body %s, want the hidden global", status, raw)
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, hiddenPath, admin, nil); status != fiber.StatusOK {
+		t.Fatalf("admin hidden detail status = %d body %s, want 200", status, raw)
+	}
+
+	update := map[string]any{"label": "Phone", "type": "text", "values": map[string]any{"en": "555 0199"}}
+	for _, tok := range []string{editor, author, mediaOnly} {
+		if status, raw = apiRequest(t, app, http.MethodPut, path, tok, update); status != fiber.StatusForbidden {
+			t.Fatalf("update without settings:manage status = %d body %s, want 403", status, raw)
+		}
+		if status, raw = apiRequest(t, app, http.MethodDelete, path, tok, nil); status != fiber.StatusForbidden {
+			t.Fatalf("delete without settings:manage status = %d body %s, want 403", status, raw)
+		}
+		if status, raw = apiRequest(t, app, http.MethodGet, path+"/usage", tok, nil); status != fiber.StatusForbidden {
+			t.Fatalf("usage without settings:manage status = %d body %s, want 403", status, raw)
+		}
+	}
+	if status, raw = apiRequest(t, app, http.MethodPut, path, admin, update); status != fiber.StatusOK {
+		t.Fatalf("admin update status = %d body %s, want 200", status, raw)
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/globals/en", "", nil); status != fiber.StatusOK {
+		t.Fatalf("public status = %d body %s", status, raw)
+	}
+	if got := decodeData[map[string]json.RawMessage](t, raw)[key]; string(got) != `"555 0199"` {
+		t.Fatalf("public value = %s, want the updated phone", got)
+	}
+	if status, _ = apiRequest(t, app, http.MethodGet, "/api/public/v1/globals/zz", "", nil); status != fiber.StatusNotFound {
+		t.Fatalf("unknown language status = %d, want 404", status)
+	}
+
+	entryID := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body)
+		VALUES ($1, 'page', $2, 'en', $3, 'published', 'Contact', $4)`, entryID, "contact-"+key[6:], uuid.New(),
+		`[{"_type":"block","markDefs":[],"children":[{"_type":"span","text":"Call ","marks":[]},{"_type":"global","_key":"g","key":"`+key+`"}]}]`); err != nil {
+		t.Fatalf("insert entry: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM entries WHERE id = $1`, entryID) })
+	// The body stores the reference only, so neither the public entry nor
+	// search carries the value, whatever later happens to the global.
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/page/en/contact-"+key[6:], "", nil)
+	if status != fiber.StatusOK || strings.Contains(string(raw), "0199") || !strings.Contains(string(raw), `"_type":"global"`) {
+		t.Fatalf("public entry status = %d body %s, want the reference without the value", status, raw)
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/search?q=0199&lang=en", "", nil); status != fiber.StatusOK || strings.Contains(string(raw), entryID.String()) {
+		t.Fatalf("search status = %d body %s, want no match on the global's value", status, raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, path+"/usage", admin, nil)
+	if uses := decodeData[[]globals.Use](t, raw); status != fiber.StatusOK || len(uses) != 1 || uses[0].ID != entryID {
+		t.Fatalf("usage status = %d body %s, want the contact page", status, raw)
+	}
+
+	if status, raw = apiRequest(t, app, http.MethodDelete, path, admin, nil); status != fiber.StatusNoContent {
+		t.Fatalf("delete status = %d body %s, want 204", status, raw)
+	}
+	if status, _ = apiRequest(t, app, http.MethodGet, path, admin, nil); status != fiber.StatusNotFound {
+		t.Fatalf("get after delete status = %d, want 404", status)
+	}
+}

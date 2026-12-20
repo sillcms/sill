@@ -383,7 +383,7 @@ func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
 	}
 	sort.Strings(gotPaths)
 	wantPaths := []string{
-		"/entries", "/entries/{type}/{lang}/{slug}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
+		"/entries", "/entries/{type}/{lang}/{slug}", "/globals/{lang}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
 		"/terms", "/terms/{taxonomy}/{lang}/{slug}", "/terms/{taxonomy}/{lang}/{slug}/entries",
 	}
 	if fmt.Sprint(gotPaths) != fmt.Sprint(wantPaths) {

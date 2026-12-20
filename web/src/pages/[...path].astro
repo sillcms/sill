@@ -18,6 +18,7 @@ import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageS
 import { siteNameFor } from "../lib/site";
 import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
+import { withGlobals } from "../lib/globals";
 import type { TemplateContext } from "../themes/templates";
 
 type StaticProps = { langs: Language[]; all: Entry[]; settings: SiteSettings; resolution: PathResolution; archive?: TermArchive };
@@ -139,6 +140,7 @@ if (resolution.kind === "search") {
 } else if (resolution.kind === "redirect") {
   return Astro.redirect(resolution.location, 301);
 }
+if (entry) entry = await withGlobals(entry, Astro.locals);
 
 if (resolution.kind === "search") {
   Astro.response.headers.set("Cache-Control", "no-store");

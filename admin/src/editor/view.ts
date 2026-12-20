@@ -113,6 +113,12 @@ export function canEditBody(entry: Pick<Entry, 'author_id' | 'status'>, user: Wh
   return can(user, 'entries:edit_any') || (entry.author_id === user.id && mayEditOwn(user, entry.status));
 }
 
+// Mirrors PUT /entries/{id}/live-preview: entries:read and the right to edit
+// this entry, since the preview carries unsaved text.
+export function canLivePreview(entry: Pick<Entry, 'author_id' | 'status'>, user: Who): boolean {
+  return can(user, 'entries:read') && canEditBody(entry, user);
+}
+
 export const CHANGED_ELSEWHERE = 'Changed elsewhere: reload before you go on.';
 
 // Why an action that saves first did not go on. error is what the save failed

@@ -75,6 +75,7 @@ These admin routes have no feature file. Add one before relying on the map for t
 - `admin/src/routes/_app/security.tsx`
 - `admin/src/routes/_app/settings/index.tsx`
 - `admin/src/routes/_app/settings/languages.tsx`
+- `admin/src/routes/_app/settings/globals.tsx`
 - `admin/src/routes/_app/settings/seo.tsx`
 - `admin/src/routes/_app/settings/editorial.tsx`
 - `admin/src/routes/_app/settings/publishing.tsx`

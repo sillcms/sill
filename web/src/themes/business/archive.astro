@@ -5,6 +5,7 @@ import CmsImage from "../../components/CmsImage.astro";
 import { isStaticOutput } from "../../lib/mode";
 import { entryPath } from "../../lib/paths";
 import "./archive.css";
+import { textSpans } from "../../lib/pt-spans";
 
 interface Props {
   posts: Entry[];
@@ -34,7 +35,7 @@ const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 function excerpt(entry: Entry): string {
   if (entry.excerpt?.trim()) return entry.excerpt;
   for (const block of entry.body) {
-    const text = (block.children ?? []).map((span) => span.text).join(" ").replace(/\s+/g, " ").trim();
+    const text = textSpans(block).map((span) => span.text).join(" ").replace(/\s+/g, " ").trim();
     if (text) return text.length > 180 ? `${text.slice(0, 177)}…` : text;
   }
   return "";

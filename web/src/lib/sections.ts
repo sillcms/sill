@@ -2,6 +2,7 @@
 // the stored body, so each reader checks the shape again: a section the API
 // let through under a later schema must not break the page.
 import type { PTBlock } from "./cms";
+import { textSpans } from "./pt-spans";
 import { safeHref } from "./portabletext";
 
 export const sectionTypes = ["sectionHero", "sectionColumns", "sectionCards", "sectionCta", "sectionFaq", "sectionQuote", "sectionLogos"] as const;
@@ -108,7 +109,7 @@ export function columnBlocks(column: Obj): PTBlock[] {
 export function plainText(blocks: PTBlock[]): string {
   return blocks
     .filter((block) => block._type === "block")
-    .map((block) => (block.children ?? []).map((span) => span.text ?? "").join(""))
+    .map((block) => textSpans(block).map((span) => span.text ?? "").join(""))
     .filter((paragraph) => paragraph.trim() !== "")
     .join("\n\n");
 }
