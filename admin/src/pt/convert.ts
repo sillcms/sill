@@ -204,11 +204,13 @@ const textBlock: Converter = {
     const seenKeys = new Set<string>();
     const children: Json[] = groups.map((g) => {
       if (g.global) {
-        let key = (g.global.key as string | null) ?? keySource();
+        const stored = g.global.key;
+        let key = typeof stored === 'string' ? stored : keySource();
         // A copied global keeps its key; the copy gets a new one.
         if (seenKeys.has(key)) key = keySource();
         seenKeys.add(key);
-        return assemble(g.global.order, { _type: 'global', _key: key, key: g.global.global, ...((g.global.rest as Json) ?? {}) });
+        const rest = isObject(g.global.rest) ? g.global.rest : {};
+        return assemble(g.global.order, { _type: 'global', _key: key, key: g.global.global, ...rest });
       }
       const sa = g.span?.attrs;
       const origMarks = (sa?.marks as string[] | null | undefined) ?? null;

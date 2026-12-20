@@ -126,6 +126,12 @@ describe('edits', () => {
   });
 });
 
+// A converted block's children, as objects.
+function childrenOf(block: Record<string, unknown>): Record<string, unknown>[] {
+  const children = Array.isArray(block.children) ? block.children : [];
+  return children.filter((c): c is Record<string, unknown> => typeof c === 'object' && c !== null);
+}
+
 describe('global values', () => {
   const withGlobal = [
     {
@@ -172,11 +178,11 @@ describe('global values', () => {
 
   test('bold across a global formats the text around it and leaves the global whole', () => {
     const doc = schema.nodeFromJSON(throughEditor(withGlobal));
-    const bold = must(schema.marks.bold).create();
+    const bold = must(schema.marks.bold, 'bold mark').create();
     const formatted = new Transform(doc).addMark(1, doc.content.size - 1, bold).doc;
-    const children = mustAt(fromEditor(formatted.toJSON() as PMNode), 0).children as { _type: string; marks?: string[] }[];
+    const children = childrenOf(mustAt(fromEditor(formatted.toJSON()), 0));
     expect(children.filter((c) => c._type === 'global')).toEqual([{ _type: 'global', _key: 'g1', key: 'phone' }]);
-    expect(children.filter((c) => c._type === 'span').every((c) => c.marks?.includes('strong'))).toBe(true);
+    expect(children.filter((c) => c._type === 'span').every((c) => Array.isArray(c.marks) && c.marks.includes('strong'))).toBe(true);
   });
 
   test('two inserts of the same global stay two references, and a copy gets its own key', () => {
@@ -184,7 +190,7 @@ describe('global values', () => {
     const block = mustAt(doc.content, 0);
     const ref = mustAt(block.content, 1);
     block.content = [ref, ref];
-    const children = mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0).children as { _type: string; _key: string }[];
+    const children = childrenOf(mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0));
     expect(children.map((c) => c._type)).toEqual(['global', 'global']);
     expect(new Set(children.map((c) => c._key)).size).toBe(2);
   });
