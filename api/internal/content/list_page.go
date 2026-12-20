@@ -33,8 +33,10 @@ const listWhere = `($1::uuid IS NULL OR author_id = $1)
 const listTagged = `($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
 	WHERE et.entry_id = entries.id AND et.term_id = $10))`
 
-// listCategorized is the category filter ($19).
+// listCategorized is the category filter ($19). Only a category term
+// matches, so a tag id given as the category finds nothing.
 const listCategorized = `($19::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
+	JOIN terms t ON t.id = et.term_id AND t.taxonomy = 'category'
 	WHERE et.entry_id = entries.id AND et.term_id = $19))`
 
 // maxTagCounts caps EntryPage.TagCounts: a site can have thousands of tags.

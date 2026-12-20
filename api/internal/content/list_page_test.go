@@ -180,6 +180,15 @@ func TestListPage(t *testing.T) {
 	if len(inNews.CategoryCounts) != 1 {
 		t.Errorf("in News category_counts = %+v, want News still offered", inNews.CategoryCounts)
 	}
+	// A tag id given as the category matches nothing: the filter only takes
+	// category terms.
+	tagAsCategory, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Category: &tag})
+	if err != nil {
+		t.Fatalf("ListPage tag as category: %v", err)
+	}
+	if len(tagAsCategory.Data) != 0 || tagAsCategory.Total != 0 {
+		t.Errorf("tag as category = %v of %d, want none", slugs(tagAsCategory.Data), tagAsCategory.Total)
+	}
 
 	unfiltered, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Limit: 2})
 	if err != nil {
