@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
@@ -68,8 +69,8 @@ test("the page's JSON-LD graph holds the FAQPage", () => {
 test("sections read as Markdown in order, without the hidden one", () => {
   const body: PTBlock[] = [
     { _type: "sectionHero", heading: "Welcome", subheading: "Build *fast*", buttons: [{ text: "Start", href: "/start/" }] },
-    { _type: "sectionColumns", columns: [{ blocks: [text("Left")] }, { blocks: [{ _type: "importedHtml", html: "<b>x</b>" }, text("Right")] }] },
-    { _type: "sectionCards", heading: "Features", cards: [{ title: "Fast", text: "Very", href: "/fast/" }, { title: "Safe" }] },
+    { _type: "sectionColumns", heading: "Why us", columns: [{ blocks: [text("Left")] }, { blocks: [{ _type: "importedHtml", html: "<b>x</b>" }, text("Right")] }] },
+    { _type: "sectionCards", heading: "Features", cards: [{ title: "Fast", text: "Very", href: "/fast/", image: { src: "/media/f.png", alt: "Speedometer", width: 1, height: 1 } }, { title: "Safe", image: { src: "/media/s.png", alt: "", decorative: true, width: 1, height: 1 } }] },
     { _type: "sectionCta", heading: "Hidden CTA", button: { text: "No", href: "/no/" }, settings: { hidden: true } },
     { _type: "sectionCta", heading: "Ready?", text: "Join us", button: { text: "Sign up", href: "/signup/" } },
     faq("Help"),
@@ -82,9 +83,11 @@ test("sections read as Markdown in order, without the hidden one", () => {
       "## Welcome",
       "Build \\*fast\\*",
       "[Start](/start/)",
+      "## Why us",
       "Left",
       "Right",
       "## Features",
+      "![Speedometer](/media/f.png)",
       "### [Fast](/fast/)",
       "Very",
       "### Safe",
@@ -102,4 +105,12 @@ test("sections read as Markdown in order, without the hidden one", () => {
   );
   const entry = { id: "1", type: "page" as const, lang: "en", slug: "p", translation_group: "g", title: "P", body, seo: {}, updated_at: "2026-01-01T00:00:00Z" };
   expect(entryMarkdown(entry, "https://x.test/p/")).not.toContain("Hidden CTA");
+});
+
+test("Twenty Twenty-Five cards without a background inherit the section's text colour", () => {
+  const css = readFileSync(new URL("../themes/twentytwentyfive/sections.css", import.meta.url), "utf8");
+  const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/[()|]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+  expect(rule(".cms-card")).toMatch(/background:\s*transparent/);
+  expect(rule(".cms-card")).toMatch(/color:\s*inherit/);
+  expect(rule(".cms-card :is(h3, p)")).toMatch(/color:\s*inherit/);
 });

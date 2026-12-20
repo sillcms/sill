@@ -37,6 +37,16 @@ func TestPublicBodySections(t *testing.T) {
 	}
 }
 
+func TestPublicBodyDropsHiddenUnknownSection(t *testing.T) {
+	site, _ := url.Parse("https://example.test/")
+	body := `[{"_type":"sectionFuture","heading":"Secret","settings":{"hidden":true}},` +
+		`{"_type":"sectionFuture","heading":"Shown"}]`
+	got := publicBody(json.RawMessage(body), site)
+	if !sameJSON(t, got, []byte(`[{"_type":"sectionFuture","heading":"Shown"}]`)) {
+		t.Errorf("publicBody = %s, want the hidden unknown section dropped", got)
+	}
+}
+
 // sameJSON reports whether a and b hold the same JSON value; jsonb does not
 // keep key order.
 func sameJSON(t *testing.T, a, b []byte) bool {

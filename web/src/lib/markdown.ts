@@ -191,6 +191,7 @@ function sectionMarkdown(block: PTBlock): string {
       parts.push(buttonLinks(buttons(block)), sectionImage(block.image));
       break;
     case "sectionColumns":
+      heading(block.heading);
       for (const column of objects(block.columns)) parts.push(portableTextMarkdown(columnBlocks(column)).trimEnd());
       break;
     case "sectionCards":
@@ -198,6 +199,7 @@ function sectionMarkdown(block: PTBlock): string {
       for (const card of objects(block.cards)) {
         const title = text(card.title).replace(/\s+/g, " ").trim();
         if (!title) continue;
+        if (isObj(card.image) && card.image.decorative !== true) parts.push(sectionImage(card.image));
         parts.push(`### ${link(title, href(card.href))}`);
         paragraph(card.text);
       }

@@ -597,11 +597,15 @@ func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, boo
 			changed = true
 			continue
 		}
-		if content.IsSection(t) {
+		// Hidden follows the frontend, which treats every section-prefixed
+		// type as a section, so a type this server does not know stays hidden.
+		if strings.HasPrefix(t, content.SectionTypePrefix) {
 			if settings, _ := block["settings"].(map[string]any); settings["hidden"] == true {
 				changed = true
 				continue
 			}
+		}
+		if content.IsSection(t) {
 			if publicSection(block, site) {
 				changed = true
 			}
