@@ -937,6 +937,12 @@
             "description": "Lists only entries with this tag or category; a value that is not a UUID is a 422"
           },
           {
+            "name": "category",
+            "in": "query",
+            "schema": {"type": "string", "format": "uuid"},
+            "description": "Lists only entries in this category, on top of any tag filter; a value that is not a UUID is a 422"
+          },
+          {
             "name": "updated_from",
             "in": "query",
             "schema": {"type": "string", "format": "date"},
@@ -984,7 +990,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["data", "total", "status_counts", "author_counts", "tag_counts"],
+                  "required": ["data", "total", "status_counts", "author_counts", "tag_counts", "category_counts"],
                   "properties": {
                     "data": {
                       "type": "array",
@@ -1025,6 +1031,19 @@
                     "tag_counts": {
                       "type": "array",
                       "description": "Entries per tag, with every filter applied except tag, most entries first; at most the 100 most used tags",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {"type": "string", "format": "uuid"},
+                          "name": {"type": "string"},
+                          "count": {"type": "integer", "format": "int64"}
+                        },
+                        "required": ["id", "name", "count"]
+                      }
+                    },
+                    "category_counts": {
+                      "type": "array",
+                      "description": "Entries per category, with every filter applied except category, most entries first; at most the 100 most used categories",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -13482,6 +13501,350 @@
         }
       }
     },
+    "/api/v1/admin/entry-views": {
+      "get": {
+        "operationId": "listEntryViews",
+        "summary": "List the saved views of the entries list",
+        "description": "One page of the caller's own views, then the shared ones, by name, with the view the caller's list opens with and what the caller may write. limit defaults to 50 and is at most 100. Needs entries:read.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+          {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EntryViewList"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createEntryView",
+        "summary": "Save a view of the entries list",
+        "description": "A shared view also needs settings:manage. A user has at most 50 personal views and the site at most 100 shared ones.",
+        "tags": [
+          "entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EntryView"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entry-views/columns": {
+      "get": {
+        "operationId": "getEntryListColumns",
+        "summary": "Read the columns the caller chose for the entries list",
+        "description": "Per user and content type. An empty list means the caller never chose, so the admin's defaults apply. Needs entries:read.",
+        "tags": ["entries"],
+        "parameters": [
+          {"name": "type", "in": "query", "schema": {"type": "string", "enum": ["all", "post", "page"], "default": "all"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["data"],
+              "properties": {"data": {
+                "type": "object",
+                "required": ["type", "columns"],
+                "properties": {
+                  "type": {"type": "string"},
+                  "columns": {"type": "array", "items": {"$ref": "#/components/schemas/EntryViewColumn"}}
+                }
+              }}
+            }}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "operationId": "setEntryListColumns",
+        "summary": "Save the columns the caller chose for the entries list",
+        "description": "An empty list forgets the choice. Needs entries:read and preferences:manage_own.",
+        "tags": ["entries"],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object",
+          "required": ["type", "columns"],
+          "properties": {
+            "type": {"type": "string", "enum": ["all", "post", "page"]},
+            "columns": {"type": "array", "items": {"$ref": "#/components/schemas/EntryViewColumn"}}
+          }
+        }}}},
+        "responses": {
+          "204": {"description": "Done"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/entry-views/default": {
+      "put": {
+        "operationId": "setDefaultEntryView",
+        "summary": "Set the view the caller's entries list opens with",
+        "description": "A null view_id clears it.",
+        "tags": [
+          "entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "view_id"
+                ],
+                "properties": {
+                  "view_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entry-views/{id}": {
+      "get": {
+        "operationId": "getEntryView",
+        "summary": "Read one saved view",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EntryView"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateEntryView",
+        "summary": "Rename a saved view or replace its config",
+        "description": "Needs the view's owner, or settings:manage for a shared view.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EntryView"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteEntryView",
+        "summary": "Delete a saved view",
+        "description": "Needs the view's owner, or settings:manage for a shared view.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/me/preferences": {
       "get": {
         "operationId": "getMyPreferences",
@@ -16745,6 +17108,11 @@
             "type": "array",
             "items": {"$ref": "#/components/schemas/TermSummary"},
             "description": "Admin entry list only, the entry's tags by name; absent when it has none."
+          },
+          "categories": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/TermSummary"},
+            "description": "Admin entry list only, the entry's categories by name; absent when it has none."
           },
           "revision_note": {
             "type": "string",
@@ -21064,6 +21432,139 @@
           "time_zone": {
             "type": "string",
             "description": "IANA time zone; defaults to UTC"
+          }
+        }
+      },
+      "EntryViewColumn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "shown"],
+        "properties": {
+          "id": {"type": "string", "enum": ["stage", "author", "note", "by", "updated", "tags", "categories", "lang", "published"]},
+          "shown": {"type": "boolean"}
+        }
+      },
+      "EntryViewConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Search, filters, sort and columns of the entries list, at most 8 KB. Unknown keys and invalid values are a 422.",
+        "properties": {
+          "type": {"type": "string", "enum": ["post", "page"]},
+          "lang": {"type": "string", "maxLength": 35, "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$"},
+          "status": {"type": "string", "enum": ["draft", "scheduled", "published", "private", "trash"]},
+          "author": {"type": "string", "format": "uuid"},
+          "tag": {"type": "string", "format": "uuid"},
+          "category": {"type": "string", "format": "uuid"},
+          "q": {"type": "string", "maxLength": 200},
+          "sort": {"type": "string", "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"]},
+          "columns": {"type": "array", "items": {"$ref": "#/components/schemas/EntryViewColumn"}, "description": "Each column at most once"}
+        }
+      },
+      "EntryViewInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Only read on create."
+          },
+          "config": {
+            "$ref": "#/components/schemas/EntryViewConfig"
+          }
+        }
+      },
+      "EntryView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "shared",
+          "config",
+          "can_edit",
+          "created_by",
+          "updated_by",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "config": {
+            "$ref": "#/components/schemas/EntryViewConfig"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EntryViewList": {
+        "type": "object",
+        "required": [
+          "views",
+          "total",
+          "default_view_id",
+          "default_view",
+          "can_save",
+          "can_share"
+        ],
+        "properties": {
+          "views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryView"
+            }
+          },
+          "total": {"type": "integer", "format": "int64", "description": "Every view the caller can see, across pages"},
+          "default_view": {
+            "oneOf": [{"$ref": "#/components/schemas/EntryView"}, {"type": "null"}],
+            "description": "The default view itself, whichever page it sits on"
+          },
+          "can_save": {"type": "boolean", "description": "The caller may write personal views (preferences:manage_own)"},
+          "can_share": {"type": "boolean", "description": "The caller may also write shared views (settings:manage)"},
+          "default_view_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },

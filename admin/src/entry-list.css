@@ -621,3 +621,15 @@
   color: var(--mut);
   font-size: var(--text-sm);
 }
+
+.el-views-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4, 16px);
+}
+
+.el-views-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2, 8px);
+}

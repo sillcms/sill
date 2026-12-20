@@ -196,6 +196,7 @@ func New(d Deps) *fiber.App {
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)
 	registerPreferenceRoutes(adm, d)
+	registerEntryViewRoutes(adm, d)
 	registerNotificationRoutes(adm, d)
 	registerRedirectRoutes(adm, d)
 	registerRevisionRoutes(adm, d)

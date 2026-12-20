@@ -25,15 +25,17 @@ import {
 } from '../../../entries';
 import {
   clampPage,
+  COLUMN_IDS,
   COLUMN_LABELS,
   type Column,
+  completeColumns,
   type ColumnId,
   entersTrash,
   entryCount,
   entryLanguages,
   joinSort,
   moveColumn,
-  parseColumns,
+  moveColumnTo,
   purgeLabel,
   relativeTime,
   SORT_FIELDS,
@@ -43,6 +45,20 @@ import {
   TRASH_NOTICE,
   untitledSlug,
 } from '../../../entry-list';
+import { EntryViewsMenu } from '../../../entry-views-menu';
+import {
+  type ColumnScope,
+  columnScope,
+  effectiveFilters,
+  entryColumnsQuery,
+  entryViewKeys,
+  entryViewsQuery,
+  pickFilters,
+  saveEntryColumns,
+  startPlan,
+  type EntryView,
+  type ViewConfig,
+} from '../../../entry-views';
 import { formatDateTime } from '../../../format';
 import { PageAction, useContentLanguage } from '../../../shell/Shell';
 import { invalidateEntryWrites } from '../../../nav';
@@ -69,8 +85,12 @@ const EntrySearch = z.object({
   status: z.enum(STATUSES).optional().catch(undefined),
   author: z.uuid().optional().catch(undefined),
   tag: z.uuid().optional().catch(undefined),
+  category: z.uuid().optional().catch(undefined),
   q: z.string().min(1).optional().catch(undefined),
   sort: z.enum(SORTS).optional().catch(undefined),
+  view: z.uuid().optional().catch(undefined),
+  // The filters were changed after the view opened, so the address carries them all.
+  modified: z.literal(true).optional().catch(undefined),
 });
 
 type Search = z.infer<typeof EntrySearch>;
@@ -83,7 +103,8 @@ export const Route = createFileRoute('/_app/entries/')({
 // The most ids POST /entries/bulk takes in one request.
 const BULK_MAX = 100;
 const PHONE = '(max-width: 767px)';
-const NO_FILTERS = { status: undefined, author: undefined, tag: undefined, q: undefined };
+const SAVE_COLUMNS = ['entry-columns', 'save'];
+const NO_FILTERS = { status: undefined, author: undefined, tag: undefined, category: undefined, q: undefined };
 
 function subscribePhone(onChange: () => void) {
   const query = window.matchMedia(PHONE);
@@ -116,14 +137,60 @@ function EntriesPage() {
   const queryClient = useQueryClient();
   const phone = usePhone();
   const contentLanguage = useContentLanguage();
-  const languages = entryLanguages(contentLanguage, search.lang);
-  const [columns, setColumns] = useStored('sill.entries.columns', parseColumns);
+  const views = useQuery(entryViewsQuery);
+  const activeView = views.data?.views.find((v) => v.id === search.view);
+  // A view in the address supplies the filters until the person changes one.
+  const filters = effectiveFilters(search, activeView);
+  const languages = entryLanguages(contentLanguage, filters.lang);
+  const scope = columnScope(filters.type);
+  const savedColumns = useQuery(entryColumnsQuery(scope));
   const [perPage, setPerPage] = useStored('sill.entries.perPage', parsePerPage);
   const [compact, setCompact] = useStored('sill.entries.compact', (raw) => raw === 'true');
+  // Columns edited where they cannot be kept: in a view that saved columns, or
+  // by someone who may not save preferences. Overwrite keeps them in the view.
+  const [local, setLocal] = useState<{ key: string; columns: Column[] }>();
+  // The key holds the view's saved columns, so a view saved again elsewhere
+  // shows its new columns rather than an older edit.
+  const localKey = activeView?.config.columns ? `view:${activeView.id}:${JSON.stringify(activeView.config.columns)}` : `type:${scope}`;
+  const canSave = views.data?.canSave ?? false;
+  const columns = completeColumns(
+    (local?.key === localKey ? local.columns : undefined) ?? activeView?.config.columns ?? savedColumns.data ?? undefined,
+  );
+  // Column saves run one at a time, and each sends the newest choice for its
+  // scope when it starts, so a slow earlier save can never land last. The
+  // server copy is read back only once no save is left.
+  const pendingColumns = useRef(new Map<ColumnScope, Column[]>());
+  const saveColumns = useMutation({
+    mutationKey: SAVE_COLUMNS,
+    scope: { id: 'entry-columns' },
+    mutationFn: async (target: ColumnScope) => {
+      const next = pendingColumns.current.get(target);
+      if (!next) return;
+      pendingColumns.current.delete(target);
+      await saveEntryColumns(target, next);
+    },
+    onSettled: async () => {
+      // This save still counts as running here, so 1 means it is the last.
+      if (queryClient.isMutating({ mutationKey: SAVE_COLUMNS }) <= 1) {
+        await queryClient.invalidateQueries({ queryKey: entryViewKeys.columns });
+      }
+    },
+  });
+  function changeColumns(next: Column[]) {
+    if (activeView?.config.columns || !canSave) {
+      setLocal({ key: localKey, columns: next });
+      return;
+    }
+    pendingColumns.current.set(scope, next);
+    void queryClient.cancelQueries({ queryKey: entryColumnsQuery(scope).queryKey });
+    queryClient.setQueryData(entryColumnsQuery(scope).queryKey, next);
+    saveColumns.mutate(scope);
+  }
+  const waitingForView = Boolean(search.view) && views.isPending;
   const list = useQuery({
-    ...entryListQuery({ ...search, lang: languages.list, perPage }),
+    ...entryListQuery({ ...filters, page: search.page, lang: languages.list, perPage }),
     placeholderData: keepPreviousData,
-    enabled: languages.list !== undefined,
+    enabled: languages.list !== undefined && !waitingForView,
   });
   const [selected, setSelected] = useState<string[]>([]);
   // The language of every entry ever selected, so the bulk bar knows the
@@ -142,12 +209,52 @@ function EntriesPage() {
     void navigate({ search: (prev) => ({ ...prev, page: clamped }), replace: true });
   }, [list.data, list.isPlaceholderData, perPage, search.page, navigate]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const defaultApplied = useRef(false);
   const [quickEdit, setQuickEdit] = useState<Entry | undefined>();
   const now = new Date();
 
+  // Opening a view puts only its id in the address; the view supplies the
+  // filters and columns. Passing none is "All entries": inside a view that
+  // clears everything it saved, otherwise it keeps the content type and
+  // language the page was opened for.
+  function openView(view: EntryView | undefined, replace = false) {
+    setSelected([]);
+    // Unsaved column edits belong to the visit, not the view: opening or
+    // leaving a view shows its saved columns again.
+    setLocal(undefined);
+    void navigate({
+      search: (prev) => ({
+        page: 1,
+        ...(view ? { view: view.id } : prev.view ? {} : { type: prev.type, lang: prev.lang }),
+      }),
+      replace,
+    });
+  }
+
+  // Opening Entries applies a view named in the address, else the user's
+  // default view once, and drops a view that is gone.
+  useEffect(() => {
+    const plan = startPlan(search, views.data, defaultApplied.current);
+    if (plan.kind === 'wait') return;
+    defaultApplied.current = true;
+    if (plan.kind === 'apply-default') openView(plan.view, true);
+    if (plan.kind === 'drop-view') {
+      showToast('That saved view is no longer available.');
+      void navigate({ search: { page: 1 }, replace: true });
+    }
+  }, [views.data, search.view]);
+
   function setFilter(patch: Partial<Search>) {
     setSelected([]);
-    void navigate({ search: (prev) => ({ ...prev, ...patch, page: 1 }) });
+    void navigate({
+      search: (prev) => {
+        // Changing a filter inside a view writes the view's filters out, so the
+        // change applies to them, and marks the address as edited.
+        const base =
+          activeView && !prev.modified ? { ...pickFilters(activeView.config), view: activeView.id, modified: true as const } : prev;
+        return { ...base, ...patch, page: 1 };
+      },
+    });
   }
 
   const statusChange = useMutation({
@@ -223,8 +330,9 @@ function EntriesPage() {
 
   const page = list.data;
   const rows = page?.data ?? [];
-  const title = search.type === 'page' ? 'Pages' : search.type === 'post' ? 'Posts' : 'Entries';
-  const filtered = Boolean(search.status || search.author || search.tag || search.q);
+  const title = filters.type === 'page' ? 'Pages' : filters.type === 'post' ? 'Posts' : 'Entries';
+  const filtered = Boolean(filters.status || filters.author || filters.tag || filters.category || filters.q);
+  const currentView: ViewConfig = { ...filters, columns };
   const shown = columns.filter((c) => c.shown);
   const empty = <Empty filtered={filtered} onClear={() => setFilter(NO_FILTERS)} />;
   const allOnPage = rows.length > 0 && rows.every((e) => selected.includes(e.id));
@@ -232,7 +340,7 @@ function EntriesPage() {
 
   return (
     <section className="el" aria-labelledby="el-title">
-      <NewEntryAction type={search.type ?? 'post'} lang={languages.create} />
+      <NewEntryAction type={filters.type ?? 'post'} lang={languages.create} />
       <div className="el-ph">
         <h1 id="el-title">{title}</h1>
         <p className="ui-num">{page ? entryCount(page.total) : ' '}</p>
@@ -240,24 +348,31 @@ function EntriesPage() {
 
       <div className="el-bar">
         <SearchBox
-          key={search.q ?? ''}
-          value={search.q}
+          key={filters.q ?? ''}
+          value={filters.q}
           label={`Search ${title.toLowerCase()}`}
           placeholder={phone ? `Search ${title.toLowerCase()}` : 'Search title or slug'}
           onSearch={(q) => setFilter({ q })}
         />
         <div className="el-pills">
-          <StageFilter page={page} value={search.status} onChange={(status) => setFilter({ status })} />
-          <AuthorFilter page={page} value={search.author} onChange={(author) => setFilter({ author })} />
-          <TagFilter page={page} value={search.tag} onChange={(tag) => setFilter({ tag })} />
+          <StageFilter page={page} value={filters.status} onChange={(status) => setFilter({ status })} />
+          <AuthorFilter page={page} value={filters.author} onChange={(author) => setFilter({ author })} />
+          <CategoryFilter page={page} value={filters.category} onChange={(category) => setFilter({ category })} />
+          <TagFilter page={page} value={filters.tag} onChange={(tag) => setFilter({ tag })} />
         </div>
         <span className="el-grow" />
+        <EntryViewsMenu
+          activeId={search.view}
+          modified={Boolean(search.modified)}
+          current={currentView}
+          onOpen={openView}
+        />
         {!phone && (
           <ViewMenu
-            sort={search.sort}
+            sort={filters.sort}
             onSort={(sort) => setFilter({ sort })}
             columns={columns}
-            onColumns={setColumns}
+            onColumns={changeColumns}
             perPage={perPage}
             onPerPage={(n) => {
               setPerPage(n);
@@ -323,7 +438,7 @@ function EntriesPage() {
                     <span className="ui-sr">Select all on this page</span>
                   </Checkbox>
                 </th>
-                <SortableHeader field="title" sort={search.sort} onSort={(sort) => setFilter({ sort })}>
+                <SortableHeader field="title" sort={filters.sort} onSort={(sort) => setFilter({ sort })}>
                   Name
                 </SortableHeader>
                 {shown.map((c) =>
@@ -331,7 +446,7 @@ function EntriesPage() {
                     <SortableHeader
                       key={c.id}
                       field={c.id === 'updated' ? 'updated_at' : 'publish_date'}
-                      sort={search.sort}
+                      sort={filters.sort}
                       onSort={(sort) => setFilter({ sort })}
                       end
                     >
@@ -686,6 +801,32 @@ function TagFilter({
   );
 }
 
+function CategoryFilter({
+  page,
+  value,
+  onChange,
+}: {
+  page: EntryPage | undefined;
+  value: string | undefined;
+  onChange: (category: string | undefined) => void;
+}) {
+  const categories = page?.category_counts ?? [];
+  const chosen = categories.find((c) => c.id === value);
+  return (
+    <Menu label="Category" trigger={<FilterPill label="Category" {...(value && { value: chosen?.name ?? 'Category' })} />}>
+      <MenuRadioGroup label="Category" value={value ?? ANY} onValueChange={(next) => onChange(next === ANY ? undefined : next)}>
+        <MenuRadioItem value={ANY}>Any category</MenuRadioItem>
+        {categories.map((c) => (
+          <MenuRadioItem key={c.id} value={c.id} meta={c.count}>
+            {c.name}
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+      {categories.length === 0 && <p className="el-menu-note">No categories on these entries.</p>}
+    </Menu>
+  );
+}
+
 function ViewMenu({
   sort,
   onSort,
@@ -748,7 +889,18 @@ function ViewMenu({
           <span className="el-col-fixed">Always shown</span>
         </li>
         {columns.map((c, i) => (
-          <li key={c.id} className="el-col">
+          <li
+            key={c.id}
+            className="el-col"
+            draggable
+            onDragStart={(e) => e.dataTransfer.setData('text/plain', c.id)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const from = COLUMN_IDS.find((id) => id === e.dataTransfer.getData('text/plain'));
+              if (from) onColumns(moveColumnTo(columns, from, c.id));
+            }}
+          >
             <GripVertical size={14} className="ui-icon" aria-hidden />
             <span className="el-grow">{COLUMN_LABELS[c.id]}</span>
             <Switch checked={c.shown} onCheckedChange={(on) => onColumns(columns.map((x) => (x.id === c.id ? { ...x, shown: on } : x)))}>
@@ -779,7 +931,7 @@ function ViewMenu({
           <span className="ui-sr">Compact rows</span>
         </Switch>
       </div>
-      <p className="ui-help el-view-help">Use the arrows to reorder columns.</p>
+      <p className="ui-help el-view-help">Drag a column, or use the arrows, to reorder.</p>
     </Popover>
   );
 }
@@ -866,6 +1018,8 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
       );
     case 'tags':
       return <td className="el-note">{(entry.tags ?? []).map((t) => t.name).join(', ')}</td>;
+    case 'categories':
+      return <td className="el-note">{(entry.categories ?? []).map((t) => t.name).join(', ')}</td>;
     case 'lang':
       return <td className="el-lang">{entry.lang.toUpperCase()}</td>;
     case 'published': {

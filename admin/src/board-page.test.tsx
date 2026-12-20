@@ -44,6 +44,7 @@ function page(data: Entry[]): EntryPage {
     status_counts: { draft: 0, scheduled: 0, published: 0, private: 0, trash: 0 },
     author_counts: [],
     tag_counts: [],
+    category_counts: [],
   };
 }
 

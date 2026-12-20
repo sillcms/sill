@@ -88,7 +88,7 @@ export function joinSort(field: SortField, descending: boolean): EntrySort {
   }
 }
 
-export const COLUMN_IDS = ['stage', 'author', 'note', 'by', 'updated', 'tags', 'lang', 'published'] as const;
+export const COLUMN_IDS = ['stage', 'author', 'note', 'by', 'updated', 'tags', 'categories', 'lang', 'published'] as const;
 export type ColumnId = (typeof COLUMN_IDS)[number];
 
 export const COLUMN_LABELS: Record<ColumnId, string> = {
@@ -98,6 +98,7 @@ export const COLUMN_LABELS: Record<ColumnId, string> = {
   by: 'Updated by',
   updated: 'Updated',
   tags: 'Tags',
+  categories: 'Categories',
   lang: 'Language',
   published: 'Publish date',
 };
@@ -111,21 +112,17 @@ export const DEFAULT_COLUMNS: Column[] = COLUMN_IDS.map((id) => ({
   shown: id === 'stage' || id === 'author' || id === 'note' || id === 'by' || id === 'updated',
 }));
 
-// Stored column choices, kept only when they still name every column once;
-// otherwise the defaults, so a column added later is never lost.
-export function parseColumns(stored: string | null): Column[] {
-  if (!stored) return DEFAULT_COLUMNS;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(stored);
-  } catch {
-    return DEFAULT_COLUMNS;
+// Saved column choices made whole: the saved order and visibility, minus
+// anything unknown or repeated, with every column the choice lacks added at
+// the end in its default state, so a column added later is never lost.
+export function completeColumns(saved: readonly { id: string; shown: boolean }[] | undefined): Column[] {
+  const out: Column[] = [];
+  for (const c of saved ?? []) {
+    const parsed = ColumnSchema.safeParse(c);
+    if (parsed.success && !out.some((o) => o.id === parsed.data.id)) out.push(parsed.data);
   }
-  const parsed = z.array(ColumnSchema).safeParse(raw);
-  if (!parsed.success) return DEFAULT_COLUMNS;
-  const ids = parsed.data.map((c) => c.id);
-  if (ids.length !== COLUMN_IDS.length || new Set(ids).size !== ids.length) return DEFAULT_COLUMNS;
-  return parsed.data;
+  for (const c of DEFAULT_COLUMNS) if (!out.some((o) => o.id === c.id)) out.push(c);
+  return out;
 }
 
 export function moveColumn(columns: readonly Column[], id: ColumnId, by: -1 | 1): Column[] {
@@ -134,6 +131,18 @@ export function moveColumn(columns: readonly Column[], id: ColumnId, by: -1 | 1)
   const next = [...columns];
   const moving = next[from];
   if (from < 0 || to < 0 || to >= next.length || !moving) return next;
+  next.splice(from, 1);
+  next.splice(to, 0, moving);
+  return next;
+}
+
+// Drops the column `id` where `target` is, for drag and drop.
+export function moveColumnTo(columns: readonly Column[], id: ColumnId, target: ColumnId): Column[] {
+  const from = columns.findIndex((c) => c.id === id);
+  const to = columns.findIndex((c) => c.id === target);
+  const moving = columns[from];
+  if (!moving || to < 0 || from === to) return [...columns];
+  const next = [...columns];
   next.splice(from, 1);
   next.splice(to, 0, moving);
   return next;
