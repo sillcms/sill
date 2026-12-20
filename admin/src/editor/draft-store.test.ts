@@ -1,6 +1,7 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { DRAFT_TTL_MS, draftDiff, pruneDrafts, readDraft, removeDraft, saveDraft } from './draft-store';
+import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff, planRestore, pruneDrafts, readDraft, removeDraft, saveDraft } from './draft-store';
+import { BlockedStorage, FullStorage } from '../storage-fakes';
 import type { EntryFormValues } from './form';
 
 const values: EntryFormValues = {
@@ -13,14 +14,17 @@ const values: EntryFormValues = {
 };
 const now = Date.parse('2026-12-20T10:00:00Z');
 
+const kept = (v: EntryFormValues = values, base: EntryFormValues = values): DraftInput => ({ base, values: v });
+
 function storage(): Storage {
+  clearAllDrafts(null);
   localStorage.clear();
   return localStorage;
 }
 
 test('a kept draft is read back for the same user and entry only', () => {
   const s = storage();
-  saveDraft(s, 'u1', 'e1', { ...values, title: 'Unsaved title' }, now);
+  saveDraft(s, 'u1', 'e1', kept({ ...values, title: 'Unsaved title' }), now);
   expect(readDraft(s, 'u1', 'e1', now)?.values.title).toBe('Unsaved title');
   expect(readDraft(s, 'u2', 'e1', now)).toBeNull();
   expect(readDraft(s, 'u1', 'e2', now)).toBeNull();
@@ -30,16 +34,16 @@ test('a kept draft is read back for the same user and entry only', () => {
 
 test('a draft older than a day is dropped', () => {
   const s = storage();
-  saveDraft(s, 'u1', 'e1', values, now);
+  saveDraft(s, 'u1', 'e1', kept(), now);
   expect(readDraft(s, 'u1', 'e1', now + DRAFT_TTL_MS + 1)).toBeNull();
   expect(s.length).toBe(0);
 });
 
 test("signing in drops other users' drafts and expired ones, and keeps the rest", () => {
   const s = storage();
-  saveDraft(s, 'u1', 'e1', values, now);
-  saveDraft(s, 'u1', 'e2', values, now - DRAFT_TTL_MS - 1);
-  saveDraft(s, 'u2', 'e1', values, now);
+  saveDraft(s, 'u1', 'e1', kept(), now);
+  saveDraft(s, 'u1', 'e2', kept(), now - DRAFT_TTL_MS - 1);
+  saveDraft(s, 'u2', 'e1', kept(), now);
   s.setItem('sill.editor.panel', 'open');
   pruneDrafts(s, 'u1', now);
   expect(readDraft(s, 'u1', 'e1', now)).not.toBeNull();
@@ -55,4 +59,65 @@ test('the difference names the title change and the other changed parts', () => 
     'Body text changed',
     'Cover image changed',
   ]);
+});
+
+const edited = { ...values, title: 'My title' };
+const draftOf = (extra: Partial<DraftInput> = {}) => ({ savedAt: now, ...kept(edited), ...extra });
+
+test('a restore lays only the editor\'s changed fields over the entry as saved now', () => {
+  const newer = { ...values, body: [{ _type: 'block', _key: 'n' }] };
+  const plan = planRestore(newer, draftOf());
+  expect(plan?.conflicts).toEqual([]);
+  expect(plan?.replaceNewer).toEqual({ ...newer, title: 'My title' });
+  expect(plan?.lines).toEqual(['Title: “Saved title” → “My title”']);
+});
+
+test('a field someone else saved after the editor opened is a conflict, kept unless the user replaces it', () => {
+  const newer = { ...values, title: 'Their title', body: [{ _type: 'block', _key: 'n' }] };
+  const plan = planRestore(newer, draftOf());
+  expect(plan?.conflicts).toEqual(['Title']);
+  expect(plan?.keepNewer.title).toBe('Their title');
+  expect(plan?.replaceNewer.title).toBe('My title');
+  // The body was not the editor's change: both choices keep the newer body.
+  expect(plan?.keepNewer.body).toEqual(newer.body);
+  expect(plan?.replaceNewer.body).toEqual(newer.body);
+});
+
+test('comment text alone is worth restoring, and an unchanged draft is not', () => {
+  expect(planRestore(values, { savedAt: now, ...kept() })).toBeNull();
+  const comments = { replies: { t1: 'A reply' } };
+  expect(planRestore(values, { savedAt: now, ...kept(), comments })?.lines).toEqual(['Comment text']);
+});
+
+test('a full or blocked storage leaves the draft readable from memory', () => {
+  const full = new FullStorage();
+  expect(saveDraft(full, 'u1', 'e1', kept(edited), now)).toBe(false);
+  expect(readDraft(full, 'u1', 'e1', now)?.values.title).toBe('My title');
+  expect(readDraft(null, 'u1', 'e1', now)?.values.title).toBe('My title');
+  removeDraft(full, 'u1', 'e1');
+  expect(readDraft(full, 'u1', 'e1', now)).toBeNull();
+});
+
+test('blocked storage does not throw while pruning or clearing', () => {
+  const blocked = new BlockedStorage();
+  expect(() => pruneDrafts(blocked, 'u1', now)).not.toThrow();
+  expect(() => clearAllDrafts(blocked)).not.toThrow();
+});
+
+test('sign-out removes every kept draft, memory and storage', () => {
+  const s = storage();
+  saveDraft(s, 'u1', 'e1', kept(edited), now);
+  saveDraft(s, 'u2', 'e2', kept(edited), now);
+  s.setItem('sill.editor.panel', 'open');
+  clearAllDrafts(s);
+  expect(readDraft(s, 'u1', 'e1', now)).toBeNull();
+  expect(readDraft(null, 'u2', 'e2', now)).toBeNull();
+  expect(s.getItem('sill.editor.panel')).toBe('open');
+});
+
+test('a draft saved without storage is readable in this tab and writes nothing to the browser', () => {
+  const s = storage();
+  expect(saveDraft(null, 'u1', 'e1', kept(edited), now)).toBe(false);
+  expect(s.length).toBe(0);
+  expect(readDraft(s, 'u1', 'e1', now)?.values.title).toBe('My title');
 });

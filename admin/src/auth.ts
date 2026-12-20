@@ -3,7 +3,9 @@ import { redirect } from '@tanstack/react-router';
 import { z } from 'zod';
 import { ApiError, completeTwoFactorLogin, sessionQuery, startTwoFactorEnrollment } from './api';
 import { DEFAULT_RETURN_PATH, loginSearch } from './return-path';
-import { noteEnded, sessionState } from './session-expiry';
+import { commentDrafts } from './editor/comment-drafts';
+import { browserStorage, clearAllDrafts } from './editor/draft-store';
+import { noteSignedOut, sessionState } from './session-expiry';
 
 // requireSession is the session guard in routes/_app.tsx. Signed out, it
 // sends the editor to /login with href as the page to come back to.
@@ -98,7 +100,9 @@ type LoginNavigate = (opts: { to: '/login'; ignoreBlocker: true }) => Promise<vo
 // an unsaved-changes guard must not hold the page: "Stay" would leave the
 // admin signed out on a screen whose next request fails.
 export async function leaveAfterSignOut(navigate: LoginNavigate, clear: () => void): Promise<void> {
-  noteEnded();
+  noteSignedOut();
+  clearAllDrafts(browserStorage());
+  commentDrafts.clearAll();
   await navigate({ to: '/login', ignoreBlocker: true });
   clear();
 }

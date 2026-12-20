@@ -8,7 +8,8 @@ import { ApiError, checkSessionExpiry, errorText, login, logout, sessionQuery } 
 import { leaveAfterSignOut } from './auth';
 import { AuthError, PasswordInput } from './auth-ui';
 import { loginSearch } from './return-path';
-import { announcement, countdown, phase, readShared, sessionState } from './session-expiry';
+import { announcement, CheckBackoff, countdown, phase, readShared, sessionState, warningRemaining } from './session-expiry';
+import { browserStorage, clearAllDrafts } from './editor/draft-store';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Overlay';
 import './session.css';
@@ -37,14 +38,19 @@ export function SessionWatch() {
   const { ended } = useSessionState();
   const [remaining, setRemaining] = useState<number | null>(null);
   const checking = useRef(false);
+  const showing = useRef(false);
+  const backoff = useRef(new CheckBackoff());
 
   useEffect(() => {
     const recheck = () => {
-      if (checking.current) return;
+      if (checking.current || !backoff.current.due(Date.now())) return;
       checking.current = true;
       void checkSessionExpiry()
+        .then(() => backoff.current.succeeded())
         .catch((err: unknown) => {
           if (err instanceof ApiError && err.status === 401) sessionState.end();
+          // Any other failure: try again later, and meanwhile the warning stays.
+          else backoff.current.failed(Date.now());
         })
         .finally(() => {
           checking.current = false;
@@ -54,6 +60,7 @@ export function SessionWatch() {
       const shared = readShared();
       const p = phase(shared, Date.now());
       if (sessionState.get().ended) {
+        showing.current = false;
         setRemaining(null);
         // Another tab signed in: the cookie is shared, so this one is too.
         if (p.kind !== 'ended' && shared.checkedAt > 0 && !checking.current) {
@@ -67,11 +74,18 @@ export function SessionWatch() {
         return;
       }
       if (p.kind === 'ended') {
-        sessionState.end();
+        // Signed out in another tab: the browser keeps no draft, and this tab's
+        // open text goes to this tab's memory only, so signing in here still
+        // offers it but closing or reloading the tab loses it.
+        const signedOut = shared.signedOutAt > shared.checkedAt;
+        if (signedOut) clearAllDrafts(browserStorage());
+        sessionState.end(signedOut);
         return;
       }
       if (p.kind === 'recheck') recheck();
-      setRemaining(p.kind === 'warn' ? p.remainingMs : null);
+      const next = warningRemaining(p, shared, Date.now(), showing.current);
+      showing.current = next !== null;
+      setRemaining(next);
     };
     tick();
     const id = window.setInterval(tick, 1000);

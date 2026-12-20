@@ -49,6 +49,7 @@ import { Dialog } from '../ui/Overlay';
 import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
 import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
+import { commentDrafts } from './comment-drafts';
 import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
 import { RestoreDraftNotice, useKeepDraftOnSessionEnd } from './KeptDraft';
@@ -166,6 +167,8 @@ export function EntryEditor({
   );
 
   const [saving, setSaving] = useState(false);
+  // The saved form the edits started from, kept for a draft kept at sign-out.
+  const baseRef = useRef(formValues(entry));
   // The saver lives as long as the editor and outlives it by one flush, so it
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
@@ -193,6 +196,7 @@ export function EntryEditor({
         // The sent values become the saved state; text typed during the request
         // stays dirty and goes with the next save.
         reset(values, { keepValues: true });
+        baseRef.current = values;
         // A sent status is now stored; left in the form it would go out with
         // every later save.
         if (values.translation_status && getValues('translation_status') === values.translation_status) {
@@ -236,10 +240,11 @@ export function EntryEditor({
   // Once the edits are kept in the browser, nothing saves them from this
   // editor: after signing in, the page remounts and offers them, and a late
   // save here would make that copy look stale.
+  useEffect(() => () => commentDrafts.clear(entry.id), [entry.id]);
   useKeepDraftOnSessionEnd(session.data?.id, entry.id, () => {
     autosave.cancel();
     saver.stop();
-    return form.formState.isDirty ? getValues() : null;
+    return { base: baseRef.current, baseVersion: saver.version, values: form.formState.isDirty ? getValues() : null };
   });
 
   // Ctrl/Cmd+S or the button while a save is in flight joins the saver's
@@ -518,6 +523,7 @@ export function EntryEditor({
     if (!commentDraft) return;
     const thread = await openThread(entry.id, commentDraft, body);
     setCommentDraft(null);
+    commentDrafts.clearThread(entry.id);
     setActiveThread(thread.id);
     setAnnouncement(`Comment posted on “${thread.anchor.quote}”.`);
     void queryClient.invalidateQueries({ queryKey: entryKeys.threads(entry.id) });
@@ -749,9 +755,13 @@ export function EntryEditor({
               <RestoreDraftNotice
                 userId={session.data.id}
                 entry={entry}
-                onRestore={(values) => {
+                onRestore={(values, comments) => {
                   reset(values, { keepDefaultValues: true });
                   setRestoredBody(values.body);
+                  if (comments) {
+                    commentDrafts.restore(entry.id, comments);
+                    if (comments.thread) setCommentDraft(comments.thread.anchor);
+                  }
                 }}
               />
             )}
@@ -909,9 +919,13 @@ export function EntryEditor({
       <SharePreviewDialog entryId={entry.id} open={sharing} onOpenChange={setSharing} />
       <AddToReleaseDialog entryId={entry.id} title={entry.title} open={releasing} onOpenChange={setReleasing} />
       <NewCommentDialog
-        quote={commentDraft?.quote ?? null}
+        entryId={entry.id}
+        anchor={commentDraft}
         onOpenChange={(open) => {
-          if (!open) setCommentDraft(null);
+          if (!open) {
+            setCommentDraft(null);
+            commentDrafts.clearThread(entry.id);
+          }
         }}
         onPost={postComment}
       />

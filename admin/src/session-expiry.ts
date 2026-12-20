@@ -8,9 +8,30 @@ const KEY = 'sill.session';
 // activityAt: the last answered API request in any tab; the server counts it
 // as activity, so the expiry above may be out of date.
 // endedAt: when a tab found the session over or signed out.
-export type SharedSession = { expiresAt: number; checkedAt: number; activityAt: number; endedAt: number };
+// signedOutAt: when someone chose to sign out, which also ends it.
+export type SharedSession = { expiresAt: number; checkedAt: number; activityAt: number; endedAt: number; signedOutAt: number };
 
-const empty: SharedSession = { expiresAt: 0, checkedAt: 0, activityAt: 0, endedAt: 0 };
+const empty: SharedSession = { expiresAt: 0, checkedAt: 0, activityAt: 0, endedAt: 0, signedOutAt: 0 };
+
+// This tab's own copy. Storage may be blocked or full; the tab then still
+// times its own session from what it saw, and merges in what other tabs wrote.
+let own: SharedSession = { ...empty };
+
+// For tests: forget what this tab saw.
+export function resetOwnSession() {
+  own = { ...empty };
+}
+
+function merge(a: SharedSession, b: SharedSession): SharedSession {
+  const newer = a.checkedAt >= b.checkedAt ? a : b;
+  return {
+    expiresAt: newer.expiresAt,
+    checkedAt: newer.checkedAt,
+    activityAt: Math.max(a.activityAt, b.activityAt),
+    endedAt: Math.max(a.endedAt, b.endedAt),
+    signedOutAt: Math.max(a.signedOutAt, b.signedOutAt),
+  };
+}
 
 function store(): Storage | null {
   try {
@@ -21,6 +42,10 @@ function store(): Storage | null {
 }
 
 export function readShared(storage: Storage | null = store()): SharedSession {
+  return merge(readStored(storage), own);
+}
+
+function readStored(storage: Storage | null): SharedSession {
   try {
     const raw: unknown = JSON.parse(storage?.getItem(KEY) ?? 'null');
     if (!raw || typeof raw !== 'object') return { ...empty };
@@ -28,18 +53,18 @@ export function readShared(storage: Storage | null = store()): SharedSession {
       const v: unknown = Reflect.get(raw, k);
       return typeof v === 'number' && Number.isFinite(v) ? v : 0;
     };
-    return { expiresAt: num('expiresAt'), checkedAt: num('checkedAt'), activityAt: num('activityAt'), endedAt: num('endedAt') };
+    return { expiresAt: num('expiresAt'), checkedAt: num('checkedAt'), activityAt: num('activityAt'), endedAt: num('endedAt'), signedOutAt: num('signedOutAt') };
   } catch {
     return { ...empty };
   }
 }
 
 function update(change: Partial<SharedSession>, storage: Storage | null = store()) {
-  if (!storage) return;
+  own = { ...readShared(storage), ...change };
   try {
-    storage.setItem(KEY, JSON.stringify({ ...readShared(storage), ...change }));
+    storage?.setItem(KEY, JSON.stringify(own));
   } catch {
-    // Storage full or blocked: each tab still warns on its own timer.
+    // Storage full or blocked: this tab keeps its own copy and warns on it.
   }
 }
 
@@ -54,6 +79,11 @@ export function noteActivity(now = Date.now(), storage = store()) {
 
 export function noteEnded(now = Date.now(), storage = store()) {
   update({ endedAt: now }, storage);
+}
+
+// A chosen sign-out, here or in another tab.
+export function noteSignedOut(now = Date.now(), storage = store()) {
+  update({ endedAt: now, signedOutAt: now }, storage);
 }
 
 export type Phase =
@@ -73,6 +103,38 @@ export function phase(s: SharedSession, now: number): Phase {
   return { kind: 'warn', remainingMs: s.expiresAt - now };
 }
 
+// What the warning dialog shows. A check under way (activity moved the
+// expiry, or the time is up) keeps an open warning on screen, counting down
+// from the last known expiry, until the server's answer moves the expiry out
+// of the warning window; a dialog that closed and reopened would lose focus
+// and repeat its announcement.
+export function warningRemaining(p: Phase, s: SharedSession, now: number, showing: boolean): number | null {
+  if (p.kind === 'warn') return p.remainingMs;
+  if (p.kind === 'recheck' && showing) return Math.max(0, s.expiresAt - now);
+  return null;
+}
+
+export const RETRY_FIRST_MS = 1000;
+export const RETRY_MAX_MS = 60_000;
+
+// Spaces out the expiry checks that fail: 1 s, then doubling to a minute,
+// instead of one request per tick in every tab.
+export class CheckBackoff {
+  private delay = 0;
+  private notBefore = 0;
+  due(now: number): boolean {
+    return now >= this.notBefore;
+  }
+  failed(now: number) {
+    this.delay = this.delay === 0 ? RETRY_FIRST_MS : Math.min(this.delay * 2, RETRY_MAX_MS);
+    this.notBefore = now + this.delay;
+  }
+  succeeded() {
+    this.delay = 0;
+    this.notBefore = 0;
+  }
+}
+
 export function countdown(ms: number): string {
   const secs = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
@@ -88,8 +150,10 @@ export function announcement(remainingMs: number): string {
 
 // Whether this tab is signed out, and how many times it signed in again since
 // it loaded; the shell remounts its page on each, so screens load fresh data.
-type State = { ended: boolean; signIns: number };
-let state: State = { ended: false, signIns: 0 };
+// signedOut: the session ended because someone signed out, so nothing of this
+// tab's unsaved text is kept.
+type State = { ended: boolean; signedOut: boolean; signIns: number };
+let state: State = { ended: false, signedOut: false, signIns: 0 };
 const listeners = new Set<() => void>();
 
 export const sessionState = {
@@ -98,16 +162,17 @@ export const sessionState = {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
-  end() {
+  end(signedOut = false) {
     if (state.ended) return;
-    state = { ...state, ended: true };
-    noteEnded();
+    state = { ...state, ended: true, signedOut };
+    if (signedOut) noteSignedOut();
+    else noteEnded();
     for (const l of listeners) l();
   },
   // False when this tab was not signed out, so two callers finish one sign-in once.
   signedIn(): boolean {
     if (!state.ended) return false;
-    state = { ended: false, signIns: state.signIns + 1 };
+    state = { ended: false, signedOut: false, signIns: state.signIns + 1 };
     for (const l of listeners) l();
     return true;
   },

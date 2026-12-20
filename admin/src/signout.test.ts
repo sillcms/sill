@@ -65,3 +65,22 @@ test('a network failure from DELETE /session stays retryable', async () => {
   );
   await expect(logout()).rejects.toBeInstanceOf(TypeError);
 });
+
+test('signing out removes the kept drafts and comment text of this browser', async () => {
+  const { saveDraft, readDraft } = await import('./editor/draft-store');
+  type EntryFormValues = import('./editor/form').EntryFormValues;
+  const { commentDrafts } = await import('./editor/comment-drafts');
+  const form: EntryFormValues = {
+    title: 't',
+    slug: 's',
+    body: [],
+    seo: { title: '', description: '', canonical: '', robots: '', og_image: '', ai_usage: { search: 'follow', ai_input: 'follow', ai_train: 'follow' } },
+    translation_status: '',
+    cover_media_id: null,
+  };
+  saveDraft(localStorage, 'u1', 'e1', { base: form, values: form }, Date.now());
+  commentDrafts.setReply('e1', 't1', 'unsent');
+  await leaveAfterSignOut(async () => {}, () => {});
+  expect(readDraft(localStorage, 'u1', 'e1')).toBeNull();
+  expect(commentDrafts.snapshot('e1')).toBeNull();
+});

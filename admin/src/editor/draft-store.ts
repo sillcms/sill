@@ -1,3 +1,4 @@
+import type { CommentDrafts } from './comment-drafts';
 import type { EntryFormValues } from './form';
 
 // Unsaved entry edits kept in this browser when the session ends under the
@@ -5,75 +6,187 @@ import type { EntryFormValues } from './form';
 const PREFIX = 'sill.draft.';
 export const DRAFT_TTL_MS = 24 * 3600_000;
 
-export type StoredDraft = { savedAt: number; values: EntryFormValues };
+// base is the saved form the edits started from and baseVersion its revision,
+// so a restore can tell which fields someone else saved since.
+export type StoredDraft = {
+  savedAt: number;
+  baseVersion?: number;
+  base: EntryFormValues;
+  values: EntryFormValues;
+  comments?: CommentDrafts;
+};
 
-const draftKey = (userId: string, entryId: string) => `${PREFIX}${userId}.${entryId}`;
+export type DraftInput = Omit<StoredDraft, 'savedAt'>;
 
-export function saveDraft(storage: Storage, userId: string, entryId: string, values: EntryFormValues, now = Date.now()) {
+export function browserStorage(): Storage | null {
   try {
-    storage.setItem(draftKey(userId, entryId), JSON.stringify({ savedAt: now, values }));
-  } catch {
-    // Storage full or blocked: the text stays in the open editor only.
-  }
-}
-
-export function readDraft(storage: Storage, userId: string, entryId: string, now = Date.now()): StoredDraft | null {
-  const key = draftKey(userId, entryId);
-  try {
-    const raw: unknown = JSON.parse(storage.getItem(key) ?? 'null');
-    if (!isDraft(raw)) return null;
-    if (now - raw.savedAt > DRAFT_TTL_MS) {
-      storage.removeItem(key);
-      return null;
-    }
-    return raw;
+    return globalThis.localStorage ?? null;
   } catch {
     return null;
   }
 }
 
-export function removeDraft(storage: Storage, userId: string, entryId: string) {
-  storage.removeItem(draftKey(userId, entryId));
+const draftKey = (userId: string, entryId: string) => `${PREFIX}${userId}.${entryId}`;
+
+// A copy for this tab's lifetime, used when storage is full or blocked: the
+// sign-in remounts the editor, and the page's own memory survives that.
+const memory = new Map<string, StoredDraft>();
+
+// True when browser storage took the draft; false when only this tab holds it.
+export function saveDraft(storage: Storage | null, userId: string, entryId: string, draft: DraftInput, now = Date.now()): boolean {
+  const key = draftKey(userId, entryId);
+  const stored: StoredDraft = { ...draft, savedAt: now };
+  memory.set(key, stored);
+  if (!storage) return false;
+  try {
+    storage.setItem(key, JSON.stringify(stored));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readDraft(storage: Storage | null, userId: string, entryId: string, now = Date.now()): StoredDraft | null {
+  const key = draftKey(userId, entryId);
+  let found: StoredDraft | null = null;
+  try {
+    const raw: unknown = JSON.parse(storage?.getItem(key) ?? 'null');
+    if (isDraft(raw)) found = raw;
+  } catch {
+    // Unreadable or blocked: fall back to the copy in memory.
+  }
+  found ??= memory.get(key) ?? null;
+  if (!found) return null;
+  if (now - found.savedAt > DRAFT_TTL_MS) {
+    removeDraft(storage, userId, entryId);
+    return null;
+  }
+  return found;
+}
+
+export function removeDraft(storage: Storage | null, userId: string, entryId: string) {
+  const key = draftKey(userId, entryId);
+  memory.delete(key);
+  try {
+    storage?.removeItem(key);
+  } catch {
+    // Blocked storage holds nothing to remove.
+  }
 }
 
 // Drops drafts older than a day, and every other user's drafts once this user
 // is signed in here: the browser may be shared.
-export function pruneDrafts(storage: Storage, userId: string, now = Date.now()) {
-  const keys: string[] = [];
-  for (let i = 0; i < storage.length; i++) {
-    const key = storage.key(i);
-    if (key?.startsWith(PREFIX)) keys.push(key);
-  }
-  for (const key of keys) {
-    if (!key.startsWith(`${PREFIX}${userId}.`)) {
-      storage.removeItem(key);
-      continue;
+export function pruneDrafts(storage: Storage | null, userId: string, now = Date.now()) {
+  for (const key of [...memory.keys()]) if (!key.startsWith(`${PREFIX}${userId}.`)) memory.delete(key);
+  if (!storage) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(PREFIX)) keys.push(key);
     }
-    try {
-      const raw: unknown = JSON.parse(storage.getItem(key) ?? 'null');
-      if (!isDraft(raw) || now - raw.savedAt > DRAFT_TTL_MS) storage.removeItem(key);
-    } catch {
-      storage.removeItem(key);
+    for (const key of keys) {
+      if (!key.startsWith(`${PREFIX}${userId}.`)) {
+        storage.removeItem(key);
+        continue;
+      }
+      try {
+        const raw: unknown = JSON.parse(storage.getItem(key) ?? 'null');
+        if (!isDraft(raw) || now - raw.savedAt > DRAFT_TTL_MS) storage.removeItem(key);
+      } catch {
+        storage.removeItem(key);
+      }
     }
+  } catch {
+    // Blocked storage: nothing to prune.
   }
+}
+
+// Sign-out, here or in another tab, ends the kept drafts of everyone: the
+// next person at this browser must not be offered them.
+export function clearAllDrafts(storage: Storage | null) {
+  memory.clear();
+  if (!storage) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(PREFIX)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+  } catch {
+    // Blocked storage holds no drafts.
+  }
+}
+
+function isForm(v: unknown): v is EntryFormValues {
+  return !!v && typeof v === 'object' && typeof Reflect.get(v, 'title') === 'string';
 }
 
 function isDraft(v: unknown): v is StoredDraft {
   if (!v || typeof v !== 'object') return false;
-  const values: unknown = Reflect.get(v, 'values');
-  return typeof Reflect.get(v, 'savedAt') === 'number' && !!values && typeof values === 'object' && typeof Reflect.get(values, 'title') === 'string';
+  return typeof Reflect.get(v, 'savedAt') === 'number' && isForm(Reflect.get(v, 'values')) && isForm(Reflect.get(v, 'base'));
 }
 
 const clip = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
+
+type Field = keyof EntryFormValues;
+const LABEL: Record<Field, string> = {
+  title: 'Title',
+  slug: 'Slug',
+  body: 'Body text',
+  seo: 'Search and sharing settings',
+  cover_media_id: 'Cover image',
+  translation_status: 'Translation status',
+};
+const FIELDS: Field[] = ['title', 'slug', 'body', 'seo', 'cover_media_id', 'translation_status'];
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+// The fields the editor changed since base.
+export function changedFields(base: EntryFormValues, values: EntryFormValues): Field[] {
+  return FIELDS.filter((f) => (f === 'translation_status' ? !!values[f] : !same(base[f], values[f])));
+}
 
 // One line per changed part, short enough to read before choosing.
 export function draftDiff(saved: EntryFormValues, draft: EntryFormValues): string[] {
   const lines: string[] = [];
   if (saved.title !== draft.title) lines.push(`Title: “${clip(saved.title)}” → “${clip(draft.title)}”`);
   if (saved.slug !== draft.slug) lines.push(`Slug: ${clip(saved.slug)} → ${clip(draft.slug)}`);
-  if (JSON.stringify(saved.body) !== JSON.stringify(draft.body)) lines.push('Body text changed');
-  if (JSON.stringify(saved.seo) !== JSON.stringify(draft.seo)) lines.push('Search and sharing settings changed');
+  if (!same(saved.body, draft.body)) lines.push('Body text changed');
+  if (!same(saved.seo, draft.seo)) lines.push('Search and sharing settings changed');
   if (saved.cover_media_id !== draft.cover_media_id) lines.push('Cover image changed');
   if (draft.translation_status) lines.push('Translation status changed');
   return lines;
+}
+
+export type Restore = {
+  // What the editor changed: the lines to show.
+  lines: string[];
+  // Saved after the editor opened, by someone else, in a field the editor also changed.
+  conflicts: string[];
+  // The saved entry with only the editor's changes laid over it, newer saved fields kept.
+  keepNewer: EntryFormValues;
+  // The editor's whole snapshot: replaces the newer saved fields.
+  replaceNewer: EntryFormValues;
+  comments: CommentDrafts | null;
+};
+
+// Compares the draft's base with the entry as saved now. Null when nothing
+// is worth offering: no changed field and no comment text.
+export function planRestore(saved: EntryFormValues, draft: StoredDraft): Restore | null {
+  const changed = changedFields(draft.base, draft.values);
+  const comments = draft.comments && (draft.comments.thread || Object.keys(draft.comments.replies).length > 0) ? draft.comments : null;
+  // A changed field already equal to the saved one has nothing to restore.
+  const open = changed.filter((f) => !same(saved[f], draft.values[f]));
+  if (open.length === 0 && !comments) return null;
+  const conflicts = open.filter((f) => !same(saved[f], draft.base[f]));
+  const keepNewer: EntryFormValues = { ...saved };
+  const replaceNewer: EntryFormValues = { ...saved };
+  for (const f of open) {
+    Object.assign(replaceNewer, { [f]: draft.values[f] });
+    if (!conflicts.includes(f)) Object.assign(keepNewer, { [f]: draft.values[f] });
+  }
+  const lines = draftDiff(draft.base, { ...draft.base, ...Object.fromEntries(open.map((f) => [f, draft.values[f]])) });
+  if (comments) lines.push('Comment text');
+  return { lines, conflicts: conflicts.map((f) => LABEL[f]), keepNewer, replaceNewer, comments };
 }

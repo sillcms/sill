@@ -1,8 +1,10 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { announcement, countdown, noteActivity, noteEnded, phase, readShared, recordExpiry, WARN_MS } from './session-expiry';
+import { FullStorage } from './storage-fakes';
+import { announcement, CheckBackoff, countdown, noteActivity, noteEnded, noteSignedOut, phase, readShared, recordExpiry, resetOwnSession, RETRY_MAX_MS, WARN_MS, warningRemaining } from './session-expiry';
 
 function fresh(): Storage {
+  resetOwnSession();
   localStorage.clear();
   return localStorage;
 }
@@ -51,4 +53,70 @@ test('a broken stored value reads as unknown', () => {
   const s = fresh();
   s.setItem('sill.session', '{not json');
   expect(phase(readShared(s), t0).kind).toBe('unknown');
+});
+
+test('an open warning stays mounted while a check is outstanding', () => {
+  const s = fresh();
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, s);
+  const at = t0 + 2 * minute;
+  const warn = phase(readShared(s), at);
+  expect(warningRemaining(warn, readShared(s), at, false)).toBe(4 * minute);
+  // A request in another tab: the phase asks the server, the warning stays.
+  noteActivity(at + 1000, s);
+  const p = phase(readShared(s), at + 2000);
+  expect(p.kind).toBe('recheck');
+  expect(warningRemaining(p, readShared(s), at + 2000, true)).toBe(4 * minute - 2000);
+  // A first-time check does not open a warning that may be wrong.
+  expect(warningRemaining(p, readShared(s), at + 2000, false)).toBeNull();
+  // The same expiry confirmed: back to the warning, no gap.
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), at + 3000, s);
+  expect(warningRemaining(phase(readShared(s), at + 3000), readShared(s), at + 3000, true)).toBe(4 * minute - 3000);
+});
+
+test('past the expiry time with the check failing, the warning shows 0:00', () => {
+  const s = fresh();
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, s);
+  const late = t0 + 7 * minute;
+  expect(warningRemaining(phase(readShared(s), late), readShared(s), late, true)).toBe(0);
+});
+
+test('failed checks back off from 1 s, doubling to a minute, and reset on success', () => {
+  const b = new CheckBackoff();
+  expect(b.due(0)).toBe(true);
+  b.failed(0);
+  expect(b.due(999)).toBe(false);
+  expect(b.due(1000)).toBe(true);
+  b.failed(1000);
+  expect(b.due(2999)).toBe(false);
+  expect(b.due(3000)).toBe(true);
+  let now = 3000;
+  for (let i = 0; i < 10; i++) {
+    b.failed(now);
+    now += RETRY_MAX_MS;
+  }
+  b.failed(now);
+  expect(b.due(now + RETRY_MAX_MS - 1)).toBe(false);
+  expect(b.due(now + RETRY_MAX_MS)).toBe(true);
+  b.succeeded();
+  expect(b.due(0)).toBe(true);
+});
+
+test('with storage blocked or full, the tab still times its own session', () => {
+  resetOwnSession();
+  const full = new FullStorage();
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, full);
+  expect(phase(readShared(full), t0).kind).toBe('active');
+  expect(phase(readShared(full), t0 + minute).kind).toBe('warn');
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, null);
+  expect(phase(readShared(null), t0 + minute).kind).toBe('warn');
+});
+
+test('a sign-out is told apart from an expiry', () => {
+  const s = fresh();
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, s);
+  noteEnded(t0 + minute, s);
+  expect(readShared(s).signedOutAt).toBe(0);
+  noteSignedOut(t0 + 2 * minute, s);
+  expect(readShared(s).signedOutAt).toBe(t0 + 2 * minute);
+  expect(phase(readShared(s), t0 + 2 * minute).kind).toBe('ended');
 });

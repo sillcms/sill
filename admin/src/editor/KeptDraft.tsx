@@ -2,16 +2,24 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import type { Entry } from '../entries';
 import { useSessionState } from '../SessionDialogs';
 import { Button } from '../ui/Button';
-import { draftDiff, readDraft, removeDraft, saveDraft } from './draft-store';
+import { commentDrafts } from './comment-drafts';
+import { browserStorage, type DraftInput, planRestore, readDraft, removeDraft, saveDraft } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 
-// Keeps the editor's unsaved values in this browser once the session ends, so
-// they survive signing in again, a reload or the sign-in page.
-export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: string, unsaved: () => EntryFormValues | null) {
-  const { ended } = useSessionState();
+export type Unsaved = { base: EntryFormValues; baseVersion: number | undefined; values: EntryFormValues | null };
+
+// Keeps the editor's unsaved values and comment text in this browser once the
+// session ends, so they survive signing in again, a reload or the sign-in
+// page. When storage refuses, the copy stays in this tab's memory, which the
+// remount after signing in does not clear.
+export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: string, unsaved: () => Unsaved) {
+  const { ended, signedOut } = useSessionState();
   const keep = useEffectEvent(() => {
-    const values = unsaved();
-    if (userId && values) saveDraft(localStorage, userId, entryId, values);
+    const { base, baseVersion, values } = unsaved();
+    const comments = commentDrafts.snapshot(entryId);
+    if (!userId || (!values && !comments)) return;
+    const draft: DraftInput = { base, values: values ?? base, ...(baseVersion !== undefined && { baseVersion }), ...(comments && { comments }) };
+    saveDraft(signedOut ? null : browserStorage(), userId, entryId, draft);
   });
   useEffect(() => {
     if (ended) keep();
@@ -19,24 +27,29 @@ export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: st
 }
 
 // Offers the values kept by useKeepDraftOnSessionEnd when the editor opens
-// again, with a short list of what differs from the saved entry.
-export function RestoreDraftNotice({ userId, entry, onRestore }: { userId: string; entry: Entry; onRestore: (values: EntryFormValues) => void }) {
-  const [kept, setKept] = useState(() => {
-    const draft = readDraft(localStorage, userId, entry.id);
-    if (!draft) return null;
-    const lines = draftDiff(formValues(entry), draft.values);
-    return lines.length > 0 ? { values: draft.values, lines } : null;
+// again, with a short list of what the editor changed. A field someone else
+// saved in the meantime is named, and replacing it takes its own button.
+export function RestoreDraftNotice({ userId, entry, onRestore }: { userId: string; entry: Entry; onRestore: (values: EntryFormValues, comments: ReturnType<typeof commentDrafts.snapshot>) => void }) {
+  const [kept] = useState(() => {
+    const draft = readDraft(browserStorage(), userId, entry.id);
+    return draft ? planRestore(formValues(entry), draft) : null;
   });
-  // Nothing differs from the saved entry: the kept copy has no use.
+  const [open, setOpen] = useState(kept !== null);
+  // Nothing worth offering: the kept copy has no use.
   useEffect(() => {
-    if (!kept) removeDraft(localStorage, userId, entry.id);
+    if (!kept) removeDraft(browserStorage(), userId, entry.id);
   }, [kept, userId, entry.id]);
-  if (!kept) return null;
+  if (!kept || !open) return null;
 
   const close = () => {
-    removeDraft(localStorage, userId, entry.id);
-    setKept(null);
+    removeDraft(browserStorage(), userId, entry.id);
+    setOpen(false);
   };
+  const restore = (values: EntryFormValues) => {
+    onRestore(values, kept.comments);
+    close();
+  };
+  const conflicted = kept.conflicts.length > 0;
   return (
     <section className="ed-kept" aria-labelledby="kept-title">
       <h2 id="kept-title">Restore your unsaved changes</h2>
@@ -46,20 +59,29 @@ export function RestoreDraftNotice({ userId, entry, onRestore }: { userId: strin
           <li key={line}>{line}</li>
         ))}
       </ul>
+      {conflicted && (
+        <p role="alert">
+          Someone saved newer changes to {kept.conflicts.join(', ')} after you opened this entry. Restoring your version replaces them.
+        </p>
+      )}
       <div className="ed-kept-actions">
         <Button size="sm" onClick={close}>
           Discard
         </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => {
-            onRestore(kept.values);
-            close();
-          }}
-        >
-          Restore
-        </Button>
+        {conflicted ? (
+          <>
+            <Button size="sm" onClick={() => restore(kept.keepNewer)}>
+              Restore, keep the newer {kept.conflicts.join(', ')}
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => restore(kept.replaceNewer)}>
+              Restore and replace the newer
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="primary" onClick={() => restore(kept.replaceNewer)}>
+            Restore
+          </Button>
+        )}
       </div>
     </section>
   );
