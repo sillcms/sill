@@ -18,11 +18,14 @@ export function Dialog({
   description,
   actions,
   footer,
+  finalFocus,
   children,
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   trigger?: ReactElement;
+  // Where focus goes when it closes; false leaves it to the caller.
+  finalFocus?: () => boolean;
   size?: DialogSize;
   placement?: 'center' | 'end';
   // alertdialog for a question that needs an answer before the editor goes on.
@@ -43,7 +46,12 @@ export function Dialog({
         <BaseDialog.Backdrop className="ui-scrim" />
         {/* The popup leaves the page's DOM but not its React tree, so without the stop a
             submit in a dialog form would also reach an enclosing form, such as the entry editor's save. */}
-        <BaseDialog.Popup className={`ui-dlg ui-dlg-${size} ui-dlg-${placement}`} role={role} onSubmit={(e) => e.stopPropagation()}>
+        <BaseDialog.Popup
+          className={`ui-dlg ui-dlg-${size} ui-dlg-${placement}`}
+          role={role}
+          onSubmit={(e) => e.stopPropagation()}
+          {...(finalFocus && { finalFocus })}
+        >
           <div className="ui-dlg-top">
             <div className="ui-dlg-h">
               <BaseDialog.Title className="ui-dlg-title">{title}</BaseDialog.Title>

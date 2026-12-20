@@ -21,7 +21,11 @@ export type PMNode = {
 
 type Json = Record<string, unknown>;
 
-export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw' } as const;
+export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw', section: 'ptSection' } as const;
+
+// The page section types the editor edits (admin/src/editor/sections.ts); a
+// section of another type stays a raw block.
+export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionCards', 'sectionCta', 'sectionFaq', 'sectionQuote', 'sectionLogos']);
 export const MARK = { span: 'ptSpan', link: 'ptLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
 
 // Portable Text decorator name to the editor mark that shows it.
@@ -275,6 +279,9 @@ const byNode: Record<string, Converter> = { [NODE.text]: textBlock, [NODE.image]
 
 export function blockToEditor(block: unknown): PMNode {
   if (isObject(block) && typeof block._type === 'string') {
+    // A section's _key is its identity in the editor, so one loaded without a
+    // key gets one now. Nothing is saved until the next real edit.
+    if (SECTION_TYPES.has(block._type)) return { type: NODE.section, attrs: { block: typeof block._key === 'string' ? block : { ...block, _key: keySource() } } };
     const node = converters[block._type]?.toEditor(block as PTObject);
     if (node) return node;
   }
@@ -283,6 +290,8 @@ export function blockToEditor(block: unknown): PMNode {
 
 export function blockFromEditor(node: PMNode): PTObject {
   if (node.type === NODE.raw) return node.attrs?.block as PTObject;
+  const section = node.attrs?.block;
+  if (node.type === NODE.section && isObject(section) && typeof section._type === 'string') return { ...section, _type: section._type };
   const converter = byNode[node.type];
   if (!converter) throw new Error(`no converter for editor node ${node.type}`);
   return converter.fromEditor(node);

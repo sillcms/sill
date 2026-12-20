@@ -1,7 +1,7 @@
 import { type Editor, Extension } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
 import {
   activeBlockType,
   applyTextType,
@@ -21,6 +21,7 @@ import { Dialog, Tooltip } from '../ui/Overlay';
 import { Select } from '../ui/Select';
 import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor, threadAt } from './comments';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
+import { AddSectionMenu, createSectionHosts, SectionLayer } from './SectionEditor';
 
 export type BodyEditorHandle = {
   focusAt: (pos: number) => void;
@@ -57,6 +58,7 @@ export function BodyEditor({
   activeMark,
   onComment,
   onMarkSelect,
+  editable = true,
   ref,
 }: {
   initial: readonly PTObject[];
@@ -68,6 +70,8 @@ export function BodyEditor({
   activeMark: string | null;
   onComment: () => void;
   onMarkSelect: (threadId: string) => void;
+  // False for a caller who may only read the entry: no typing and no section controls.
+  editable?: boolean;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
@@ -77,12 +81,16 @@ export function BodyEditor({
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [unsafeLinks] = useState(() => countUnsafeLinks(initial));
+  const [sectionHosts] = useState(createSectionHosts);
+  const hosts = useSyncExternalStore(sectionHosts.subscribe, sectionHosts.snapshot);
+  const [sectionFocus, setSectionFocus] = useState<number | null>(null);
 
   // useEditor hands each event to the options of the latest render, so these
   // callbacks see the current props and slash state without refs.
   const editor = useEditor({
-    extensions: [...ptExtensions(), CommentMarks],
+    extensions: [...ptExtensions(sectionHosts.view), CommentMarks, sectionHosts.guard],
     content: toEditor(initial),
+    editable,
     editorProps: {
       attributes: { 'aria-labelledby': labelledBy, 'aria-multiline': 'true', role: 'textbox', class: 'pt-editor' },
       handleKeyDown: (view, event) => {
@@ -199,6 +207,11 @@ export function BodyEditor({
   }
 
   useEffect(() => {
+    // No update event: a permission arriving with the session is not an edit.
+    if (editor && !editor.isDestroyed && editor.isEditable !== editable) editor.setEditable(editable, false);
+  }, [editor, editable]);
+
+  useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     editor.view.dispatch(editor.state.tr.setMeta(commentMarksKey, { threads: marks, active: activeMark }).setMeta('addToHistory', false));
   }, [editor, marks, activeMark]);
@@ -246,7 +259,7 @@ export function BodyEditor({
 
   return (
     <div className="body-editor" ref={wrapRef}>
-      <div role="toolbar" aria-label="Formatting" className="toolbar" onKeyDown={toolbarKeys}>
+      <div role="toolbar" aria-label="Formatting" className="toolbar" onKeyDown={toolbarKeys} hidden={!editable}>
         <Select
           label="Block type"
           hideLabel
@@ -340,6 +353,20 @@ export function BodyEditor({
       </p>
 
       <EditorContent editor={editor} aria-describedby={`${menuId}-hint`} />
+      <SectionLayer
+        editor={editor}
+        hosts={hosts}
+        editable={editable}
+        focusRequest={sectionFocus}
+        onFocused={() => setSectionFocus(null)}
+        onDeleteRequest={sectionHosts.onDeleteRequest}
+        focusAdd={() => wrapRef.current?.querySelector<HTMLElement>('.sec-add')?.focus()}
+      />
+      {editable && (
+        <div className="sec-inserter">
+          <AddSectionMenu editor={editor} onAdded={setSectionFocus} />
+        </div>
+      )}
 
       {slash && options.length > 0 && (
         <ul id={menuId} role="listbox" aria-label="Block types" className="slash-menu" style={{ top: slash.top, left: slash.left }}>
