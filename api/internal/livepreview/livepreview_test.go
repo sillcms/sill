@@ -3,6 +3,7 @@ package livepreview
 import (
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -215,5 +216,61 @@ func TestForgetSessionAndUser(t *testing.T) {
 	}
 	if n, _ := s.Stats(); n != 1 {
 		t.Fatalf("%d drafts left, want 1", n)
+	}
+}
+
+func TestScheduledSweepReclaimsWithoutAnyCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := NewStore()
+		for range 3 {
+			if _, _, err := s.Put(uuid.New(), uuid.New(), uuid.New(), in("x"), 100, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Nothing calls the store again: only its own timer can reclaim the drafts.
+		time.Sleep(TTL + sweepEvery + time.Second)
+		synctest.Wait()
+		if n, b := s.Stats(); n != 0 || b != 0 {
+			t.Fatalf("after TTL with no calls: %d drafts, %d bytes, want none", n, b)
+		}
+	})
+}
+
+func TestUserByteBudgetSpansSessionsAndSparesOtherUsers(t *testing.T) {
+	s, c := newTestStore()
+	otherUser := uuid.New()
+	theirs, _, err := s.Put(uuid.New(), otherUser, uuid.New(), in("theirs"), MaxDraftBytes, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One user opens many sessions, each under its own draft cap, and together
+	// sends far more than the user budget.
+	user := uuid.New()
+	sessions := []uuid.UUID{uuid.New(), uuid.New(), uuid.New(), uuid.New()}
+	perUser := MaxUserBytes / MaxDraftBytes
+	var tokens []string
+	for i := range 3 * perUser {
+		c.t = c.t.Add(time.Second)
+		tok, _, err := s.Put(sessions[i%len(sessions)], user, uuid.New(), in("mine"), MaxDraftBytes, 1)
+		if err != nil {
+			t.Fatalf("put %d: %v", i, err)
+		}
+		tokens = append(tokens, tok)
+	}
+	if n, b := s.Stats(); b != MaxUserBytes+MaxDraftBytes || n != perUser+1 {
+		t.Fatalf("holds %d drafts, %d bytes; want the user's %d bytes plus the other user's draft", n, b, MaxUserBytes)
+	}
+	for i, tok := range tokens {
+		_, err := s.Open(tok)
+		kept := i >= len(tokens)-perUser
+		if kept && err != nil {
+			t.Fatalf("draft %d of the newest %d was evicted: %v", i, perUser, err)
+		}
+		if !kept && !errors.Is(err, ErrNotFound) {
+			t.Fatalf("old draft %d should have been evicted, got %v", i, err)
+		}
+	}
+	if _, err := s.Open(theirs); err != nil {
+		t.Fatalf("another user's draft was evicted: %v", err)
 	}
 }

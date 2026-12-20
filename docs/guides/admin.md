@@ -33,7 +33,7 @@ The reload time is stored in `sessionStorage` under `cms.chunkReloadAt`, and the
 The entry editor's Preview pane draws your unsaved edits with the active theme at desktop, tablet and phone widths. Nothing is saved: the draft lives in the memory of one API process and goes when it expires, when you sign out or when the session is revoked.
 
 - **The link is a bearer link.** The pane's address (`/preview/lp_…/`) shows the draft to anyone who holds it for as long as the session that sent it stays signed in, up to 30 minutes after the last send. The open pane sends again every few minutes, so it does not run out while you read. Do not paste the address elsewhere.
-- **Limits.** A draft over 512 KB is refused (`413`). One session holds at most 20 drafts and the process at most 64 MiB; past either, that session's oldest drafts are dropped first, never another editor's.
+- **Limits.** A draft over 512 KB is refused (`413`). One session holds at most 20 drafts, one editor's sessions together at most 8 MiB and the process at most 64 MiB. Past the draft limit that session's oldest drafts are dropped first; past a byte limit that editor's own oldest drafts are, from any of their sessions. Another editor's drafts are never dropped.
 - **Several API processes need sticky sessions.** Drafts are not shared between processes, so route the admin's `PUT .../live-preview` and the renderer's preview requests to the same process, or the frame shows "not found".
 - If you lose the right to edit the entry while the pane is open, the frame says so (`403`) instead of showing the draft.
 

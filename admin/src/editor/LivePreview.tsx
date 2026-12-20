@@ -61,7 +61,8 @@ export function LivePreview({
   // Whether the frame has finished loading, and whether a draft arrived while it was still loading.
   const loadedRef = useRef(false);
   const reloadAfterLoadRef = useRef(false);
-  const lastSentRef = useRef<EntryInput | null>(null);
+  // The newest valid draft handed to the sender, sent or still queued.
+  const lastSubmittedRef = useRef<EntryInput | null>(null);
 
   const reloaderRef = useRef<ReturnType<typeof createReloader> | null>(null);
   const senderRef = useRef<ReturnType<typeof createSender<EntryInput, { url: string }>> | null>(null);
@@ -86,8 +87,7 @@ export function LivePreview({
     const sender = createSender<EntryInput, { url: string }>({
       send: (input, revision) => sendLivePreview(entryId, input, revision),
       onStart: () => setState((prev) => ({ ...prev, pending: true })),
-      onSuccess: (preview, input) => {
-        lastSentRef.current = input;
+      onSuccess: (preview) => {
         setState({ pending: false, error: null });
         if (preview.url !== urlRef.current) {
           urlRef.current = preview.url;
@@ -114,9 +114,13 @@ export function LivePreview({
     };
   }, [entryId]);
 
+  const submit = (input: EntryInput) => {
+    lastSubmittedRef.current = input;
+    senderRef.current?.submit(input);
+  };
   const sendNow = useEffectEvent(() => {
     const input = read();
-    if (input) senderRef.current?.submit(input);
+    if (input) submit(input);
   });
   useEffect(() => {
     if (!sent.current) {
@@ -128,13 +132,15 @@ export function LivePreview({
     return () => window.clearTimeout(timer);
   }, [changes]);
 
-  // Sends the last good draft again so it does not expire, even while the form
-  // has an error and nothing new can be read.
+  // Sends the current fields again so the draft does not expire. While the
+  // form has an error it renews the newest valid draft submitted, even one
+  // still in flight, so an older one never goes out after it.
+  const keepAlive = useEffectEvent(() => {
+    const input = read() ?? lastSubmittedRef.current;
+    if (input) submit(input);
+  });
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      const input = read() ?? lastSentRef.current;
-      if (input) senderRef.current?.submit(input);
-    }, KEEPALIVE_MS);
+    const timer = window.setInterval(keepAlive, KEEPALIVE_MS);
     return () => window.clearInterval(timer);
   }, []);
 

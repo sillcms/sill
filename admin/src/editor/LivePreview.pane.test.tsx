@@ -1,0 +1,266 @@
+/// <reference types="bun" />
+import '../test-dom';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { EntryInput } from '../entries';
+import { LivePreview } from './LivePreview';
+
+// The pane driven end to end on a controlled clock: a fake API that keeps the
+// draft the way the server does (newest revision wins, 30 minutes after the
+// last send), and a fake frame that shows whatever the API serves when it loads.
+
+const TTL_MS = 30 * 60_000;
+const MINUTE = 60_000;
+const RELOAD_MESSAGE = 'sill:live-preview:reload';
+const ACK_MESSAGE = 'sill:live-preview:ack';
+
+const realSetTimeout = globalThis.setTimeout;
+const realFetch = globalThis.fetch;
+const saved = {
+  setTimeout: window.setTimeout,
+  clearTimeout: window.clearTimeout,
+  setInterval: window.setInterval,
+  clearInterval: window.clearInterval,
+};
+
+// Bun's timer types do not match the DOM's, so the stubs are defined rather
+// than assigned.
+function stubWindow(fns: Record<string, unknown>) {
+  for (const [name, value] of Object.entries(fns)) {
+    Object.defineProperty(window, name, { configurable: true, writable: true, value });
+  }
+}
+
+type Timer = { at: number; fn: () => void; every: number | null };
+let now = 0;
+let timers = new Map<number, Timer>();
+let nextTimer = 1;
+
+function addTimer(handler: TimerHandler, ms: number | undefined, every: boolean): number {
+  const id = nextTimer++;
+  const delay = Math.max(0, ms ?? 0);
+  const fn = () => {
+    if (typeof handler === 'function') handler();
+  };
+  timers.set(id, { at: now + delay, fn, every: every ? Math.max(1, delay) : null });
+  return id;
+}
+
+async function flush() {
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => realSetTimeout(resolve, 0));
+}
+
+// Moves the clock forward, firing every timer that falls due on the way.
+async function advance(ms: number) {
+  const target = now + ms;
+  for (;;) {
+    let dueId = -1;
+    let due: Timer | undefined;
+    for (const [id, t] of timers) {
+      if (t.at <= target && (!due || t.at < due.at)) {
+        dueId = id;
+        due = t;
+      }
+    }
+    if (!due) break;
+    now = due.at;
+    if (due.every === null) timers.delete(dueId);
+    else due.at += due.every;
+    const run = due.fn;
+    await act(async () => {
+      run();
+      await flush();
+    });
+  }
+  now = target;
+}
+
+// The API: newest revision wins; each accepted send renews the draft.
+type Server = { title: string | null; revision: number; expires: number; hold: Promise<void> | null; sends: string[] };
+let server: Server;
+
+function served(): string | null {
+  return server.title !== null && now < server.expires ? server.title : null;
+}
+
+// The frame: a document shows what the API served when it loaded. A good
+// document listens for reload requests; an error page has no script.
+type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean };
+let frame: Frame;
+let host: HTMLDivElement;
+let root: Root;
+
+function iframe(): HTMLIFrameElement {
+  const el = host.querySelector('iframe');
+  if (!el) throw new Error('no preview frame');
+  return el;
+}
+
+// The frame finishes loading a document. Called from inside a running act
+// when the pane itself made the frame load.
+function loaded(shown: string | null) {
+  const fails = frame.nextLoadFails;
+  frame.nextLoadFails = false;
+  frame.shown = fails ? 'error page' : shown;
+  frame.listening = !fails;
+  iframe().dispatchEvent(new Event('load'));
+}
+
+async function load(shown: string | null = served()) {
+  await act(async () => {
+    loaded(shown);
+    await flush();
+  });
+}
+
+function wireFrame() {
+  const el = iframe();
+  const fakeWindow = {
+    postMessage(message: unknown) {
+      frame.posts++;
+      if (!frame.listening || message !== RELOAD_MESSAGE) return;
+      // Messages arrive later, never during the postMessage call.
+      queueMicrotask(() => {
+        const ack = new MessageEvent('message', { data: ACK_MESSAGE });
+        Object.defineProperty(ack, 'source', { value: fakeWindow });
+        window.dispatchEvent(ack);
+        loaded(served());
+      });
+    },
+  };
+  Object.defineProperty(el, 'contentWindow', { configurable: true, get: () => fakeWindow });
+  const setAttribute = el.setAttribute.bind(el);
+  el.setAttribute = (name: string, value: string) => {
+    if (name === 'src') {
+      frame.hardReloads++;
+      queueMicrotask(() => loaded(served()));
+      return;
+    }
+    setAttribute(name, value);
+  };
+}
+
+const draft = (title: string): EntryInput => ({ type: 'page', slug: 'about', lang: 'en', title });
+
+async function render(read: () => EntryInput | null, changes: number) {
+  await act(async () => {
+    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} />);
+    await flush();
+  });
+}
+
+beforeEach(() => {
+  now = 0;
+  timers = new Map();
+  nextTimer = 1;
+  const clear = (id?: number) => void (id !== undefined && timers.delete(id));
+  stubWindow({
+    setTimeout: (handler: TimerHandler, ms?: number) => addTimer(handler, ms, false),
+    setInterval: (handler: TimerHandler, ms?: number) => addTimer(handler, ms, true),
+    clearTimeout: clear,
+    clearInterval: clear,
+  });
+  server = { title: null, revision: Number.NEGATIVE_INFINITY, expires: 0, hold: null, sends: [] };
+  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false };
+  globalThis.fetch = Object.assign(
+    async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body: { title: string } = JSON.parse(String(init?.body));
+      const revision = Number(new Headers(init?.headers).get('X-Live-Preview-Revision'));
+      server.sends.push(body.title);
+      if (server.hold) await server.hold;
+      if (revision >= server.revision) {
+        server.title = body.title;
+        server.revision = revision;
+        server.expires = now + TTL_MS;
+      }
+      return Response.json({ data: { token: 'lp_x', url: 'about:blank#lp_x', expires_at: '2026-12-20T10:00:00Z' } });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  stubWindow(saved);
+  globalThis.fetch = realFetch;
+});
+
+// Opens the pane on draft v1 and lets the frame load it.
+async function openOnV1() {
+  await render(() => draft('v1'), 0);
+  wireFrame();
+  await load();
+  expect(frame.shown).toBe('v1');
+}
+
+test('keepalive keeps the latest edit visible past the draft lifetime, read through the current reader', async () => {
+  await openOnV1();
+  await render(() => draft('v2'), 1);
+  await advance(1000);
+  expect(frame.shown).toBe('v2');
+  // Nothing more is typed for longer than the server keeps a draft.
+  await advance(TTL_MS + 5 * MINUTE);
+  expect(served()).toBe('v2');
+  expect(frame.shown).toBe('v2');
+});
+
+test('keepalive while the form has an error renews the newest submitted draft, not an older one', async () => {
+  await openOnV1();
+  // v2 goes out and is slow to answer.
+  let release = () => {};
+  server.hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await render(() => draft('v2'), 1);
+  await advance(1000);
+  expect(server.sends).toEqual(['v1', 'v2']);
+  // The form turns invalid while v2 is in flight, and the keepalive comes due.
+  await render(() => null, 2);
+  await advance(5 * MINUTE);
+  server.hold = null;
+  await act(async () => {
+    release();
+    await flush();
+  });
+  await advance(20_000);
+  expect(server.sends.slice(2)).not.toContain('v1');
+  expect(served()).toBe('v2');
+  expect(frame.shown).toBe('v2');
+});
+
+test('an edit that lands while the frame is first loading is drawn once the frame loads', async () => {
+  await render(() => draft('v1'), 0);
+  wireFrame();
+  // The document was fetched with v1; v2 arrives before it finishes loading.
+  const fetched = served();
+  await render(() => draft('v2'), 1);
+  await advance(1000);
+  expect(served()).toBe('v2');
+  await load(fetched);
+  expect(frame.shown).toBe('v2');
+  expect(frame.hardReloads).toBe(0);
+});
+
+test('a frame that loaded an error page with no listener recovers and draws later edits', async () => {
+  await render(() => draft('v1'), 0);
+  wireFrame();
+  frame.nextLoadFails = true;
+  await load();
+  expect(frame.shown).toBe('error page');
+  // The next edit cannot be acknowledged by the error page, so the pane
+  // reloads the frame itself, well before the periodic recheck.
+  await render(() => draft('v2'), 1);
+  await advance(1000 + 5 * 600);
+  expect(frame.hardReloads).toBe(1);
+  expect(frame.shown).toBe('v2');
+  // The recovered document listens again: the next edit is acknowledged.
+  await render(() => draft('v3'), 2);
+  await advance(1000);
+  expect(frame.shown).toBe('v3');
+  expect(frame.hardReloads).toBe(1);
+});

@@ -27,12 +27,15 @@ const TokenPrefix = "lp_"
 const TTL = 30 * time.Minute
 
 // Limits on what the store holds in memory. A draft over MaxDraftBytes is
-// refused. A session holds at most MaxSessionDrafts drafts, and the store at
-// most MaxTotalBytes. When a session reaches either limit its own oldest
-// drafts go first; another session's drafts are never evicted.
+// refused. A session holds at most MaxSessionDrafts drafts, a user's sessions
+// together at most MaxUserBytes, and the store at most MaxTotalBytes. A
+// session over its draft cap loses its own oldest drafts; a user over the byte
+// limits loses that user's oldest drafts, from any of their sessions. Another
+// user's drafts are never evicted, so one user cannot fill the store alone.
 const (
 	MaxDraftBytes    = 512 << 10
 	MaxSessionDrafts = 20
+	MaxUserBytes     = 8 << 20
 	MaxTotalBytes    = 64 << 20
 )
 
@@ -112,14 +115,13 @@ func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size
 		s.bytes += size - held.size
 		held.Input, held.size, held.Revision = in, size, revision
 		held.ExpiresAt, held.updated = now.Add(TTL), now
-		s.makeRoom(sessionID, token, false, 0)
-		if s.bytes > MaxTotalBytes {
+		if !s.makeRoom(sessionID, userID, token, false, 0) {
 			s.drop(token)
 			return "", time.Time{}, ErrFull
 		}
 		return token, held.ExpiresAt, nil
 	}
-	if !s.makeRoom(sessionID, "", true, size) {
+	if !s.makeRoom(sessionID, userID, "", true, size) {
 		return "", time.Time{}, ErrFull
 	}
 	var random [32]byte
@@ -138,34 +140,49 @@ func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size
 	return token, d.ExpiresAt, nil
 }
 
-// makeRoom evicts the session's oldest drafts, never keep's, until the session
-// is under its draft cap with room for one more draft of the given size when
-// adding and the store is under its byte budget. It reports
+// makeRoom evicts drafts, never keep, until the session is under its draft
+// cap and the user and the store are under their byte limits, with room for
+// one more draft of the given size when adding. The draft cap evicts the
+// session's oldest; the byte limits evict the user's oldest. It reports
 // whether there is room.
-func (s *Store) makeRoom(sessionID uuid.UUID, keep string, adding bool, size int) bool {
+func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, size int) bool {
 	extra := 0
 	if adding {
 		extra = 1
 	}
 	for {
-		var count int
-		var oldest *Draft
+		var count, userBytes int
+		var oldestOfSession, oldestOfUser *Draft
 		for _, d := range s.drafts {
+			if d.UserID != userID {
+				continue
+			}
+			userBytes += d.size
+			evictable := d.token != keep
+			if evictable && (oldestOfUser == nil || d.updated.Before(oldestOfUser.updated)) {
+				oldestOfUser = d
+			}
 			if d.SessionID != sessionID {
 				continue
 			}
 			count++
-			if d.token != keep && (oldest == nil || d.updated.Before(oldest.updated)) {
-				oldest = d
+			if evictable && (oldestOfSession == nil || d.updated.Before(oldestOfSession.updated)) {
+				oldestOfSession = d
 			}
 		}
-		if count+extra <= MaxSessionDrafts && s.bytes+size <= MaxTotalBytes {
+		var victim *Draft
+		switch {
+		case count+extra > MaxSessionDrafts:
+			victim = oldestOfSession
+		case userBytes+size > MaxUserBytes || s.bytes+size > MaxTotalBytes:
+			victim = oldestOfUser
+		default:
 			return true
 		}
-		if oldest == nil {
+		if victim == nil {
 			return false
 		}
-		s.drop(oldest.token)
+		s.drop(victim.token)
 	}
 }
 

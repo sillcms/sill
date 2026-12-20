@@ -58,9 +58,7 @@ func registerLivePreviewRoutes(adm fiber.Router, d Deps) {
 		if _, err := content.WithDraft(e, in); err != nil {
 			return err
 		}
-		// The pane numbers its sends; a missing or bad number counts as 0, which
-		// never replaces a draft that carries one.
-		revision, _ := strconv.ParseInt(c.Get(LivePreviewRevisionHeader), 10, 64)
+		revision := livePreviewRevision(c.Get(LivePreviewRevisionHeader))
 		token, expires, err := d.LivePreviews.Put(sess.ID, u.ID, id, in, len(c.Body()), revision)
 		if errors.Is(err, livepreview.ErrFull) {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "live preview is busy; try again shortly")
@@ -71,6 +69,17 @@ func registerLivePreviewRoutes(adm fiber.Router, d Deps) {
 		url := absolutePublicURL(publicAPISiteURL(d.SiteURL), "/preview/"+token+"/")
 		return sendData(c, fiber.StatusOK, livePreview{Token: token, URL: url, ExpiresAt: expires})
 	})
+}
+
+// livePreviewRevision reads the pane's send counter. A missing or bad number,
+// one out of range included, counts as 0, which never replaces a draft that
+// carries one.
+func livePreviewRevision(header string) int64 {
+	revision, err := strconv.ParseInt(header, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return revision
 }
 
 // openLivePreview answers the renderer for a live preview token: the entry's
