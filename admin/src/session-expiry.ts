@@ -1,0 +1,114 @@
+// Session timing shared by every tab of this browser through localStorage, so
+// the expiry warning shows in all of them and closes in all of them.
+
+export const WARN_MS = 5 * 60_000;
+const KEY = 'sill.session';
+
+// expiresAt: when the server said the session ends, as of checkedAt.
+// activityAt: the last answered API request in any tab; the server counts it
+// as activity, so the expiry above may be out of date.
+// endedAt: when a tab found the session over or signed out.
+export type SharedSession = { expiresAt: number; checkedAt: number; activityAt: number; endedAt: number };
+
+const empty: SharedSession = { expiresAt: 0, checkedAt: 0, activityAt: 0, endedAt: 0 };
+
+function store(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function readShared(storage: Storage | null = store()): SharedSession {
+  try {
+    const raw: unknown = JSON.parse(storage?.getItem(KEY) ?? 'null');
+    if (!raw || typeof raw !== 'object') return { ...empty };
+    const num = (k: keyof SharedSession) => {
+      const v: unknown = Reflect.get(raw, k);
+      return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+    };
+    return { expiresAt: num('expiresAt'), checkedAt: num('checkedAt'), activityAt: num('activityAt'), endedAt: num('endedAt') };
+  } catch {
+    return { ...empty };
+  }
+}
+
+function update(change: Partial<SharedSession>, storage: Storage | null = store()) {
+  if (!storage) return;
+  try {
+    storage.setItem(KEY, JSON.stringify({ ...readShared(storage), ...change }));
+  } catch {
+    // Storage full or blocked: each tab still warns on its own timer.
+  }
+}
+
+export function recordExpiry(expiresAt: string, now = Date.now(), storage = store()) {
+  const at = Date.parse(expiresAt);
+  if (Number.isFinite(at)) update({ expiresAt: at, checkedAt: now }, storage);
+}
+
+export function noteActivity(now = Date.now(), storage = store()) {
+  update({ activityAt: now }, storage);
+}
+
+export function noteEnded(now = Date.now(), storage = store()) {
+  update({ endedAt: now }, storage);
+}
+
+export type Phase =
+  | { kind: 'unknown' }
+  | { kind: 'active' }
+  // Ask the server again: a request since the last check moved the expiry, or
+  // the time is up and only the server knows whether another tab kept it.
+  | { kind: 'recheck' }
+  | { kind: 'warn'; remainingMs: number }
+  | { kind: 'ended' };
+
+export function phase(s: SharedSession, now: number): Phase {
+  if (s.endedAt > s.checkedAt) return { kind: 'ended' };
+  if (s.expiresAt === 0) return { kind: 'unknown' };
+  if (now < s.expiresAt - WARN_MS) return { kind: 'active' };
+  if (s.activityAt > s.checkedAt || now >= s.expiresAt) return { kind: 'recheck' };
+  return { kind: 'warn', remainingMs: s.expiresAt - now };
+}
+
+export function countdown(ms: number): string {
+  const secs = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+}
+
+// Screen readers hear the countdown only at these marks, not every second.
+export function announcement(remainingMs: number): string {
+  const secs = Math.ceil(remainingMs / 1000);
+  if (secs <= 10) return 'You will be signed out in 10 seconds.';
+  if (secs <= 60) return 'You will be signed out in 1 minute.';
+  return '';
+}
+
+// Whether this tab is signed out, and how many times it signed in again since
+// it loaded; the shell remounts its page on each, so screens load fresh data.
+type State = { ended: boolean; signIns: number };
+let state: State = { ended: false, signIns: 0 };
+const listeners = new Set<() => void>();
+
+export const sessionState = {
+  get: (): State => state,
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+  end() {
+    if (state.ended) return;
+    state = { ...state, ended: true };
+    noteEnded();
+    for (const l of listeners) l();
+  },
+  // False when this tab was not signed out, so two callers finish one sign-in once.
+  signedIn(): boolean {
+    if (!state.ended) return false;
+    state = { ended: false, signIns: state.signIns + 1 };
+    for (const l of listeners) l();
+    return true;
+  },
+};

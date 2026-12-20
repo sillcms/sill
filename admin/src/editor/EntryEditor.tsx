@@ -51,6 +51,7 @@ import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
+import { RestoreDraftNotice, useKeepDraftOnSessionEnd } from './KeptDraft';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
@@ -155,6 +156,9 @@ export function EntryEditor({
     return () => sub.unsubscribe();
   }, [watch]);
 
+  // The body editor reads its content once, so a restored body remounts it.
+  const [restoredBody, setRestoredBody] = useState<EntryFormValues['body'] | null>(null);
+
   // The slug follows the title while the entry has never been published and
   // nobody has typed a slug of their own: a published slug is a live URL.
   const [slugFollows, setSlugFollows] = useState(
@@ -228,6 +232,15 @@ export function EntryEditor({
   }
 
   const autosave = useAutosave(versioned && !conflict, isDirty, saving, changes, () => void saver.save(true));
+
+  // Once the edits are kept in the browser, nothing saves them from this
+  // editor: after signing in, the page remounts and offers them, and a late
+  // save here would make that copy look stale.
+  useKeepDraftOnSessionEnd(session.data?.id, entry.id, () => {
+    autosave.cancel();
+    saver.stop();
+    return form.formState.isDirty ? getValues() : null;
+  });
 
   // Ctrl/Cmd+S or the button while a save is in flight joins the saver's
   // queue: it goes after that save, with the version that save returns.
@@ -732,6 +745,16 @@ export function EntryEditor({
                 </button>
               </div>
             )}
+            {session.data && (
+              <RestoreDraftNotice
+                userId={session.data.id}
+                entry={entry}
+                onRestore={(values) => {
+                  reset(values, { keepDefaultValues: true });
+                  setRestoredBody(values.body);
+                }}
+              />
+            )}
             {entry.review_state === 'changes_requested' && entry.review_note && (
               <section className="ed-review-note" aria-labelledby="review-note-title">
                 <h2 id="review-note-title">Changes requested{entry.reviewer_name ? ` by ${entry.reviewer_name}` : ''}</h2>
@@ -790,8 +813,9 @@ export function EntryEditor({
               </p>
             )}
             <BodyEditor
+              key={restoredBody ? 'restored' : 'saved'}
               ref={bodyEditorRef}
-              initial={entry.body as EntryFormValues['body']}
+              initial={restoredBody ?? (entry.body as EntryFormValues['body'])}
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
               onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}

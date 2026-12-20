@@ -529,6 +529,38 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (s
 	return raw, nil
 }
 
+// sessionEnds is when a session ends without further activity: the earliest
+// of its idle timeout, absolute lifetime and stored expiry.
+const sessionEnds = `LEAST(s.expires_at, s.last_seen_at + make_interval(secs => p.idle_seconds),
+		s.created_at + make_interval(secs => p.absolute_seconds))`
+
+// ExtendSession counts now as activity on an open session and returns when it
+// ends. Unlike ResolveSession it moves last_seen_at even within the minute, so
+// "Stay signed in" always buys the full idle time.
+func (s *Store) ExtendSession(ctx context.Context, id uuid.UUID) (time.Time, error) {
+	return s.sessionEnd(ctx, `UPDATE admin_sessions s SET last_seen_at = now()
+		FROM session_policy p
+		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere+`
+		RETURNING `+sessionEnds, id)
+}
+
+// SessionEndsAt returns when an open session ends without counting the call
+// as activity.
+func (s *Store) SessionEndsAt(ctx context.Context, id uuid.UUID) (time.Time, error) {
+	return s.sessionEnd(ctx, `SELECT `+sessionEnds+`
+		FROM admin_sessions s CROSS JOIN session_policy p
+		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere, id)
+}
+
+func (s *Store) sessionEnd(ctx context.Context, query string, id uuid.UUID) (time.Time, error) {
+	var ends time.Time
+	err := s.pool.QueryRow(ctx, query, id).Scan(&ends)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, ErrInvalidToken
+	}
+	return ends, err
+}
+
 func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE id = $1`, id)
 	return err

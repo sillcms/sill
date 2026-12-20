@@ -1556,6 +1556,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/expiry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When the browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. Asking does not count as activity, so the admin can poll it to warn before an idle session ends. Only for the session cookie; tokens get 404 */
+        get: operations["getSessionExpiry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/email-change": {
         parameters: {
             query?: never;
@@ -5245,6 +5262,11 @@ export interface components {
             password_change_due: boolean;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
+            /**
+             * Format: date-time
+             * @description When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH.
+             */
+            session_expires_at?: string;
         };
         ProfileInput: {
             name?: string;
@@ -9731,6 +9753,34 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSessionExpiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: date-time */
+                            expires_at: string;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

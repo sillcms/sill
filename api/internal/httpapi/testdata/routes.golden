@@ -26,6 +26,7 @@ GET /api/v1/admin/session/oidc 1
 GET /api/v1/admin/session/oidc/start 1
 GET /api/v1/admin/session/oidc/callback 1
 GET /api/v1/admin/events 4
+GET /api/v1/admin/session/expiry 2
 GET /api/v1/admin 1
 GET /api/v1/admin/session 1
 GET /api/v1/admin/sessions 2

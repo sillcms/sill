@@ -4,8 +4,9 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { focusManager, type MutationOptions, type QueryClient, QueryObserver } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { ApiError, api, type Profile, sessionQuery } from './api';
-import { leaveExpiredSession } from './auth';
+import { endExpiredSession } from './auth';
 import { createQueryClient } from './query-client';
+import { sessionState } from './session-expiry';
 import { toastManager } from './toast';
 
 const realFetch = globalThis.fetch;
@@ -15,6 +16,7 @@ const add = spyOn(toastManager, 'add');
 afterEach(() => {
   globalThis.fetch = realFetch;
   add.mockClear();
+  sessionState.signedIn();
 });
 
 const user: Profile = {
@@ -119,7 +121,7 @@ test('a 401 on the first session load is left to the guard', async () => {
   expect(signedOut).toBe(0);
 });
 
-test('an expired session goes to /login with the page as the return path', async () => {
+test('an expired session keeps the page and the cached user and asks to sign in again', async () => {
   const root = createRootRoute();
   const entries = createRoute({ getParentRoute: () => root, path: '/entries' });
   const login = createRoute({ getParentRoute: () => root, path: '/login' });
@@ -133,11 +135,11 @@ test('an expired session goes to /login with the page as the return path', async
   const queryClient = createQueryClient();
   queryClient.setQueryData(sessionQuery.queryKey, user);
 
-  await leaveExpiredSession(router, queryClient);
+  endExpiredSession(router, queryClient);
 
-  expect(router.state.location.pathname).toBe('/login');
-  expect(router.state.location.search).toEqual({ redirect: '/entries?page=2' });
-  expect(queryClient.getQueryData(sessionQuery.queryKey)).toBeUndefined();
+  expect(router.state.location.pathname).toBe('/entries');
+  expect(queryClient.getQueryData(sessionQuery.queryKey)).toEqual(user);
+  expect(sessionState.get().ended).toBe(true);
 });
 
 test('an expired session already on /login only drops the cached user', async () => {
@@ -154,19 +156,16 @@ test('an expired session already on /login only drops the cached user', async ()
   const queryClient = createQueryClient();
   queryClient.setQueryData(sessionQuery.queryKey, user);
 
-  await leaveExpiredSession(router, queryClient);
+  endExpiredSession(router, queryClient);
 
-  expect(add).not.toHaveBeenCalled();
+  expect(sessionState.get().ended).toBe(false);
   expect(navigate).not.toHaveBeenCalled();
   expect(router.state.location.search).toEqual({ redirect: '/entries' });
   expect(queryClient.getQueryData(sessionQuery.queryKey)).toBeUndefined();
 });
 
-test('an unsaved-changes guard keeps the page and the cached session, and each focus refetches the session once', async () => {
+test('a session that ends keeps the page and the cached session, and each focus refetches the session once', async () => {
   const { sessionRequests } = fakeSignedOut();
-  // The history only consults blockers when a document exists.
-  const hadDocument = 'document' in globalThis;
-  if (!hadDocument) Object.assign(globalThis, { document: {} });
   const root = createRootRoute();
   const entries = createRoute({ getParentRoute: () => root, path: '/entries' });
   const login = createRoute({ getParentRoute: () => root, path: '/login' });
@@ -177,9 +176,7 @@ test('an unsaved-changes guard keeps the page and the cached session, and each f
     origin: 'http://admin.test',
   });
   await router.load();
-  // The editor answers "Stay" to every leave.
-  const unblock = router.history.block({ blockerFn: () => true });
-  const queryClient: QueryClient = createQueryClient(() => void leaveExpiredSession(router, queryClient));
+  const queryClient: QueryClient = createQueryClient(() => endExpiredSession(router, queryClient));
   // Older than the session's staleTime, so a focus refetches it; the shell has
   // been mounted for a while, so mounting here must not.
   queryClient.setQueryData(sessionQuery.queryKey, user, { updatedAt: Date.now() - 120_000 });
@@ -204,14 +201,12 @@ test('an unsaved-changes guard keeps the page and the cached session, and each f
     queryClient.unmount();
     for (const off of screens) off();
     unsubscribe();
-    unblock();
     focusManager.setFocused(undefined);
-    if (!hadDocument) Reflect.deleteProperty(globalThis, 'document');
   }
 
   expect(router.state.location.pathname).toBe('/entries');
   expect(queryClient.getQueryData(sessionQuery.queryKey)).toEqual(user);
-  expect(add.mock.calls.map(([options]) => options.description)).toContain('Your session ended. Sign in again to save your changes.');
+  expect(sessionState.get().ended).toBe(true);
 });
 
 async function fail(error: Error, meta?: MutationOptions['meta']) {

@@ -1,5 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { components } from '../../web/src/lib/api/admin-schema';
+import type { components, operations } from '../../web/src/lib/api/admin-schema';
+import { noteActivity, recordExpiry } from './session-expiry';
 
 export type PasswordRequirements = components['schemas']['PasswordRequirements'];
 
@@ -78,6 +79,7 @@ export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetc
     }
     throw new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
   }
+  noteActivity();
   // A 202 from c.SendStatus carries the status text, or no body at all, whatever
   // Content-Type it claims; a 202 with a JSON body (the two-step sign-in) decodes.
   const noBody = res.status === 202 && ['', 'Accepted'].includes((await res.clone().text()).trim());
@@ -91,10 +93,21 @@ export type Profile = components['schemas']['Profile'];
 
 export const sessionQuery = queryOptions({
   queryKey: ['session'],
-  queryFn: async () => (await api<{ data: Profile }>('/session')).data,
+  queryFn: async () => {
+    const { data } = await api<{ data: Profile }>('/session');
+    if (data.session_expires_at) recordExpiry(data.session_expires_at);
+    return data;
+  },
   retry: false,
   staleTime: 60_000,
 });
+
+// Asks when the session ends without counting as activity, so checking does
+// not keep an idle session alive.
+export async function checkSessionExpiry(): Promise<void> {
+  const { data } = await api<operations['getSessionExpiry']['responses'][200]['content']['application/json']>('/session/expiry');
+  recordExpiry(data.expires_at);
+}
 
 export const passwordRequirementsQuery = queryOptions({
   queryKey: ['password-requirements'],

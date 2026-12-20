@@ -39,6 +39,8 @@ type Profile struct {
 	PasswordChangeDue bool `json:"password_change_due"`
 	// PasswordAgeDays is set only when PasswordChangeDue is true.
 	PasswordAgeDays *int `json:"password_age_days"`
+	// SessionExpiresAt is set only on GET /session for a cookie session.
+	SessionExpiresAt *time.Time `json:"session_expires_at,omitempty"`
 }
 
 // PasswordChangeDue reports whether a password set at changedAt is older than

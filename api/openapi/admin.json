@@ -5854,6 +5854,58 @@
         }
       }
     },
+    "/api/v1/admin/session/expiry": {
+      "get": {
+        "operationId": "getSessionExpiry",
+        "summary": "When the browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. Asking does not count as activity, so the admin can poll it to warn before an idle session ends. Only for the session cookie; tokens get 404",
+        "tags": [
+          "session"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "expires_at"
+                      ],
+                      "properties": {
+                        "expires_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/session/email-change": {
       "get": {
         "operationId": "getEmailChange",
@@ -18569,6 +18621,11 @@
                   "null"
                 ],
                 "description": "Whole days since the password was set; null unless password_change_due is true"
+              },
+              "session_expires_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH."
               }
             },
             "required": [

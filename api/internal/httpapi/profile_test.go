@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -695,5 +696,62 @@ func TestSessionEditsOwnPublishedFollowsCanEditEntry(t *testing.T) {
 		if out.Data.EditsOwnPublished == nil || *out.Data.EditsOwnPublished != tc.want {
 			t.Errorf("%s: edits_own_published = %v, want %v", tc.name, out.Data.EditsOwnPublished, tc.want)
 		}
+	}
+}
+
+// The admin warns before a session ends from this time; a token has no
+// browser session and gets none.
+func TestSessionReportsWhenTheCookieSessionEnds(t *testing.T) {
+	app, pool := newApp(t)
+	editor, _, cookie := passwordUser(t, app, pool, auth.RoleEditor)
+	if _, err := pool.Exec(t.Context(), `UPDATE session_policy SET idle_seconds = 360`); err != nil {
+		t.Fatal(err)
+	}
+	read := func(status int, body []byte) *time.Time {
+		t.Helper()
+		var out struct {
+			Data struct {
+				SessionExpiresAt *time.Time `json:"session_expires_at"`
+			}
+		}
+		if err := json.Unmarshal(body, &out); err != nil || status != http.StatusOK {
+			t.Fatalf("session = %d %s", status, body)
+		}
+		return out.Data.SessionExpiresAt
+	}
+	ends := read(cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", cookie, ""))
+	if ends == nil {
+		t.Fatal("session_expires_at missing for a cookie session")
+	}
+	if left := time.Until(*ends); left < 5*time.Minute || left > 6*time.Minute+5*time.Second {
+		t.Fatalf("session ends in %v, want about 6m", left)
+	}
+	token := scopedToken(t, pool, editor, auth.CapEntriesRead)
+	if ends := read(opsJSON(t, app, http.MethodGet, "/api/v1/admin/session", token, nil)); ends != nil {
+		t.Fatalf("token session_expires_at = %v, want none", ends)
+	}
+
+	// Asking when the session ends must not keep it alive.
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET last_seen_at = now() - interval '2 minutes' WHERE user_id = $1`, editor); err != nil {
+		t.Fatal(err)
+	}
+	status, body := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session/expiry", cookie, "")
+	var out struct {
+		Data struct {
+			ExpiresAt time.Time `json:"expires_at"`
+		}
+	}
+	if err := json.Unmarshal(body, &out); err != nil || status != http.StatusOK {
+		t.Fatalf("expiry = %d %s", status, body)
+	}
+	if left := time.Until(out.Data.ExpiresAt); left < 3*time.Minute+50*time.Second || left > 4*time.Minute+5*time.Second {
+		t.Fatalf("expiry in %v, want about 4m", left)
+	}
+	var idle bool
+	if err := pool.QueryRow(t.Context(), `SELECT last_seen_at < now() - interval '1 minute' FROM admin_sessions WHERE user_id = $1`, editor).Scan(&idle); err != nil || !idle {
+		t.Fatalf("expiry moved last_seen_at (still idle = %v, err %v)", idle, err)
+	}
+	if status, _ := opsJSON(t, app, http.MethodGet, "/api/v1/admin/session/expiry", token, nil); status != http.StatusNotFound {
+		t.Fatalf("token expiry = %d, want 404", status)
 	}
 }

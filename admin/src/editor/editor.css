@@ -1793,3 +1793,37 @@ button.ed-seo-check:focus-visible {
     transition: box-shadow var(--dur-pop) var(--ease-out);
   }
 }
+
+.ed-kept {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--idea-bd);
+  border-radius: var(--r-lg);
+  background: var(--idea-bg);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ed-kept h2 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--idea-fg);
+}
+
+.ed-kept p,
+.ed-kept ul {
+  margin: 0;
+}
+
+.ed-kept ul {
+  padding-inline-start: 1.25em;
+}
+
+.ed-kept-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
