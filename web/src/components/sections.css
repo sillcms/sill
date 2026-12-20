@@ -281,3 +281,86 @@
   max-inline-size: 10rem;
   object-fit: contain;
 }
+
+/* Install command: each command is a code box, readable and selectable with
+   no script. Long commands wrap instead of scrolling, so the box never needs
+   a keyboard stop of its own; the Copy button sits in flow beside the code. */
+.cms-install-intro { margin-block: 0 var(--space-4); }
+
+.cms-install-commands {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cms-install-label {
+  margin-block: 0 var(--space-2);
+  font-weight: 600;
+}
+
+.cms-install-box {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-1);
+  background: var(--color-surface);
+}
+
+.cms-section:is(.cms-section-bg-muted, .cms-section-bg-accent, .cms-section-bg-dark, .cms-cta-accent) .cms-install-box {
+  border-color: currentColor;
+  background: transparent;
+}
+
+.cms-section .cms-install-box pre {
+  flex: 1;
+  min-inline-size: 0;
+  /* The Copy button's height, so the box does not grow when the script adds it. */
+  min-block-size: 2.75rem;
+  align-content: center;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  background: none;
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9375rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.cms-install-box code { font: inherit; }
+
+.cms-copy-button {
+  flex: none;
+  min-inline-size: 4.5rem;
+  min-block-size: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-1);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cms-copy-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+/* The live region is read aloud; the button's own text is what sighted
+   readers see change. */
+.cms-copy-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

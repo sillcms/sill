@@ -1,4 +1,4 @@
-// Page sections in the body editor: the seven types the API accepts (see
+// Page sections in the body editor: the eight types the API accepts (see
 // "Page sections" in docs/reference/api.md), their starter content, and the
 // transactions that add, move, change, duplicate and remove one. A section is
 // one ptSection node holding its stored object, so the editor's own history
@@ -90,6 +90,13 @@ export const SECTION_TYPES: readonly SectionType[] = [
     anchor: 'logos',
     starter: () => ({ heading: '', logos: [] }),
   },
+  {
+    type: 'sectionInstall',
+    label: 'Install command',
+    description: 'A heading and one to five commands, each with a Copy button on the site.',
+    anchor: 'install',
+    starter: () => ({ heading: '', intro: '', commands: [{ label: '', command: '' }] }),
+  },
 ];
 
 export function sectionType(type: unknown): SectionType | undefined {
@@ -113,7 +120,8 @@ function blockText(block: Json): string {
 }
 
 // The visible text of a section in reading order, the fields sectionText in
-// the API reads.
+// the API reads, plus install commands: they are not translated, but a section
+// holding only a command still holds content.
 export function sectionText(s: Json): string[] {
   const out: string[] = [];
   const add = (v: unknown) => {
@@ -157,6 +165,14 @@ export function sectionText(s: Json): string[] {
     case 'sectionLogos':
       add(s.heading);
       objects(s.logos).forEach((l) => add(l.alt));
+      break;
+    case 'sectionInstall':
+      add(s.heading);
+      add(s.intro);
+      objects(s.commands).forEach((c) => {
+        add(c.label);
+        add(c.command);
+      });
       break;
   }
   return out;

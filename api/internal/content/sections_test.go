@@ -99,6 +99,18 @@ func TestSectionSchemas(t *testing.T) {
 		{"logos over limit", `{"_type":"sectionLogos","logos":[` + repeat(logo, MaxSectionLogos+1) + `]}`, "body[0].logos", false},
 		{"logos unknown version", `{"_type":"sectionLogos","schemaVersion":99,"logos":[` + img + `]}`, "", true},
 
+		{"install", `{"_type":"sectionInstall","heading":"Get started","intro":"One step.","commands":[{"label":"Docker","command":"docker compose up"},{"command":"go install ./cmd/sill"}]}`, "", true},
+		{"install at limits", `{"_type":"sectionInstall","commands":[` + repeat(`{"command":"`+strings.Repeat("é", MaxInstallCommand)+`"}`, MaxInstallCommands) + `]}`, "", true},
+		{"install no commands", `{"_type":"sectionInstall","commands":[]}`, "body[0].commands", false},
+		{"install 6 commands", `{"_type":"sectionInstall","commands":[` + repeat(`{"command":"x"}`, MaxInstallCommands+1) + `]}`, "body[0].commands", false},
+		{"install 301 characters", `{"_type":"sectionInstall","commands":[{"command":"x"},{"command":"` + strings.Repeat("x", MaxInstallCommand+1) + `"}]}`, "body[0].commands[1].command", false},
+		{"install newline", `{"_type":"sectionInstall","commands":[{"command":"a\nb"}]}`, "body[0].commands[0].command", false},
+		{"install carriage return", `{"_type":"sectionInstall","commands":[{"command":"a\rb"}]}`, "body[0].commands[0].command", false},
+		{"install blank command", `{"_type":"sectionInstall","commands":[{"label":"L","command":" "}]}`, "body[0].commands[0].command", false},
+		{"install label number", `{"_type":"sectionInstall","commands":[{"label":1,"command":"x"}]}`, "body[0].commands[0].label", false},
+		{"install intro number", `{"_type":"sectionInstall","intro":1,"commands":[{"command":"x"}]}`, "body[0].intro", false},
+		{"install unknown version", `{"_type":"sectionInstall","schemaVersion":99,"shell":"bash","commands":[{"command":"x"}]}`, "", true},
+
 		// A future section type is unknown, like any other unknown block.
 		{"unknown section type", `{"_type":"sectionPricing","plans":[]}`, "body[0]._type", false},
 	}
@@ -195,7 +207,7 @@ func TestBodyNodeLimit(t *testing.T) {
 func TestIsSection(t *testing.T) {
 	for typ, want := range map[string]bool{
 		"sectionHero": true, "sectionColumns": true, "sectionCards": true, "sectionCta": true,
-		"sectionFaq": true, "sectionQuote": true, "sectionLogos": true,
+		"sectionFaq": true, "sectionQuote": true, "sectionLogos": true, "sectionInstall": true,
 		"block": false, "image": false, "sectionPricing": false, "": false,
 	} {
 		if got := IsSection(typ); got != want {
