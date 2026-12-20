@@ -21,9 +21,11 @@ export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: st
     const draft: DraftInput = { base, values: values ?? base, ...(baseVersion !== undefined && { baseVersion }), ...(comments && { comments }) };
     saveDraft(signedOut ? null : browserStorage(), userId, entryId, draft);
   });
+  // A sign-out seen after the session ended clears what was kept; keeping
+  // again puts this tab's text back in its memory only.
   useEffect(() => {
     if (ended) keep();
-  }, [ended]);
+  }, [ended, signedOut]);
 }
 
 // Offers the values kept by useKeepDraftOnSessionEnd when the editor opens

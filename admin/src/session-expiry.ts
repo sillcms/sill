@@ -169,6 +169,21 @@ export const sessionState = {
     else noteEnded();
     for (const l of listeners) l();
   },
+  // Acts once on a sign-out the shared state records: clears the kept drafts
+  // and marks this tab signed out, also when a 401 already ended it as an
+  // expiry before the sign-out marker arrived. True while that sign-out holds.
+  followSignOut(shared: SharedSession, clearDrafts: () => void): boolean {
+    if (shared.signedOutAt <= shared.checkedAt) return false;
+    if (state.signedOut) return true;
+    clearDrafts();
+    if (!state.ended) {
+      sessionState.end(true);
+      return true;
+    }
+    state = { ...state, signedOut: true };
+    for (const l of listeners) l();
+    return true;
+  },
   // False when this tab was not signed out, so two callers finish one sign-in once.
   signedIn(): boolean {
     if (!state.ended) return false;

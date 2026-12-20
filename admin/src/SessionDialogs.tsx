@@ -59,6 +59,14 @@ export function SessionWatch() {
     const tick = () => {
       const shared = readShared();
       const p = phase(shared, Date.now());
+      // Signed out in another tab: the browser keeps no draft, and this tab's
+      // open text goes to this tab's memory only, so signing in here still
+      // offers it but closing or reloading the tab loses it.
+      if (p.kind === 'ended' && sessionState.followSignOut(shared, () => clearAllDrafts(browserStorage()))) {
+        showing.current = false;
+        setRemaining(null);
+        return;
+      }
       if (sessionState.get().ended) {
         showing.current = false;
         setRemaining(null);
@@ -74,12 +82,7 @@ export function SessionWatch() {
         return;
       }
       if (p.kind === 'ended') {
-        // Signed out in another tab: the browser keeps no draft, and this tab's
-        // open text goes to this tab's memory only, so signing in here still
-        // offers it but closing or reloading the tab loses it.
-        const signedOut = shared.signedOutAt > shared.checkedAt;
-        if (signedOut) clearAllDrafts(browserStorage());
-        sessionState.end(signedOut);
+        sessionState.end();
         return;
       }
       if (p.kind === 'recheck') recheck();

@@ -1,7 +1,18 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import { FullStorage } from './storage-fakes';
-import { announcement, CheckBackoff, countdown, noteActivity, noteEnded, noteSignedOut, phase, readShared, recordExpiry, resetOwnSession, RETRY_MAX_MS, WARN_MS, warningRemaining } from './session-expiry';
+import { announcement, CheckBackoff, countdown, noteActivity, noteEnded, noteSignedOut, phase, readShared, recordExpiry, resetOwnSession, RETRY_MAX_MS, sessionState, WARN_MS, warningRemaining } from './session-expiry';
+import { clearAllDrafts, readDraft, saveDraft } from './editor/draft-store';
+import type { EntryFormValues } from './editor/form';
+
+const form: EntryFormValues = {
+  title: 'Saved',
+  slug: 'saved',
+  body: [],
+  seo: { title: '', description: '', canonical: '', robots: '', og_image: '', ai_usage: { search: 'follow', ai_input: 'follow', ai_train: 'follow' } },
+  translation_status: '',
+  cover_media_id: null,
+};
 
 function fresh(): Storage {
   resetOwnSession();
@@ -119,4 +130,27 @@ test('a sign-out is told apart from an expiry', () => {
   noteSignedOut(t0 + 2 * minute, s);
   expect(readShared(s).signedOutAt).toBe(t0 + 2 * minute);
   expect(phase(readShared(s), t0 + 2 * minute).kind).toBe('ended');
+});
+
+test('a sign-out seen after a 401 already ended this tab still clears the drafts kept since', () => {
+  const s = fresh();
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, s);
+  // Another tab signs out; before this tab's next tick, a request here gets a 401.
+  noteSignedOut(t0 + minute, s);
+  sessionState.end();
+  expect(sessionState.get().signedOut).toBe(false);
+  // The editor keeps its unsaved text in the browser for an ordinary expiry.
+  saveDraft(s, 'u1', 'e1', { base: form, values: { ...form, title: 'Unsaved' } }, t0 + minute);
+  let clears = 0;
+  const clear = () => {
+    clears++;
+    clearAllDrafts(s);
+  };
+  expect(sessionState.followSignOut(readShared(s), clear)).toBe(true);
+  expect(sessionState.get()).toMatchObject({ ended: true, signedOut: true });
+  expect(readDraft(s, 'u1', 'e1', t0 + minute)).toBeNull();
+  // Once acted on, later ticks leave memory alone.
+  expect(sessionState.followSignOut(readShared(s), clear)).toBe(true);
+  expect(clears).toBe(1);
+  sessionState.signedIn();
 });
