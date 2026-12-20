@@ -11735,6 +11735,69 @@
         }
       }
     },
+    "/api/v1/admin/entries/{id}/live-preview": {
+      "put": {
+        "operationId": "putLivePreview",
+        "summary": "Send the editor's unsaved fields for the live preview",
+        "description": "Needs a browser session, entries:read and the right to edit the entry (entries:edit_own on your own entry or entries:edit_any). Takes the same body as an entry update and saves nothing: the fields stay in server memory for 30 minutes after the last send and open only while the session that sent them is signed in. The same session and entry keep one token, so the preview frame reloads at the same address. A personal or OAuth token answers 403.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LivePreview"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/releases": {
       "get": {
         "operationId": "listReleases",
@@ -19120,6 +19183,28 @@
           "revoked_at",
           "status"
         ]
+      },
+      "LivePreview": {
+        "type": "object",
+        "required": [
+          "token",
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Starts with lp_. Identifies the draft to the renderer."
+          },
+          "url": {
+            "type": "string",
+            "description": "The site address that draws the draft in the active theme"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "CreatedPreviewLink": {
         "allOf": [

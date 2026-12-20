@@ -1,17 +1,26 @@
 ---
 // A share link's page: the entry's working copy, unpublished draft included,
 // drawn with the active theme. Served only in server mode, at /preview/<token>/.
+// A live preview token (lp_) draws the editor's unsaved fields instead, inside
+// the editor's preview pane.
 import { languages, previewEntry, siteSettings } from "../lib/cms";
 import { withGlobals } from "../lib/globals";
 import { getTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 
-const [preview, langs, settings] = await Promise.all([previewEntry(Astro.params.token ?? ""), languages(), siteSettings()]);
+const token = Astro.params.token ?? "";
+const live = token.startsWith("lp_");
+const [found, langs, settings] = await Promise.all([previewEntry(token), languages(), siteSettings()]);
+// A live preview's draft is dropped when its session ends, so for it "not found"
+// means the editor signed out or the draft was replaced: the sign-in prompt fits.
+const preview = live && found.state === "not-found" ? ({ state: "signed-out" } as const) : found;
 Astro.response.headers.set("Cache-Control", "private, no-store");
 Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
 Astro.response.headers.set("Referrer-Policy", "no-referrer");
 if (preview.state === "expired") Astro.response.status = 410;
 if (preview.state === "not-found") Astro.response.status = 404;
+if (preview.state === "signed-out") Astro.response.status = 401;
+if (preview.state === "forbidden") Astro.response.status = 403;
 
 const theme = getTheme();
 const ThemeLayout = theme.Layout;
@@ -40,6 +49,7 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
     <title slot="head">{entry.title}</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
+    {live && <script slot="head" type="text/javascript" src="/live-preview.js"></script>}
     <EntryTemplate entry={entry} langs={langs} settings={settings} />
   </ThemeLayout>
 ) : preview.state === "expired" ? (
@@ -49,6 +59,24 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
     <main>
       <h1>This preview link has expired</h1>
       <p>Ask the person who shared it for a new link.</p>
+    </main>
+  </ThemeLayout>
+) : preview.state === "signed-out" ? (
+  <ThemeLayout lang={lang} langs={langs} settings={settings}>
+    <title slot="head">Sign in to see this preview</title>
+    <meta slot="head" name="robots" content="noindex, nofollow" />
+    <main>
+      <h1>Sign in to see this preview</h1>
+      <p>Your session has ended. Sign in to the admin again to see your changes here.</p>
+    </main>
+  </ThemeLayout>
+) : preview.state === "forbidden" ? (
+  <ThemeLayout lang={lang} langs={langs} settings={settings}>
+    <title slot="head">You can no longer preview this entry</title>
+    <meta slot="head" name="robots" content="noindex, nofollow" />
+    <main>
+      <h1>You can no longer preview this entry</h1>
+      <p>Your account no longer has the right to edit it. Close the preview, or ask an administrator for access.</p>
     </main>
   </ThemeLayout>
 ) : (

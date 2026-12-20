@@ -15,6 +15,7 @@ import {
   MessageSquare,
   MessageSquareShare,
   MessageSquareX,
+  MonitorSmartphone,
   MoreHorizontal,
   PanelRight,
   Save,
@@ -55,6 +56,7 @@ import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { ScheduledChange } from './ScheduledChange';
+import { LivePreview } from './LivePreview';
 import { SharePreviewDialog } from './ShareLink';
 import { AddToReleaseDialog } from './AddToRelease';
 import { type PanelTab, SidePanel } from './SidePanel';
@@ -65,6 +67,7 @@ import {
   canEditBody,
   canPickTags,
   canPublish,
+  canLivePreview,
   canSharePreview,
   canSchedule,
   entryStage,
@@ -90,6 +93,7 @@ export function EntryEditor({
   onReload,
   embedded = false,
   openSeo = false,
+  startLivePreview = false,
 }: {
   entry: Entry;
   onReload: (fresh?: Entry) => void;
@@ -97,12 +101,15 @@ export function EntryEditor({
   embedded?: boolean;
   // Start with the SEO tab showing, even when the editor last closed the panel.
   openSeo?: boolean;
+  // Start with the live preview showing, where the caller may use it.
+  startLivePreview?: boolean;
 }) {
   const queryClient = useQueryClient();
   const versioned = supportsVersions(entry);
   const session = useQuery(sessionQuery);
   const site = useQuery(siteQuery);
   const publisher = session.data ? canPublish(entry, session.data) : false;
+  const livePreviewAllowed = session.data ? canLivePreview(entry, session.data) : false;
   const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
   const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
   const timeZonePhrase = site.data?.timezone ? 'the site time zone' : session.data?.time_zone ? 'your time zone' : 'the browser time zone';
@@ -124,6 +131,7 @@ export function EntryEditor({
   const bodyEditorRef = useRef<BodyEditorHandle>(null);
   const [sending, setSending] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [livePreview, setLivePreview] = useState(startLivePreview);
   const [releasing, setReleasing] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
@@ -676,6 +684,12 @@ export function EntryEditor({
           <Eye size={16} aria-hidden />
           <span className="ed-top-label">Preview</span>
         </Button>
+        {livePreviewAllowed && (
+          <Button className="ed-top-live" aria-pressed={livePreview} onClick={() => setLivePreview((on) => !on)}>
+            <MonitorSmartphone size={16} aria-hidden />
+            <span className="ed-top-label">Live preview</span>
+          </Button>
+        )}
         {actions.decideButtons && (
           <>
             <Button className="ed-top-decide ed-top-request" onClick={() => setRequesting(true)}>
@@ -715,7 +729,7 @@ export function EntryEditor({
         )}
       </PageSlot>
 
-      <div className="ed" data-panel={panelOpen ? 'open' : 'closed'} data-embedded={embedded || undefined}>
+      <div className="ed" data-panel={panelOpen ? 'open' : 'closed'} data-live={livePreview || undefined} data-embedded={embedded || undefined}>
         <form className="ed-main" onSubmit={saveNow} noValidate aria-labelledby="entry-heading">
           <div className="ed-doc">
             <h1 id="entry-heading" className="visually-hidden">
@@ -813,6 +827,18 @@ export function EntryEditor({
             {!versioned && <p className="ed-muted ed-note">Autosave is off until the server tracks entry versions. Ctrl+S (⌘S) saves.</p>}
           </div>
         </form>
+
+        {livePreview && livePreviewAllowed && (
+          <LivePreview
+            entryId={entry.id}
+            changes={changes}
+            read={() => {
+              const values = getValues();
+              return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;
+            }}
+            onClose={() => setLivePreview(false)}
+          />
+        )}
 
         <SidePanel
           entry={entry}

@@ -7,6 +7,7 @@ import {
   canPickTags,
   canPublish,
   canSchedule,
+  canLivePreview,
   canSharePreview,
   entryStage,
   fileName,
@@ -78,6 +79,20 @@ describe('robots', () => {
     expect(withNoindex('nofollow', true)).toBe('noindex, nofollow');
     expect(withNoindex('noindex, nofollow', false)).toBe('nofollow');
     expect(withNoindex('noindex', false)).toBe('');
+  });
+});
+
+describe('canLivePreview', () => {
+  test('follows the live preview API: entries:read and the right to edit this entry', () => {
+    expect(canLivePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', ...holder('editor') })).toBe(true);
+    expect(canLivePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', ...holder('author') })).toBe(true);
+    expect(canLivePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', ...holder('author') })).toBe(false);
+    expect(canLivePreview({ author_id: 'u1', status: 'published' }, { id: 'u1', ...holder('contributor') })).toBe(false);
+  });
+
+  test('a token without entries:read gets no toggle, even with edit rights', () => {
+    const me = { id: 'u1', capabilities: ['entries:edit_any'], edits_own_published: true };
+    expect(canLivePreview({ author_id: 'u1', status: 'draft' }, me)).toBe(false);
   });
 });
 
