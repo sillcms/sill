@@ -1,0 +1,41 @@
+/* The banner keeps one line so the sticky top bar can sit right below it. */
+.shell-viewas {
+  --viewas-h: 44px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  block-size: var(--viewas-h);
+  padding: 0 var(--sp-20);
+  padding-left: max(var(--sp-20), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--sp-20), env(safe-area-inset-right, 0px));
+  box-sizing: border-box;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-bottom: 1px solid var(--warn-bd);
+  font-weight: 600;
+}
+
+.shell-viewas-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-main:has(> .shell-viewas) .shell-top {
+  top: 44px;
+}
+
+html:has(.shell-viewas) {
+  scroll-padding-top: calc(44px + 56px);
+}
+
+@media (max-width: 767px) {
+  .shell-viewas {
+    padding-inline: var(--sp-12);
+  }
+}

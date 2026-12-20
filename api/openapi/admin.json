@@ -10881,7 +10881,83 @@
         }
       }
     },
-    "/api/v1/admin/users/{id}/deactivate": {
+"/api/v1/admin/users/{id}/impersonate": {
+      "post": {
+        "operationId": "startImpersonation",
+        "summary": "View the admin as another user",
+        "description": "Switches the calling browser session to the user's permissions until Exit, sign-out, 30 minutes or the user's deactivation. Administrators only (users:manage and the administrator role), from a browser session: a token gets 403. Refused (422) for yourself, another administrator, a deactivated user or an empty reason; 409 when the session already views as someone. The user's login history, sessions and last active time are not touched.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why you are viewing as this user; required."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Impersonation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+        "/api/v1/admin/users/{id}/deactivate": {
       "post": {
         "operationId": "deactivateUser",
         "summary": "Deactivate a user",
@@ -13140,7 +13216,99 @@
         }
       }
     },
-    "/api/v1/admin/sessions": {
+"/api/v1/admin/impersonation": {
+      "delete": {
+        "operationId": "endImpersonation",
+        "summary": "Exit viewing as another user",
+        "description": "Returns the calling browser session to the administrator who started the impersonation, with no sign-in. 404 when the session is not viewing as anyone; a token gets 403.",
+        "tags": [
+          "users"
+        ],
+        "responses": {
+          "200": {
+            "description": "Ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Impersonation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/impersonations": {
+      "get": {
+        "operationId": "listImpersonations",
+        "summary": "List active and past impersonations",
+        "description": "Newest first: who viewed as whom, why, when it started and when and how it ended. Needs users:manage from a browser session; a token gets 403.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Impersonation"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+        "/api/v1/admin/sessions": {
       "get": {
         "operationId": "listSessions",
         "summary": "List the signed-in user's active sessions",
@@ -17126,7 +17294,8 @@
               "id": {"type": ["string", "null"], "format": "uuid", "description": "null once the user is deleted"},
               "name": {"type": "string", "description": "The user's display name, or their name when they have not set one."},
               "agent": {"type": "string", "description": "The API token or OAuth app the change was made with; absent for a change made in the admin."},
-              "avatar_url": {"type": "string", "description": "Site path of the user's profile photo; absent when they have none."}
+              "avatar_url": {"type": "string", "description": "Site path of the user's profile photo; absent when they have none."},
+              "impersonator": {"$ref": "#/components/schemas/Impersonator", "description": "Absent unless an administrator made the change while viewing as this user."}
             }
           },
           "created_by": {
@@ -17633,7 +17802,98 @@
           "slug"
         ]
       },
-      "Revision": {
+"Impersonation": {
+        "type": "object",
+        "description": "An administrator viewing the admin as another user. Names are copies taken at the start.",
+        "required": [
+          "id",
+          "administrator_id",
+          "administrator_name",
+          "target_id",
+          "target_name",
+          "reason",
+          "started_at",
+          "expires_at",
+          "ended_at",
+          "end_cause",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "administrator_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "administrator_name": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "30 minutes after the start."
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "end_cause": {
+            "type": "string",
+            "enum": [
+              "",
+              "exit",
+              "sign_out",
+              "timeout",
+              "target_disabled"
+            ],
+            "description": "Empty while active."
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Impersonator": {
+        "type": "object",
+        "description": "The administrator who made a change while viewing the admin as its user.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "null once the user is deleted"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+            "Revision": {
         "type": "object",
         "properties": {
           "id": {
@@ -17679,6 +17939,10 @@
             "type": "string",
             "enum": ["person", "agent"],
             "description": "agent when that save used an API token or OAuth app."
+          },
+          "impersonator": {
+            "$ref": "#/components/schemas/Impersonator",
+            "description": "Absent unless an administrator made the save while viewing as its author."
           }
         },
         "required": [
@@ -19077,6 +19341,17 @@
               "failed"
             ]
           },
+          "impersonator": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployActor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The administrator who made the change while viewing the admin as actor; null otherwise."
+          },
           "actor": {
             "oneOf": [
               {
@@ -19414,6 +19689,17 @@
                   "null"
                 ],
                 "description": "Whole days since the password was set; null unless password_change_due is true"
+              },
+              "impersonation": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Impersonation"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Set while an administrator views the admin as this user through the calling session."
               }
             },
             "required": [

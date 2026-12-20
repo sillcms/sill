@@ -106,6 +106,16 @@ type UpdatedBy struct {
 	Name      string     `json:"name"`
 	Agent     string     `json:"agent,omitempty"`
 	AvatarURL *string    `json:"avatar_url,omitempty"`
+	// Impersonator is the administrator who made the change while viewing
+	// the admin as this user; the entry audit fields set it.
+	Impersonator *Impersonator `json:"impersonator,omitempty"`
+}
+
+// Impersonator is the administrator behind a change made while viewing the
+// admin as another user.
+type Impersonator struct {
+	ID   *uuid.UUID `json:"id"`
+	Name string     `json:"name"`
 }
 
 // EntryPage is one page of an admin entry list with the counts its filter

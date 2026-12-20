@@ -12,6 +12,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 )
 
 type Revision struct {
@@ -30,6 +31,9 @@ type Revision struct {
 	AuthorName string `json:"author_name"`
 	Note       string `json:"note"`
 	ActorType  string `json:"actor_type"`
+	// Impersonator is the administrator who made the save while viewing the
+	// admin as its author, or null.
+	Impersonator *Impersonator `json:"impersonator,omitempty"`
 }
 
 // Actor types a revision records.
@@ -39,11 +43,26 @@ const (
 )
 
 // revisionCols reads a revision joined with its author as users u.
+// and with its impersonator as users iu (revisionFrom).
 const revisionCols = `r.id, r.entry_id, r.title, r.slug, r.status, r.author_id, r.created_at,
-	coalesce(nullif(u.display_name, ''), u.name, ''), r.note, r.actor_type`
+	coalesce(nullif(u.display_name, ''), u.name, ''), r.note, r.actor_type,
+	iu.id, coalesce(nullif(iu.display_name, ''), iu.name, '')`
+
+const revisionFrom = ` FROM entry_revisions r LEFT JOIN users u ON u.id = r.author_id
+	LEFT JOIN users iu ON iu.id = r.impersonator_id`
 
 func scanRevisionFields(r *Revision) []any {
-	return []any{&r.ID, &r.EntryID, &r.Title, &r.Slug, &r.Status, &r.AuthorID, &r.CreatedAt, &r.AuthorName, &r.Note, &r.ActorType}
+	r.Impersonator = &Impersonator{}
+	return []any{&r.ID, &r.EntryID, &r.Title, &r.Slug, &r.Status, &r.AuthorID, &r.CreatedAt, &r.AuthorName, &r.Note, &r.ActorType,
+		&r.Impersonator.ID, &r.Impersonator.Name}
+}
+
+// dropEmptyImpersonator clears the impersonator scanRevisionFields prepared
+// when the revision has none.
+func dropEmptyImpersonator(r *Revision) {
+	if r.Impersonator != nil && r.Impersonator.ID == nil {
+		r.Impersonator = nil
+	}
 }
 
 func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in Input, editor *auth.User) error {
@@ -63,9 +82,10 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO entry_revisions
-		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, id, before.ID, before.Title,
-		before.Slug, before.Status, before.Body, before.SEO, authorID, *in.revisionNote(false), actorType); err != nil {
+		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type, impersonator_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, id, before.ID, before.Title,
+		before.Slug, before.Status, before.Body, before.SEO, authorID, *in.revisionNote(false), actorType,
+		deploy.ImpersonatorFrom(ctx)); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM entry_revisions WHERE id IN (
@@ -81,8 +101,7 @@ func jsonEqual(a, b json.RawMessage) bool {
 }
 
 func (s *Store) ListRevisions(ctx context.Context, entryID uuid.UUID) ([]Revision, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+revisionCols+`
-		FROM entry_revisions r LEFT JOIN users u ON u.id = r.author_id
+	rows, err := s.pool.Query(ctx, `SELECT `+revisionCols+revisionFrom+`
 		WHERE r.entry_id = $1 ORDER BY r.created_at DESC, r.id DESC`, entryID)
 	if err != nil {
 		return nil, err
@@ -94,6 +113,7 @@ func (s *Store) ListRevisions(ctx context.Context, entryID uuid.UUID) ([]Revisio
 		if err := rows.Scan(scanRevisionFields(&r)...); err != nil {
 			return nil, err
 		}
+		dropEmptyImpersonator(&r)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -101,10 +121,10 @@ func (s *Store) ListRevisions(ctx context.Context, entryID uuid.UUID) ([]Revisio
 
 func (s *Store) GetRevision(ctx context.Context, entryID, revisionID uuid.UUID) (Revision, error) {
 	var r Revision
-	err := s.pool.QueryRow(ctx, `SELECT `+revisionCols+`, r.body, r.seo
-		FROM entry_revisions r LEFT JOIN users u ON u.id = r.author_id
+	err := s.pool.QueryRow(ctx, `SELECT `+revisionCols+`, r.body, r.seo`+revisionFrom+`
 		WHERE r.entry_id = $1 AND r.id = $2`, entryID, revisionID).Scan(
 		append(scanRevisionFields(&r), &r.Body, &r.SEO)...)
+	dropEmptyImpersonator(&r)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}

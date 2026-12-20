@@ -39,6 +39,9 @@ type Profile struct {
 	PasswordChangeDue bool `json:"password_change_due"`
 	// PasswordAgeDays is set only when PasswordChangeDue is true.
 	PasswordAgeDays *int `json:"password_age_days"`
+	// Impersonation is set while an administrator views the admin as this
+	// user through the calling session.
+	Impersonation *Impersonation `json:"impersonation"`
 }
 
 // PasswordChangeDue reports whether a password set at changedAt is older than

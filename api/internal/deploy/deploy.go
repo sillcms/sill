@@ -52,6 +52,9 @@ type RetryRun struct {
 	Kind    string     `json:"kind"`
 	ActorID *uuid.UUID `json:"actor_id"`
 	Summary string     `json:"summary"`
+	// ImpersonatorID is the administrator who asked for the retry while
+	// viewing as ActorID.
+	ImpersonatorID *uuid.UUID `json:"impersonator_id,omitempty"`
 }
 
 func (StaticDeployArgs) Kind() string { return "static_deploy" }
@@ -170,6 +173,9 @@ type Change struct {
 	Kind    string
 	ActorID *uuid.UUID
 	Summary string
+	// ImpersonatorID is the administrator who made the write while viewing
+	// the admin as ActorID; nil otherwise.
+	ImpersonatorID *uuid.UUID
 }
 
 // PublicChangeNotifier is told, inside the writing transaction, which publish
@@ -270,9 +276,13 @@ func RecordPublicChangeTx(ctx context.Context, tx pgx.Tx, tags []string, changes
 }
 
 // RecordChangeTx records a change in the writing transaction.
+// A change that does not name its impersonator takes the one in ctx.
 func RecordChangeTx(ctx context.Context, tx pgx.Tx, change Change) error {
-	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary)
-		VALUES ($1, $2, $3)`, change.Kind, change.ActorID, change.Summary)
+	if change.ImpersonatorID == nil {
+		change.ImpersonatorID = ImpersonatorFrom(ctx)
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, impersonator_id)
+		VALUES ($1, $2, $3, $4)`, change.Kind, change.ActorID, change.Summary, change.ImpersonatorID)
 	return err
 }
 
@@ -357,7 +367,7 @@ func (n *Notifier) TriggerTx(ctx context.Context, tx pgx.Tx, change Change) erro
 // RetryTx queues change as a run of its own in tx. The worker records it as
 // one history row with exactly this kind, actor and summary.
 func (n *Notifier) RetryTx(ctx context.Context, tx pgx.Tx, change Change) error {
-	retry := &RetryRun{ID: uuid.New(), Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary}
+	retry := &RetryRun{ID: uuid.New(), Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary, ImpersonatorID: change.ImpersonatorID}
 	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual", Retry: retry}, nil)
 	return err
 }
@@ -457,13 +467,14 @@ func notifyDeploy(ctx context.Context, pool *pgxpool.Pool, id int64, status stri
 // startedRun is a deploy run recorded as running, with the pending work it
 // drained or recovered from an interrupted attempt.
 type startedRun struct {
-	id           int64
-	tags         []payloadTag
-	changedAt    time.Time
-	changes      []pendingChange
-	actorID      *uuid.UUID
-	summary      string
-	addressPurge bool
+	id             int64
+	tags           []payloadTag
+	changedAt      time.Time
+	changes        []pendingChange
+	actorID        *uuid.UUID
+	impersonatorID *uuid.UUID
+	summary        string
+	addressPurge   bool
 }
 
 // payloadTag is one drained tag with the values a retry restores.
@@ -490,11 +501,12 @@ type runPayload struct {
 }
 
 type payloadChange struct {
-	ID      int64      `json:"id"`
-	Kind    string     `json:"kind"`
-	ActorID *uuid.UUID `json:"actor_id"`
-	Summary string     `json:"summary"`
-	At      time.Time  `json:"at"`
+	ID             int64      `json:"id"`
+	Kind           string     `json:"kind"`
+	ActorID        *uuid.UUID `json:"actor_id"`
+	ImpersonatorID *uuid.UUID `json:"impersonator_id,omitempty"`
+	Summary        string     `json:"summary"`
+	At             time.Time  `json:"at"`
 }
 
 // interruptedReason is the failure_reason of a run whose worker stopped
@@ -568,7 +580,7 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 			recoveredTags = append(recoveredTags, payload.Tags...)
 			for _, c := range payload.Changes {
 				recoveredChanges = append(recoveredChanges, pendingChange{
-					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary},
+					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, ImpersonatorID: c.ImpersonatorID},
 					id:     c.ID,
 					at:     c.At,
 				})
@@ -587,14 +599,15 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 		}
 		desc := describeRun(job.Args.Reason, r.changes, r.tags)
 		r.actorID = desc.ActorID
+		r.impersonatorID = desc.ImpersonatorID
 		r.summary = desc.Summary
 		payload, err := json.Marshal(newRunPayload(r))
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, summary, job_id, payload)
-			VALUES ('running', $1, $2, $3, $4, $5) RETURNING id`,
-			buildsStatic, desc.Kind, desc.Summary, jobID, payload).Scan(&r.id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, summary, job_id, payload, impersonator_id)
+			VALUES ('running', $1, $2, $3, $4, $5, $6) RETURNING id`,
+			buildsStatic, desc.Kind, desc.Summary, jobID, payload, desc.ImpersonatorID).Scan(&r.id); err != nil {
 			return err
 		}
 		if w.drainHook != nil {
@@ -617,7 +630,7 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 // work, which stays with the jobs that queued it. The payload lets a later run
 // mark this one failed if its worker dies; it holds no work to take over.
 func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int64, buildsStatic bool) (startedRun, error) {
-	r := startedRun{actorID: retry.ActorID, summary: retry.Summary}
+	r := startedRun{actorID: retry.ActorID, impersonatorID: retry.ImpersonatorID, summary: retry.Summary}
 	payload, err := json.Marshal(newRunPayload(r))
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
@@ -646,9 +659,9 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 				return err
 			}
 		}
-		return tx.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, summary, job_id, payload, actor_id)
-			VALUES ('running', $1, $2, $3, $4, $5, $6) RETURNING id`,
-			buildsStatic, retry.Kind, retry.Summary, jobID, payload, actor).Scan(&r.id)
+		return tx.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, summary, job_id, payload, actor_id, impersonator_id)
+			VALUES ('running', $1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+			buildsStatic, retry.Kind, retry.Summary, jobID, payload, actor, retry.ImpersonatorID).Scan(&r.id)
 	})
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
@@ -665,7 +678,7 @@ func newRunPayload(r startedRun) runPayload {
 	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge}
 	for _, c := range r.changes {
 		p.Changes = append(p.Changes, payloadChange{
-			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, At: c.at,
+			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at,
 		})
 	}
 	return p
@@ -745,13 +758,13 @@ func drainPendingTagsTx(ctx context.Context, tx pgx.Tx) ([]payloadTag, error) {
 
 // drainPendingChangesTx takes every pending change in the order it was written.
 func drainPendingChangesTx(ctx context.Context, tx pgx.Tx) ([]pendingChange, error) {
-	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at`)
+	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at, impersonator_id`)
 	if err != nil {
 		return nil, fmt.Errorf("drain publish changes: %w", err)
 	}
 	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingChange, error) {
 		var c pendingChange
-		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at)
+		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at, &c.ImpersonatorID)
 		return c, err
 	})
 	if err != nil {
@@ -836,7 +849,7 @@ func describeRun(reason string, changes []pendingChange, tags []payloadTag) Chan
 	if kind == "" {
 		kind = KindPublish
 	}
-	run := Change{Kind: kind, ActorID: newest.ActorID, Summary: newest.Summary}
+	run := Change{Kind: kind, ActorID: newest.ActorID, ImpersonatorID: newest.ImpersonatorID, Summary: newest.Summary}
 	if run.Summary == "" {
 		run.Summary = countSummary(len(changes))
 		return run
@@ -929,8 +942,8 @@ func restoreChangesTx(ctx context.Context, tx pgx.Tx, changes []pendingChange) e
 				actorID = nil
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at)
-			VALUES ($1, $2, $3, $4, $5)`, c.id, c.Kind, actorID, c.Summary, c.at); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at, impersonator_id)
+			VALUES ($1, $2, $3, $4, $5, $6)`, c.id, c.Kind, actorID, c.Summary, c.at, c.ImpersonatorID); err != nil {
 			return err
 		}
 	}

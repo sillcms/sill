@@ -63,6 +63,7 @@ import { cx } from '../ui/cx';
 import { Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../ui/Menu';
 import { Popover, Tooltip } from '../ui/Overlay';
 import { CommandPalette } from './CommandPalette';
+import { ImpersonationBanner } from './ImpersonationBanner';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import './shell.css';
 
@@ -174,6 +175,7 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
             </BaseDialog.Portal>
           </BaseDialog.Root>
           <div className="shell-main">
+            {user.impersonation && <ImpersonationBanner impersonation={user.impersonation} />}
             <header className="shell-top">
               <IconButton
                 label={sidebar === 'slim' ? 'Expand sidebar' : 'Collapse sidebar'}

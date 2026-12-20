@@ -2841,6 +2841,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/users/{id}/impersonate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * View the admin as another user
+         * @description Switches the calling browser session to the user's permissions until Exit, sign-out, 30 minutes or the user's deactivation. Administrators only (users:manage and the administrator role), from a browser session: a token gets 403. Refused (422) for yourself, another administrator, a deactivated user or an empty reason; 409 when the session already views as someone. The user's login history, sessions and last active time are not touched.
+         */
+        post: operations["startImpersonation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users/{id}/deactivate": {
         parameters: {
             query?: never;
@@ -3488,6 +3508,46 @@ export interface paths {
         put?: never;
         /** Complete a password sign-in with an authenticator or recovery code; rotates the pending session cookie */
         post: operations["completeTwoFactorLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/impersonation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Exit viewing as another user
+         * @description Returns the calling browser session to the administrator who started the impersonation, with no sign-in. 404 when the session is not viewing as anyone; a token gets 403.
+         */
+        delete: operations["endImpersonation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/impersonations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List active and past impersonations
+         * @description Newest first: who viewed as whom, why, when it started and when and how it ended. Needs users:manage from a browser session; a token gets 403.
+         */
+        get: operations["listImpersonations"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4621,6 +4681,8 @@ export interface components {
                 agent?: string;
                 /** @description Site path of the user's profile photo; absent when they have none. */
                 avatar_url?: string;
+                /** @description Absent unless an administrator made the change while viewing as this user. */
+                impersonator?: components["schemas"]["Impersonator"];
             };
             /** @description Admin entry detail only, who created the entry; absent when unknown. */
             created_by?: components["schemas"]["EntryActor"];
@@ -4908,6 +4970,42 @@ export interface components {
             lang: string;
             slug: string;
         };
+        /** @description An administrator viewing the admin as another user. Names are copies taken at the start. */
+        Impersonation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            administrator_id: string;
+            administrator_name: string;
+            /** Format: uuid */
+            target_id: string;
+            target_name: string;
+            reason: string;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description 30 minutes after the start.
+             */
+            expires_at: string;
+            /** Format: date-time */
+            ended_at: string | null;
+            /**
+             * @description Empty while active.
+             * @enum {string}
+             */
+            end_cause: "" | "exit" | "sign_out" | "timeout" | "target_disabled";
+            active: boolean;
+        };
+        /** @description The administrator who made a change while viewing the admin as its user. */
+        Impersonator: {
+            /**
+             * Format: uuid
+             * @description null once the user is deleted
+             */
+            id: string | null;
+            name: string;
+        };
         /** @description List responses omit body and seo */
         Revision: {
             /** Format: uuid */
@@ -4932,6 +5030,8 @@ export interface components {
              * @enum {string}
              */
             actor_type: "person" | "agent";
+            /** @description Absent unless an administrator made the save while viewing as its author. */
+            impersonator?: components["schemas"]["Impersonator"];
         };
         /** @description A user who changed an entry. */
         EntryActor: {
@@ -5378,6 +5478,8 @@ export interface components {
             kind: "unknown" | "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
             /** @enum {string} */
             status: "running" | "succeeded" | "failed";
+            /** @description The administrator who made the change while viewing the admin as actor; null otherwise. */
+            impersonator?: components["schemas"]["DeployActor"] | null;
             /** @description Null for a system change, a write not named yet, or a user since deleted. */
             actor: components["schemas"]["DeployActor"] | null;
             /** @description What changed in this run; empty on rows recorded before summaries were. */
@@ -5475,6 +5577,8 @@ export interface components {
             password_change_due: boolean;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
+            /** @description Set while an administrator views the admin as this user through the calling session. */
+            impersonation?: components["schemas"]["Impersonation"] | null;
         };
         ProfileInput: {
             name?: string;
@@ -12846,6 +12950,44 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    startImpersonation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Why you are viewing as this user; required. */
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Started */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Impersonation"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     deactivateUser: {
         parameters: {
             query?: never;
@@ -14155,6 +14297,61 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    endImpersonation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Impersonation"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listImpersonations: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Impersonation"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };
