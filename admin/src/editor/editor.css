@@ -36,9 +36,18 @@
   background: var(--bg);
 }
 
+.shell:has(.ed[data-focus]) > .shell-side,
+.shell:has(.ed[data-focus]) .shell-top {
+  display: none;
+}
+
 .ed[data-focus] .ed-main {
   width: 100%;
   padding: max(48px, env(safe-area-inset-top)) 24px max(120px, env(safe-area-inset-bottom));
+}
+
+.ed[data-focus] > :not(.ed-main, .ed-focus-bar) {
+  display: none;
 }
 
 .ed[data-focus] .ed-doc {

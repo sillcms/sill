@@ -233,11 +233,11 @@ export function EntryEditor({
 
   const autosave = useAutosave(versioned && !conflict, isDirty, saving, changes, () => void saver.save(true));
 
-  const toggleFocusMode = useEffectEvent((enabled?: boolean) => {
+  const toggleFocusMode = useCallback((enabled?: boolean) => {
     const next = enabled ?? !focusMode;
     setFocusMode(next);
     if (session.data) writeFocusMode(session.data.id, next);
-  });
+  }, [focusMode, session.data]);
   useEffect(() => {
     if (session.data) setFocusMode(readFocusMode(session.data.id));
   }, [session.data]);
@@ -262,14 +262,14 @@ export function EntryEditor({
     }
   });
   useEffect(() => {
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     const toggle = () => toggleFocusMode();
     window.addEventListener(FOCUS_MODE_EVENT, toggle);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener(FOCUS_MODE_EVENT, toggle);
     };
-  }, []);
+  }, [toggleFocusMode]);
 
   // Publishing and preview act on the stored entry, so edits are saved first,
   // and a save that did not land stops the action. Resolves with the version
@@ -804,15 +804,15 @@ export function EntryEditor({
                 {errors.title.message}
               </p>
             )}
-            {!focusMode && <Details
+            <Details
               entry={entry}
               slugHelp={slugFollows ? 'Follows the title until you edit it.' : 'Part of the page address.'}
               onSlugEdit={() => setSlugFollows(false)}
               onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
               canPickTags={session.data ? canPickTags(session.data) : false}
               onCoverPick={setPickedCover}
-            />}
-            {!focusMode && <hr className="ed-hr" />}
+            />
+            <hr className="ed-hr" />
             <span id="body-label" className="visually-hidden">
               Body
             </span>
@@ -846,7 +846,7 @@ export function EntryEditor({
           </div>
         </form>
 
-        {!focusMode && <SidePanel
+        <SidePanel
           entry={entry}
           pickedCover={pickedCover}
           tab={tab}
@@ -869,7 +869,7 @@ export function EntryEditor({
           onBeforeTranslate={flush}
           onMarkUpToDate={() => alignTranslation.mutate()}
           markingUpToDate={alignTranslation.isPending || conflict}
-        />}
+        />
 
         {focusMode && <div className="ed-focus-bar" data-visible={focusBar || undefined} onMouseLeave={() => setFocusBar(false)} role="status">
           <span>{saving || isDirty ? 'Saving…' : 'Saved'}</span>
