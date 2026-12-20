@@ -2,6 +2,30 @@
 import '../test-dom';
 import { expect, test } from 'bun:test';
 
+async function focusBarOn(touchPoints: number) {
+  const css = await Bun.file(new URL('editor.css', import.meta.url)).text();
+  Object.defineProperty(window.navigator, 'maxTouchPoints', { value: touchPoints, configurable: true });
+  const style = document.createElement('style');
+  style.textContent = css;
+  document.head.append(style);
+  document.body.innerHTML = `<div class="ed" data-focus><div class="ed-focus-bar"><button type="button">Exit</button></div></div>`;
+  const bar = document.querySelector('.ed-focus-bar');
+  if (!(bar instanceof HTMLElement)) throw new Error('missing focus bar');
+  const shown = { opacity: getComputedStyle(bar).opacity, pointerEvents: getComputedStyle(bar).pointerEvents };
+  style.remove();
+  document.body.replaceChildren();
+  return shown;
+}
+
+test('the focus mode exit bar stays visible and tappable on a touch screen', async () => {
+  try {
+    expect(await focusBarOn(5)).toEqual({ opacity: '1', pointerEvents: 'auto' });
+    expect(await focusBarOn(0)).toEqual({ opacity: '0', pointerEvents: 'none' });
+  } finally {
+    Object.defineProperty(window.navigator, 'maxTouchPoints', { value: 0, configurable: true });
+  }
+});
+
 test('the comments panel is hidden by default in focus mode and becomes reachable when opened', async () => {
   const css = await Bun.file(new URL('editor.css', import.meta.url)).text();
   const style = document.createElement('style');

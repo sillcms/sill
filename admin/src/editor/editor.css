@@ -103,6 +103,15 @@
   pointer-events: auto;
 }
 
+/* A touch screen has no mouse move to reveal the bar and its keyboard has no
+   Escape, so Exit stays in view there. */
+@media (hover: none), (any-pointer: coarse) {
+  .ed-focus-bar {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .ed-focus-bar {
     transition: opacity var(--dur-room) var(--ease-out);
