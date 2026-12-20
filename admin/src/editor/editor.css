@@ -27,6 +27,108 @@
   gap: 22px;
 }
 
+.ed[data-focus] {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  min-height: 100dvh;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.shell:has(.ed[data-focus]) > .shell-side,
+.shell:has(.ed[data-focus]) .shell-top {
+  display: none;
+}
+
+.ed[data-focus] .ed-main {
+  width: 100%;
+  padding: max(48px, env(safe-area-inset-top)) 24px max(120px, env(safe-area-inset-bottom));
+}
+
+.ed[data-focus] > :not(.ed-main, .ed-focus-bar, .ed-side-host) {
+  display: none;
+}
+
+.ed[data-focus] .ed-side-host {
+  display: none;
+}
+
+.ed[data-focus][data-focus-comments] .ed-side-host {
+  display: contents;
+}
+
+.ed[data-focus] .ed-side {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 102;
+  width: min(360px, 100vw);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  overflow-y: auto;
+}
+
+.ed[data-focus] .ed-doc {
+  max-width: 720px;
+}
+
+.ed[data-focus] .ed-doc > :not(.ed-title, .body-editor, .visually-hidden) {
+  display: none;
+}
+
+.ed-focus-bar {
+  position: fixed;
+  right: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 101;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  box-shadow: var(--float);
+  color: var(--sub);
+  font-size: var(--text-sm);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ed-focus-bar[data-visible],
+.ed-focus-bar:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* A touch screen has no mouse move to reveal the bar and its keyboard has no
+   Escape, so Exit stays in view there. */
+@media (hover: none), (any-pointer: coarse) {
+  .ed-focus-bar {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ed-focus-bar {
+    transition: opacity var(--dur-room) var(--ease-out);
+  }
+}
+
+@media (max-width: 767px) {
+  .ed[data-focus] .ed-main {
+    padding: max(24px, env(safe-area-inset-top)) 18px calc(40dvh + env(safe-area-inset-bottom));
+  }
+
+  .ed-focus-bar {
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+
 .ed-row {
   display: flex;
   align-items: center;
@@ -1450,6 +1552,11 @@ button.ed-seo-check:focus-visible {
     max-width: none;
     border: 0;
     overflow-y: auto;
+  }
+
+  .ed[data-focus] .ed-side {
+    width: 100vw;
+    border-left: 0;
   }
 
   .ed-phone-bar {

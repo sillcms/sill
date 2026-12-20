@@ -25,6 +25,7 @@ func TestDecodePreferences(t *testing.T) {
 	}{
 		{"empty object", `{}`, ""},
 		{"locale with region", `{"admin_locale":"pt-BR"}`, ""},
+		{"focus mode on", `{"editor_focus_mode":true}`, ""},
 		{"fifty sections", sections(50), ""},
 		{"fifty-one sections", sections(51), "home_sections"},
 		{"locale too long", `{"admin_locale":"` + strings.Repeat("a", 36) + `"}`, "admin_locale"},
@@ -35,6 +36,7 @@ func TestDecodePreferences(t *testing.T) {
 		{"null body", `null`, "-"},
 		{"null locale", `{"admin_locale":null}`, "admin_locale"},
 		{"null sections", `{"home_sections":null}`, "home_sections"},
+		{"null focus mode", `{"editor_focus_mode":null}`, "editor_focus_mode"},
 		{"missing visible", `{"home_sections":[{"id":"drafts"}]}`, "home_sections"},
 		{"null visible", `{"home_sections":[{"id":"drafts","visible":null}]}`, "home_sections"},
 		{"null id", `{"home_sections":[{"id":null,"visible":true}]}`, "home_sections"},

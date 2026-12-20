@@ -3699,7 +3699,7 @@ export interface paths {
         };
         /**
          * Read the signed-in user's admin preferences
-         * @description A user who has saved none gets an empty admin_locale and an empty home_sections list.
+         * @description A user who has saved none gets an empty admin_locale, an empty home_sections list and editor_focus_mode false.
          */
         get: operations["getMyPreferences"];
         /**
@@ -6279,6 +6279,8 @@ export interface components {
             admin_locale?: string;
             /** @description Home sections in display order; ids are unique */
             home_sections?: components["schemas"]["HomeSection"][];
+            /** @description Whether the entry editor opens in focus mode */
+            editor_focus_mode?: boolean;
         };
         HomeSection: {
             id: string;

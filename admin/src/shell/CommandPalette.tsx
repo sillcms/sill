@@ -1,8 +1,9 @@
 import { Autocomplete as BaseAutocomplete } from '@base-ui/react/autocomplete';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
-import { ArrowDown, ArrowRight, ArrowUp, CornerDownLeft, FileText, Image, Search, Settings, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CornerDownLeft, FileText, Image, Maximize2, Search, Settings, X } from 'lucide-react';
 import { Fragment, useEffect, useState } from 'react';
+import { FOCUS_MODE_EVENT } from '../editor/focus-mode';
 import type { NavGroup } from '../nav';
 import { Badge, Kbd, StageBadge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
@@ -50,13 +51,17 @@ export function CommandPalette({ groups, lang }: { groups: NavGroup[]; lang: str
             setOpen(false);
             router.history.push(href);
           }}
+          onCommand={() => {
+            setOpen(false);
+            window.dispatchEvent(new Event(FOCUS_MODE_EVENT));
+          }}
         />
       )}
     </Dialog>
   );
 }
 
-function PaletteResults({ groups, lang, onChoose }: { groups: NavGroup[]; lang: string | undefined; onChoose: (href: string) => void }) {
+function PaletteResults({ groups, lang, onChoose, onCommand }: { groups: NavGroup[]; lang: string | undefined; onChoose: (href: string) => void; onCommand: () => void }) {
   const [input, setInput] = useState('');
   const [settled, setSettled] = useState('');
   const term = input.trim();
@@ -88,6 +93,12 @@ function PaletteResults({ groups, lang, onChoose }: { groups: NavGroup[]; lang: 
           <DialogClose><IconButton label="Close search"><X size={16} aria-hidden /></IconButton></DialogClose>
         </div>
         <div className="shell-command-results" aria-busy={waiting}>
+          {document.querySelector('.ed') && 'focus mode'.includes(term.toLowerCase()) && (
+            <button type="button" className="shell-command-item shell-command-action" onClick={onCommand}>
+              <Maximize2 size={16} className="shell-command-icon" aria-hidden />
+              <span className="shell-command-copy"><span>Focus mode</span><small>Toggle distraction-free writing</small></span>
+            </button>
+          )}
           {waiting && <p className="shell-command-state" role="status">Searching…</p>}
           {term === settled && term !== '' && query.isError && (
             <LoadError what="search results" onRetry={() => void query.refetch()} />

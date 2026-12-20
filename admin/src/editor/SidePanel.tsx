@@ -39,6 +39,7 @@ export function SidePanel({
   tab,
   onTab,
   open,
+  focusMode = false,
   sheet,
   onClose,
   title,
@@ -59,6 +60,7 @@ export function SidePanel({
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
   open: boolean;
+  focusMode?: boolean;
   sheet: boolean;
   onClose: () => void;
   title: string;
@@ -77,6 +79,7 @@ export function SidePanel({
 }) {
   const phone = useSyncExternalStore(subscribeLayout, phoneLayout, serverLayout);
   const host = useRef<HTMLDivElement>(null);
+  const tabs = focusMode ? TABS.filter((item) => item.value === 'comments') : TABS;
   return (
     <>
       <div ref={host} className="ed-side-host" />
@@ -87,7 +90,7 @@ export function SidePanel({
             role={phone ? 'dialog' : 'complementary'} aria-modal={phone || undefined} data-sheet={(phone && sheet) || undefined}
             initialFocus={phone} finalFocus={phone} onSubmit={(event) => event.stopPropagation()}>
             <div className="ed-side-tabs">
-              <Tabs label="Panels" variant="panel" tabs={TABS} value={tab} onValueChange={(v) => isTab(v) && onTab(v)}>
+              <Tabs label="Panels" variant="panel" tabs={tabs} value={tab} onValueChange={(v) => isTab(v) && onTab(v)}>
                 <IconButton label="Close panel" className="ed-side-close" onClick={onClose}>
                   <PanelRight size={16} aria-hidden className="ed-desk" />
                   <X size={18} aria-hidden className="ed-phone" />
