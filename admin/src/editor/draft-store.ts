@@ -55,7 +55,9 @@ export function readDraft(storage: Storage | null, userId: string, entryId: stri
   } catch {
     // Unreadable or blocked: fall back to the copy in memory.
   }
-  found ??= memory.get(key) ?? null;
+  // A write that failed leaves an older copy in storage: the newer one wins.
+  const held = memory.get(key);
+  if (held && (!found || held.savedAt >= found.savedAt)) found = held;
   if (!found) return null;
   if (now - found.savedAt > DRAFT_TTL_MS) {
     removeDraft(storage, userId, entryId);

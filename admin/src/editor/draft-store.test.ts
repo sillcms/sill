@@ -98,6 +98,15 @@ test('a full or blocked storage leaves the draft readable from memory', () => {
   expect(readDraft(full, 'u1', 'e1', now)).toBeNull();
 });
 
+test('a newer draft whose write failed wins over an older stored copy', () => {
+  const s = storage();
+  saveDraft(s, 'u1', 'e1', kept({ ...values, title: 'Older' }), now);
+  const full = Object.assign(new FullStorage(), { getItem: (k: string) => s.getItem(k) });
+  expect(saveDraft(full, 'u1', 'e1', kept({ ...values, title: 'Newer' }), now + 1000)).toBe(false);
+  expect(readDraft(full, 'u1', 'e1', now + 1000)?.values.title).toBe('Newer');
+  expect(readDraft(s, 'u1', 'e1', now + 1000)?.values.title).toBe('Newer');
+});
+
 test('blocked storage does not throw while pruning or clearing', () => {
   const blocked = new BlockedStorage();
   expect(() => pruneDrafts(blocked, 'u1', now)).not.toThrow();
