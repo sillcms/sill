@@ -9,6 +9,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/livepreview"
 	"gocms/api/internal/previews"
 )
 
@@ -110,6 +111,9 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 		in, err := bindBody[input](c)
 		if err != nil {
 			return err
+		}
+		if livepreview.IsToken(in.Token) {
+			return openLivePreview(c, d, in.Token)
 		}
 		target, err := d.Previews.Open(c.Context(), in.Token)
 		if errors.Is(err, previews.ErrExpired) {

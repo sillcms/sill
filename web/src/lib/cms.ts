@@ -242,12 +242,16 @@ export async function publishedEntry(
 export type PreviewResult =
   | { state: "ok"; entry: Entry; translations: TranslationRef[]; terms: EntryTerm[]; releaseEntries?: Entry[] }
   | { state: "expired" }
+  | { state: "signed-out" }
+  | { state: "forbidden" }
   | { state: "not-found" };
 
 // Resolves a share link's token into the entry's working copy, or for a release
 // link into every entry in the release with its pinned content (releaseEntries,
 // the first of which is also entry). The API counts
 // each call as one open. The token goes in the body so request logs never hold it.
+// A live preview token answers 401 once the editor's session has ended and
+// 403 once the editor may no longer edit the entry.
 export async function previewEntry(token: string, fetcher: typeof fetch = fetch): Promise<PreviewResult> {
   const res = await fetcher(`${publicAPIBase}/preview`, {
     method: "POST",
@@ -255,6 +259,8 @@ export async function previewEntry(token: string, fetcher: typeof fetch = fetch)
     body: JSON.stringify({ token }),
   });
   if (res.status === 410) return { state: "expired" };
+  if (res.status === 401) return { state: "signed-out" };
+  if (res.status === 403) return { state: "forbidden" };
   if (res.status === 404) return { state: "not-found" };
   if (!res.ok) throw new Error(`CMS /preview: ${res.status}`);
   const { data, entries }: { data: Entry; entries?: Entry[] } = await res.json();
