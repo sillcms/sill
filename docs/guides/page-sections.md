@@ -3,6 +3,16 @@
 A page body can hold page sections: a hero, columns, cards, a call to action, an FAQ, a quote and a logo strip. Their
 fields are listed in the [API reference](../reference/api.md). This page is for people who write or change a theme.
 
+## Editing sections
+
+In the entry editor, **Add section** under the body adds one of the seven types with starter content and its own
+anchor id. Each section is a card whose header bar has a drag handle, move up, move down, duplicate, collapse, settings
+and delete. With the keyboard, focus the handle, press Space to lift the section, the arrow keys to move it and Space to
+drop it; Escape puts it back, and a screen reader hears each step. Duplicate gives the copy a new anchor id. Collapse is
+stored with the section (`collapsed`) so it survives a reload; the site ignores it. Settings hold the background,
+spacing, width, anchor id and **Hide on site**. Deleting a section that holds content asks first, and the toast's Undo
+puts it back. A user who may read the entry but not edit it sees the sections without these controls.
+
 ## How a section reaches the page
 
 `web/src/components/PortableText.astro` renders a body. When it meets a block whose `_type` starts with `section`, it

@@ -1,4 +1,4 @@
-import { type Extensions, Mark, mergeAttributes, Node } from '@tiptap/core';
+import { type Extensions, Mark, mergeAttributes, Node, type NodeViewRenderer } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { MARK, NODE } from './convert';
 import { safeHref } from './href';
@@ -96,6 +96,28 @@ const PtRaw = Node.create({
   },
 });
 
+// A page section: an atom holding its stored object. The body editor draws
+// it through `view`; without one (tests, read-only copies) it is an empty box.
+const PtSection = Node.create<{ view: NodeViewRenderer | null }>({
+  name: NODE.section,
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: false,
+  addOptions() {
+    return { view: null };
+  },
+  addAttributes() {
+    return { block: { default: null, rendered: false } };
+  },
+  renderHTML() {
+    return ['div', { class: 'pt-section', contenteditable: 'false' }];
+  },
+  addNodeView() {
+    return this.options.view;
+  },
+});
+
 // The stored span a piece of text came from. Text typed next to it joins it.
 const PtSpan = Mark.create({
   name: MARK.span,
@@ -171,11 +193,12 @@ const PtCode = Mark.create({
   },
 });
 
-export function ptExtensions(): Extensions {
+export function ptExtensions(sectionView: NodeViewRenderer | null = null): Extensions {
   return [
     PtText,
     PtImage,
     PtRaw,
+    PtSection.configure({ view: sectionView }),
     StarterKit.configure({
       paragraph: false,
       heading: false,

@@ -1507,3 +1507,280 @@ button.ed-seo-check:focus-visible {
 .ed-share-info small {
   color: var(--mut);
 }
+
+/* Page sections (#684). Each card sits in a ProseMirror host inside the body. */
+.ed .toolbar[hidden] {
+  display: none;
+}
+
+.ed .sec-host {
+  margin-block: 16px;
+  white-space: normal;
+}
+
+.sec-card {
+  container-type: inline-size;
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+
+.ProseMirror-focused .ProseMirror-selectednode > .sec-card,
+.sec-card[data-lifted] {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.sec-card[data-lifted] {
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.sec-card[data-hidden] .sec-body {
+  opacity: 0.7;
+}
+
+/* The drop line between two cards while one is dragged with the mouse. */
+.sec-card[data-drop]::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ring);
+}
+
+.sec-card[data-drop='before']::before {
+  top: -11px;
+}
+
+.sec-card[data-drop='after']::before {
+  bottom: -11px;
+}
+
+.sec-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--fill);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+}
+
+.sec-card[data-collapsed] .sec-bar {
+  border-bottom: 0;
+  border-radius: var(--r-lg);
+}
+
+.sec-card[data-collapsed] .sec-main {
+  display: none;
+}
+
+.sec-handle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--mut);
+  cursor: grab;
+}
+
+.sec-handle:hover {
+  color: var(--ink);
+}
+
+.sec-handle:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.sec-handle[aria-pressed='true'] {
+  cursor: grabbing;
+  color: var(--ink);
+}
+
+.sec-type {
+  font-weight: 600;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.sec-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--sub);
+}
+
+.sec-actions {
+  display: flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.sec-main {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+.sec-body:not([hidden]) {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.sec-settings {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--fill);
+}
+
+.sec-settings > .ui-btn {
+  justify-self: start;
+}
+
+/* Settings sit beside the fields when the card is wide enough, so the content stays in view. */
+@container (min-width: 640px) {
+  .sec-main:has(> .sec-settings) {
+    grid-template-columns: minmax(0, 1fr) 240px;
+  }
+}
+
+.sec-columns {
+  display: grid;
+  gap: 12px;
+}
+
+@container (min-width: 560px) {
+  .sec-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sec-columns[data-count='3'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .sec-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sec-pair {
+  display: grid;
+  gap: 12px;
+}
+
+.sec-blocks {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+}
+
+.ed .sec-blocks .pt-editor {
+  min-height: 80px;
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.ed .sec-blocks .pt-editor:focus {
+  outline: 3px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.sec-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.sec-list > ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sec-list > .ui-btn {
+  justify-self: start;
+}
+
+.sec-item {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.sec-item-fields {
+  display: grid;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sec-item-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sec-image {
+  display: grid;
+  gap: 6px;
+}
+
+.sec-image-row {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+}
+
+.sec-image-row > .ui-field {
+  flex: 1;
+}
+
+.sec-thumb {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+}
+
+.sec-image-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.sec-inserter {
+  margin-top: 16px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sec-card {
+    transition: box-shadow var(--dur-pop) var(--ease-out);
+  }
+}

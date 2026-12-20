@@ -62,6 +62,7 @@ import {
   afterWrite,
   CHANGED_ELSEWHERE,
   canAddToRelease,
+  canEditBody,
   canPickTags,
   canPublish,
   canSharePreview,
@@ -801,6 +802,7 @@ export function EntryEditor({
                 setActiveThread(id);
                 showPanel('comments');
               }}
+              editable={session.data ? canEditBody(entry, session.data) : false}
             />
             <p className="visually-hidden" aria-live="polite">
               {saving ? 'Saving…' : isDirty ? '' : status}
