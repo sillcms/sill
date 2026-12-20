@@ -1578,6 +1578,13 @@ button.ed-seo-check:focus-visible {
   display: none;
 }
 
+/* The cards sit inside the body's text, whose large display type they must not inherit. */
+.sec-card {
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
 .sec-handle {
   display: grid;
   place-items: center;
