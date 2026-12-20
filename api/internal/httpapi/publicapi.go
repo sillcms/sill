@@ -564,48 +564,18 @@ func absolutePublicURL(site *url.URL, value string) string {
 }
 
 // publicBody is body as visitors may see it: imported HTML blocks are
-// dropped, so their raw markup never reaches the site; page sections are
-// dropped until the site renders them (#683); links and buttons
-// whose target content.ValidLinkHref refuses are dropped, keeping a link's
-// text; and image srcs are made absolute. A body it cannot read is served
-// empty rather than as stored.
+// dropped, so their raw markup never reaches the site; sections marked hidden
+// are dropped; links and buttons whose target content.ValidLinkHref refuses
+// are dropped, keeping a link's text; and image srcs are made absolute. The
+// same applies to the blocks inside a section's columns and FAQ answers and
+// to its images; other section fields are returned as stored. A body it
+// cannot read is served empty rather than as stored.
 func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 	var blocks []map[string]any
 	if err := json.Unmarshal(body, &blocks); err != nil {
 		return json.RawMessage(`[]`)
 	}
-	changed := false
-	kept := blocks[:0]
-	for _, block := range blocks {
-		if t, _ := block["_type"].(string); t == content.ImportedHTMLType || content.IsSection(t) {
-			changed = true
-			continue
-		}
-		if block["_type"] == "button" {
-			if href, _ := block["href"].(string); !content.ValidLinkHref(href) {
-				changed = true
-				continue
-			}
-		}
-		if dropUnsafeMarkDefs(block) {
-			changed = true
-		}
-		kept = append(kept, block)
-	}
-	blocks = kept
-	for _, block := range blocks {
-		if block["_type"] != "image" {
-			continue
-		}
-		src, ok := block["src"].(string)
-		if !ok || src == "" {
-			continue
-		}
-		if absolute := absolutePublicURL(site, src); absolute != src {
-			block["src"] = absolute
-			changed = true
-		}
-	}
+	blocks, changed := publicBlocks(blocks, site)
 	if !changed {
 		return body
 	}
@@ -614,6 +584,111 @@ func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 		return json.RawMessage(`[]`)
 	}
 	return out
+}
+
+// publicBlocks applies publicBody's rules to blocks and reports whether it
+// changed anything.
+func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, bool) {
+	changed := false
+	kept := blocks[:0]
+	for _, block := range blocks {
+		t, _ := block["_type"].(string)
+		if t == content.ImportedHTMLType {
+			changed = true
+			continue
+		}
+		// Hidden follows the frontend, which treats every section-prefixed
+		// type as a section, so a type this server does not know stays hidden.
+		if strings.HasPrefix(t, content.SectionTypePrefix) {
+			if settings, _ := block["settings"].(map[string]any); settings["hidden"] == true {
+				changed = true
+				continue
+			}
+		}
+		if content.IsSection(t) {
+			if publicSection(block, site) {
+				changed = true
+			}
+		}
+		if t == "button" {
+			if href, _ := block["href"].(string); !content.ValidLinkHref(href) {
+				changed = true
+				continue
+			}
+		}
+		if dropUnsafeMarkDefs(block) {
+			changed = true
+		}
+		if t == "image" {
+			if src, ok := block["src"].(string); ok && src != "" {
+				if absolute := absolutePublicURL(site, src); absolute != src {
+					block["src"] = absolute
+					changed = true
+				}
+			}
+		}
+		kept = append(kept, block)
+	}
+	return kept, changed
+}
+
+// publicSection cleans the blocks a section holds, a column's blocks and an
+// FAQ answer's text blocks, and makes its image srcs absolute like an image
+// block's.
+func publicSection(section map[string]any, site *url.URL) bool {
+	changed := false
+	images := []any{section["image"], section["photo"]}
+	cards, _ := section["cards"].([]any)
+	for _, raw := range cards {
+		if card, ok := raw.(map[string]any); ok {
+			images = append(images, card["image"])
+		}
+	}
+	logos, _ := section["logos"].([]any)
+	images = append(images, logos...)
+	for _, raw := range images {
+		img, _ := raw.(map[string]any)
+		if src, ok := img["src"].(string); ok && src != "" {
+			if absolute := absolutePublicURL(site, src); absolute != src {
+				img["src"] = absolute
+				changed = true
+			}
+		}
+	}
+	clean := func(raw any) ([]any, bool) {
+		list, ok := raw.([]any)
+		if !ok {
+			return nil, false
+		}
+		blocks := make([]map[string]any, 0, len(list))
+		for _, item := range list {
+			block, ok := item.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			blocks = append(blocks, block)
+		}
+		kept, blockChanged := publicBlocks(blocks, site)
+		out := make([]any, len(kept))
+		for i, block := range kept {
+			out[i] = block
+		}
+		return out, blockChanged
+	}
+	for _, key := range []struct{ list, field string }{{"columns", "blocks"}, {"items", "answer"}} {
+		items, _ := section[key.list].([]any)
+		for _, raw := range items {
+			item, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if blocks, itemChanged := clean(item[key.field]); itemChanged {
+				item[key.field] = blocks
+				changed = true
+			}
+		}
+	}
+	return changed
 }
 
 // dropUnsafeMarkDefs removes from block the mark definitions that carry an

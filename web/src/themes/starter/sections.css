@@ -1,0 +1,13 @@
+/* Starter's take on page sections: flat cards and a quote with a rule,
+   matching its plain article style. Shared rules are in components/sections.css. */
+:where(html[data-theme="starter"]) {
+  .cms-card {
+    background: var(--color-surface);
+    border-color: transparent;
+  }
+
+  .cms-quote blockquote {
+    padding-inline-start: var(--space-5);
+    border-inline-start: 4px solid currentColor;
+  }
+}

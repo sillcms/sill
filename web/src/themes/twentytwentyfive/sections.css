@@ -1,0 +1,27 @@
+/* Twenty Twenty-Five's take on page sections: square corners, hairline
+   borders and its serif headings. Shared rules are in components/sections.css. */
+:where(html[data-theme="twentytwentyfive"]) {
+  .cms-section,
+  .cms-card,
+  .cms-button,
+  .cms-hero-media :is(img, .cms-image),
+  .cms-card :is(.cms-card-image, .cms-image) {
+    border-radius: 0;
+  }
+
+  .cms-card {
+    padding: var(--space-4) 0;
+    border-width: 1px 0 0;
+    background: transparent;
+    color: inherit;
+  }
+
+  .cms-card :is(h3, p) {
+    color: inherit;
+  }
+
+  .cms-quote blockquote {
+    font-family: var(--font-heading);
+    font-style: italic;
+  }
+}

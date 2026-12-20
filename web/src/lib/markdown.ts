@@ -1,6 +1,7 @@
 // CommonMark representation of the CMS's Portable Text bodies. The output is
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { Entry, PTBlock, PTSpan } from "./cms";
+import { buttons, columnBlocks, faqItems, href, isObj, isSection, objects, sectionHidden, text, type SectionButton } from "./sections";
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
 // or "/\t/evil" would leave the site.
@@ -160,6 +161,83 @@ function imageBlock(block: PTBlock): string {
   return `![${alt}](${destination(url)})`;
 }
 
+function link(label: string, target: string): string {
+  const escaped = escapeInlineText(label.replace(/\n/g, " "));
+  return target ? `[${escaped}](${destination(target)})` : escaped;
+}
+
+function buttonLinks(list: SectionButton[]): string {
+  return list.map((button) => link(button.text, button.href)).join(" · ");
+}
+
+function sectionImage(value: unknown): string {
+  return isObj(value) ? imageBlock({ ...value, _type: "image" }) : "";
+}
+
+// A section as plain Markdown, its parts in the order the page shows them.
+function sectionMarkdown(block: PTBlock): string {
+  const parts: string[] = [];
+  const heading = (value: unknown, level = "##") => {
+    const line = text(value).replace(/\s+/g, " ").trim();
+    if (line) parts.push(`${level} ${escapeInlineText(line)}`);
+  };
+  const paragraph = (value: unknown) => {
+    if (text(value).trim()) parts.push(escapeText(text(value).trim()));
+  };
+  switch (block._type) {
+    case "sectionHero":
+      heading(block.heading);
+      paragraph(block.subheading);
+      parts.push(buttonLinks(buttons(block)), sectionImage(block.image));
+      break;
+    case "sectionColumns":
+      heading(block.heading);
+      for (const column of objects(block.columns)) parts.push(portableTextMarkdown(columnBlocks(column)).trimEnd());
+      break;
+    case "sectionCards":
+      heading(block.heading);
+      for (const card of objects(block.cards)) {
+        const title = text(card.title).replace(/\s+/g, " ").trim();
+        if (!title) continue;
+        if (isObj(card.image) && card.image.decorative !== true) parts.push(sectionImage(card.image));
+        parts.push(`### ${link(title, href(card.href))}`);
+        paragraph(card.text);
+      }
+      break;
+    case "sectionCta":
+      heading(block.heading);
+      paragraph(block.text);
+      parts.push(buttonLinks(buttons(block)));
+      break;
+    case "sectionFaq":
+      heading(block.heading);
+      for (const item of faqItems(block)) {
+        heading(item.question, "###");
+        parts.push(portableTextMarkdown(item.answer).trimEnd());
+      }
+      break;
+    case "sectionQuote": {
+      const quote = text(block.quote).trim();
+      if (!quote) break;
+      const by = [text(block.name).trim(), text(block.role).trim()].filter(Boolean).join(", ");
+      const lines = escapeInlineText(quote).split("\n");
+      if (by) lines.push("", `— ${escapeInlineText(by)}`);
+      parts.push(lines.map((line) => (line ? `> ${line}` : ">")).join("\n"));
+      break;
+    }
+    case "sectionLogos": {
+      heading(block.heading);
+      const names = objects(block.logos).flatMap((logo) => {
+        const name = text(logo.alt).replace(/\s+/g, " ").trim();
+        return name ? [`- ${link(name, href(logo.href))}`] : [];
+      });
+      parts.push(names.join("\n"));
+      break;
+    }
+  }
+  return parts.filter(Boolean).join("\n\n");
+}
+
 function isListBlock(block: PTBlock): boolean {
   return block._type === "block" && (block.listItem === "bullet" || block.listItem === "number");
 }
@@ -188,6 +266,8 @@ export function portableTextMarkdown(blocks: PTBlock[]): string {
       parts.push(codeBlock(block));
     } else if (block._type === "image") {
       parts.push(imageBlock(block));
+    } else if (isSection(block) && !sectionHidden(block)) {
+      parts.push(sectionMarkdown(block));
     }
   }
   const body = parts.filter(Boolean).join("\n\n").trimEnd();

@@ -1,0 +1,283 @@
+/* Page sections (#683). Built from the theme tokens, so each theme's colors,
+   fonts and spacing carry over; a theme's own sections.css adjusts the rest.
+   Layout follows the section's own width through container queries, never
+   the viewport, so a section works in any column a theme places it in. */
+.cms-section {
+  --cms-section-pad: var(--space-6);
+  --cms-section-bleed: 0px;
+  container-type: inline-size;
+  margin-block: var(--space-6);
+  padding-block: var(--cms-section-pad);
+  color: var(--color-text);
+}
+
+.cms-section-space-none { --cms-section-pad: 0px; }
+.cms-section-space-small { --cms-section-pad: var(--space-4); }
+.cms-section-space-medium { --cms-section-pad: var(--space-6); }
+.cms-section-space-large { --cms-section-pad: var(--space-8); }
+
+/* Colored sections take the theme's own color pairs, which the token tests
+   hold to WCAG AA. "dark" uses the light scheme's text on its background,
+   so it stays dark in both schemes. */
+.cms-section-bg-muted { --cms-section-bg: var(--color-surface); }
+.cms-section-bg-accent,
+.cms-section-bg-default.cms-cta-accent { --cms-section-bg: var(--color-accent); color: var(--color-on-accent); }
+.cms-section-bg-dark { --cms-section-bg: var(--color-text-light); color: var(--color-bg-light); }
+
+.cms-section:is(.cms-section-bg-muted, .cms-section-bg-accent, .cms-section-bg-dark, .cms-cta-accent) {
+  padding-inline: var(--space-5);
+  border-radius: var(--radius-2);
+  background: var(--cms-section-bg);
+}
+
+.cms-section:is(.cms-section-bg-accent, .cms-section-bg-dark, .cms-cta-accent) :is(h2, h3, h4, a, summary, blockquote, figcaption, .cms-quote-role) {
+  color: inherit;
+}
+
+/* Widths: narrow is a reading column; wide and full may grow past the theme's
+   column up to the viewport, less a gutter, and never past it. */
+.cms-section-width-narrow {
+  max-inline-size: 36rem;
+  margin-inline: auto;
+}
+
+.cms-section-width-wide,
+.cms-section-width-full {
+  --cms-section-target: min(64rem, 100vw - 3rem);
+  margin-inline: min(0px, (100% - var(--cms-section-target)) / 2);
+}
+
+/* A full-width background reaches the window edges through border-image,
+   which paints outside the box without making the page scroll sideways. */
+.cms-section-width-full:is(.cms-section-bg-muted, .cms-section-bg-accent, .cms-section-bg-dark, .cms-cta-accent) {
+  border-radius: 0;
+  border-image: conic-gradient(var(--cms-section-bg) 0 0) fill 0 / 0 / 0 100vw;
+}
+
+.cms-section-inner > :first-child { margin-block-start: 0; }
+.cms-section-inner > :last-child { margin-block-end: 0; }
+
+.cms-section h2 { margin-block: 0 var(--space-4); }
+
+.cms-section a:focus-visible,
+.cms-section summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+/* Buttons that navigate are links styled as buttons. */
+.cms-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-block: var(--space-5) 0;
+}
+
+.cms-button {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-1);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.cms-section .cms-button-secondary {
+  border-color: currentColor;
+  background: transparent;
+  color: inherit;
+}
+
+.cms-section:is(.cms-section-bg-accent, .cms-cta-accent) .cms-button:not(.cms-button-secondary) {
+  border-color: var(--color-on-accent);
+  background: var(--color-on-accent);
+  color: var(--color-accent);
+}
+
+.cms-section-bg-dark .cms-button:not(.cms-button-secondary) {
+  border-color: var(--color-bg-light);
+  background: var(--color-bg-light);
+  color: var(--color-text-light);
+}
+
+/* Hero */
+
+.cms-section-hero .cms-section-inner {
+  display: grid;
+  gap: var(--space-6);
+  align-items: center;
+}
+
+.cms-section-hero h2 {
+  font-size: clamp(2rem, 1.4rem + 4cqi, 3.5rem);
+  line-height: 1.1;
+}
+
+.cms-hero-subheading {
+  margin-block: 0;
+  font-size: 1.15em;
+}
+
+.cms-hero-align-center { text-align: center; }
+.cms-hero-align-right { text-align: end; }
+.cms-hero-align-center .cms-section-actions { justify-content: center; }
+.cms-hero-align-right .cms-section-actions { justify-content: flex-end; }
+
+.cms-hero-media :is(img, .cms-image) {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--radius-2);
+}
+
+@container (min-width: 44rem) {
+  .cms-hero-has-image .cms-section-inner {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* Columns: stacked until each column has room for a line of text. */
+.cms-columns {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.cms-column > :first-child { margin-block-start: 0; }
+.cms-column > :last-child { margin-block-end: 0; }
+.cms-column :is(img, .cms-image) { max-inline-size: 100%; block-size: auto; }
+
+@container (min-width: 30rem) {
+  .cms-columns-2 .cms-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (min-width: 40rem) {
+  .cms-columns-3 .cms-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Cards and logos are lists; their grids fill whatever width they get. */
+/* Two classes, so a theme's body list indent does not reach these lists. */
+.cms-section :is(.cms-cards, .cms-logos) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cms-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-5);
+}
+
+.cms-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+.cms-card h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  color: var(--color-text);
+}
+
+.cms-card h3 a { color: inherit; }
+.cms-card p { margin: 0; color: var(--color-muted); }
+
+.cms-card :is(.cms-card-image, .cms-image) {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: var(--radius-1);
+}
+
+.cms-section-cta .cms-section-inner { text-align: center; }
+.cms-section-cta .cms-section-actions { justify-content: center; }
+
+/* FAQ: native disclosure, no script. */
+.cms-faq details {
+  border-block-end: 1px solid var(--color-border);
+}
+
+.cms-section:is(.cms-section-bg-accent, .cms-section-bg-dark) .cms-faq details {
+  border-color: currentColor;
+}
+
+.cms-faq summary {
+  padding-block: var(--space-4);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cms-faq-answer { padding-block-end: var(--space-4); }
+.cms-faq-answer > :last-child { margin-block-end: 0; }
+
+/* Quote */
+.cms-quote { margin: 0; }
+
+.cms-quote blockquote {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: clamp(1.25rem, 1rem + 1.5cqi, 1.75rem);
+  font-style: normal;
+  line-height: 1.4;
+}
+
+.cms-quote blockquote p { margin: 0; }
+
+.cms-quote figcaption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block-start: var(--space-4);
+}
+
+.cms-quote figcaption > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.cms-quote-name { font-weight: 600; }
+.cms-quote-role { color: var(--color-muted); }
+
+.cms-quote :is(.cms-quote-photo, .cms-image) {
+  inline-size: 3rem;
+  block-size: 3rem;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+/* Logos */
+.cms-logos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5) var(--space-6);
+}
+
+.cms-logos a { display: block; }
+
+.cms-logos li { flex: none; }
+
+/* A fixed height and the width/height attributes' ratio size each logo, so a
+   theme's img max-inline-size: 100% cannot shrink it inside the flex row. */
+.cms-logos :is(.cms-logo, .cms-image) {
+  display: block;
+  block-size: 3rem;
+  inline-size: auto;
+  max-inline-size: 10rem;
+  object-fit: contain;
+}

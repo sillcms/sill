@@ -13,17 +13,37 @@ import (
 	"gocms/api/internal/content"
 )
 
-func TestPublicBodyDropsSections(t *testing.T) {
+func TestPublicBodySections(t *testing.T) {
 	site, err := url.Parse("https://example.test/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := `[{"_type":"block","children":[{"_type":"span","text":"Kept"}]},` +
-		`{"_type":"sectionHero","heading":"Hidden until #683","image":{"src":"/media/a.png","alt":"","width":1,"height":1}},` +
-		`{"_type":"sectionFaq","items":[{"question":"q","answer":[{"_type":"block","children":[{"text":"a"}]}]}]}]`
-	got := string(publicBody(json.RawMessage(body), site))
-	if want := `[{"_type":"block","children":[{"_type":"span","text":"Kept"}]}]`; got != want {
+		`{"_type":"sectionHero","schemaVersion":1,"heading":"Shown","image":{"src":"/media/a.png","alt":"","width":1,"height":1}},` +
+		`{"_type":"sectionCta","heading":"Off","button":{"text":"Go","href":"/go/"},"settings":{"hidden":true}},` +
+		`{"_type":"sectionColumns","columns":[` +
+		`{"blocks":[{"_type":"importedHtml","html":"<script>x</script>"},{"_type":"image","src":"/media/c.png","alt":"c","width":1,"height":1}]},` +
+		`{"blocks":[{"_type":"block","children":[{"_type":"span","text":"t"}]}]}]},` +
+		`{"_type":"sectionFaq","items":[{"question":"q","answer":[{"_type":"block","markDefs":[{"_key":"l","_type":"link","href":"javascript:alert(1)"}],"children":[{"_type":"span","text":"a","marks":["l"]}]}]}]}]`
+	got := publicBody(json.RawMessage(body), site)
+	want := `[{"_type":"block","children":[{"_type":"span","text":"Kept"}]},` +
+		`{"_type":"sectionHero","schemaVersion":1,"heading":"Shown","image":{"src":"https://example.test/media/a.png","alt":"","width":1,"height":1}},` +
+		`{"_type":"sectionColumns","columns":[` +
+		`{"blocks":[{"_type":"image","src":"https://example.test/media/c.png","alt":"c","width":1,"height":1}]},` +
+		`{"blocks":[{"_type":"block","children":[{"_type":"span","text":"t"}]}]}]},` +
+		`{"_type":"sectionFaq","items":[{"question":"q","answer":[{"_type":"block","markDefs":[],"children":[{"_type":"span","text":"a","marks":[]}]}]}]}]`
+	if !sameJSON(t, got, []byte(want)) {
 		t.Errorf("publicBody = %s\nwant %s", got, want)
+	}
+}
+
+func TestPublicBodyDropsHiddenUnknownSection(t *testing.T) {
+	site, _ := url.Parse("https://example.test/")
+	body := `[{"_type":"sectionFuture","heading":"Secret","settings":{"hidden":true}},` +
+		`{"_type":"sectionFuture","heading":"Shown"}]`
+	got := publicBody(json.RawMessage(body), site)
+	if !sameJSON(t, got, []byte(`[{"_type":"sectionFuture","heading":"Shown"}]`)) {
+		t.Errorf("publicBody = %s, want the hidden unknown section dropped", got)
 	}
 }
 
@@ -125,10 +145,14 @@ func TestEntrySectionsThroughAdminAPI(t *testing.T) {
 		t.Errorf("search hidden section word = %v, want none", got)
 	}
 
-	// Visitors get no section data until the site renders sections (#683).
+	// Visitors get the visible sections as stored; the hidden one stays in
+	// the editor only.
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/page/"+lang+"/"+slug, "", nil)
-	if status != http.StatusOK || strings.Contains(string(raw), `"_type":"section`) || strings.Contains(string(raw), word) || !strings.Contains(string(raw), `"body":[]`) {
-		t.Errorf("public entry: %d %s, want no sections", status, raw)
+	if status != http.StatusOK || !strings.Contains(string(raw), `"_type":"sectionCards"`) || !strings.Contains(string(raw), word) || strings.Contains(string(raw), hiddenWord) {
+		t.Errorf("public entry: %d %s, want the cards and not the hidden section", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodGet, path, editor, nil); status != http.StatusOK || !strings.Contains(string(raw), hiddenWord) {
+		t.Errorf("editor entry: %d %s, want the hidden section", status, raw)
 	}
 
 	// 5: restoring the revision saved with the FAQ brings its sections back.

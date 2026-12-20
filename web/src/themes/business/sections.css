@@ -1,0 +1,24 @@
+/* Business's take on page sections: bolder headings, lifted cards and pill
+   buttons like its home page. Shared rules are in components/sections.css. */
+:where(html[data-theme="business"]) {
+  .cms-section h2 {
+    font-size: clamp(1.7rem, 1.35rem + 1.5vw, 2.6rem);
+    letter-spacing: -0.025em;
+  }
+
+  .cms-section-hero h2 {
+    font-size: clamp(2.2rem, 1.4rem + 4.5cqi, 3.8rem);
+  }
+
+  .cms-button {
+    border-radius: var(--radius-pill);
+  }
+
+  .cms-card {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.06);
+  }
+
+  .cms-quote blockquote {
+    font-weight: 650;
+  }
+}

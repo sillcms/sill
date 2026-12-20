@@ -23,3 +23,10 @@ test("homeSections starts a new section at each h2 after the first content", () 
   expect(sections[1]?.[0]?.style).toBe("h2");
   expect(homeSections([heading("one"), text("first")]).map((section) => section.length)).toEqual([2]);
 });
+
+test("homeSections puts each page section in a part of its own", () => {
+  const text = (value: string) => ({ _type: "block", children: [{ _type: "span" as const, text: value }] });
+  const hero = { _type: "sectionHero", heading: "Hi" };
+  const quote = { _type: "sectionQuote", quote: "Q" };
+  expect(homeSections([text("a"), hero, quote, text("b")])).toEqual([[text("a")], [hero], [quote], [text("b")]]);
+});

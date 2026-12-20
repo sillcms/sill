@@ -79,6 +79,8 @@ export type PTBlock = {
   markDefs?: { _key: string; _type: string; href?: string }[];
   code?: string;
   language?: string;
+  // Page sections and later block shapes carry fields of their own; lib/sections.ts reads them.
+  [field: string]: unknown;
 };
 
 import { AsyncLocalStorage } from "node:async_hooks";
