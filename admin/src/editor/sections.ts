@@ -5,6 +5,7 @@
 // covers undo and redo and the body's autosave sees every change.
 
 import type { Node as PMNode } from '@tiptap/pm/model';
+import { isHistoryTransaction } from '@tiptap/pm/history';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
 import { NODE, type PTObject } from '../pt/convert';
 
@@ -276,18 +277,50 @@ export function restoreSection(state: EditorState, block: Json, index: number): 
   return tr.insert(pos, node);
 }
 
+// Which stored section a node holds: its _key, or its whole value when it has none.
+const identity = (block: Json): string => (typeof block._key === 'string' ? block._key : JSON.stringify(block));
+
+// The toast's Undo: puts a deleted section back unless the document already
+// has it again (the body's own undo restored it), and gives it a free anchor
+// id when another section took its old one meanwhile.
+export function restoreDeleted(state: EditorState, block: Json, index: number): Transaction | null {
+  const id = identity(block);
+  if (sectionsIn(state.doc).some((s) => identity(s.block) === id)) return null;
+  const anchor = str(settingsOf(block).anchorId);
+  const taken = anchorsIn(state.doc);
+  const restored = anchor && taken.has(anchor) ? { ...block, settings: { ...settingsOf(block), anchorId: uniqueAnchor(anchor, taken) } } : block;
+  return restoreSection(state, restored, index);
+}
+
 export function updateSection(state: EditorState, pos: number, block: Json): Transaction {
   return state.tr.setNodeMarkup(pos, undefined, { block });
 }
 
+// Marks a transaction that removes a section on purpose: the section card's
+// delete, after its confirmation. Other removals of a section with content
+// wait for the confirmation (see guardedRemoval).
+export const SECTION_DELETE = 'sillSectionDelete';
+
 export function removeSection(state: EditorState, pos: number): Transaction {
   const node = state.doc.nodeAt(pos);
-  const { tr } = state;
+  const tr = state.tr.setMeta(SECTION_DELETE, true);
   if (!node) return tr;
   // The body needs one block; removing the last leaves a new empty paragraph.
   const paragraph = state.schema.nodes[NODE.text];
   if (state.doc.childCount === 1 && paragraph) return tr.replaceWith(0, state.doc.content.size, paragraph.create());
   return tr.delete(pos, pos + node.nodeSize);
+}
+
+// The position, before the transaction, of the first section with content the
+// transaction would remove without the card's confirmation: Backspace or
+// Delete on a selected section, joining a paragraph into one, cutting or
+// typing over a range. Null when it removes none. Moves keep the section, and
+// undo and redo replay what the editor already did.
+export function guardedRemoval(tr: Transaction): number | null {
+  if (!tr.docChanged || tr.getMeta(SECTION_DELETE) === true || isHistoryTransaction(tr)) return null;
+  const kept = new Set(sectionsIn(tr.doc).map((s) => identity(s.block)));
+  const gone = sectionsIn(tr.before).find((s) => !kept.has(identity(s.block)) && sectionHasContent(s.block));
+  return gone ? gone.pos : null;
 }
 
 export function topIndex(doc: PMNode, pos: number): number {

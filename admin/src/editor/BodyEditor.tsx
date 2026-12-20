@@ -88,7 +88,7 @@ export function BodyEditor({
   // useEditor hands each event to the options of the latest render, so these
   // callbacks see the current props and slash state without refs.
   const editor = useEditor({
-    extensions: [...ptExtensions(sectionHosts.view), CommentMarks],
+    extensions: [...ptExtensions(sectionHosts.view), CommentMarks, sectionHosts.guard],
     content: toEditor(initial),
     editable,
     editorProps: {
@@ -353,7 +353,15 @@ export function BodyEditor({
       </p>
 
       <EditorContent editor={editor} aria-describedby={`${menuId}-hint`} />
-      <SectionLayer editor={editor} hosts={hosts} editable={editable} focusRequest={sectionFocus} onFocused={() => setSectionFocus(null)} />
+      <SectionLayer
+        editor={editor}
+        hosts={hosts}
+        editable={editable}
+        focusRequest={sectionFocus}
+        onFocused={() => setSectionFocus(null)}
+        onDeleteRequest={sectionHosts.onDeleteRequest}
+        focusAdd={() => wrapRef.current?.querySelector<HTMLElement>('.sec-add')?.focus()}
+      />
       {editable && (
         <div className="sec-inserter">
           <AddSectionMenu editor={editor} onAdded={setSectionFocus} />

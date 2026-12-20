@@ -102,10 +102,8 @@ test('moving a section two places down jumps over other blocks and is announced 
   expect(order(s2)).toEqual(['b', 'c', 'a', 'd', 'e']);
   expect(bodyOf(s2).map((b) => b._key)).toEqual(['p-between', 'b', 'c', 'a', 'd', 'e']);
   expect(movedText(2, 5)).toBe('moved to position 3 of 5');
-  // Escape moves it back to where it was lifted.
-  const back = moveSection(s2, 2, 0);
-  if (!back) throw new Error('no move');
-  expect(order(s2.apply(back))).toEqual(['a', 'b', 'c', 'd', 'e']);
+  // Escape after a keyboard lift is covered in section-layer.test.tsx: the
+  // lift never changes the document, so there is no move to reverse.
 });
 
 test('dragging the FAQ above the hero puts it first', () => {

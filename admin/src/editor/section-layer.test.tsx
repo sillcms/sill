@@ -1,0 +1,387 @@
+/// <reference types="bun" />
+import '../test-dom';
+import { afterAll, afterEach, expect, test } from 'bun:test';
+import { Editor } from '@tiptap/core';
+import { act, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { PTObject } from '../pt/convert';
+import { toastManager } from '../toast';
+import { BodyEditor } from './BodyEditor';
+import { SectionCard } from './SectionEditor';
+import { sectionType } from './sections';
+
+// Interaction tests: the real body editor with its section layer, mounted in happy-dom.
+
+const noop = () => {};
+
+const section = (type: string, key: string, extra: Record<string, unknown> = {}): PTObject => {
+  const t = sectionType(type);
+  if (!t) throw new Error(type);
+  return { _type: type, _key: key, ...t.starter(), settings: { anchorId: `${t.anchor}-${key}` }, ...extra };
+};
+const para = (text: string): PTObject => ({
+  _type: 'block',
+  _key: `p-${text}`,
+  style: 'normal',
+  markDefs: [],
+  children: [{ _type: 'span', _key: `s-${text}`, text, marks: [] }],
+});
+
+type ToastCall = { id?: string | undefined; actionProps?: { onClick?: unknown } | undefined };
+const toasts: ToastCall[] = [];
+const realAdd = toastManager.add;
+const realClose = toastManager.close;
+const closed: string[] = [];
+toastManager.add = (opts) => {
+  toasts.push(opts);
+  return opts.id ?? '';
+};
+toastManager.close = (id) => {
+  if (id) closed.push(id);
+};
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0)) await c();
+  toasts.length = 0;
+  closed.length = 0;
+});
+afterAll(() => {
+  toastManager.add = realAdd;
+  toastManager.close = realClose;
+});
+
+// Clicks Undo on the toast a delete showed.
+async function toastUndo(id: string) {
+  const onClick = toasts.find((t) => t.id === id)?.actionProps?.onClick;
+  if (typeof onClick !== 'function') throw new Error(`no toast ${id}`);
+  await act(async () => onClick());
+}
+
+async function mount(body: PTObject[]) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const changes: PTObject[][] = [];
+  let setEditable: (v: boolean) => void = noop;
+  function Harness() {
+    const [editable, set] = useState(true);
+    setEditable = set;
+    return (
+      <BodyEditor
+        initial={body}
+        onChange={(b) => changes.push(b)}
+        labelledBy="l"
+        marks={[]}
+        activeMark={null}
+        onComment={noop}
+        onMarkSelect={noop}
+        editable={editable}
+      />
+    );
+  }
+  await act(async () => root.render(<Harness />));
+  await settle();
+  const dom = host.querySelector('.ProseMirror');
+  const editor = dom && 'editor' in dom ? dom.editor : null;
+  if (!(editor instanceof Editor)) throw new Error('no editor');
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+  return {
+    host,
+    editor,
+    changes,
+    setEditable: async (v: boolean) => {
+      await act(async () => setEditable(v));
+      await settle();
+    },
+  };
+}
+
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+const handles = (host: HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>('.sec-handle')];
+const button = (host: ParentNode, label: string) => {
+  const b = [...host.querySelectorAll<HTMLButtonElement>('button')].find((el) => el.getAttribute('aria-label') === label || el.textContent?.trim() === label);
+  if (!b) throw new Error(`no button ${label}`);
+  return b;
+};
+const byLabel = (host: ParentNode, label: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('button')].find((el) => el.getAttribute('aria-label') === label || el.textContent?.trim() === label) ?? null;
+
+async function press(el: HTMLElement, key: string) {
+  await act(async () => {
+    el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+  await settle();
+}
+async function click(el: HTMLElement) {
+  await act(async () => el.click());
+  await settle();
+}
+const keysOf = (editor: Editor) => {
+  const out: string[] = [];
+  editor.state.doc.forEach((n) => {
+    const block = n.attrs.block;
+    out.push(block && typeof block === 'object' && '_key' in block ? String(block._key) : `text:${n.textContent}`);
+  });
+  return out;
+};
+
+const page = () => [section('sectionHero', 'hero'), para('between'), section('sectionCards', 'cards'), section('sectionCta', 'cta')];
+
+// ---- 1 and 2: a keyboard lift is transient until it drops -----------------------------
+
+test('Escape after a keyboard lift leaves the whole document, history and autosave untouched', async () => {
+  const { host, editor, changes } = await mount(page());
+  const before = JSON.stringify(editor.getJSON());
+  const handle = handles(host)[0];
+  if (!handle) throw new Error('no handle');
+  handle.focus();
+  await press(handle, ' ');
+  await press(handle, 'ArrowDown');
+  await press(handle, 'ArrowDown');
+  // An autosave interval passes while the section is lifted.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(changes.length).toBe(0);
+  await press(document.activeElement instanceof HTMLElement ? document.activeElement : handle, 'Escape');
+  expect(JSON.stringify(editor.getJSON())).toBe(before);
+  expect(keysOf(editor)).toEqual(['hero', 'text:between', 'cards', 'cta']);
+  expect(changes.length).toBe(0);
+  expect(editor.can().undo()).toBe(false);
+  expect(host.textContent).toContain('Move cancelled. Hero is back at position 1 of 3.');
+});
+
+test('a keyboard lift drops as one move: one change for autosave and one undo step', async () => {
+  const { host, editor, changes } = await mount(page());
+  const before = JSON.stringify(editor.getJSON());
+  const handle = handles(host)[0];
+  if (!handle) throw new Error('no handle');
+  handle.focus();
+  await press(handle, ' ');
+  await press(handle, 'ArrowDown');
+  await press(handle, 'ArrowDown');
+  expect(changes.length).toBe(0);
+  await press(document.activeElement instanceof HTMLElement ? document.activeElement : handle, ' ');
+  expect(keysOf(editor)).toEqual(['text:between', 'cards', 'cta', 'hero']);
+  expect(changes.length).toBe(1);
+  expect(document.activeElement === handles(host)[2]).toBe(true);
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(JSON.stringify(editor.getJSON())).toBe(before);
+  expect(editor.can().undo()).toBe(false);
+});
+
+// ---- 3: the editor's own delete keys ask before removing a section with content ------------
+
+test('Backspace on a selected section with content opens the confirmation instead of deleting it', async () => {
+  const { host, editor } = await mount([section('sectionCards', 'cards', { heading: 'Our work' }), para('after')]);
+  await act(async () => {
+    editor.commands.setNodeSelection(0);
+  });
+  await act(async () => {
+    editor.view.someProp('handleKeyDown', (f) => f(editor.view, new KeyboardEvent('keydown', { key: 'Backspace' })));
+  });
+  await settle();
+  expect(keysOf(editor)).toEqual(['cards', 'text:after']);
+  expect(document.body.textContent).toContain('Delete this Cards?');
+  await click(button(document.body, 'Delete section'));
+  expect(keysOf(editor)).toEqual(['text:after']);
+  expect(toasts.map((t) => t.id)).toContain('section-deleted-cards');
+  expect(host.isConnected).toBe(true);
+});
+
+test('Backspace at the start of the paragraph after a section with content does not remove it unasked', async () => {
+  const { editor } = await mount([section('sectionCards', 'cards', { heading: 'Our work' }), para('after')]);
+  await act(async () => {
+    editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize + 1);
+    editor.commands.joinBackward();
+  });
+  await settle();
+  expect(keysOf(editor)).toEqual(['cards', 'text:after']);
+  expect(document.body.textContent).toContain('Delete this Cards?');
+  await click(button(document.body, 'Keep it'));
+  expect(keysOf(editor)).toEqual(['cards', 'text:after']);
+});
+
+test('the editor deletes an empty section, and undo of an added section still works', async () => {
+  const { editor } = await mount([section('sectionCards', 'cards'), para('after')]);
+  await act(async () => {
+    editor.commands.setNodeSelection(0);
+    editor.commands.deleteSelection();
+  });
+  expect(keysOf(editor)).toEqual(['text:after']);
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(keysOf(editor)).toEqual(['cards', 'text:after']);
+});
+
+// ---- 6: deleting the last section ------------------------------------------------------
+
+test('deleting the only section focuses Add section, and the next added section gets focus', async () => {
+  const { host, editor } = await mount([section('sectionCta', 'cta')]);
+  await click(button(host, 'Delete Call to action'));
+  expect(keysOf(editor)).toEqual(['text:']);
+  const add = host.querySelector<HTMLElement>('.sec-add');
+  expect(document.activeElement === add).toBe(true);
+  if (!add) throw new Error('no add');
+  await click(add);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.startsWith('Quote'));
+  if (!item) throw new Error('no Quote item');
+  await click(item);
+  expect(handles(host).length).toBe(1);
+  expect(document.activeElement === handles(host)[0]).toBe(true);
+});
+
+// ---- 7: the toast's Undo after the body's own undo -----------------------------------------
+
+test('the toast Undo does nothing once the body already restored the section, and keeps anchors unique', async () => {
+  const { host, editor } = await mount([section('sectionCta', 'cta'), para('after')]);
+  await click(button(host, 'Delete Call to action'));
+  expect(keysOf(editor)).toEqual(['text:after']);
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(keysOf(editor)).toEqual(['cta', 'text:after']);
+  await toastUndo('section-deleted-cta');
+  expect(keysOf(editor)).toEqual(['cta', 'text:after']);
+});
+
+test('the toast Undo gives the restored section a free anchor id when a new section took its old one', async () => {
+  const { host, editor } = await mount([section('sectionCta', 'cta', { settings: { anchorId: 'cta' } }), para('after')]);
+  await click(button(host, 'Delete Call to action'));
+  await act(async () => {
+    editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'ptSection', attrs: { block: section('sectionCta', 'new', { settings: { anchorId: 'cta' } }) } });
+  });
+  await toastUndo('section-deleted-cta');
+  const anchors: string[] = [];
+  editor.state.doc.forEach((n) => {
+    const s = n.attrs.block?.settings;
+    if (s) anchors.push(s.anchorId);
+  });
+  expect(anchors.sort()).toEqual(['cta', 'cta-2']);
+});
+
+// ---- 9: losing edit rights ------------------------------------------------------------------
+
+test('losing edit rights closes an open delete confirmation and disarms the toast Undo', async () => {
+  const { host, editor, setEditable } = await mount([section('sectionCards', 'cards', { heading: 'Our work' }), section('sectionCta', 'cta'), para('after')]);
+  await click(button(host, 'Delete Call to action'));
+  expect(keysOf(editor)).toEqual(['cards', 'text:after']);
+  await click(button(host, 'Delete Cards'));
+  expect(document.body.textContent).toContain('Delete this Cards?');
+  await setEditable(false);
+  expect(byLabel(document.body, 'Delete section') === null).toBe(true);
+  await toastUndo('section-deleted-cta');
+  expect(keysOf(editor)).toEqual(['cards', 'text:after']);
+  expect(closed).toContain('section-deleted-cta');
+});
+
+// ---- 4 and 8: the card's own fields -----------------------------------------------------------
+
+function CardHarness({ initial, onBlock, external }: { initial: Record<string, unknown>; onBlock: (b: Record<string, unknown>) => void; external: { set?: (b: Record<string, unknown>) => void } }) {
+  const [block, setBlock] = useState(initial);
+  external.set = setBlock;
+  return (
+    <SectionCard
+      block={block}
+      index={0}
+      total={1}
+      editable
+      lifted={false}
+      dropEdge={null}
+      instructionsId="i"
+      onChange={(next) => {
+        onBlock(next);
+        setBlock(next);
+      }}
+      onAnchorTaken={(id) => id === 'taken'}
+      onHandleKey={noop}
+      onHandleBlur={noop}
+      onMove={noop}
+      onDuplicate={noop}
+      onDelete={noop}
+      onDragStart={noop}
+      onDragEnd={noop}
+      onDragOver={noop}
+      onDrop={noop}
+    />
+  );
+}
+
+async function mountCard(initial: Record<string, unknown>) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const sent: Record<string, unknown>[] = [];
+  const external: { set?: (b: Record<string, unknown>) => void } = {};
+  await act(async () => root.render(<CardHarness initial={initial} onBlock={(b) => sent.push(b)} external={external} />));
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+  return {
+    host,
+    sent,
+    replace: async (b: Record<string, unknown>) => {
+      await act(async () => external.set?.(b));
+    },
+  };
+}
+
+async function type(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+test('Remove photo takes the photo off the stored quote', async () => {
+  const quote = section('sectionQuote', 'q', { quote: 'Great work', photo: { src: '/m/a.jpg', alt: 'Ann', width: 10, height: 10 } });
+  const { host, sent } = await mountCard(quote);
+  await click(button(host, 'Remove photo'));
+  const last = sent.at(-1);
+  expect(last && 'photo' in last).toBe(false);
+  expect(JSON.stringify(last)).not.toContain('a.jpg');
+  expect(host.textContent).toContain('No image.');
+});
+
+const anchorInput = (host: HTMLElement) => {
+  const label = [...host.querySelectorAll('.sec-settings label')].find((l) => l.textContent === 'Anchor id');
+  const id = label?.getAttribute('for');
+  const input = id ? host.querySelector<HTMLInputElement>(`[id="${id}"]`) : null;
+  if (!input) throw new Error('no anchor input');
+  return input;
+};
+
+test('the anchor field follows the stored anchor when the document changes under it', async () => {
+  const { host, replace } = await mountCard(section('sectionCta', 'c', { settings: { anchorId: 'first' } }));
+  await click(button(host, 'Call to action settings'));
+  await type(anchorInput(host), 'second');
+  expect(anchorInput(host).value).toBe('second');
+  // Undo in the body puts the old anchor back.
+  await replace(section('sectionCta', 'c', { settings: { anchorId: 'first' } }));
+  expect(anchorInput(host).value).toBe('first');
+  // An invalid draft also gives way to a replaced document.
+  await type(anchorInput(host), '1bad');
+  await replace(section('sectionCta', 'c', { settings: { anchorId: 'third' } }));
+  expect(anchorInput(host).value).toBe('third');
+});
+
+test('Done keeps the settings open while the anchor field shows an error', async () => {
+  const { host } = await mountCard(section('sectionCta', 'c', { settings: { anchorId: 'first' } }));
+  await click(button(host, 'Call to action settings'));
+  await type(anchorInput(host), 'taken');
+  expect(host.textContent).toContain('Another section uses this anchor id.');
+  await click(button(host, 'Done'));
+  expect(host.querySelector('.sec-settings') !== null).toBe(true);
+  expect(document.activeElement === anchorInput(host)).toBe(true);
+  await type(anchorInput(host), 'free');
+  await click(button(host, 'Done'));
+  expect(host.querySelector('.sec-settings') === null).toBe(true);
+});

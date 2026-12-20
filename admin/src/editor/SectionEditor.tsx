@@ -1,5 +1,6 @@
-import type { Editor, JSONContent, NodeViewRenderer } from '@tiptap/core';
+import { type Editor, Extension, type JSONContent, type NodeViewRenderer } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { Plugin } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import {
   ArrowDown,
@@ -19,7 +20,7 @@ import { createPortal } from 'react-dom';
 import { activeBlockType, applyTextType, BLOCK_TYPES } from '../pt/blocks';
 import { fromEditor, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
-import { showToast } from '../toast';
+import { closeToast, showToast } from '../toast';
 import { Badge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
@@ -33,6 +34,7 @@ import {
   cancelledText,
   droppedText,
   duplicateAt,
+  guardedRemoval,
   insertSection,
   isObject,
   type Json,
@@ -43,7 +45,7 @@ import {
   newSection,
   objects,
   removeSection,
-  restoreSection,
+  restoreDeleted,
   SECTION_TYPES,
   sectionHasContent,
   sectionsIn,
@@ -91,8 +93,33 @@ export function createSectionHosts() {
       },
     };
   };
+  // The editor's own delete keys, cut and typing over a selection would remove
+  // a section with content without the card's confirmation: the guard stops
+  // that transaction and asks the section layer to confirm instead.
+  let askDelete: ((pos: number) => void) | null = null;
+  const guard = Extension.create({
+    name: 'sectionDeleteGuard',
+    addProseMirrorPlugins: () => [
+      new Plugin({
+        filterTransaction(tr) {
+          const pos = guardedRemoval(tr);
+          if (pos === null) return true;
+          const ask = askDelete;
+          if (ask) queueMicrotask(() => ask(pos));
+          return false;
+        },
+      }),
+    ],
+  });
   return {
     view,
+    guard,
+    onDeleteRequest(listener: (pos: number) => void) {
+      askDelete = listener;
+      return () => {
+        if (askDelete === listener) askDelete = null;
+      };
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -132,8 +159,14 @@ export function AddSectionMenu({ editor, onAdded }: { editor: Editor; onAdded: (
 
 // ---- the layer of cards ----------------------------------------------------------------
 
+// A keyboard lift: the section lifted from `from` would drop at `at`. The
+// document does not change until it drops, so Escape leaves no trace in it,
+// its history or the autosave.
 type Lift = { from: number; at: number };
 type Drag = { from: number; slot: number | null };
+// The section to focus after a change (by index among sections), or the Add
+// section button when none is left.
+type FocusTarget = number | 'add';
 
 export function SectionLayer({
   editor,
@@ -141,6 +174,8 @@ export function SectionLayer({
   editable,
   focusRequest,
   onFocused,
+  onDeleteRequest,
+  focusAdd,
 }: {
   editor: Editor;
   hosts: readonly Host[];
@@ -148,21 +183,31 @@ export function SectionLayer({
   // A section the body editor wants focused after it changed (by index among sections).
   focusRequest: number | null;
   onFocused: () => void;
+  // Where the editor's own delete keys ask to remove a section with content.
+  onDeleteRequest: (listener: (pos: number) => void) => () => void;
+  focusAdd: () => void;
 }) {
   const doc = useEditorState({ editor, selector: ({ editor: e }) => e?.state.doc ?? null, equalityFn: (a, b) => a === b });
   const [lift, setLift] = useState<Lift | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   // The dragged section, set at once: a drop can arrive before the state above renders.
   const dragFrom = useRef<number | null>(null);
-  const [focusAt, setFocusAt] = useState<number | null>(null);
+  const [focusAt, setFocusAt] = useState<FocusTarget | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [confirming, setConfirming] = useState<{ pos: number; label: string } | null>(null);
+  // Set when the confirmation deleted the section, so the dialog leaves focus to the layer.
+  const deleted = useRef(false);
+  // The Undo toasts still open, closed when edit rights go.
+  const openToasts = useRef(new Set<string>());
+  // Deferred callbacks (dialog, toast) read the current rights, not those of the render that made them.
+  const canEdit = useRef(editable);
   const instructions = useId();
   // Set while a move re-creates the moved card, so the handle losing focus
   // then does not end a keyboard lift.
   const moving = useRef(false);
   const sections = doc ? sectionsIn(doc) : [];
   const total = sections.length;
+  const mayEdit = () => canEdit.current && editor.isEditable && !editor.isDestroyed;
 
   // The host of each section by its index among sections.
   const placed = hosts
@@ -176,6 +221,14 @@ export function SectionLayer({
   const wanted = focusAt ?? focusRequest;
   useEffect(() => {
     if (wanted === null) return;
+    if (wanted === 'add' || wanted < 0 || wanted >= total) {
+      // No section is left to focus, or the one asked for is gone: never keep a
+      // request that would win over the next one.
+      if (wanted === 'add') focusAdd();
+      setFocusAt(null);
+      onFocused();
+      return;
+    }
     const target = placed.find((p) => p.index === wanted)?.host.dom.querySelector<HTMLElement>('.sec-handle, .sec-head');
     if (!target) return;
     target.focus();
@@ -185,11 +238,34 @@ export function SectionLayer({
     onFocused();
   });
 
+  // Losing edit rights ends whatever was about to change the document.
+  useEffect(() => {
+    canEdit.current = editable;
+    if (editable) return;
+    setConfirming(null);
+    setLift(null);
+    setDrag(null);
+    dragFrom.current = null;
+    for (const id of openToasts.current) closeToast(id);
+    openToasts.current.clear();
+  }, [editable]);
+
+  useEffect(
+    () =>
+      onDeleteRequest((pos) => {
+        if (!mayEdit()) return;
+        const node = editor.state.doc.nodeAt(pos);
+        if (!node || !isObject(node.attrs.block)) return;
+        setConfirming({ pos, label: sectionType(node.attrs.block._type)?.label ?? 'Section' });
+      }),
+  );
+
   if (!doc) return null;
 
   const labelOf = (index: number) => sectionType(sections[index]?.block._type)?.label ?? 'Section';
 
   function move(from: number, to: number, say: string) {
+    if (!mayEdit()) return;
     const tr = moveSection(editor.state, from, to);
     moving.current = true;
     if (tr) editor.view.dispatch(tr);
@@ -202,8 +278,9 @@ export function SectionLayer({
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       if (lift) {
-        setAnnouncement(droppedText(label, index, total));
         setLift(null);
+        if (lift.at === lift.from) setAnnouncement(droppedText(label, lift.at, total));
+        else move(lift.from, lift.at, droppedText(label, lift.at, total));
       } else {
         setLift({ from: index, at: index });
         setAnnouncement(liftedText(label, index, total));
@@ -215,16 +292,22 @@ export function SectionLayer({
       e.preventDefault();
       e.stopPropagation();
       setLift(null);
-      move(index, lift.from, cancelledText(label, lift.from, total));
+      setAnnouncement(cancelledText(label, lift.from, total));
       return;
     }
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
     if (step === 0) return;
     e.preventDefault();
-    const to = index + step;
+    const to = lift.at + step;
     if (to < 0 || to >= total) return;
     setLift({ ...lift, at: to });
-    move(index, to, `${label} ${movedText(to, total)}`);
+    setAnnouncement(`${label} ${movedText(to, total)}`);
+  }
+
+  // Where a keyboard lift would drop: a line before or after the section it would pass.
+  function liftEdge(index: number): 'before' | 'after' | null {
+    if (!lift || lift.at === lift.from || index !== lift.at) return null;
+    return lift.at < lift.from ? 'before' : 'after';
   }
 
   function dropAt(slot: number) {
@@ -237,6 +320,7 @@ export function SectionLayer({
   }
 
   function remove(pos: number) {
+    if (!mayEdit()) return;
     const node = editor.state.doc.nodeAt(pos);
     if (!node || !isObject(node.attrs.block)) return;
     const block = node.attrs.block;
@@ -244,17 +328,28 @@ export function SectionLayer({
     const ordinal = sections.findIndex((s) => s.pos === pos);
     const label = sectionType(block._type)?.label ?? 'Section';
     editor.view.dispatch(removeSection(editor.state, pos));
-    setFocusAt(Math.min(ordinal, total - 2));
+    const left = sectionsIn(editor.state.doc).length;
+    setFocusAt(left === 0 ? 'add' : Math.min(ordinal, left - 1));
     setAnnouncement(`${label} section deleted.`);
-    showToast(`${label} section deleted.`, {
-      label: 'Undo',
-      onClick: () => {
-        if (editor.isDestroyed) return;
-        editor.view.dispatch(restoreSection(editor.state, block, index));
-        setFocusAt(ordinal);
-        setAnnouncement(`${label} section restored.`);
+    const toastId = `section-deleted-${typeof block._key === 'string' ? block._key : index}`;
+    openToasts.current.add(toastId);
+    showToast(
+      `${label} section deleted.`,
+      {
+        label: 'Undo',
+        onClick: () => {
+          openToasts.current.delete(toastId);
+          if (!mayEdit()) return;
+          const tr = restoreDeleted(editor.state, block, index);
+          if (!tr) return;
+          editor.view.dispatch(tr);
+          const at = positionOf(editor.state.doc, index);
+          setFocusAt(sectionsIn(editor.state.doc).findIndex((s) => s.pos === at));
+          setAnnouncement(`${label} section restored.`);
+        },
       },
-    }, { id: `section-deleted-${block._key ?? index}` });
+      { id: toastId, onClose: () => openToasts.current.delete(toastId) },
+    );
   }
 
   return (
@@ -273,12 +368,14 @@ export function SectionLayer({
                 index={index}
                 total={total}
                 editable={editable}
-                lifted={lift?.at === index}
-                dropEdge={drag && drag.slot === index ? 'before' : drag && drag.slot === index + 1 && index === total - 1 ? 'after' : null}
+                lifted={lift?.from === index}
+                dropEdge={
+                  liftEdge(index) ?? (drag && drag.slot === index ? 'before' : drag && drag.slot === index + 1 && index === total - 1 ? 'after' : null)
+                }
                 instructionsId={instructions}
                 onChange={(next) => {
                   const pos = host.getPos();
-                  if (pos !== undefined) editor.view.dispatch(updateSection(editor.state, pos, next));
+                  if (pos !== undefined && mayEdit()) editor.view.dispatch(updateSection(editor.state, pos, next));
                 }}
                 onAnchorTaken={(id) => {
                   const pos = host.getPos();
@@ -291,7 +388,7 @@ export function SectionLayer({
                 onMove={(step) => move(index, index + step, `${labelOf(index)} ${movedText(index + step, total)}`)}
                 onDuplicate={() => {
                   const pos = host.getPos();
-                  const tr = pos === undefined ? null : duplicateAt(editor.state, pos);
+                  const tr = pos === undefined || !mayEdit() ? null : duplicateAt(editor.state, pos);
                   if (!tr) return;
                   editor.view.dispatch(tr);
                   setFocusAt(index + 1);
@@ -335,13 +432,19 @@ export function SectionLayer({
           : null,
       )}
       <Dialog
-        open={confirming !== null}
+        open={editable && confirming !== null}
         onOpenChange={(open) => {
           if (!open) setConfirming(null);
         }}
         size="sm"
         title={`Delete this ${confirming?.label ?? 'section'}?`}
         description="The section and everything in it leave the page. You can undo this right after."
+        // After a delete the layer moves focus itself; Keep it returns it to where it was.
+        finalFocus={() => {
+          const keep = !deleted.current;
+          deleted.current = false;
+          return keep;
+        }}
         footer={
           <>
             <Button onClick={() => setConfirming(null)}>Keep it</Button>
@@ -350,7 +453,9 @@ export function SectionLayer({
               onClick={() => {
                 const pos = confirming?.pos;
                 setConfirming(null);
-                if (pos !== undefined) remove(pos);
+                if (pos === undefined || !mayEdit()) return;
+                deleted.current = true;
+                remove(pos);
               }}
             >
               Delete section
@@ -361,6 +466,13 @@ export function SectionLayer({
       />
     </>
   );
+}
+
+// The document position of the top-level block at index.
+function positionOf(doc: ProseMirrorNode, index: number): number {
+  let pos = 0;
+  for (let i = 0; i < Math.min(index, doc.childCount); i++) pos += doc.child(i).nodeSize;
+  return pos;
 }
 
 // ---- one card -----------------------------------------------------------------------------
@@ -420,12 +532,33 @@ export function SectionCard({
   const hidden = settings.hidden === true;
   // Collapse is the editor's own view; a reader who cannot expand sees everything.
   const collapsed = editable && block.collapsed === true;
-  const set = (patch: Json) => onChange({ ...block, ...patch });
+  // A field set to undefined leaves the stored section, as a removed photo must.
+  const set = (patch: Json) => {
+    const next: Json = { ...block, ...patch };
+    for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
+    onChange(next);
+  };
   const setSetting = (key: string, value: unknown) => {
     const next: Json = { ...settings, [key]: value };
     if (value === undefined) delete next[key];
     set({ settings: next });
   };
+  // The anchor field's text. It follows the stored anchor whenever that changes
+  // (undo, another tab's save); while it is invalid the stored one stays.
+  const stored = str(settings.anchorId);
+  const [anchor, setAnchor] = useState(stored);
+  const [seen, setSeen] = useState(stored);
+  if (stored !== seen) {
+    setSeen(stored);
+    setAnchor(stored);
+  }
+  const anchorError =
+    anchor === '' || validAnchor(anchor)
+      ? anchor !== stored && onAnchorTaken(anchor)
+        ? 'Another section uses this anchor id.'
+        : undefined
+      : 'Start with a letter; use letters, digits, - or _ (at most 64).';
+  const settingsRef = useRef<HTMLElement>(null);
   const toggleCollapsed = () => {
     const next: Json = { ...block, collapsed: true };
     if (collapsed) delete next.collapsed;
@@ -488,7 +621,10 @@ export function SectionCard({
               label={`${label} settings`}
               aria-expanded={settingsOpen}
               aria-controls={`${id}-settings`}
-              onClick={() => setSettingsOpen(!settingsOpen)}
+              onClick={() => {
+                if (!settingsOpen) setAnchor(stored);
+                setSettingsOpen(!settingsOpen);
+              }}
             />
             <HeadButton icon={Trash2} label={`Delete ${label}`} onClick={onDelete} />
           </div>
@@ -499,9 +635,26 @@ export function SectionCard({
           {!collapsed && <SectionFields block={block} editable={editable} set={set} />}
         </div>
         {editable && settingsOpen && (
-          <aside id={`${id}-settings`} className="sec-settings" aria-label={`${label} settings`}>
-            <SettingsFields settings={settings} setSetting={setSetting} anchorTaken={onAnchorTaken} />
-            <Button size="sm" onClick={() => setSettingsOpen(false)}>
+          <aside ref={settingsRef} id={`${id}-settings`} className="sec-settings" aria-label={`${label} settings`}>
+            <SettingsFields
+              settings={settings}
+              setSetting={setSetting}
+              anchor={anchor}
+              anchorError={anchorError}
+              onAnchor={(next) => {
+                setAnchor(next);
+                if (next === '') setSetting('anchorId', undefined);
+                else if (validAnchor(next) && !onAnchorTaken(next)) setSetting('anchorId', next);
+              }}
+            />
+            <Button
+              size="sm"
+              onClick={() => {
+                // An anchor the page cannot store stays on screen until it is fixed.
+                if (anchorError) settingsRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+                else setSettingsOpen(false);
+              }}
+            >
               Done
             </Button>
           </aside>
@@ -516,14 +669,16 @@ const choices = (values: readonly string[], labels: Record<string, string>) => v
 function SettingsFields({
   settings,
   setSetting,
-  anchorTaken,
+  anchor,
+  anchorError,
+  onAnchor,
 }: {
   settings: Json;
   setSetting: (key: string, value: unknown) => void;
-  anchorTaken: (id: string) => boolean;
+  anchor: string;
+  anchorError: string | undefined;
+  onAnchor: (next: string) => void;
 }) {
-  const [anchor, setAnchor] = useState(str(settings.anchorId));
-  const anchorError = anchor === '' || validAnchor(anchor) ? (anchorTaken(anchor) ? 'Another section uses this anchor id.' : undefined) : 'Start with a letter; use letters, digits, - or _ (at most 64).';
   return (
     <>
       <Select
@@ -545,15 +700,7 @@ function SettingsFields({
         onValueChange={(v) => setSetting('width', v === 'normal' ? undefined : v)}
       />
       <Field label="Anchor id" description="Links to #id jump to this section." error={anchorError}>
-        <Input
-          value={anchor}
-          onChange={(e) => {
-            const next = e.target.value.trim();
-            setAnchor(next);
-            if (next === '') setSetting('anchorId', undefined);
-            else if (validAnchor(next) && !anchorTaken(next)) setSetting('anchorId', next);
-          }}
-        />
+        <Input value={anchor} onChange={(e) => onAnchor(e.target.value.trim())} />
       </Field>
       <Switch checked={settings.hidden === true} onCheckedChange={(on) => setSetting('hidden', on ? true : undefined)}>
         Hide on site
@@ -715,7 +862,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           {text('quote', 'Quote', { long: true, required: true })}
           {text('name', 'Name')}
           {text('role', 'Role')}
-          <ImageField label="Photo" value={block.photo} editable={editable} onChange={(photo) => set(withOptional(block, 'photo', photo))} />
+          <ImageField label="Photo" value={block.photo} editable={editable} onChange={(photo) => set({ photo })} />
         </>
       );
     case 'sectionLogos':
