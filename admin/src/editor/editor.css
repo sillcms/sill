@@ -2063,7 +2063,9 @@ button.ed-seo-check:focus-visible {
   }
 
   .ed[data-live] .ed-main {
-    flex: 1 1 0;
+    flex: 0 1 var(--ed-fields, 30%);
+    min-inline-size: 0;
+    overflow-x: hidden;
     padding-inline: 32px;
   }
 }
@@ -2197,6 +2199,60 @@ button.ed-seo-check:focus-visible {
 
   .ed[data-view='visual']:not([data-picked]) .ed-main {
     display: none;
+  }
+}
+
+/* The draggable border between the fields and the preview (#793). It shows
+   only where the two sit side by side: from 1100 px in the Form view, from
+   768 px in Visual. */
+.ed-resize {
+  display: none;
+  flex: none;
+  inline-size: 8px;
+  margin-inline: -4px;
+  z-index: 2;
+  position: sticky;
+  top: 57px;
+  block-size: calc(100dvh - 57px);
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.ed[data-live] .ed-live,
+.ed[data-view='visual'] .ed-live {
+  min-inline-size: 240px;
+}
+
+.ed-resize:is(:hover, :focus-visible, :active) {
+  background: var(--ring);
+}
+
+.ed-resize:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+.ed[data-view='visual'] .ed-resize {
+  order: 2;
+}
+
+@media (width >= 1100px) {
+  .ed[data-live] .ed-resize {
+    display: block;
+  }
+}
+
+@media (width >= 768px) {
+  .ed[data-view='visual'] .ed-resize {
+    display: block;
+  }
+
+  .ed[data-view='visual'] .ed-main {
+    order: 3;
+    flex: 0 1 var(--ed-fields, 26%);
+    min-inline-size: 0;
+    overflow-x: hidden;
   }
 }
 
