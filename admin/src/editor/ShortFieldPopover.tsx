@@ -25,7 +25,8 @@ export function ShortFieldPopover({
   // The last field opened; it stays while the popover closes.
   edit: ShortEdit;
   open: boolean;
-  onSave: (patch: ShortFieldPatch) => void;
+  // False when the section can no longer take the patch; the popover then stays.
+  onSave: (patch: ShortFieldPatch) => boolean;
   onClose: () => void;
   // The page, which takes focus back when the popover closes.
   returnFocus: () => HTMLElement | null;
@@ -36,6 +37,16 @@ export function ShortFieldPopover({
       {value.kind === 'button' ? <ButtonForm value={value} onSave={onSave} /> : <ImageForm value={value} onSave={onSave} />}
     </AnchoredPopover>
   );
+}
+
+const REFUSED = 'Not changed: this section can no longer be edited here. Copy any text you want to keep, then press Cancel.';
+
+function Refused({ message }: { message: string | undefined }) {
+  return message ? (
+    <p role="alert" className="ed-error">
+      {message}
+    </p>
+  ) : null;
 }
 
 function Actions() {
@@ -51,33 +62,53 @@ function Actions() {
   );
 }
 
-function ButtonForm({ value, onSave }: { value: Extract<ShortField, { kind: 'button' }>; onSave: (patch: ShortFieldPatch) => void }) {
+function ButtonForm({ value, onSave }: { value: Extract<ShortField, { kind: 'button' }>; onSave: (patch: ShortFieldPatch) => boolean }) {
   const {
     register,
     handleSubmit,
+    setError,
     formState: { errors },
   } = useForm({ resolver: zodResolver(ButtonSchema), defaultValues: { text: value.text, href: value.href } });
   return (
-    <form className="ed-short-form" noValidate onSubmit={handleSubmit(onSave)}>
+    <form
+      className="ed-short-form"
+      noValidate
+      onSubmit={handleSubmit((patch) => {
+        if (!onSave(patch)) setError('root', { message: REFUSED });
+      })}
+    >
       <Field label="Button text" error={errors.text?.message}>
         <Input {...register('text')} />
       </Field>
       <Field label="Button link" error={errors.href?.message}>
         <Input {...register('href')} />
       </Field>
+      <Refused message={errors.root?.message} />
       <Actions />
     </form>
   );
 }
 
-function ImageForm({ value, onSave }: { value: Extract<ShortField, { kind: 'image' }>; onSave: (patch: ShortFieldPatch) => void }) {
-  const { register, handleSubmit } = useForm({ resolver: zodResolver(ImageSchema), defaultValues: { alt: value.alt } });
+function ImageForm({ value, onSave }: { value: Extract<ShortField, { kind: 'image' }>; onSave: (patch: ShortFieldPatch) => boolean }) {
+  const {
+    register,
+    handleSubmit,
+    setError,
+    formState: { errors },
+  } = useForm({ resolver: zodResolver(ImageSchema), defaultValues: { alt: value.alt } });
   return (
-    <form className="ed-short-form" noValidate onSubmit={handleSubmit(onSave)}>
+    <form
+      className="ed-short-form"
+      noValidate
+      onSubmit={handleSubmit((patch) => {
+        if (!onSave(patch)) setError('root', { message: REFUSED });
+      })}
+    >
       <img src={value.src} alt="" className="sec-thumb" />
       <Field label="Alternative text">
         <Input {...register('alt')} />
       </Field>
+      <Refused message={errors.root?.message} />
       <Actions />
     </form>
   );

@@ -6,7 +6,7 @@ import { type DrawnSections, thumbSrc, thumbsStale } from './section-thumbs';
 
 const URL = 'http://site.test/preview/lp_abc/';
 const input = (body: PTObject[]): EntryInput => ({ type: 'page', slug: 'home', lang: 'en', title: 'Home', body });
-const drawn = (block: Record<string, unknown>): DrawnSections => ({ url: URL, versions: new Map([['a/b', JSON.stringify(block)]]) });
+const drawn = (block: Record<string, unknown>): DrawnSections => ({ url: URL, expiresAt: Number.MAX_SAFE_INTEGER, renewals: 0, versions: new Map([['a/b', JSON.stringify(block)]]) });
 const hero = { _type: 'sectionHero', _key: 'a/b', heading: 'H' };
 
 test('a thumbnail frames the draft section by its key, once the server holds it', () => {

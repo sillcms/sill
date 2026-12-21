@@ -8,13 +8,22 @@ import type { Json } from './sections';
 // draft's own section from the site's sample route. The server draws the draft
 // it was last sent, so a card's drawing follows that draft, not the form.
 
-/** The address of the draft the server holds, and each of its sections by _key as text that changes when its drawing does. */
-export type DrawnSections = { url: string; versions: ReadonlyMap<string, string> };
+/**
+ * The draft the server holds: its address, when it expires, how many expired
+ * drafts came before it, and each of its sections by _key as text that changes
+ * when its drawing does.
+ */
+export type DrawnSections = { url: string; expiresAt: number; renewals: number; versions: ReadonlyMap<string, string> };
 
 // The type segment that asks for the draft's own section (web/src/lib/section-samples.ts).
 const DRAFT_SAMPLE_TYPE = '_draft';
 // How long typing must pause before a draft goes out for the thumbnails alone.
 const SEND_DELAY_MS = 1000;
+// The server keeps a draft 30 minutes after its last send. This counts from the
+// answer, on this computer's clock, so it stops a minute short.
+const DRAFT_LIFETIME_MS = 29 * 60_000;
+
+const expired = (drawn: DrawnSections) => Date.now() >= drawn.expiresAt;
 
 const versionOf = ({ collapsed: _, ...drawing }: Json) => JSON.stringify(drawing);
 
@@ -28,14 +37,15 @@ function versionsOf(input: EntryInput): Map<string, string> {
 
 export function thumbSrc(drawn: DrawnSections | null, block: Json): { src: string; version: string } | null {
   const version = typeof block._key === 'string' ? drawn?.versions.get(block._key) : undefined;
-  return drawn && version !== undefined ? { src: sampleSrc(drawn.url, DRAFT_SAMPLE_TYPE, String(block._key)), version } : null;
+  // The address outlives an expired draft, so the count makes a new frame load it.
+  return drawn && version !== undefined ? { src: sampleSrc(drawn.url, DRAFT_SAMPLE_TYPE, String(block._key)), version: `${drawn.renewals} ${version}` } : null;
 }
 
-/** Whether a collapsed section looks different from, or is missing in, the draft the server holds. */
+/** Whether a collapsed section looks different from, or is missing in, the draft the server holds, or that draft expired. */
 export function thumbsStale(drawn: DrawnSections | null, input: EntryInput): boolean {
   return (input.body ?? []).some((b) => {
     if (!b._type.startsWith('section') || !('collapsed' in b) || b.collapsed !== true || !('_key' in b) || typeof b._key !== 'string') return false;
-    return drawn?.versions.get(b._key) !== versionOf(b);
+    return !drawn || expired(drawn) || drawn.versions.get(b._key) !== versionOf(b);
   });
 }
 
@@ -60,7 +70,13 @@ export function useDrawnSections({
   enabled: boolean;
 }) {
   const [drawn, setDrawn] = useState<DrawnSections | null>(null);
-  const onDrawn = (url: string, input: EntryInput) => setDrawn({ url, versions: versionsOf(input) });
+  const onDrawn = (url: string, input: EntryInput) =>
+    setDrawn((before) => ({
+      url,
+      expiresAt: Date.now() + DRAFT_LIFETIME_MS,
+      renewals: before ? before.renewals + (expired(before) ? 1 : 0) : 0,
+      versions: versionsOf(input),
+    }));
   const send = useEffectEvent(async (current: () => boolean) => {
     const input = read();
     if (!input || !thumbsStale(drawn, input)) return;

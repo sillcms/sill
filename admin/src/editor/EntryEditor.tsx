@@ -994,6 +994,9 @@ export function EntryEditor({
             onClose={() => (visual ? chooseView('form') : setLivePreview(false))}
             editable={session.data ? canEditBody(entry, session.data) : false}
             onLiveEdit={(command, anchor) => {
+              // The popover holds unsaved text for one field, so nothing on
+              // the page may replace it or change the body until it closes.
+              if (shortOpen && visual) return false;
               if (visual && anchor && command.type === 'select' && command.key !== null && command.field !== undefined) {
                 const { key, field } = command;
                 const value = bodyEditorRef.current?.readShort(key, field);
@@ -1024,8 +1027,9 @@ export function EntryEditor({
             edit={shortEdit}
             open={shortOpen && visual}
             onSave={(patch) => {
-              if (!bodyEditorRef.current?.writeShort(shortEdit.key, shortEdit.field, patch)) showToast('Not changed: this section can no longer be edited here.');
-              setShortOpen(false);
+              const written = bodyEditorRef.current?.writeShort(shortEdit.key, shortEdit.field, patch) ?? false;
+              if (written) setShortOpen(false);
+              return written;
             }}
             onClose={() => setShortOpen(false)}
             returnFocus={() => edRef.current?.querySelector<HTMLElement>('.ed-live-frame') ?? null}

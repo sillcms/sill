@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
@@ -157,6 +157,7 @@ const click = async (el: HTMLElement) => {
 };
 const hero = () => q('.sec-host');
 const hasSetValue = (v: unknown): v is { setValue: (value: string) => void } => typeof v === 'object' && v !== null && 'setValue' in v;
+const hasEditor = (v: unknown): v is { editor: { commands: { clearContent: (emitUpdate: boolean) => void } } } => typeof v === 'object' && v !== null && 'editor' in v;
 const setTitle = (value: string) => type(q<HTMLInputElement>('.ed-title'), value);
 const type = async (input: HTMLInputElement, value: string) => {
   await act(async () => {
@@ -367,6 +368,73 @@ test('a collapsed card shows the draft section drawn by the theme, with no previ
     const thumbs = [...document.querySelectorAll('.sec-card-thumb iframe')].map((f) => f.getAttribute('src'));
     expect(thumbs).toEqual([`${PREVIEW}sample/_draft/hero/#sill-sample`]);
   } finally {
+    await page.unmount();
+  }
+});
+
+test('a second selection while the popover is open changes neither its field nor its text', async () => {
+  phone(false);
+  const page = await mount('visual', { ...entry, body: [...entry.body, section('sectionCta', 'last')] });
+  try {
+    await settle();
+    await pageSelect('cta', 'button.text');
+    await type(inPopover('Button text'), 'Join');
+    await pageSelect('last', 'button.text');
+    expect(inPopover('Button text').value).toBe('Join');
+    await click(popoverButton('Save'));
+    const body = await save();
+    expect(body).toMatchObject([{ _key: 'hero' }, { _key: 'cta', button: { text: 'Join' } }, { _key: 'last', button: { text: q<HTMLInputElement>('.sec-host[data-key="last"] [data-field="button.text"]').value } }]);
+    expect(q<HTMLInputElement>('.sec-host[data-key="last"] [data-field="button.text"]').value).not.toBe('Join');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a popover edit that cannot be applied stays open with its text until the editor cancels', async () => {
+  phone(false);
+  const page = await mount('visual');
+  try {
+    await settle();
+    await pageSelect('cta', 'button.text');
+    await type(inPopover('Button text'), 'Keep me');
+    // The section goes away under the popover, as a change from outside it would.
+    const body: unknown = q('.ProseMirror');
+    if (!hasEditor(body)) throw new Error('no editor');
+    await act(async () => {
+      body.editor.commands.clearContent(true);
+    });
+    await settle();
+    expect(document.querySelector('.sec-host[data-key="cta"]')).toBeNull();
+    await click(popoverButton('Save'));
+    expect(inPopover('Button text').value).toBe('Keep me');
+    expect(popover()?.querySelector('[role="alert"]')?.textContent).toContain('can no longer be edited');
+    await click(popoverButton('Cancel'));
+    expect(popover()).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('expanding and collapsing a card after its preview draft expired draws it from a fresh draft', async () => {
+  phone(false);
+  const [first, ...rest] = entry.body;
+  if (!first) throw new Error('no hero');
+  const page = await mount('form', { ...entry, body: [Object.assign({}, first, { collapsed: true }), ...rest] });
+  // Longer than the pause before a draft goes out for the thumbnails.
+  const pause = () => act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
+  try {
+    await settle();
+    expect(puts).toHaveLength(1);
+    setSystemTime(Date.now() + 31 * 60_000);
+    await click(q('button[aria-label^="Expand"]'));
+    await click(q('button[aria-label^="Collapse"]'));
+    const stale = q('.sec-card-thumb iframe');
+    await pause();
+    expect(puts).toHaveLength(2);
+    // The same address again, so only a new frame loads it.
+    expect(q('.sec-card-thumb iframe')).not.toBe(stale);
+  } finally {
+    setSystemTime();
     await page.unmount();
   }
 });
