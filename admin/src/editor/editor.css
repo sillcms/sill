@@ -2064,7 +2064,8 @@ button.ed-seo-check:focus-visible {
 
   .ed[data-live] .ed-main {
     flex: 0 1 var(--ed-fields, 30%);
-    min-inline-size: 0;
+    /* Never narrower than the controls need, whatever share was stored. */
+    min-inline-size: var(--ed-fields-min, 300px);
     overflow-x: hidden;
     padding-inline: 32px;
   }
@@ -2251,7 +2252,7 @@ button.ed-seo-check:focus-visible {
   .ed[data-view='visual'] .ed-main {
     order: 3;
     flex: 0 1 var(--ed-fields, 26%);
-    min-inline-size: 0;
+    min-inline-size: var(--ed-fields-min, 300px);
     overflow-x: hidden;
   }
 }

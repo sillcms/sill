@@ -79,4 +79,84 @@ describe('FieldsResizer', () => {
     expect(bar.getAttribute('aria-valuenow')).toBe('30');
     expect(resets).toBe(1);
   });
+
+  function Drag({ fieldsOnRight, seen }: { fieldsOnRight: boolean; seen: number[] }) {
+    const [value, setValue] = useState(30);
+    return (
+      <FieldsResizer
+        value={value}
+        fieldsOnRight={fieldsOnRight}
+        onChange={(n) => {
+          seen.push(n);
+          setValue(n);
+        }}
+        onReset={() => {}}
+      />
+    );
+  }
+
+  // Mounts the bar in a 1000 px wide box and records pointer capture calls.
+  function mount(fieldsOnRight: boolean) {
+    const seen: number[] = [];
+    const captured: string[] = [];
+    host.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect;
+    act(() => root.render(<Drag fieldsOnRight={fieldsOnRight} seen={seen} />));
+    const bar = host.querySelector<HTMLElement>('[role="separator"]');
+    if (!bar) throw new Error('no separator');
+    bar.setPointerCapture = (id: number) => void captured.push(`set${id}`);
+    bar.releasePointerCapture = (id: number) => void captured.push(`release${id}`);
+    const fire = (type: string, init: PointerEventInit & { clientX?: number }) =>
+      act(() => void bar.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, button: 0, ...init })));
+    return { bar, seen, captured, fire };
+  }
+
+  test('dragging moves the width with the pointer, left panel', () => {
+    const { bar, seen, captured, fire } = mount(false);
+    fire('pointermove', { clientX: 400, buttons: 0 });
+    expect(seen).toEqual([]);
+    fire('pointerdown', { clientX: 300, buttons: 1 });
+    expect(captured).toEqual(['set7']);
+    fire('pointermove', { clientX: 400, buttons: 1 });
+    expect(bar.getAttribute('aria-valuenow')).toBe('40');
+    fire('pointerup', { clientX: 400, buttons: 0 });
+    fire('pointermove', { clientX: 500, buttons: 1 });
+    expect(seen).toEqual([40]);
+  });
+
+  test('dragging moves the width with the pointer, panel on the right', () => {
+    const { bar, seen, fire } = mount(true);
+    fire('pointerdown', { clientX: 700, buttons: 1 });
+    fire('pointermove', { clientX: 800, buttons: 1 });
+    expect(bar.getAttribute('aria-valuenow')).toBe('20');
+    fire('pointermove', { clientX: 0, buttons: 1 });
+    expect(bar.getAttribute('aria-valuenow')).toBe('60');
+    fire('pointerup', { buttons: 0 });
+    fire('pointermove', { clientX: 900, buttons: 1 });
+    expect(seen).toEqual([20, 60]);
+  });
+
+  test('a cancelled drag, a lost capture, a window blur and a move with no button all end the drag', () => {
+    for (const fieldsOnRight of [false, true]) {
+      for (const end of ['pointercancel', 'lostpointercapture', 'blur', 'nobutton']) {
+        const { seen, fire } = mount(fieldsOnRight);
+        fire('pointerdown', { clientX: 300, buttons: 1 });
+        fire('pointermove', { clientX: 400, buttons: 1 });
+        expect(seen.length).toBe(1);
+        if (end === 'blur') act(() => void window.dispatchEvent(new Event('blur')));
+        else if (end === 'nobutton') fire('pointermove', { clientX: 500, buttons: 0 });
+        else fire(end, { buttons: 0 });
+        fire('pointermove', { clientX: 600, buttons: 1 });
+        fire('pointermove', { clientX: 700, buttons: 0 });
+        expect(seen.length).toBe(1);
+        act(() => root.render(null));
+      }
+    }
+  });
+
+  test('a move from another pointer does not drag', () => {
+    const { seen, fire } = mount(false);
+    fire('pointerdown', { clientX: 300, buttons: 1 });
+    fire('pointermove', { clientX: 400, buttons: 1, pointerId: 9 });
+    expect(seen).toEqual([]);
+  });
 });
