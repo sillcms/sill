@@ -41,6 +41,8 @@ export type BodyEditorHandle = {
   liveEdit: (command: LiveEditCommand) => boolean;
   readShort: SectionLayerHandle['readShort'];
   writeShort: SectionLayerHandle['writeShort'];
+  readText: SectionLayerHandle['readText'];
+  writeText: SectionLayerHandle['writeText'];
 };
 
 const CommentMarks = Extension.create({
@@ -283,6 +285,8 @@ export function BodyEditor({
       },
       readShort: (key, field) => sectionLayerRef.current?.readShort(key, field) ?? null,
       writeShort: (key, field, patch) => sectionLayerRef.current?.writeShort(key, field, patch) ?? false,
+      readText: (key, field) => sectionLayerRef.current?.readText(key, field) ?? null,
+      writeText: (key, field, text, session) => sectionLayerRef.current?.writeText(key, field, text, session) ?? null,
     }),
     [editor],
   );

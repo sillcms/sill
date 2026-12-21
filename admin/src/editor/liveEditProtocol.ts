@@ -16,12 +16,17 @@ export type FrameMessage =
   | { type: 'ready' }
   | { type: 'select'; key: string | null; field?: string; rect?: FrameRect }
   | { type: 'action'; action: LiveEditAction; key: string }
-  | { type: 'swap-failed'; key: string };
+  | { type: 'swap-failed'; key: string }
+  // The whole text of the field being typed in, after each keystroke.
+  | { type: 'input'; key: string; field: string; text: string }
+  | { type: 'edit-end'; key: string; field: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isKey = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 100;
 const isAction = (v: unknown): v is LiveEditAction => ACTIONS.some((a) => a === v);
 const FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*(\.(\d{1,3}|[A-Za-z][A-Za-z0-9]*))*$/;
+
+const isField = (v: unknown): v is string => typeof v === 'string' && v.length <= 100 && FIELD_SHAPE.test(v);
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 function rectOf(v: unknown): FrameRect | null {
@@ -49,7 +54,7 @@ export function parseFrameMessage(
       if (d.key === null) return { type: 'select', key: null };
       if (!isKey(d.key)) return null;
       if (d.field === undefined) return { type: 'select', key: d.key };
-      if (typeof d.field !== 'string' || d.field.length > 100 || !FIELD_SHAPE.test(d.field)) return null;
+      if (!isField(d.field)) return null;
       if (d.rect === undefined) return { type: 'select', key: d.key, field: d.field };
       const rect = rectOf(d.rect);
       return rect && { type: 'select', key: d.key, field: d.field, rect };
@@ -58,6 +63,10 @@ export function parseFrameMessage(
       return isKey(d.key) && isAction(d.action) ? { type: 'action', action: d.action, key: d.key } : null;
     case 'swap-failed':
       return isKey(d.key) ? { type: 'swap-failed', key: d.key } : null;
+    case 'input':
+      return isKey(d.key) && isField(d.field) && typeof d.text === 'string' ? { type: 'input', key: d.key, field: d.field, text: d.text } : null;
+    case 'edit-end':
+      return isKey(d.key) && isField(d.field) ? { type: 'edit-end', key: d.key, field: d.field } : null;
     default:
       return null;
   }
@@ -65,6 +74,16 @@ export function parseFrameMessage(
 
 export function selectMessage(key: string | null, edit: boolean) {
   return { sill: PROTOCOL, v: VERSION, type: 'select', key, edit };
+}
+
+/** Tells the page to make a clicked field editable, holding the form's text. */
+export function editTextMessage(key: string, field: string, text: string) {
+  return { sill: PROTOCOL, v: VERSION, type: 'edit-text', key, field, text };
+}
+
+/** Tells the page a field's new text, to show without a request. */
+export function setTextMessage(key: string, field: string, text: string) {
+  return { sill: PROTOCOL, v: VERSION, type: 'set-text', key, field, text };
 }
 
 /** The origin the frame's messages carry: "null" when its sandbox gives it no origin of its own. */

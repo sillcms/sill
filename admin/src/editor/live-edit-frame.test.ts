@@ -173,3 +173,120 @@ test('a swap that fails on the network, with a 4xx or without the section, asks 
   expect(swapFailed('hero')).toHaveLength(3);
   expect([...document.querySelectorAll('[data-sill-section]')]).toEqual(before);
 });
+
+// ---- typing (#786) --------------------------------------------------------------------
+
+async function adminSend(data: Record<string, unknown>) {
+  const event = new MessageEvent('message', { data: { sill: 'live-edit', v: 1, ...data }, origin: ORIGIN });
+  Object.defineProperty(event, 'source', { value: fakeParent });
+  window.dispatchEvent(event);
+  await frames();
+}
+const last = (type: string) => posts.filter((p) => typeof p === 'object' && p !== null && 'type' in p && p.type === type).at(-1);
+const area = () => {
+  const el = document.querySelector<HTMLElement>('[data-sill-typing]');
+  if (!el) throw new Error('nothing is being typed in');
+  return el;
+};
+const key = (name: string, init: KeyboardEventInit = {}) => area().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }));
+const input = (text: string) => {
+  area().textContent = text;
+  area().dispatchEvent(new Event('input', { bubbles: true }));
+};
+// Draws a hero section of its own and starts typing in one of its fields.
+async function typeIn(html: string, field: string, text: string) {
+  document.querySelector('[data-sill-section="typed"]')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<section data-sill-section="typed" data-sill-type="sectionHero">${html}</section>`);
+  await adminSelect('typed');
+  document.querySelector<HTMLElement>(`[data-sill-section="typed"] [data-sill-field="${field}"]`)?.click();
+  await adminSend({ type: 'edit-text', key: 'typed', field, text });
+}
+const HEADING = '<h2 id="t" data-sill-field="heading">Old</h2>';
+
+test('typing sends the whole text after each input, and Enter ends it and gives the element back', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  expect(area().id).toBe('t');
+  input('Olde');
+  expect(last('input')).toEqual({ sill: 'live-edit', v: 1, token: TOKEN, type: 'input', key: 'typed', field: 'heading', text: 'Olde' });
+  key('Enter');
+  expect(document.querySelector('[data-sill-typing]')).toBeNull();
+  expect(document.querySelector('#t')?.outerHTML).toBe('<h2 id="t" data-sill-field="heading">Olde</h2>');
+  expect(last('edit-end')).toMatchObject({ key: 'typed', field: 'heading' });
+  expect(document.activeElement?.getAttribute('data-sill-section')).toBe('typed');
+});
+
+test('Escape ends typing and keeps the text and the selection; a multi-line field takes Enter', async () => {
+  await typeIn('<p data-sill-field="subheading" data-sill-multiline="true">Old</p>', 'subheading', 'Old');
+  input('New');
+  key('Enter');
+  expect(area().textContent).toBe('New');
+  const selects = posts.length;
+  key('Escape');
+  expect(document.querySelector('[data-sill-typing]')).toBeNull();
+  expect(document.querySelector('[data-sill-field="subheading"]')?.textContent).toBe('New');
+  expect(posts.slice(selects)).toMatchObject([{ type: 'edit-end' }]);
+});
+
+test('Enter and Escape that belong to an input method do not end typing, and the admin waits for its word', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  area().dispatchEvent(new Event('compositionstart'));
+  key('Enter', { isComposing: true });
+  key('Escape', { isComposing: true });
+  input('に');
+  await adminSend({ type: 'set-text', key: 'typed', field: 'heading', text: 'Old' });
+  expect(area().textContent).toBe('に');
+  area().dispatchEvent(new Event('compositionend'));
+  await adminSend({ type: 'set-text', key: 'typed', field: 'heading', text: 'Old' });
+  expect(area().textContent).toBe('Old');
+  key('Enter');
+});
+
+test('a paste inserts the plain text only, on one line in a single-line field', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  const inserted: unknown[] = [];
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: (...args: unknown[]) => inserted.push(args) > 0 });
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, 'clipboardData', { value: { getData: (type: string) => (type === 'text/plain' ? 'a\r\nb' : '<b>a</b>') } });
+  area().dispatchEvent(paste);
+  expect(paste.defaultPrevented).toBe(true);
+  expect(inserted).toEqual([['insertText', false, 'a b']]);
+  key('Enter');
+});
+
+test('a section is not redrawn while it is typed in, and is once typing ends', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  const el = area();
+  input('Newer');
+  await withFetch(
+    async () => new Response('<section data-sill-section="typed" data-sill-type="sectionHero"><h2 data-sill-field="heading">Older draft</h2></section>'),
+    async (asked) => {
+      await adminSwap('typed');
+      expect(asked).toHaveLength(0);
+      expect(area()).toBe(el);
+      key('Enter');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(asked).toHaveLength(1);
+    },
+  );
+  const now = document.querySelector('[data-sill-section="typed"] h2');
+  expect(now).not.toBe(el);
+  // The server drew a draft older than what was typed.
+  expect(now?.textContent).toBe('Newer');
+});
+
+test('set-text shows the form text as text, inside the link of a linked title', async () => {
+  await typeIn('<h3 data-sill-field="cards.0.title"><a href="/x">Old</a></h3>', 'cards.0.title', 'Old');
+  expect(area().nodeName).toBe('A');
+  await adminSelect(null);
+  expect(document.querySelector('[data-sill-typing]')).toBeNull();
+  await adminSend({ type: 'set-text', key: 'typed', field: 'cards.0.title', text: '<i>New</i>' });
+  expect(document.querySelector('[data-sill-field="cards.0.title"]')?.innerHTML).toBe('<a href="/x">&lt;i&gt;New&lt;/i&gt;</a>');
+});
+
+test('edit-text for a field the editor did not click starts nothing', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  key('Enter');
+  await adminSend({ type: 'edit-text', key: 'hero', field: 'heading', text: 'x' });
+  expect(document.querySelector('[data-sill-typing]')).toBeNull();
+  expect(last('edit-end')).toMatchObject({ key: 'hero', field: 'heading' });
+});

@@ -1016,6 +1016,12 @@ export function EntryEditor({
             }}
             selected={selected}
             onSelect={select}
+            body={body}
+            typing={{
+              allowed: visual && !shortOpen,
+              read: (key, field) => bodyEditorRef.current?.readText(key, field) ?? null,
+              write: (key, field, text, session) => bodyEditorRef.current?.writeText(key, field, text, session) ?? null,
+            }}
             onDrawn={(url, input) => {
               setPreviewUrl(url);
               onDrawn(url, input);

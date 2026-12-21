@@ -75,6 +75,7 @@ beforeEach(() => {
   next = 0;
   puts = [];
   saves = [];
+  told = [];
   localStorage.clear();
   setSectionKeySource(() => `k${++next}`);
   globalThis.fetch = Object.assign(
@@ -103,7 +104,7 @@ afterEach(() => {
 
 function phone(on: boolean) {
   window.matchMedia = (query: string): MediaQueryList => ({
-    matches: on && (query.includes('max-width: 767px') || query.includes('width < 768px')),
+    matches: on && (query.includes('max-width: 767px') || query.includes('width < 768px') || query.includes('width < 600px')),
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -157,7 +158,7 @@ const click = async (el: HTMLElement) => {
 };
 const hero = () => q('.sec-host');
 const hasSetValue = (v: unknown): v is { setValue: (value: string) => void } => typeof v === 'object' && v !== null && 'setValue' in v;
-const hasEditor = (v: unknown): v is { editor: { commands: { clearContent: (emitUpdate: boolean) => void } } } => typeof v === 'object' && v !== null && 'editor' in v;
+const hasEditor = (v: unknown): v is { editor: { commands: { clearContent: (emitUpdate: boolean) => void; undo: () => boolean } } } => typeof v === 'object' && v !== null && 'editor' in v;
 const setTitle = (value: string) => type(q<HTMLInputElement>('.ed-title'), value);
 const type = async (input: HTMLInputElement, value: string) => {
   await act(async () => {
@@ -244,14 +245,18 @@ for (const how of ['close button', 'Escape'] as const) {
 // ---- the popover on the page (#795) ---------------------------------------------------
 
 // A click on a marked field, as the page's edit layer reports it.
-async function pageSelect(key: string, field: string) {
+const pageSelect = (key: string, field: string) => fromPage({ type: 'select', key, field, rect: { x: 20, y: 30, width: 90, height: 40 } });
+
+// What the admin sent the page, reloads included.
+let told: unknown[] = [];
+const source = { postMessage: (message: unknown) => void told.push(message) };
+async function fromPage(data: Record<string, unknown>) {
   const frame = q<HTMLIFrameElement>('.ed-live-frame');
-  const source = { postMessage: () => {} };
   Object.defineProperty(frame, 'contentWindow', { configurable: true, get: () => source });
   const token = /sill-token=([0-9a-f]{32})/.exec(frame.src)?.[1];
   const event = new MessageEvent('message', {
     origin: new URL(PREVIEW).origin,
-    data: { sill: 'live-edit', v: 1, token, type: 'select', key, field, rect: { x: 20, y: 30, width: 90, height: 40 } },
+    data: { sill: 'live-edit', v: 1, token, ...data },
   });
   Object.defineProperty(event, 'source', { value: source });
   await act(async () => {
@@ -438,3 +443,97 @@ test('expanding and collapsing a card after its preview draft expired draws it f
     await page.unmount();
   }
 });
+
+// ---- typing on the page (#786) ----------------------------------------------------------
+
+const typed = (text: string, key = 'hero', field = 'heading') => fromPage({ type: 'input', key, field, text });
+const heading = () => q<HTMLInputElement>('.sec-host[data-key="hero"] [data-field="heading"]');
+
+test('typing on the page updates the form each time, stores the same body as the form, and undoes at once', async () => {
+  phone(false);
+  const form = await mount('form');
+  await type(heading(), 'Hello');
+  const byForm = await save();
+  await form.unmount();
+  document.body.innerHTML = '';
+  localStorage.clear();
+
+  const page = await mount('visual');
+  try {
+    const before = heading().value;
+    await pageSelect('hero', 'heading');
+    expect(told.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'edit-text', key: 'hero', field: 'heading', text: before });
+    // Focus stays on the page, not in the form.
+    expect(document.activeElement).not.toBe(heading());
+    expect(q('.sec-host[data-key="hero"]').hasAttribute('data-selected')).toBe(true);
+    for (const text of ['H', 'He', 'Hello']) {
+      await typed(text);
+      expect(heading().value).toBe(text);
+      // Longer than the pause that starts a new undo step while typing in the form.
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 550)));
+    }
+    expect(await save()).toEqual(byForm);
+    await fromPage({ type: 'edit-end', key: 'hero', field: 'heading' });
+    const body: unknown = q('.ProseMirror');
+    if (!hasEditor(body)) throw new Error('no editor');
+    await act(async () => void body.editor.commands.undo());
+    await settle();
+    expect(heading().value).toBe(before);
+    expect(told.at(-1)).toMatchObject({ type: 'set-text', key: 'hero', field: 'heading', text: before });
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('the page may change only the field being typed in, and only while it is', async () => {
+  phone(false);
+  const page = await mount('visual');
+  try {
+    const before = heading().value;
+    await typed('Early');
+    expect(heading().value).toBe(before);
+    await pageSelect('hero', 'heading');
+    await typed('Other', 'hero', 'subheading');
+    await typed('Other', 'cta', 'heading');
+    expect(q<HTMLTextAreaElement>('.sec-host[data-key="hero"] [data-field="subheading"]').value).not.toBe('Other');
+    expect(q<HTMLInputElement>('.sec-host[data-key="cta"] [data-field="heading"]').value).not.toBe('Other');
+    await typed('Two\nlines');
+    expect(heading().value).toBe('Two lines');
+    expect(told.at(-1)).toMatchObject({ type: 'set-text', field: 'heading', text: 'Two lines' });
+    await fromPage({ type: 'edit-end', key: 'hero', field: 'heading' });
+    await typed('Late');
+    expect(heading().value).toBe('Two lines');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('typing in the form shows on the page with no request', async () => {
+  phone(false);
+  const page = await mount('visual');
+  try {
+    await fromPage({ type: 'ready' });
+    const sent = puts.length;
+    await type(heading(), 'From the form');
+    expect(told.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'set-text', key: 'hero', field: 'heading', text: 'From the form' });
+    expect(puts).toHaveLength(sent);
+  } finally {
+    await page.unmount();
+  }
+});
+
+for (const [where, view, small] of [['on a phone', 'visual', true], ['in the form view', 'form', false]] as const) {
+  test(`${where} a click on the page's text focuses the form field instead`, async () => {
+    phone(small);
+    const page = await mount(view);
+    try {
+      if (view === 'form') await click(q('.ed-top-live'));
+      await settle();
+      await pageSelect('hero', 'heading');
+      expect(document.activeElement).toBe(heading());
+      expect(told).not.toContainEqual(expect.objectContaining({ type: 'edit-text' }));
+    } finally {
+      await page.unmount();
+    }
+  });
+}

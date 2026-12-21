@@ -5,7 +5,7 @@
 // covers undo and redo and the body's autosave sees every change.
 
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { isHistoryTransaction } from '@tiptap/pm/history';
+import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
 import { NODE, type PTObject } from '../pt/convert';
 
@@ -252,6 +252,8 @@ export function sectionHasContent(s: Json): boolean {
 
 // The longest label the API accepts, in characters after trimming.
 export const MAX_SECTION_LABEL = 80;
+// The API's limit on a comparison table's text cell, in characters.
+export const MAX_CELL_TEXT = 120;
 
 // ---- anchors --------------------------------------------------------------------
 
@@ -356,6 +358,14 @@ export function restoreDeleted(state: EditorState, block: Json, index: number): 
 
 export function updateSection(state: EditorState, pos: number, block: Json): Transaction {
   return state.tr.setNodeMarkup(pos, undefined, { block });
+}
+
+// updateSection for text typed on the live preview's page. The history plugin
+// keeps transactions with the same "composition" in one undo step however long
+// the pauses between them, so the typing named by session undoes at once.
+export function typeInSection(state: EditorState, pos: number, block: Json, session: string, first: boolean): Transaction {
+  const tr = updateSection(state, pos, block).setMeta('composition', session);
+  return first ? closeHistory(tr) : tr;
 }
 
 // Marks a transaction that removes a section on purpose: the section card's

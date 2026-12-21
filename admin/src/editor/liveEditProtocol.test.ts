@@ -24,6 +24,13 @@ describe('parseFrameMessage', () => {
     for (const bad of [null, 'x', [], { ...rect, x: '10' }, { ...rect, y: Number.NaN }, { ...rect, width: -1 }, { x: 1, y: 1 }]) expect(parse(msg({ ...select, rect: bad }))).toBeNull();
   });
 
+  test('accepts typed text and its end only with a section, a field path and plain text', () => {
+    const input = { type: 'input', key: 'hero', field: 'heading', text: '<b>x</b>' };
+    expect(parse(msg({ ...input, html: '<b>' }))).toEqual({ type: 'input', key: 'hero', field: 'heading', text: '<b>x</b>' });
+    expect(parse(msg({ type: 'edit-end', key: 'hero', field: 'heading' }))).toEqual({ type: 'edit-end', key: 'hero', field: 'heading' });
+    for (const bad of [{ text: 1 }, { text: undefined }, { key: null }, { field: undefined }, { field: '__proto__' }, { token: 'f'.repeat(32) }]) expect(parse(msg({ ...input, ...bad }))).toBeNull();
+  });
+
   test('ignores a message from another origin or window', () => {
     expect(parse(msg({ type: 'ready' }), { origin: 'https://evil.example' })).toBeNull();
     expect(parse(msg({ type: 'ready' }), { source: {} })).toBeNull();

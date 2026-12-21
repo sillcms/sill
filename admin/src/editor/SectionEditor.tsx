@@ -33,6 +33,7 @@ import { MediaPicker } from './MediaPicker';
 import { SampleFrame, SectionPicker } from './SectionPicker';
 import { type DrawnSections, thumbSrc } from './section-thumbs';
 import { readShortField, type ShortField, type ShortFieldPatch, writeShortField } from './short-fields';
+import { readPageText, writePageText } from './page-text';
 import { DEFAULT_STYLE, sectionStylesQuery, styleOptions } from './section-styles';
 import {
   anchorsIn,
@@ -45,6 +46,7 @@ import {
   rowsForColumns,
   type Json,
   liftedText,
+  MAX_CELL_TEXT,
   MAX_SECTION_LABEL,
   list,
   movedText,
@@ -62,6 +64,7 @@ import {
   settingsOf,
   str,
   topIndex,
+  typeInSection,
   updateSection,
   validAnchor,
 } from './sections';
@@ -196,7 +199,7 @@ type Drag = { from: number; slot: number | null };
 type FocusTarget = number | 'add';
 
 // A select or action message from the live preview's edit layer.
-export type LiveEditCommand = Exclude<FrameMessage, { type: 'ready' | 'swap-failed' }>;
+export type LiveEditCommand = Extract<FrameMessage, { type: 'select' | 'action' }>;
 export type SectionLayerHandle = {
   // Runs a command from the page; false when its section is not in the body or the action cannot apply, so nothing changed.
   run: (command: LiveEditCommand) => boolean;
@@ -204,6 +207,11 @@ export type SectionLayerHandle = {
   readShort: (key: string, field: string) => ShortField | null;
   // Writes it as the card's own fields do; false when it is gone or may not change.
   writeShort: (key: string, field: string, patch: ShortFieldPatch) => boolean;
+  // A text field typed on the page; null when the section or field is unknown or may not change.
+  readText: (key: string, field: string) => string | null;
+  // Stores the page's text and returns what the field now holds, or null when
+  // nothing may change. Writes with one session undo in one step.
+  writeText: (key: string, field: string, text: string, session: string) => string | null;
 };
 
 export function SectionLayer({
@@ -261,6 +269,8 @@ export function SectionLayer({
   const moving = useRef(false);
   const sections = doc ? sectionsIn(doc) : [];
   const total = sections.length;
+  // The page typing whose first change is already in the undo history.
+  const typedSession = useRef('');
   const mayEdit = () => canEdit.current && editor.isEditable && !editor.isDestroyed;
 
   // The host of each section by its index among sections.
@@ -378,6 +388,20 @@ export function SectionLayer({
       if (!at || !next) return false;
       editor.view.dispatch(updateSection(editor.state, at.pos, next));
       return true;
+    },
+    readText(key, field) {
+      const at = sectionsIn(editor.state.doc).find((s) => s.block._key === key);
+      return at && mayEdit() ? readPageText(at.block, field) : null;
+    },
+    writeText(key, field, text, session) {
+      const at = sectionsIn(editor.state.doc).find((s) => s.block._key === key);
+      const next = at && mayEdit() ? writePageText(at.block, field, text) : null;
+      if (!at || !next) return null;
+      if (next.text !== readPageText(at.block, field)) {
+        editor.view.dispatch(typeInSection(editor.state, at.pos, next.block, session, typedSession.current !== session));
+        typedSession.current = session;
+      }
+      return next.text;
     },
     run(command) {
       const index = sections.findIndex((s) => command.key !== null && s.block._key === command.key);
@@ -1144,8 +1168,6 @@ const COMPARISON_VALUES = [
   { value: 'partial', label: 'Partial' },
   { value: 'text', label: 'Text' },
 ];
-// The API's limit on a text cell, in characters.
-const MAX_CELL_TEXT = 120;
 
 function ComparisonFields({ block, editable, set }: { block: Json; editable: boolean; set: Patch }) {
   const columns = objects(block.columns);

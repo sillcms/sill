@@ -5,7 +5,8 @@ import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { EntryInput } from '../entries';
-import { LivePreview } from './LivePreview';
+import { LivePreview, type PageTyping } from './LivePreview';
+import type { Json } from './sections';
 import { panelOpenChange } from './SidePanel';
 
 // The pane driven end to end on a controlled clock: a fake API that keeps the
@@ -155,9 +156,10 @@ function wireFrame() {
 
 const draft = (title: string): EntryInput => ({ type: 'page', slug: 'about', lang: 'en', title });
 
-async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown) => boolean } = { editable: false, onLiveEdit: () => false }) {
+const NO_TYPING: PageTyping = { allowed: false, read: () => null, write: () => null };
+async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown) => boolean; selected?: string; body?: Json[]; typing?: PageTyping } = { editable: false, onLiveEdit: () => false }) {
   await act(async () => {
-    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} selected={null} onSelect={() => {}} onDrawn={() => {}} />);
+    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} selected={edit.selected ?? null} onSelect={() => {}} onDrawn={() => {}} body={edit.body ?? []} typing={edit.typing ?? NO_TYPING} />);
     await flush();
   });
 }
@@ -514,7 +516,7 @@ test('Escape on the focused section handle clears the page selection with the si
     );
     root.render(
       <>
-        <LivePreview entryId="e1" read={() => draft('v1')} changes={0} onClose={() => {}} editable onLiveEdit={(c) => commands.push(c) > 0} selected={null} onSelect={() => {}} onDrawn={() => {}} />
+        <LivePreview entryId="e1" read={() => draft('v1')} changes={0} onClose={() => {}} editable onLiveEdit={(c) => commands.push(c) > 0} selected={null} onSelect={() => {}} onDrawn={() => {}} body={[]} typing={NO_TYPING} />
         <button type="button" className="sec-handle">Move Call to action section</button>
       </>,
     );
@@ -580,4 +582,25 @@ test('a frame that has not proven itself is reloaded, not asked to swap', async 
   await advance(1000);
   expect(frame.messages).toEqual([]);
   expect(reloads()).toBe(1);
+});
+
+test('while an editor types on the page nothing reloads it, and the reload it missed follows', async () => {
+  const text = { value: 'Old' };
+  const typing: PageTyping = { allowed: true, read: () => text.value, write: (_key, _field, next) => (text.value = next) };
+  const props = { editable: true, onLiveEdit: () => true, selected: 'cards', typing };
+  await render(() => draft('v1'), 0, props);
+  wireFrame();
+  await load();
+  await fromFrame(ready);
+  await fromFrame({ ...select, field: 'heading' });
+  expect(frame.messages.at(-1)).toMatchObject({ type: 'edit-text', key: 'cards', field: 'heading', text: 'Old' });
+  // A change outside the body and the periodic recheck would both reload.
+  await render(() => draft('v2'), 1, props);
+  await advance(16_000);
+  expect(server.title).toBe('v2');
+  expect(frame.shown).toBe('v1');
+  expect(frame.hardReloads).toBe(0);
+  await fromFrame({ sill: 'live-edit', v: 1, type: 'edit-end', key: 'cards', field: 'heading' });
+  await advance(500);
+  expect(frame.shown).toBe('v2');
 });

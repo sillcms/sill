@@ -29,6 +29,17 @@ describe("parseAdminMessage", () => {
     expect(parse(null)).toBeNull();
   });
 
+  test("accepts a field's text, and nothing without a section, a field and text", () => {
+    const parse = (data: unknown) => parseAdminMessage({ origin: expected.origin, source: parent, data }, expected);
+    for (const type of ["edit-text", "set-text"] as const) {
+      const message = { sill: "live-edit", v: 1, type, key: "hero", field: "heading", text: "Hi" };
+      expect(parse(message)).toEqual({ type, key: "hero", field: "heading", text: "Hi" });
+      expect(parse({ ...message, text: 1 })).toBeNull();
+      expect(parse({ ...message, field: "" })).toBeNull();
+      expect(parse({ ...message, key: null })).toBeNull();
+    }
+  });
+
   test("accepts a swap naming one section, and nothing else", () => {
     const swap = { sill: "live-edit", v: 1, type: "swap", key: "hero" };
     const parse = (data: unknown, origin = expected.origin) => parseAdminMessage({ origin, source: parent, data }, expected);

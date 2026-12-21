@@ -1,0 +1,50 @@
+/// <reference types="bun" />
+import { expect, test } from 'bun:test';
+import { pageTexts, readPageText, writePageText } from './page-text';
+
+const cards = { _type: 'sectionCards', _key: 'c', heading: 'Cards', cards: [{ title: 'A', text: 'x', href: '/a' }, { title: 'B' }] };
+const table = {
+  _type: 'sectionComparison',
+  heading: 'T',
+  columns: [{ heading: 'One' }, { heading: 'Two' }],
+  rows: [{ label: 'R', note: 'n', cells: [{ value: 'text', text: 'Free' }, { value: 'no', text: 'left over' }] }],
+};
+
+test('reads the text fields a section has, and no button, image, unknown or missing one', () => {
+  expect(readPageText(cards, 'cards.1.title')).toBe('B');
+  expect(readPageText(cards, 'label')).toBe('');
+  expect(readPageText(table, 'rows.0.cells.0.text')).toBe('Free');
+  expect(readPageText(table, 'rows.0.cells.1.text')).toBeNull();
+  for (const field of ['cards.2.title', 'cards.0.href', 'cards.0.image.alt', 'quote', '__proto__.title', '']) {
+    expect(readPageText(cards, field)).toBeNull();
+    expect(writePageText(cards, field, 'x')).toBeNull();
+  }
+  expect(readPageText({ _type: 'sectionCta', button: { text: 'Go', href: '/' } }, 'button.text')).toBeNull();
+});
+
+test('a write changes only that field, and drops what the form drops when it is empty', () => {
+  expect(writePageText(cards, 'cards.0.title', 'New')).toEqual({ text: 'New', block: { ...cards, cards: [{ title: 'New', text: 'x', href: '/a' }, { title: 'B' }] } });
+  expect(writePageText(cards, 'heading', '')?.block).toEqual({ ...cards, heading: '' });
+  expect(writePageText({ ...cards, label: 'L' }, 'label', '')?.block).toEqual(cards);
+  expect(writePageText(table, 'rows.0.note', '')?.block).toEqual({ ...table, rows: [{ label: 'R', cells: table.rows[0]?.cells }] });
+});
+
+test('a single-line field takes no line breaks; a multi-line one keeps them', () => {
+  expect(writePageText(cards, 'heading', 'a\r\nb')?.text).toBe('a b');
+  expect(writePageText(cards, 'cards.0.text', 'a\r\nb')?.text).toBe('a\nb');
+});
+
+test('text past the limit is cut from what was inserted, counted in characters', () => {
+  const at = (label: string, next: string) => writePageText({ ...cards, label }, 'label', next)?.text;
+  const full = 'a'.repeat(79) + 'z';
+  expect(at(full, `aaXY${full.slice(2)}`)).toBe(full);
+  expect(at('ab', `a${'😀'.repeat(90)}b`)).toBe(`a${'😀'.repeat(78)}b`);
+  // A text the form already let past the limit can only shrink.
+  expect(at('b'.repeat(90), 'b'.repeat(89))).toBe('b'.repeat(89));
+  expect(at('b'.repeat(90), 'b'.repeat(91))).toBe('b'.repeat(90));
+});
+
+test('pageTexts lists what the page draws, button texts included', () => {
+  const hero = { _type: 'sectionHero', _key: 'h', heading: 'H', alignment: 'left', image: { src: '/a', alt: 'no' }, buttons: [{ text: 'Go', href: '/' }] };
+  expect([...pageTexts(hero)]).toEqual([['heading', 'H'], ['buttons.0.text', 'Go']]);
+});

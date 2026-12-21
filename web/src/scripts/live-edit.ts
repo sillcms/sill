@@ -3,6 +3,7 @@
 // lines. It is drawn in one custom element with a shadow root, so the theme's
 // CSS and this layer cannot change each other, and it stays passive until the
 // admin turns editing on.
+import { editText, readText, textHolder, type TextEditor, TYPING_CSS, writeText } from "./live-edit-text";
 import { adminOriginFrom, frameMessage, parseAdminMessage, tokenFrom, type Action, type FrameMessage } from "./live-edit-protocol";
 
 const SECTION = "[data-sill-section]";
@@ -82,6 +83,9 @@ export function startLiveEdit(): void {
   // second sheet that draw() rewrites: the page never gets a style attribute.
   const geometry = new CSSStyleSheet();
   root.adoptedStyleSheets = [sheet, geometry];
+  const typingSheet = new CSSStyleSheet();
+  typingSheet.replaceSync(TYPING_CSS);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, typingSheet];
   root.innerHTML = `
     <div class="box hover" hidden><span class="tag"></span></div>
     <div class="box selected" hidden>
@@ -111,7 +115,9 @@ export function startLiveEdit(): void {
   let selected: string | null = null;
   let hovered: Element | null = null;
   // The field last clicked, named in the status line while its section stays selected.
-  let clicked: { key: string; field: string } | null = null;
+  let clicked: { key: string; field: string; marked: HTMLElement; x: number; y: number } | null = null;
+  // The field being typed in on the page.
+  let typing: { key: string; editor: TextEditor } | null = null;
   // The sections this layer made focusable, so turning editing off undoes only that.
   const focusable = new Set<Element>();
 
@@ -196,6 +202,70 @@ export function startLiveEdit(): void {
     });
   };
 
+  const fieldsIn = (section: Element | undefined, field: string) =>
+    [...(section?.querySelectorAll<HTMLElement>(FIELD) ?? [])].filter((el) => el.getAttribute("data-sill-field") === field);
+
+  // The newest text of each field typed here or in the form, by section. A
+  // section drawn from a draft sent earlier gets these again.
+  const texts = new Map<string, Map<string, string>>();
+  function remember(key: string, field: string, text: string) {
+    const known = texts.get(key) ?? new Map<string, string>();
+    texts.set(key, known.set(field, text));
+  }
+
+  function showText(key: string, field: string, text: string) {
+    remember(key, field, text);
+    for (const marked of fieldsIn(find(key), field)) {
+      const el = textHolder(marked);
+      if (el === typing?.editor.el) typing.editor.set(text);
+      else if (readText(el) !== text) writeText(el, text);
+    }
+    redraw();
+  }
+
+  // Sections whose redraw waits until typing in them ends.
+  const held = new Set<string>();
+  // The wait lets a press that ended the typing finish as a click on the
+  // element it began on, which the redraw replaces.
+  const SWAP_AFTER_TYPING_MS = 500;
+
+  function startTyping(key: string, field: string, text: string) {
+    const section = find(key);
+    if (!edit || !section || clicked?.key !== key || clicked.field !== field) {
+      post({ type: "edit-end", key, field });
+      return;
+    }
+    const marked = section.contains(clicked.marked) ? clicked.marked : fieldsIn(section, field)[0];
+    if (!marked) {
+      post({ type: "edit-end", key, field });
+      return;
+    }
+    typing?.editor.stop();
+    remember(key, field, text);
+    const editor = editText(textHolder(marked), {
+      text,
+      name: fieldName(field),
+      multiline: marked.hasAttribute("data-sill-multiline"),
+      point: clicked,
+      onInput(next) {
+        remember(key, field, next);
+        post({ type: "input", key, field, text: next });
+        redraw();
+      },
+      onEnd(byKey) {
+        typing = null;
+        post({ type: "edit-end", key, field });
+        if (byKey) section.focus({ preventScroll: true });
+        setTimeout(() => {
+          if (held.delete(key)) void swap(key);
+        }, SWAP_AFTER_TYPING_MS);
+        redraw();
+      },
+    });
+    typing = { key, editor };
+    redraw();
+  }
+
   function setEdit(on: boolean) {
     if (on === edit) return;
     edit = on;
@@ -215,10 +285,10 @@ export function startLiveEdit(): void {
   }
 
   // marked is the clicked field's element; the admin opens its popover beside it.
-  function select(section: Element, marked: Element | null) {
+  function select(section: Element, marked: HTMLElement | null, at = { x: 0, y: 0 }) {
     const key = keyOf(section);
     const field = marked?.getAttribute("data-sill-field");
-    clicked = field ? { key, field } : null;
+    clicked = marked && field ? { key, field, marked, ...at } : null;
     if (!marked || !field) {
       post({ type: "select", key });
       return;
@@ -269,8 +339,10 @@ export function startLiveEdit(): void {
       if (!section) return;
       e.preventDefault();
       e.stopPropagation();
-      const field = e.target.closest(FIELD);
-      select(section, field && section.contains(field) ? field : null);
+      // A click in the text being typed only moves its caret.
+      if (typing?.editor.el.contains(e.target)) return;
+      const field = e.target.closest<HTMLElement>(FIELD);
+      select(section, field && section.contains(field) ? field : null, { x: e.clientX, y: e.clientY });
     },
     true,
   );
@@ -305,8 +377,7 @@ export function startLiveEdit(): void {
     if (!edit || !clicked || document.activeElement !== document.body) return;
     const { key, field } = clicked;
     const section = find(key);
-    const marked = [...(section?.querySelectorAll<HTMLElement>(FIELD) ?? [])].find((el) => el.getAttribute("data-sill-field") === field);
-    marked?.focus({ preventScroll: true });
+    fieldsIn(section, field)[0]?.focus({ preventScroll: true });
     if (document.activeElement === document.body) section?.focus({ preventScroll: true });
   });
   addEventListener("scroll", redraw, { passive: true });
@@ -320,6 +391,10 @@ export function startLiveEdit(): void {
   // the page keeps its scroll position and every other node. Anything short of
   // a section with that key in the answer asks the admin to reload the page.
   async function swap(key: string) {
+    if (typing?.key === key) {
+      held.add(key);
+      return;
+    }
     const ticket = ++swapCount;
     swaps.set(key, ticket);
     let next: Element | undefined;
@@ -335,6 +410,11 @@ export function startLiveEdit(): void {
     }
     if (swaps.get(key) !== ticket) return;
     swaps.delete(key);
+    // Typing began while the section was on its way.
+    if (typing?.key === key) {
+      held.add(key);
+      return;
+    }
     const old = find(key);
     if (!old || !(next instanceof HTMLElement)) {
       post({ type: "swap-failed", key });
@@ -345,6 +425,14 @@ export function startLiveEdit(): void {
       focusable.add(next);
     }
     if (hovered === old) hovered = next;
+    // Compared without spacing, which the page trims, so a theme's own markup inside an unchanged text stays.
+    const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+    for (const [field, text] of texts.get(key) ?? []) {
+      for (const marked of fieldsIn(next, field)) {
+        const el = textHolder(marked);
+        if (flat(readText(el)) !== flat(text)) writeText(el, text);
+      }
+    }
     // Focus on the old section, or on something inside it, would be dropped by
     // the swap; move it to the new one. Focus elsewhere (the admin's form is in
     // the parent window) is left alone.
@@ -364,6 +452,15 @@ export function startLiveEdit(): void {
       void swap(message.key);
       return;
     }
+    if (message.type === "set-text") {
+      showText(message.key, message.field, message.text);
+      return;
+    }
+    if (message.type === "edit-text") {
+      startTyping(message.key, message.field, message.text);
+      return;
+    }
+    if (typing && (!message.edit || message.key !== typing.key)) typing.editor.stop();
     selected = message.key;
     if (selected === null) clicked = null;
     setEdit(message.edit);

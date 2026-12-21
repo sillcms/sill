@@ -6,9 +6,11 @@ import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { focusModeEscapeOwned } from './focus-mode';
-import { type FrameRect, frameOrigin, frameSrc, newToken, parseFrameMessage, selectMessage } from './liveEditProtocol';
+import { editTextMessage, type FrameRect, frameOrigin, frameSrc, newToken, parseFrameMessage, selectMessage, setTextMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
-import type { LiveEditCommand } from './SectionEditor';
+import { pageTexts } from './page-text';
+import type { LiveEditCommand, SectionLayerHandle } from './SectionEditor';
+import type { Json } from './sections';
 import { swapKey, swapMessage } from './sectionSwap';
 
 const PREVIEW_WIDTHS = [
@@ -35,6 +37,27 @@ const ACK_MESSAGE = 'sill:live-preview:ack';
 // reloads the frame itself.
 const RELOAD_RETRY_MS = 600;
 const RELOAD_TRIES = 4;
+
+// Below this window width a click on the page opens the field in the form
+// instead of typing in place.
+const NO_TYPING = '(width < 600px)';
+// A reload put off while an editor typed on the page waits this long after,
+// so the press that ended the typing can start it in another field.
+const RELOAD_AFTER_TYPING_MS = 500;
+
+export type PageTyping = {
+  // Whether a click on a text field of the page may start typing there.
+  allowed: boolean;
+  read: SectionLayerHandle['readText'];
+  write: SectionLayerHandle['writeText'];
+};
+
+// The texts of each section with a _key, by field path.
+function sectionTexts(body: readonly Json[]): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>();
+  for (const block of body) if (typeof block._key === 'string') out.set(block._key, pageTexts(block));
+  return out;
+}
 
 // The framed page may run scripts but must not reach the admin. With the site
 // on another origin, the same-origin flag lets the theme load its fonts and
@@ -71,6 +94,8 @@ export function LivePreview({
   selected,
   onSelect,
   onDrawn,
+  body,
+  typing,
 }: {
   entryId: string;
   // The fields to draw, or null while the form has an error.
@@ -89,6 +114,9 @@ export function LivePreview({
   // The draft's address and the fields the server now draws there, after every
   // accepted send; the section picker and the card thumbnails draw under it.
   onDrawn: (url: string, input: EntryInput) => void;
+  // The body in the form, valid or not; its texts show on the page as they change.
+  body: readonly Json[];
+  typing: PageTyping;
 }) {
   // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
@@ -103,7 +131,20 @@ export function LivePreview({
   // Whether the document now in the frame sent a message with the token; the
   // pane tells the frame nothing before that.
   const provenRef = useRef(false);
+  // The field being typed in on the page, the only one an input message may
+  // change. session names its undo step; text is what the page shows.
+  const typingRef = useRef<{ key: string; field: string; session: string; text: string } | null>(null);
+  // Whether a reload waits for the typing to end.
+  const reloadOwedRef = useRef(false);
+  // Goes up when typing ends with a reload waiting.
+  const [typingEnds, setTypingEnds] = useState(0);
+  // The frame starts a new document, which types nowhere yet.
+  const forgetTyping = () => {
+    typingRef.current = null;
+    reloadOwedRef.current = false;
+  };
   const assignToken = () => {
+    forgetTyping();
     const next = newToken();
     acceptedRef.current = next;
     provenRef.current = false;
@@ -148,6 +189,7 @@ export function LivePreview({
   });
   useEffect(() => {
     selectedRef.current = selected;
+    if (typingRef.current && (!editing || typingRef.current.key !== selected)) endTyping();
     tellFrame();
   }, [editing, selected]);
   // Enter on the page moves focus into the form, so Escape there clears the
@@ -171,12 +213,41 @@ export function LivePreview({
     provenRef.current = true;
     if (message.type === 'ready') {
       tellFrame();
+      // A page that just loaded shows the server's draft, which can be older than the form.
+      showTexts(sectionTexts(lastAcceptedRef.current?.body ?? []));
       return;
     }
     if (message.type === 'swap-failed') {
-      loadedRef.current = false;
       requestReload();
       return;
+    }
+    if (message.type === 'input' || message.type === 'edit-end') {
+      const { key, field } = message;
+      const now = typingRef.current;
+      if (!editing || !now || now.key !== key || now.field !== field) return;
+      if (message.type === 'edit-end') {
+        endTyping();
+        // An undo in the form can come just before the page says it is done.
+        const current = typing.read(key, field);
+        if (current !== null && current !== now.text) postToFrame(setTextMessage(key, field, current));
+        return;
+      }
+      const stored = typing.write(key, field, message.text, now.session);
+      now.text = stored ?? message.text;
+      if (now.text !== message.text) postToFrame(setTextMessage(key, field, now.text));
+      return;
+    }
+    if (editing && typing.allowed && message.type === 'select' && message.key !== null && message.field !== undefined && !window.matchMedia(NO_TYPING).matches) {
+      const { key, field } = message;
+      const text = typing.read(key, field);
+      if (text !== null) {
+        selectedRef.current = key;
+        tellFrame();
+        onSelect(key);
+        typingRef.current = { key, field, session: newToken(), text };
+        postToFrame(editTextMessage(key, field, text));
+        return;
+      }
     }
     const anchor = message.type === 'select' && message.rect && frameRef.current ? windowRect(frameRef.current, message.rect) : null;
     if (!editing || !onLiveEdit(message, anchor)) return;
@@ -187,6 +258,25 @@ export function LivePreview({
     }
   });
 
+  // Shows on the page each text that differs from what it was, without a
+  // request. The field typed in on the page already shows its own.
+  const shownTexts = useRef<Map<string, Map<string, string>> | null>(null);
+  const showTexts = (before: Map<string, Map<string, string>> | null) => {
+    const now = sectionTexts(body);
+    shownTexts.current = now;
+    for (const [key, fields] of now) {
+      const was = before?.get(key);
+      if (!was) continue;
+      for (const field of new Set([...was.keys(), ...fields.keys()])) {
+        const text = fields.get(field) ?? '';
+        const typed = typingRef.current?.key === key && typingRef.current.field === field;
+        if (!typed && text !== (was.get(field) ?? '')) postToFrame(setTextMessage(key, field, text));
+      }
+    }
+  };
+  const showChangedTexts = useEffectEvent(() => showTexts(shownTexts.current));
+  useEffect(() => showChangedTexts(), [body]);
+
   const reportDrawn = useEffectEvent((url: string, input: EntryInput) => onDrawn(url, input));
 
   // Loads the frame again from a new address with a new token.
@@ -194,11 +284,31 @@ export function LivePreview({
     if (frameRef.current && urlRef.current) assignToken();
   };
   // A frame whose token was dropped reloads from a new address: reloading in
-  // place would keep the old token.
+  // place would keep the old token. A reload would end typing on the page, so
+  // it waits until the editor is done there.
   const requestReload = () => {
+    if (typingRef.current) {
+      reloadOwedRef.current = true;
+      return;
+    }
+    loadedRef.current = false;
     if (acceptedRef.current === null) hardReload();
     else reloaderRef.current?.request();
   };
+  const endTyping = () => {
+    typingRef.current = null;
+    if (reloadOwedRef.current) setTypingEnds((n) => n + 1);
+  };
+  const reloadIfOwed = useEffectEvent(() => {
+    if (!reloadOwedRef.current || typingRef.current) return;
+    reloadOwedRef.current = false;
+    requestReload();
+  });
+  useEffect(() => {
+    if (typingEnds === 0) return;
+    const timer = window.setTimeout(reloadIfOwed, RELOAD_AFTER_TYPING_MS);
+    return () => window.clearTimeout(timer);
+  }, [typingEnds]);
 
   useEffect(() => {
     const reloader = createReloader({
@@ -211,6 +321,7 @@ export function LivePreview({
     const onMessage = (event: MessageEvent) => {
       if (event.data === ACK_MESSAGE && event.source === frameRef.current?.contentWindow) {
         // The document reloads in place, and the new one must prove itself again.
+        forgetTyping();
         provenRef.current = false;
         expectLoadRef.current = true;
         reloader.ack();
@@ -235,7 +346,6 @@ export function LivePreview({
           assignToken();
           setUrl(preview.url);
         } else if (loadedRef.current) {
-          loadedRef.current = false;
           requestReload();
         } else {
           // Still loading: the document may have been fetched before this draft arrived.
@@ -296,10 +406,7 @@ export function LivePreview({
   // failed to load tries again.
   useEffect(() => {
     if (!url) return;
-    const timer = window.setInterval(() => {
-      loadedRef.current = false;
-      requestReload();
-    }, RECHECK_MS);
+    const timer = window.setInterval(requestReload, RECHECK_MS);
     return () => window.clearInterval(timer);
   }, [url]);
 
@@ -307,6 +414,7 @@ export function LivePreview({
     // A load the pane did not start is a page the frame navigated to, such as
     // an outside page behind a link: the token it would need is dropped.
     if (!expectLoadRef.current) {
+      forgetTyping();
       acceptedRef.current = null;
       provenRef.current = false;
     }
@@ -314,7 +422,6 @@ export function LivePreview({
     loadedRef.current = true;
     if (reloadAfterLoadRef.current) {
       reloadAfterLoadRef.current = false;
-      loadedRef.current = false;
       requestReload();
     }
   };

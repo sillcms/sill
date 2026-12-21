@@ -12,9 +12,14 @@ export type Action = (typeof ACTIONS)[number];
 
 /**
  * What the admin sends: the section to draw as selected and whether editing is
- * on, or a section whose draft changed, to draw again from the server.
+ * on; a section whose draft changed, to draw again from the server; the
+ * clicked field to type in, with the form's text; or a field's new text.
  */
-export type AdminMessage = { type: "select"; key: string | null; edit: boolean } | { type: "swap"; key: string };
+export type AdminMessage =
+  | { type: "select"; key: string | null; edit: boolean }
+  | { type: "swap"; key: string }
+  | { type: "edit-text"; key: string; field: string; text: string }
+  | { type: "set-text"; key: string; field: string; text: string };
 
 /** Where an element sits in the frame's viewport, in CSS pixels. */
 export type FrameRect = { x: number; y: number; width: number; height: number };
@@ -23,7 +28,9 @@ export type FrameMessage =
   | { type: "ready" }
   | { type: "select"; key: string | null; field?: string; rect?: FrameRect }
   | { type: "action"; action: Action; key: string }
-  | { type: "swap-failed"; key: string };
+  | { type: "swap-failed"; key: string }
+  | { type: "input"; key: string; field: string; text: string }
+  | { type: "edit-end"; key: string; field: string };
 
 // The hash the admin adds to the frame's address: the frame cannot see the
 // admin's origin itself, as the pane sends no referrer.
@@ -47,6 +54,7 @@ export function tokenFrom(hash: string): string | null {
   return /(?:^#|&)sill-token=([0-9a-f]{32})(?:&|$)/.exec(hash)?.[1] ?? null;
 }
 
+const isKey = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= 100;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
@@ -60,7 +68,10 @@ export function parseAdminMessage(
   if (event.origin !== expected.origin || event.source !== expected.source) return null;
   const d = event.data;
   if (!isObj(d) || d.sill !== PROTOCOL || d.v !== VERSION) return null;
-  if (d.type === "swap") return typeof d.key === "string" && d.key !== "" && d.key.length <= 100 ? { type: "swap", key: d.key } : null;
+  if (d.type === "swap") return isKey(d.key) ? { type: "swap", key: d.key } : null;
+  if (d.type === "edit-text" || d.type === "set-text") {
+    return isKey(d.key) && isKey(d.field) && typeof d.text === "string" ? { type: d.type, key: d.key, field: d.field, text: d.text } : null;
+  }
   if (d.type !== "select" || typeof d.edit !== "boolean") return null;
   if (d.key !== null && (typeof d.key !== "string" || d.key === "")) return null;
   return { type: "select", key: d.key, edit: d.edit };
