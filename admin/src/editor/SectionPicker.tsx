@@ -19,6 +19,16 @@ function sampleSandbox(src: string): string {
   return new URL(src, window.location.origin).origin === window.location.origin ? '' : 'allow-same-origin';
 }
 
+// A 1280 px wide page drawn by the theme, shrunk to a thumbnail. It repeats
+// what the text beside it names, so assistive technology skips it.
+export function SampleFrame({ src, title, className }: { src: string; title: string; className: string }) {
+  return (
+    <span className={className} aria-hidden>
+      <iframe src={src} title={title} tabIndex={-1} loading="lazy" sandbox={sampleSandbox(src)} referrerPolicy="no-referrer" />
+    </span>
+  );
+}
+
 type Choice = { style: string; styleLabel: string };
 
 // Every section type, and every style the active theme declares for it, each
@@ -76,11 +86,7 @@ export function SectionPicker({
             const src = base ? sampleSrc(base, t.type, c.style) : null;
             return (
               <li key={`${t.type}/${c.style}`} className="sec-pick-choice">
-                {src && (
-                  <span className="sec-pick-thumb" aria-hidden>
-                    <iframe src={src} title={`${t.label}, ${c.styleLabel}`} tabIndex={-1} loading="lazy" sandbox={sampleSandbox(src)} referrerPolicy="no-referrer" />
-                  </span>
-                )}
+                {src && <SampleFrame src={src} title={`${t.label}, ${c.styleLabel}`} className="sec-pick-thumb" />}
                 <button
                   type="button"
                   className="global-pick-item"

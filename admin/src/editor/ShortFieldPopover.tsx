@@ -1,0 +1,84 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { Button } from '../ui/Button';
+import { Field, Input } from '../ui/Field';
+import { AnchoredPopover, PopoverClose } from '../ui/Overlay';
+import type { ShortField, ShortFieldPatch } from './short-fields';
+
+const filled = (message: string) => z.string().refine((v) => v.trim() !== '', message);
+const ButtonSchema = z.object({ text: filled('Button text is required.'), href: filled('Button link is required.') });
+const ImageSchema = z.object({ alt: z.string() });
+
+// One field clicked on the page, with where it sits in the admin's window.
+export type ShortEdit = { key: string; field: string; value: ShortField; anchor: DOMRect };
+
+// The popover beside a button or image on the live preview. Nothing changes
+// until Save; on a phone it takes the place of the section sheet's fields.
+export function ShortFieldPopover({
+  edit,
+  open,
+  onSave,
+  onClose,
+  returnFocus,
+}: {
+  // The last field opened; it stays while the popover closes.
+  edit: ShortEdit;
+  open: boolean;
+  onSave: (patch: ShortFieldPatch) => void;
+  onClose: () => void;
+  // The page, which takes focus back when the popover closes.
+  returnFocus: () => HTMLElement | null;
+}) {
+  const { value } = edit;
+  return (
+    <AnchoredPopover open={open} onClose={onClose} title={value.kind === 'button' ? 'Button' : 'Image'} anchor={edit.anchor} finalFocus={returnFocus} className="ed-short" positionerClassName="ed-short-at">
+      {value.kind === 'button' ? <ButtonForm value={value} onSave={onSave} /> : <ImageForm value={value} onSave={onSave} />}
+    </AnchoredPopover>
+  );
+}
+
+function Actions() {
+  return (
+    <div className="ed-short-actions">
+      <PopoverClose>
+        <Button>Cancel</Button>
+      </PopoverClose>
+      <Button type="submit" variant="primary">
+        Save
+      </Button>
+    </div>
+  );
+}
+
+function ButtonForm({ value, onSave }: { value: Extract<ShortField, { kind: 'button' }>; onSave: (patch: ShortFieldPatch) => void }) {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm({ resolver: zodResolver(ButtonSchema), defaultValues: { text: value.text, href: value.href } });
+  return (
+    <form className="ed-short-form" noValidate onSubmit={handleSubmit(onSave)}>
+      <Field label="Button text" error={errors.text?.message}>
+        <Input {...register('text')} />
+      </Field>
+      <Field label="Button link" error={errors.href?.message}>
+        <Input {...register('href')} />
+      </Field>
+      <Actions />
+    </form>
+  );
+}
+
+function ImageForm({ value, onSave }: { value: Extract<ShortField, { kind: 'image' }>; onSave: (patch: ShortFieldPatch) => void }) {
+  const { register, handleSubmit } = useForm({ resolver: zodResolver(ImageSchema), defaultValues: { alt: value.alt } });
+  return (
+    <form className="ed-short-form" noValidate onSubmit={handleSubmit(onSave)}>
+      <img src={value.src} alt="" className="sec-thumb" />
+      <Field label="Alternative text">
+        <Input {...register('alt')} />
+      </Field>
+      <Actions />
+    </form>
+  );
+}

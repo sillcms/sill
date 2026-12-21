@@ -50,7 +50,7 @@ const cards = type === "sectionCards"
 const faq = type === "sectionFaq" ? faqItems(block).map((item) => ({ index: item.index, question: item.question, answer: toHTML(item.answer) })) : [];
 const photo = type === "sectionQuote" ? await image(block.photo) : null;
 const logos = type === "sectionLogos"
-  ? (await Promise.all(objects(block.logos).map(async (logo) => ({ image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
+  ? (await Promise.all(objects(block.logos).map(async (logo, index) => ({ index, image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
   : [];
 const commands = type === "sectionInstall" ? installCommands(block) : [];
 const comparison = type === "sectionComparison" ? comparisonTable(block) : { columns: [], rows: [] };
@@ -82,7 +82,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
           </div>
           {heroImage && (
             <div class="cms-hero-media">
-              <CmsImage src={heroImage.src} alt={heroImage.alt} display={heroImage} original={heroImage} placeholder={heroImage} version={heroImage.version} priority />
+              <CmsImage src={heroImage.src} alt={heroImage.alt} display={heroImage} original={heroImage} placeholder={heroImage} version={heroImage.version} mark={editable("image.alt")} priority />
             </div>
           )}
         </>
@@ -102,7 +102,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
         <ul class="cms-cards">
           {cards.filter((card) => card.title).map((card) => (
             <li class="cms-card">
-              {card.image && <CmsImage class="cms-card-image" src={card.image.src} alt={card.image.alt} display={card.image} original={card.image} placeholder={card.image} version={card.image.version} />}
+              {card.image && <CmsImage class="cms-card-image" src={card.image.src} alt={card.image.alt} display={card.image} original={card.image} placeholder={card.image} version={card.image.version} mark={editable(`cards.${card.index}.image.alt`)} />}
               <h3 {...editable(`cards.${card.index}.title`)}>{card.href ? <a href={card.href}>{card.title}</a> : card.title}</h3>
               {card.text.trim() && <p {...editable(`cards.${card.index}.text`, { multiline: true })}>{card.text}</p>}
             </li>
@@ -131,7 +131,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
           <blockquote><p {...editable("quote", { multiline: true })}>{quote.text}</p></blockquote>
           {(quote.name || photo) && (
             <figcaption>
-              {photo && <CmsImage class="cms-quote-photo" src={photo.src} alt={photo.alt} display={{ width: 96, height: 96 }} original={photo} placeholder={photo} version={photo.version} />}
+              {photo && <CmsImage class="cms-quote-photo" src={photo.src} alt={photo.alt} display={{ width: 96, height: 96 }} original={photo} placeholder={photo} version={photo.version} mark={editable("photo.alt")} />}
               <span>
                 {quote.name && <span class="cms-quote-name" {...editable("name")}>{quote.name}</span>}
                 {quote.role && <span class="cms-quote-role" {...editable("role")}>{quote.role}</span>}
@@ -185,11 +185,11 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
       )}
       {!StyleComponent && type === "sectionLogos" && (
         <ul class="cms-logos">
-          {logos.map(({ image: logo, href: target }) => logo && (
+          {logos.map(({ index, image: logo, href: target }) => logo && (
             <li>
               {target
-                ? <a href={target}><CmsImage class="cms-logo" src={logo.src} alt={logo.alt} display={logo} original={logo} placeholder={logo} version={logo.version} /></a>
-                : <CmsImage class="cms-logo" src={logo.src} alt={logo.alt} display={logo} original={logo} placeholder={logo} version={logo.version} />}
+                ? <a href={target}><CmsImage class="cms-logo" src={logo.src} alt={logo.alt} display={logo} original={logo} placeholder={logo} version={logo.version} mark={editable(`logos.${index}.alt`)} /></a>
+                : <CmsImage class="cms-logo" src={logo.src} alt={logo.alt} display={logo} original={logo} placeholder={logo} version={logo.version} mark={editable(`logos.${index}.alt`)} />}
             </li>
           ))}
         </ul>

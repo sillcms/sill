@@ -1,6 +1,7 @@
 ---
 import { getImage } from "astro:assets";
 import { focalClass, imageQuality, responsiveImage, type Focal, type ImageBox } from "../lib/media";
+import type { EditableMark } from "../lib/editable";
 import { placeholderSrc, type Placeholder } from "../lib/placeholder";
 import "./cms-image.css";
 
@@ -15,8 +16,10 @@ interface Props {
   focal?: Focal | null | undefined;
   // First 8 hex of the file's sha256, so a replaced file gets new copy URLs.
   version?: string | undefined;
+  // The live preview's mark for the image's alt text, from editable().
+  mark?: EditableMark;
 }
-const { src, alt, display, original, priority = false, class: baseClass, placeholder, focal, version } = Astro.props;
+const { src, alt, display, original, priority = false, class: baseClass, placeholder, focal, version, mark = {} } = Astro.props;
 // Only the image itself takes the focal point; the placeholder is a blur.
 const className = [baseClass, focalClass(focal)].filter(Boolean).join(" ") || undefined;
 const plan = responsiveImage(display, original);
@@ -45,13 +48,13 @@ const placeholderUrl = placeholderSrc(placeholder);
   <span class="cms-image">
     <img class:list={[baseClass, "cms-image-placeholder"]} src={placeholderUrl} width={plan.width} alt="" aria-hidden="true" />
     {image ? (
-      <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />
+      <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} />
     ) : (
-      <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />
+      <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />
     )}
   </span>
 ) : image ? (
-  <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />
+  <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} />
 ) : (
-  <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />
+  <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />
 )}

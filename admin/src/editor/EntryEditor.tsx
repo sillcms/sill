@@ -65,6 +65,8 @@ import { ScheduledChange } from './ScheduledChange';
 import { FieldsResizer } from './FieldsResizer';
 import { DEFAULT_FORM_FIELDS, DEFAULT_VISUAL_FIELDS, minFieldsFor, readFieldsWidth, shownFields, writeFieldsWidth } from './fields-width';
 import { LivePreview } from './LivePreview';
+import { type ShortEdit, ShortFieldPopover } from './ShortFieldPopover';
+import { useDrawnSections } from './section-thumbs';
 import { SharePreviewDialog } from './ShareLink';
 import { AddToReleaseDialog } from './AddToRelease';
 import { type PanelTab, SidePanel } from './SidePanel';
@@ -168,6 +170,10 @@ export function EntryEditor({
   const [selected, setSelected] = useState<string | null>(null);
   // The live preview's address, for the section picker's samples.
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // The button or image being edited in the popover on the page. It stays set
+  // while the popover closes, so its fields do not vanish first.
+  const [shortEdit, setShortEdit] = useState<ShortEdit | null>(null);
+  const [shortOpen, setShortOpen] = useState(false);
   // Clearing the selection on a phone hides the form that holds focus, so
   // focus moves to the page first, where the section was picked.
   const select = (key: string | null) => {
@@ -386,6 +392,13 @@ export function EntryEditor({
       channel.close();
     };
   }, [entry.id]);
+
+  const paneOpen = (livePreview || visual) && livePreviewAllowed;
+  const readInput = () => {
+    const values = getValues();
+    return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;
+  };
+  const { drawn, onDrawn } = useDrawnSections({ entryId: entry.id, read: readInput, changes, paneOpen, enabled: livePreviewAllowed });
 
   const preview = useMutation({
     mutationFn: async () => {
@@ -935,14 +948,14 @@ export function EntryEditor({
               selected={selected}
               onSelect={select}
               // A closed preview's draft expires, and its samples with it.
-              previewUrl={(livePreview || visual) && livePreviewAllowed ? previewUrl : null}
+              previewUrl={paneOpen ? previewUrl : null}
+              drawn={drawn}
               loadPreviewUrl={
                 livePreviewAllowed
                   ? async () => {
-                      const values = getValues();
-                      if (!EntryFormSchema.safeParse(values).success) return null;
+                      const input = readInput();
                       // Revision 0 never replaces a draft a pane has already sent.
-                      return (await sendLivePreview(entry.id, toInput(entryRef.current, values), 0)).url;
+                      return input && (await sendLivePreview(entry.id, input, 0)).url;
                     }
                   : undefined
               }
@@ -957,7 +970,7 @@ export function EntryEditor({
           </div>
         </form>
 
-        {(livePreview || visual) && livePreviewAllowed && (
+        {paneOpen && (
           <FieldsResizer
             value={fieldsShown}
             min={minFieldsFor(edWidth)}
@@ -973,17 +986,23 @@ export function EntryEditor({
           />
         )}
 
-        {(livePreview || visual) && livePreviewAllowed && (
+        {paneOpen && (
           <LivePreview
             entryId={entry.id}
             changes={changes}
-            read={() => {
-              const values = getValues();
-              return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;
-            }}
+            read={readInput}
             onClose={() => (visual ? chooseView('form') : setLivePreview(false))}
             editable={session.data ? canEditBody(entry, session.data) : false}
-            onLiveEdit={(command) => {
+            onLiveEdit={(command, anchor) => {
+              if (visual && anchor && command.type === 'select' && command.key !== null && command.field !== undefined) {
+                const { key, field } = command;
+                const value = bodyEditorRef.current?.readShort(key, field);
+                if (value) {
+                  setShortEdit({ key, field, value, anchor });
+                  setShortOpen(true);
+                  return true;
+                }
+              }
               // Visual mode shows only the selected card, so it has to be
               // shown before the command can focus a field in it.
               const before = selected;
@@ -994,7 +1013,22 @@ export function EntryEditor({
             }}
             selected={selected}
             onSelect={select}
-            onAddress={setPreviewUrl}
+            onDrawn={(url, input) => {
+              setPreviewUrl(url);
+              onDrawn(url, input);
+            }}
+          />
+        )}
+        {shortEdit && (
+          <ShortFieldPopover
+            edit={shortEdit}
+            open={shortOpen && visual}
+            onSave={(patch) => {
+              if (!bodyEditorRef.current?.writeShort(shortEdit.key, shortEdit.field, patch)) showToast('Not changed: this section can no longer be edited here.');
+              setShortOpen(false);
+            }}
+            onClose={() => setShortOpen(false)}
+            returnFocus={() => edRef.current?.querySelector<HTMLElement>('.ed-live-frame') ?? null}
           />
         )}
 

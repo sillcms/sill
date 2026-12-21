@@ -24,6 +24,7 @@ import { LoadError } from '../ui/Page';
 import { Select } from '../ui/Select';
 import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor } from './comments';
 import { escapeUnused } from './focus-mode';
+import type { DrawnSections } from './section-thumbs';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
 import { AddSectionButton, createSectionHosts, type InsertPlace, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
 
@@ -38,6 +39,8 @@ export type BodyEditorHandle = {
   // Runs a select or action from the live preview's page; false when the
   // section it names is not in the body, so nothing changed.
   liveEdit: (command: LiveEditCommand) => boolean;
+  readShort: SectionLayerHandle['readShort'];
+  writeShort: SectionLayerHandle['writeShort'];
 };
 
 const CommentMarks = Extension.create({
@@ -70,6 +73,7 @@ export function BodyEditor({
   onSelect = () => {},
   previewUrl = null,
   loadPreviewUrl,
+  drawn = null,
   ref,
 }: {
   initial: readonly PTObject[];
@@ -90,6 +94,8 @@ export function BodyEditor({
   previewUrl?: string | null;
   // Fetches a private sample address for the picker when no preview pane is open.
   loadPreviewUrl?: (() => Promise<string | null>) | undefined;
+  // The sections of the draft the server holds, for the collapsed cards' thumbnails.
+  drawn?: DrawnSections | null;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
@@ -275,6 +281,8 @@ export function BodyEditor({
       liveEdit(command: LiveEditCommand) {
         return sectionLayerRef.current?.run(command) ?? false;
       },
+      readShort: (key, field) => sectionLayerRef.current?.readShort(key, field) ?? null,
+      writeShort: (key, field, patch) => sectionLayerRef.current?.writeShort(key, field, patch) ?? false,
     }),
     [editor],
   );
@@ -403,6 +411,7 @@ export function BodyEditor({
         onInsertRequest={setInsertAt}
         selected={selected}
         onSelect={onSelect}
+        drawn={drawn}
         ref={sectionLayerRef}
       />
       {editable && (

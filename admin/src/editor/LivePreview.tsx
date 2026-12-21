@@ -6,7 +6,7 @@ import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { focusModeEscapeOwned } from './focus-mode';
-import { frameOrigin, frameSrc, newToken, parseFrameMessage, selectMessage } from './liveEditProtocol';
+import { type FrameRect, frameOrigin, frameSrc, newToken, parseFrameMessage, selectMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
 import type { LiveEditCommand } from './SectionEditor';
 import { swapKey, swapMessage } from './sectionSwap';
@@ -50,6 +50,17 @@ function refused(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
 }
 
+// A rect in the frame's viewport as one in the window, cut to the part of the
+// frame the pane shows.
+function windowRect(frame: HTMLIFrameElement, rect: FrameRect): DOMRect {
+  const at = frame.getBoundingClientRect();
+  const pane = frame.parentElement?.getBoundingClientRect() ?? at;
+  const x = (v: number) => Math.min(Math.max(at.left + v, pane.left), pane.right);
+  const y = (v: number) => Math.min(Math.max(at.top + v, pane.top), pane.bottom);
+  const [left, top] = [x(rect.x), y(rect.y)];
+  return new DOMRect(left, top, x(rect.x + rect.width) - left, y(rect.y + rect.height) - top);
+}
+
 export function LivePreview({
   entryId,
   read,
@@ -59,7 +70,7 @@ export function LivePreview({
   onLiveEdit,
   selected,
   onSelect,
-  onAddress,
+  onDrawn,
 }: {
   entryId: string;
   // The fields to draw, or null while the form has an error.
@@ -70,12 +81,14 @@ export function LivePreview({
   // Whether the caller may edit the body; without it the page gets no edit layer.
   editable: boolean;
   // Runs a select or action from the page; false when the body has no such section.
-  onLiveEdit: (command: LiveEditCommand) => boolean;
+  // anchor is where the clicked field sits in the window, for a popover beside it.
+  onLiveEdit: (command: LiveEditCommand, anchor: DOMRect | null) => boolean;
   // The selected section's _key. The editor keeps it, so it outlives the pane.
   selected: string | null;
   onSelect: (key: string | null) => void;
-  // The draft's address once the server gave one; the section picker draws its samples under it.
-  onAddress: (url: string) => void;
+  // The draft's address and the fields the server now draws there, after every
+  // accepted send; the section picker and the card thumbnails draw under it.
+  onDrawn: (url: string, input: EntryInput) => void;
 }) {
   // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
@@ -165,7 +178,8 @@ export function LivePreview({
       requestReload();
       return;
     }
-    if (!editing || !onLiveEdit(message)) return;
+    const anchor = message.type === 'select' && message.rect && frameRef.current ? windowRect(frameRef.current, message.rect) : null;
+    if (!editing || !onLiveEdit(message, anchor)) return;
     if (message.type === 'select') {
       selectedRef.current = message.key;
       tellFrame();
@@ -173,7 +187,7 @@ export function LivePreview({
     }
   });
 
-  const reportAddress = useEffectEvent((next: string) => onAddress(next));
+  const reportDrawn = useEffectEvent((url: string, input: EntryInput) => onDrawn(url, input));
 
   // Loads the frame again from a new address with a new token.
   const hardReload = () => {
@@ -210,6 +224,7 @@ export function LivePreview({
         const shown = lastAcceptedRef.current;
         lastAcceptedRef.current = input;
         setState({ pending: false, error: null });
+        reportDrawn(preview.url, input);
         // A change inside one section redraws only that section; the frame
         // answers swap-failed when it cannot, and the page reloads then.
         const key = shown && preview.url === urlRef.current && loadedRef.current ? swapKey(shown, input) : null;
@@ -219,7 +234,6 @@ export function LivePreview({
           loadedRef.current = false;
           assignToken();
           setUrl(preview.url);
-          reportAddress(preview.url);
         } else if (loadedRef.current) {
           loadedRef.current = false;
           requestReload();

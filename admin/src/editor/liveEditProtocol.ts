@@ -9,9 +9,12 @@ export const VERSION = 1;
 export const ACTIONS = ['up', 'down', 'duplicate', 'hide', 'delete', 'add-before', 'add-after'] as const;
 export type LiveEditAction = (typeof ACTIONS)[number];
 
+// Where the clicked field sits in the frame's viewport, in CSS pixels.
+export type FrameRect = { x: number; y: number; width: number; height: number };
+
 export type FrameMessage =
   | { type: 'ready' }
-  | { type: 'select'; key: string | null; field?: string }
+  | { type: 'select'; key: string | null; field?: string; rect?: FrameRect }
   | { type: 'action'; action: LiveEditAction; key: string }
   | { type: 'swap-failed'; key: string };
 
@@ -19,6 +22,12 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isKey = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 100;
 const isAction = (v: unknown): v is LiveEditAction => ACTIONS.some((a) => a === v);
 const FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*(\.(\d{1,3}|[A-Za-z][A-Za-z0-9]*))*$/;
+
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+function rectOf(v: unknown): FrameRect | null {
+  if (!isObj(v) || !isNumber(v.x) || !isNumber(v.y) || !isNumber(v.width) || !isNumber(v.height) || v.width < 0 || v.height < 0) return null;
+  return { x: v.x, y: v.y, width: v.width, height: v.height };
+}
 
 /**
  * The frame's message, or null when it came from another window or origin,
@@ -36,12 +45,15 @@ export function parseFrameMessage(
   switch (d.type) {
     case 'ready':
       return { type: 'ready' };
-    case 'select':
+    case 'select': {
       if (d.key === null) return { type: 'select', key: null };
       if (!isKey(d.key)) return null;
       if (d.field === undefined) return { type: 'select', key: d.key };
       if (typeof d.field !== 'string' || d.field.length > 100 || !FIELD_SHAPE.test(d.field)) return null;
-      return { type: 'select', key: d.key, field: d.field };
+      if (d.rect === undefined) return { type: 'select', key: d.key, field: d.field };
+      const rect = rectOf(d.rect);
+      return rect && { type: 'select', key: d.key, field: d.field, rect };
+    }
     case 'action':
       return isKey(d.key) && isAction(d.action) ? { type: 'action', action: d.action, key: d.key } : null;
     case 'swap-failed':
@@ -76,13 +88,13 @@ export function frameSrc(url: string, adminOrigin: string, token: string): strin
 
 // The fields the site's section renderer marks (web/src/components/Section.astro), per section type.
 const FIELDS: Record<string, RegExp> = {
-  sectionHero: /^(subheading|buttons\.\d+\.text)$/,
+  sectionHero: /^(subheading|buttons\.\d+\.text|image\.alt)$/,
   sectionColumns: /^$/,
-  sectionCards: /^cards\.\d+\.(title|text)$/,
+  sectionCards: /^cards\.\d+\.(title|text|image\.alt)$/,
   sectionCta: /^(text|button\.text)$/,
   sectionFaq: /^items\.\d+\.question$/,
-  sectionQuote: /^(quote|name|role)$/,
-  sectionLogos: /^$/,
+  sectionQuote: /^(quote|name|role|photo\.alt)$/,
+  sectionLogos: /^logos\.\d+\.alt$/,
   sectionInstall: /^intro$/,
   sectionComparison: /^(intro|columns\.\d+\.heading|rows\.\d+\.(label|note|cells\.\d+\.text))$/,
 };
