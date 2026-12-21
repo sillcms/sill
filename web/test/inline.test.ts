@@ -327,7 +327,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       sections.push({ path, status: section.status, cacheControl: section.headers.get("cache-control"), allowOrigin: section.headers.get("access-control-allow-origin"), html: await section.text() });
     }
     // The section picker's samples (#785), drawn by the theme for a live preview token only.
-    for (const path of ["lp_sections/sample/sectionHero/_default", "lp_sections/sample/sectionHero/nope", "lp_sections/sample/sectionNope/_default", "pv_sections/sample/sectionHero/_default", "lp_signedout/sample/sectionHero/_default"]) {
+    for (const path of ["lp_sections/sample/sectionHero/_default", "lp_sections/sample/sectionHero/nope", "lp_sections/sample/sectionNope/_default", "pv_sections/sample/sectionHero/_default", "lp_signedout/sample/sectionHero/_default", "lp_sections/sample/_draft/hero", "lp_sections/sample/_draft/nope", "pv_sections/sample/_draft/hero", "lp_signedout/sample/_draft/hero"]) {
       const sample = await fetch(`http://127.0.0.1:${port}/preview/${path}/`);
       samples.push({ path, status: sample.status, cacheControl: sample.headers.get("cache-control"), html: await sample.text() });
     }
@@ -347,11 +347,22 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     ["lp_sections/sample/sectionNope/_default", 404, "private, no-store"],
     ["pv_sections/sample/sectionHero/_default", 404, "private, no-store"],
     ["lp_signedout/sample/sectionHero/_default", 401, "private, no-store"],
+    ["lp_sections/sample/_draft/hero", 200, "private, no-store"],
+    ["lp_sections/sample/_draft/nope", 404, "private, no-store"],
+    ["pv_sections/sample/_draft/hero", 404, "private, no-store"],
+    ["lp_signedout/sample/_draft/hero", 401, "private, no-store"],
   ]);
   const sample = samples[0]?.html ?? "";
   expect(sample).toContain('id="sill-sample"');
   expect(sample).toContain("A clear headline");
   expect(sample).not.toContain("data-sill-section");
+  // A collapsed card's thumbnail (#795): the draft's own section, without marks or the edit layer.
+  const thumb = samples.find(({ path }) => path === "lp_sections/sample/_draft/hero")?.html ?? "";
+  expect(thumb).toContain('id="sill-sample"');
+  expect(thumb).toContain("Fixture hero");
+  expect(thumb).not.toContain("Fixture question?");
+  expect(thumb).not.toContain("data-sill-");
+  expect(thumb).not.toContain("live-edit");
   const swapped = sections[0]?.html ?? "";
   expect(swapped).toContain('data-sill-section="hero"');
   expect(swapped).toContain('data-sill-field="heading"');
@@ -390,6 +401,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   for (const preview of previews) problems.push(...inlineHTMLProblems(preview.html, `server /preview/${preview.token}/`));
   problems.push(...inlineHTMLProblems(swapped, "server /preview/lp_sections/section/hero/"));
   problems.push(...inlineHTMLProblems(sample, "server /preview/lp_sections/sample/sectionHero/_default/"));
+  problems.push(...inlineHTMLProblems(thumb, "server /preview/lp_sections/sample/_draft/hero/"));
   for (const file of walkFiles(staticOut, ".html")) {
     const label = `static ${relative(staticOut, file).split(sep).join("/")}`;
     problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));

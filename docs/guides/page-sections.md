@@ -39,6 +39,16 @@ remembered in their browser. In Visual the live preview is the page you work on 
 fields. On a phone those fields open in a sheet from the bottom, which its close button or Escape dismisses. Both views
 share one form, so switching keeps unsaved changes and the selected section.
 
+In Visual, a click on a button or an image on the page opens a small popover beside it with the button's text and link,
+or the image's alternative text. **Save** changes the entry as the same fields in the form do; Escape, **Cancel** or a
+press outside closes it and changes nothing. Focus then goes back to the page. On a phone the popover fills the bottom
+sheet. An image marked decorative takes no alternative text, so a click on it opens no popover.
+
+A collapsed card shows a small drawing of its section, made by the active theme from the entry's unsaved fields. The
+drawings come from `/preview/TOKEN/sample/_draft/KEY/`, where `KEY` is the section's `_key`, under the same rules as the
+picker's samples below. With no live preview open, the editor sends the draft for them only while a card is collapsed.
+A user who may not use the live preview sees the cards without drawings.
+
 **Add section**, from the form or from the page, opens a picker with every section type and every style the active
 theme declares for it, each drawn by the theme from fixed sample text. The samples come from
 `/preview/TOKEN/sample/TYPE/STYLE/`, served only for a live preview token that is still good; without a live preview the
@@ -146,9 +156,10 @@ code knows its theme.
 ### Marks for the live preview
 
 In the editor's live preview (a preview token that starts with `lp_`), each `<section>` gets
-`data-sill-section="<the block's _key>"` and `data-sill-type="<the block's _type>"`, and each text element `Section.astro`
+`data-sill-section="<the block's _key>"` and `data-sill-type="<the block's _type>"`, and each text element and image `Section.astro`
 draws gets `data-sill-field` with the field's path inside the section: `label`, `heading`, `cards.1.title`,
-`rows.0.cells.2.text`. A field the editor shows as a multi-line box also gets `data-sill-multiline="true"`. Public pages,
+`rows.0.cells.2.text`. An image gets the path of its alternative text: `image.alt`, `photo.alt`, `cards.1.image.alt`,
+`logos.0.alt`. A field the editor shows as a multi-line box also gets `data-sill-multiline="true"`. Public pages,
 static builds and share links carry none of these attributes.
 
 A style component marks the text it draws with `editable()` from `web/src/lib/editable.ts`. It returns the attributes

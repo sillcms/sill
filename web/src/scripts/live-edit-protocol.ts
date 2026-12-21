@@ -16,9 +16,12 @@ export type Action = (typeof ACTIONS)[number];
  */
 export type AdminMessage = { type: "select"; key: string | null; edit: boolean } | { type: "swap"; key: string };
 
+/** Where an element sits in the frame's viewport, in CSS pixels. */
+export type FrameRect = { x: number; y: number; width: number; height: number };
+
 export type FrameMessage =
   | { type: "ready" }
-  | { type: "select"; key: string | null; field?: string }
+  | { type: "select"; key: string | null; field?: string; rect?: FrameRect }
   | { type: "action"; action: Action; key: string }
   | { type: "swap-failed"; key: string };
 

@@ -30,7 +30,9 @@ import { Dialog } from '../ui/Overlay';
 import { Select } from '../ui/Select';
 import { knownField, type FrameMessage } from './liveEditProtocol';
 import { MediaPicker } from './MediaPicker';
-import { SectionPicker } from './SectionPicker';
+import { SampleFrame, SectionPicker } from './SectionPicker';
+import { type DrawnSections, thumbSrc } from './section-thumbs';
+import { readShortField, type ShortField, type ShortFieldPatch, writeShortField } from './short-fields';
 import { DEFAULT_STYLE, sectionStylesQuery, styleOptions } from './section-styles';
 import {
   anchorsIn,
@@ -198,6 +200,10 @@ export type LiveEditCommand = Exclude<FrameMessage, { type: 'ready' | 'swap-fail
 export type SectionLayerHandle = {
   // Runs a command from the page; false when its section is not in the body or the action cannot apply, so nothing changed.
   run: (command: LiveEditCommand) => boolean;
+  // A button or image field for the popover on the page; null when the section or field is unknown or may not change.
+  readShort: (key: string, field: string) => ShortField | null;
+  // Writes it as the card's own fields do; false when it is gone or may not change.
+  writeShort: (key: string, field: string, patch: ShortFieldPatch) => boolean;
 };
 
 export function SectionLayer({
@@ -211,6 +217,7 @@ export function SectionLayer({
   onInsertRequest,
   selected,
   onSelect,
+  drawn,
   ref,
 }: {
   editor: Editor;
@@ -228,6 +235,8 @@ export function SectionLayer({
   selected: string | null;
   // Selects a section whose card must show before it can take focus.
   onSelect: (key: string) => void;
+  // The sections of the draft the server holds, for the collapsed cards' thumbnails.
+  drawn: DrawnSections | null;
   ref?: Ref<SectionLayerHandle>;
 }) {
   const doc = useEditorState({ editor, selector: ({ editor: e }) => e?.state.doc ?? null, equalityFn: (a, b) => a === b });
@@ -359,6 +368,17 @@ export function SectionLayer({
   }
 
   useImperativeHandle(ref, () => ({
+    readShort(key, field) {
+      const at = sections.find((s) => s.block._key === key);
+      return at && mayEdit() ? readShortField(at.block, field) : null;
+    },
+    writeShort(key, field, patch) {
+      const at = sections.find((s) => s.block._key === key);
+      const next = at && mayEdit() ? writeShortField(at.block, field, patch) : null;
+      if (!at || !next) return false;
+      editor.view.dispatch(updateSection(editor.state, at.pos, next));
+      return true;
+    },
     run(command) {
       const index = sections.findIndex((s) => command.key !== null && s.block._key === command.key);
       const at = sections[index];
@@ -502,6 +522,7 @@ export function SectionLayer({
                 index={index}
                 total={total}
                 editable={editable}
+                thumb={thumbSrc(drawn, section.block)}
                 lifted={lift?.from === index}
                 dropEdge={
                   liftEdge(index) ?? (drag && drag.slot === index ? 'before' : drag && drag.slot === index + 1 && index === total - 1 ? 'after' : null)
@@ -613,6 +634,7 @@ export function SectionCard({
   index,
   total,
   editable,
+  thumb = null,
   lifted,
   dropEdge,
   instructionsId,
@@ -632,6 +654,8 @@ export function SectionCard({
   index: number;
   total: number;
   editable: boolean;
+  // The theme's drawing of this section, shown while the card is collapsed. version changes when the drawing does.
+  thumb?: { src: string; version: string } | null;
   lifted: boolean;
   dropEdge: 'before' | 'after' | null;
   instructionsId: string;
@@ -717,6 +741,7 @@ export function SectionCard({
             <GripVertical size={16} aria-hidden />
           </button>
         )}
+        {collapsed && thumb && <SampleFrame key={thumb.version} src={thumb.src} title={`${label} section`} className="sec-card-thumb" />}
         <span id={`${id}-title`} className="sec-type" tabIndex={editable ? undefined : -1}>
           {label}
           <span className="visually-hidden"> section</span>
@@ -927,7 +952,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
         <>
           {text('heading', 'Heading', { required: true })}
           {text('subheading', 'Subheading', { long: true })}
-          <ImageField label="Image" value={block.image} editable={editable} onChange={(image) => set({ image })} />
+          <ImageField label="Image" field="image" value={block.image} editable={editable} onChange={(image) => set({ image })} />
           <ItemList
             label="Buttons"
             noun="button"
@@ -999,7 +1024,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
               <>
                 <TextField label="Title" field={`cards.${i}.title`} required value={c.title} editable={editable} onChange={(title) => update({ ...c, title })} />
                 <TextField label="Text" field={`cards.${i}.text`} long value={c.text} editable={editable} onChange={(t) => update({ ...c, text: t })} />
-                <ImageField label="Image" value={c.image} editable={editable} onChange={(image) => update(withOptional(c, 'image', image))} />
+                <ImageField label="Image" field={`cards.${i}.image`} value={c.image} editable={editable} onChange={(image) => update(withOptional(c, 'image', image))} />
                 <TextField label="Link" value={c.href} editable={editable} onChange={(href) => update(withOptional(c, 'href', href || undefined))} />
               </>
             )}
@@ -1052,7 +1077,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           {text('quote', 'Quote', { long: true, required: true })}
           {text('name', 'Name')}
           {text('role', 'Role')}
-          <ImageField label="Photo" value={block.photo} editable={editable} onChange={(photo) => set({ photo })} />
+          <ImageField label="Photo" field="photo" value={block.photo} editable={editable} onChange={(photo) => set({ photo })} />
         </>
       );
     case 'sectionLogos':
@@ -1067,9 +1092,9 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             max={100}
             editable={editable}
             onChange={(logos) => set({ logos })}
-            render={(logo, update) => (
+            render={(logo, update, i) => (
               <>
-                <ImageField label="Logo" required value={logo} editable={editable} onChange={(img) => img && update({ ...img, ...(logo.href !== undefined && { href: logo.href }) })} />
+                <ImageField label="Logo" field={`logos.${i}`} required value={logo} editable={editable} onChange={(img) => img && update({ ...img, ...(logo.href !== undefined && { href: logo.href }) })} />
                 <TextField label="Link" value={logo.href} editable={editable} onChange={(href) => update(withOptional(logo, 'href', href || undefined))} />
               </>
             )}
@@ -1322,7 +1347,7 @@ function mediaImage(m: { url: string; alt: string; width: number | null; height:
   return { src, alt: m.alt, width: m.width ?? 1, height: m.height ?? 1 };
 }
 
-function ImageField({ label, value, editable, onChange, required = false }: { label: string; value: unknown; editable: boolean; onChange: (image: Json | undefined) => void; required?: boolean }) {
+function ImageField({ label, field, value, editable, onChange, required = false }: { label: string; field: string; value: unknown; editable: boolean; onChange: (image: Json | undefined) => void; required?: boolean }) {
   const [picking, setPicking] = useState(false);
   const image = isObject(value) ? value : null;
   return (
@@ -1331,7 +1356,7 @@ function ImageField({ label, value, editable, onChange, required = false }: { la
       {image ? (
         <div className="sec-image-row">
           <img src={str(image.src)} alt="" className="sec-thumb" />
-          <TextField label="Alternative text" value={image.alt} editable={editable} onChange={(alt) => onChange({ ...image, alt })} />
+          <TextField label="Alternative text" field={`${field}.alt`} value={image.alt} editable={editable} onChange={(alt) => onChange({ ...image, alt })} />
         </div>
       ) : (
         <p className="ed-muted">No image.</p>

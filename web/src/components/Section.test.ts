@@ -156,3 +156,17 @@ test("outside a live preview no section carries a mark", async () => {
     expect(await editScope.withEditScope(() => render(block))).not.toContain("data-sill-");
   }
 });
+
+test("a live preview marks each image with the path of its alt text", async () => {
+  const image = { src: "/media/a.png", alt: "A", width: 40, height: 30 };
+  const drawn: [PTBlock, string[]][] = [
+    [{ _type: "sectionHero", _key: "h", heading: "H", image }, ["heading", "image.alt"]],
+    [{ _type: "sectionCards", _key: "c", cards: [{ title: "" }, { title: "Two", image }] }, ["cards.1.image.alt", "cards.1.title"]],
+    [{ _type: "sectionQuote", _key: "q", quote: "Q", name: "N", photo: image }, ["quote", "photo.alt", "name"]],
+    [{ _type: "sectionLogos", _key: "l", logos: [{ src: "bad" }, image] }, ["logos.1.alt"]],
+  ];
+  for (const [block, fields] of drawn) {
+    expect(fieldsOf(await renderLive(block))).toEqual(fields);
+    expect(await render(block)).not.toContain("data-sill-");
+  }
+});

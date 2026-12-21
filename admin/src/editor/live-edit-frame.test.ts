@@ -64,6 +64,31 @@ test('the layer leaves no style attribute on any element', async () => {
   expect(root().adoptedStyleSheets.length).toBeGreaterThan(1);
 });
 
+test('a click on a marked field sends its path and where it sits; one beside it sends the section only', async () => {
+  await adminSelect('cta');
+  const section = document.querySelector('[data-sill-section="cta"]');
+  const link = document.createElement('a');
+  link.href = '/go/';
+  link.dataset.sillField = 'button.text';
+  link.getBoundingClientRect = () => new DOMRect(10, 20, 80, 30);
+  section?.append(link);
+  try {
+    link.click();
+    expect(posts.at(-1)).toMatchObject({ type: 'select', key: 'cta', field: 'button.text', rect: { x: 10, y: 20, width: 80, height: 30 } });
+    // The admin's popover closed: the document gets focus, and the layer moves it to the field.
+    expect(document.activeElement).toBe(document.body);
+    window.dispatchEvent(new Event('focus'));
+    expect(document.activeElement).toBe(link);
+    link.blur();
+    section?.querySelector('h2')?.click();
+    window.dispatchEvent(new Event('focus'));
+    expect(document.activeElement).toBe(document.body);
+    expect(posts.at(-1)).toEqual({ sill: 'live-edit', v: 1, token: TOKEN, type: 'select', key: 'cta' });
+  } finally {
+    link.remove();
+  }
+});
+
 test('every message the layer sends carries the token', () => {
   expect(posts.length).toBeGreaterThan(0);
   for (const post of posts) expect(post).toMatchObject({ sill: 'live-edit', token: TOKEN });

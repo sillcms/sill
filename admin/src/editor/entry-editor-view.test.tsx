@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
@@ -68,10 +68,13 @@ const entry: Entry = {
 };
 
 let puts: string[] = [];
+// The bodies of the saves sent to the entry itself.
+let saves: unknown[] = [];
 let next = 0;
 beforeEach(() => {
   next = 0;
   puts = [];
+  saves = [];
   localStorage.clear();
   setSectionKeySource(() => `k${++next}`);
   globalThis.fetch = Object.assign(
@@ -80,6 +83,11 @@ beforeEach(() => {
       if (init?.method === 'PUT' && url.pathname.endsWith('/live-preview')) {
         puts.push(url.pathname);
         return Response.json({ data: { url: PREVIEW, expires_at: '2099-01-01T00:00:00Z' } });
+      }
+      if (init?.method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
+        const sent: { body: Entry['body'] } = JSON.parse(String(init.body));
+        saves.push(sent.body);
+        return Response.json({ data: { ...entry, body: sent.body, version: 2 } });
       }
       return Response.json({ data: [] });
     },
@@ -108,7 +116,7 @@ function phone(on: boolean) {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function mount(view: 'form' | 'visual' = 'form') {
+async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry) {
   localStorage.setItem(`sill.editor.view.${me.id}`, view);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, me);
@@ -116,7 +124,7 @@ async function mount(view: 'form' | 'visual' = 'form') {
   client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [] });
   client.setQueryData(sectionStylesQuery.queryKey, { theme: 'business', styles: {} });
   const root = createRootRoute();
-  const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={entry} onReload={() => {}} /> });
+  const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} onReload={() => {}} /> });
   const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
   await router.load();
   const host = document.createElement('div');
@@ -149,12 +157,13 @@ const click = async (el: HTMLElement) => {
 };
 const hero = () => q('.sec-host');
 const hasSetValue = (v: unknown): v is { setValue: (value: string) => void } => typeof v === 'object' && v !== null && 'setValue' in v;
-const setTitle = async (value: string) => {
-  const input = q<HTMLInputElement>('.ed-title');
+const hasEditor = (v: unknown): v is { editor: { commands: { clearContent: (emitUpdate: boolean) => void } } } => typeof v === 'object' && v !== null && 'editor' in v;
+const setTitle = (value: string) => type(q<HTMLInputElement>('.ed-title'), value);
+const type = async (input: HTMLInputElement, value: string) => {
   await act(async () => {
     // React skips an input event whose value its tracker already holds.
-    if ('_valueTracker' in input && hasSetValue(input._valueTracker)) input._valueTracker.setValue('');
     input.value = value;
+    if ('_valueTracker' in input && hasSetValue(input._valueTracker)) input._valueTracker.setValue(`not ${value}`);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
@@ -231,3 +240,201 @@ for (const how of ['close button', 'Escape'] as const) {
     }
   });
 }
+
+// ---- the popover on the page (#795) ---------------------------------------------------
+
+// A click on a marked field, as the page's edit layer reports it.
+async function pageSelect(key: string, field: string) {
+  const frame = q<HTMLIFrameElement>('.ed-live-frame');
+  const source = { postMessage: () => {} };
+  Object.defineProperty(frame, 'contentWindow', { configurable: true, get: () => source });
+  const token = /sill-token=([0-9a-f]{32})/.exec(frame.src)?.[1];
+  const event = new MessageEvent('message', {
+    origin: new URL(PREVIEW).origin,
+    data: { sill: 'live-edit', v: 1, token, type: 'select', key, field, rect: { x: 20, y: 30, width: 90, height: 40 } },
+  });
+  Object.defineProperty(event, 'source', { value: source });
+  await act(async () => {
+    window.dispatchEvent(event);
+  });
+  await settle();
+}
+const popover = () => document.querySelector<HTMLElement>('.ed-short');
+const inPopover = (label: string) => {
+  const found = [...(popover()?.querySelectorAll('label') ?? [])].find((l) => l.textContent === label);
+  const input = found && document.getElementById(found.htmlFor);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no ${label}`);
+  return input;
+};
+const popoverButton = (text: string) => {
+  const b = [...(popover()?.querySelectorAll('button') ?? [])].find((el) => el.textContent === text);
+  if (!b) throw new Error(`no ${text}`);
+  return b;
+};
+const save = async () => {
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
+  });
+  await settle();
+  return saves.at(-1);
+};
+
+test('a button saved in the popover stores the same body as the form', async () => {
+  phone(false);
+  const form = await mount('form');
+  const field = (sel: string) => q<HTMLInputElement>(`.sec-host[data-key="cta"] ${sel}`);
+  await type(field('[data-field="button.text"]'), 'Join');
+  const link = [...document.querySelectorAll<HTMLInputElement>('.sec-host[data-key="cta"] .sec-pair input')][1];
+  if (!link) throw new Error('no link');
+  await type(link, '/join/');
+  const byForm = await save();
+  await form.unmount();
+  document.body.innerHTML = '';
+  localStorage.clear();
+  saves = [];
+
+  const page = await mount('visual');
+  try {
+    await settle();
+    await pageSelect('cta', 'button.text');
+    expect(document.activeElement).toBe(inPopover('Button text'));
+    await type(inPopover('Button text'), 'Join');
+    await type(inPopover('Button link'), '/join/');
+    await click(popoverButton('Save'));
+    expect(popover()).toBeNull();
+    expect(document.activeElement).toBe(q('.ed-live-frame'));
+    const byPopover = await save();
+    expect(JSON.stringify(byForm)).toContain('"button":{"text":"Join","href":"/join/"}');
+    expect(byPopover).toEqual(byForm);
+  } finally {
+    await page.unmount();
+  }
+});
+
+for (const how of ['Escape', 'Cancel'] as const) {
+  test(`${how} closes the popover, changes nothing and gives focus back to the page`, async () => {
+    phone(false);
+    const page = await mount('visual');
+    try {
+      await settle();
+      await pageSelect('cta', 'button.text');
+      const input = inPopover('Button text');
+      await type(input, 'Dropped');
+      if (how === 'Cancel') await click(popoverButton('Cancel'));
+      else {
+        await act(async () => {
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        await settle();
+      }
+      expect(popover()).toBeNull();
+      expect(document.activeElement).toBe(q('.ed-live-frame'));
+      expect(q<HTMLInputElement>('[data-field="button.text"]').value).not.toBe('Dropped');
+      // The section stays selected, and its fields stay beside the page.
+      expect(q('.sec-host[data-key="cta"]').hasAttribute('data-selected')).toBe(true);
+    } finally {
+      await page.unmount();
+    }
+  });
+}
+
+test('a blank button text is not saved, and an unknown section or field opens nothing', async () => {
+  phone(false);
+  const page = await mount('visual');
+  try {
+    await settle();
+    await pageSelect('nope', 'button.text');
+    expect(popover()).toBeNull();
+    await pageSelect('cta', 'buttons.0.text');
+    expect(popover()).toBeNull();
+    expect(q('.ed').hasAttribute('data-picked')).toBe(false);
+    await pageSelect('cta', 'button.text');
+    await type(inPopover('Button text'), ' ');
+    await click(popoverButton('Save'));
+    expect(popover()?.textContent).toContain('Button text is required.');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a collapsed card shows the draft section drawn by the theme, with no preview pane open', async () => {
+  phone(false);
+  const [first, ...rest] = entry.body;
+  if (!first) throw new Error('no hero');
+  const page = await mount('form', { ...entry, body: [Object.assign({}, first, { collapsed: true }), ...rest] });
+  try {
+    await settle();
+    expect(puts).toHaveLength(1);
+    const thumbs = [...document.querySelectorAll('.sec-card-thumb iframe')].map((f) => f.getAttribute('src'));
+    expect(thumbs).toEqual([`${PREVIEW}sample/_draft/hero/#sill-sample`]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a second selection while the popover is open changes neither its field nor its text', async () => {
+  phone(false);
+  const page = await mount('visual', { ...entry, body: [...entry.body, section('sectionCta', 'last')] });
+  try {
+    await settle();
+    await pageSelect('cta', 'button.text');
+    await type(inPopover('Button text'), 'Join');
+    await pageSelect('last', 'button.text');
+    expect(inPopover('Button text').value).toBe('Join');
+    await click(popoverButton('Save'));
+    const body = await save();
+    expect(body).toMatchObject([{ _key: 'hero' }, { _key: 'cta', button: { text: 'Join' } }, { _key: 'last', button: { text: q<HTMLInputElement>('.sec-host[data-key="last"] [data-field="button.text"]').value } }]);
+    expect(q<HTMLInputElement>('.sec-host[data-key="last"] [data-field="button.text"]').value).not.toBe('Join');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a popover edit that cannot be applied stays open with its text until the editor cancels', async () => {
+  phone(false);
+  const page = await mount('visual');
+  try {
+    await settle();
+    await pageSelect('cta', 'button.text');
+    await type(inPopover('Button text'), 'Keep me');
+    // The section goes away under the popover, as a change from outside it would.
+    const body: unknown = q('.ProseMirror');
+    if (!hasEditor(body)) throw new Error('no editor');
+    await act(async () => {
+      body.editor.commands.clearContent(true);
+    });
+    await settle();
+    expect(document.querySelector('.sec-host[data-key="cta"]')).toBeNull();
+    await click(popoverButton('Save'));
+    expect(inPopover('Button text').value).toBe('Keep me');
+    expect(popover()?.querySelector('[role="alert"]')?.textContent).toContain('can no longer be edited');
+    await click(popoverButton('Cancel'));
+    expect(popover()).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('expanding and collapsing a card after its preview draft expired draws it from a fresh draft', async () => {
+  phone(false);
+  const [first, ...rest] = entry.body;
+  if (!first) throw new Error('no hero');
+  const page = await mount('form', { ...entry, body: [Object.assign({}, first, { collapsed: true }), ...rest] });
+  // Longer than the pause before a draft goes out for the thumbnails.
+  const pause = () => act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
+  try {
+    await settle();
+    expect(puts).toHaveLength(1);
+    setSystemTime(Date.now() + 31 * 60_000);
+    await click(q('button[aria-label^="Expand"]'));
+    await click(q('button[aria-label^="Collapse"]'));
+    const stale = q('.sec-card-thumb iframe');
+    await pause();
+    expect(puts).toHaveLength(2);
+    // The same address again, so only a new frame loads it.
+    expect(q('.sec-card-thumb iframe')).not.toBe(stale);
+  } finally {
+    setSystemTime();
+    await page.unmount();
+  }
+});

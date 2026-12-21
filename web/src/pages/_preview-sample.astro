@@ -1,12 +1,14 @@
 ---
-// One sample section drawn by the active theme, for the admin's section
-// picker (#785). Served only in server mode, at
-// /preview/TOKEN/sample/TYPE/STYLE/, and only for a live preview token
-// that is still good: the sample holds no entry content, but the route stays
-// as private as the preview it belongs to.
+// One section drawn by the active theme, for the admin's thumbnails: a fixed
+// sample at /preview/TOKEN/sample/TYPE/STYLE/ for the section picker (#785), or
+// the draft's own section at /preview/TOKEN/sample/_draft/KEY/ for a collapsed
+// card (#795). Served only in server mode and only for a live preview token
+// that is still good, so it is as private as the preview it belongs to. It
+// never calls markLivePreview: a thumbnail has no edit layer to read marks.
 import Section from "../components/Section.astro";
 import { languages, previewEntry, siteSettings } from "../lib/cms";
-import { sampleSection } from "../lib/section-samples";
+import { withGlobals } from "../lib/globals";
+import { DRAFT_SAMPLE_TYPE, draftSample, sampleSection } from "../lib/section-samples";
 import { getTheme } from "../themes";
 
 const token = Astro.params.token ?? "";
@@ -18,12 +20,18 @@ const headers = {
 for (const [name, value] of Object.entries(headers)) Astro.response.headers.set(name, value);
 
 const theme = getTheme();
-const block = sampleSection(Astro.params.type ?? "", Astro.params.style ?? "", theme.sectionStyles);
-const preview = token.startsWith("lp_") && block ? await previewEntry(token) : ({ state: "not-found" } as const);
+const type = Astro.params.type ?? "";
+// The style, or the section's key when the sample is of the draft.
+const name = Astro.params.style ?? "";
+const ofDraft = type === DRAFT_SAMPLE_TYPE;
+const sample = ofDraft ? null : sampleSection(type, name, theme.sectionStyles);
+const preview = token.startsWith("lp_") && (ofDraft || sample) ? await previewEntry(token) : ({ state: "not-found" } as const);
 const status = { "ok": 200, "expired": 410, "signed-out": 401, "forbidden": 403, "not-found": 404 }[preview.state];
+const entry = ofDraft && preview.state === "ok" ? await withGlobals(preview.entry, Astro.locals) : null;
+const block = entry ? draftSample(entry.body, name) : sample;
 if (status !== 200 || !block) return new Response(null, { status: status === 200 ? 404 : status, headers });
 const [langs, settings] = await Promise.all([languages(), siteSettings()]);
-const lang = langs.find((language) => language.is_default)?.code ?? "en";
+const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code ?? "en";
 const ThemeLayout = theme.Layout;
 ---
 <ThemeLayout lang={lang} langs={langs} settings={settings}>

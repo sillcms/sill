@@ -157,7 +157,7 @@ const draft = (title: string): EntryInput => ({ type: 'page', slug: 'about', lan
 
 async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown) => boolean } = { editable: false, onLiveEdit: () => false }) {
   await act(async () => {
-    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} selected={null} onSelect={() => {}} onAddress={() => {}} />);
+    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} selected={null} onSelect={() => {}} onDrawn={() => {}} />);
     await flush();
   });
 }
@@ -514,7 +514,7 @@ test('Escape on the focused section handle clears the page selection with the si
     );
     root.render(
       <>
-        <LivePreview entryId="e1" read={() => draft('v1')} changes={0} onClose={() => {}} editable onLiveEdit={(c) => commands.push(c) > 0} selected={null} onSelect={() => {}} onAddress={() => {}} />
+        <LivePreview entryId="e1" read={() => draft('v1')} changes={0} onClose={() => {}} editable onLiveEdit={(c) => commands.push(c) > 0} selected={null} onSelect={() => {}} onDrawn={() => {}} />
         <button type="button" className="sec-handle">Move Call to action section</button>
       </>,
     );

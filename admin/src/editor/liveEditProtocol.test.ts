@@ -17,6 +17,13 @@ describe('parseFrameMessage', () => {
     expect(parse(msg({ type: 'action', action: 'add-after', key: 'hero' }))).toEqual({ type: 'action', action: 'add-after', key: 'hero' });
   });
 
+  test('a select may say where its field sits; a malformed rect drops the message', () => {
+    const rect = { x: 10, y: -4.5, width: 120, height: 40 };
+    const select = { type: 'select', key: 'hero', field: 'image.alt' };
+    expect(parse(msg({ ...select, rect: { ...rect, extra: 1 } }))).toEqual({ type: 'select', key: 'hero', field: 'image.alt', rect });
+    for (const bad of [null, 'x', [], { ...rect, x: '10' }, { ...rect, y: Number.NaN }, { ...rect, width: -1 }, { x: 1, y: 1 }]) expect(parse(msg({ ...select, rect: bad }))).toBeNull();
+  });
+
   test('ignores a message from another origin or window', () => {
     expect(parse(msg({ type: 'ready' }), { origin: 'https://evil.example' })).toBeNull();
     expect(parse(msg({ type: 'ready' }), { source: {} })).toBeNull();

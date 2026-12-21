@@ -214,10 +214,17 @@ export function startLiveEdit(): void {
     redraw();
   }
 
-  function select(section: Element, field: string | undefined) {
+  // marked is the clicked field's element; the admin opens its popover beside it.
+  function select(section: Element, marked: Element | null) {
     const key = keyOf(section);
+    const field = marked?.getAttribute("data-sill-field");
     clicked = field ? { key, field } : null;
-    post(field ? { type: "select", key, field } : { type: "select", key });
+    if (!marked || !field) {
+      post({ type: "select", key });
+      return;
+    }
+    const { x, y, width, height } = marked.getBoundingClientRect();
+    post({ type: "select", key, field, rect: { x, y, width, height } });
   }
 
   // A roving tab stop for the menu where the browser has no focusgroup.
@@ -263,7 +270,7 @@ export function startLiveEdit(): void {
       e.preventDefault();
       e.stopPropagation();
       const field = e.target.closest(FIELD);
-      select(section, field && section.contains(field) ? (field.getAttribute("data-sill-field") ?? undefined) : undefined);
+      select(section, field && section.contains(field) ? field : null);
     },
     true,
   );
@@ -272,7 +279,7 @@ export function startLiveEdit(): void {
     const target = e.target instanceof Element ? e.target : null;
     if (e.key === "Enter" && target?.matches(SECTION)) {
       e.preventDefault();
-      select(target, undefined);
+      select(target, null);
     } else if (e.key === "Escape" && selected !== null) {
       selected = null;
       clicked = null;
@@ -290,6 +297,17 @@ export function startLiveEdit(): void {
   document.documentElement.addEventListener("pointerleave", () => {
     hovered = null;
     redraw();
+  });
+  // Focus the admin gives back when its popover closes lands on the document,
+  // not on what was clicked; put it on that field, or on its section when the
+  // field takes no focus, so Tab goes on from there.
+  addEventListener("focus", () => {
+    if (!edit || !clicked || document.activeElement !== document.body) return;
+    const { key, field } = clicked;
+    const section = find(key);
+    const marked = [...(section?.querySelectorAll<HTMLElement>(FIELD) ?? [])].find((el) => el.getAttribute("data-sill-field") === field);
+    marked?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) section?.focus({ preventScroll: true });
   });
   addEventListener("scroll", redraw, { passive: true });
   addEventListener("resize", redraw);

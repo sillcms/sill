@@ -2413,3 +2413,61 @@ button.ed-seo-check:focus-visible {
   transform: scale(0.1875);
   transform-origin: 0 0;
 }
+
+/* A collapsed card shows its section as the theme draws it: the same 1280 px
+   page as the picker's, at a tenth of its size. */
+.sec-card-thumb {
+  flex: none;
+  inline-size: 128px;
+  block-size: 72px;
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: #fff;
+  pointer-events: none;
+}
+
+.sec-card-thumb iframe {
+  display: block;
+  inline-size: 1280px;
+  block-size: 720px;
+  border: 0;
+  transform: scale(0.1);
+  transform-origin: 0 0;
+}
+
+/* The popover beside a button or image on the page (#795). */
+.ed-short > h2 {
+  margin: 0;
+}
+
+.ed-short-form {
+  display: grid;
+  gap: 12px;
+}
+
+.ed-short-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* On a phone the popover fills the section sheet's place. Base UI positions
+   it with inline styles, which only !important overrides. */
+@media (max-width: 767px) {
+  .ed-short-at {
+    inset: auto 0 0 !important;
+    inline-size: 100%;
+    transform: none !important;
+  }
+
+  .ui-pop.ed-short {
+    box-sizing: border-box;
+    inline-size: 100%;
+    block-size: 55dvh;
+    max-height: none;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+  }
+}

@@ -1,12 +1,27 @@
 // Sample sections the admin's section picker shows, each drawn by the active
 // theme (#785). The text is fixed here: a sample carries nothing from any entry.
 import type { PTBlock } from "./cms";
-import { isKnownSection, type SectionStyles, type SectionType } from "./sections";
+import { isKnownSection, isObj, isSection, type SectionStyles, type SectionType } from "./sections";
 
 /** The anchor every sample gets, so the picker's frame can scroll to it. */
 export const SAMPLE_ANCHOR = "sill-sample";
 /** The style segment of a sample's address for the default look. */
 export const DEFAULT_SAMPLE_STYLE = "_default";
+
+/**
+ * The type segment that draws a section of the draft itself, named by its key
+ * in the style segment. No section type can start with an underscore.
+ */
+export const DRAFT_SAMPLE_TYPE = "_draft";
+
+/**
+ * The draft's section with this key as a sample, or null when the body has
+ * none. One hidden on the site is drawn too: its card shows it in the editor.
+ */
+export function draftSample(body: PTBlock[], key: string): PTBlock | null {
+  const block = body.find((candidate) => isSection(candidate) && candidate._key === key);
+  return block ? { ...block, settings: { ...(isObj(block.settings) ? block.settings : {}), anchorId: SAMPLE_ANCHOR } } : null;
+}
 
 function textBlock(key: string, text: string): PTBlock {
   return { _type: "block", _key: key, style: "normal", markDefs: [], children: [{ _type: "span", text, marks: [] }] };
