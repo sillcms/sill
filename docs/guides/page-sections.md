@@ -30,6 +30,10 @@ between sections on the page, Enter selects one and moves focus into the form; E
 Alt (Option) while clicking, or turn off **Edit** in the preview's bar. A user who may not edit the entry gets the
 preview without any of this.
 
+A change inside one section, such as its heading, redraws only that section: the page keeps its scroll position and
+every other section. Moving, adding, deleting, hiding or showing a section, or changing a field outside the body such as
+the title, reloads the preview, as does a redraw that fails.
+
 ## How a section reaches the page
 
 `web/src/components/PortableText.astro` renders a body. When it meets a block whose `_type` starts with `section`, it
@@ -159,6 +163,12 @@ const { block, headingId, styleKey } = Astro.props;
 The preview's edit layer reads these marks. A message naming a field the section does not have (a
 path the editor's form has no field for, or an item past the end) changes nothing: the form keeps its focus and the
 page keeps its selection.
+
+To redraw one section, the edit layer fetches `/preview/<token>/section/<_key>/`, which draws that section of the
+draft with `Section.astro` and the active theme, marks included. It answers only for an `lp_` token whose draft is
+still live, with `Cache-Control: private, no-store`, and 404 for a key the draft has no visible section for. The section's
+`id` is the one a body drawn in one part gets; a theme that splits the body with `idPrefix` gets its own ids back on the
+next full reload.
 
 ## Markdown and structured data
 

@@ -28,6 +28,16 @@ describe("parseAdminMessage", () => {
     expect(parse("sill:live-preview:reload")).toBeNull();
     expect(parse(null)).toBeNull();
   });
+
+  test("accepts a swap naming one section, and nothing else", () => {
+    const swap = { sill: "live-edit", v: 1, type: "swap", key: "hero" };
+    const parse = (data: unknown, origin = expected.origin) => parseAdminMessage({ origin, source: parent, data }, expected);
+    expect(parse(swap)).toEqual({ type: "swap", key: "hero" });
+    expect(parse(swap, "https://evil.example")).toBeNull();
+    expect(parse({ ...swap, key: "" })).toBeNull();
+    expect(parse({ ...swap, key: null })).toBeNull();
+    expect(parse({ ...swap, key: "k".repeat(101) })).toBeNull();
+  });
 });
 
 describe("adminOriginFrom", () => {

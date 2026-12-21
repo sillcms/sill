@@ -10,13 +10,17 @@ export const VERSION = 1;
 export const ACTIONS = ["up", "down", "duplicate", "hide", "delete", "add-before", "add-after"] as const;
 export type Action = (typeof ACTIONS)[number];
 
-/** What the admin sends: the section to draw as selected, and whether editing is on. */
-export type AdminMessage = { type: "select"; key: string | null; edit: boolean };
+/**
+ * What the admin sends: the section to draw as selected and whether editing is
+ * on, or a section whose draft changed, to draw again from the server.
+ */
+export type AdminMessage = { type: "select"; key: string | null; edit: boolean } | { type: "swap"; key: string };
 
 export type FrameMessage =
   | { type: "ready" }
   | { type: "select"; key: string | null; field?: string }
-  | { type: "action"; action: Action; key: string };
+  | { type: "action"; action: Action; key: string }
+  | { type: "swap-failed"; key: string };
 
 // The hash the admin adds to the frame's address: the frame cannot see the
 // admin's origin itself, as the pane sends no referrer.
@@ -52,8 +56,9 @@ export function parseAdminMessage(
 ): AdminMessage | null {
   if (event.origin !== expected.origin || event.source !== expected.source) return null;
   const d = event.data;
-  if (!isObj(d) || d.sill !== PROTOCOL || d.v !== VERSION || d.type !== "select") return null;
-  if (typeof d.edit !== "boolean") return null;
+  if (!isObj(d) || d.sill !== PROTOCOL || d.v !== VERSION) return null;
+  if (d.type === "swap") return typeof d.key === "string" && d.key !== "" && d.key.length <= 100 ? { type: "swap", key: d.key } : null;
+  if (d.type !== "select" || typeof d.edit !== "boolean") return null;
   if (d.key !== null && (typeof d.key !== "string" || d.key === "")) return null;
   return { type: "select", key: d.key, edit: d.edit };
 }

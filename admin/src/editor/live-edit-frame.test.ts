@@ -68,3 +68,65 @@ test('every message the layer sends carries the token', () => {
   expect(posts.length).toBeGreaterThan(0);
   for (const post of posts) expect(post).toMatchObject({ sill: 'live-edit', token: TOKEN });
 });
+
+// ---- swap (#784) ----------------------------------------------------------------------
+
+async function adminSwap(key: string) {
+  const event = new MessageEvent('message', { data: { sill: 'live-edit', v: 1, type: 'swap', key }, origin: ORIGIN });
+  Object.defineProperty(event, 'source', { value: fakeParent });
+  window.dispatchEvent(event);
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  await frames();
+}
+
+async function withFetch(answer: (url: string) => Promise<Response>, run: (asked: string[]) => Promise<void>) {
+  const real = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    asked.push(String(input));
+    return answer(String(input));
+  }, { preconnect: real.preconnect });
+  try {
+    await run(asked);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+const swapFailed = (key: string) => posts.filter((p) => typeof p === 'object' && p !== null && 'type' in p && p.type === 'swap-failed' && 'key' in p && p.key === key);
+
+test('a swap redraws that section only: the other sections keep their nodes and the page keeps its scroll', async () => {
+  await adminSelect('cards');
+  const [hero, cards, cta] = [...document.querySelectorAll('[data-sill-section]')];
+  window.scrollTo(0, 120);
+  const scrolled = window.scrollY;
+  await withFetch(
+    async () => new Response('<link rel="stylesheet" href="/x.css"><section data-sill-section="cards" data-sill-type="sectionCards"><h2>New cards</h2></section>'),
+    async (asked) => {
+      await adminSwap('cards');
+      expect(asked).toHaveLength(1);
+      expect(new URL(asked[0] ?? '').pathname).toBe(`${location.pathname.replace(/\/?$/, '/')}section/cards/`);
+    },
+  );
+  const now = [...document.querySelectorAll('[data-sill-section]')];
+  expect(now[0]).toBe(hero);
+  expect(now[2]).toBe(cta);
+  expect(now[1]).not.toBe(cards);
+  expect(now[1]?.textContent).toBe('New cards');
+  expect(document.querySelectorAll('link[href="/x.css"]')).toHaveLength(0);
+  expect(window.scrollY).toBe(scrolled);
+  expect(swapFailed('cards')).toHaveLength(0);
+  // The new node is still selectable from the keyboard while editing is on.
+  expect(now[1]?.getAttribute('tabindex')).toBe('0');
+});
+
+test('a swap that fails on the network, with a 4xx or without the section, asks the admin to reload', async () => {
+  const before = [...document.querySelectorAll('[data-sill-section]')];
+  await withFetch(() => Promise.reject(new TypeError('offline')), () => adminSwap('hero'));
+  expect(swapFailed('hero')).toHaveLength(1);
+  await withFetch(async () => new Response('', { status: 404 }), () => adminSwap('hero'));
+  expect(swapFailed('hero')).toHaveLength(2);
+  await withFetch(async () => new Response('<section data-sill-section="other"></section>'), () => adminSwap('hero'));
+  expect(swapFailed('hero')).toHaveLength(3);
+  expect([...document.querySelectorAll('[data-sill-section]')]).toEqual(before);
+});

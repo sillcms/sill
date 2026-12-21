@@ -1,0 +1,34 @@
+---
+// One section of a live preview's draft, drawn with the active theme, for the
+// edit layer to put in place of the section on the page (#784). Served only in
+// server mode, at /preview/<token>/section/<key>/, and only for lp_ tokens: a
+// share link's page has no edit layer to swap with.
+import Section from "../components/Section.astro";
+import { previewEntry } from "../lib/cms";
+import { markLivePreview } from "../lib/editable";
+import { isSection, sectionHidden } from "../lib/sections";
+
+const token = Astro.params.token ?? "";
+const key = Astro.params.key ?? "";
+const headers = {
+  "Cache-Control": "private, no-store",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Referrer-Policy": "no-referrer",
+  // With the site on the admin's origin the sandboxed frame has origin "null",
+  // and its fetch is cross-origin. The token in the path is the credential, so
+  // reading the answer from there grants nothing the token does not.
+  ...(Astro.request.headers.get("origin") === "null" ? { "Access-Control-Allow-Origin": "null" } : {}),
+};
+for (const [name, value] of Object.entries(headers)) Astro.response.headers.set(name, value);
+
+const preview = token.startsWith("lp_") ? await previewEntry(token) : ({ state: "not-found" } as const);
+const status = { "ok": 200, "expired": 410, "signed-out": 401, "forbidden": 403, "not-found": 404 }[preview.state];
+const body = preview.state === "ok" ? preview.entry.body : [];
+const index = body.findIndex((block) => block._key === key);
+const block = body[index];
+if (status !== 200 || !block || !isSection(block) || sectionHidden(block)) {
+  return new Response(null, { status: status === 200 ? 404 : status, headers });
+}
+markLivePreview();
+---
+<Section block={block} position={String(index + 1)} />

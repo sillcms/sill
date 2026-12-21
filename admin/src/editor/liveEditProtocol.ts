@@ -12,7 +12,8 @@ export type LiveEditAction = (typeof ACTIONS)[number];
 export type FrameMessage =
   | { type: 'ready' }
   | { type: 'select'; key: string | null; field?: string }
-  | { type: 'action'; action: LiveEditAction; key: string };
+  | { type: 'action'; action: LiveEditAction; key: string }
+  | { type: 'swap-failed'; key: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isKey = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 100;
@@ -43,6 +44,8 @@ export function parseFrameMessage(
       return { type: 'select', key: d.key, field: d.field };
     case 'action':
       return isKey(d.key) && isAction(d.action) ? { type: 'action', action: d.action, key: d.key } : null;
+    case 'swap-failed':
+      return isKey(d.key) ? { type: 'swap-failed', key: d.key } : null;
     default:
       return null;
   }

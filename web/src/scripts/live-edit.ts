@@ -295,9 +295,49 @@ export function startLiveEdit(): void {
   addEventListener("resize", redraw);
   new ResizeObserver(redraw).observe(document.body);
 
+  // The newest swap asked for per section; an older answer that arrives late is dropped.
+  const swaps = new Map<string, number>();
+  let swapCount = 0;
+  // Draws one section again from the server's copy of the draft, in place, so
+  // the page keeps its scroll position and every other node. Anything short of
+  // a section with that key in the answer asks the admin to reload the page.
+  async function swap(key: string) {
+    const ticket = ++swapCount;
+    swaps.set(key, ticket);
+    let next: Element | undefined;
+    try {
+      const response = await fetch(new URL(`section/${encodeURIComponent(key)}/`, location.href), { cache: "no-store", credentials: "omit" });
+      if (response.ok) {
+        const parsed = document.createElement("template");
+        parsed.innerHTML = await response.text();
+        next = [...parsed.content.querySelectorAll(SECTION)].find((s) => keyOf(s) === key);
+      }
+    } catch {
+      next = undefined;
+    }
+    if (swaps.get(key) !== ticket) return;
+    swaps.delete(key);
+    const old = find(key);
+    if (!old || !(next instanceof HTMLElement)) {
+      post({ type: "swap-failed", key });
+      return;
+    }
+    if (focusable.delete(old)) {
+      next.tabIndex = 0;
+      focusable.add(next);
+    }
+    if (hovered === old) hovered = next;
+    old.replaceWith(next);
+    redraw();
+  }
+
   addEventListener("message", (event) => {
     const message = parseAdminMessage(event, { origin: admin, source: parent });
     if (!message) return;
+    if (message.type === "swap") {
+      void swap(message.key);
+      return;
+    }
     selected = message.key;
     if (selected === null) clicked = null;
     setEdit(message.edit);

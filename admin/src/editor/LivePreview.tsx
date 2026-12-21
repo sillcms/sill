@@ -6,8 +6,10 @@ import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { focusModeEscapeOwned } from './focus-mode';
-import { frameOrigin, frameSrc, newToken, parseFrameMessage, selectMessage, type FrameMessage } from './liveEditProtocol';
+import { frameOrigin, frameSrc, newToken, parseFrameMessage, selectMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
+import type { LiveEditCommand } from './SectionEditor';
+import { swapKey, swapMessage } from './sectionSwap';
 
 const PREVIEW_WIDTHS = [
   { key: 'desktop', label: 'Desktop', px: 1280 },
@@ -65,7 +67,7 @@ export function LivePreview({
   // Whether the caller may edit the body; without it the page gets no edit layer.
   editable: boolean;
   // Runs a select or action from the page; false when the body has no such section.
-  onLiveEdit: (command: Exclude<FrameMessage, { type: 'ready' }>) => boolean;
+  onLiveEdit: (command: LiveEditCommand) => boolean;
 }) {
   // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
@@ -110,13 +112,18 @@ export function LivePreview({
   const editing = editable && edit;
   // The section the page draws as selected, by its _key.
   const selectedRef = useRef<string | null>(null);
-  const tellFrame = useEffectEvent(() => {
+  // Whether the message went to a frame that has proven itself.
+  const postToFrame = (message: Record<string, unknown>): boolean => {
     const url = urlRef.current;
     const frame = frameRef.current?.contentWindow;
-    if (!url || !frame || !provenRef.current) return;
+    if (!url || !frame || !provenRef.current) return false;
     // A frame without an origin of its own can only be reached with "*"; the edit layer checks the sender.
     const origin = frameOrigin(url, frameSandbox(url, window.location.origin));
-    frame.postMessage(selectMessage(editing ? selectedRef.current : null, editing), origin === 'null' ? '*' : origin);
+    frame.postMessage(message, origin === 'null' ? '*' : origin);
+    return true;
+  };
+  const tellFrame = useEffectEvent(() => {
+    postToFrame(selectMessage(editing ? selectedRef.current : null, editing));
   });
   useEffect(() => tellFrame(), [editing]);
   // Enter on the page moves focus into the form, so Escape there clears the
@@ -139,6 +146,11 @@ export function LivePreview({
     provenRef.current = true;
     if (message.type === 'ready') {
       tellFrame();
+      return;
+    }
+    if (message.type === 'swap-failed') {
+      loadedRef.current = false;
+      requestReload();
       return;
     }
     if (!editing || !onLiveEdit(message)) return;
@@ -180,8 +192,13 @@ export function LivePreview({
       send: (input, revision) => sendLivePreview(entryId, input, revision),
       onStart: () => setState((prev) => ({ ...prev, pending: true })),
       onSuccess: (preview, input) => {
+        const shown = lastAcceptedRef.current;
         lastAcceptedRef.current = input;
         setState({ pending: false, error: null });
+        // A change inside one section redraws only that section; the frame
+        // answers swap-failed when it cannot, and the page reloads then.
+        const key = shown && preview.url === urlRef.current && loadedRef.current ? swapKey(shown, input) : null;
+        if (key !== null && postToFrame(swapMessage(key))) return;
         if (preview.url !== urlRef.current) {
           urlRef.current = preview.url;
           loadedRef.current = false;
