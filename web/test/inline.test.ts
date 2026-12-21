@@ -137,6 +137,7 @@ function mockCMS(): Server {
       req.on("end", () => {
         const { token } = JSON.parse(body) as { token: string };
         if (token === "pv_draft" || token === "lp_draft") return json(res, { data: { ...entries[0], title: "Fixture draft" } });
+        if (token === "pv_sections" || token === "lp_sections") return json(res, { data: entries.find((entry) => entry.slug === "sections") });
         if (token === "lp_signedout") return json(res, { error: "sign in" }, 401);
         if (token === "pv_expired") return json(res, { error: "gone" }, 410);
         return json(res, { error: "not found" }, 404);
@@ -299,6 +300,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   });
   let serverHTML = "";
   let serverNotFoundHTML = "";
+  let serverSectionsHTML = "";
   let speculationRules: string | null = null;
   const previews: { token: string; status: number; cacheControl: string | null; html: string }[] = [];
   try {
@@ -307,7 +309,8 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     serverHTML = await response.text();
     speculationRules = response.headers.get("speculation-rules");
     serverNotFoundHTML = await (await fetch(`http://127.0.0.1:${port}/no-such-page/`)).text();
-    for (const token of ["pv_draft", "pv_expired", "pv_unknown", "lp_draft", "lp_signedout"]) {
+    serverSectionsHTML = await (await fetch(`http://127.0.0.1:${port}/sections/`)).text();
+    for (const token of ["pv_draft", "pv_expired", "pv_unknown", "lp_draft", "lp_signedout", "pv_sections", "lp_sections"]) {
       const preview = await fetch(`http://127.0.0.1:${port}/preview/${token}/`);
       previews.push({
         token,
@@ -326,6 +329,8 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     ["pv_unknown", 404, "private, no-store"],
     ["lp_draft", 200, "private, no-store"],
     ["lp_signedout", 401, "private, no-store"],
+    ["pv_sections", 200, "private, no-store"],
+    ["lp_sections", 200, "private, no-store"],
   ]);
   expect(previews[0]?.html).toContain("Fixture draft");
   expect(previews[0]?.html).not.toContain("/live-preview.js");
@@ -334,9 +339,19 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   expect(previews[3]?.html).toContain('src="/live-preview.js"');
   expect(previews[4]?.html).toContain("Sign in to see this preview");
   expect(previews[4]?.html).not.toContain("Fixture draft");
+  // Only a live preview carries the marks its edit layer reads.
+  const livePage = previews[6]?.html ?? "";
+  for (const key of ["hero", "cols", "cards", "cta", "faq", "quote", "install", "logos", "compare"]) expect(livePage).toContain(`data-sill-section="${key}"`);
+  expect(livePage).toContain('data-sill-field="heading"');
+  expect(serverSectionsHTML).toContain("Fixture hero");
+  expect(previews[5]?.html).toContain("Fixture hero");
+  const marked = [["server /", serverHTML], ["server /sections/", serverSectionsHTML], ["server 404", serverNotFoundHTML], ...previews.filter((preview) => !preview.token.startsWith("lp_")).map((preview) => [`server /preview/${preview.token}/`, preview.html])];
+  for (const file of walkFiles(staticOut, ".html")) marked.push([`static ${relative(staticOut, file)}`, readFileSync(file, "utf8")]);
+  expect(marked.filter(([, html]) => html?.includes("data-sill-")).map(([label]) => label)).toEqual([]);
 
   const problems = inlineHTMLProblems(serverHTML, "server /");
   problems.push(...inlineHTMLProblems(serverNotFoundHTML, "server 404"));
+  problems.push(...inlineHTMLProblems(serverSectionsHTML, "server /sections/"));
   for (const preview of previews) problems.push(...inlineHTMLProblems(preview.html, `server /preview/${preview.token}/`));
   for (const file of walkFiles(staticOut, ".html")) {
     const label = `static ${relative(staticOut, file).split(sep).join("/")}`;

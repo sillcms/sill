@@ -4,12 +4,14 @@
 // A live preview token (lp_) draws the editor's unsaved fields instead, inside
 // the editor's preview pane.
 import { languages, previewEntry, siteSettings } from "../lib/cms";
+import { markLivePreview } from "../lib/editable";
 import { withGlobals } from "../lib/globals";
 import { getTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 
 const token = Astro.params.token ?? "";
 const live = token.startsWith("lp_");
+if (live) markLivePreview();
 const [found, langs, settings] = await Promise.all([previewEntry(token), languages(), siteSettings()]);
 // A live preview's draft is dropped when its session ends, so for it "not found"
 // means the editor signed out or the draft was replaced: the sign-in prompt fits.
