@@ -896,7 +896,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           <ButtonFields value={button} editable={editable} onChange={(next) => set({ button: next })} />
           {editable && (
             <Select
-              label="Style"
+              label="CTA appearance"
               value={str(block.style) || 'default'}
               options={choices(['default', 'accent'], { default: 'Default', accent: 'Accent' })}
               onValueChange={(style) => set({ style })}

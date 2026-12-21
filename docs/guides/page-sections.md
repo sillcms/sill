@@ -115,6 +115,7 @@ code knows its theme.
 - **Declared, with a `component`:** the section keeps its `<section>`, id and classes, adds
   `cms-section-style-<key>`, and the component draws what is inside it. It receives `block`, `id`, `headingId` and
   `styleKey`; put `id={headingId}` on its `<h2>`, which names the section.
+  The wrapper draws the section's label above the component, so the component does not render it.
 - **Declared, without a component:** Sill's default rendering, plus the `cms-section-style-<key>` class for the
   theme's `sections.css` to style.
 - **Not declared** (the theme dropped it, or the site switched themes): the default look, with no error. The API

@@ -72,6 +72,14 @@ test("a style the theme declares reaches the theme's component, and the section 
   expect(html).not.toContain("cms-cards");
 });
 
+test("a section's label still shows when the theme's component draws the section", async () => {
+  const html = await withStyles({ sectionCards: [{ key: "diagram", label: "Diagram", description: "", component: diagram }] }, () => render({ ...cards("diagram"), label: " Steps " }));
+  expect(html).toContain('<p class="cms-section-label">Steps</p>');
+  expect(html).toContain('<ol class="diagram"');
+  expect(html.indexOf("cms-section-label")).toBeLessThan(html.indexOf("<h2"));
+  expect(html.split("cms-section-label").length).toBe(2);
+});
+
 test("a declared style without a component keeps the default rendering and adds its class", async () => {
   const html = await withStyles({ sectionCards: [{ key: "tiles", label: "Tiles", description: "" }] }, () => render(cards("tiles")));
   expect(html).toContain("cms-section-style-tiles");

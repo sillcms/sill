@@ -457,6 +457,14 @@ test('Remove photo takes the photo off the stored quote', async () => {
   expect(host.textContent).toContain('No image.');
 });
 
+test('the CTA names its two style controls apart: CTA appearance and the theme Style', async () => {
+  const { host } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
+  await click(button(host, 'Call to action settings'));
+  const labels = [...host.querySelectorAll('.ui-label')].map((l) => l.textContent);
+  expect(labels.filter((l) => l === 'Style')).toHaveLength(1);
+  expect(labels.filter((l) => l === 'CTA appearance')).toHaveLength(1);
+});
+
 const anchorInput = (host: HTMLElement) => {
   const label = [...host.querySelectorAll('.sec-settings label')].find((l) => l.textContent === 'Anchor id');
   const id = label?.getAttribute('for');

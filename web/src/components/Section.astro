@@ -62,6 +62,7 @@ const label = heading ? undefined : labels[type];
 {known && !empty && (
   <section id={anchored ? id : undefined} class={classes.join(" ")} aria-labelledby={heading ? headingId : undefined} aria-label={label}>
     <div class="cms-section-inner">
+      {StyleComponent && kicker && <p class="cms-section-label">{kicker}</p>}
       {StyleComponent && <StyleComponent block={block} id={id} headingId={headingId} styleKey={styleKey} />}
       {!StyleComponent && type === "sectionHero" && (
         <>
