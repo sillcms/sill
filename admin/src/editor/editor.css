@@ -2063,8 +2063,10 @@ button.ed-seo-check:focus-visible {
   }
 
   .ed[data-live] .ed-main {
-    flex: 1 1 0;
-    padding-inline: 32px;
+    flex: 0 1 var(--ed-fields, 30%);
+    overflow-x: hidden;
+    /* A tenth of the panel's width, 12 to 32 px: tight when it is narrow. */
+    padding-inline: clamp(12px, calc(var(--ed-fields, 30%) / 10), 32px);
   }
 }
 
@@ -2197,6 +2199,164 @@ button.ed-seo-check:focus-visible {
 
   .ed[data-view='visual']:not([data-picked]) .ed-main {
     display: none;
+  }
+}
+
+/* The draggable border between the fields and the preview (#793). It shows
+   only where the two sit side by side: from 1100 px in the Form view, from
+   768 px in Visual. */
+.ed-resize {
+  display: none;
+  flex: none;
+  inline-size: 8px;
+  margin-inline: -4px;
+  z-index: 2;
+  position: sticky;
+  top: 57px;
+  block-size: calc(100dvh - 57px);
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.ed[data-live] .ed-live,
+.ed[data-view='visual'] .ed-live {
+  min-inline-size: 240px;
+}
+
+.ed-resize:is(:hover, :focus-visible, :active) {
+  background: var(--ring);
+}
+
+.ed-resize:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+.ed[data-view='visual'] .ed-resize {
+  order: 2;
+}
+
+@media (width >= 1100px) {
+  .ed[data-live] .ed-resize {
+    display: block;
+  }
+}
+
+@media (width >= 768px) {
+  .ed[data-view='visual'] .ed-resize {
+    display: block;
+  }
+
+  .ed[data-view='visual'] .ed-main {
+    order: 3;
+    flex: 0 1 var(--ed-fields, 26%);
+    overflow-x: hidden;
+    padding-inline: clamp(12px, calc(var(--ed-fields, 26%) / 10), 16px);
+  }
+}
+
+/* The panel can be dragged down to a tenth of the editor. Its controls adapt
+   to the panel's own width, not the window's: labels go above their fields,
+   rows of controls and the toolbar wrap, so nothing is cut off. */
+@media (width >= 1100px) {
+  .ed[data-live] .ed-main {
+    container: ed-fields / inline-size;
+    box-sizing: border-box;
+  }
+}
+
+@media (width >= 768px) {
+  .ed[data-view='visual'] .ed-main {
+    container: ed-fields / inline-size;
+  }
+}
+
+@container ed-fields (width < 360px) {
+  .ed-fgrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .ed-fgrid dd + dt {
+    margin-block-start: 8px;
+  }
+
+  .ed .toolbar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  /* The block type takes the toolbar's first row on its own. */
+  .ed .toolbar > .ui-field {
+    flex: 1 1 100%;
+    min-inline-size: 0;
+  }
+
+  .ed .toolbar .ui-selb {
+    width: 100%;
+  }
+
+  .sec-bar {
+    padding-inline: 4px;
+  }
+
+  .sec-actions {
+    flex-wrap: wrap;
+  }
+
+  .sec-main {
+    padding: 10px;
+  }
+
+  .sec-item {
+    flex-wrap: wrap;
+    padding: 6px;
+  }
+
+  .sec-list ol {
+    min-inline-size: 0;
+  }
+
+  .sec-item-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+  }
+
+  .sec-image-row,
+  .sec-image-actions {
+    flex-wrap: wrap;
+  }
+
+  /* A button's words wrap whole, and the button grows to hold them. */
+  .ed-main .ui-btn {
+    block-size: auto;
+    min-block-size: 36px;
+    max-inline-size: 100%;
+    padding-block: 6px;
+    white-space: normal;
+    overflow-wrap: normal;
+    text-align: start;
+  }
+
+  .ed-fgrid .ed-dd-button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    block-size: auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding-block: 7px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+
+  .ed-draft-notice {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding-inline: 10px;
   }
 }
 

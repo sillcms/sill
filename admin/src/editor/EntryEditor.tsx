@@ -62,6 +62,8 @@ import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { ScheduledChange } from './ScheduledChange';
+import { FieldsResizer } from './FieldsResizer';
+import { DEFAULT_FORM_FIELDS, DEFAULT_VISUAL_FIELDS, minFieldsFor, readFieldsWidth, shownFields, writeFieldsWidth } from './fields-width';
 import { LivePreview } from './LivePreview';
 import { SharePreviewDialog } from './ShareLink';
 import { AddToReleaseDialog } from './AddToRelease';
@@ -147,6 +149,21 @@ export function EntryEditor({
   // The view chosen on this page, else the one this user last chose.
   const [chosenView, setChosenView] = useState<EditorView | null>(null);
   const visual = livePreviewAllowed && (chosenView ?? readView(session.data?.id)) === 'visual';
+  // The fields panel's share beside the preview; null keeps the view's default.
+  const [fieldsWidth, setFieldsWidth] = useState<number | null>(() => readFieldsWidth());
+  // The editor's width, so a narrow window raises the minimum to 160 px.
+  const [edWidth, setEdWidth] = useState(0);
+  const fieldsShown = shownFields(fieldsWidth ?? (visual ? DEFAULT_VISUAL_FIELDS : DEFAULT_FORM_FIELDS), edWidth);
+  useEffect(() => {
+    const ed = edRef.current;
+    if (!ed || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => setEdWidth(ed.getBoundingClientRect().width));
+    watch.observe(ed);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    edRef.current?.style.setProperty('--ed-fields', `${fieldsShown}%`);
+  }, [fieldsShown, visual, livePreview]);
   // The selected page section by its _key, shared by the form, the preview and both views.
   const [selected, setSelected] = useState<string | null>(null);
   // The live preview's address, for the section picker's samples.
@@ -939,6 +956,22 @@ export function EntryEditor({
             {!versioned && <p className="ed-muted ed-note">Autosave is off until the server tracks entry versions. Ctrl+S (⌘S) saves.</p>}
           </div>
         </form>
+
+        {(livePreview || visual) && livePreviewAllowed && (
+          <FieldsResizer
+            value={fieldsShown}
+            min={minFieldsFor(edWidth)}
+            fieldsOnRight={visual}
+            onChange={(percent) => {
+              setFieldsWidth(percent);
+              writeFieldsWidth(percent);
+            }}
+            onReset={() => {
+              setFieldsWidth(null);
+              writeFieldsWidth(null);
+            }}
+          />
+        )}
 
         {(livePreview || visual) && livePreviewAllowed && (
           <LivePreview
