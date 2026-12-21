@@ -9,7 +9,7 @@ export const sectionTypes = ["sectionHero", "sectionColumns", "sectionCards", "s
 export type SectionType = (typeof sectionTypes)[number];
 
 export type Obj = Record<string, unknown>;
-export type SectionButton = { text: string; href: string };
+export type SectionButton = { text: string; href: string; index: number };
 
 // Settings map to class names from these lists only, never to CSS values.
 const backgrounds = ["default", "muted", "accent", "dark"];
@@ -138,10 +138,10 @@ export function href(value: unknown): string {
 
 export function buttons(block: PTBlock): SectionButton[] {
   const list = block._type === "sectionCta" ? [block.button] : Array.isArray(block.buttons) ? block.buttons : [];
-  return list.filter(isObj).flatMap((button) => {
+  return list.filter(isObj).flatMap((button, index) => {
     const label = text(button.text).trim();
     const target = href(button.href);
-    return label && target ? [{ text: label, href: target }] : [];
+    return label && target ? [{ text: label, href: target, index }] : [];
   });
 }
 
@@ -171,13 +171,15 @@ export function installCommands(block: PTBlock): InstallCommand[] {
   });
 }
 
-export type FaqItem = { question: string; answer: PTBlock[] };
+// index is the item's place in the stored list, counted before empty items are
+// dropped, so the live preview can name the field it shows.
+export type FaqItem = { question: string; answer: PTBlock[]; index: number };
 
 export function faqItems(block: PTBlock): FaqItem[] {
-  return objects(block.items).flatMap((item) => {
+  return objects(block.items).flatMap((item, index) => {
     const question = text(item.question).trim();
     const answer = blocksOf(item.answer).filter((b) => b._type === "block");
-    return question && answer.length ? [{ question, answer }] : [];
+    return question && answer.length ? [{ question, answer, index }] : [];
   });
 }
 
@@ -202,7 +204,7 @@ export type ComparisonValue = "yes" | "no" | "partial" | "text";
 export type ComparisonCell = { value: ComparisonValue; text: string };
 export type ComparisonTable = {
   columns: { heading: string; highlighted: boolean }[];
-  rows: { label: string; note: string; cells: ComparisonCell[] }[];
+  rows: { label: string; note: string; cells: ComparisonCell[]; index: number }[];
 };
 
 /** What yes, no and partial cells say, to screen readers and in the Markdown copy. */
@@ -227,11 +229,11 @@ export function comparisonTable(block: PTBlock): ComparisonTable {
     highlighted ||= on;
     return { heading: text(column.heading).trim(), highlighted: on };
   });
-  const rows = objects(block.rows).flatMap((row) => {
+  const rows = objects(block.rows).flatMap((row, index) => {
     const label = text(row.label).trim();
     if (!label) return [];
     const cells = Array.isArray(row.cells) ? row.cells : [];
-    return [{ label, note: text(row.note).trim(), cells: columns.map((_, i) => comparisonCell(cells[i])) }];
+    return [{ label, note: text(row.note).trim(), cells: columns.map((_, i) => comparisonCell(cells[i])), index }];
   });
   return { columns, rows };
 }

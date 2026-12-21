@@ -32,7 +32,7 @@ test("hidden sections leave the visible blocks", () => {
 
 test("buttons keep only safe targets", () => {
   const block: PTBlock = { _type: "sectionHero", heading: "H", buttons: [{ text: "Ok", href: "/ok/" }, { text: "Bad", href: "javascript:alert(1)" }, { text: "Ext", href: "https://example.com/" }] };
-  expect(buttons(block)).toEqual([{ text: "Ok", href: "/ok/" }, { text: "Ext", href: "https://example.com/" }]);
+  expect(buttons(block)).toEqual([{ text: "Ok", href: "/ok/", index: 0 }, { text: "Ext", href: "https://example.com/", index: 2 }]);
 });
 
 test("a column never shows imported HTML or a nested section", () => {

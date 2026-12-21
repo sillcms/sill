@@ -121,6 +121,33 @@ code knows its theme.
 - **Not declared** (the theme dropped it, or the site switched themes): the default look, with no error. The API
   still accepts the stored key, and the admin shows it as **Not in this theme** until an editor picks another.
 
+### Marks for the live preview
+
+In the editor's live preview (a preview token that starts with `lp_`), each `<section>` gets
+`data-sill-section="<the block's _key>"` and `data-sill-type="<the block's _type>"`, and each text element `Section.astro`
+draws gets `data-sill-field` with the field's path inside the section: `label`, `heading`, `cards.1.title`,
+`rows.0.cells.2.text`. A field the editor shows as a multi-line box also gets `data-sill-multiline="true"`. Public pages,
+static builds and share links carry none of these attributes.
+
+A style component marks the text it draws with `editable()` from `web/src/lib/editable.ts`. It returns the attributes
+in a live preview and `{}` everywhere else, so spread it on every render:
+
+```astro
+---
+import { editable } from "../../lib/editable";
+import { objects, text, type SectionStyleProps } from "../../lib/sections";
+
+type Props = SectionStyleProps;
+const { block, headingId, styleKey } = Astro.props;
+---
+<h2 id={headingId} {...editable("heading")}>{text(block.heading)}</h2>
+<ol class="diagram" data-style={styleKey}>
+  {objects(block.cards).map((card, i) => <li {...editable(`cards.${i}.text`, { multiline: true })}>{text(card.text)}</li>)}
+</ol>
+```
+
+`editable()` reads a flag the renderer sets for the request, so a component needs no extra prop.
+
 ## Markdown and structured data
 
 The Markdown copy writes each visible section in order as plain Markdown: its label as a paragraph, headings for section headings and card

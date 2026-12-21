@@ -14,6 +14,7 @@ let section: AstroComponentFactory;
 let container: experimental_AstroContainer;
 let themes: Record<string, Theme>;
 let diagram: NonNullable<SectionStyle["component"]>;
+let editScope: { withEditScope: <T>(fn: () => T) => T; markLivePreview: () => void };
 beforeAll(async () => {
   const config = await getViteConfig({ appType: "custom", logLevel: "silent", server: { middlewareMode: true, hmr: false } })({ command: "serve", mode: "test" });
   vite = await createServer(config);
@@ -28,6 +29,9 @@ beforeAll(async () => {
   const fixture = await vite.ssrLoadModule("/test/fixtures/DiagramCards.astro");
   if (typeof fixture.default !== "function") throw new Error("DiagramCards.astro has no default component");
   diagram = fixture.default;
+  // The flag must live in the module instance Section.astro and the fixture import.
+  const scope = await vite.ssrLoadModule("/src/lib/editable.ts");
+  editScope = { withEditScope: scope.withEditScope, markLivePreview: scope.markLivePreview };
   container = await experimental_AstroContainer.create({ astroConfig: { site: "https://example.test" } });
 });
 afterAll(() => vite?.close());
@@ -93,4 +97,62 @@ test("a style the theme no longer offers, or offers for another type, falls back
   const otherType = await withStyles({ sectionFaq: [{ key: "diagram", label: "Diagram", description: "", component: diagram }] }, () => render(cards("diagram")));
   expect(otherType).toContain('class="cms-cards"');
   expect(otherType).not.toContain("cms-section-style");
+});
+
+// The page _preview.astro draws for an lp_ token: its request is marked live.
+const renderLive = (block: PTBlock) =>
+  editScope.withEditScope(() => {
+    editScope.markLivePreview();
+    return render(block);
+  });
+
+const everySection: PTBlock[] = [
+  { _type: "sectionHero", _key: "hero", label: "Why", heading: "A CMS", subheading: "Sub", buttons: [{ text: "Bad", href: "javascript:x" }, { text: "Start", href: "/start/" }] },
+  { _type: "sectionColumns", _key: "cols", label: "Cols", heading: "Columns", columns: [{ blocks: [] }] },
+  { _type: "sectionCards", _key: "cards", label: "Steps", heading: "Cards", cards: [{ title: "" }, { title: "Two", text: "Second" }] },
+  { _type: "sectionCta", _key: "cta", label: "Now", heading: "Start", text: "Act", button: { text: "Go", href: "/go/" } },
+  { _type: "sectionFaq", _key: "faq", label: "FAQ", heading: "Questions", items: [{ question: "Empty?" }, { question: "Why?", answer: [{ _type: "block", children: [{ _type: "span", text: "Because." }] }] }] },
+  { _type: "sectionQuote", _key: "quote", label: "Said", quote: "Great", name: "Ada", role: "Engineer" },
+  { _type: "sectionLogos", _key: "logos", label: "Users", heading: "Logos", logos: [] },
+  { _type: "sectionInstall", _key: "install", label: "Get", heading: "Install", intro: "One step.", commands: [{ command: "make" }] },
+  { _type: "sectionComparison", _key: "compare", label: "Vs", heading: "Compare", intro: "How.", columns: [{ heading: "Sill" }], rows: [{ label: "" }, { label: "Fast", note: "ms", cells: [{ value: "text", text: "Yes, fast" }] }] },
+];
+
+const fieldsOf = (html: string) => [...html.matchAll(/data-sill-field="([^"]+)"/g)].map((match) => match[1]);
+
+test("a live preview marks each section by its key and type, and the fields Section.astro draws", async () => {
+  const drawn: Record<string, string[]> = {
+    hero: ["label", "heading", "subheading", "buttons.1.text"],
+    cols: ["label", "heading"],
+    cards: ["label", "heading", "cards.1.title", "cards.1.text"],
+    cta: ["label", "heading", "text", "button.text"],
+    faq: ["label", "heading", "items.1.question"],
+    quote: ["label", "quote", "name", "role"],
+    logos: ["label", "heading"],
+    install: ["label", "heading", "intro"],
+    compare: ["label", "heading", "intro", "columns.0.heading", "rows.1.label", "rows.1.note", "rows.1.cells.0.text"],
+  };
+  for (const block of everySection) {
+    const html = await renderLive(block);
+    const key = String(block._key);
+    expect(html).toContain(`data-sill-section="${key}" data-sill-type="${block._type}"`);
+    expect(fieldsOf(html)).toEqual(drawn[key] ?? []);
+  }
+  expect(await renderLive(everySection[0] ?? { _type: "" })).toContain('<p class="cms-hero-subheading" data-sill-field="subheading" data-sill-multiline="true">');
+});
+
+test("a theme's style component that spreads editable() gets the mark in a live preview only", async () => {
+  const styles = { sectionCards: [{ key: "diagram", label: "Diagram", description: "", component: diagram }] };
+  const block = { ...cards("diagram"), _key: "steps", label: "Steps" };
+  const live = await withStyles(styles, () => renderLive(block));
+  expect(live).toContain('data-sill-field="heading">How it works</h2>');
+  expect(fieldsOf(live)).toEqual(["label", "heading", "cards.0.title", "cards.1.title"]);
+  expect(await withStyles(styles, () => render(block))).not.toContain("data-sill-");
+});
+
+test("outside a live preview no section carries a mark", async () => {
+  for (const block of everySection) {
+    expect(await render(block)).not.toContain("data-sill-");
+    expect(await editScope.withEditScope(() => render(block))).not.toContain("data-sill-");
+  }
 });

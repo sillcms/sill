@@ -1,8 +1,9 @@
 import { defineMiddleware } from "astro:middleware";
 import { contentSignal, entryAIPolicy } from "./lib/aipolicy";
 import { siteAIPolicy, withRequestSettings } from "./lib/cms";
+import { withEditScope } from "./lib/editable";
 
-export const onRequest = defineMiddleware((context, next) => withSiteHeaders(context.locals, next));
+export const onRequest = defineMiddleware((context, next) => withEditScope(() => withSiteHeaders(context.locals, next)));
 
 /** Sets the site headers on a rendered response; locals carries what the route rendered. */
 export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response>): Promise<Response> {
