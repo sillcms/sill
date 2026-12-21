@@ -4,11 +4,14 @@ import { MAX_FIELDS, MIN_FIELDS, fieldsFromKey, fieldsFromPointer } from './fiel
 // The border between the fields panel and the preview, a separator that moves.
 export function FieldsResizer({
   value,
+  min = MIN_FIELDS,
   fieldsOnRight,
   onChange,
   onReset,
 }: {
   value: number;
+  // The smallest share at the editor's current width (minFieldsFor).
+  min?: number;
   fieldsOnRight: boolean;
   onChange: (percent: number) => void;
   onReset: () => void;
@@ -33,7 +36,7 @@ export function FieldsResizer({
   }
 
   function key(event: KeyboardEvent<HTMLDivElement>) {
-    const next = fieldsFromKey(event.key, value, fieldsOnRight);
+    const next = fieldsFromKey(event.key, value, fieldsOnRight, min);
     if (next === null) return;
     event.preventDefault();
     onChange(next);
@@ -44,7 +47,7 @@ export function FieldsResizer({
       role="separator"
       aria-orientation="vertical"
       aria-label="Fields panel width"
-      aria-valuemin={MIN_FIELDS}
+      aria-valuemin={min}
       aria-valuemax={MAX_FIELDS}
       aria-valuenow={value}
       aria-valuetext={`${value}% of the window`}

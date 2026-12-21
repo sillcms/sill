@@ -4,19 +4,30 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FieldsResizer } from './FieldsResizer';
-import { clampFields, fieldsFromKey, fieldsFromPointer, readFieldsWidth, writeFieldsWidth } from './fields-width';
+import { clampFields, fieldsFromKey, fieldsFromPointer, minFieldsFor, readFieldsWidth, shownFields, writeFieldsWidth } from './fields-width';
 
-const box = { left: 0, width: 1000 };
+const box = { left: 0, width: 2000 };
 
 describe('fields width', () => {
-  test('a drag to the far left narrows the fields panel to about 10 percent, to the right widens it', () => {
+  test('a drag to the far left narrows the fields panel to 10 percent, to the right widens it', () => {
     expect(fieldsFromPointer(0, box, false)).toBe(10);
-    expect(fieldsFromPointer(300, box, false)).toBe(30);
-    expect(fieldsFromPointer(1000, box, false)).toBe(60);
+    expect(fieldsFromPointer(600, box, false)).toBe(30);
+    expect(fieldsFromPointer(2000, box, false)).toBe(60);
   });
   test('in Visual the panel is on the right, so the same drag does the reverse', () => {
     expect(fieldsFromPointer(0, box, true)).toBe(60);
-    expect(fieldsFromPointer(950, box, true)).toBe(10);
+    expect(fieldsFromPointer(1900, box, true)).toBe(10);
+  });
+  test('where 10 percent is under 160 px the minimum rises to 160 px', () => {
+    expect(minFieldsFor(2000)).toBe(10);
+    expect(minFieldsFor(1600)).toBe(10);
+    expect(minFieldsFor(1200)).toBe(14);
+    expect(minFieldsFor(860)).toBe(19);
+    expect(minFieldsFor(0)).toBe(10);
+    expect(fieldsFromPointer(0, { left: 0, width: 1200 }, false)).toBe(14);
+    // A stored 10 on a narrower window is drawn and announced at that window's minimum.
+    expect(shownFields(10, 1200)).toBe(14);
+    expect(shownFields(30, 1200)).toBe(30);
   });
   test('arrow keys step the border, Home and End go to the limits', () => {
     expect(fieldsFromKey('ArrowRight', 30, false)).toBe(32);
@@ -150,6 +161,53 @@ describe('FieldsResizer', () => {
         expect(seen.length).toBe(1);
         act(() => root.render(null));
       }
+    }
+  });
+
+  // Like the editor: the bar's value is the share drawn, raised to the minimum for the width.
+  function Editor({ width, seen }: { width: number; seen: number[] }) {
+    const [stored, setStored] = useState(30);
+    const shown = shownFields(stored, width);
+    return (
+      <div style={{ ['--ed-fields' as string]: `${shown}%` }}>
+        <FieldsResizer
+          value={shown}
+          min={minFieldsFor(width)}
+          fieldsOnRight={false}
+          onChange={(n) => {
+            seen.push(n);
+            setStored(n);
+          }}
+          onReset={() => {}}
+        />
+      </div>
+    );
+  }
+
+  test('after a drag to the minimum the drawn width, aria-valuenow and the stored value agree', () => {
+    for (const [width, min] of [[1200, 14], [860, 19], [2000, 10]] as const) {
+      const seen: number[] = [];
+      host.getBoundingClientRect = () => ({ left: 0, width }) as DOMRect;
+      act(() => root.render(<Editor width={width} seen={seen} />));
+      const panel = host.firstElementChild as HTMLElement;
+      panel.getBoundingClientRect = () => ({ left: 0, width }) as DOMRect;
+      const bar = host.querySelector<HTMLElement>('[role="separator"]');
+      if (!bar) throw new Error('no separator');
+      bar.setPointerCapture = () => {};
+      const fire = (type: string, clientX: number, buttons: number) =>
+        act(() => void bar.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, buttons, clientX })));
+      fire('pointerdown', 300, 1);
+      fire('pointermove', 0, 1);
+      fire('pointerup', 0, 0);
+      const drawn = parseFloat(panel.style.getPropertyValue('--ed-fields'));
+      expect(seen.at(-1)).toBe(min);
+      expect(bar.getAttribute('aria-valuenow')).toBe(String(min));
+      expect(bar.getAttribute('aria-valuemin')).toBe(String(min));
+      expect(drawn).toBe(min);
+      expect((drawn / 100) * width).toBeGreaterThanOrEqual(width < 1600 ? 160 : 0);
+      act(() => void bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })));
+      expect(bar.getAttribute('aria-valuenow')).toBe(String(min));
+      act(() => root.render(null));
     }
   });
 

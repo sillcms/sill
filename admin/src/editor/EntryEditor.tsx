@@ -63,7 +63,7 @@ import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { ScheduledChange } from './ScheduledChange';
 import { FieldsResizer } from './FieldsResizer';
-import { DEFAULT_FORM_FIELDS, DEFAULT_VISUAL_FIELDS, readFieldsWidth, writeFieldsWidth } from './fields-width';
+import { DEFAULT_FORM_FIELDS, DEFAULT_VISUAL_FIELDS, minFieldsFor, readFieldsWidth, shownFields, writeFieldsWidth } from './fields-width';
 import { LivePreview } from './LivePreview';
 import { SharePreviewDialog } from './ShareLink';
 import { AddToReleaseDialog } from './AddToRelease';
@@ -151,13 +151,19 @@ export function EntryEditor({
   const visual = livePreviewAllowed && (chosenView ?? readView(session.data?.id)) === 'visual';
   // The fields panel's share beside the preview; null keeps the view's default.
   const [fieldsWidth, setFieldsWidth] = useState<number | null>(() => readFieldsWidth());
-  const fieldsShown = fieldsWidth ?? (visual ? DEFAULT_VISUAL_FIELDS : DEFAULT_FORM_FIELDS);
+  // The editor's width, so a narrow window raises the minimum to 160 px.
+  const [edWidth, setEdWidth] = useState(0);
+  const fieldsShown = shownFields(fieldsWidth ?? (visual ? DEFAULT_VISUAL_FIELDS : DEFAULT_FORM_FIELDS), edWidth);
   useEffect(() => {
     const ed = edRef.current;
-    if (!ed) return;
-    if (fieldsWidth === null) ed.style.removeProperty('--ed-fields');
-    else ed.style.setProperty('--ed-fields', `${fieldsWidth}%`);
-  }, [fieldsWidth, visual, livePreview]);
+    if (!ed || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => setEdWidth(ed.getBoundingClientRect().width));
+    watch.observe(ed);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    edRef.current?.style.setProperty('--ed-fields', `${fieldsShown}%`);
+  }, [fieldsShown, visual, livePreview]);
   // The selected page section by its _key, shared by the form, the preview and both views.
   const [selected, setSelected] = useState<string | null>(null);
   // The live preview's address, for the section picker's samples.
@@ -954,6 +960,7 @@ export function EntryEditor({
         {(livePreview || visual) && livePreviewAllowed && (
           <FieldsResizer
             value={fieldsShown}
+            min={minFieldsFor(edWidth)}
             fieldsOnRight={visual}
             onChange={(percent) => {
               setFieldsWidth(percent);

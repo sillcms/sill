@@ -2064,10 +2064,9 @@ button.ed-seo-check:focus-visible {
 
   .ed[data-live] .ed-main {
     flex: 0 1 var(--ed-fields, 30%);
-    /* Never narrower than the controls need, whatever share was stored. */
-    min-inline-size: var(--ed-fields-min, 300px);
     overflow-x: hidden;
-    padding-inline: 32px;
+    /* A tenth of the panel's width, 12 to 32 px: tight when it is narrow. */
+    padding-inline: clamp(12px, calc(var(--ed-fields, 30%) / 10), 32px);
   }
 }
 
@@ -2252,8 +2251,112 @@ button.ed-seo-check:focus-visible {
   .ed[data-view='visual'] .ed-main {
     order: 3;
     flex: 0 1 var(--ed-fields, 26%);
-    min-inline-size: var(--ed-fields-min, 300px);
     overflow-x: hidden;
+    padding-inline: clamp(12px, calc(var(--ed-fields, 26%) / 10), 16px);
+  }
+}
+
+/* The panel can be dragged down to a tenth of the editor. Its controls adapt
+   to the panel's own width, not the window's: labels go above their fields,
+   rows of controls and the toolbar wrap, so nothing is cut off. */
+@media (width >= 1100px) {
+  .ed[data-live] .ed-main {
+    container: ed-fields / inline-size;
+    box-sizing: border-box;
+  }
+}
+
+@media (width >= 768px) {
+  .ed[data-view='visual'] .ed-main {
+    container: ed-fields / inline-size;
+  }
+}
+
+@container ed-fields (width < 360px) {
+  .ed-fgrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .ed-fgrid dd + dt {
+    margin-block-start: 8px;
+  }
+
+  .ed .toolbar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  /* The block type takes the toolbar's first row on its own. */
+  .ed .toolbar > .ui-field {
+    flex: 1 1 100%;
+    min-inline-size: 0;
+  }
+
+  .ed .toolbar .ui-selb {
+    width: 100%;
+  }
+
+  .sec-bar {
+    padding-inline: 4px;
+  }
+
+  .sec-actions {
+    flex-wrap: wrap;
+  }
+
+  .sec-main {
+    padding: 10px;
+  }
+
+  .sec-item {
+    flex-wrap: wrap;
+    padding: 6px;
+  }
+
+  .sec-list ol {
+    min-inline-size: 0;
+  }
+
+  .sec-item-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+  }
+
+  .sec-image-row,
+  .sec-image-actions {
+    flex-wrap: wrap;
+  }
+
+  /* A button's words wrap whole, and the button grows to hold them. */
+  .ed-main .ui-btn {
+    block-size: auto;
+    min-block-size: 36px;
+    max-inline-size: 100%;
+    padding-block: 6px;
+    white-space: normal;
+    overflow-wrap: normal;
+    text-align: start;
+  }
+
+  .ed-fgrid .ed-dd-button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    block-size: auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding-block: 7px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+
+  .ed-draft-notice {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding-inline: 10px;
   }
 }
 
