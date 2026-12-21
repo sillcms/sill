@@ -26,7 +26,7 @@ In the **Live preview**, a click on a section selects it: the page draws a ring 
 being edited, the section's card scrolls into view and the clicked field takes focus. The ring's menu moves the
 section up or down, duplicates it, hides it on the site or deletes it, with the same result as the card's buttons. An
 **Add section** line between sections opens the section types and inserts the chosen one at that place. Tab moves
-between sections on the page, Enter selects one and Escape clears the selection. To follow a link on the page, hold
+between sections on the page, Enter selects one and moves focus into the form; Escape, in the page or in the form, clears the selection. To follow a link on the page, hold
 Alt (Option) while clicking, or turn off **Edit** in the preview's bar. A user who may not edit the entry gets the
 preview without any of this.
 
@@ -156,8 +156,9 @@ const { block, headingId, styleKey } = Astro.props;
 
 `editable()` reads a flag the renderer sets for the request, so a component needs no extra prop.
 
-The preview's edit layer reads these marks. A click on a field the section type does not have (a path the editor's
-form has no field for) selects the section without focusing a field in it.
+The preview's edit layer reads these marks. A message naming a field the section does not have (a
+path the editor's form has no field for, or an item past the end) changes nothing: the form keeps its focus and the
+page keeps its selection.
 
 ## Markdown and structured data
 

@@ -5,6 +5,7 @@ import type { EntryInput } from '../entries';
 import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
+import { focusModeEscapeOwned } from './focus-mode';
 import { frameOrigin, frameSrc, parseFrameMessage, selectMessage, type FrameMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
 
@@ -101,6 +102,17 @@ export function LivePreview({
     frame.postMessage(selectMessage(editing ? selectedRef.current : null, editing), origin === 'null' ? '*' : origin);
   });
   useEffect(() => tellFrame(), [editing]);
+  // Enter on the page moves focus into the form, so Escape there clears the
+  // page's selection, unless a dialog, menu or control already took the key.
+  const clearSelection = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !editing || selectedRef.current === null || focusModeEscapeOwned(event)) return;
+    selectedRef.current = null;
+    tellFrame();
+  });
+  useEffect(() => {
+    window.addEventListener('keydown', clearSelection);
+    return () => window.removeEventListener('keydown', clearSelection);
+  }, []);
   const fromFrame = useEffectEvent((event: MessageEvent) => {
     const url = urlRef.current;
     const source = frameRef.current?.contentWindow ?? null;

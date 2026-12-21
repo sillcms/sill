@@ -379,3 +379,30 @@ test('with Edit off the page is told to stop editing and its selects are ignored
   await fromFrame(select);
   expect(commands).toEqual([]);
 });
+
+const escape = (init: KeyboardEventInit = {}) => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
+const press = (target: EventTarget, event: KeyboardEvent) => act(async () => void target.dispatchEvent(event));
+
+test('Escape in the admin clears the page selection', async () => {
+  await openEditable(true);
+  await fromFrame(ready);
+  await fromFrame(select);
+  await press(document.body, escape());
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+});
+
+test('Escape does not clear the page selection when a dialog or a control already took it', async () => {
+  await openEditable(true);
+  await fromFrame(ready);
+  await fromFrame(select);
+  const sent = frame.messages.length;
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  document.body.append(dialog);
+  await press(dialog, escape());
+  const handled = escape();
+  handled.preventDefault();
+  await press(document.body, handled);
+  dialog.remove();
+  expect(frame.messages).toHaveLength(sent);
+});

@@ -179,10 +179,12 @@ test('an unknown section key changes nothing', async () => {
   expect(document.activeElement).toBe(before);
 });
 
-test('a field the section type lacks selects the section without focusing a field or changing the body', async () => {
-  const { host, run, changes } = await mount(page());
-  expect(await run({ type: 'select', key: 'cards', field: 'quote' })).toBe(true);
-  expect(document.activeElement).toBe(card(host, 1).querySelector('.sec-handle'));
+test('a field the section lacks changes nothing: no focus move, no selection, no change to the body', async () => {
+  const { run, changes } = await mount(page());
+  const before = document.activeElement;
+  expect(await run({ type: 'select', key: 'cards', field: 'quote' })).toBe(false);
+  expect(await run({ type: 'select', key: 'cards', field: 'cards.9.title' })).toBe(false);
+  expect(document.activeElement).toBe(before);
   expect(changes).toEqual([]);
 });
 

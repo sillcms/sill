@@ -39,8 +39,7 @@ export function fieldName(path: string): string {
 const CSS = `
 :host { all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647; font: 500 12px/1.3 system-ui, sans-serif; }
 [hidden] { display: none !important; }
-.box { position: absolute; top: 0; left: 0; box-sizing: border-box; border-radius: 2px; }
-.hover { outline: 1px dashed #2563eb; outline-offset: -1px; }
+.box { position: absolute; top: 0; left: 0; box-sizing: border-box; border-radius: 2px; }.hover { outline: 1px dashed #2563eb; outline-offset: -1px; }
 .selected { outline: 2px solid #2563eb; outline-offset: -2px; }
 .tag, .bar { position: absolute; left: 0; bottom: 100%; display: flex; align-items: center; gap: 8px; padding: 4px 8px; color: #fff; background: #2563eb; border-radius: 4px 4px 0 0; white-space: nowrap; }
 .box[data-inside] .tag, .box[data-inside] .bar { bottom: auto; top: 0; border-radius: 0 0 4px 0; }
@@ -78,7 +77,10 @@ export function startLiveEdit(): void {
   const root = host.attachShadow({ mode: "open" });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(CSS);
-  root.adoptedStyleSheets = [sheet];
+  // Where the boxes and lines sit changes with every scroll, so it goes in a
+  // second sheet that draw() rewrites: the page never gets a style attribute.
+  const geometry = new CSSStyleSheet();
+  root.adoptedStyleSheets = [sheet, geometry];
   root.innerHTML = `
     <div class="box hover" hidden><span class="tag"></span></div>
     <div class="box selected" hidden>
@@ -116,12 +118,19 @@ export function startLiveEdit(): void {
   const keyOf = (el: Element) => el.getAttribute("data-sill-section") ?? "";
   const find = (key: string | null) => (key === null ? undefined : sections().find((s) => keyOf(s) === key));
 
-  function place(box: HTMLElement, rect: DOMRect) {
-    box.style.translate = `${rect.left}px ${rect.top}px`;
-    box.style.width = `${rect.width}px`;
-    box.style.height = `${rect.height}px`;
-    // A section at the top of the view keeps its label inside the ring.
+  // The rule that puts a box over a rect; a section at the top of the view keeps its label inside the ring.
+  function place(box: HTMLElement, selector: string, rect: DOMRect, rules: string[]) {
+    rules.push(`${selector} { translate: ${rect.left}px ${rect.top}px; width: ${rect.width}px; height: ${rect.height}px; }`);
     box.toggleAttribute("data-inside", rect.top < 32);
+  }
+
+  // Keeps one enabled button in the tab order, where the browser has no focusgroup.
+  const roving = !("focusGroup" in HTMLElement.prototype);
+  function syncTabStop() {
+    if (!roving) return;
+    const enabled = buttons.filter((b) => !b.disabled);
+    const keep = enabled.find((b) => b.tabIndex === 0) ?? enabled[0];
+    for (const b of buttons) b.tabIndex = b === keep ? 0 : -1;
   }
 
   function addLine(key: string, where: "add-before" | "add-after") {
@@ -146,17 +155,18 @@ export function startLiveEdit(): void {
   }
 
   function draw() {
+    const rules: string[] = [];
     const hover = edit && hovered && keyOf(hovered) !== selected ? hovered : null;
     hoverBox.hidden = !hover;
     if (hover) {
-      place(hoverBox, hover.getBoundingClientRect());
+      place(hoverBox, ".hover", hover.getBoundingClientRect(), rules);
       hoverTag.textContent = sectionName(hover.getAttribute("data-sill-type"));
     }
     const list = sections();
     const current = edit ? find(selected) : undefined;
     selectedBox.hidden = !current;
     if (current) {
-      place(selectedBox, current.getBoundingClientRect());
+      place(selectedBox, ".selected", current.getBoundingClientRect(), rules);
       nameEl.textContent = sectionName(current.getAttribute("data-sill-type"));
       statusEl.textContent = clicked && clicked.key === selected ? `Editing ${fieldName(clicked.field).toLowerCase()}` : "Editing in the side panel";
       const at = list.indexOf(current);
@@ -164,15 +174,17 @@ export function startLiveEdit(): void {
         if (b.dataset.action === "up") b.disabled = at === 0;
         if (b.dataset.action === "down") b.disabled = at === list.length - 1;
       }
+      syncTabStop();
     }
-    for (const line of adds.querySelectorAll<HTMLElement>(".add")) {
+    adds.querySelectorAll<HTMLElement>(".add").forEach((line, i) => {
       const section = find(line.dataset.key ?? null);
-      if (!section) continue;
+      if (!section) return;
+      line.dataset.i = String(i);
       const rect = section.getBoundingClientRect();
       const y = line.dataset.where === "add-before" ? rect.top : rect.bottom;
-      line.style.translate = `${rect.left}px ${y - 12}px`;
-      line.style.width = `${rect.width}px`;
-    }
+      rules.push(`.add[data-i="${i}"] { translate: ${rect.left}px ${y - 12}px; width: ${rect.width}px; }`);
+    });
+    geometry.replaceSync(rules.join("\n"));
   }
 
   let frame = 0;
@@ -208,8 +220,8 @@ export function startLiveEdit(): void {
   }
 
   // A roving tab stop for the menu where the browser has no focusgroup.
-  if (!("focusGroup" in HTMLElement.prototype)) {
-    buttons.forEach((b, i) => (b.tabIndex = i === 0 ? 0 : -1));
+  if (roving) {
+    syncTabStop();
     toolbar.addEventListener("keydown", (e) => {
       const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (!step) return;

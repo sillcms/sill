@@ -344,13 +344,13 @@ export function SectionLayer({
   }
 
   // Fills the card's focus target: the field asked for, or the card's handle.
-  function focusCard(index: number, field: string | undefined) {
+  function focusCard(index: number, field: string | undefined): boolean {
     const dom = placed.find((p) => p.index === index)?.host.dom;
-    const target =
-      (field ? dom?.querySelector<HTMLElement>(`[data-field="${CSS.escape(field)}"]`) : null) ?? dom?.querySelector<HTMLElement>('.sec-handle, .sec-head');
-    if (!target) return;
+    const target = field ? dom?.querySelector<HTMLElement>(`[data-field="${CSS.escape(field)}"]`) : dom?.querySelector<HTMLElement>('.sec-handle, .sec-head');
+    if (!target) return false;
     target.focus();
     target.scrollIntoView({ block: 'center' });
+    return true;
   }
 
   useImperativeHandle(ref, () => ({
@@ -359,9 +359,9 @@ export function SectionLayer({
       const at = sections[index];
       if (command.type === 'select') {
         if (!at) return command.key === null;
-        // A field the section type lacks selects the section as a whole.
-        focusCard(index, command.field !== undefined && knownField(at.block._type, command.field) ? command.field : undefined);
-        return true;
+        // A field the section lacks (unknown name, or an item past the end) changes nothing.
+        if (command.field !== undefined && !knownField(at.block._type, command.field)) return false;
+        return focusCard(index, command.field);
       }
       if (!at || !mayEdit()) return false;
       switch (command.action) {
