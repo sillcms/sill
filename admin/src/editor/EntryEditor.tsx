@@ -1001,7 +1001,7 @@ export function EntryEditor({
                 const { key, field } = command;
                 const value = bodyEditorRef.current?.readShort(key, field);
                 if (value) {
-                  setShortEdit({ key, field, value, anchor });
+                  setShortEdit((last) => ({ opened: (last?.opened ?? 0) + 1, key, field, value, anchor }));
                   setShortOpen(true);
                   return true;
                 }

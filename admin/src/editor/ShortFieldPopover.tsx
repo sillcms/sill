@@ -11,7 +11,9 @@ const ButtonSchema = z.object({ text: filled('Button text is required.'), href: 
 const ImageSchema = z.object({ alt: z.string() });
 
 // One field clicked on the page, with where it sits in the admin's window.
-export type ShortEdit = { key: string; field: string; value: ShortField; anchor: DOMRect };
+// `opened` differs each time, so a field opened while the last one fades out
+// starts from its own text.
+export type ShortEdit = { opened: number; key: string; field: string; value: ShortField; anchor: DOMRect };
 
 // The popover beside a button or image on the live preview. Nothing changes
 // until Save; on a phone it takes the place of the section sheet's fields.
@@ -34,7 +36,7 @@ export function ShortFieldPopover({
   const { value } = edit;
   return (
     <AnchoredPopover open={open} onClose={onClose} title={value.kind === 'button' ? 'Button' : 'Image'} anchor={edit.anchor} finalFocus={returnFocus} className="ed-short" positionerClassName="ed-short-at">
-      {value.kind === 'button' ? <ButtonForm value={value} onSave={onSave} /> : <ImageForm value={value} onSave={onSave} />}
+      {value.kind === 'button' ? <ButtonForm key={edit.opened} value={value} onSave={onSave} /> : <ImageForm key={edit.opened} value={value} onSave={onSave} />}
     </AnchoredPopover>
   );
 }
