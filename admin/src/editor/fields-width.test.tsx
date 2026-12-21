@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import '../test-dom';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { act, useState } from 'react';
+import { act, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FieldsResizer } from './FieldsResizer';
 import { clampFields, fieldsFromKey, fieldsFromPointer, minFieldsFor, readFieldsWidth, shownFields, writeFieldsWidth } from './fields-width';
@@ -110,7 +110,7 @@ describe('FieldsResizer', () => {
   function mount(fieldsOnRight: boolean) {
     const seen: number[] = [];
     const captured: string[] = [];
-    host.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect;
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 0);
     act(() => root.render(<Drag fieldsOnRight={fieldsOnRight} seen={seen} />));
     const bar = host.querySelector<HTMLElement>('[role="separator"]');
     if (!bar) throw new Error('no separator');
@@ -168,8 +168,10 @@ describe('FieldsResizer', () => {
   function Editor({ width, seen }: { width: number; seen: number[] }) {
     const [stored, setStored] = useState(30);
     const shown = shownFields(stored, width);
+    const ref = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => ref.current?.style.setProperty('--ed-fields', `${shown}%`));
     return (
-      <div style={{ ['--ed-fields' as string]: `${shown}%` }}>
+      <div ref={ref}>
         <FieldsResizer
           value={shown}
           min={minFieldsFor(width)}
@@ -187,10 +189,11 @@ describe('FieldsResizer', () => {
   test('after a drag to the minimum the drawn width, aria-valuenow and the stored value agree', () => {
     for (const [width, min] of [[1200, 14], [860, 19], [2000, 10]] as const) {
       const seen: number[] = [];
-      host.getBoundingClientRect = () => ({ left: 0, width }) as DOMRect;
+      host.getBoundingClientRect = () => new DOMRect(0, 0, width, 0);
       act(() => root.render(<Editor width={width} seen={seen} />));
-      const panel = host.firstElementChild as HTMLElement;
-      panel.getBoundingClientRect = () => ({ left: 0, width }) as DOMRect;
+      const panel = host.firstElementChild;
+      if (!(panel instanceof HTMLElement)) throw new Error('no panel');
+      panel.getBoundingClientRect = () => new DOMRect(0, 0, width, 0);
       const bar = host.querySelector<HTMLElement>('[role="separator"]');
       if (!bar) throw new Error('no separator');
       bar.setPointerCapture = () => {};
