@@ -48,6 +48,9 @@ type Deps struct {
 	Deploys     *deploy.Notifier
 	DeployHooks *deploy.HookStore
 	SiteURL     string
+	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
+	// where the admin's section styles are read.
+	RenderOrigin string
 	// SiteName is the renderer's fallback site name (SITE_NAME).
 	SiteName      string
 	Media         *media.Store
@@ -198,6 +201,7 @@ func New(d Deps) *fiber.App {
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)
 	registerPreferenceRoutes(adm, d)
+	registerSectionStyleRoutes(adm, d)
 	registerEntryViewRoutes(adm, d)
 	registerNotificationRoutes(adm, d)
 	registerRedirectRoutes(adm, d)

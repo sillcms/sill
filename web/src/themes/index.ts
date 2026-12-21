@@ -1,5 +1,6 @@
 import type { Entry, Language, SearchResult, SiteSettings } from "../lib/cms";
 import type { LanguageLink } from "../lib/language-links";
+import type { SectionStyles } from "../lib/sections";
 import type { ThemeTokens } from "../lib/theme";
 import * as businessTheme from "./business";
 import * as starterTheme from "./starter";
@@ -37,6 +38,8 @@ export interface Theme {
   List: ThemeComponent<ListProps>;
   Search: ThemeComponent<SearchProps>;
   NotFound: ThemeComponent<NotFoundProps>;
+  /** Looks the theme offers per section type, picked per section in the admin. */
+  sectionStyles?: SectionStyles;
 }
 
 const starter: Theme = starterTheme;

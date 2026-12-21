@@ -63,3 +63,13 @@ test('an install section edits a label and a command per row, and flags a comman
   expect(html).toContain('Command must be at most 300 characters.');
   expect(html).not.toContain('Add at least one command');
 });
+
+test('every section edits an optional label above its heading, and flags one over 80 characters', () => {
+  const html = card(true, { ...hero, label: 'Why Sill' });
+  expect(html).toContain('Why Sill');
+  expect(html.indexOf('>Label<')).toBeGreaterThan(-1);
+  expect(html.indexOf('>Label<')).toBeLessThan(html.indexOf('>Heading<'));
+  expect(html).not.toContain('Label must be at most');
+  expect(card(true, { ...hero, label: 'x'.repeat(81) })).toContain('Label must be at most 80 characters.');
+  expect(card(false, { ...hero, label: 'Why Sill' })).toContain('Why Sill');
+});

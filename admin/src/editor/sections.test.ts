@@ -151,6 +151,7 @@ test('a section counts as holding content once someone wrote in it', () => {
   expect(sectionHasContent({ _type: 'sectionColumns', columns: [{ blocks: [] }, { blocks: [para('x')] }] })).toBe(true);
   expect(sectionHasContent({ _type: 'sectionHero', heading: '' })).toBe(false);
   expect(sectionHasContent({ _type: 'sectionInstall', heading: '', intro: '', commands: [{ label: '', command: 'make' }] })).toBe(true);
+  expect(sectionHasContent({ _type: 'sectionLogos', label: 'Trusted by', logos: [] })).toBe(true);
 });
 
 test('a collapsed section sums itself up in one line', () => {

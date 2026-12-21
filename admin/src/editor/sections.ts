@@ -130,8 +130,8 @@ function blockText(block: Json): string {
     .join('');
 }
 
-// The visible text of a section in reading order, the fields sectionText in
-// the API reads, plus install commands: they are not translated, but a section
+// The visible text of a section in reading order, its label first: the fields
+// sectionText in the API reads, plus install commands: they are not translated, but a section
 // holding only a command still holds content.
 export function sectionText(s: Json): string[] {
   const out: string[] = [];
@@ -140,6 +140,7 @@ export function sectionText(s: Json): string[] {
     if (t) out.push(t);
   };
   const blocks = (v: unknown) => objects(v).forEach((b) => add(blockText(b)));
+  add(s.label);
   switch (s._type) {
     case 'sectionHero':
       add(s.heading);
@@ -248,6 +249,9 @@ export function sectionHasContent(s: Json): boolean {
   if (!type) return true;
   return contentOf(s) !== contentOf({ _type: type.type, ...type.starter() });
 }
+
+// The longest label the API accepts, in characters after trimming.
+export const MAX_SECTION_LABEL = 80;
 
 // ---- anchors --------------------------------------------------------------------
 

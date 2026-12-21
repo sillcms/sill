@@ -10,9 +10,13 @@ In the entry editor, **Add section** under the body adds one of the nine types w
 anchor id. Each section is a card whose header bar has a drag handle, move up, move down, duplicate, collapse, settings
 and delete. With the keyboard, focus the handle, press Space to lift the section, the arrow keys to move it and Space to
 drop it; Escape puts it back, and a screen reader hears each step. Duplicate gives the copy a new anchor id. Collapse is
-stored with the section (`collapsed`) so it survives a reload; the site ignores it. Settings hold the background,
+stored with the section (`collapsed`) so it survives a reload; the site ignores it. Settings hold the style, background,
 spacing, width, anchor id and **Hide on site**. Deleting a section that holds content asks first, and the toast's Undo
 puts it back. A user who may read the entry but not edit it sees the sections without these controls.
+
+Every section has an optional **Label** field above its heading: the short line a design shows above the heading,
+such as "Why Sill" or "How it works". It is saved as `label`, at most 80 characters, and is translated with the
+section.
 
 A **Comparison table** card edits its columns and rows like cards: add, move and remove each with its own buttons.
 One column may be marked **Highlighted**. Each row has a feature name, an optional note and one cell per column set
@@ -31,6 +35,8 @@ hands it to `web/src/components/Section.astro`, which writes one `<section>` per
   `<caption>`, read by screen readers only, repeats the section's `<h2>`, which stays in view while the table scrolls. Yes, no and partial show an icon and carry the words "Yes", "No" or "Partial" for screen
   readers. The table scrolls sideways inside its own focusable wrapper (`role="region"`, named by the caption), so a
   narrow screen never scrolls the page. A comparison without rows renders nothing.
+- A section's label renders as `<p class="cms-section-label">` just above its heading, trimmed onto one line. A
+  theme reads it like any other field (`sectionLabel(block)` in `web/src/lib/sections.ts`).
 - Column blocks render like body blocks. Imported HTML and nested sections in a column never render.
 - A section marked hidden on the site renders nothing. The public API already leaves it out, so it is not in the page,
   the Markdown copy or search.
@@ -80,9 +86,44 @@ every rule to the theme, since a build bundles every theme's CSS:
 
 Keep it a `.css` file: `web/test/inline.test.ts` fails on a `<style>` element or a `style` attribute.
 
+## Section styles
+
+A theme can draw one section type in several ways, for example cards as a diagram, a terminal or a tile grid. It
+declares each look in its module (`web/src/themes/<theme>/index.ts`) as `sectionStyles`, by section type:
+
+```ts
+import type { SectionStyles } from "../../lib/sections";
+import DiagramCards from "./DiagramCards.astro";
+
+export const sectionStyles: SectionStyles = {
+  sectionCards: [
+    { key: "diagram", label: "Diagram", description: "The cards as steps joined by arrows.", component: DiagramCards },
+    { key: "tiles", label: "Tiles", description: "Square tiles with the image as background." },
+  ],
+};
+```
+
+A key is 1 to 40 lowercase letters, digits or `-`. Sill's own themes declare none.
+
+In the editor, a section's settings show a **Style** dropdown with **Default** and the active theme's styles for that
+type, each with its description. The choice is stored as `settings.style`. The admin reads the list from
+`GET /api/v1/admin/section-styles`; the API gets it from the renderer's `/section-styles.json`, since only the site
+code knows its theme.
+
+`Section.astro` looks the section's style up in the active theme's `sectionStyles` for the section's type:
+
+- **Declared, with a `component`:** the section keeps its `<section>`, id and classes, adds
+  `cms-section-style-<key>`, and the component draws what is inside it. It receives `block`, `id`, `headingId` and
+  `styleKey`; put `id={headingId}` on its `<h2>`, which names the section.
+  The wrapper draws the section's label above the component, so the component does not render it.
+- **Declared, without a component:** Sill's default rendering, plus the `cms-section-style-<key>` class for the
+  theme's `sections.css` to style.
+- **Not declared** (the theme dropped it, or the site switched themes): the default look, with no error. The API
+  still accepts the stored key, and the admin shows it as **Not in this theme** until an editor picks another.
+
 ## Markdown and structured data
 
-The Markdown copy writes each visible section in order as plain Markdown: headings for section headings and card
+The Markdown copy writes each visible section in order as plain Markdown: its label as a paragraph, headings for section headings and card
 titles, links for buttons, a `###` heading per FAQ question followed by its answer, a block quote with the name and
 role, a list of logo names, each install command as a fenced code block under its label, and a Markdown table per
 comparison table, rows and columns in the page's order.

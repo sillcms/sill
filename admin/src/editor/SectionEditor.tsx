@@ -15,6 +15,7 @@ import {
   Settings2,
   Trash2,
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { type DragEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { activeBlockType, applyTextType, BLOCK_TYPES } from '../pt/blocks';
@@ -29,6 +30,7 @@ import { Menu, MenuItem } from '../ui/Menu';
 import { Dialog } from '../ui/Overlay';
 import { Select } from '../ui/Select';
 import { MediaPicker } from './MediaPicker';
+import { DEFAULT_STYLE, sectionStylesQuery, styleOptions } from './section-styles';
 import {
   anchorsIn,
   cancelledText,
@@ -40,6 +42,7 @@ import {
   rowsForColumns,
   type Json,
   liftedText,
+  MAX_SECTION_LABEL,
   list,
   movedText,
   moveSection,
@@ -637,11 +640,24 @@ export function SectionCard({
       </div>
       <div className="sec-main">
         <div id={`${id}-body`} className="sec-body" hidden={collapsed}>
-          {!collapsed && <SectionFields block={block} editable={editable} set={set} />}
+          {!collapsed && (
+            <>
+              <TextField
+                label="Label"
+                value={block.label}
+                editable={editable}
+                max={MAX_SECTION_LABEL}
+                description="A short line shown above the heading, such as “How it works”."
+                onChange={(v) => set({ label: v === '' ? undefined : v })}
+              />
+              <SectionFields block={block} editable={editable} set={set} />
+            </>
+          )}
         </div>
         {editable && settingsOpen && (
           <aside ref={settingsRef} id={`${id}-settings`} className="sec-settings" aria-label={`${label} settings`}>
             <SettingsFields
+              type={str(block._type)}
               settings={settings}
               setSetting={setSetting}
               anchor={anchor}
@@ -677,13 +693,37 @@ export function SectionCard({
 
 const choices = (values: readonly string[], labels: Record<string, string>) => values.map((v) => ({ value: v, label: labels[v] ?? v }));
 
+// The theme's looks for this section type. The list is read only once the
+// settings open, so a body full of sections costs one request.
+export function StyleSelect({ type, value, onChange }: { type: string; value: string; onChange: (style: string | undefined) => void }) {
+  const styles = useQuery(sectionStylesQuery);
+  const options = styleOptions(type, value, styles.data);
+  const chosen = options.find((o) => o.value === (value || DEFAULT_STYLE));
+  const description = styles.isError
+    ? 'The site’s styles could not be loaded.'
+    : styles.data && options.length === 1
+      ? 'The site’s theme offers no other styles for this section.'
+      : chosen?.description || undefined;
+  return (
+    <Select
+      label="Style"
+      value={value || DEFAULT_STYLE}
+      options={options.map(({ value: v, label }) => ({ value: v, label }))}
+      description={description}
+      onValueChange={(v) => onChange(v === DEFAULT_STYLE ? undefined : v)}
+    />
+  );
+}
+
 function SettingsFields({
+  type,
   settings,
   setSetting,
   anchor,
   anchorError,
   onAnchor,
 }: {
+  type: string;
   settings: Json;
   setSetting: (key: string, value: unknown) => void;
   anchor: string;
@@ -692,6 +732,7 @@ function SettingsFields({
 }) {
   return (
     <>
+      <StyleSelect type={type} value={str(settings.style)} onChange={(style) => setSetting('style', style)} />
       <Select
         label="Background"
         value={str(settings.background) || 'default'}
@@ -724,12 +765,30 @@ function SettingsFields({
 
 type Patch = (patch: Json) => void;
 
-function TextField({ label, value, onChange, editable, long, required, max }: { label: string; value: unknown; onChange: (v: string) => void; editable: boolean; long?: boolean; required?: boolean; max?: number }) {
+function TextField({
+  label,
+  value,
+  onChange,
+  editable,
+  long,
+  required,
+  max,
+  description,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (v: string) => void;
+  editable: boolean;
+  long?: boolean;
+  required?: boolean;
+  max?: number;
+  description?: string;
+}) {
   const text = str(value);
   const tooLong = max !== undefined && editable && [...text].length > max;
   const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : undefined;
   return (
-    <Field label={label} error={error}>
+    <Field label={label} description={description} error={error}>
       {long ? (
         <Textarea rows={2} value={text} readOnly={!editable} onChange={(e) => onChange(e.target.value)} />
       ) : (
@@ -837,7 +896,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           <ButtonFields value={button} editable={editable} onChange={(next) => set({ button: next })} />
           {editable && (
             <Select
-              label="Style"
+              label="CTA appearance"
               value={str(block.style) || 'default'}
               options={choices(['default', 'accent'], { default: 'Default', accent: 'Accent' })}
               onValueChange={(style) => set({ style })}

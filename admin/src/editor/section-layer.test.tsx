@@ -1,6 +1,7 @@
 /// <reference types="bun" />
 import '../test-dom';
 import { afterAll, afterEach, expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Editor } from '@tiptap/core';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -8,6 +9,7 @@ import type { PTObject } from '../pt/convert';
 import { toastManager } from '../toast';
 import { BodyEditor } from './BodyEditor';
 import { installEditorKeys } from './focus-mode';
+import { sectionStylesQuery } from './section-styles';
 import { SectionCard } from './SectionEditor';
 import { moveSection, removeSection, sectionType } from './sections';
 
@@ -411,7 +413,16 @@ async function mountCard(initial: Record<string, unknown>) {
   const root = createRoot(host);
   const sent: Record<string, unknown>[] = [];
   const external: External = {};
-  await act(async () => root.render(<CardHarness initial={initial} onBlock={(b) => sent.push(b)} external={external} />));
+  // The settings' Style dropdown reads the theme's styles; an empty list keeps it offline.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(sectionStylesQuery.queryKey, { theme: 'starter', styles: {} });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <CardHarness initial={initial} onBlock={(b) => sent.push(b)} external={external} />
+      </QueryClientProvider>,
+    ),
+  );
   cleanups.push(async () => {
     await act(async () => root.unmount());
     host.remove();
@@ -444,6 +455,14 @@ test('Remove photo takes the photo off the stored quote', async () => {
   expect(last && 'photo' in last).toBe(false);
   expect(JSON.stringify(last)).not.toContain('a.jpg');
   expect(host.textContent).toContain('No image.');
+});
+
+test('the CTA names its two style controls apart: CTA appearance and the theme Style', async () => {
+  const { host } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
+  await click(button(host, 'Call to action settings'));
+  const labels = [...host.querySelectorAll('.ui-label')].map((l) => l.textContent);
+  expect(labels.filter((l) => l === 'Style')).toHaveLength(1);
+  expect(labels.filter((l) => l === 'CTA appearance')).toHaveLength(1);
 });
 
 const anchorInput = (host: HTMLElement) => {

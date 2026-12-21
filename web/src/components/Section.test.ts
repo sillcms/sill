@@ -1,0 +1,96 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { getViteConfig } from "astro/config";
+import { experimental_AstroContainer } from "astro/container";
+import type { AstroComponentFactory } from "astro/runtime/server/index.js";
+import { createServer, type ViteDevServer } from "vite";
+import type { PTBlock } from "../lib/cms";
+import type { SectionStyle, SectionStyles } from "../lib/sections";
+import type { Theme } from "../themes";
+
+// Section.astro renders through Astro's container, loaded by a Vite dev server
+// because bun cannot compile .astro files itself (as in middleware.test.ts).
+let vite: ViteDevServer | undefined;
+let section: AstroComponentFactory;
+let container: experimental_AstroContainer;
+let themes: Record<string, Theme>;
+let diagram: NonNullable<SectionStyle["component"]>;
+beforeAll(async () => {
+  const config = await getViteConfig({ appType: "custom", logLevel: "silent", server: { middlewareMode: true, hmr: false } })({ command: "serve", mode: "test" });
+  vite = await createServer(config);
+  const ready: unknown = Reflect.get(vite, Symbol.for("astro.devServerAppReady"));
+  if (ready instanceof Promise) await ready;
+  const loaded = await vite.ssrLoadModule("/src/components/Section.astro");
+  if (!isComponent(loaded.default)) throw new Error("Section.astro has no default component");
+  section = loaded.default;
+  // The same module instances Section.astro reads, so a test can give the
+  // active theme styles.
+  themes = (await vite.ssrLoadModule("/src/themes/index.ts")).themes;
+  const fixture = await vite.ssrLoadModule("/test/fixtures/DiagramCards.astro");
+  if (typeof fixture.default !== "function") throw new Error("DiagramCards.astro has no default component");
+  diagram = fixture.default;
+  container = await experimental_AstroContainer.create({ astroConfig: { site: "https://example.test" } });
+});
+afterAll(() => vite?.close());
+
+function isComponent(value: unknown): value is AstroComponentFactory {
+  return typeof value === "function";
+}
+
+const render = (block: PTBlock) => container.renderToString(section, { props: { block, position: "1" } });
+
+test("the default rendering shows a section's label above its heading", async () => {
+  const html = await render({ _type: "sectionCta", label: " How it works ", heading: "Start today", button: { text: "Go", href: "/go/" } });
+  expect(html).toContain('<p class="cms-section-label">How it works</p>');
+  expect(html.indexOf("cms-section-label")).toBeLessThan(html.indexOf("<h2"));
+  const hero = await render({ _type: "sectionHero", label: "Why Sill", heading: "A CMS" });
+  expect(hero.indexOf("cms-section-label")).toBeLessThan(hero.indexOf("<h2"));
+  expect(await render({ _type: "sectionCta", heading: "Start", button: { text: "Go", href: "/go/" } })).not.toContain("cms-section-label");
+});
+
+async function withStyles<T>(styles: SectionStyles, run: () => Promise<T>): Promise<T> {
+  const original = themes.starter;
+  if (!original) throw new Error("no starter theme");
+  themes.starter = { ...original, sectionStyles: styles };
+  try {
+    return await run();
+  } finally {
+    themes.starter = original;
+  }
+}
+
+const cards = (style?: string): PTBlock => ({
+  _type: "sectionCards",
+  heading: "How it works",
+  cards: [{ title: "Write" }, { title: "Publish" }],
+  ...(style ? { settings: { style } } : {}),
+});
+
+test("a style the theme declares reaches the theme's component, and the section gets its class", async () => {
+  const html = await withStyles({ sectionCards: [{ key: "diagram", label: "Diagram", description: "Cards joined by arrows.", component: diagram }] }, () => render(cards("diagram")));
+  expect(html).toContain("cms-section-style-diagram");
+  expect(html).toContain('<ol class="diagram" data-style="diagram"');
+  expect(html).not.toContain("cms-cards");
+});
+
+test("a section's label still shows when the theme's component draws the section", async () => {
+  const html = await withStyles({ sectionCards: [{ key: "diagram", label: "Diagram", description: "", component: diagram }] }, () => render({ ...cards("diagram"), label: " Steps " }));
+  expect(html).toContain('<p class="cms-section-label">Steps</p>');
+  expect(html).toContain('<ol class="diagram"');
+  expect(html.indexOf("cms-section-label")).toBeLessThan(html.indexOf("<h2"));
+  expect(html.split("cms-section-label").length).toBe(2);
+});
+
+test("a declared style without a component keeps the default rendering and adds its class", async () => {
+  const html = await withStyles({ sectionCards: [{ key: "tiles", label: "Tiles", description: "" }] }, () => render(cards("tiles")));
+  expect(html).toContain("cms-section-style-tiles");
+  expect(html).toContain('class="cms-cards"');
+});
+
+test("a style the theme no longer offers, or offers for another type, falls back to the default look", async () => {
+  const removed = await render(cards("diagram"));
+  expect(removed).toContain('class="cms-cards"');
+  expect(removed).not.toContain("cms-section-style");
+  const otherType = await withStyles({ sectionFaq: [{ key: "diagram", label: "Diagram", description: "", component: diagram }] }, () => render(cards("diagram")));
+  expect(otherType).toContain('class="cms-cards"');
+  expect(otherType).not.toContain("cms-section-style");
+});

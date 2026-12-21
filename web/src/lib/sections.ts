@@ -60,6 +60,51 @@ export function sectionClasses(block: PTBlock): string[] {
   return classes;
 }
 
+/** What a theme's own component for a section style receives. */
+export type SectionStyleProps = { block: PTBlock; id: string; headingId: string; styleKey: string };
+
+/**
+ * One look a theme offers for a section type. The editor picks it by key in
+ * the admin; `component`, when set, draws the inside of the section instead
+ * of Sill's default rendering, and the section gets `cms-section-style-<key>`
+ * either way.
+ */
+export type SectionStyle = {
+  key: string;
+  label: string;
+  description: string;
+  component?: (props: SectionStyleProps) => unknown;
+};
+
+/** A theme's section styles by section type. */
+export type SectionStyles = Partial<Record<SectionType, readonly SectionStyle[]>>;
+
+/**
+ * The style the section asks for when the theme declares it for the
+ * section's type, else undefined: a style the theme no longer offers, or
+ * none, gets the default look.
+ */
+export function sectionStyle(block: PTBlock, styles: SectionStyles | undefined): SectionStyle | undefined {
+  const key = settingsOf(block).style;
+  if (typeof key !== "string" || !isKnownSection(block._type)) return undefined;
+  return styles?.[block._type]?.find((style) => style.key === key);
+}
+
+/** The styles as the admin lists them: keys, labels and descriptions only. */
+export function sectionStylesJson(styles: SectionStyles | undefined): Record<string, { key: string; label: string; description: string }[]> {
+  const out: Record<string, { key: string; label: string; description: string }[]> = {};
+  for (const type of sectionTypes) {
+    const list = styles?.[type] ?? [];
+    if (list.length) out[type] = list.map(({ key, label, description }) => ({ key, label, description }));
+  }
+  return out;
+}
+
+/** The label shown above the section's heading, or "" for none. */
+export function sectionLabel(block: PTBlock): string {
+  return text(block.label).replace(/\s+/g, " ").trim();
+}
+
 /** The section's id: its anchor id when valid, else one made from its key or position. */
 export function sectionId(block: PTBlock, fallback: string): { id: string; anchored: boolean } {
   const anchor = settingsOf(block).anchorId;

@@ -37,6 +37,8 @@ const (
 	MaxComparisonRows    = 40
 	// MaxComparisonCellText is in characters, not bytes.
 	MaxComparisonCellText = 120
+	// MaxSectionLabel is the longest label, in characters, after trimming.
+	MaxSectionLabel = 80
 )
 
 // These sections validate the blocks they hold through blockSchemas, which
@@ -60,11 +62,25 @@ var (
 	ctaStyles          = []string{"default", "accent"}
 	comparisonValues   = []string{"yes", "no", "partial", "text"}
 	anchorIDPattern    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+	// SectionStylePattern is a style key a theme declares. Any key that fits is
+	// stored, declared by the active theme or not, so switching themes never
+	// makes a body invalid.
+	SectionStylePattern = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 )
 
-// sectionCommonProblem checks the fields every section carries: settings,
-// which themes read, and collapsed, which only the editor reads.
+// sectionCommonProblem checks the fields every section carries: the label
+// shown above its heading, settings, which themes read, and collapsed, which
+// only the editor reads.
 func sectionCommonProblem(b map[string]any) *blockProblem {
+	if raw, present := b["label"]; present {
+		label, ok := raw.(string)
+		if !ok {
+			return &blockProblem{".label", "label must be a string"}
+		}
+		if utf8.RuneCountInString(strings.TrimSpace(label)) > MaxSectionLabel {
+			return &blockProblem{".label", fmt.Sprintf("label must be at most %d characters", MaxSectionLabel)}
+		}
+	}
 	if raw, present := b["collapsed"]; present {
 		if _, ok := raw.(bool); !ok {
 			return &blockProblem{".collapsed", "collapsed must be a boolean"}
@@ -89,6 +105,11 @@ func sectionCommonProblem(b map[string]any) *blockProblem {
 	if raw, present := settings["anchorId"]; present {
 		if id, ok := raw.(string); !ok || !anchorIDPattern.MatchString(id) {
 			return &blockProblem{".settings.anchorId", "anchorId must start with a letter and hold at most 64 letters, digits, - or _"}
+		}
+	}
+	if raw, present := settings["style"]; present {
+		if style, ok := raw.(string); !ok || !SectionStylePattern.MatchString(style) {
+			return &blockProblem{".settings.style", "style must be 1 to 40 lowercase letters, digits or -"}
 		}
 	}
 	if raw, present := settings["hidden"]; present {
@@ -489,8 +510,8 @@ func optionalChoice(obj map[string]any, key string, allowed []string, path strin
 	return nil
 }
 
-// sectionText is the translatable text of a section in reading order, taken
-// from the fields of its own type only: a field the type does not define is
+// sectionText is the translatable text of a section in reading order, its
+// label first, then the fields of its own type only: a field the type does not define is
 // ignored, so an unknown field stored for a future shape never counts. It
 // holds every field a translator edits, button labels and image alt text
 // included, which is a superset of what entry_plain_text indexes for search.
@@ -512,6 +533,7 @@ func sectionText(b map[string]any) string {
 			add(blockText(block))
 		}
 	}
+	add(b["label"])
 	switch b["_type"] {
 	case "sectionHero":
 		add(b["heading"])

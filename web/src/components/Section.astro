@@ -5,7 +5,8 @@ import type { PTBlock } from "../lib/cms";
 import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import { isStaticOutput } from "../lib/mode";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, text } from "../lib/sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, sectionLabel, sectionStyle, text } from "../lib/sections";
+import { getTheme } from "../themes";
 import CmsImage from "./CmsImage.astro";
 import InstallCommands from "./InstallCommands.astro";
 import PortableText from "./PortableText.astro";
@@ -30,8 +31,13 @@ const type = block._type;
 const { id, anchored } = sectionId(block, position);
 const headingId = `${id}-heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
+const kicker = sectionLabel(block);
 const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command" };
 const classes = sectionClasses(block);
+const chosen = sectionStyle(block, getTheme().sectionStyles);
+if (chosen) classes.push(`cms-section-style-${chosen.key}`);
+const StyleComponent = chosen?.component;
+const styleKey = chosen?.key ?? "";
 const actions = buttons(block);
 
 const heroImage = type === "sectionHero" ? await image(block.image) : null;
@@ -56,9 +62,12 @@ const label = heading ? undefined : labels[type];
 {known && !empty && (
   <section id={anchored ? id : undefined} class={classes.join(" ")} aria-labelledby={heading ? headingId : undefined} aria-label={label}>
     <div class="cms-section-inner">
-      {type === "sectionHero" && (
+      {StyleComponent && kicker && <p class="cms-section-label">{kicker}</p>}
+      {StyleComponent && <StyleComponent block={block} id={id} headingId={headingId} styleKey={styleKey} />}
+      {!StyleComponent && type === "sectionHero" && (
         <>
           <div class="cms-hero-copy">
+            {kicker && <p class="cms-section-label">{kicker}</p>}
             <h2 id={headingId}>{heading}</h2>
             {text(block.subheading).trim() && <p class="cms-hero-subheading">{text(block.subheading)}</p>}
             {actions.length > 0 && (
@@ -74,8 +83,9 @@ const label = heading ? undefined : labels[type];
           )}
         </>
       )}
-      {type !== "sectionHero" && type !== "sectionCta" && heading && <h2 id={headingId}>{heading}</h2>}
-      {type === "sectionColumns" && (
+      {!StyleComponent && type !== "sectionHero" && kicker && <p class="cms-section-label">{kicker}</p>}
+      {!StyleComponent && type !== "sectionHero" && type !== "sectionCta" && heading && <h2 id={headingId}>{heading}</h2>}
+      {!StyleComponent && type === "sectionColumns" && (
         <div class="cms-columns">
           {columns.map((blocks) => (
             <div class="cms-column">
@@ -84,7 +94,7 @@ const label = heading ? undefined : labels[type];
           ))}
         </div>
       )}
-      {type === "sectionCards" && (
+      {!StyleComponent && type === "sectionCards" && (
         <ul class="cms-cards">
           {cards.filter((card) => card.title).map((card) => (
             <li class="cms-card">
@@ -95,14 +105,14 @@ const label = heading ? undefined : labels[type];
           ))}
         </ul>
       )}
-      {type === "sectionCta" && (
+      {!StyleComponent && type === "sectionCta" && (
         <>
           <h2 id={headingId}>{heading}</h2>
           {text(block.text).trim() && <p>{text(block.text)}</p>}
           {actions.length > 0 && <p class="cms-section-actions">{actions.map((action) => <a class="cms-button" href={action.href}>{action.text}</a>)}</p>}
         </>
       )}
-      {type === "sectionFaq" && (
+      {!StyleComponent && type === "sectionFaq" && (
         <div class="cms-faq">
           {faq.map((item) => (
             <details>
@@ -112,7 +122,7 @@ const label = heading ? undefined : labels[type];
           ))}
         </div>
       )}
-      {type === "sectionQuote" && (
+      {!StyleComponent && type === "sectionQuote" && (
         <figure class="cms-quote">
           <blockquote><p>{quote.text}</p></blockquote>
           {(quote.name || photo) && (
@@ -126,13 +136,13 @@ const label = heading ? undefined : labels[type];
           )}
         </figure>
       )}
-      {type === "sectionInstall" && (
+      {!StyleComponent && type === "sectionInstall" && (
         <>
           {text(block.intro).trim() && <p class="cms-install-intro">{text(block.intro)}</p>}
           <InstallCommands id={id} commands={commands} />
         </>
       )}
-      {type === "sectionComparison" && (
+      {!StyleComponent && type === "sectionComparison" && (
         <>
           {text(block.intro).trim() && <p class="cms-comparison-intro">{text(block.intro)}</p>}
           {/* The heading above stays in view while the table scrolls; the caption names the table for screen readers. */}
@@ -168,7 +178,7 @@ const label = heading ? undefined : labels[type];
           </div>
         </>
       )}
-      {type === "sectionLogos" && (
+      {!StyleComponent && type === "sectionLogos" && (
         <ul class="cms-logos">
           {logos.map(({ image: logo, href: target }) => logo && (
             <li>

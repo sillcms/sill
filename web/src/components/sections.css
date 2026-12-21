@@ -59,6 +59,15 @@
 
 .cms-section h2 { margin-block: 0 var(--space-4); }
 
+/* The label: a short line above the heading, quieter than the heading. */
+.cms-section-label {
+  margin-block: 0 var(--space-2);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .cms-section a:focus-visible,
 .cms-section summary:focus-visible {
   outline: 2px solid currentColor;

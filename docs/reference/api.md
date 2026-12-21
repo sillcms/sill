@@ -146,6 +146,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `POST /oauth/token` | none | Exchange an authorization code or rotate a refresh token |
 | `GET /api/v1/openapi.json` | none | OpenAPI 3.1 description of this API |
 | `GET/POST /api/v1/admin/entries` | user | List visible entries (optional filters `type`, `lang`, `status`, `q` on title or slug, `translation_group`), create (always starts as draft; the author is the caller unless `author_id` names another user, which needs `entries:edit_any`). Admin reads include `cover` (id, url, mime, width, height, alt) and `author` (id, display name or name, avatar_url) |
+| `GET /api/v1/admin/section-styles` | user | The styles the site's active theme declares for page sections, as `{"theme","styles"}` where `styles` maps a section `_type` to `[{"key","label","description"}]`; a type with none is left out. Needs `entries:read`. The API reads them from the renderer (`RENDER_ORIGIN_URL`) on each call and answers `503` when it cannot be reached |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules. Reading needs `entries:read`; update and delete accept a token with only `entries:edit_any` or `entries:delete_any`. Create and update accept `cover_media_id` (a live uploaded image; `null` removes it), `excerpt` (at most 1000 characters) and `author_id`; each one left out keeps its stored value. Changing `author_id` to another user needs `entries:edit_any` (403 otherwise) and takes effect at once, also on a published entry |
 | `PUT /api/v1/admin/entries/:id` | user | Requires `If-Match: "<version>"` from the loaded entry (428 without it, 400 when it is not one strong quoted version, 409 `stale_version` with `current_version` when it is old); returns the new version in `ETag`. `?autosave=1` saves without writing a revision. A changed `translation_group`, or a changed `publish_at` on a published entry, is refused with 422 rather than dropped |
 | `POST /api/v1/admin/entries/:id/draft/publish` | user | On a published entry, PUT and revision restore save to a working draft the public site never reads; this makes the draft live (`If-Match` required, publish rights, queues a deploy). Unpublishing folds the draft into the entry |
@@ -382,7 +383,12 @@ same way and edited with the same capabilities (`entries:edit_own` or `entries:e
 
 - `settings`? object: `background`? one of `default`, `muted`, `accent`, `dark`; `spacing`? one of `none`, `small`,
   `medium`, `large`; `width`? one of `narrow`, `normal`, `wide`, `full`; `anchorId`? a letter followed by at most 63
-  letters, digits, `-` or `_`; `hidden`? boolean, true to keep the section off the site.
+  letters, digits, `-` or `_`; `style`? 1 to 40 lowercase letters, digits or `-`, the key of a style the theme
+  declares (see `GET /api/v1/admin/section-styles`). A style the active theme does not declare is still accepted, so
+  switching themes never makes a body invalid; the site draws that section with its default look; `hidden`? boolean,
+  true to keep the section off the site.
+- `label`? string, the short line shown above the section's heading, at most 80 characters after trimming. It is
+  translated with the section; a longer one is a `422` at `body[i].label`.
 - `collapsed`? boolean, the section's state in the editor. The site never reads it.
 
 In the shapes below, an image object has the image block's fields without `_type`, and a button is
