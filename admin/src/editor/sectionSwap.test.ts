@@ -28,3 +28,11 @@ test('a change that reaches past one section reloads', () => {
   // nothing changed
   expect(swapKey(before, page([hero('Hi'), cta()]))).toBeNull();
 });
+
+test('a key the page would refuse, over 100 characters, reloads instead of swapping', () => {
+  const long = 'k'.repeat(101);
+  const at = (heading: string, key: string) => ({ ...hero(heading), _key: key });
+  expect(swapKey(page([at('Hi', long)]), page([at('Hello', long)]))).toBeNull();
+  const ok = 'k'.repeat(100);
+  expect(swapKey(page([at('Hi', ok)]), page([at('Hello', ok)]))).toBe(ok);
+});

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionLabel, sectionStyle, sectionStylesJson, visibleBlocks } from "./sections";
+import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -192,4 +192,11 @@ test("the admin's copy of the styles has keys, labels and descriptions only, for
     sectionCards: [{ key: "diagram", label: "Diagram", description: "Arrows." }],
   });
   expect(sectionStylesJson(undefined)).toEqual({});
+});
+
+test("a section id is stable when an anchor or a key with safe characters gives it", () => {
+  expect(sectionIdIsStable({ _type: "sectionFaq", settings: { anchorId: "faq" } })).toBe(true);
+  expect(sectionIdIsStable({ _type: "sectionFaq", _key: "abc" })).toBe(true);
+  expect(sectionIdIsStable({ _type: "sectionFaq", _key: "!!!" })).toBe(false);
+  expect(sectionIdIsStable({ _type: "sectionFaq" })).toBe(false);
 });

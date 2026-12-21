@@ -327,7 +327,15 @@ export function startLiveEdit(): void {
       focusable.add(next);
     }
     if (hovered === old) hovered = next;
+    // Focus on the old section, or on something inside it, would be dropped by
+    // the swap; move it to the new one. Focus elsewhere (the admin's form is in
+    // the parent window) is left alone.
+    const hadFocus = old.contains(document.activeElement);
     old.replaceWith(next);
+    if (hadFocus) {
+      if (next.tabIndex < 0) next.tabIndex = -1;
+      next.focus({ preventScroll: true });
+    }
     redraw();
   }
 

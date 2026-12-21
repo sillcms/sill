@@ -1,7 +1,10 @@
 import type { EntryInput } from '../entries';
 import { PROTOCOL, VERSION } from './liveEditProtocol';
 
-const keyOf = (block: object) => ('_key' in block && typeof block._key === 'string' && block._key !== '' ? block._key : null);
+// The page refuses a swap key over this length, so a longer one must reload instead.
+const MAX_KEY = 100;
+const keyOf = (block: object) =>
+  '_key' in block && typeof block._key === 'string' && block._key !== '' && block._key.length <= MAX_KEY ? block._key : null;
 const hidden = (block: object) =>
   'settings' in block && typeof block.settings === 'object' && block.settings !== null && 'hidden' in block.settings && block.settings.hidden === true;
 

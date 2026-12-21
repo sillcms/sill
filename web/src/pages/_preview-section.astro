@@ -6,7 +6,7 @@
 import Section from "../components/Section.astro";
 import { previewEntry } from "../lib/cms";
 import { markLivePreview } from "../lib/editable";
-import { isSection, sectionHidden } from "../lib/sections";
+import { isSection, sectionHidden, sectionIdIsStable } from "../lib/sections";
 
 const token = Astro.params.token ?? "";
 const key = Astro.params.key ?? "";
@@ -26,7 +26,9 @@ const status = { "ok": 200, "expired": 410, "signed-out": 401, "forbidden": 403,
 const body = preview.state === "ok" ? preview.entry.body : [];
 const index = body.findIndex((block) => block._key === key);
 const block = body[index];
-if (status !== 200 || !block || !isSection(block) || sectionHidden(block)) {
+if (status !== 200 || !block || !isSection(block) || sectionHidden(block) || !sectionIdIsStable(block)) {
+  // A section whose id comes from its place in the body cannot be drawn on its
+  // own with the id the page gave it; the 404 makes the page reload instead.
   return new Response(null, { status: status === 200 ? 404 : status, headers });
 }
 markLivePreview();

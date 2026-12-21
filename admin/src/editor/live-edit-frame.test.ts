@@ -120,6 +120,24 @@ test('a swap redraws that section only: the other sections keep their nodes and 
   expect(now[1]?.getAttribute('tabindex')).toBe('0');
 });
 
+test('a swap keeps keyboard focus on the section that had it, and leaves focus elsewhere alone', async () => {
+  await adminSelect('cards');
+  const old = document.querySelector<HTMLElement>('[data-sill-section="cards"]');
+  old?.focus();
+  expect(document.activeElement).toBe(old);
+  const answer = async () => new Response('<section data-sill-section="cards" data-sill-type="sectionCards"><h2>New</h2></section>');
+  await withFetch(answer, () => adminSwap('cards'));
+  const next = document.querySelector<HTMLElement>('[data-sill-section="cards"]');
+  expect(next).not.toBe(old);
+  expect(document.activeElement).toBe(next);
+  // With focus on another section, the swap does not take it.
+  const other = document.querySelector<HTMLElement>('[data-sill-section="cta"]');
+  other?.focus();
+  expect(document.activeElement).toBe(other);
+  await withFetch(answer, () => adminSwap('cards'));
+  expect(document.activeElement).toBe(other);
+});
+
 test('a swap that fails on the network, with a 4xx or without the section, asks the admin to reload', async () => {
   const before = [...document.querySelectorAll('[data-sill-section]')];
   await withFetch(() => Promise.reject(new TypeError('offline')), () => adminSwap('hero'));
