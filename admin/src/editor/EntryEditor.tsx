@@ -596,7 +596,9 @@ export function EntryEditor({
 
   function chooseView(next: EditorView) {
     writeView(session.data?.id, next);
-    setChosenView(next);
+    flushSync(() => setChosenView(next));
+    // The selection carries over: bring its card into view in the new layout.
+    edRef.current?.querySelector('.sec-host[data-selected]')?.scrollIntoView({ block: 'start' });
   }
 
   function togglePanel(open: boolean) {

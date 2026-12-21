@@ -2092,6 +2092,11 @@ button.ed-seo-check:focus-visible {
   outline-offset: 2px;
 }
 
+/* Room for the top bar and the sticky toolbar when a view switch scrolls to it. */
+.ed .sec-host[data-selected] {
+  scroll-margin-block-start: 128px;
+}
+
 .ed[data-view='visual'] {
   flex-wrap: nowrap;
 }
