@@ -1,11 +1,13 @@
 // The live preview's edit layer talks to the admin only through these
 // messages. Both sides check the sender's origin and the message shape and
 // drop anything else; admin/src/editor/liveEditProtocol.ts is the admin's copy.
+// Every frame message carries the token from the frame's address, which the
+// admin checks.
 
 export const PROTOCOL = "live-edit";
 export const VERSION = 1;
 
-export const ACTIONS = ["up", "down", "duplicate", "hide", "show", "delete", "add-before", "add-after"] as const;
+export const ACTIONS = ["up", "down", "duplicate", "hide", "delete", "add-before", "add-after"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** What the admin sends: the section to draw as selected, and whether editing is on. */
@@ -33,6 +35,11 @@ export function adminOriginFrom(hash: string): string | null {
   }
 }
 
+/** The token in the frame's address hash, or null when it is missing or malformed. */
+export function tokenFrom(hash: string): string | null {
+  return /(?:^#|&)sill-token=([0-9a-f]{32})(?:&|$)/.exec(hash)?.[1] ?? null;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
@@ -51,6 +58,6 @@ export function parseAdminMessage(
   return { type: "select", key: d.key, edit: d.edit };
 }
 
-export function frameMessage(message: FrameMessage): Record<string, unknown> {
-  return { sill: PROTOCOL, v: VERSION, ...message };
+export function frameMessage(message: FrameMessage, token: string): Record<string, unknown> {
+  return { sill: PROTOCOL, v: VERSION, token, ...message };
 }

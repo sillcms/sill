@@ -3,7 +3,7 @@
 // lines. It is drawn in one custom element with a shadow root, so the theme's
 // CSS and this layer cannot change each other, and it stays passive until the
 // admin turns editing on.
-import { adminOriginFrom, frameMessage, parseAdminMessage, type Action, type FrameMessage } from "./live-edit-protocol";
+import { adminOriginFrom, frameMessage, parseAdminMessage, tokenFrom, type Action, type FrameMessage } from "./live-edit-protocol";
 
 const SECTION = "[data-sill-section]";
 const FIELD = "[data-sill-field]";
@@ -69,9 +69,10 @@ const MENU: { action: Action; label: string; d: string }[] = [
 
 export function startLiveEdit(): void {
   const admin = adminOriginFrom(location.hash);
-  if (!admin || window.parent === window) return;
+  const token = tokenFrom(location.hash);
+  if (!admin || !token || window.parent === window) return;
   const parent = window.parent;
-  const post = (message: FrameMessage) => parent.postMessage(frameMessage(message), admin);
+  const post = (message: FrameMessage) => parent.postMessage(frameMessage(message, token), admin);
 
   const host = document.createElement("sill-live-edit");
   const root = host.attachShadow({ mode: "open" });

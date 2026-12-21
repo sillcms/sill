@@ -96,7 +96,7 @@ function served(): string | null {
 
 // The frame: a document shows what the API served when it loaded. A good
 // document listens for reload requests; an error page has no script.
-type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean; messages: unknown[] };
+type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean; messages: unknown[]; src: string };
 let frame: Frame;
 let host: HTMLDivElement;
 let root: Root;
@@ -145,6 +145,7 @@ function wireFrame() {
   el.setAttribute = (name: string, value: string) => {
     if (name === 'src') {
       frame.hardReloads++;
+      frame.src = value;
       queueMicrotask(() => loaded(served()));
       return;
     }
@@ -173,7 +174,7 @@ beforeEach(() => {
     clearInterval: clear,
   });
   server = { title: null, revision: Number.NEGATIVE_INFINITY, expires: 0, hold: null, sends: [], tooLarge: new Set() };
-  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false, messages: [] };
+  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false, messages: [], src: '' };
   globalThis.fetch = Object.assign(
     async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body: { title: string } = JSON.parse(String(init?.body));
@@ -322,10 +323,16 @@ test('a frame that loaded an error page with no listener recovers and draws late
 
 // ---- the edit layer's messages (#783) -------------------------------------------------
 
-// A message from the frame. The test frame is about:blank, whose origin is "null".
-async function fromFrame(data: unknown, origin = 'null', source: unknown = iframe().contentWindow) {
+// The token in the frame's current address.
+function token(): string {
+  return /sill-token=([0-9a-f]{32})/.exec(frame.src || iframe().getAttribute('src') || '')?.[1] ?? '';
+}
+
+// A message from the frame, carrying the current token unless the data names
+// one. The test frame is about:blank, whose origin is "null".
+async function fromFrame(data: object, origin = 'null', source: unknown = iframe().contentWindow) {
   await act(async () => {
-    const event = new MessageEvent('message', { data, origin });
+    const event = new MessageEvent('message', { data: { token: token(), ...data }, origin });
     Object.defineProperty(event, 'source', { value: source });
     window.dispatchEvent(event);
     await flush();
@@ -371,6 +378,7 @@ test('a message from another origin or window, or with an unknown type or versio
 
 test('with Edit off the page is told to stop editing and its selects are ignored', async () => {
   const commands = await openEditable(true);
+  await fromFrame(ready);
   const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
   if (!edit) throw new Error('no Edit switch');
   await act(async () => {
@@ -380,6 +388,83 @@ test('with Edit off the page is told to stop editing and its selects are ignored
   expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false });
   await fromFrame(select);
   expect(commands).toEqual([]);
+});
+
+test('a frame message without the token, or with a wrong one, changes nothing and gets no reply', async () => {
+  const commands = await openEditable(true);
+  expect(token()).toMatch(/^[0-9a-f]{32}$/);
+  const action = { sill: 'live-edit', v: 1, type: 'action', action: 'delete', key: 'cards' };
+  for (const wrong of [undefined, null, '', 'f'.repeat(32), token().toUpperCase()]) {
+    await fromFrame({ ...ready, token: wrong });
+    await fromFrame({ ...select, token: wrong });
+    await fromFrame({ ...action, token: wrong });
+  }
+  expect(commands).toEqual([]);
+  expect(frame.messages).toEqual([]);
+  await fromFrame(ready);
+  await fromFrame(action);
+  expect(commands).toEqual([{ type: 'action', action: 'delete', key: 'cards' }]);
+});
+
+test('nothing reaches the frame before it proves it holds the token', async () => {
+  const commands = await openEditable(true);
+  const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
+  if (!edit) throw new Error('no Edit switch');
+  await act(async () => {
+    edit.click();
+    await flush();
+  });
+  expect(frame.messages).toEqual([]);
+  await fromFrame(ready);
+  expect(frame.messages).toEqual([{ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false }]);
+  expect(commands).toEqual([]);
+});
+
+test('after the frame loads a page the pane did not ask for, the old token is dead until a new address brings a new one', async () => {
+  const commands = await openEditable(true);
+  const old = token();
+  await fromFrame(ready);
+  const told = frame.messages.length;
+  // A link takes the frame to an outside page: a load the pane did not start.
+  await load('outside page');
+  await fromFrame({ ...ready, token: old });
+  await fromFrame({ ...select, token: old });
+  expect(frame.messages).toHaveLength(told);
+  expect(commands).toEqual([]);
+  // The periodic recheck loads the preview again from a new address.
+  await advance(15_000);
+  expect(frame.hardReloads).toBe(1);
+  expect(token()).toMatch(/^[0-9a-f]{32}$/);
+  expect(token()).not.toBe(old);
+  await fromFrame({ ...ready, token: old });
+  await fromFrame({ ...select, token: old });
+  expect(frame.messages).toHaveLength(told);
+  expect(commands).toEqual([]);
+  await fromFrame(ready);
+  await fromFrame(select);
+  expect(commands).toEqual([{ type: 'select', key: 'cards', field: 'cards.1.title' }]);
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: 'cards', edit: true });
+});
+
+test('a frame that reloads in place keeps its token but must prove itself again', async () => {
+  const commands = await openEditable(true);
+  const kept = token();
+  await fromFrame(ready);
+  await render(() => draft('v2'), 1, { editable: true, onLiveEdit: (c) => commands.push(c) > 0 });
+  await advance(1000);
+  expect(frame.shown).toBe('v2');
+  expect(frame.hardReloads).toBe(0);
+  const told = frame.messages.length;
+  const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
+  if (!edit) throw new Error('no Edit switch');
+  await act(async () => {
+    edit.click();
+    await flush();
+  });
+  expect(frame.messages).toHaveLength(told);
+  expect(token()).toBe(kept);
+  await fromFrame(ready);
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false });
 });
 
 const escape = (init: KeyboardEventInit = {}) => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });

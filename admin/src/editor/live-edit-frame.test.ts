@@ -7,10 +7,11 @@ import { startLiveEdit } from '../../../web/src/scripts/live-edit';
 // parent window is a stub admin.
 
 const ORIGIN = 'http://localhost';
+const TOKEN = '0123456789abcdef0123456789abcdef';
 const posts: unknown[] = [];
 const fakeParent = { postMessage: (m: unknown) => posts.push(m) };
 Object.defineProperty(window, 'parent', { configurable: true, value: fakeParent });
-Object.defineProperty(location, 'hash', { configurable: true, value: `#sill-admin=${encodeURIComponent(ORIGIN)}` });
+Object.defineProperty(location, 'hash', { configurable: true, value: `#sill-admin=${encodeURIComponent(ORIGIN)}&sill-token=${TOKEN}` });
 if (!('ResizeObserver' in globalThis)) {
   class Stub {
     observe() {}
@@ -61,4 +62,9 @@ test('the layer leaves no style attribute on any element', async () => {
   expect(document.querySelectorAll('[style]')).toHaveLength(0);
   expect(root().querySelectorAll('[style]')).toHaveLength(0);
   expect(root().adoptedStyleSheets.length).toBeGreaterThan(1);
+});
+
+test('every message the layer sends carries the token', () => {
+  expect(posts.length).toBeGreaterThan(0);
+  for (const post of posts) expect(post).toMatchObject({ sill: 'live-edit', token: TOKEN });
 });

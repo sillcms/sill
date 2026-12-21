@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adminOriginFrom, frameMessage, parseAdminMessage } from "./live-edit-protocol";
+import { adminOriginFrom, frameMessage, parseAdminMessage, tokenFrom } from "./live-edit-protocol";
 import { fieldName, sectionName } from "./live-edit";
 
 const parent = {};
@@ -43,8 +43,25 @@ describe("adminOriginFrom", () => {
   });
 });
 
-test("frame messages carry the protocol name and version", () => {
-  expect(frameMessage({ type: "action", action: "up", key: "hero" })).toEqual({ sill: "live-edit", v: 1, type: "action", action: "up", key: "hero" });
+const TOKEN = "0123456789abcdef0123456789abcdef";
+
+describe("tokenFrom", () => {
+  test("reads the token from the frame's hash", () => {
+    expect(tokenFrom(`#sill-admin=http%3A%2F%2Flocalhost%3A5173&sill-token=${TOKEN}`)).toBe(TOKEN);
+    expect(tokenFrom(`#sill-token=${TOKEN}&sill-admin=x`)).toBe(TOKEN);
+  });
+
+  test("gives null for a missing or malformed token", () => {
+    expect(tokenFrom("#sill-admin=http%3A%2F%2Flocalhost%3A5173")).toBeNull();
+    expect(tokenFrom("#sill-token=abc")).toBeNull();
+    expect(tokenFrom(`#sill-token=${TOKEN}0`)).toBeNull();
+    expect(tokenFrom(`#sill-token=${TOKEN.toUpperCase()}`)).toBeNull();
+    expect(tokenFrom(`#x-sill-token=${TOKEN}`)).toBeNull();
+  });
+});
+
+test("frame messages carry the protocol name, version and token", () => {
+  expect(frameMessage({ type: "action", action: "up", key: "hero" }, TOKEN)).toEqual({ sill: "live-edit", v: 1, token: TOKEN, type: "action", action: "up", key: "hero" });
 });
 
 test("names read as words", () => {

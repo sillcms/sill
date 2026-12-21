@@ -1,12 +1,13 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
-import { frameOrigin, frameSrc, knownField, parseFrameMessage, selectMessage } from './liveEditProtocol';
+import { frameOrigin, frameSrc, knownField, newToken, parseFrameMessage, selectMessage } from './liveEditProtocol';
 
 const frame = {};
-const expected = { origin: 'https://site.example', source: frame };
+const TOKEN = '0123456789abcdef0123456789abcdef';
+const expected = { origin: 'https://site.example', source: frame, token: TOKEN };
 const parse = (data: unknown, from: { origin?: string; source?: unknown } = {}) =>
   parseFrameMessage({ origin: from.origin ?? expected.origin, source: from.source ?? frame, data }, expected);
-const msg = (rest: Record<string, unknown>) => ({ sill: 'live-edit', v: 1, ...rest });
+const msg = (rest: Record<string, unknown>) => ({ sill: 'live-edit', v: 1, token: TOKEN, ...rest });
 
 describe('parseFrameMessage', () => {
   test('accepts ready, select and action from the frame', () => {
@@ -19,7 +20,16 @@ describe('parseFrameMessage', () => {
   test('ignores a message from another origin or window', () => {
     expect(parse(msg({ type: 'ready' }), { origin: 'https://evil.example' })).toBeNull();
     expect(parse(msg({ type: 'ready' }), { source: {} })).toBeNull();
-    expect(parseFrameMessage({ origin: expected.origin, source: null, data: msg({ type: 'ready' }) }, { origin: expected.origin, source: null })).toBeNull();
+    expect(parseFrameMessage({ origin: expected.origin, source: null, data: msg({ type: 'ready' }) }, { ...expected, source: null })).toBeNull();
+  });
+
+  test('ignores a message without the current token', () => {
+    const { token: _, ...bare } = msg({ type: 'ready' });
+    expect(parse(bare)).toBeNull();
+    expect(parse(msg({ type: 'ready', token: 'f'.repeat(32) }))).toBeNull();
+    expect(parse(msg({ type: 'ready', token: TOKEN.toUpperCase() }))).toBeNull();
+    expect(parseFrameMessage({ origin: expected.origin, source: frame, data: msg({ type: 'ready' }) }, { ...expected, token: null })).toBeNull();
+    expect(parseFrameMessage({ origin: expected.origin, source: frame, data: msg({ type: 'ready', token: null }) }, { ...expected, token: null })).toBeNull();
   });
 
   test('ignores an unknown protocol, version, type or shape', () => {
@@ -27,6 +37,7 @@ describe('parseFrameMessage', () => {
     expect(parse({ sill: 'other', v: 1, type: 'ready' })).toBeNull();
     expect(parse(msg({ type: 'reload' }))).toBeNull();
     expect(parse(msg({ type: 'action', action: 'publish', key: 'hero' }))).toBeNull();
+    expect(parse(msg({ type: 'action', action: 'show', key: 'hero' }))).toBeNull();
     expect(parse(msg({ type: 'action', action: 'up' }))).toBeNull();
     expect(parse(msg({ type: 'select', key: '' }))).toBeNull();
     expect(parse(msg({ type: 'select', key: 'hero', field: '__proto__.x' }))).toBeNull();
@@ -48,7 +59,15 @@ test('a sandboxed frame without allow-same-origin sends from origin "null"', () 
   expect(frameOrigin('http://localhost:5173/preview/lp_x/', 'allow-scripts')).toBe('null');
 });
 
-test('the frame address carries the admin origin in its hash', () => {
-  expect(frameSrc('https://site.example/preview/lp_x/', 'http://localhost:5173')).toBe('https://site.example/preview/lp_x/#sill-admin=http%3A%2F%2Flocalhost%3A5173');
+test('the frame address carries the admin origin and the token in its hash', () => {
+  expect(frameSrc('https://site.example/preview/lp_x/#old', 'http://localhost:5173', TOKEN)).toBe(
+    `https://site.example/preview/lp_x/#sill-admin=http%3A%2F%2Flocalhost%3A5173&sill-token=${TOKEN}`,
+  );
   expect(selectMessage('hero', true)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: 'hero', edit: true });
+});
+
+test('a token is 128 random bits as hex, new each time', () => {
+  const a = newToken();
+  expect(a).toMatch(/^[0-9a-f]{32}$/);
+  expect(newToken()).not.toBe(a);
 });

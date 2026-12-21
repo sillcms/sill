@@ -1,11 +1,12 @@
 // The messages between the live preview's edit layer and the admin (#783).
 // web/src/scripts/live-edit-protocol.ts is the frame's copy. Both sides check
-// the sender's origin and the message shape and drop anything else.
+// the sender's origin and the message shape and drop anything else. The admin
+// also drops a frame message without the token it put in the frame's address.
 
 export const PROTOCOL = 'live-edit';
 export const VERSION = 1;
 
-export const ACTIONS = ['up', 'down', 'duplicate', 'hide', 'show', 'delete', 'add-before', 'add-after'] as const;
+export const ACTIONS = ['up', 'down', 'duplicate', 'hide', 'delete', 'add-before', 'add-after'] as const;
 export type LiveEditAction = (typeof ACTIONS)[number];
 
 export type FrameMessage =
@@ -19,13 +20,18 @@ const isAction = (v: unknown): v is LiveEditAction => ACTIONS.some((a) => a === 
 const FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*(\.(\d{1,3}|[A-Za-z][A-Za-z0-9]*))*$/;
 
 /**
- * The frame's message, or null when it came from another window or origin, or
- * has another protocol, version, type or shape.
+ * The frame's message, or null when it came from another window or origin,
+ * lacks the current token (null accepts none), or has another protocol,
+ * version, type or shape.
  */
-export function parseFrameMessage(event: { origin: string; source: unknown; data: unknown }, expected: { origin: string; source: unknown }): FrameMessage | null {
+export function parseFrameMessage(
+  event: { origin: string; source: unknown; data: unknown },
+  expected: { origin: string; source: unknown; token: string | null },
+): FrameMessage | null {
   if (expected.source === null || event.origin !== expected.origin || event.source !== expected.source) return null;
   const d = event.data;
   if (!isObj(d) || d.sill !== PROTOCOL || d.v !== VERSION) return null;
+  if (expected.token === null || d.token !== expected.token) return null;
   switch (d.type) {
     case 'ready':
       return { type: 'ready' };
@@ -51,9 +57,18 @@ export function frameOrigin(url: string, sandbox: string): string {
   return sandbox.split(' ').includes('allow-same-origin') ? new URL(url).origin : 'null';
 }
 
-/** The frame's address with the admin's origin in the hash, where the edit layer reads it. */
-export function frameSrc(url: string, adminOrigin: string): string {
-  return `${url.split('#')[0]}#sill-admin=${encodeURIComponent(adminOrigin)}`;
+/**
+ * A new token for the frame's address: 128 random bits as hex. With the site
+ * on the admin's origin the frame has origin "null", as has any page it
+ * navigates to, so only the token tells the loaded preview from such a page.
+ */
+export function newToken(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The frame's address with the admin's origin and the token in the hash, where the edit layer reads them. */
+export function frameSrc(url: string, adminOrigin: string, token: string): string {
+  return `${url.split('#')[0]}#sill-admin=${encodeURIComponent(adminOrigin)}&sill-token=${token}`;
 }
 
 // The fields the site's section renderer marks (web/src/components/Section.astro), per section type.

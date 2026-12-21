@@ -376,8 +376,7 @@ export function SectionLayer({
           duplicate(index, at.pos);
           return true;
         case 'hide':
-        case 'show':
-          setHidden(at.block, at.pos, command.action === 'hide');
+          setHidden(at.block, at.pos, true);
           return true;
         case 'delete':
           askDelete(index, at.block, at.pos);
