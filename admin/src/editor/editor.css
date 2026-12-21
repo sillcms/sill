@@ -1997,6 +1997,13 @@ button.ed-seo-check:focus-visible {
   cursor: default;
 }
 
+/* The bar has one row on a phone, where nobody types on the page. */
+@media (width < 600px) {
+  .ed-live-history {
+    display: none;
+  }
+}
+
 .ed-live-widths {
   display: inline-flex;
   border: 1px solid var(--line);
