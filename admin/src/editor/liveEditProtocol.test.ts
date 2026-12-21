@@ -1,0 +1,54 @@
+/// <reference types="bun" />
+import { describe, expect, test } from 'bun:test';
+import { frameOrigin, frameSrc, knownField, parseFrameMessage, selectMessage } from './liveEditProtocol';
+
+const frame = {};
+const expected = { origin: 'https://site.example', source: frame };
+const parse = (data: unknown, from: { origin?: string; source?: unknown } = {}) =>
+  parseFrameMessage({ origin: from.origin ?? expected.origin, source: from.source ?? frame, data }, expected);
+const msg = (rest: Record<string, unknown>) => ({ sill: 'live-edit', v: 1, ...rest });
+
+describe('parseFrameMessage', () => {
+  test('accepts ready, select and action from the frame', () => {
+    expect(parse(msg({ type: 'ready' }))).toEqual({ type: 'ready' });
+    expect(parse(msg({ type: 'select', key: 'hero', field: 'cards.1.title' }))).toEqual({ type: 'select', key: 'hero', field: 'cards.1.title' });
+    expect(parse(msg({ type: 'select', key: null }))).toEqual({ type: 'select', key: null });
+    expect(parse(msg({ type: 'action', action: 'add-after', key: 'hero' }))).toEqual({ type: 'action', action: 'add-after', key: 'hero' });
+  });
+
+  test('ignores a message from another origin or window', () => {
+    expect(parse(msg({ type: 'ready' }), { origin: 'https://evil.example' })).toBeNull();
+    expect(parse(msg({ type: 'ready' }), { source: {} })).toBeNull();
+    expect(parseFrameMessage({ origin: expected.origin, source: null, data: msg({ type: 'ready' }) }, { origin: expected.origin, source: null })).toBeNull();
+  });
+
+  test('ignores an unknown protocol, version, type or shape', () => {
+    expect(parse(msg({ type: 'ready', v: 2 }))).toBeNull();
+    expect(parse({ sill: 'other', v: 1, type: 'ready' })).toBeNull();
+    expect(parse(msg({ type: 'reload' }))).toBeNull();
+    expect(parse(msg({ type: 'action', action: 'publish', key: 'hero' }))).toBeNull();
+    expect(parse(msg({ type: 'action', action: 'up' }))).toBeNull();
+    expect(parse(msg({ type: 'select', key: '' }))).toBeNull();
+    expect(parse(msg({ type: 'select', key: 'hero', field: '__proto__.x' }))).toBeNull();
+    expect(parse(msg({ type: 'select', key: 'hero', field: 7 }))).toBeNull();
+    expect(parse('sill:live-preview:ack')).toBeNull();
+  });
+});
+
+test('knownField accepts only fields the section type has', () => {
+  expect(knownField('sectionCards', 'cards.0.title')).toBe(true);
+  expect(knownField('sectionCards', 'heading')).toBe(true);
+  expect(knownField('sectionCards', 'quote')).toBe(false);
+  expect(knownField('sectionHero', 'cards.0.title')).toBe(false);
+  expect(knownField('sectionMystery', 'heading')).toBe(false);
+});
+
+test('a sandboxed frame without allow-same-origin sends from origin "null"', () => {
+  expect(frameOrigin('https://site.example/preview/lp_x/', 'allow-scripts allow-same-origin')).toBe('https://site.example');
+  expect(frameOrigin('http://localhost:5173/preview/lp_x/', 'allow-scripts')).toBe('null');
+});
+
+test('the frame address carries the admin origin in its hash', () => {
+  expect(frameSrc('https://site.example/preview/lp_x/', 'http://localhost:5173')).toBe('https://site.example/preview/lp_x/#sill-admin=http%3A%2F%2Flocalhost%3A5173');
+  expect(selectMessage('hero', true)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: 'hero', edit: true });
+});

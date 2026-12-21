@@ -22,6 +22,14 @@ A **Comparison table** card edits its columns and rows like cards: add, move and
 One column may be marked **Highlighted**. Each row has a feature name, an optional note and one cell per column set
 to Yes, No, Partial or Text; moving or removing a column moves or removes its cell in every row.
 
+In the **Live preview**, a click on a section selects it: the page draws a ring with the section's name and the field
+being edited, the section's card scrolls into view and the clicked field takes focus. The ring's menu moves the
+section up or down, duplicates it, hides it on the site or deletes it, with the same result as the card's buttons. An
+**Add section** line between sections opens the section types and inserts the chosen one at that place. Tab moves
+between sections on the page, Enter selects one and Escape clears the selection. To follow a link on the page, hold
+Alt (Option) while clicking, or turn off **Edit** in the preview's bar. A user who may not edit the entry gets the
+preview without any of this.
+
 ## How a section reaches the page
 
 `web/src/components/PortableText.astro` renders a body. When it meets a block whose `_type` starts with `section`, it
@@ -147,6 +155,9 @@ const { block, headingId, styleKey } = Astro.props;
 ```
 
 `editable()` reads a flag the renderer sets for the request, so a component needs no extra prop.
+
+The preview's edit layer reads these marks. A click on a field the section type does not have (a path the editor's
+form has no field for) selects the section without focusing a field in it.
 
 ## Markdown and structured data
 

@@ -890,6 +890,8 @@ export function EntryEditor({
               return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;
             }}
             onClose={() => setLivePreview(false)}
+            editable={session.data ? canEditBody(entry, session.data) : false}
+            onLiveEdit={(command) => bodyEditorRef.current?.liveEdit(command) ?? false}
           />
         )}
 

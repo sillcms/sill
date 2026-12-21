@@ -1,0 +1,296 @@
+// The edit layer of the editor's live preview (#783): hover outlines, the
+// selected section's ring, name, status line and menu, and the add-section
+// lines. It is drawn in one custom element with a shadow root, so the theme's
+// CSS and this layer cannot change each other, and it stays passive until the
+// admin turns editing on.
+import { adminOriginFrom, frameMessage, parseAdminMessage, type Action, type FrameMessage } from "./live-edit-protocol";
+
+const SECTION = "[data-sill-section]";
+const FIELD = "[data-sill-field]";
+
+const NAMES: Record<string, string> = {
+  sectionHero: "Hero",
+  sectionColumns: "Columns",
+  sectionCards: "Cards",
+  sectionCta: "Call to action",
+  sectionFaq: "FAQ",
+  sectionQuote: "Quote",
+  sectionLogos: "Logos",
+  sectionInstall: "Install command",
+  sectionComparison: "Comparison",
+};
+
+/** A section's name for its outline, from its data-sill-type. */
+export function sectionName(type: string | null): string {
+  return (type && NAMES[type]) ?? "Section";
+}
+
+/** A field path as words for the status line: "cards.1.title" reads "Card 2 title". */
+export function fieldName(path: string): string {
+  const parts = path.split(".");
+  const words = parts.map((part, i) => {
+    if (/^\d+$/.test(part)) return String(Number(part) + 1);
+    return /^\d+$/.test(parts[i + 1] ?? "") ? part.replace(/s$/, "") : part;
+  });
+  const text = words.join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+const CSS = `
+:host { all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647; font: 500 12px/1.3 system-ui, sans-serif; }
+[hidden] { display: none !important; }
+.box { position: absolute; top: 0; left: 0; box-sizing: border-box; border-radius: 2px; }
+.hover { outline: 1px dashed #2563eb; outline-offset: -1px; }
+.selected { outline: 2px solid #2563eb; outline-offset: -2px; }
+.tag, .bar { position: absolute; left: 0; bottom: 100%; display: flex; align-items: center; gap: 8px; padding: 4px 8px; color: #fff; background: #2563eb; border-radius: 4px 4px 0 0; white-space: nowrap; }
+.box[data-inside] .tag, .box[data-inside] .bar { bottom: auto; top: 0; border-radius: 0 0 4px 0; }
+.bar { pointer-events: auto; }
+.status { font-weight: 400; opacity: 0.9; }
+[role="toolbar"] { display: flex; gap: 2px; margin-inline-start: 4px; }
+button { all: unset; box-sizing: border-box; display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 4px; color: inherit; cursor: pointer; font: inherit; }
+button:hover { background: rgb(255 255 255 / 0.18); }
+button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+button:disabled { opacity: 0.45; cursor: default; }
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.add { position: absolute; top: 0; left: 0; height: 24px; display: grid; place-items: center end; padding-inline-end: 8px; box-sizing: border-box; pointer-events: auto; opacity: 0; transition: opacity 0.12s; }
+.add::before { content: ""; position: absolute; inset: 11px 0 auto; height: 2px; background: #2563eb; }
+.add:hover, .add:focus-within { opacity: 1; }
+.add button { position: relative; color: #fff; background: #2563eb; border-radius: 12px; padding: 0 10px; }
+@media (prefers-reduced-motion: reduce) { .add { transition: none; } }
+`;
+
+const icon = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const MENU: { action: Action; label: string; d: string }[] = [
+  { action: "up", label: "Move up", d: "M12 19V5M5 12l7-7 7 7" },
+  { action: "down", label: "Move down", d: "M12 5v14M19 12l-7 7-7-7" },
+  { action: "duplicate", label: "Duplicate", d: "M8 8h12v12H8zM16 8V4H4v12h4" },
+  { action: "hide", label: "Hide on site", d: "M3 3l18 18M10.6 5.1A10 10 0 0 1 22 12a17 17 0 0 1-3 3.6M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6" },
+  { action: "delete", label: "Delete", d: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" },
+];
+
+export function startLiveEdit(): void {
+  const admin = adminOriginFrom(location.hash);
+  if (!admin || window.parent === window) return;
+  const parent = window.parent;
+  const post = (message: FrameMessage) => parent.postMessage(frameMessage(message), admin);
+
+  const host = document.createElement("sill-live-edit");
+  const root = host.attachShadow({ mode: "open" });
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(CSS);
+  root.adoptedStyleSheets = [sheet];
+  root.innerHTML = `
+    <div class="box hover" hidden><span class="tag"></span></div>
+    <div class="box selected" hidden>
+      <div class="bar">
+        <span class="name"></span><span class="status" role="status"></span>
+        <div role="toolbar" aria-label="Section actions" focusgroup="toolbar">
+          ${MENU.map((m) => `<button type="button" data-action="${m.action}" aria-label="${m.label}" title="${m.label}">${icon(m.d)}</button>`).join("")}
+        </div>
+      </div>
+    </div>
+    <div class="adds"></div>`;
+  const q = <T extends Element>(selector: string) => {
+    const el = root.querySelector<T>(selector);
+    if (!el) throw new Error(selector);
+    return el;
+  };
+  const hoverBox = q<HTMLElement>(".hover");
+  const hoverTag = q<HTMLElement>(".tag");
+  const selectedBox = q<HTMLElement>(".selected");
+  const nameEl = q<HTMLElement>(".name");
+  const statusEl = q<HTMLElement>(".status");
+  const toolbar = q<HTMLElement>("[role=toolbar]");
+  const adds = q<HTMLElement>(".adds");
+  const buttons = [...toolbar.querySelectorAll<HTMLButtonElement>("button")];
+
+  let edit = false;
+  let selected: string | null = null;
+  let hovered: Element | null = null;
+  // The field last clicked, named in the status line while its section stays selected.
+  let clicked: { key: string; field: string } | null = null;
+  // The sections this layer made focusable, so turning editing off undoes only that.
+  const focusable = new Set<Element>();
+
+  const sections = () => [...document.querySelectorAll<HTMLElement>(SECTION)];
+  const keyOf = (el: Element) => el.getAttribute("data-sill-section") ?? "";
+  const find = (key: string | null) => (key === null ? undefined : sections().find((s) => keyOf(s) === key));
+
+  function place(box: HTMLElement, rect: DOMRect) {
+    box.style.translate = `${rect.left}px ${rect.top}px`;
+    box.style.width = `${rect.width}px`;
+    box.style.height = `${rect.height}px`;
+    // A section at the top of the view keeps its label inside the ring.
+    box.toggleAttribute("data-inside", rect.top < 32);
+  }
+
+  function addLine(key: string, where: "add-before" | "add-after") {
+    const line = document.createElement("div");
+    line.className = "add";
+    line.dataset.key = key;
+    line.dataset.where = where;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Add section";
+    button.addEventListener("click", () => post({ type: "action", action: where, key }));
+    line.append(button);
+    return line;
+  }
+
+  function buildAdds() {
+    const list = edit ? sections() : [];
+    const lines = list.map((s) => addLine(keyOf(s), "add-after"));
+    const first = list[0];
+    if (first) lines.unshift(addLine(keyOf(first), "add-before"));
+    adds.replaceChildren(...lines);
+  }
+
+  function draw() {
+    const hover = edit && hovered && keyOf(hovered) !== selected ? hovered : null;
+    hoverBox.hidden = !hover;
+    if (hover) {
+      place(hoverBox, hover.getBoundingClientRect());
+      hoverTag.textContent = sectionName(hover.getAttribute("data-sill-type"));
+    }
+    const list = sections();
+    const current = edit ? find(selected) : undefined;
+    selectedBox.hidden = !current;
+    if (current) {
+      place(selectedBox, current.getBoundingClientRect());
+      nameEl.textContent = sectionName(current.getAttribute("data-sill-type"));
+      statusEl.textContent = clicked && clicked.key === selected ? `Editing ${fieldName(clicked.field).toLowerCase()}` : "Editing in the side panel";
+      const at = list.indexOf(current);
+      for (const b of buttons) {
+        if (b.dataset.action === "up") b.disabled = at === 0;
+        if (b.dataset.action === "down") b.disabled = at === list.length - 1;
+      }
+    }
+    for (const line of adds.querySelectorAll<HTMLElement>(".add")) {
+      const section = find(line.dataset.key ?? null);
+      if (!section) continue;
+      const rect = section.getBoundingClientRect();
+      const y = line.dataset.where === "add-before" ? rect.top : rect.bottom;
+      line.style.translate = `${rect.left}px ${y - 12}px`;
+      line.style.width = `${rect.width}px`;
+    }
+  }
+
+  let frame = 0;
+  const redraw = () => {
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      draw();
+    });
+  };
+
+  function setEdit(on: boolean) {
+    if (on === edit) return;
+    edit = on;
+    if (on) {
+      for (const s of sections()) {
+        if (s.hasAttribute("tabindex")) continue;
+        s.tabIndex = 0;
+        focusable.add(s);
+      }
+    } else {
+      for (const s of focusable) s.removeAttribute("tabindex");
+      focusable.clear();
+      hovered = null;
+    }
+    buildAdds();
+    redraw();
+  }
+
+  function select(section: Element, field: string | undefined) {
+    const key = keyOf(section);
+    clicked = field ? { key, field } : null;
+    post(field ? { type: "select", key, field } : { type: "select", key });
+  }
+
+  // A roving tab stop for the menu where the browser has no focusgroup.
+  if (!("focusGroup" in HTMLElement.prototype)) {
+    buttons.forEach((b, i) => (b.tabIndex = i === 0 ? 0 : -1));
+    toolbar.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!step) return;
+      const enabled = buttons.filter((b) => !b.disabled);
+      const active = root.activeElement;
+      const at = enabled.findIndex((b) => b === active);
+      const next = enabled[(at + step + enabled.length) % enabled.length];
+      if (!next) return;
+      e.preventDefault();
+      for (const b of buttons) b.tabIndex = b === next ? 0 : -1;
+      next.focus();
+    });
+  }
+  toolbar.addEventListener("click", (e) => {
+    const button = e.target instanceof Element ? e.target.closest("button") : null;
+    const action = MENU.find((m) => m.action === button?.dataset.action)?.action;
+    if (action && selected !== null) post({ type: "action", action, key: selected });
+  });
+
+  // Capture runs before the theme's own handlers, so a click on a link inside a
+  // section selects it instead of leaving the page. Alt (Option) or Edit off
+  // lets the click through.
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!edit || !(e.target instanceof Element)) return;
+      if (e.altKey) {
+        // Browsers download a link on Alt (Option) click, so the layer follows it.
+        const link = e.target.closest("a[href]");
+        if (link instanceof HTMLAnchorElement) {
+          e.preventDefault();
+          location.assign(link.href);
+        }
+        return;
+      }
+      const section = e.target.closest(SECTION);
+      if (!section) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const field = e.target.closest(FIELD);
+      select(section, field && section.contains(field) ? (field.getAttribute("data-sill-field") ?? undefined) : undefined);
+    },
+    true,
+  );
+  document.addEventListener("keydown", (e) => {
+    if (!edit) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (e.key === "Enter" && target?.matches(SECTION)) {
+      e.preventDefault();
+      select(target, undefined);
+    } else if (e.key === "Escape" && selected !== null) {
+      selected = null;
+      clicked = null;
+      post({ type: "select", key: null });
+      redraw();
+    }
+  });
+  const hoverOn = (e: Event) => {
+    if (e instanceof MouseEvent && e.altKey) hovered = null;
+    else hovered = e.target instanceof Element ? e.target.closest(SECTION) : null;
+    redraw();
+  };
+  document.addEventListener("pointerover", hoverOn);
+  document.addEventListener("focusin", hoverOn);
+  document.documentElement.addEventListener("pointerleave", () => {
+    hovered = null;
+    redraw();
+  });
+  addEventListener("scroll", redraw, { passive: true });
+  addEventListener("resize", redraw);
+  new ResizeObserver(redraw).observe(document.body);
+
+  addEventListener("message", (event) => {
+    const message = parseAdminMessage(event, { origin: admin, source: parent });
+    if (!message) return;
+    selected = message.key;
+    if (selected === null) clicked = null;
+    setEdit(message.edit);
+    redraw();
+  });
+
+  document.body.append(host);
+  post({ type: "ready" });
+}

@@ -4,6 +4,8 @@ import { ApiError, errorText } from '../api';
 import type { EntryInput } from '../entries';
 import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
+import { Switch } from '../ui/Choice';
+import { frameOrigin, frameSrc, parseFrameMessage, selectMessage, type FrameMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
 
 const PREVIEW_WIDTHS = [
@@ -50,6 +52,8 @@ export function LivePreview({
   read,
   changes,
   onClose,
+  editable,
+  onLiveEdit,
 }: {
   entryId: string;
   // The fields to draw, or null while the form has an error.
@@ -57,6 +61,10 @@ export function LivePreview({
   // Goes up on every edit.
   changes: number;
   onClose: () => void;
+  // Whether the caller may edit the body; without it the page gets no edit layer.
+  editable: boolean;
+  // Runs a select or action from the page; false when the body has no such section.
+  onLiveEdit: (command: Exclude<FrameMessage, { type: 'ready' }>) => boolean;
 }) {
   // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
@@ -79,11 +87,42 @@ export function LivePreview({
   // The first draft goes at once; later ones wait for typing to pause.
   const sent = useRef(false);
 
+  // The Edit switch: off, links on the page work and nothing is selected.
+  const [edit, setEdit] = useState(true);
+  const editing = editable && edit;
+  // The section the page draws as selected, by its _key.
+  const selectedRef = useRef<string | null>(null);
+  const tellFrame = useEffectEvent(() => {
+    const url = urlRef.current;
+    const frame = frameRef.current?.contentWindow;
+    if (!url || !frame) return;
+    // A frame without an origin of its own can only be reached with "*"; the edit layer checks the sender.
+    const origin = frameOrigin(url, frameSandbox(url, window.location.origin));
+    frame.postMessage(selectMessage(editing ? selectedRef.current : null, editing), origin === 'null' ? '*' : origin);
+  });
+  useEffect(() => tellFrame(), [editing]);
+  const fromFrame = useEffectEvent((event: MessageEvent) => {
+    const url = urlRef.current;
+    const source = frameRef.current?.contentWindow ?? null;
+    if (!url) return;
+    const message = parseFrameMessage(event, { origin: frameOrigin(url, frameSandbox(url, window.location.origin)), source });
+    if (!message) return;
+    if (message.type === 'ready') {
+      tellFrame();
+      return;
+    }
+    if (!editing || !onLiveEdit(message)) return;
+    if (message.type === 'select') {
+      selectedRef.current = message.key;
+      tellFrame();
+    }
+  });
+
   useEffect(() => {
     const reloader = createReloader({
       post: () => frameRef.current?.contentWindow?.postMessage(RELOAD_MESSAGE, '*'),
       hardReload: () => {
-        if (frameRef.current && urlRef.current) frameRef.current.setAttribute('src', urlRef.current);
+        if (frameRef.current && urlRef.current) frameRef.current.setAttribute('src', frameSrc(urlRef.current, window.location.origin));
       },
       retryMs: RELOAD_RETRY_MS,
       maxTries: RELOAD_TRIES,
@@ -91,6 +130,7 @@ export function LivePreview({
     reloaderRef.current = reloader;
     const onMessage = (event: MessageEvent) => {
       if (event.data === ACK_MESSAGE && event.source === frameRef.current?.contentWindow) reloader.ack();
+      else fromFrame(event);
     };
     window.addEventListener('message', onMessage);
     const sender = createSender<EntryInput, { url: string }>({
@@ -191,6 +231,11 @@ export function LivePreview({
         <h2 id="live-preview-title" className="ed-live-title">
           Preview
         </h2>
+        {editable && (
+          <Switch checked={edit} onCheckedChange={setEdit}>
+            Edit
+          </Switch>
+        )}
         <div className="ed-live-widths" role="group" aria-label="Preview width">
           {PREVIEW_WIDTHS.map((w) => (
             <button key={w.key} type="button" className="ed-live-width" aria-pressed={width === w.key} onClick={() => setWidth(w.key)}>
@@ -212,7 +257,7 @@ export function LivePreview({
             className="ed-live-frame"
             data-width={width}
             title={`Preview at ${px} px wide`}
-            src={url}
+            src={frameSrc(url, window.location.origin)}
             onLoad={onFrameLoad}
             sandbox={frameSandbox(url, window.location.origin)}
             referrerPolicy="no-referrer"

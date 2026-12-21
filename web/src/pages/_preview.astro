@@ -3,6 +3,7 @@
 // drawn with the active theme. Served only in server mode, at /preview/<token>/.
 // A live preview token (lp_) draws the editor's unsaved fields instead, inside
 // the editor's preview pane.
+import LiveEdit from "../components/LiveEdit.astro";
 import { languages, previewEntry, siteSettings } from "../lib/cms";
 import { markLivePreview } from "../lib/editable";
 import { withGlobals } from "../lib/globals";
@@ -53,6 +54,7 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
     <meta slot="head" name="robots" content="noindex, nofollow" />
     {live && <script slot="head" type="text/javascript" src="/live-preview.js"></script>}
     <EntryTemplate entry={entry} langs={langs} settings={settings} />
+    {live && <LiveEdit />}
   </ThemeLayout>
 ) : preview.state === "expired" ? (
   <ThemeLayout lang={lang} langs={langs} settings={settings}>

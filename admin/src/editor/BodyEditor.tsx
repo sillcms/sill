@@ -25,7 +25,7 @@ import { Select } from '../ui/Select';
 import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor } from './comments';
 import { escapeUnused } from './focus-mode';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
-import { AddSectionMenu, createSectionHosts, SectionLayer } from './SectionEditor';
+import { AddSectionMenu, createSectionHosts, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
 
 export type BodyEditorHandle = {
   focusAt: (pos: number) => void;
@@ -35,6 +35,9 @@ export type BodyEditorHandle = {
   pinKey: (index: number, key: string) => void;
   // Selects an anchor's text in the body; false when it is no longer there.
   selectAnchor: (anchor: ThreadAnchor) => boolean;
+  // Runs a select or action from the live preview's page; false when the
+  // section it names is not in the body, so nothing changed.
+  liveEdit: (command: LiveEditCommand) => boolean;
 };
 
 const CommentMarks = Extension.create({
@@ -89,6 +92,9 @@ export function BodyEditor({
   const [sectionHosts] = useState(createSectionHosts);
   const hosts = useSyncExternalStore(sectionHosts.subscribe, sectionHosts.snapshot);
   const [sectionFocus, setSectionFocus] = useState<number | null>(null);
+  const sectionLayerRef = useRef<SectionLayerHandle>(null);
+  // Where the live preview's add-section line asked for a new section, while its picker is open.
+  const [insertAt, setInsertAt] = useState<number | null>(null);
 
   // useEditor hands each event to the options of the latest render, so these
   // callbacks see the current props and slash state without refs.
@@ -255,6 +261,9 @@ export function BodyEditor({
         editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, range.from, range.to)).scrollIntoView());
         return true;
       },
+      liveEdit(command: LiveEditCommand) {
+        return sectionLayerRef.current?.run(command) ?? false;
+      },
     }),
     [editor],
   );
@@ -372,12 +381,15 @@ export function BodyEditor({
         onFocused={() => setSectionFocus(null)}
         onDeleteRequest={sectionHosts.onDeleteRequest}
         focusAdd={() => wrapRef.current?.querySelector<HTMLElement>('.sec-add')?.focus()}
+        onInsertRequest={setInsertAt}
+        ref={sectionLayerRef}
       />
       {editable && (
         <div className="sec-inserter">
           <AddSectionMenu editor={editor} onAdded={setSectionFocus} />
         </div>
       )}
+      <InsertSectionDialog editor={editor} at={editable ? insertAt : null} onClose={() => setInsertAt(null)} onAdded={setSectionFocus} />
 
       {slash && options.length > 0 && (
         <ul id={menuId} role="listbox" aria-label="Block types" className="slash-menu" style={{ top: slash.top, left: slash.left }}>

@@ -94,7 +94,7 @@ function served(): string | null {
 
 // The frame: a document shows what the API served when it loaded. A good
 // document listens for reload requests; an error page has no script.
-type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean };
+type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean; messages: unknown[] };
 let frame: Frame;
 let host: HTMLDivElement;
 let root: Root;
@@ -127,6 +127,7 @@ function wireFrame() {
   const fakeWindow = {
     postMessage(message: unknown) {
       frame.posts++;
+      if (message !== RELOAD_MESSAGE) frame.messages.push(message);
       if (!frame.listening || message !== RELOAD_MESSAGE) return;
       // Messages arrive later, never during the postMessage call.
       queueMicrotask(() => {
@@ -151,9 +152,9 @@ function wireFrame() {
 
 const draft = (title: string): EntryInput => ({ type: 'page', slug: 'about', lang: 'en', title });
 
-async function render(read: () => EntryInput | null, changes: number) {
+async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown) => boolean } = { editable: false, onLiveEdit: () => false }) {
   await act(async () => {
-    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} />);
+    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} />);
     await flush();
   });
 }
@@ -170,7 +171,7 @@ beforeEach(() => {
     clearInterval: clear,
   });
   server = { title: null, revision: Number.NEGATIVE_INFINITY, expires: 0, hold: null, sends: [], tooLarge: new Set() };
-  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false };
+  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false, messages: [] };
   globalThis.fetch = Object.assign(
     async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body: { title: string } = JSON.parse(String(init?.body));
@@ -315,4 +316,66 @@ test('a frame that loaded an error page with no listener recovers and draws late
   await advance(1000);
   expect(frame.shown).toBe('v3');
   expect(frame.hardReloads).toBe(1);
+});
+
+// ---- the edit layer's messages (#783) -------------------------------------------------
+
+// A message from the frame. The test frame is about:blank, whose origin is "null".
+async function fromFrame(data: unknown, origin = 'null', source: unknown = iframe().contentWindow) {
+  await act(async () => {
+    const event = new MessageEvent('message', { data, origin });
+    Object.defineProperty(event, 'source', { value: source });
+    window.dispatchEvent(event);
+    await flush();
+  });
+}
+const ready = { sill: 'live-edit', v: 1, type: 'ready' };
+const select = { sill: 'live-edit', v: 1, type: 'select', key: 'cards', field: 'cards.1.title' };
+
+async function openEditable(editable: boolean) {
+  const commands: unknown[] = [];
+  await render(() => draft('v1'), 0, { editable, onLiveEdit: (c) => commands.push(c) > 0 });
+  wireFrame();
+  await load();
+  return commands;
+}
+
+test('a user without edit rights gets the preview without the edit layer', async () => {
+  const commands = await openEditable(false);
+  await fromFrame(ready);
+  await fromFrame(select);
+  expect(frame.messages).toEqual([{ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false }]);
+  expect(commands).toEqual([]);
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+});
+
+test('an editor gets the edit layer, and a select from the page reaches the body editor and is echoed', async () => {
+  const commands = await openEditable(true);
+  await fromFrame(ready);
+  await fromFrame(select);
+  expect(commands).toEqual([{ type: 'select', key: 'cards', field: 'cards.1.title' }]);
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: 'cards', edit: true });
+});
+
+test('a message from another origin or window, or with an unknown type or version, is ignored', async () => {
+  const commands = await openEditable(true);
+  await fromFrame(select, 'https://evil.example');
+  await fromFrame(select, 'null', {});
+  await fromFrame({ ...select, v: 2 });
+  await fromFrame({ ...select, type: 'paint' });
+  expect(commands).toEqual([]);
+  expect(frame.messages).toEqual([]);
+});
+
+test('with Edit off the page is told to stop editing and its selects are ignored', async () => {
+  const commands = await openEditable(true);
+  const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
+  if (!edit) throw new Error('no Edit switch');
+  await act(async () => {
+    edit.click();
+    await flush();
+  });
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false });
+  await fromFrame(select);
+  expect(commands).toEqual([]);
 });
