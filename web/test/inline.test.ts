@@ -303,6 +303,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   let serverSectionsHTML = "";
   let speculationRules: string | null = null;
   const previews: { token: string; status: number; cacheControl: string | null; html: string }[] = [];
+  const sections: { path: string; status: number; cacheControl: string | null; allowOrigin: string | null; html: string }[] = [];
   try {
     await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     const response = await fetch(`http://127.0.0.1:${port}/`);
@@ -319,9 +320,26 @@ test("server-rendered and statically built pages contain no inline JavaScript or
         html: await preview.text(),
       });
     }
+    // One section of a live preview's draft, as the sandboxed frame (origin "null") asks for it.
+    for (const path of ["lp_sections/section/hero", "lp_sections/section/nope", "pv_sections/section/hero", "lp_signedout/section/hero"]) {
+      const section = await fetch(`http://127.0.0.1:${port}/preview/${path}/`, { headers: { origin: "null" } });
+      sections.push({ path, status: section.status, cacheControl: section.headers.get("cache-control"), allowOrigin: section.headers.get("access-control-allow-origin"), html: await section.text() });
+    }
   } finally {
     renderer.kill();
   }
+
+  expect(sections.map(({ path, status, cacheControl, allowOrigin }) => [path, status, cacheControl, allowOrigin])).toEqual([
+    ["lp_sections/section/hero", 200, "private, no-store", "null"],
+    ["lp_sections/section/nope", 404, "private, no-store", "null"],
+    ["pv_sections/section/hero", 404, "private, no-store", "null"],
+    ["lp_signedout/section/hero", 401, "private, no-store", "null"],
+  ]);
+  const swapped = sections[0]?.html ?? "";
+  expect(swapped).toContain('data-sill-section="hero"');
+  expect(swapped).toContain('data-sill-field="heading"');
+  expect(swapped).not.toContain('data-sill-section="cards"');
+  expect(swapped).not.toContain("live-edit");
 
   expect(previews.map(({ token, status, cacheControl }) => [token, status, cacheControl])).toEqual([
     ["pv_draft", 200, "private, no-store"],
@@ -353,6 +371,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   problems.push(...inlineHTMLProblems(serverNotFoundHTML, "server 404"));
   problems.push(...inlineHTMLProblems(serverSectionsHTML, "server /sections/"));
   for (const preview of previews) problems.push(...inlineHTMLProblems(preview.html, `server /preview/${preview.token}/`));
+  problems.push(...inlineHTMLProblems(swapped, "server /preview/lp_sections/section/hero/"));
   for (const file of walkFiles(staticOut, ".html")) {
     const label = `static ${relative(staticOut, file).split(sep).join("/")}`;
     problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));

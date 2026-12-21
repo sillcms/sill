@@ -534,3 +534,50 @@ test('Escape on the focused section handle clears the page selection with the si
   await act(async () => panelRoot.unmount());
   panelHost.remove();
 });
+
+// ---- redrawing one section (#784) ---------------------------------------------------------
+
+const hero = (heading: string) => ({ _type: 'sectionHero', _key: 'hero', heading });
+const cta = { _type: 'sectionCta', _key: 'cta', heading: 'Start' };
+const withBody = (body: NonNullable<EntryInput['body']>): EntryInput => ({ ...draft('v1'), body });
+// Reload requests the pane sent; every other post is an edit-layer message.
+const reloads = () => frame.posts - frame.messages.length;
+
+test('a change inside one section asks the page to redraw that section; a reorder or a failed swap reloads', async () => {
+  const edit = { editable: true, onLiveEdit: () => true };
+  await render(() => withBody([hero('Hi'), cta]), 0, edit);
+  wireFrame();
+  await load();
+  await fromFrame(ready);
+
+  await render(() => withBody([hero('Hello'), cta]), 1, edit);
+  await advance(1000);
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'swap', key: 'hero' });
+  expect(reloads()).toBe(0);
+  expect(frame.hardReloads).toBe(0);
+
+  await render(() => withBody([cta, hero('Hello')]), 2, edit);
+  await advance(1000);
+  expect(reloads()).toBe(1);
+  expect(frame.messages.filter((m) => typeof m === 'object' && m !== null && 'type' in m && m.type === 'swap')).toHaveLength(1);
+
+  // The reloaded page proves itself again; its swap then fails.
+  await fromFrame(ready);
+  await render(() => withBody([cta, hero('Hey')]), 3, edit);
+  await advance(1000);
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'swap', key: 'hero' });
+  expect(reloads()).toBe(1);
+  await fromFrame({ sill: 'live-edit', v: 1, type: 'swap-failed', key: 'hero' });
+  expect(reloads()).toBe(2);
+});
+
+test('a frame that has not proven itself is reloaded, not asked to swap', async () => {
+  const edit = { editable: true, onLiveEdit: () => true };
+  await render(() => withBody([hero('Hi'), cta]), 0, edit);
+  wireFrame();
+  await load();
+  await render(() => withBody([hero('Hello'), cta]), 1, edit);
+  await advance(1000);
+  expect(frame.messages).toEqual([]);
+  expect(reloads()).toBe(1);
+});

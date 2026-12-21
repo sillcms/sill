@@ -213,7 +213,7 @@ type Drag = { from: number; slot: number | null };
 type FocusTarget = number | 'add';
 
 // A select or action message from the live preview's edit layer.
-export type LiveEditCommand = Exclude<FrameMessage, { type: 'ready' }>;
+export type LiveEditCommand = Exclude<FrameMessage, { type: 'ready' | 'swap-failed' }>;
 export type SectionLayerHandle = {
   // Runs a command from the page; false when its section is not in the body or the action cannot apply, so nothing changed.
   run: (command: LiveEditCommand) => boolean;

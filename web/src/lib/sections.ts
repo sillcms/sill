@@ -113,6 +113,15 @@ export function sectionId(block: PTBlock, fallback: string): { id: string; ancho
   return { id: `section-${key || fallback}`, anchored: false };
 }
 
+/**
+ * Whether the section's id comes from its anchor or key alone. One with
+ * neither gets an id from its place in the body, which a theme that splits the
+ * body can number differently from a section drawn on its own.
+ */
+export function sectionIdIsStable(block: PTBlock): boolean {
+  return sectionId(block, "").id !== "section-";
+}
+
 export function isObj(value: unknown): value is Obj {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -55,6 +55,38 @@ func TestPreviewIsRenderedEveryTimeAndNeverShared(t *testing.T) {
 	}
 }
 
+func TestPreviewSectionIsRenderedEveryTimeAndNeverShared(t *testing.T) {
+	var paths []string
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, s-maxage=60")
+		w.Header().Set("Access-Control-Allow-Origin", "null")
+		_, _ = w.Write([]byte("<section>Hero</section>"))
+	}), cache, nil)
+
+	path := "/preview/lp_0123456789abcdef/section/hero"
+	for range 2 {
+		status, header, body := request(t, app, http.MethodGet, path, map[string]string{"Origin": "null"})
+		if status != http.StatusOK || string(body) != "<section>Hero</section>" {
+			t.Fatalf("GET %s = %d %q", path, status, body)
+		}
+		if got := header.Get("Cache-Control"); got != "private, no-store" {
+			t.Errorf("Cache-Control = %q, want private, no-store", got)
+		}
+		if got := header.Get("Access-Control-Allow-Origin"); got != "null" {
+			t.Errorf("Access-Control-Allow-Origin = %q, want the renderer's", got)
+		}
+	}
+	if len(paths) != 2 || paths[0] != path+"/" {
+		t.Fatalf("renderer asked for %q, want %s/ once per request", paths, path)
+	}
+	if _, ok, _ := cache.Get(t.Context(), path+"/"); ok {
+		t.Fatal("section stored in the page cache")
+	}
+}
+
 func TestPreviewStatesFromTheRenderer(t *testing.T) {
 	status := http.StatusGone
 	app, _ := newTestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

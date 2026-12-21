@@ -96,14 +96,26 @@ func hasCredentials(h *fasthttp.RequestHeader) bool {
 }
 
 // markPreview marks a request whose path the router would send to
-// /preview/:token: Fiber matches routes case-insensitively, ignores trailing
-// slashes and needs a nonempty token with no slash in it.
+// /preview/:token or /preview/:token/section/:key: Fiber matches routes
+// case-insensitively, ignores trailing slashes and needs nonempty parameters
+// with no slash in them.
 func markPreview(c fiber.Ctx) error {
 	path := strings.TrimRight(strings.ToLower(c.Path()), "/")
-	if token, ok := strings.CutPrefix(path, "/preview/"); ok && token != "" && !strings.Contains(token, "/") {
+	if rest, ok := strings.CutPrefix(path, "/preview/"); ok && previewParams(rest) {
 		c.RequestCtx().SetUserValue(privateRequestKey, true)
 	}
 	return c.Next()
+}
+
+func previewParams(rest string) bool {
+	parts := strings.Split(rest, "/")
+	switch len(parts) {
+	case 1:
+		return parts[0] != ""
+	case 3:
+		return parts[0] != "" && parts[1] == "section" && parts[2] != ""
+	}
+	return false
 }
 
 // privateRequest reports whether the request is private. The page cache must
