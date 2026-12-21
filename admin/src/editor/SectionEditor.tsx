@@ -40,6 +40,7 @@ import {
   rowsForColumns,
   type Json,
   liftedText,
+  MAX_SECTION_LABEL,
   list,
   movedText,
   moveSection,
@@ -637,7 +638,19 @@ export function SectionCard({
       </div>
       <div className="sec-main">
         <div id={`${id}-body`} className="sec-body" hidden={collapsed}>
-          {!collapsed && <SectionFields block={block} editable={editable} set={set} />}
+          {!collapsed && (
+            <>
+              <TextField
+                label="Label"
+                value={block.label}
+                editable={editable}
+                max={MAX_SECTION_LABEL}
+                description="A short line shown above the heading, such as “How it works”."
+                onChange={(v) => set({ label: v === '' ? undefined : v })}
+              />
+              <SectionFields block={block} editable={editable} set={set} />
+            </>
+          )}
         </div>
         {editable && settingsOpen && (
           <aside ref={settingsRef} id={`${id}-settings`} className="sec-settings" aria-label={`${label} settings`}>
@@ -724,12 +737,30 @@ function SettingsFields({
 
 type Patch = (patch: Json) => void;
 
-function TextField({ label, value, onChange, editable, long, required, max }: { label: string; value: unknown; onChange: (v: string) => void; editable: boolean; long?: boolean; required?: boolean; max?: number }) {
+function TextField({
+  label,
+  value,
+  onChange,
+  editable,
+  long,
+  required,
+  max,
+  description,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (v: string) => void;
+  editable: boolean;
+  long?: boolean;
+  required?: boolean;
+  max?: number;
+  description?: string;
+}) {
   const text = str(value);
   const tooLong = max !== undefined && editable && [...text].length > max;
   const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : undefined;
   return (
-    <Field label={label} error={error}>
+    <Field label={label} description={description} error={error}>
       {long ? (
         <Textarea rows={2} value={text} readOnly={!editable} onChange={(e) => onChange(e.target.value)} />
       ) : (

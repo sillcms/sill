@@ -383,6 +383,8 @@ same way and edited with the same capabilities (`entries:edit_own` or `entries:e
 - `settings`? object: `background`? one of `default`, `muted`, `accent`, `dark`; `spacing`? one of `none`, `small`,
   `medium`, `large`; `width`? one of `narrow`, `normal`, `wide`, `full`; `anchorId`? a letter followed by at most 63
   letters, digits, `-` or `_`; `hidden`? boolean, true to keep the section off the site.
+- `label`? string, the short line shown above the section's heading, at most 80 characters after trimming. It is
+  translated with the section; a longer one is a `422` at `body[i].label`.
 - `collapsed`? boolean, the section's state in the editor. The site never reads it.
 
 In the shapes below, an image object has the image block's fields without `_type`, and a button is

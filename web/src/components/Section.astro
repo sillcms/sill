@@ -5,7 +5,7 @@ import type { PTBlock } from "../lib/cms";
 import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import { isStaticOutput } from "../lib/mode";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, text } from "../lib/sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, sectionLabel, text } from "../lib/sections";
 import CmsImage from "./CmsImage.astro";
 import InstallCommands from "./InstallCommands.astro";
 import PortableText from "./PortableText.astro";
@@ -30,6 +30,7 @@ const type = block._type;
 const { id, anchored } = sectionId(block, position);
 const headingId = `${id}-heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
+const kicker = sectionLabel(block);
 const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command" };
 const classes = sectionClasses(block);
 const actions = buttons(block);
@@ -59,6 +60,7 @@ const label = heading ? undefined : labels[type];
       {type === "sectionHero" && (
         <>
           <div class="cms-hero-copy">
+            {kicker && <p class="cms-section-label">{kicker}</p>}
             <h2 id={headingId}>{heading}</h2>
             {text(block.subheading).trim() && <p class="cms-hero-subheading">{text(block.subheading)}</p>}
             {actions.length > 0 && (
@@ -74,6 +76,7 @@ const label = heading ? undefined : labels[type];
           )}
         </>
       )}
+      {type !== "sectionHero" && kicker && <p class="cms-section-label">{kicker}</p>}
       {type !== "sectionHero" && type !== "sectionCta" && heading && <h2 id={headingId}>{heading}</h2>}
       {type === "sectionColumns" && (
         <div class="cms-columns">

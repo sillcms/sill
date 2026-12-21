@@ -35,6 +35,10 @@ func TestSectionSchemas(t *testing.T) {
 		{"anchor too long", `{"_type":"sectionQuote","quote":"q","settings":{"anchorId":"a` + strings.Repeat("b", 64) + `"}}`, "body[0].settings.anchorId", false},
 		{"hidden string", `{"_type":"sectionQuote","quote":"q","settings":{"hidden":"yes"}}`, "body[0].settings.hidden", false},
 		{"collapsed string", `{"_type":"sectionQuote","quote":"q","collapsed":"no"}`, "body[0].collapsed", false},
+		{"label", `{"_type":"sectionCards","label":"Why Sill","cards":[` + cards(2) + `]}`, "", true},
+		{"label at limit after trim", `{"_type":"sectionQuote","quote":"q","label":"  ` + strings.Repeat("é", MaxSectionLabel) + `  "}`, "", true},
+		{"label too long", `{"_type":"sectionQuote","quote":"q","label":"` + strings.Repeat("a", MaxSectionLabel+1) + `"}`, "body[0].label", false},
+		{"label not string", `{"_type":"sectionQuote","quote":"q","label":1}`, "body[0].label", false},
 
 		{"hero", `{"_type":"sectionHero","heading":"Hi","subheading":"s","image":` + img + `,"buttons":[` + btn + `,` + btn + `],"alignment":"center"}`, "", true},
 		{"hero no heading", `{"_type":"sectionHero","heading":" "}`, "body[0].heading", false},
@@ -257,6 +261,7 @@ func TestParagraphProgressCountsSections(t *testing.T) {
 
 func TestParagraphProgressSeesAltTextButtonsAndIgnoresUnknownFields(t *testing.T) {
 	logos := `{"_type":"sectionLogos","logos":[{"src":"/media/a.png","alt":"Acme","width":1,"height":1}]%s}`
+	labelled := `{"_type":"sectionQuote","quote":"Q","label":"%s"}`
 	hero := `{"_type":"sectionHero","heading":"Hi","buttons":[{"text":"%s","href":"/"}]}`
 	for _, tc := range []struct {
 		name, source, translation string
@@ -264,6 +269,7 @@ func TestParagraphProgressSeesAltTextButtonsAndIgnoresUnknownFields(t *testing.T
 	}{
 		{"alt text only", fmt.Sprintf(logos, ""), strings.Replace(fmt.Sprintf(logos, ""), "Acme", "Acmé", 1), 1},
 		{"button label only", fmt.Sprintf(hero, "Go"), fmt.Sprintf(hero, "Ir"), 1},
+		{"section label only", fmt.Sprintf(labelled, "Why"), fmt.Sprintf(labelled, "Por qué"), 1},
 		{"unknown field only", fmt.Sprintf(logos, ""), fmt.Sprintf(logos, `,"text":"changed"`), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

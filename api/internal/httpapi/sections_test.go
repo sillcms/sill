@@ -86,9 +86,9 @@ func TestEntrySectionsThroughAdminAPI(t *testing.T) {
 		return decodeData[content.Entry](t, raw).Body
 	}
 
-	// 1 and 4: a hero with an image, and a section with a future version and
+	// 1 and 4: a hero with a label and an image, and a section with a future version and
 	// a field this version does not know, come back as sent.
-	first := `[{"_type":"sectionHero","_key":"h1","heading":"Welcome","image":{"src":"/media/hero.png","alt":"Hero","width":1200,"height":600},"collapsed":true,"settings":{"background":"dark","anchorId":"top"}},` +
+	first := `[{"_type":"sectionHero","_key":"h1","label":"Why Sill","heading":"Welcome","image":{"src":"/media/hero.png","alt":"Hero","width":1200,"height":600},"collapsed":true,"settings":{"background":"dark","anchorId":"top"}},` +
 		`{"_type":"sectionQuote","_key":"q1","schemaVersion":99,"quote":"Future","attribution":{"org":"Acme"}},` +
 		`{"_type":"sectionFaq","_key":"f1","items":[{"question":"First question?","answer":[{"_type":"block","children":[{"_type":"span","text":"Yes"}]}]}]}]`
 	status, raw = save(first)
@@ -107,6 +107,7 @@ func TestEntrySectionsThroughAdminAPI(t *testing.T) {
 		"nested hero":      {`[{"_type":"sectionColumns","columns":[` + col + `,{"blocks":[{"_type":"sectionHero","heading":"H"}]}]}]`, "body[0].columns[1].blocks[0]._type"},
 		"long command":     {`[{"_type":"sectionInstall","commands":[{"command":"` + strings.Repeat("x", content.MaxInstallCommand+1) + `"}]}]`, "body[0].commands[0].command"},
 		"two-line command": {`[{"_type":"sectionInstall","commands":[{"label":"A","command":"a"},{"command":"a\nb"}]}]`, "body[0].commands[1].command"},
+		"long label":       {`[{"_type":"sectionQuote","quote":"q","label":"` + strings.Repeat("x", content.MaxSectionLabel+1) + `"}]`, "body[0].label"},
 		"six commands":     {`[{"_type":"sectionInstall","commands":[` + strings.TrimSuffix(strings.Repeat(`{"command":"x"},`, 6), ",") + `]}]`, "body[0].commands"},
 		// #751: seven comparison columns, a 121-character cell, an unknown cell value.
 		"seven comparison columns": {`[{"_type":"sectionComparison","heading":"H","columns":[` + strings.TrimSuffix(strings.Repeat(`{"heading":"C"},`, 7), ",") + `]}]`, "body[0].columns"},

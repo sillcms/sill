@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, visibleBlocks } from "./sections";
+import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionLabel, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -167,4 +167,11 @@ test("a comparison without rows, or hidden, writes nothing", () => {
 test("a comparison table highlights at most one column", () => {
   const table = comparisonTable(comparison([]));
   expect(table.columns.map((column) => column.highlighted)).toEqual([true, false, false]);
+});
+
+test("a section's label is trimmed onto one line and reads above its heading in Markdown", () => {
+  const cards: PTBlock = { _type: "sectionCards", label: "  Why\n Sill ", heading: "Built for teams", cards: [{ title: "A" }, { title: "B" }] };
+  expect(sectionLabel(cards)).toBe("Why Sill");
+  expect(sectionLabel({ _type: "sectionCards", label: 3 })).toBe("");
+  expect(portableTextMarkdown([cards])).toStartWith("Why Sill\n\n## Built for teams");
 });

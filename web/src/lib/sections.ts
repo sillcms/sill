@@ -60,6 +60,11 @@ export function sectionClasses(block: PTBlock): string[] {
   return classes;
 }
 
+/** The label shown above the section's heading, or "" for none. */
+export function sectionLabel(block: PTBlock): string {
+  return text(block.label).replace(/\s+/g, " ").trim();
+}
+
 /** The section's id: its anchor id when valid, else one made from its key or position. */
 export function sectionId(block: PTBlock, fallback: string): { id: string; anchored: boolean } {
   const anchor = settingsOf(block).anchorId;

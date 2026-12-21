@@ -14,6 +14,10 @@ stored with the section (`collapsed`) so it survives a reload; the site ignores 
 spacing, width, anchor id and **Hide on site**. Deleting a section that holds content asks first, and the toast's Undo
 puts it back. A user who may read the entry but not edit it sees the sections without these controls.
 
+Every section has an optional **Label** field above its heading: the short line a design shows above the heading,
+such as "Why Sill" or "How it works". It is saved as `label`, at most 80 characters, and is translated with the
+section.
+
 A **Comparison table** card edits its columns and rows like cards: add, move and remove each with its own buttons.
 One column may be marked **Highlighted**. Each row has a feature name, an optional note and one cell per column set
 to Yes, No, Partial or Text; moving or removing a column moves or removes its cell in every row.
@@ -31,6 +35,8 @@ hands it to `web/src/components/Section.astro`, which writes one `<section>` per
   `<caption>`, read by screen readers only, repeats the section's `<h2>`, which stays in view while the table scrolls. Yes, no and partial show an icon and carry the words "Yes", "No" or "Partial" for screen
   readers. The table scrolls sideways inside its own focusable wrapper (`role="region"`, named by the caption), so a
   narrow screen never scrolls the page. A comparison without rows renders nothing.
+- A section's label renders as `<p class="cms-section-label">` just above its heading, trimmed onto one line. A
+  theme reads it like any other field (`sectionLabel(block)` in `web/src/lib/sections.ts`).
 - Column blocks render like body blocks. Imported HTML and nested sections in a column never render.
 - A section marked hidden on the site renders nothing. The public API already leaves it out, so it is not in the page,
   the Markdown copy or search.
@@ -82,7 +88,7 @@ Keep it a `.css` file: `web/test/inline.test.ts` fails on a `<style>` element or
 
 ## Markdown and structured data
 
-The Markdown copy writes each visible section in order as plain Markdown: headings for section headings and card
+The Markdown copy writes each visible section in order as plain Markdown: its label as a paragraph, headings for section headings and card
 titles, links for buttons, a `###` heading per FAQ question followed by its answer, a block quote with the name and
 role, a list of logo names, each install command as a fenced code block under its label, and a Markdown table per
 comparison table, rows and columns in the page's order.
