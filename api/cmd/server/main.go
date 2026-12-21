@@ -393,6 +393,7 @@ func main() {
 		Deploys:            notifier,
 		DeployHooks:        hookStore,
 		SiteURL:            cfg.SiteURL,
+		RenderOrigin:       cfg.RenderOriginURL,
 		SiteName:           cfg.SiteName,
 		Media:              mediaStore,
 		MediaMaxBytes:      int64(cfg.MediaMaxMB) << 20,

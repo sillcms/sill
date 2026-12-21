@@ -3750,6 +3750,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/section-styles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the active theme's section styles
+         * @description The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
+         */
+        get: operations["getSectionStyles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/me/preferences": {
         parameters: {
             query?: never;
@@ -14826,6 +14846,50 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    getSectionStyles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @description The active theme's key. */
+                            theme: string;
+                            /** @description Styles by section _type; a type with none is left out. */
+                            styles: {
+                                [key: string]: {
+                                    key: string;
+                                    label: string;
+                                    description: string;
+                                }[];
+                            };
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description The renderer could not be reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     getMyPreferences: {

@@ -10,7 +10,7 @@ In the entry editor, **Add section** under the body adds one of the nine types w
 anchor id. Each section is a card whose header bar has a drag handle, move up, move down, duplicate, collapse, settings
 and delete. With the keyboard, focus the handle, press Space to lift the section, the arrow keys to move it and Space to
 drop it; Escape puts it back, and a screen reader hears each step. Duplicate gives the copy a new anchor id. Collapse is
-stored with the section (`collapsed`) so it survives a reload; the site ignores it. Settings hold the background,
+stored with the section (`collapsed`) so it survives a reload; the site ignores it. Settings hold the style, background,
 spacing, width, anchor id and **Hide on site**. Deleting a section that holds content asks first, and the toast's Undo
 puts it back. A user who may read the entry but not edit it sees the sections without these controls.
 
@@ -85,6 +85,40 @@ every rule to the theme, since a build bundles every theme's CSS:
 ```
 
 Keep it a `.css` file: `web/test/inline.test.ts` fails on a `<style>` element or a `style` attribute.
+
+## Section styles
+
+A theme can draw one section type in several ways, for example cards as a diagram, a terminal or a tile grid. It
+declares each look in its module (`web/src/themes/<theme>/index.ts`) as `sectionStyles`, by section type:
+
+```ts
+import type { SectionStyles } from "../../lib/sections";
+import DiagramCards from "./DiagramCards.astro";
+
+export const sectionStyles: SectionStyles = {
+  sectionCards: [
+    { key: "diagram", label: "Diagram", description: "The cards as steps joined by arrows.", component: DiagramCards },
+    { key: "tiles", label: "Tiles", description: "Square tiles with the image as background." },
+  ],
+};
+```
+
+A key is 1 to 40 lowercase letters, digits or `-`. Sill's own themes declare none.
+
+In the editor, a section's settings show a **Style** dropdown with **Default** and the active theme's styles for that
+type, each with its description. The choice is stored as `settings.style`. The admin reads the list from
+`GET /api/v1/admin/section-styles`; the API gets it from the renderer's `/section-styles.json`, since only the site
+code knows its theme.
+
+`Section.astro` looks the section's style up in the active theme's `sectionStyles` for the section's type:
+
+- **Declared, with a `component`:** the section keeps its `<section>`, id and classes, adds
+  `cms-section-style-<key>`, and the component draws what is inside it. It receives `block`, `id`, `headingId` and
+  `styleKey`; put `id={headingId}` on its `<h2>`, which names the section.
+- **Declared, without a component:** Sill's default rendering, plus the `cms-section-style-<key>` class for the
+  theme's `sections.css` to style.
+- **Not declared** (the theme dropped it, or the site switched themes): the default look, with no error. The API
+  still accepts the stored key, and the admin shows it as **Not in this theme** until an editor picks another.
 
 ## Markdown and structured data
 

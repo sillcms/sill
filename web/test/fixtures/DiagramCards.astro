@@ -1,0 +1,12 @@
+---
+// A theme's own component for a section style, used by Section.test.ts.
+import type { SectionStyleProps } from "../../src/lib/sections";
+import { objects, text } from "../../src/lib/sections";
+
+type Props = SectionStyleProps;
+const { block, headingId, styleKey } = Astro.props;
+---
+<h2 id={headingId}>{text(block.heading)}</h2>
+<ol class="diagram" data-style={styleKey}>
+  {objects(block.cards).map((card) => <li>{text(card.title)}</li>)}
+</ol>

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionLabel, visibleBlocks } from "./sections";
+import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionLabel, sectionStyle, sectionStylesJson, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -174,4 +174,22 @@ test("a section's label is trimmed onto one line and reads above its heading in 
   expect(sectionLabel(cards)).toBe("Why Sill");
   expect(sectionLabel({ _type: "sectionCards", label: 3 })).toBe("");
   expect(portableTextMarkdown([cards])).toStartWith("Why Sill\n\n## Built for teams");
+});
+
+test("a section's style is the theme's declared style for its type, else none", () => {
+  const styles = { sectionCards: [{ key: "diagram", label: "Diagram", description: "Arrows." }] };
+  const block = (style: unknown, type = "sectionCards"): PTBlock => ({ _type: type, settings: { style } });
+  expect(sectionStyle(block("diagram"), styles)?.label).toBe("Diagram");
+  expect(sectionStyle(block("tiles"), styles)).toBeUndefined();
+  expect(sectionStyle(block("diagram", "sectionFaq"), styles)).toBeUndefined();
+  expect(sectionStyle(block(3), styles)).toBeUndefined();
+  expect(sectionStyle(block("diagram"), undefined)).toBeUndefined();
+});
+
+test("the admin's copy of the styles has keys, labels and descriptions only, for known types", () => {
+  const component = () => null;
+  expect(sectionStylesJson({ sectionCards: [{ key: "diagram", label: "Diagram", description: "Arrows.", component }], sectionFaq: [] })).toEqual({
+    sectionCards: [{ key: "diagram", label: "Diagram", description: "Arrows." }],
+  });
+  expect(sectionStylesJson(undefined)).toEqual({});
 });

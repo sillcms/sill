@@ -78,6 +78,7 @@ var rootFilePaths = map[string]bool{
 	"/llms-full.txt":           true,
 	"/AGENTS.md":               true,
 	"/speculationrules.json":   true,
+	"/section-styles.json":     true,
 	"/.well-known/tdmrep.json": true,
 }
 

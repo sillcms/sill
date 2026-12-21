@@ -62,6 +62,10 @@ var (
 	ctaStyles          = []string{"default", "accent"}
 	comparisonValues   = []string{"yes", "no", "partial", "text"}
 	anchorIDPattern    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+	// SectionStylePattern is a style key a theme declares. Any key that fits is
+	// stored, declared by the active theme or not, so switching themes never
+	// makes a body invalid.
+	SectionStylePattern = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 )
 
 // sectionCommonProblem checks the fields every section carries: the label
@@ -101,6 +105,11 @@ func sectionCommonProblem(b map[string]any) *blockProblem {
 	if raw, present := settings["anchorId"]; present {
 		if id, ok := raw.(string); !ok || !anchorIDPattern.MatchString(id) {
 			return &blockProblem{".settings.anchorId", "anchorId must start with a letter and hold at most 64 letters, digits, - or _"}
+		}
+	}
+	if raw, present := settings["style"]; present {
+		if style, ok := raw.(string); !ok || !SectionStylePattern.MatchString(style) {
+			return &blockProblem{".settings.style", "style must be 1 to 40 lowercase letters, digits or -"}
 		}
 	}
 	if raw, present := settings["hidden"]; present {

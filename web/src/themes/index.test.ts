@@ -64,3 +64,10 @@ test("getTheme reads SITE_THEME and falls back to starter", () => {
     else process.env.SITE_THEME = original;
   }
 });
+
+test("Sill's own themes declare no section styles, and the renderer serves the active theme's", async () => {
+  for (const theme of Object.values(themes)) expect(theme.sectionStyles).toBeUndefined();
+  const { GET } = await import("../pages/section-styles.json");
+  const response = await GET(Object.create(null));
+  expect(await response.json()).toEqual({ theme: "starter", styles: {} });
+});
