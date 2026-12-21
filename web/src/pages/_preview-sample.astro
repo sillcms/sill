@@ -1,0 +1,33 @@
+---
+// One sample section drawn by the active theme, for the admin's section
+// picker (#785). Served only in server mode, at
+// /preview/TOKEN/sample/TYPE/STYLE/, and only for a live preview token
+// that is still good: the sample holds no entry content, but the route stays
+// as private as the preview it belongs to.
+import Section from "../components/Section.astro";
+import { languages, previewEntry, siteSettings } from "../lib/cms";
+import { sampleSection } from "../lib/section-samples";
+import { getTheme } from "../themes";
+
+const token = Astro.params.token ?? "";
+const headers = {
+  "Cache-Control": "private, no-store",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Referrer-Policy": "no-referrer",
+};
+for (const [name, value] of Object.entries(headers)) Astro.response.headers.set(name, value);
+
+const theme = getTheme();
+const block = sampleSection(Astro.params.type ?? "", Astro.params.style ?? "", theme.sectionStyles);
+const preview = token.startsWith("lp_") && block ? await previewEntry(token) : ({ state: "not-found" } as const);
+const status = { "ok": 200, "expired": 410, "signed-out": 401, "forbidden": 403, "not-found": 404 }[preview.state];
+if (status !== 200 || !block) return new Response(null, { status: status === 200 ? 404 : status, headers });
+const [langs, settings] = await Promise.all([languages(), siteSettings()]);
+const lang = langs.find((language) => language.is_default)?.code ?? "en";
+const ThemeLayout = theme.Layout;
+---
+<ThemeLayout lang={lang} langs={langs} settings={settings}>
+  <title slot="head">Section sample</title>
+  <meta slot="head" name="robots" content="noindex, nofollow" />
+  <Section block={block} position="1" />
+</ThemeLayout>

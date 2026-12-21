@@ -16,7 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { type DragEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import { type DragEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { activeBlockType, applyTextType, BLOCK_TYPES } from '../pt/blocks';
 import { fromEditor, type PMNode, type PTObject, toEditor } from '../pt/convert';
@@ -26,11 +26,11 @@ import { Badge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { Field, Input, Textarea } from '../ui/Field';
-import { Menu, MenuItem } from '../ui/Menu';
 import { Dialog } from '../ui/Overlay';
 import { Select } from '../ui/Select';
 import { knownField, type FrameMessage } from './liveEditProtocol';
 import { MediaPicker } from './MediaPicker';
+import { SectionPicker } from './SectionPicker';
 import { DEFAULT_STYLE, sectionStylesQuery, styleOptions } from './section-styles';
 import {
   anchorsIn,
@@ -53,7 +53,6 @@ import {
   removeSection,
   restoreDeleted,
   restoreSection,
-  SECTION_TYPES,
   sectionHasContent,
   sectionsIn,
   sectionSummary,
@@ -135,69 +134,51 @@ export function createSectionHosts() {
   };
 }
 
-// ---- the add menu --------------------------------------------------------------------
+// ---- adding a section ------------------------------------------------------------------
 
-export function AddSectionMenu({ editor, onAdded }: { editor: Editor; onAdded: (index: number) => void }) {
+// Where a new section goes: a top-level index, or the end of the body.
+export type InsertPlace = number | 'end';
+
+export function AddSectionButton({ onOpen }: { onOpen: () => void }) {
   return (
-    <Menu
-      label="Section types"
-      trigger={
-        <Button size="sm" className="sec-add">
-          <Plus size={14} aria-hidden /> Add section
-        </Button>
-      }
-    >
-      {SECTION_TYPES.map((t) => (
-        <MenuItem
-          key={t.type}
-          sub={t.description}
-          onClick={() => {
-            const block = newSection(t, anchorsIn(editor.state.doc));
-            editor.view.dispatch(insertSection(editor.state, block).scrollIntoView());
-            onAdded(sectionsIn(editor.state.doc).length - 1);
-          }}
-        >
-          {t.label}
-        </MenuItem>
-      ))}
-    </Menu>
+    <Button size="sm" className="sec-add" aria-haspopup="dialog" onClick={onOpen}>
+      <Plus size={14} aria-hidden /> Add section
+    </Button>
   );
 }
 
-// The picker the live preview's add-section line opens, with the place set:
-// the new section goes in at this top-level index.
-export function InsertSectionDialog({ editor, at, onClose, onAdded }: { editor: Editor; at: number | null; onClose: () => void; onAdded: (index: number) => void }) {
+// The section picker, opened by the form's Add section button or the live
+// preview's add-section line with the place already set.
+export function InsertSectionDialog({
+  editor,
+  at,
+  previewUrl,
+  loadPreviewUrl,
+  onClose,
+  onAdded,
+}: {
+  editor: Editor;
+  at: InsertPlace | null;
+  previewUrl: string | null;
+  loadPreviewUrl?: (() => Promise<string | null>) | undefined;
+  onClose: () => void;
+  onAdded: (index: number) => void;
+}) {
+  if (at === null) return null;
   return (
-    <Dialog
-      open={at !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+    <SectionPicker
+      title={at === 'end' ? 'Add a section' : 'Add a section here'}
+      previewUrl={previewUrl}
+      loadPreviewUrl={loadPreviewUrl}
+      onClose={onClose}
+      onPick={(t, style) => {
+        const block = newSection(t, anchorsIn(editor.state.doc));
+        if (style) block.settings = { ...settingsOf(block), style };
+        editor.view.dispatch((at === 'end' ? insertSection(editor.state, block) : restoreSection(editor.state, block, at)).scrollIntoView());
+        onClose();
+        onAdded(sectionsIn(editor.state.doc).findIndex((s) => s.block._key === block._key));
       }}
-      size="sm"
-      title="Add a section here"
-      footer={<Button onClick={onClose}>Cancel</Button>}
-    >
-      <ul className="global-pick">
-        {SECTION_TYPES.map((t) => (
-          <li key={t.type}>
-            <button
-              type="button"
-              className="global-pick-item"
-              onClick={() => {
-                if (at === null) return;
-                const block = newSection(t, anchorsIn(editor.state.doc));
-                editor.view.dispatch(restoreSection(editor.state, block, at).scrollIntoView());
-                onClose();
-                onAdded(sectionsIn(editor.state.doc).findIndex((s) => s.block._key === block._key));
-              }}
-            >
-              <span>{t.label}</span>
-              <span className="ui-help">{t.description}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </Dialog>
+    />
   );
 }
 
@@ -228,6 +209,8 @@ export function SectionLayer({
   onDeleteRequest,
   focusAdd,
   onInsertRequest,
+  selected,
+  onSelect,
   ref,
 }: {
   editor: Editor;
@@ -241,6 +224,10 @@ export function SectionLayer({
   focusAdd: () => void;
   // Asks for the section picker, to insert at this top-level index.
   onInsertRequest: (index: number) => void;
+  // The selected section's _key: its card is marked, and visual mode shows only that card.
+  selected: string | null;
+  // Selects a section whose card must show before it can take focus.
+  onSelect: (key: string) => void;
   ref?: Ref<SectionLayerHandle>;
 }) {
   const doc = useEditorState({ editor, selector: ({ editor: e }) => e?.state.doc ?? null, equalityFn: (a, b) => a === b });
@@ -287,8 +274,16 @@ export function SectionLayer({
       onFocused();
       return;
     }
-    const target = placed.find((p) => p.index === wanted)?.host.dom.querySelector<HTMLElement>('.sec-handle, .sec-head');
-    if (!target) return;
+    const at = placed.find((p) => p.index === wanted);
+    const target = at?.host.dom.querySelector<HTMLElement>('.sec-handle, .sec-head');
+    if (!at || !target) return;
+    // Visual mode shows the selected card only: a section added or moved
+    // there is selected first and focused once its card shows.
+    const key = str(at.section?.block._key);
+    if (!at.host.dom.hasAttribute('data-selected') && !target.checkVisibility() && key) {
+      onSelect(key);
+      return;
+    }
     target.focus();
     target.scrollIntoView({ block: 'nearest' });
     moving.current = false;
@@ -307,6 +302,16 @@ export function SectionLayer({
     for (const id of openToasts.current) closeToast(id);
     openToasts.current.clear();
   }, [editable]);
+
+  // A layout effect, so a card the page just selected is shown before the
+  // command focuses its field.
+  useLayoutEffect(() => {
+    for (const { host, section } of placed) {
+      const key = str(section?.block._key);
+      host.dom.dataset.key = key;
+      host.dom.toggleAttribute('data-selected', key !== '' && key === selected);
+    }
+  });
 
   useEffect(
     () =>

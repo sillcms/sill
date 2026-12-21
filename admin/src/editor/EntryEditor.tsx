@@ -18,6 +18,7 @@ import {
   MessageSquareX,
   MonitorSmartphone,
   MoreHorizontal,
+  MousePointerClick,
   PanelRight,
   Save,
   Share2,
@@ -27,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { FormProvider, useForm } from 'react-hook-form';
 import { type AdminEvent, onAdminEvent } from '../admin-events';
 import { ApiError, errorText, sessionQuery } from '../api';
@@ -40,7 +42,7 @@ import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
 import { preferencesQuery, preferenceWriter } from '../preferences';
-import { createPreviewLink } from '../preview';
+import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
@@ -53,6 +55,7 @@ import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
 import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
+import { type EditorView, readView, writeView } from './editor-view';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
 import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
@@ -141,6 +144,20 @@ export function EntryEditor({
   const [sending, setSending] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [livePreview, setLivePreview] = useState(startLivePreview);
+  // The view chosen on this page, else the one this user last chose.
+  const [chosenView, setChosenView] = useState<EditorView | null>(null);
+  const visual = livePreviewAllowed && (chosenView ?? readView(session.data?.id)) === 'visual';
+  // The selected page section by its _key, shared by the form, the preview and both views.
+  const [selected, setSelected] = useState<string | null>(null);
+  // The live preview's address, for the section picker's samples.
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // Clearing the selection on a phone hides the form that holds focus, so
+  // focus moves to the page first, where the section was picked.
+  const select = (key: string | null) => {
+    const leaving = key === null && visual && selected !== null && window.matchMedia(PHONE).matches && !!edRef.current?.querySelector('.ed-main')?.contains(document.activeElement);
+    flushSync(() => setSelected(key));
+    if (leaving) edRef.current?.querySelector<HTMLElement>('.ed-live-frame')?.focus();
+  };
   const [releasing, setReleasing] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
@@ -584,6 +601,13 @@ export function EntryEditor({
     else togglePanel(true);
   }
 
+  function chooseView(next: EditorView) {
+    writeView(session.data?.id, next);
+    flushSync(() => setChosenView(next));
+    // The selection carries over: bring its card into view in the new layout.
+    edRef.current?.querySelector('.sec-host[data-selected]')?.scrollIntoView({ block: 'start' });
+  }
+
   function togglePanel(open: boolean) {
     localStorage.setItem(PANEL_KEY, open ? 'open' : 'closed');
     setPanelOpen(open);
@@ -729,6 +753,13 @@ export function EntryEditor({
           <span className="ed-top-label">Preview</span>
         </Button>
         {livePreviewAllowed && (
+          // Pressed, the editor is in Visual; released, in Form.
+          <Button className="ed-view-btn" aria-pressed={visual} onClick={() => chooseView(visual ? 'form' : 'visual')}>
+            <MousePointerClick size={16} aria-hidden />
+            <span className="ed-top-label">Visual</span>
+          </Button>
+        )}
+        {livePreviewAllowed && !visual && (
           <Button className="ed-top-live" aria-pressed={livePreview} onClick={() => setLivePreview((on) => !on)}>
             <MonitorSmartphone size={16} aria-hidden />
             <span className="ed-top-label">Live preview</span>
@@ -778,13 +809,27 @@ export function EntryEditor({
         className="ed"
         data-panel={(focusMode ? focusCommentsOpen : panelOpen) ? 'open' : 'closed'}
         data-embedded={embedded || undefined}
-        data-live={livePreview || undefined}
+        data-live={(livePreview && !visual) || undefined}
+        data-view={visual ? 'visual' : undefined}
+        data-picked={selected !== null || undefined}
         data-focus={focusMode || undefined}
         data-focus-comments={(focusMode && focusCommentsOpen) || undefined}
         onMouseMove={() => focusMode && setFocusBar(true)}
       >
         <form className="ed-main" onSubmit={saveNow} noValidate aria-labelledby="entry-heading">
           <div className="ed-doc">
+            {visual && (
+              <div className="ed-visual-head">
+                <h2 className="ed-visual-title">Section</h2>
+                {selected === null ? (
+                  <p className="ed-muted">Select a section on the page to edit its fields.</p>
+                ) : (
+                  <IconButton label="Close section fields" onClick={() => select(null)}>
+                    <X size={16} aria-hidden />
+                  </IconButton>
+                )}
+              </div>
+            )}
             <h1 id="entry-heading" className="visually-hidden">
               Edit {entry.type}
             </h1>
@@ -870,6 +915,20 @@ export function EntryEditor({
                 showPanel('comments');
               }}
               editable={session.data ? canEditBody(entry, session.data) : false}
+              selected={selected}
+              onSelect={select}
+              // A closed preview's draft expires, and its samples with it.
+              previewUrl={(livePreview || visual) && livePreviewAllowed ? previewUrl : null}
+              loadPreviewUrl={
+                livePreviewAllowed
+                  ? async () => {
+                      const values = getValues();
+                      if (!EntryFormSchema.safeParse(values).success) return null;
+                      // Revision 0 never replaces a draft a pane has already sent.
+                      return (await sendLivePreview(entry.id, toInput(entryRef.current, values), 0)).url;
+                    }
+                  : undefined
+              }
             />
             <p className="visually-hidden" aria-live="polite">
               {saving ? 'Saving…' : isDirty ? '' : status}
@@ -881,7 +940,7 @@ export function EntryEditor({
           </div>
         </form>
 
-        {livePreview && livePreviewAllowed && (
+        {(livePreview || visual) && livePreviewAllowed && (
           <LivePreview
             entryId={entry.id}
             changes={changes}
@@ -889,9 +948,20 @@ export function EntryEditor({
               const values = getValues();
               return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;
             }}
-            onClose={() => setLivePreview(false)}
+            onClose={() => (visual ? chooseView('form') : setLivePreview(false))}
             editable={session.data ? canEditBody(entry, session.data) : false}
-            onLiveEdit={(command) => bodyEditorRef.current?.liveEdit(command) ?? false}
+            onLiveEdit={(command) => {
+              // Visual mode shows only the selected card, so it has to be
+              // shown before the command can focus a field in it.
+              const before = selected;
+              if (visual && command.type === 'select' && command.key !== null) flushSync(() => setSelected(command.key));
+              const done = bodyEditorRef.current?.liveEdit(command) ?? false;
+              if (!done && visual && command.type === 'select') setSelected(before);
+              return done;
+            }}
+            selected={selected}
+            onSelect={select}
+            onAddress={setPreviewUrl}
           />
         )}
 

@@ -106,7 +106,8 @@ function useStoredState(key: string, fallback: string): [string, (value: string)
 // language menu and action after it.
 export type SlotName = 'lead' | 'crumb' | 'status' | 'action';
 type Slots = Partial<Record<SlotName, HTMLElement | null>>;
-const SlotContext = createContext<Slots>({});
+// Exported so a screen test can supply the places the bar would.
+export const SlotContext = createContext<Slots>({});
 // Exported so a screen test can supply the language the shell would.
 export const ContentLanguage = createContext<string | undefined>(undefined);
 
