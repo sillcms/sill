@@ -153,12 +153,14 @@ export function InsertSectionDialog({
   editor,
   at,
   previewUrl,
+  loadPreviewUrl,
   onClose,
   onAdded,
 }: {
   editor: Editor;
   at: InsertPlace | null;
   previewUrl: string | null;
+  loadPreviewUrl?: (() => Promise<string | null>) | undefined;
   onClose: () => void;
   onAdded: (index: number) => void;
 }) {
@@ -167,6 +169,7 @@ export function InsertSectionDialog({
     <SectionPicker
       title={at === 'end' ? 'Add a section' : 'Add a section here'}
       previewUrl={previewUrl}
+      loadPreviewUrl={loadPreviewUrl}
       onClose={onClose}
       onPick={(t, style) => {
         const block = newSection(t, anchorsIn(editor.state.doc));

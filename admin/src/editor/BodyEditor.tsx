@@ -69,6 +69,7 @@ export function BodyEditor({
   selected = null,
   onSelect = () => {},
   previewUrl = null,
+  loadPreviewUrl,
   ref,
 }: {
   initial: readonly PTObject[];
@@ -87,6 +88,8 @@ export function BodyEditor({
   onSelect?: (key: string) => void;
   // The live preview's address, for the section picker's samples.
   previewUrl?: string | null;
+  // Fetches a private sample address for the picker when no preview pane is open.
+  loadPreviewUrl?: (() => Promise<string | null>) | undefined;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
@@ -407,7 +410,7 @@ export function BodyEditor({
           <AddSectionButton onOpen={() => setInsertAt('end')} />
         </div>
       )}
-      <InsertSectionDialog editor={editor} at={editable ? insertAt : null} previewUrl={previewUrl} onClose={() => setInsertAt(null)} onAdded={setSectionFocus} />
+      <InsertSectionDialog editor={editor} at={editable ? insertAt : null} previewUrl={previewUrl} loadPreviewUrl={loadPreviewUrl} onClose={() => setInsertAt(null)} onAdded={setSectionFocus} />
 
       {slash && options.length > 0 && (
         <ul id={menuId} role="listbox" aria-label="Block types" className="slash-menu" style={{ top: slash.top, left: slash.left }}>

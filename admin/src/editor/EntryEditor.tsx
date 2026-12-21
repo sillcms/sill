@@ -42,7 +42,7 @@ import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
 import { preferencesQuery, preferenceWriter } from '../preferences';
-import { createPreviewLink } from '../preview';
+import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
@@ -151,6 +151,13 @@ export function EntryEditor({
   const [selected, setSelected] = useState<string | null>(null);
   // The live preview's address, for the section picker's samples.
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // Clearing the selection on a phone hides the form that holds focus, so
+  // focus moves to the page first, where the section was picked.
+  const select = (key: string | null) => {
+    const leaving = key === null && visual && selected !== null && window.matchMedia(PHONE).matches && !!edRef.current?.querySelector('.ed-main')?.contains(document.activeElement);
+    flushSync(() => setSelected(key));
+    if (leaving) edRef.current?.querySelector<HTMLElement>('.ed-live-frame')?.focus();
+  };
   const [releasing, setReleasing] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
@@ -817,7 +824,7 @@ export function EntryEditor({
                 {selected === null ? (
                   <p className="ed-muted">Select a section on the page to edit its fields.</p>
                 ) : (
-                  <IconButton label="Close section fields" onClick={() => setSelected(null)}>
+                  <IconButton label="Close section fields" onClick={() => select(null)}>
                     <X size={16} aria-hidden />
                   </IconButton>
                 )}
@@ -909,9 +916,19 @@ export function EntryEditor({
               }}
               editable={session.data ? canEditBody(entry, session.data) : false}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={select}
               // A closed preview's draft expires, and its samples with it.
               previewUrl={(livePreview || visual) && livePreviewAllowed ? previewUrl : null}
+              loadPreviewUrl={
+                livePreviewAllowed
+                  ? async () => {
+                      const values = getValues();
+                      if (!EntryFormSchema.safeParse(values).success) return null;
+                      // Revision 0 never replaces a draft a pane has already sent.
+                      return (await sendLivePreview(entry.id, toInput(entryRef.current, values), 0)).url;
+                    }
+                  : undefined
+              }
             />
             <p className="visually-hidden" aria-live="polite">
               {saving ? 'Saving…' : isDirty ? '' : status}
@@ -943,7 +960,7 @@ export function EntryEditor({
               return done;
             }}
             selected={selected}
-            onSelect={setSelected}
+            onSelect={select}
             onAddress={setPreviewUrl}
           />
         )}

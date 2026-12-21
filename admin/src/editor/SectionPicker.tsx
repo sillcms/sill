@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Overlay';
 import { DEFAULT_STYLE, sectionStylesQuery } from './section-styles';
@@ -26,12 +26,15 @@ type Choice = { style: string; styleLabel: string };
 export function SectionPicker({
   title,
   previewUrl,
+  loadPreviewUrl,
   onPick,
   onClose,
 }: {
   title: string;
   // The live preview's address, or null when no preview runs: the picker then lists names only.
   previewUrl: string | null;
+  // Asks for a private sample address when no preview pane runs; null when the draft cannot be sent.
+  loadPreviewUrl?: (() => Promise<string | null>) | undefined;
   // style is undefined for the default look.
   onPick: (type: SectionType, style: string | undefined) => void;
   onClose: () => void;
@@ -39,6 +42,21 @@ export function SectionPicker({
   const styles = useQuery(sectionStylesQuery);
   // After a pick the editor focuses the new section, so the dialog leaves focus alone.
   const picked = useRef(false);
+  // Form mode has no pane, so the picker gets its own address from the server.
+  const [own, setOwn] = useState<string | null>(null);
+  const load = useRef(loadPreviewUrl);
+  useEffect(() => {
+    if (previewUrl || !load.current) return;
+    let live = true;
+    load.current().then(
+      (url) => live && setOwn(url),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [previewUrl]);
+  const base = previewUrl ?? own;
   return (
     <Dialog
       open
@@ -55,7 +73,7 @@ export function SectionPicker({
           const offered = styles.data?.styles[t.type] ?? [];
           const choices: Choice[] = [{ style: DEFAULT_STYLE, styleLabel: offered.length ? 'Default' : t.description }, ...offered.map((s) => ({ style: s.key, styleLabel: s.label }))];
           return choices.map((c) => {
-            const src = previewUrl ? sampleSrc(previewUrl, t.type, c.style) : null;
+            const src = base ? sampleSrc(base, t.type, c.style) : null;
             return (
               <li key={`${t.type}/${c.style}`} className="sec-pick-choice">
                 {src && (
