@@ -1,10 +1,12 @@
 /// <reference types="bun" />
 import '../test-dom';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { EntryInput } from '../entries';
 import { LivePreview } from './LivePreview';
+import { panelOpenChange } from './SidePanel';
 
 // The pane driven end to end on a controlled clock: a fake API that keeps the
 // draft the way the server does (newest revision wins, 30 minutes after the
@@ -405,4 +407,45 @@ test('Escape does not clear the page selection when a dialog or a control alread
   await press(document.body, handled);
   dialog.remove();
   expect(frame.messages).toHaveLength(sent);
+});
+
+// Enter on the page moves focus to the section's handle in the form, and the
+// desktop side panel, a non-modal dialog that stays open, sits next to it.
+test('Escape on the focused section handle clears the page selection with the side panel open', async () => {
+  const commands: unknown[] = [];
+  const panelHost = document.createElement('div');
+  document.body.append(panelHost);
+  const panelRoot = createRoot(panelHost);
+  const closed: string[] = [];
+  await act(async () => {
+    panelRoot.render(
+      <BaseDialog.Root open modal={false} disablePointerDismissal onOpenChange={panelOpenChange(false, () => closed.push('panel'))}>
+        <BaseDialog.Portal keepMounted>
+          <BaseDialog.Popup render={<aside />} role="complementary" initialFocus={false} finalFocus={false}>
+            Panel
+          </BaseDialog.Popup>
+        </BaseDialog.Portal>
+      </BaseDialog.Root>,
+    );
+    root.render(
+      <>
+        <LivePreview entryId="e1" read={() => draft('v1')} changes={0} onClose={() => {}} editable onLiveEdit={(c) => commands.push(c) > 0} />
+        <button type="button" className="sec-handle">Move Call to action section</button>
+      </>,
+    );
+    await flush();
+  });
+  wireFrame();
+  await load();
+  await fromFrame(ready);
+  await fromFrame(select);
+  const handle = host.querySelector<HTMLButtonElement>('.sec-handle');
+  if (!handle) throw new Error('no handle');
+  handle.focus();
+  expect(document.activeElement).toBe(handle);
+  await press(handle, escape());
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+  expect(closed).toEqual([]);
+  await act(async () => panelRoot.unmount());
+  panelHost.remove();
 });
