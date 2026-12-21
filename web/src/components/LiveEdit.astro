@@ -1,0 +1,9 @@
+---
+// The live preview's edit layer (#783). _preview.astro mounts it for lp_
+// tokens only; Astro bundles the script to /_astro/, so the page stays free of
+// inline code.
+---
+<script>
+  import { startLiveEdit } from "../scripts/live-edit";
+  startLiveEdit();
+</script>

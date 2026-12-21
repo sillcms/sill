@@ -4,6 +4,9 @@ import { ApiError, errorText } from '../api';
 import type { EntryInput } from '../entries';
 import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
+import { Switch } from '../ui/Choice';
+import { focusModeEscapeOwned } from './focus-mode';
+import { frameOrigin, frameSrc, newToken, parseFrameMessage, selectMessage, type FrameMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
 
 const PREVIEW_WIDTHS = [
@@ -50,6 +53,8 @@ export function LivePreview({
   read,
   changes,
   onClose,
+  editable,
+  onLiveEdit,
 }: {
   entryId: string;
   // The fields to draw, or null while the form has an error.
@@ -57,10 +62,31 @@ export function LivePreview({
   // Goes up on every edit.
   changes: number;
   onClose: () => void;
+  // Whether the caller may edit the body; without it the page gets no edit layer.
+  editable: boolean;
+  // Runs a select or action from the page; false when the body has no such section.
+  onLiveEdit: (command: Exclude<FrameMessage, { type: 'ready' }>) => boolean;
 }) {
   // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
   const [url, setUrl] = useState<string | null>(null);
+  // The token in the frame's address. Every address the pane assigns gets a new one.
+  const [token, setToken] = useState('');
+  // The token frame messages must carry, or null after the frame loaded a
+  // page the pane did not ask for, until the pane assigns a new address.
+  const acceptedRef = useRef<string | null>(null);
+  // Whether the frame's next load is one the pane started.
+  const expectLoadRef = useRef(false);
+  // Whether the document now in the frame sent a message with the token; the
+  // pane tells the frame nothing before that.
+  const provenRef = useRef(false);
+  const assignToken = () => {
+    const next = newToken();
+    acceptedRef.current = next;
+    provenRef.current = false;
+    expectLoadRef.current = true;
+    setToken(next);
+  };
   const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
   const frameRef = useRef<HTMLIFrameElement>(null);
   const urlRef = useRef<string | null>(null);
@@ -79,18 +105,75 @@ export function LivePreview({
   // The first draft goes at once; later ones wait for typing to pause.
   const sent = useRef(false);
 
+  // The Edit switch: off, links on the page work and nothing is selected.
+  const [edit, setEdit] = useState(true);
+  const editing = editable && edit;
+  // The section the page draws as selected, by its _key.
+  const selectedRef = useRef<string | null>(null);
+  const tellFrame = useEffectEvent(() => {
+    const url = urlRef.current;
+    const frame = frameRef.current?.contentWindow;
+    if (!url || !frame || !provenRef.current) return;
+    // A frame without an origin of its own can only be reached with "*"; the edit layer checks the sender.
+    const origin = frameOrigin(url, frameSandbox(url, window.location.origin));
+    frame.postMessage(selectMessage(editing ? selectedRef.current : null, editing), origin === 'null' ? '*' : origin);
+  });
+  useEffect(() => tellFrame(), [editing]);
+  // Enter on the page moves focus into the form, so Escape there clears the
+  // page's selection, unless a dialog, menu or control already took the key.
+  const clearSelection = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !editing || selectedRef.current === null || focusModeEscapeOwned(event)) return;
+    selectedRef.current = null;
+    tellFrame();
+  });
+  useEffect(() => {
+    window.addEventListener('keydown', clearSelection);
+    return () => window.removeEventListener('keydown', clearSelection);
+  }, []);
+  const fromFrame = useEffectEvent((event: MessageEvent) => {
+    const url = urlRef.current;
+    const source = frameRef.current?.contentWindow ?? null;
+    if (!url) return;
+    const message = parseFrameMessage(event, { origin: frameOrigin(url, frameSandbox(url, window.location.origin)), source, token: acceptedRef.current });
+    if (!message) return;
+    provenRef.current = true;
+    if (message.type === 'ready') {
+      tellFrame();
+      return;
+    }
+    if (!editing || !onLiveEdit(message)) return;
+    if (message.type === 'select') {
+      selectedRef.current = message.key;
+      tellFrame();
+    }
+  });
+
+  // Loads the frame again from a new address with a new token.
+  const hardReload = () => {
+    if (frameRef.current && urlRef.current) assignToken();
+  };
+  // A frame whose token was dropped reloads from a new address: reloading in
+  // place would keep the old token.
+  const requestReload = () => {
+    if (acceptedRef.current === null) hardReload();
+    else reloaderRef.current?.request();
+  };
+
   useEffect(() => {
     const reloader = createReloader({
       post: () => frameRef.current?.contentWindow?.postMessage(RELOAD_MESSAGE, '*'),
-      hardReload: () => {
-        if (frameRef.current && urlRef.current) frameRef.current.setAttribute('src', urlRef.current);
-      },
+      hardReload,
       retryMs: RELOAD_RETRY_MS,
       maxTries: RELOAD_TRIES,
     });
     reloaderRef.current = reloader;
     const onMessage = (event: MessageEvent) => {
-      if (event.data === ACK_MESSAGE && event.source === frameRef.current?.contentWindow) reloader.ack();
+      if (event.data === ACK_MESSAGE && event.source === frameRef.current?.contentWindow) {
+        // The document reloads in place, and the new one must prove itself again.
+        provenRef.current = false;
+        expectLoadRef.current = true;
+        reloader.ack();
+      } else fromFrame(event);
     };
     window.addEventListener('message', onMessage);
     const sender = createSender<EntryInput, { url: string }>({
@@ -102,10 +185,11 @@ export function LivePreview({
         if (preview.url !== urlRef.current) {
           urlRef.current = preview.url;
           loadedRef.current = false;
+          assignToken();
           setUrl(preview.url);
         } else if (loadedRef.current) {
           loadedRef.current = false;
-          reloader.request();
+          requestReload();
         } else {
           // Still loading: the document may have been fetched before this draft arrived.
           reloadAfterLoadRef.current = true;
@@ -167,17 +251,24 @@ export function LivePreview({
     if (!url) return;
     const timer = window.setInterval(() => {
       loadedRef.current = false;
-      reloaderRef.current?.request();
+      requestReload();
     }, RECHECK_MS);
     return () => window.clearInterval(timer);
   }, [url]);
 
   const onFrameLoad = () => {
+    // A load the pane did not start is a page the frame navigated to, such as
+    // an outside page behind a link: the token it would need is dropped.
+    if (!expectLoadRef.current) {
+      acceptedRef.current = null;
+      provenRef.current = false;
+    }
+    expectLoadRef.current = false;
     loadedRef.current = true;
     if (reloadAfterLoadRef.current) {
       reloadAfterLoadRef.current = false;
       loadedRef.current = false;
-      reloaderRef.current?.request();
+      requestReload();
     }
   };
 
@@ -191,6 +282,11 @@ export function LivePreview({
         <h2 id="live-preview-title" className="ed-live-title">
           Preview
         </h2>
+        {editable && (
+          <Switch checked={edit} onCheckedChange={setEdit}>
+            Edit
+          </Switch>
+        )}
         <div className="ed-live-widths" role="group" aria-label="Preview width">
           {PREVIEW_WIDTHS.map((w) => (
             <button key={w.key} type="button" className="ed-live-width" aria-pressed={width === w.key} onClick={() => setWidth(w.key)}>
@@ -212,7 +308,7 @@ export function LivePreview({
             className="ed-live-frame"
             data-width={width}
             title={`Preview at ${px} px wide`}
-            src={url}
+            src={frameSrc(url, window.location.origin, token)}
             onLoad={onFrameLoad}
             sandbox={frameSandbox(url, window.location.origin)}
             referrerPolicy="no-referrer"

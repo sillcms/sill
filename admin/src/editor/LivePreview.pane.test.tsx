@@ -1,10 +1,12 @@
 /// <reference types="bun" />
 import '../test-dom';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { EntryInput } from '../entries';
 import { LivePreview } from './LivePreview';
+import { panelOpenChange } from './SidePanel';
 
 // The pane driven end to end on a controlled clock: a fake API that keeps the
 // draft the way the server does (newest revision wins, 30 minutes after the
@@ -94,7 +96,7 @@ function served(): string | null {
 
 // The frame: a document shows what the API served when it loaded. A good
 // document listens for reload requests; an error page has no script.
-type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean };
+type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean; messages: unknown[]; src: string };
 let frame: Frame;
 let host: HTMLDivElement;
 let root: Root;
@@ -127,6 +129,7 @@ function wireFrame() {
   const fakeWindow = {
     postMessage(message: unknown) {
       frame.posts++;
+      if (message !== RELOAD_MESSAGE) frame.messages.push(message);
       if (!frame.listening || message !== RELOAD_MESSAGE) return;
       // Messages arrive later, never during the postMessage call.
       queueMicrotask(() => {
@@ -142,6 +145,7 @@ function wireFrame() {
   el.setAttribute = (name: string, value: string) => {
     if (name === 'src') {
       frame.hardReloads++;
+      frame.src = value;
       queueMicrotask(() => loaded(served()));
       return;
     }
@@ -151,9 +155,9 @@ function wireFrame() {
 
 const draft = (title: string): EntryInput => ({ type: 'page', slug: 'about', lang: 'en', title });
 
-async function render(read: () => EntryInput | null, changes: number) {
+async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown) => boolean } = { editable: false, onLiveEdit: () => false }) {
   await act(async () => {
-    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} />);
+    root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} />);
     await flush();
   });
 }
@@ -170,7 +174,7 @@ beforeEach(() => {
     clearInterval: clear,
   });
   server = { title: null, revision: Number.NEGATIVE_INFINITY, expires: 0, hold: null, sends: [], tooLarge: new Set() };
-  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false };
+  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false, messages: [], src: '' };
   globalThis.fetch = Object.assign(
     async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body: { title: string } = JSON.parse(String(init?.body));
@@ -315,4 +319,218 @@ test('a frame that loaded an error page with no listener recovers and draws late
   await advance(1000);
   expect(frame.shown).toBe('v3');
   expect(frame.hardReloads).toBe(1);
+});
+
+// ---- the edit layer's messages (#783) -------------------------------------------------
+
+// The token in the frame's current address.
+function token(): string {
+  return /sill-token=([0-9a-f]{32})/.exec(frame.src || iframe().getAttribute('src') || '')?.[1] ?? '';
+}
+
+// A message from the frame, carrying the current token unless the data names
+// one. The test frame is about:blank, whose origin is "null".
+async function fromFrame(data: object, origin = 'null', source: unknown = iframe().contentWindow) {
+  await act(async () => {
+    const event = new MessageEvent('message', { data: { token: token(), ...data }, origin });
+    Object.defineProperty(event, 'source', { value: source });
+    window.dispatchEvent(event);
+    await flush();
+  });
+}
+const ready = { sill: 'live-edit', v: 1, type: 'ready' };
+const select = { sill: 'live-edit', v: 1, type: 'select', key: 'cards', field: 'cards.1.title' };
+
+async function openEditable(editable: boolean) {
+  const commands: unknown[] = [];
+  await render(() => draft('v1'), 0, { editable, onLiveEdit: (c) => commands.push(c) > 0 });
+  wireFrame();
+  await load();
+  return commands;
+}
+
+test('a user without edit rights gets the preview without the edit layer', async () => {
+  const commands = await openEditable(false);
+  await fromFrame(ready);
+  await fromFrame(select);
+  expect(frame.messages).toEqual([{ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false }]);
+  expect(commands).toEqual([]);
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+});
+
+test('an editor gets the edit layer, and a select from the page reaches the body editor and is echoed', async () => {
+  const commands = await openEditable(true);
+  await fromFrame(ready);
+  await fromFrame(select);
+  expect(commands).toEqual([{ type: 'select', key: 'cards', field: 'cards.1.title' }]);
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: 'cards', edit: true });
+});
+
+test('a message from another origin or window, or with an unknown type or version, is ignored', async () => {
+  const commands = await openEditable(true);
+  await fromFrame(select, 'https://evil.example');
+  await fromFrame(select, 'null', {});
+  await fromFrame({ ...select, v: 2 });
+  await fromFrame({ ...select, type: 'paint' });
+  expect(commands).toEqual([]);
+  expect(frame.messages).toEqual([]);
+});
+
+test('with Edit off the page is told to stop editing and its selects are ignored', async () => {
+  const commands = await openEditable(true);
+  await fromFrame(ready);
+  const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
+  if (!edit) throw new Error('no Edit switch');
+  await act(async () => {
+    edit.click();
+    await flush();
+  });
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false });
+  await fromFrame(select);
+  expect(commands).toEqual([]);
+});
+
+test('a frame message without the token, or with a wrong one, changes nothing and gets no reply', async () => {
+  const commands = await openEditable(true);
+  expect(token()).toMatch(/^[0-9a-f]{32}$/);
+  const action = { sill: 'live-edit', v: 1, type: 'action', action: 'delete', key: 'cards' };
+  for (const wrong of [undefined, null, '', 'f'.repeat(32), token().toUpperCase()]) {
+    await fromFrame({ ...ready, token: wrong });
+    await fromFrame({ ...select, token: wrong });
+    await fromFrame({ ...action, token: wrong });
+  }
+  expect(commands).toEqual([]);
+  expect(frame.messages).toEqual([]);
+  await fromFrame(ready);
+  await fromFrame(action);
+  expect(commands).toEqual([{ type: 'action', action: 'delete', key: 'cards' }]);
+});
+
+test('nothing reaches the frame before it proves it holds the token', async () => {
+  const commands = await openEditable(true);
+  const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
+  if (!edit) throw new Error('no Edit switch');
+  await act(async () => {
+    edit.click();
+    await flush();
+  });
+  expect(frame.messages).toEqual([]);
+  await fromFrame(ready);
+  expect(frame.messages).toEqual([{ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false }]);
+  expect(commands).toEqual([]);
+});
+
+test('after the frame loads a page the pane did not ask for, the old token is dead until a new address brings a new one', async () => {
+  const commands = await openEditable(true);
+  const old = token();
+  await fromFrame(ready);
+  const told = frame.messages.length;
+  // A link takes the frame to an outside page: a load the pane did not start.
+  await load('outside page');
+  await fromFrame({ ...ready, token: old });
+  await fromFrame({ ...select, token: old });
+  expect(frame.messages).toHaveLength(told);
+  expect(commands).toEqual([]);
+  // The periodic recheck loads the preview again from a new address.
+  await advance(15_000);
+  expect(frame.hardReloads).toBe(1);
+  expect(token()).toMatch(/^[0-9a-f]{32}$/);
+  expect(token()).not.toBe(old);
+  await fromFrame({ ...ready, token: old });
+  await fromFrame({ ...select, token: old });
+  expect(frame.messages).toHaveLength(told);
+  expect(commands).toEqual([]);
+  await fromFrame(ready);
+  await fromFrame(select);
+  expect(commands).toEqual([{ type: 'select', key: 'cards', field: 'cards.1.title' }]);
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: 'cards', edit: true });
+});
+
+test('a frame that reloads in place keeps its token but must prove itself again', async () => {
+  const commands = await openEditable(true);
+  const kept = token();
+  await fromFrame(ready);
+  await render(() => draft('v2'), 1, { editable: true, onLiveEdit: (c) => commands.push(c) > 0 });
+  await advance(1000);
+  expect(frame.shown).toBe('v2');
+  expect(frame.hardReloads).toBe(0);
+  const told = frame.messages.length;
+  const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
+  if (!edit) throw new Error('no Edit switch');
+  await act(async () => {
+    edit.click();
+    await flush();
+  });
+  expect(frame.messages).toHaveLength(told);
+  expect(token()).toBe(kept);
+  await fromFrame(ready);
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false });
+});
+
+const escape = (init: KeyboardEventInit = {}) => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
+const press = (target: EventTarget, event: KeyboardEvent) => act(async () => void target.dispatchEvent(event));
+
+test('Escape in the admin clears the page selection', async () => {
+  await openEditable(true);
+  await fromFrame(ready);
+  await fromFrame(select);
+  await press(document.body, escape());
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+});
+
+test('Escape does not clear the page selection when a dialog or a control already took it', async () => {
+  await openEditable(true);
+  await fromFrame(ready);
+  await fromFrame(select);
+  const sent = frame.messages.length;
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  document.body.append(dialog);
+  await press(dialog, escape());
+  const handled = escape();
+  handled.preventDefault();
+  await press(document.body, handled);
+  dialog.remove();
+  expect(frame.messages).toHaveLength(sent);
+});
+
+// Enter on the page moves focus to the section's handle in the form, and the
+// desktop side panel, a non-modal dialog that stays open, sits next to it.
+test('Escape on the focused section handle clears the page selection with the side panel open', async () => {
+  const commands: unknown[] = [];
+  const panelHost = document.createElement('div');
+  document.body.append(panelHost);
+  const panelRoot = createRoot(panelHost);
+  const closed: string[] = [];
+  await act(async () => {
+    panelRoot.render(
+      <BaseDialog.Root open modal={false} disablePointerDismissal onOpenChange={panelOpenChange(false, () => closed.push('panel'))}>
+        <BaseDialog.Portal keepMounted>
+          <BaseDialog.Popup render={<aside />} role="complementary" initialFocus={false} finalFocus={false}>
+            Panel
+          </BaseDialog.Popup>
+        </BaseDialog.Portal>
+      </BaseDialog.Root>,
+    );
+    root.render(
+      <>
+        <LivePreview entryId="e1" read={() => draft('v1')} changes={0} onClose={() => {}} editable onLiveEdit={(c) => commands.push(c) > 0} />
+        <button type="button" className="sec-handle">Move Call to action section</button>
+      </>,
+    );
+    await flush();
+  });
+  wireFrame();
+  await load();
+  await fromFrame(ready);
+  await fromFrame(select);
+  const handle = host.querySelector<HTMLButtonElement>('.sec-handle');
+  if (!handle) throw new Error('no handle');
+  handle.focus();
+  expect(document.activeElement).toBe(handle);
+  await press(handle, escape());
+  expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+  expect(closed).toEqual([]);
+  await act(async () => panelRoot.unmount());
+  panelHost.remove();
 });

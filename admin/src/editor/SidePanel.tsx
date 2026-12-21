@@ -31,6 +31,21 @@ function subscribeLayout(onChange: () => void) {
   return () => media.removeEventListener('change', onChange);
 }
 
+// The sheet closes on Escape. The desktop panel closes only from its button,
+// and lets Escape go on: otherwise Base UI takes every Escape on the page and
+// stops it before the window, where focus mode and the live preview's
+// selection listen for it.
+export function panelOpenChange(phone: boolean, onClose: () => void) {
+  return (next: boolean, details: { cancel: () => void; allowPropagation: () => void }) => {
+    if (phone) {
+      if (!next) onClose();
+      return;
+    }
+    details.cancel();
+    details.allowPropagation();
+  };
+}
+
 // The right panel on a desktop, a full-screen sheet on a phone. Publishing
 // lives in the top bar; outline and content analysis sit under SEO, revisions
 // under History, review threads under Comments, translations under Language.
@@ -84,7 +99,7 @@ export function SidePanel({
     <>
       <div ref={host} className="ed-side-host" />
       <BaseDialog.Root open={phone ? sheet : open} modal={phone} disablePointerDismissal={!phone}
-        onOpenChange={(next) => { if (phone && !next) onClose(); }}>
+        onOpenChange={panelOpenChange(phone, onClose)}>
         <BaseDialog.Portal container={host} keepMounted className="ed-side-host">
           <BaseDialog.Popup render={<aside />} className="ed-side" aria-label="Entry details"
             role={phone ? 'dialog' : 'complementary'} aria-modal={phone || undefined} data-sheet={(phone && sheet) || undefined}
