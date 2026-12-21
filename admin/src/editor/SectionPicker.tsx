@@ -1,0 +1,85 @@
+import { useQuery } from '@tanstack/react-query';
+import { useRef } from 'react';
+import { Button } from '../ui/Button';
+import { Dialog } from '../ui/Overlay';
+import { DEFAULT_STYLE, sectionStylesQuery } from './section-styles';
+import { SECTION_TYPES, type SectionType } from './sections';
+
+// The address of one sample section, drawn by the active theme
+// (web/src/pages/_preview-sample.astro), under the live preview's own address.
+// The hash scrolls the frame to the sample, past the theme's header.
+export function sampleSrc(previewUrl: string, type: string, style: string): string {
+  const base = previewUrl.split('#')[0] ?? '';
+  return `${base.endsWith('/') ? base : `${base}/`}sample/${encodeURIComponent(type)}/${encodeURIComponent(style)}/#sill-sample`;
+}
+
+// The sample frames run no scripts. With the site on another origin they keep
+// that origin so the theme's fonts load; on the admin's own origin they get none.
+function sampleSandbox(src: string): string {
+  return new URL(src, window.location.origin).origin === window.location.origin ? '' : 'allow-same-origin';
+}
+
+type Choice = { style: string; styleLabel: string };
+
+// Every section type, and every style the active theme declares for it, each
+// shown as the theme draws a sample when the live preview has an address.
+export function SectionPicker({
+  title,
+  previewUrl,
+  onPick,
+  onClose,
+}: {
+  title: string;
+  // The live preview's address, or null when no preview runs: the picker then lists names only.
+  previewUrl: string | null;
+  // style is undefined for the default look.
+  onPick: (type: SectionType, style: string | undefined) => void;
+  onClose: () => void;
+}) {
+  const styles = useQuery(sectionStylesQuery);
+  // After a pick the editor focuses the new section, so the dialog leaves focus alone.
+  const picked = useRef(false);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      size="lg"
+      title={title}
+      finalFocus={() => !picked.current}
+      footer={<Button onClick={onClose}>Cancel</Button>}
+    >
+      <ul className="global-pick sec-pick">
+        {SECTION_TYPES.flatMap((t) => {
+          const offered = styles.data?.styles[t.type] ?? [];
+          const choices: Choice[] = [{ style: DEFAULT_STYLE, styleLabel: offered.length ? 'Default' : t.description }, ...offered.map((s) => ({ style: s.key, styleLabel: s.label }))];
+          return choices.map((c) => {
+            const src = previewUrl ? sampleSrc(previewUrl, t.type, c.style) : null;
+            return (
+              <li key={`${t.type}/${c.style}`} className="sec-pick-choice">
+                {src && (
+                  <span className="sec-pick-thumb" aria-hidden>
+                    <iframe src={src} title={`${t.label}, ${c.styleLabel}`} tabIndex={-1} loading="lazy" sandbox={sampleSandbox(src)} referrerPolicy="no-referrer" />
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="global-pick-item"
+                  data-style={c.style}
+                  onClick={() => {
+                    picked.current = true;
+                    onPick(t, c.style === DEFAULT_STYLE ? undefined : c.style);
+                  }}
+                >
+                  <span>{t.label}</span>
+                  <span className="ui-help">{c.styleLabel}</span>
+                </button>
+              </li>
+            );
+          });
+        })}
+      </ul>
+    </Dialog>
+  );
+}

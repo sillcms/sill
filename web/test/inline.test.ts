@@ -304,6 +304,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   let speculationRules: string | null = null;
   const previews: { token: string; status: number; cacheControl: string | null; html: string }[] = [];
   const sections: { path: string; status: number; cacheControl: string | null; allowOrigin: string | null; html: string }[] = [];
+  const samples: { path: string; status: number; cacheControl: string | null; html: string }[] = [];
   try {
     await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     const response = await fetch(`http://127.0.0.1:${port}/`);
@@ -325,6 +326,11 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       const section = await fetch(`http://127.0.0.1:${port}/preview/${path}/`, { headers: { origin: "null" } });
       sections.push({ path, status: section.status, cacheControl: section.headers.get("cache-control"), allowOrigin: section.headers.get("access-control-allow-origin"), html: await section.text() });
     }
+    // The section picker's samples (#785), drawn by the theme for a live preview token only.
+    for (const path of ["lp_sections/sample/sectionHero/_default", "lp_sections/sample/sectionHero/nope", "lp_sections/sample/sectionNope/_default", "pv_sections/sample/sectionHero/_default", "lp_signedout/sample/sectionHero/_default"]) {
+      const sample = await fetch(`http://127.0.0.1:${port}/preview/${path}/`);
+      samples.push({ path, status: sample.status, cacheControl: sample.headers.get("cache-control"), html: await sample.text() });
+    }
   } finally {
     renderer.kill();
   }
@@ -335,6 +341,17 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     ["pv_sections/section/hero", 404, "private, no-store", "null"],
     ["lp_signedout/section/hero", 401, "private, no-store", "null"],
   ]);
+  expect(samples.map(({ path, status, cacheControl }) => [path, status, cacheControl])).toEqual([
+    ["lp_sections/sample/sectionHero/_default", 200, "private, no-store"],
+    ["lp_sections/sample/sectionHero/nope", 404, "private, no-store"],
+    ["lp_sections/sample/sectionNope/_default", 404, "private, no-store"],
+    ["pv_sections/sample/sectionHero/_default", 404, "private, no-store"],
+    ["lp_signedout/sample/sectionHero/_default", 401, "private, no-store"],
+  ]);
+  const sample = samples[0]?.html ?? "";
+  expect(sample).toContain('id="sill-sample"');
+  expect(sample).toContain("A clear headline");
+  expect(sample).not.toContain("data-sill-section");
   const swapped = sections[0]?.html ?? "";
   expect(swapped).toContain('data-sill-section="hero"');
   expect(swapped).toContain('data-sill-field="heading"');
@@ -372,6 +389,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   problems.push(...inlineHTMLProblems(serverSectionsHTML, "server /sections/"));
   for (const preview of previews) problems.push(...inlineHTMLProblems(preview.html, `server /preview/${preview.token}/`));
   problems.push(...inlineHTMLProblems(swapped, "server /preview/lp_sections/section/hero/"));
+  problems.push(...inlineHTMLProblems(sample, "server /preview/lp_sections/sample/sectionHero/_default/"));
   for (const file of walkFiles(staticOut, ".html")) {
     const label = `static ${relative(staticOut, file).split(sep).join("/")}`;
     problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));

@@ -34,6 +34,16 @@ A change inside one section, such as its heading, redraws only that section: the
 every other section. Moving, adding, deleting, hiding or showing a section, or changing a field outside the body such as
 the title, reloads the preview, as does a redraw that fails.
 
+The **Visual** button in the top bar switches the editor between the form and the visual view; each user's choice is
+remembered in their browser. In Visual the live preview is the page you work on and the form beside it shows only the selected section's
+fields. On a phone those fields open in a sheet from the bottom, which its close button or Escape dismisses. Both views
+share one form, so switching keeps unsaved changes and the selected section.
+
+**Add section**, from the form or from the page, opens a picker with every section type and every style the active
+theme declares for it, each drawn by the theme from fixed sample text. The samples come from
+`/preview/TOKEN/sample/TYPE/STYLE/`, served only for a live preview token that is still good; without a live preview the
+picker lists the names only.
+
 ## How a section reaches the page
 
 `web/src/components/PortableText.astro` renders a body. When it meets a block whose `_type` starts with `section`, it

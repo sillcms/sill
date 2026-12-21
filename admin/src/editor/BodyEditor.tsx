@@ -25,7 +25,7 @@ import { Select } from '../ui/Select';
 import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor } from './comments';
 import { escapeUnused } from './focus-mode';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
-import { AddSectionMenu, createSectionHosts, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
+import { AddSectionButton, createSectionHosts, type InsertPlace, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
 
 export type BodyEditorHandle = {
   focusAt: (pos: number) => void;
@@ -66,6 +66,9 @@ export function BodyEditor({
   onComment,
   onMarkSelect,
   editable = true,
+  selected = null,
+  onSelect = () => {},
+  previewUrl = null,
   ref,
 }: {
   initial: readonly PTObject[];
@@ -79,6 +82,11 @@ export function BodyEditor({
   onMarkSelect: (threadId: string) => void;
   // False for a caller who may only read the entry: no typing and no section controls.
   editable?: boolean;
+  // The selected section's _key, and where focus in a section card reports it.
+  selected?: string | null;
+  onSelect?: (key: string) => void;
+  // The live preview's address, for the section picker's samples.
+  previewUrl?: string | null;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
@@ -93,8 +101,8 @@ export function BodyEditor({
   const hosts = useSyncExternalStore(sectionHosts.subscribe, sectionHosts.snapshot);
   const [sectionFocus, setSectionFocus] = useState<number | null>(null);
   const sectionLayerRef = useRef<SectionLayerHandle>(null);
-  // Where the live preview's add-section line asked for a new section, while its picker is open.
-  const [insertAt, setInsertAt] = useState<number | null>(null);
+  // Where the new section goes, while the section picker is open.
+  const [insertAt, setInsertAt] = useState<InsertPlace | null>(null);
 
   // useEditor hands each event to the options of the latest render, so these
   // callbacks see the current props and slash state without refs.
@@ -275,7 +283,15 @@ export function BodyEditor({
   const indentable = state.listItem !== null;
 
   return (
-    <div className="body-editor" ref={wrapRef}>
+    <div
+      className="body-editor"
+      ref={wrapRef}
+      // Focus inside a section card selects its section.
+      onFocus={(e) => {
+        const key = e.target instanceof Element ? e.target.closest<HTMLElement>('.sec-host')?.dataset.key : undefined;
+        if (key) onSelect(key);
+      }}
+    >
       <div role="toolbar" aria-label="Formatting" className="toolbar" onKeyDown={toolbarKeys} hidden={!editable}>
         <Select
           label="Block type"
@@ -382,14 +398,16 @@ export function BodyEditor({
         onDeleteRequest={sectionHosts.onDeleteRequest}
         focusAdd={() => wrapRef.current?.querySelector<HTMLElement>('.sec-add')?.focus()}
         onInsertRequest={setInsertAt}
+        selected={selected}
+        onSelect={onSelect}
         ref={sectionLayerRef}
       />
       {editable && (
         <div className="sec-inserter">
-          <AddSectionMenu editor={editor} onAdded={setSectionFocus} />
+          <AddSectionButton onOpen={() => setInsertAt('end')} />
         </div>
       )}
-      <InsertSectionDialog editor={editor} at={editable ? insertAt : null} onClose={() => setInsertAt(null)} onAdded={setSectionFocus} />
+      <InsertSectionDialog editor={editor} at={editable ? insertAt : null} previewUrl={previewUrl} onClose={() => setInsertAt(null)} onAdded={setSectionFocus} />
 
       {slash && options.length > 0 && (
         <ul id={menuId} role="listbox" aria-label="Block types" className="slash-menu" style={{ top: slash.top, left: slash.left }}>

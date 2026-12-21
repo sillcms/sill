@@ -43,6 +43,7 @@ function policyFiles() {
         if (output === "server") {
           injectRoute({ pattern: "/preview/[token]", entrypoint: "./src/pages/_preview.astro", prerender: false });
           injectRoute({ pattern: "/preview/[token]/section/[key]", entrypoint: "./src/pages/_preview-section.astro", prerender: false });
+          injectRoute({ pattern: "/preview/[token]/sample/[type]/[style]", entrypoint: "./src/pages/_preview-sample.astro", prerender: false });
         }
         // Rendered per request in server mode so it follows the runtime SITE_AI_TRAIN, like robots.txt.
         injectRoute({ pattern: "/.well-known/tdmrep.json", entrypoint: "./src/pages/_tdmrep.ts", prerender: output === "static" });

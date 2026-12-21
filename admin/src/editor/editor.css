@@ -1094,7 +1094,7 @@ button.ed-seo-check:focus-visible {
     display: none;
   }
 
-  :is(.ed-top-preview, .ed-top-live) .ed-top-label {
+  :is(.ed-top-preview, .ed-top-live, .ed-view-btn) .ed-top-label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2078,4 +2078,173 @@ button.ed-seo-check:focus-visible {
     block-size: auto;
     border-left: 0;
   }
+}
+
+/* Form or Visual (#785). Visual makes the live preview the canvas; the form
+   beside it shows the selected section only. Both views keep the same form
+   mounted, so switching keeps unsaved changes and the selection. */
+.ed-view-btn[aria-pressed='true'] {
+  background: var(--fill);
+}
+
+.ed .sec-host[data-selected] > .sec-card {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.ed[data-view='visual'] {
+  flex-wrap: nowrap;
+}
+
+.ed[data-view='visual'] .ed-live {
+  order: 1;
+  position: sticky;
+  inset: 57px auto auto;
+  z-index: auto;
+  block-size: calc(100dvh - 57px);
+  border-left: 0;
+}
+
+/* The desktop width fills the canvas, as the published page fills a window. */
+.ed[data-view='visual'] .ed-live-frame[data-width='desktop'] {
+  inline-size: 100%;
+}
+
+.ed[data-view='visual'] .ed-main {
+  order: 2;
+  flex: 0 0 380px;
+  box-sizing: border-box;
+  position: sticky;
+  top: 57px;
+  max-block-size: calc(100dvh - 57px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.ed[data-view='visual'] .ed-doc {
+  max-width: none;
+  gap: 12px;
+}
+
+.ed[data-view='visual'] .ed-doc > :not(.ed-visual-head, .body-editor, .ed-error, .visually-hidden),
+.ed[data-view='visual'] .body-editor :is(.toolbar, .hint, .sec-inserter),
+.ed[data-view='visual'] .pt-editor > :not(.sec-host[data-selected]),
+.ed[data-view='visual'] .ed-side {
+  display: none;
+}
+
+.ed[data-view='visual'] .sec-host[data-selected] {
+  margin-block: 0;
+}
+
+.ed[data-view='visual'] .sec-host[data-selected] > .sec-card {
+  outline: 0;
+}
+
+.ed-visual-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ed-visual-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* On a phone the page fills the screen and the selected section's fields
+   open in a sheet over its lower half; its close button or Escape dismisses it. */
+@media (max-width: 767px) {
+  /* In the page's flow, under the top bar however many rows it wraps to,
+     so the top bar never covers the preview's own bar. 95 px is that top
+     bar in two rows. */
+  .ed[data-view='visual'] .ed-live {
+    position: static;
+    flex: 1 1 100%;
+    block-size: calc(100dvh - 95px);
+  }
+
+  .ed[data-view='visual'] .ed-main {
+    position: fixed;
+    inset: auto 0 0;
+    top: auto;
+    z-index: 30;
+    flex: none;
+    block-size: 55dvh;
+    max-block-size: none;
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    box-shadow: 0 -8px 24px rgb(0 0 0 / 0.18);
+  }
+
+  /* The page ends above the open sheet, so all of it, the last add-section
+     line included, scrolls into reach. */
+  .ed[data-view='visual'][data-picked] .ed-live {
+    block-size: calc(45dvh - 95px);
+  }
+
+  .ed[data-view='visual']:not([data-picked]) .ed-main {
+    display: none;
+  }
+}
+
+/* The section picker: each choice drawn by the theme, a 1280 px wide sample
+   page shrunk to a thumbnail. The frame takes no input; the whole choice
+   is its button. */
+.sec-pick {
+  grid-template-columns: repeat(auto-fill, 240px);
+  justify-content: center;
+  gap: 12px;
+}
+
+.sec-pick-choice {
+  position: relative;
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.sec-pick-choice .global-pick-item {
+  border: 0;
+  border-radius: 0;
+}
+
+.sec-pick-choice .global-pick-item::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.sec-pick-choice .global-pick-item:focus-visible {
+  outline: 0;
+}
+
+.sec-pick-choice:has(.global-pick-item:focus-visible) {
+  outline: 3px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.sec-pick-thumb {
+  display: block;
+  block-size: 135px;
+  overflow: clip;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+  pointer-events: none;
+}
+
+.sec-pick-thumb iframe {
+  display: block;
+  inline-size: 1280px;
+  block-size: 720px;
+  border: 0;
+  transform: scale(0.1875);
+  transform-origin: 0 0;
 }

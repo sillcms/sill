@@ -57,6 +57,9 @@ export function LivePreview({
   onClose,
   editable,
   onLiveEdit,
+  selected,
+  onSelect,
+  onAddress,
 }: {
   entryId: string;
   // The fields to draw, or null while the form has an error.
@@ -68,6 +71,11 @@ export function LivePreview({
   editable: boolean;
   // Runs a select or action from the page; false when the body has no such section.
   onLiveEdit: (command: LiveEditCommand) => boolean;
+  // The selected section's _key. The editor keeps it, so it outlives the pane.
+  selected: string | null;
+  onSelect: (key: string | null) => void;
+  // The draft's address once the server gave one; the section picker draws its samples under it.
+  onAddress: (url: string) => void;
 }) {
   // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
@@ -111,7 +119,7 @@ export function LivePreview({
   const [edit, setEdit] = useState(true);
   const editing = editable && edit;
   // The section the page draws as selected, by its _key.
-  const selectedRef = useRef<string | null>(null);
+  const selectedRef = useRef(selected);
   // Whether the message went to a frame that has proven itself.
   const postToFrame = (message: Record<string, unknown>): boolean => {
     const url = urlRef.current;
@@ -125,13 +133,17 @@ export function LivePreview({
   const tellFrame = useEffectEvent(() => {
     postToFrame(selectMessage(editing ? selectedRef.current : null, editing));
   });
-  useEffect(() => tellFrame(), [editing]);
+  useEffect(() => {
+    selectedRef.current = selected;
+    tellFrame();
+  }, [editing, selected]);
   // Enter on the page moves focus into the form, so Escape there clears the
   // page's selection, unless a dialog, menu or control already took the key.
   const clearSelection = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !editing || selectedRef.current === null || focusModeEscapeOwned(event)) return;
     selectedRef.current = null;
     tellFrame();
+    onSelect(null);
   });
   useEffect(() => {
     window.addEventListener('keydown', clearSelection);
@@ -157,8 +169,11 @@ export function LivePreview({
     if (message.type === 'select') {
       selectedRef.current = message.key;
       tellFrame();
+      onSelect(message.key);
     }
   });
+
+  const reportAddress = useEffectEvent((next: string) => onAddress(next));
 
   // Loads the frame again from a new address with a new token.
   const hardReload = () => {
@@ -204,6 +219,7 @@ export function LivePreview({
           loadedRef.current = false;
           assignToken();
           setUrl(preview.url);
+          reportAddress(preview.url);
         } else if (loadedRef.current) {
           loadedRef.current = false;
           requestReload();

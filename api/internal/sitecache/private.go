@@ -96,7 +96,8 @@ func hasCredentials(h *fasthttp.RequestHeader) bool {
 }
 
 // markPreview marks a request whose path the router would send to
-// /preview/:token or /preview/:token/section/:key: Fiber matches routes
+// /preview/:token, /preview/:token/section/:key or
+// /preview/:token/sample/:type/:style: Fiber matches routes
 // case-insensitively, ignores trailing slashes and needs nonempty parameters
 // with no slash in them.
 func markPreview(c fiber.Ctx) error {
@@ -114,6 +115,8 @@ func previewParams(rest string) bool {
 		return parts[0] != ""
 	case 3:
 		return parts[0] != "" && parts[1] == "section" && parts[2] != ""
+	case 4:
+		return parts[0] != "" && parts[1] == "sample" && parts[2] != "" && parts[3] != ""
 	}
 	return false
 }

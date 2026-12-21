@@ -83,7 +83,16 @@ async function mount(body: PTObject[]) {
       />
     );
   }
-  await act(async () => root.render(<Harness />));
+  // The section picker reads the theme's styles; an empty list keeps it offline.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(sectionStylesQuery.queryKey, { theme: 'starter', styles: {} });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>,
+    ),
+  );
   await settle();
   const dom = host.querySelector('.ProseMirror');
   const editor = dom && 'editor' in dom ? dom.editor : null;
@@ -322,7 +331,7 @@ test('deleting the only section focuses Add section, and the next added section 
   expect(document.activeElement === add).toBe(true);
   if (!add) throw new Error('no add');
   await click(add);
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.startsWith('Quote'));
+  const item = [...document.querySelectorAll<HTMLElement>('.global-pick-item')].find((el) => el.firstElementChild?.textContent === 'Quote');
   if (!item) throw new Error('no Quote item');
   await click(item);
   expect(handles(host).length).toBe(1);
@@ -554,7 +563,7 @@ test('Add section lists Comparison table; a column and a row go in, and the save
   const add = host.querySelector<HTMLElement>('.sec-add');
   if (!add) throw new Error('no add');
   await click(add);
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.startsWith('Comparison table'));
+  const item = [...document.querySelectorAll<HTMLElement>('.global-pick-item')].find((el) => el.firstElementChild?.textContent === 'Comparison table');
   if (!item) throw new Error('no Comparison table item');
   await click(item);
   await click(button(host, 'Add column'));
