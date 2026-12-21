@@ -2,6 +2,8 @@
 // editable at a time, as plain text, from the admin's edit-text message until
 // Enter, Escape or a loss of focus.
 
+import { type HistoryStep, historyStep } from "./live-edit-protocol";
+
 /** Marks the element being typed in; the layer's document stylesheet styles it. */
 export const TYPING = "data-sill-typing";
 
@@ -20,21 +22,35 @@ export function textHolder(marked: HTMLElement): HTMLElement {
   }
 }
 
-/** The text in an element. A last line break is dropped: browsers put it there to give the caret an empty line. */
+/**
+ * The text in an element as the form's field would hold it. Browsers put the
+ * lines of a multi-line paste in blocks, and end a line that would otherwise
+ * be empty with one extra break to give it height, so each run of text between
+ * block edges is a line and its last break is not part of the text.
+ */
 export function readText(el: Element): string {
-  let out = "";
+  const lines: string[] = [];
+  let run: string | null = null;
+  const endRun = () => {
+    if (run !== null) lines.push(run.replace(/\n$/, ""));
+    run = null;
+  };
   const walk = (parent: Node) => {
     for (const node of parent.childNodes) {
-      if (node instanceof Text) out += node.data;
-      else if (node.nodeName === "BR") out += "\n";
+      if (node instanceof Text) {
+        if (node.data !== "") run = (run ?? "") + node.data;
+      } else if (node.nodeName === "BR") run = `${run ?? ""}\n`;
       else {
-        if ((node.nodeName === "DIV" || node.nodeName === "P") && out !== "") out += "\n";
+        const block = node.nodeName === "DIV" || node.nodeName === "P";
+        if (block) endRun();
         walk(node);
+        if (block) endRun();
       }
     }
   };
   walk(el);
-  return out.endsWith("\n") ? out.slice(0, -1) : out;
+  endRun();
+  return lines.join("\n");
 }
 
 export function writeText(el: Element, text: string): void {
@@ -86,6 +102,8 @@ export function editText(
     onInput: (text: string) => void;
     // byKey is false when focus left the element.
     onEnd: (byKey: boolean) => void;
+    // The admin's history takes the place of the browser's own.
+    onHistory: (step: HistoryStep) => void;
   },
 ): TextEditor {
   const { multiline } = options;
@@ -128,7 +146,16 @@ export function editText(
     },
     { signal },
   );
-  el.addEventListener("beforeinput", (e) => e.inputType.startsWith("format") && e.preventDefault(), { signal });
+  el.addEventListener(
+    "beforeinput",
+    (e) => {
+      // The browser's menus undo without a key press.
+      const step = e.inputType === "historyUndo" ? "undo" : e.inputType === "historyRedo" ? "redo" : null;
+      if (step) options.onHistory(step);
+      if (step || e.inputType.startsWith("format")) e.preventDefault();
+    },
+    { signal },
+  );
   el.addEventListener("drop", (e) => e.preventDefault(), { signal });
   el.addEventListener(
     "paste",
@@ -147,6 +174,12 @@ export function editText(
       e.stopPropagation();
       // Safari sends the Enter that confirms a word after compositionend, with keyCode 229.
       if (e.isComposing || e.keyCode === 229) return;
+      const step = historyStep(e);
+      if (step) {
+        e.preventDefault();
+        options.onHistory(step);
+        return;
+      }
       if (e.key === " " && toggles) {
         e.preventDefault();
         document.execCommand("insertText", false, " ");

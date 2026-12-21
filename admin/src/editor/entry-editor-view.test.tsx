@@ -158,7 +158,7 @@ const click = async (el: HTMLElement) => {
 };
 const hero = () => q('.sec-host');
 const hasSetValue = (v: unknown): v is { setValue: (value: string) => void } => typeof v === 'object' && v !== null && 'setValue' in v;
-const hasEditor = (v: unknown): v is { editor: { commands: { clearContent: (emitUpdate: boolean) => void; undo: () => boolean } } } => typeof v === 'object' && v !== null && 'editor' in v;
+const hasEditor = (v: unknown): v is { editor: { commands: { clearContent: (emitUpdate: boolean) => void; } } } => typeof v === 'object' && v !== null && 'editor' in v;
 const setTitle = (value: string) => type(q<HTMLInputElement>('.ed-title'), value);
 const type = async (input: HTMLInputElement, value: string) => {
   await act(async () => {
@@ -446,7 +446,11 @@ test('expanding and collapsing a card after its preview draft expired draws it f
 
 // ---- typing on the page (#786) ----------------------------------------------------------
 
-const typed = (text: string, key = 'hero', field = 'heading') => fromPage({ type: 'input', key, field, text });
+// The id the admin gave the last typing it started.
+const session = () => told.flatMap((m) => (typeof m === 'object' && m !== null && 'session' in m ? [m.session] : [])).at(-1);
+let inputs = 0;
+const typed = (text: string, key = 'hero', field = 'heading', id = session() ?? 'a'.repeat(32)) => fromPage({ type: 'input', key, field, text, session: id, n: ++inputs });
+const typingEnds = (id = session()) => fromPage({ type: 'edit-end', key: 'hero', field: 'heading', session: id });
 const heading = () => q<HTMLInputElement>('.sec-host[data-key="hero"] [data-field="heading"]');
 
 test('typing on the page updates the form each time, stores the same body as the form, and undoes at once', async () => {
@@ -462,7 +466,7 @@ test('typing on the page updates the form each time, stores the same body as the
   try {
     const before = heading().value;
     await pageSelect('hero', 'heading');
-    expect(told.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'edit-text', key: 'hero', field: 'heading', text: before });
+    expect(told.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'edit-text', key: 'hero', field: 'heading', text: before, session: expect.any(String) });
     // Focus stays on the page, not in the form.
     expect(document.activeElement).not.toBe(heading());
     expect(q('.sec-host[data-key="hero"]').hasAttribute('data-selected')).toBe(true);
@@ -473,13 +477,14 @@ test('typing on the page updates the form each time, stores the same body as the
       await act(async () => new Promise((resolve) => setTimeout(resolve, 550)));
     }
     expect(await save()).toEqual(byForm);
-    await fromPage({ type: 'edit-end', key: 'hero', field: 'heading' });
-    const body: unknown = q('.ProseMirror');
-    if (!hasEditor(body)) throw new Error('no editor');
-    await act(async () => void body.editor.commands.undo());
-    await settle();
+    // Enter or Escape on the page.
+    await typingEnds();
+    await click(historyButton('Undo'));
     expect(heading().value).toBe(before);
     expect(told.at(-1)).toMatchObject({ type: 'set-text', key: 'hero', field: 'heading', text: before });
+    expect(historyButton('Undo').getAttribute('aria-disabled')).toBe('true');
+    await click(historyButton('Redo'));
+    expect(heading().value).toBe('Hello');
   } finally {
     await page.unmount();
   }
@@ -500,9 +505,66 @@ test('the page may change only the field being typed in, and only while it is', 
     await typed('Two\nlines');
     expect(heading().value).toBe('Two lines');
     expect(told.at(-1)).toMatchObject({ type: 'set-text', field: 'heading', text: 'Two lines' });
-    await fromPage({ type: 'edit-end', key: 'hero', field: 'heading' });
+    await typingEnds();
     await typed('Late');
     expect(heading().value).toBe('Two lines');
+  } finally {
+    await page.unmount();
+  }
+});
+
+const historyButton = (name: string) => q<HTMLButtonElement>(`.ed-live-history [aria-label="${name}"]`);
+async function shortcut(target: Element, init: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true, ...init });
+  await act(async () => void target.dispatchEvent(event));
+  await settle();
+  return event.defaultPrevented;
+}
+
+test('the shortcut undoes typing on the page from the page, during and after it, and from the admin around it', async () => {
+  phone(false);
+  const page = await mount('visual');
+  try {
+    const before = heading().value;
+    await pageSelect('hero', 'heading');
+    await typed('One');
+    await typed('One two');
+    await fromPage({ type: 'history', step: 'undo' });
+    expect(heading().value).toBe(before);
+    // Typing goes on, so the page gets the text as the answer to its last input.
+    expect(told.at(-1)).toMatchObject({ type: 'set-text', text: before, answers: { session: session(), n: inputs } });
+    await fromPage({ type: 'history', step: 'redo' });
+    expect(heading().value).toBe('One two');
+    await typingEnds();
+    await fromPage({ type: 'history', step: 'undo' });
+    expect(heading().value).toBe(before);
+    expect(await shortcut(document.body, { shiftKey: true, key: 'Z' })).toBe(true);
+    expect(heading().value).toBe('One two');
+    expect(await shortcut(q('.ed-live-width'))).toBe(true);
+    expect(heading().value).toBe(before);
+    await shortcut(document.body, { key: 'y', code: 'KeyY' });
+    expect(await shortcut(q('.ed-title'))).toBe(false);
+    expect(heading().value).toBe('One two');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('the end or the input of an earlier typing in the same field does not touch the newer one', async () => {
+  phone(false);
+  const page = await mount('visual');
+  try {
+    await pageSelect('hero', 'heading');
+    const first = session();
+    if (typeof first !== 'string') throw new Error('no typing');
+    await pageSelect('hero', 'heading');
+    expect(session()).not.toBe(first);
+    const before = heading().value;
+    await typed('Earlier', 'hero', 'heading', first);
+    expect(heading().value).toBe(before);
+    await typingEnds(first);
+    await typed('Kept');
+    expect(heading().value).toBe('Kept');
   } finally {
     await page.unmount();
   }

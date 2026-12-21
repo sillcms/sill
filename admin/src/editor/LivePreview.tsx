@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { Redo2, Undo2, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ApiError, errorText } from '../api';
 import type { EntryInput } from '../entries';
@@ -6,7 +6,7 @@ import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { focusModeEscapeOwned } from './focus-mode';
-import { editTextMessage, type FrameRect, frameOrigin, frameSrc, newToken, parseFrameMessage, selectMessage, setTextMessage } from './liveEditProtocol';
+import { editTextMessage, type FrameRect, frameOrigin, frameSrc, historyStep, type HistoryStep, newToken, parseFrameMessage, selectMessage, setTextMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
 import { pageTexts } from './page-text';
 import type { LiveEditCommand, SectionLayerHandle } from './SectionEditor';
@@ -52,6 +52,9 @@ export type PageTyping = {
   write: SectionLayerHandle['writeText'];
 };
 
+// The body editor's undo history: whether it has a step each way, and taking one.
+export type PageHistory = { undo: boolean; redo: boolean; step: (step: HistoryStep) => void };
+
 // The texts of each section with a _key, by field path.
 function sectionTexts(body: readonly Json[]): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>();
@@ -96,6 +99,7 @@ export function LivePreview({
   onDrawn,
   body,
   typing,
+  history = null,
 }: {
   entryId: string;
   // The fields to draw, or null while the form has an error.
@@ -117,6 +121,9 @@ export function LivePreview({
   // The body in the form, valid or not; its texts show on the page as they change.
   body: readonly Json[];
   typing: PageTyping;
+  // Null where the pane offers no undo: outside Visual, whose hidden body editor
+  // can't take the shortcut itself, or for a caller who may not edit the body.
+  history?: PageHistory | null;
 }) {
   // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
@@ -132,8 +139,9 @@ export function LivePreview({
   // pane tells the frame nothing before that.
   const provenRef = useRef(false);
   // The field being typed in on the page, the only one an input message may
-  // change. session names its undo step; text is what the page shows.
-  const typingRef = useRef<{ key: string; field: string; session: string; text: string } | null>(null);
+  // change. session is in every message of this typing and names its undo
+  // step; n is the last input seen; text is what the page shows.
+  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string } | null>(null);
   // Whether a reload waits for the typing to end.
   const reloadOwedRef = useRef(false);
   // Goes up when typing ends with a reload waiting.
@@ -204,6 +212,27 @@ export function LivePreview({
     window.addEventListener('keydown', clearSelection);
     return () => window.removeEventListener('keydown', clearSelection);
   }, []);
+  const stepHistory = (step: HistoryStep) => {
+    history?.step(step);
+    const now = typingRef.current;
+    if (!now) return;
+    const text = typing.read(now.key, now.field);
+    if (text === null || text === now.text) return;
+    now.text = text;
+    postToFrame(setTextMessage(now.key, now.field, text, now));
+  };
+  const historyKey = useEffectEvent((event: KeyboardEvent) => {
+    const step = historyStep(event);
+    if (!step || !history || event.defaultPrevented) return;
+    // A form field keeps its own undo, and a dialog covers the page.
+    if (event.target instanceof Element && event.target.closest('input, textarea, [role="dialog"], [role="alertdialog"]')) return;
+    event.preventDefault();
+    stepHistory(step);
+  });
+  useEffect(() => {
+    window.addEventListener('keydown', historyKey);
+    return () => window.removeEventListener('keydown', historyKey);
+  }, []);
   const fromFrame = useEffectEvent((event: MessageEvent) => {
     const url = urlRef.current;
     const source = frameRef.current?.contentWindow ?? null;
@@ -221,10 +250,14 @@ export function LivePreview({
       requestReload();
       return;
     }
+    if (message.type === 'history') {
+      if (editing && typing.allowed) stepHistory(message.step);
+      return;
+    }
     if (message.type === 'input' || message.type === 'edit-end') {
-      const { key, field } = message;
+      const { key, field, session } = message;
       const now = typingRef.current;
-      if (!editing || !now || now.key !== key || now.field !== field) return;
+      if (!editing || !now || now.session !== session || now.key !== key || now.field !== field) return;
       if (message.type === 'edit-end') {
         endTyping();
         // An undo in the form can come just before the page says it is done.
@@ -232,9 +265,10 @@ export function LivePreview({
         if (current !== null && current !== now.text) postToFrame(setTextMessage(key, field, current));
         return;
       }
-      const stored = typing.write(key, field, message.text, now.session);
+      now.n = message.n;
+      const stored = typing.write(key, field, message.text, session);
       now.text = stored ?? message.text;
-      if (now.text !== message.text) postToFrame(setTextMessage(key, field, now.text));
+      if (now.text !== message.text) postToFrame(setTextMessage(key, field, now.text, now));
       return;
     }
     if (editing && typing.allowed && message.type === 'select' && message.key !== null && message.field !== undefined && !window.matchMedia(NO_TYPING).matches) {
@@ -244,8 +278,9 @@ export function LivePreview({
         selectedRef.current = key;
         tellFrame();
         onSelect(key);
-        typingRef.current = { key, field, session: newToken(), text };
-        postToFrame(editTextMessage(key, field, text));
+        const session = newToken();
+        typingRef.current = { key, field, session, n: 0, text };
+        postToFrame(editTextMessage(key, field, text, session));
         return;
       }
     }
@@ -440,6 +475,16 @@ export function LivePreview({
           <Switch checked={edit} onCheckedChange={setEdit}>
             Edit
           </Switch>
+        )}
+        {history && (
+          <div className="ed-live-history" role="group" aria-label="History">
+            <IconButton label="Undo" title="Undo" aria-keyshortcuts="Control+Z Meta+Z" aria-disabled={!history.undo} onClick={() => stepHistory('undo')}>
+              <Undo2 size={16} aria-hidden />
+            </IconButton>
+            <IconButton label="Redo" title="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" aria-disabled={!history.redo} onClick={() => stepHistory('redo')}>
+              <Redo2 size={16} aria-hidden />
+            </IconButton>
+          </div>
         )}
         <div className="ed-live-widths" role="group" aria-label="Preview width">
           {PREVIEW_WIDTHS.map((w) => (

@@ -13,13 +13,20 @@ export type Action = (typeof ACTIONS)[number];
 /**
  * What the admin sends: the section to draw as selected and whether editing is
  * on; a section whose draft changed, to draw again from the server; the
- * clicked field to type in, with the form's text; or a field's new text.
+ * clicked field to type in, with the form's text and the id the admin gave
+ * that typing; or a field's new text. A text that answers typing names the
+ * typing and the number of the input it answers.
  */
 export type AdminMessage =
   | { type: "select"; key: string | null; edit: boolean }
   | { type: "swap"; key: string }
-  | { type: "edit-text"; key: string; field: string; text: string }
-  | { type: "set-text"; key: string; field: string; text: string };
+  | { type: "edit-text"; key: string; field: string; text: string; session: string }
+  | { type: "set-text"; key: string; field: string; text: string; answers?: Answers };
+
+/** One input of one typing: the inputs of a typing count from 1, and 0 is its start. */
+export type Answers = { session: string; n: number };
+
+export type HistoryStep = "undo" | "redo";
 
 /** Where an element sits in the frame's viewport, in CSS pixels. */
 export type FrameRect = { x: number; y: number; width: number; height: number };
@@ -29,8 +36,10 @@ export type FrameMessage =
   | { type: "select"; key: string | null; field?: string; rect?: FrameRect }
   | { type: "action"; action: Action; key: string }
   | { type: "swap-failed"; key: string }
-  | { type: "input"; key: string; field: string; text: string }
-  | { type: "edit-end"; key: string; field: string };
+  | { type: "input"; key: string; field: string; text: string; session: string; n: number }
+  | { type: "edit-end"; key: string; field: string; session: string }
+  // The undo or redo shortcut, pressed on the page; the admin holds the history.
+  | { type: "history"; step: HistoryStep };
 
 // The hash the admin adds to the frame's address: the frame cannot see the
 // admin's origin itself, as the pane sends no referrer.
@@ -57,6 +66,9 @@ export function tokenFrom(hash: string): string | null {
 const isKey = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= 100;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+const isSession = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
 /**
  * The admin's message, or null when it came from another window or origin, or
  * has another protocol, version, type or shape.
@@ -70,11 +82,24 @@ export function parseAdminMessage(
   if (!isObj(d) || d.sill !== PROTOCOL || d.v !== VERSION) return null;
   if (d.type === "swap") return isKey(d.key) ? { type: "swap", key: d.key } : null;
   if (d.type === "edit-text" || d.type === "set-text") {
-    return isKey(d.key) && isKey(d.field) && typeof d.text === "string" ? { type: d.type, key: d.key, field: d.field, text: d.text } : null;
+    if (!isKey(d.key) || !isKey(d.field) || typeof d.text !== "string") return null;
+    const { key, field, text } = d;
+    if (d.type === "edit-text") return isSession(d.session) ? { type: "edit-text", key, field, text, session: d.session } : null;
+    if (d.answers === undefined) return { type: "set-text", key, field, text };
+    if (!isObj(d.answers) || !isSession(d.answers.session) || !isCount(d.answers.n)) return null;
+    return { type: "set-text", key, field, text, answers: { session: d.answers.session, n: d.answers.n } };
   }
   if (d.type !== "select" || typeof d.edit !== "boolean") return null;
   if (d.key !== null && (typeof d.key !== "string" || d.key === "")) return null;
   return { type: "select", key: d.key, edit: d.edit };
+}
+
+/** The step a key press asks for: Ctrl or Cmd with Z, Shift+Z or Y. A layout without Latin letters goes by the key's place. */
+export function historyStep(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "isComposing">): HistoryStep | null {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return null;
+  const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.replace(/^Key/, "").toLowerCase();
+  if (letter === "z") return e.shiftKey ? "redo" : "undo";
+  return letter === "y" && !e.shiftKey ? "redo" : null;
 }
 
 export function frameMessage(message: FrameMessage, token: string): Record<string, unknown> {

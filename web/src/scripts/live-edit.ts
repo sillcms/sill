@@ -4,7 +4,7 @@
 // CSS and this layer cannot change each other, and it stays passive until the
 // admin turns editing on.
 import { editText, readText, textHolder, type TextEditor, TYPING_CSS, writeText } from "./live-edit-text";
-import { adminOriginFrom, frameMessage, parseAdminMessage, tokenFrom, type Action, type FrameMessage } from "./live-edit-protocol";
+import { adminOriginFrom, type Answers, frameMessage, historyStep, parseAdminMessage, tokenFrom, type Action, type FrameMessage } from "./live-edit-protocol";
 
 const SECTION = "[data-sill-section]";
 const FIELD = "[data-sill-field]";
@@ -117,7 +117,10 @@ export function startLiveEdit(): void {
   // The field last clicked, named in the status line while its section stays selected.
   let clicked: { key: string; field: string; marked: HTMLElement; x: number; y: number } | null = null;
   // The field being typed in on the page.
-  let typing: { key: string; editor: TextEditor } | null = null;
+  let typing: { key: string; field: string; editor: TextEditor; count: Answers } | null = null;
+  // The newest typing the admin asked for and its last input, kept after the
+  // typing ends: a text answering anything older would put back what was typed over.
+  let newest: Answers | null = null;
   // The sections this layer made focusable, so turning editing off undoes only that.
   const focusable = new Set<Element>();
 
@@ -213,12 +216,17 @@ export function startLiveEdit(): void {
     texts.set(key, known.set(field, text));
   }
 
-  function showText(key: string, field: string, text: string) {
+  function showText(key: string, field: string, text: string, answers?: Answers) {
+    const here = typing?.key === key && typing.field === field ? typing.editor : null;
+    if (answers ? answers.session !== newest?.session || answers.n !== newest.n : here) return;
     remember(key, field, text);
     for (const marked of fieldsIn(find(key), field)) {
+      if (here && marked.contains(here.el)) {
+        here.set(text);
+        continue;
+      }
       const el = textHolder(marked);
-      if (el === typing?.editor.el) typing.editor.set(text);
-      else if (readText(el) !== text) writeText(el, text);
+      if (readText(el) !== text) writeText(el, text);
     }
     redraw();
   }
@@ -229,15 +237,33 @@ export function startLiveEdit(): void {
   // element it began on, which the redraw replaces.
   const SWAP_AFTER_TYPING_MS = 500;
 
-  function startTyping(key: string, field: string, text: string) {
+  function sendInput(key: string, field: string, text: string, count: Answers) {
+    count.n++;
+    remember(key, field, text);
+    post({ type: "input", key, field, text, ...count });
+  }
+
+  function startTyping(key: string, field: string, text: string, session: string) {
+    const count: Answers = { session, n: 0 };
+    newest = count;
     const section = find(key);
     if (!edit || !section || clicked?.key !== key || clicked.field !== field) {
-      post({ type: "edit-end", key, field });
+      post({ type: "edit-end", key, field, session });
       return;
     }
     const marked = section.contains(clicked.marked) ? clicked.marked : fieldsIn(section, field)[0];
     if (!marked) {
-      post({ type: "edit-end", key, field });
+      post({ type: "edit-end", key, field, session });
+      return;
+    }
+    // Two quick clicks ask for two typings in the field, and the first may
+    // have begun: go on under the new id, with what was typed meanwhile, which
+    // the admin turned down as the older one's.
+    if (typing && marked.contains(typing.editor.el)) {
+      const typed = typing.count.n > 0;
+      typing.count = count;
+      if (typed) sendInput(key, field, readText(typing.editor.el), count);
+      else showText(key, field, text, count);
       return;
     }
     typing?.editor.stop();
@@ -248,13 +274,14 @@ export function startLiveEdit(): void {
       multiline: marked.hasAttribute("data-sill-multiline"),
       point: clicked,
       onInput(next) {
-        remember(key, field, next);
-        post({ type: "input", key, field, text: next });
+        sendInput(key, field, next, typing?.count ?? count);
         redraw();
       },
+      onHistory: (step) => post({ type: "history", step }),
       onEnd(byKey) {
+        const ended = typing?.count ?? count;
         typing = null;
-        post({ type: "edit-end", key, field });
+        post({ type: "edit-end", key, field, session: ended.session });
         if (byKey) section.focus({ preventScroll: true });
         setTimeout(() => {
           if (held.delete(key)) void swap(key);
@@ -262,7 +289,7 @@ export function startLiveEdit(): void {
         redraw();
       },
     });
-    typing = { key, editor };
+    typing = { key, field, editor, count };
     redraw();
   }
 
@@ -349,6 +376,14 @@ export function startLiveEdit(): void {
   document.addEventListener("keydown", (e) => {
     if (!edit) return;
     const target = e.target instanceof Element ? e.target : null;
+    const step = historyStep(e);
+    if (step) {
+      // A field of the page itself keeps its own undo.
+      if (e.defaultPrevented || target?.closest("input, textarea, [contenteditable]")) return;
+      e.preventDefault();
+      post({ type: "history", step });
+      return;
+    }
     if (e.key === "Enter" && target?.matches(SECTION)) {
       e.preventDefault();
       select(target, null);
@@ -453,11 +488,11 @@ export function startLiveEdit(): void {
       return;
     }
     if (message.type === "set-text") {
-      showText(message.key, message.field, message.text);
+      showText(message.key, message.field, message.text, message.answers);
       return;
     }
     if (message.type === "edit-text") {
-      startTyping(message.key, message.field, message.text);
+      startTyping(message.key, message.field, message.text, message.session);
       return;
     }
     if (typing && (!message.edit || message.key !== typing.key)) typing.editor.stop();

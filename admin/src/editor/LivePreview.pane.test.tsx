@@ -600,7 +600,8 @@ test('while an editor types on the page nothing reloads it, and the reload it mi
   expect(server.title).toBe('v2');
   expect(frame.shown).toBe('v1');
   expect(frame.hardReloads).toBe(0);
-  await fromFrame({ sill: 'live-edit', v: 1, type: 'edit-end', key: 'cards', field: 'heading' });
+  const session = frame.messages.flatMap((m) => (typeof m === 'object' && m !== null && 'session' in m ? [m.session] : [])).at(-1);
+  await fromFrame({ sill: 'live-edit', v: 1, type: 'edit-end', key: 'cards', field: 'heading', session });
   await advance(500);
   expect(frame.shown).toBe('v2');
 });

@@ -25,10 +25,23 @@ describe('parseFrameMessage', () => {
   });
 
   test('accepts typed text and its end only with a section, a field path and plain text', () => {
-    const input = { type: 'input', key: 'hero', field: 'heading', text: '<b>x</b>' };
-    expect(parse(msg({ ...input, html: '<b>' }))).toEqual({ type: 'input', key: 'hero', field: 'heading', text: '<b>x</b>' });
-    expect(parse(msg({ type: 'edit-end', key: 'hero', field: 'heading' }))).toEqual({ type: 'edit-end', key: 'hero', field: 'heading' });
+    const session = 'a'.repeat(32);
+    const input = { type: 'input' as const, key: 'hero', field: 'heading', text: '<b>x</b>', session, n: 1 };
+    const end = { type: 'edit-end' as const, key: 'hero', field: 'heading', session };
+    expect(parse(msg({ ...input, html: '<b>' }))).toEqual(input);
+    expect(parse(msg(end))).toEqual(end);
+    for (const session of [undefined, null, 1, '', 'a'.repeat(33)]) {
+      expect(parse(msg({ ...input, session }))).toBeNull();
+      expect(parse(msg({ ...end, session }))).toBeNull();
+    }
+    for (const n of [undefined, '1', 0, -1, 1.5, Number.NaN]) expect(parse(msg({ ...input, n }))).toBeNull();
     for (const bad of [{ text: 1 }, { text: undefined }, { key: null }, { field: undefined }, { field: '__proto__' }, { token: 'f'.repeat(32) }]) expect(parse(msg({ ...input, ...bad }))).toBeNull();
+  });
+
+  test('accepts a history step only as undo or redo', () => {
+    expect(parse(msg({ type: 'history', step: 'undo' }))).toEqual({ type: 'history', step: 'undo' });
+    expect(parse(msg({ type: 'history', step: 'redo' }))).toEqual({ type: 'history', step: 'redo' });
+    for (const step of [undefined, null, 'toString', 1]) expect(parse(msg({ type: 'history', step }))).toBeNull();
   });
 
   test('ignores a message from another origin or window', () => {

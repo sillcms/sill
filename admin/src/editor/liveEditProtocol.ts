@@ -17,9 +17,14 @@ export type FrameMessage =
   | { type: 'select'; key: string | null; field?: string; rect?: FrameRect }
   | { type: 'action'; action: LiveEditAction; key: string }
   | { type: 'swap-failed'; key: string }
-  // The whole text of the field being typed in, after each keystroke.
-  | { type: 'input'; key: string; field: string; text: string }
-  | { type: 'edit-end'; key: string; field: string };
+  // The whole text of the field being typed in, after each keystroke. session
+  // is the id the admin gave this typing; n counts its inputs from 1.
+  | { type: 'input'; key: string; field: string; text: string; session: string; n: number }
+  | { type: 'edit-end'; key: string; field: string; session: string }
+  // The undo or redo shortcut, pressed on the page.
+  | { type: 'history'; step: HistoryStep };
+
+export type HistoryStep = 'undo' | 'redo';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isKey = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 100;
@@ -27,6 +32,9 @@ const isAction = (v: unknown): v is LiveEditAction => ACTIONS.some((a) => a === 
 const FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*(\.(\d{1,3}|[A-Za-z][A-Za-z0-9]*))*$/;
 
 const isField = (v: unknown): v is string => typeof v === 'string' && v.length <= 100 && FIELD_SHAPE.test(v);
+
+const isSession = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
+const isInputNumber = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1;
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 function rectOf(v: unknown): FrameRect | null {
@@ -64,9 +72,13 @@ export function parseFrameMessage(
     case 'swap-failed':
       return isKey(d.key) ? { type: 'swap-failed', key: d.key } : null;
     case 'input':
-      return isKey(d.key) && isField(d.field) && typeof d.text === 'string' ? { type: 'input', key: d.key, field: d.field, text: d.text } : null;
+      return isKey(d.key) && isField(d.field) && typeof d.text === 'string' && isSession(d.session) && isInputNumber(d.n)
+        ? { type: 'input', key: d.key, field: d.field, text: d.text, session: d.session, n: d.n }
+        : null;
     case 'edit-end':
-      return isKey(d.key) && isField(d.field) ? { type: 'edit-end', key: d.key, field: d.field } : null;
+      return isKey(d.key) && isField(d.field) && isSession(d.session) ? { type: 'edit-end', key: d.key, field: d.field, session: d.session } : null;
+    case 'history':
+      return d.step === 'undo' || d.step === 'redo' ? { type: 'history', step: d.step } : null;
     default:
       return null;
   }
@@ -77,13 +89,25 @@ export function selectMessage(key: string | null, edit: boolean) {
 }
 
 /** Tells the page to make a clicked field editable, holding the form's text. */
-export function editTextMessage(key: string, field: string, text: string) {
-  return { sill: PROTOCOL, v: VERSION, type: 'edit-text', key, field, text };
+export function editTextMessage(key: string, field: string, text: string, session: string) {
+  return { sill: PROTOCOL, v: VERSION, type: 'edit-text', key, field, text, session };
 }
 
-/** Tells the page a field's new text, to show without a request. */
-export function setTextMessage(key: string, field: string, text: string) {
-  return { sill: PROTOCOL, v: VERSION, type: 'set-text', key, field, text };
+/**
+ * Tells the page a field's new text, to show without a request. For the field
+ * being typed in, answers names the newest input the admin has seen, so the
+ * page drops a text its editor has already typed past.
+ */
+export function setTextMessage(key: string, field: string, text: string, answers?: { session: string; n: number }) {
+  return { sill: PROTOCOL, v: VERSION, type: 'set-text', key, field, text, ...(answers && { answers: { session: answers.session, n: answers.n } }) };
+}
+
+/** The step a key press asks for: Ctrl or Cmd with Z, Shift+Z or Y. A layout without Latin letters goes by the key's place. */
+export function historyStep(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'isComposing'>): HistoryStep | null {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return null;
+  const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.replace(/^Key/, '').toLowerCase();
+  if (letter === 'z') return e.shiftKey ? 'redo' : 'undo';
+  return letter === 'y' && !e.shiftKey ? 'redo' : null;
 }
 
 /** The origin the frame's messages carry: "null" when its sandbox gives it no origin of its own. */
