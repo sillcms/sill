@@ -331,19 +331,22 @@ func (l *NotifyListener) reconcileDurable(ctx context.Context, applier purgeGene
 		return err
 	}
 	var newest uint64
-	hasPublicAPI := false
-	for _, generation := range generations {
+	publicAPI := -1
+	for i, generation := range generations {
+		if generation.Tag == publicAPITag {
+			publicAPI = i
+		}
 		if generation.Generation > newest {
 			newest = generation.Generation
 		}
-		if generation.Tag == deploy.PublicAPITag {
-			hasPublicAPI = true
-		}
 	}
-	if !hasPublicAPI && newest > 0 {
-		// Generation tables can predate the public-api row. Without it, the
-		// newest content generation is the safe public-api baseline.
-		generations = append(generations, deploy.PurgeGeneration{Tag: deploy.PublicAPITag, Generation: newest})
+	// Every publish purges the public API, whether or not its content tags name it.
+	if newest > 0 {
+		if publicAPI >= 0 {
+			generations[publicAPI].Generation = newest
+		} else {
+			generations = append(generations, deploy.PurgeGeneration{Tag: publicAPITag, Generation: newest})
+		}
 	}
 	if err := applier.applyPurgeGenerations(ctx, generations); err != nil {
 		return fmt.Errorf("apply durable purge generations: %w", err)
