@@ -9,12 +9,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/config"
 	"gocms/api/internal/httpapi"
@@ -212,29 +215,98 @@ func (s *countingSource) Public(ctx context.Context) (settings.Public, error) {
 	return s.inner.Public(ctx)
 }
 
+// statementCounter counts the SQL statements a pool runs.
+type statementCounter struct{ n atomic.Int64 }
+
+func (c *statementCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	c.n.Add(1)
+	return ctx
+}
+
+func (c *statementCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
 // With the page cache on, the public settings carry the analytics script
 // settings from the in-memory snapshot, so visitor requests add no query.
 func TestPublicAnalyticsServedFromSettingsCache(t *testing.T) {
 	pool := testdb.Open(t)
-	store := settings.NewStore(pool, &testdb.Notifier{})
-	plausible := settings.AnalyticsProviderPlausible
-	if _, err := store.PutAnalytics(t.Context(), settings.AnalyticsInput{Provider: &plausible, SiteID: "example.com"}); err != nil {
-		t.Fatalf("put analytics: %v", err)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO entries
+		(id, type, slug, lang, translation_group, status, title, body, seo, published_at)
+		VALUES ($1, 'page', 'cached-start', 'en', $2, 'published', 'Cached start', '[]'::jsonb, '{}'::jsonb, now())`,
+		uuid.New(), uuid.New()); err != nil {
+		t.Fatalf("insert entry: %v", err)
 	}
+
+	cfg, err := pgxpool.ParseConfig(pool.Config().ConnString())
+	if err != nil {
+		t.Fatalf("parse pool config: %v", err)
+	}
+	counter := &statementCounter{}
+	cfg.ConnConfig.Tracer = counter
+	traced, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open traced pool: %v", err)
+	}
+	t.Cleanup(traced.Close)
+
+	notify := &testdb.Notifier{}
+	store := settings.NewStore(traced, notify)
 	source := &countingSource{inner: store}
-	cache, err := settings.NewCache(t.Context(), source)
+	cache, err := settings.NewCache(ctx, source)
 	if err != nil {
 		t.Fatalf("new cache: %v", err)
 	}
-	app, _ := newApp(t, func(d *httpapi.Deps) { d.SiteSettings = cache; d.SettingsCache = cache })
+	app, _ := newAppWithPool(t, traced, func(d *httpapi.Deps) { d.SiteSettings = cache; d.SettingsCache = cache })
+
+	settingsPath := "/api/public/v1/settings"
+	entryPath := "/api/public/v1/entries/page/en/cached-start"
+	measure := func(path string) (int, []byte, int64) {
+		counter.n.Store(0)
+		status, raw := request(t, app, http.MethodGet, path, "", "")
+		return status, raw, counter.n.Load()
+	}
+	measure(settingsPath)
+	measure(entryPath)
+
+	status, _, baseSettings := measure(settingsPath)
+	if status != http.StatusOK || baseSettings != 0 {
+		t.Fatalf("settings before connecting = %d with %d statements, want 200 with none", status, baseSettings)
+	}
+	status, _, baseEntry := measure(entryPath)
+	if status != http.StatusOK {
+		t.Fatalf("entry before connecting = %d, want 200", status)
+	}
+
+	plausible := settings.AnalyticsProviderPlausible
+	if _, err := store.PutAnalytics(ctx, settings.AnalyticsInput{Provider: &plausible, SiteID: "example.com"}); err != nil {
+		t.Fatalf("put analytics: %v", err)
+	}
+	// The save queues the site purge whose listener reloads the cache in production.
+	if !slices.Contains(notify.Tags(), "site") {
+		t.Fatalf("save queued purges %v, want the site tag", notify.Tags())
+	}
+	if err := cache.Reload(ctx); err != nil {
+		t.Fatalf("reload cache: %v", err)
+	}
+
 	for range 10 {
-		status, raw := request(t, app, http.MethodGet, "/api/public/v1/settings", "", "")
-		if status != http.StatusOK || !strings.Contains(string(raw), `"analytics":{"provider":"plausible","site_id":"example.com"}`) {
-			t.Fatalf("public settings = %d %s, want the analytics script settings", status, raw)
+		status, raw, queries := measure(settingsPath)
+		if status != http.StatusOK || !strings.Contains(string(raw), `"site_id":"example.com"`) {
+			t.Fatalf("public settings = %d %s, want the new site id", status, raw)
+		}
+		if queries != 0 {
+			t.Fatalf("settings request ran %d statements, want none from the warm cache", queries)
 		}
 	}
-	if got := source.reads.Load(); got != 1 {
-		t.Fatalf("settings store read %d times, want 1 (the cache load only)", got)
+	status, _, connectedEntry := measure(entryPath)
+	if status != http.StatusOK {
+		t.Fatalf("entry after connecting = %d, want 200", status)
+	}
+	if connectedEntry != baseEntry {
+		t.Fatalf("entry request ran %d statements connected, want the %d it ran disconnected", connectedEntry, baseEntry)
+	}
+	if got := source.reads.Load(); got != 2 {
+		t.Fatalf("settings store read %d times, want 2 (the cache load and the reload after the save)", got)
 	}
 }
 
