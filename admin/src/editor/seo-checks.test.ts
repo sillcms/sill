@@ -107,6 +107,15 @@ describe('seoProblems', () => {
     expect(typeIsNoindex({}, 'event')).toBe(false);
   });
 
+  test('a problem button wraps and grows instead of keeping the plain button height', async () => {
+    const css = await Bun.file(new URL('./editor.css', import.meta.url)).text();
+    const at = css.indexOf('.ed-seo-check {');
+    expect(at).toBeGreaterThanOrEqual(0);
+    const rule = css.slice(at, css.indexOf('}', at));
+    expect(rule).toContain('height: auto;');
+    expect(rule).toContain('white-space: normal;');
+  });
+
   test('one problem reads in the singular', () => {
     expect(seoSummary(1)).toBe('1 thing to fix before this ranks well.');
   });
