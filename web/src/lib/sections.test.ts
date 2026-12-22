@@ -141,7 +141,7 @@ test("sections read as Markdown in order, without the hidden one", () => {
     ].join("\n\n") + "\n",
   );
   const entry = { id: "1", type: "page" as const, lang: "en", slug: "p", translation_group: "g", title: "P", body, seo: {}, updated_at: "2026-01-01T00:00:00Z" };
-  expect(entryMarkdown(entry, "https://x.test/p/")).not.toContain("Hidden CTA");
+  expect(entryMarkdown(entry, "https://x.test/p/", "https://x.test/")).not.toContain("Hidden CTA");
 });
 
 test("Twenty Twenty-Five cards without a background inherit the section's text colour", () => {

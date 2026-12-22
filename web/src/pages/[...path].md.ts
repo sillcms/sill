@@ -54,7 +54,7 @@ export async function markdownCopyResponse({ locals, props, request, site }: Mar
   entry = await withGlobals(entry, locals);
   locals.entryAIUsage = entry.seo.ai_usage;
   const canonical = entry.seo.canonical || new URL(entryPath(entry, langs, settings), site).href;
-  return new Response(entryMarkdown(entry, canonical), {
+  return new Response(entryMarkdown(entry, canonical, site), {
     headers: {
       "content-type": "text/markdown; charset=utf-8",
       "X-Cache-Tags": cacheTagsHeader(entryCacheTags(entry)),

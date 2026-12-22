@@ -207,17 +207,20 @@ function comparisonMarkdown(block: PTBlock): string {
   return lines.join("\n");
 }
 
-// Mirrors validImageSrc in api/internal/content/blocks.go.
-function validSectionImageSrc(src: string): boolean {
-  return src.startsWith("/media/") && !/[?#%\\]/.test(src) && !src.split("/").some((segment) => segment === "." || segment === "..");
+// Mirrors validImageSrc in api/internal/content/blocks.go. The public API makes
+// stored paths absolute, so the site's own origin is accepted before the path.
+function validSectionImageSrc(src: string, site?: string | URL): boolean {
+  const origin = site ? new URL(site).origin : "";
+  const path = origin && src.startsWith(`${origin}/`) ? src.slice(origin.length) : src;
+  return path.startsWith("/media/") && !/[?#%\\]/.test(path) && !path.split("/").some((segment) => segment === "." || segment === "..");
 }
 
-function sectionImage(value: unknown): string {
-  return isObj(value) && typeof value.src === "string" && validSectionImageSrc(value.src) ? imageBlock({ ...value, _type: "image" }) : "";
+function sectionImage(value: unknown, site?: string | URL): string {
+  return isObj(value) && typeof value.src === "string" && validSectionImageSrc(value.src, site) ? imageBlock({ ...value, _type: "image" }) : "";
 }
 
 // A section as plain Markdown, its parts in the order the page shows them.
-function sectionMarkdown(block: PTBlock): string {
+function sectionMarkdown(block: PTBlock, site?: string | URL): string {
   const parts: string[] = [];
   const heading = (value: unknown, level = "##") => {
     const line = text(value).replace(/\s+/g, " ").trim();
@@ -231,7 +234,7 @@ function sectionMarkdown(block: PTBlock): string {
     case "sectionHero":
       heading(block.heading);
       paragraph(block.subheading);
-      parts.push(buttonLinks(buttons(block)), sectionImage(block.image));
+      parts.push(buttonLinks(buttons(block)), sectionImage(block.image, site));
       break;
     case "sectionColumns":
       heading(block.heading);
@@ -242,7 +245,7 @@ function sectionMarkdown(block: PTBlock): string {
       for (const card of objects(block.cards)) {
         const title = text(card.title).replace(/\s+/g, " ").trim();
         if (!title) continue;
-        if (isObj(card.image) && card.image.decorative !== true) parts.push(sectionImage(card.image));
+        if (isObj(card.image) && card.image.decorative !== true) parts.push(sectionImage(card.image, site));
         parts.push(`### ${link(title, href(card.href))}`);
         paragraph(card.text);
       }
@@ -301,7 +304,7 @@ function isListBlock(block: PTBlock): boolean {
   return block._type === "block" && (block.listItem === "bullet" || block.listItem === "number");
 }
 
-export function portableTextMarkdown(blocks: PTBlock[]): string {
+export function portableTextMarkdown(blocks: PTBlock[], site?: string | URL): string {
   const parts: string[] = [];
   let index = 0;
   while (index < blocks.length) {
@@ -326,14 +329,14 @@ export function portableTextMarkdown(blocks: PTBlock[]): string {
     } else if (block._type === "image") {
       parts.push(imageBlock(block));
     } else if (isSection(block) && !sectionHidden(block)) {
-      parts.push(sectionMarkdown(block));
+      parts.push(sectionMarkdown(block, site));
     }
   }
   const body = parts.filter(Boolean).join("\n\n").trimEnd();
   return body ? `${body}\n` : "";
 }
 
-export function entryMarkdown(entry: Entry, canonical: string): string {
+export function entryMarkdown(entry: Entry, canonical: string, site: string | URL): string {
   const fields: [string, string | undefined][] = [
     ["title", entry.title],
     ["description", entry.seo.description],
@@ -345,5 +348,5 @@ export function entryMarkdown(entry: Entry, canonical: string): string {
   const yaml = fields
     .filter((pair): pair is [string, string] => typeof pair[1] === "string" && pair[1] !== "")
     .map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
-  return `---\n${yaml.join("\n")}\n---\n\n${portableTextMarkdown(entry.body)}`;
+  return `---\n${yaml.join("\n")}\n---\n\n${portableTextMarkdown(entry.body, site)}`;
 }
