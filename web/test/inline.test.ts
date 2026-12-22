@@ -389,68 +389,72 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     const swapped = sections[0]?.html ?? "";
     const sectionsPage = readFileSync(join(staticOut, "sections", "index.html"), "utf8");
     const defaultSections = usesDefaultSectionRenderer(theme, sectionsPage);
-    if (defaultSections) {
-      expect(sections.map(({ path, status, cacheControl, allowOrigin }) => [path, status, cacheControl, allowOrigin])).toEqual([
-        ["lp_sections/section/hero", 200, "private, no-store", "null"],
-        ["lp_sections/section/cards", 200, "private, no-store", "null"],
-        ["lp_sections/section/nope", 404, "private, no-store", "null"],
-        ["pv_sections/section/hero", 404, "private, no-store", "null"],
-        ["lp_signedout/section/hero", 401, "private, no-store", "null"],
-      ]);
-      expect(samples.map(({ path, status, cacheControl }) => [path, status, cacheControl])).toEqual([
-        ["lp_sections/sample/sectionHero/_default", 200, "private, no-store"],
-        ["lp_sections/sample/sectionHero/nope", 404, "private, no-store"],
-        ["lp_sections/sample/sectionNope/_default", 404, "private, no-store"],
-        ["pv_sections/sample/sectionHero/_default", 404, "private, no-store"],
-        ["lp_signedout/sample/sectionHero/_default", 401, "private, no-store"],
-        ["lp_sections/sample/_draft/hero", 200, "private, no-store"],
-        ["lp_sections/sample/_draft/nope", 404, "private, no-store"],
-        ["pv_sections/sample/_draft/hero", 404, "private, no-store"],
-        ["lp_signedout/sample/_draft/hero", 401, "private, no-store"],
-      ]);
-      expect(sample).toContain('id="sill-sample"');
-      expect(sample).toContain("A clear headline");
-      expect(sample).not.toContain("data-sill-section");
-      // A collapsed card's thumbnail (#795): the draft's own section, without marks or the edit layer.
-      expect(thumb).toContain('id="sill-sample"');
-      expect(thumb).toContain("Fixture hero");
-      expect(thumb).not.toContain("Fixture question?");
-      expect(thumb).not.toContain("data-sill-");
-      expect(thumb).not.toContain("live-edit");
-      expect(swapped).toContain('data-sill-section="hero"');
-      expect(swapped).toContain('data-sill-field="heading"');
-      expect(swapped).not.toContain('data-sill-section="cards"');
-      expect(swapped).not.toContain("live-edit");
-      const duplicateAnchor = sections.find(({ path }) => path === "lp_sections/section/cards")?.html ?? "";
-      expect(duplicateAnchor).not.toContain('id="top"');
-      expect(sectionsPage.match(/id="top"/g)).toHaveLength(1);
+    // Preview status, cache-control, CORS and draft-mark isolation come from the
+    // preview shell, and the sample and redraw endpoints draw with Sill's own
+    // renderer, so they hold for every theme; only the assertions in the
+    // defaultSections blocks may follow the renderer the theme uses for the page.
+    expect(sections.map(({ path, status, cacheControl, allowOrigin }) => [path, status, cacheControl, allowOrigin])).toEqual([
+      ["lp_sections/section/hero", 200, "private, no-store", "null"],
+      ["lp_sections/section/cards", 200, "private, no-store", "null"],
+      ["lp_sections/section/nope", 404, "private, no-store", "null"],
+      ["pv_sections/section/hero", 404, "private, no-store", "null"],
+      ["lp_signedout/section/hero", 401, "private, no-store", "null"],
+    ]);
+    expect(samples.map(({ path, status, cacheControl }) => [path, status, cacheControl])).toEqual([
+      ["lp_sections/sample/sectionHero/_default", 200, "private, no-store"],
+      ["lp_sections/sample/sectionHero/nope", 404, "private, no-store"],
+      ["lp_sections/sample/sectionNope/_default", 404, "private, no-store"],
+      ["pv_sections/sample/sectionHero/_default", 404, "private, no-store"],
+      ["lp_signedout/sample/sectionHero/_default", 401, "private, no-store"],
+      ["lp_sections/sample/_draft/hero", 200, "private, no-store"],
+      ["lp_sections/sample/_draft/nope", 404, "private, no-store"],
+      ["pv_sections/sample/_draft/hero", 404, "private, no-store"],
+      ["lp_signedout/sample/_draft/hero", 401, "private, no-store"],
+    ]);
+    expect(sample).toContain('id="sill-sample"');
+    expect(sample).toContain("A clear headline");
+    expect(sample).not.toContain("data-sill-section");
+    // A collapsed card's thumbnail (#795): the draft's own section, without marks or the edit layer.
+    expect(thumb).toContain('id="sill-sample"');
+    expect(thumb).toContain("Fixture hero");
+    expect(thumb).not.toContain("Fixture question?");
+    expect(thumb).not.toContain("data-sill-");
+    expect(thumb).not.toContain("live-edit");
+    expect(swapped).toContain('data-sill-section="hero"');
+    expect(swapped).toContain('data-sill-field="heading"');
+    expect(swapped).not.toContain('data-sill-section="cards"');
+    expect(swapped).not.toContain("live-edit");
+    const duplicateAnchor = sections.find(({ path }) => path === "lp_sections/section/cards")?.html ?? "";
+    expect(duplicateAnchor).not.toContain('id="top"');
 
-      expect(previews.map(({ token, status, cacheControl }) => [token, status, cacheControl])).toEqual([
-        ["pv_draft", 200, "private, no-store"],
-        ["pv_expired", 410, "private, no-store"],
-        ["pv_unknown", 404, "private, no-store"],
-        ["lp_draft", 200, "private, no-store"],
-        ["lp_signedout", 401, "private, no-store"],
-        ["pv_sections", 200, "private, no-store"],
-        ["lp_sections", 200, "private, no-store"],
-      ]);
-      expect(previews[0]?.html).toContain("Fixture draft");
-      expect(previews[0]?.html).not.toContain("/live-preview.js");
-      expect(previews[1]?.html).toContain("This preview link has expired");
-      expect(previews[3]?.html).toContain("Fixture draft");
-      expect(previews[3]?.html).toContain('src="/live-preview.js"');
-      expect(previews[4]?.html).toContain("Sign in to see this preview");
-      expect(previews[4]?.html).not.toContain("Fixture draft");
+    expect(previews.map(({ token, status, cacheControl }) => [token, status, cacheControl])).toEqual([
+      ["pv_draft", 200, "private, no-store"],
+      ["pv_expired", 410, "private, no-store"],
+      ["pv_unknown", 404, "private, no-store"],
+      ["lp_draft", 200, "private, no-store"],
+      ["lp_signedout", 401, "private, no-store"],
+      ["pv_sections", 200, "private, no-store"],
+      ["lp_sections", 200, "private, no-store"],
+    ]);
+    expect(previews[0]?.html).toContain("Fixture draft");
+    expect(previews[0]?.html).not.toContain("/live-preview.js");
+    expect(previews[1]?.html).toContain("This preview link has expired");
+    expect(previews[3]?.html).toContain("Fixture draft");
+    expect(previews[3]?.html).toContain('src="/live-preview.js"');
+    expect(previews[4]?.html).toContain("Sign in to see this preview");
+    expect(previews[4]?.html).not.toContain("Fixture draft");
+    const marked = [["server /", serverHTML], ["server /sections/", serverSectionsHTML], ["server 404", serverNotFoundHTML], ...previews.filter((preview) => !preview.token.startsWith("lp_")).map((preview) => [`${theme} server /preview/${preview.token}/`, preview.html])];
+    for (const file of walkFiles(staticOut, ".html")) marked.push([`static ${relative(staticOut, file)}`, readFileSync(file, "utf8")]);
+    expect(marked.filter(([, html]) => html?.includes("data-sill-")).map(([label]) => label)).toEqual([]);
+
+    if (defaultSections) {
       // Only a live preview carries the marks its edit layer reads.
       const livePage = previews[6]?.html ?? "";
       for (const key of ["hero", "cols", "cards", "cta", "faq", "quote", "install", "logos", "compare"]) expect(livePage).toContain(`data-sill-section="${key}"`);
       expect(livePage).toContain('data-sill-field="heading"');
       expect(serverSectionsHTML).toContain("Fixture hero");
       expect(previews[5]?.html).toContain("Fixture hero");
-      const marked = [["server /", serverHTML], ["server /sections/", serverSectionsHTML], ["server 404", serverNotFoundHTML], ...previews.filter((preview) => !preview.token.startsWith("lp_")).map((preview) => [`${theme} server /preview/${preview.token}/`, preview.html])];
-      for (const file of walkFiles(staticOut, ".html")) marked.push([`static ${relative(staticOut, file)}`, readFileSync(file, "utf8")]);
-      expect(marked.filter(([, html]) => html?.includes("data-sill-")).map(([label]) => label)).toEqual([]);
-
+      expect(sectionsPage.match(/id="top"/g)).toHaveLength(1);
     }
 
     const problems = inlineHTMLProblems(serverHTML, `${theme} server /`);
@@ -465,6 +469,23 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));
     }
     expect(problems).toEqual([]);
+    // Analytics is the only third-party script, so a host CSP allows one extra origin.
+    const scriptOrigins = new Set(externalScriptOrigins(serverHTML));
+    for (const file of walkFiles(staticOut, ".html")) {
+      for (const origin of externalScriptOrigins(readFileSync(file, "utf8"))) scriptOrigins.add(origin);
+    }
+    expect([...scriptOrigins]).toEqual(["https://plausible.io"]);
+    expect(serverHTML).toContain('<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>');
+    expect(readFileSync(join(staticOut, "index.html"), "utf8")).toContain(
+      '<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>',
+    );
+    expect(speculationRules).toBe('"/speculationrules.json"');
+    // The front door logs server-rendered 404s itself; only the static export reports them.
+    if (theme === "starter") expect(serverNotFoundHTML).toContain("Page not found");
+    expect(serverNotFoundHTML).not.toContain("data-not-found-beacon");
+    expect(readFileSync(join(staticOut, "404.html"), "utf8")).toContain(`<meta name="not-found-beacon" content="${beaconURL}" data-not-found-beacon>`);
+    expect(walkFiles(staticOut, ".js").some((file) => readFileSync(file, "utf8").includes("sendBeacon"))).toBe(true);
+
     if (defaultSections) {
       for (const part of ["cms-section-hero", "cms-columns-3", "cms-section-cards", "cms-cta-accent", "<summary>Fixture question?</summary>", "cms-section-quote", "cms-section-logos", "<pre><code>docker compose up</code></pre>", "data-copy-command"]) {
         expect(sectionsPage).toContain(part);
@@ -502,22 +523,6 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       const faqNode = faqNodes[0];
       const questions = Array.isArray(faqNode?.mainEntity) ? faqNode.mainEntity : [];
       expect(questions[0]).toMatchObject({ "@type": "Question", name: "Fixture question?", acceptedAnswer: { "@type": "Answer", text: "Fixture answer." } });
-      // Analytics is the only third-party script, so a host CSP allows one extra origin.
-      const scriptOrigins = new Set(externalScriptOrigins(serverHTML));
-      for (const file of walkFiles(staticOut, ".html")) {
-        for (const origin of externalScriptOrigins(readFileSync(file, "utf8"))) scriptOrigins.add(origin);
-      }
-      expect([...scriptOrigins]).toEqual(["https://plausible.io"]);
-      expect(serverHTML).toContain('<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>');
-      expect(readFileSync(join(staticOut, "index.html"), "utf8")).toContain(
-        '<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>',
-      );
-      expect(speculationRules).toBe('"/speculationrules.json"');
-      // The front door logs server-rendered 404s itself; only the static export reports them.
-      if (theme === "starter") expect(serverNotFoundHTML).toContain("Page not found");
-      expect(serverNotFoundHTML).not.toContain("data-not-found-beacon");
-      expect(readFileSync(join(staticOut, "404.html"), "utf8")).toContain(`<meta name="not-found-beacon" content="${beaconURL}" data-not-found-beacon>`);
-      expect(walkFiles(staticOut, ".js").some((file) => readFileSync(file, "utf8").includes("sendBeacon"))).toBe(true);
     }
   }
 }, 240_000);
