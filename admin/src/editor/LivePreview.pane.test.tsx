@@ -15,8 +15,7 @@ import { panelOpenChange } from './SidePanel';
 
 const TTL_MS = 30 * 60_000;
 const MINUTE = 60_000;
-const RELOAD_MESSAGE = 'sill:live-preview:reload';
-const ACK_MESSAGE = 'sill:live-preview:ack';
+const isReload = (message: unknown) => typeof message === 'object' && message !== null && 'type' in message && message.type === 'reload';
 
 const realSetTimeout = globalThis.setTimeout;
 const realFetch = globalThis.fetch;
@@ -130,11 +129,11 @@ function wireFrame() {
   const fakeWindow = {
     postMessage(message: unknown) {
       frame.posts++;
-      if (message !== RELOAD_MESSAGE) frame.messages.push(message);
-      if (!frame.listening || message !== RELOAD_MESSAGE) return;
+      if (!isReload(message)) frame.messages.push(message);
+      if (!frame.listening || !isReload(message)) return;
       // Messages arrive later, never during the postMessage call.
       queueMicrotask(() => {
-        const ack = new MessageEvent('message', { data: ACK_MESSAGE });
+        const ack = new MessageEvent('message', { data: { sill: 'live-edit', v: 1, token: token(), type: 'reload-ack' }, origin: 'null' });
         Object.defineProperty(ack, 'source', { value: fakeWindow });
         window.dispatchEvent(ack);
         loaded(served());
@@ -396,7 +395,7 @@ test('a frame message without the token, or with a wrong one, changes nothing an
   const commands = await openEditable(true);
   expect(token()).toMatch(/^[0-9a-f]{32}$/);
   const action = { sill: 'live-edit', v: 1, type: 'action', action: 'delete', key: 'cards' };
-  for (const wrong of [undefined, null, '', 'f'.repeat(32), token().toUpperCase()]) {
+  for (const wrong of [undefined, null, '', 'f'.repeat(32), '0123456789abcdef0123456789abcdef']) {
     await fromFrame({ ...ready, token: wrong });
     await fromFrame({ ...select, token: wrong });
     await fromFrame({ ...action, token: wrong });
@@ -446,6 +445,33 @@ test('after the frame loads a page the pane did not ask for, the old token is de
   await fromFrame(select);
   expect(commands).toEqual([{ type: 'select', key: 'cards', field: 'cards.1.title' }]);
   expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: 'cards', edit: true });
+});
+
+test('a reload acknowledgement without the current token does not count', async () => {
+  await openEditable(true);
+  await fromFrame(ready);
+  frame.listening = false;
+  await render(() => draft('v2'), 1, { editable: true, onLiveEdit: () => true });
+  await advance(1000);
+  await fromFrame({ sill: 'live-edit', v: 1, type: 'reload-ack', token: '0123456789abcdef0123456789abcdef' });
+  await advance(5 * 600);
+  expect(frame.hardReloads).toBe(1);
+  expect(frame.shown).toBe('v2');
+});
+
+test('a page that starts leaving drops its proof before the outside page loads', async () => {
+  const commands = await openEditable(true);
+  await fromFrame(ready);
+  await fromFrame({ sill: 'live-edit', v: 1, type: 'leaving' });
+  const told = frame.messages.length;
+  const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
+  if (!edit) throw new Error('no Edit switch');
+  await act(async () => {
+    edit.click();
+    await flush();
+  });
+  expect(frame.messages).toHaveLength(told);
+  expect(commands).toEqual([]);
 });
 
 test('a frame that reloads in place keeps its token but must prove itself again', async () => {

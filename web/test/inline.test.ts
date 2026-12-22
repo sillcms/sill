@@ -382,7 +382,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   expect(previews[0]?.html).not.toContain("/live-preview.js");
   expect(previews[1]?.html).toContain("This preview link has expired");
   expect(previews[3]?.html).toContain("Fixture draft");
-  expect(previews[3]?.html).toContain('src="/live-preview.js"');
+  expect(previews[3]?.html).not.toContain("/live-preview.js");
   expect(previews[4]?.html).toContain("Sign in to see this preview");
   expect(previews[4]?.html).not.toContain("Fixture draft");
   const livePage = previews[6]?.html ?? "";

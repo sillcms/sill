@@ -6,7 +6,7 @@ import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { focusModeEscapeOwned } from './focus-mode';
-import { editTextMessage, type FrameRect, frameOrigin, frameSrc, historyStep, type HistoryStep, newToken, parseFrameMessage, selectMessage, setTextMessage } from './liveEditProtocol';
+import { editTextMessage, type FrameRect, frameOrigin, frameSrc, historyStep, type HistoryStep, newToken, parseFrameMessage, reloadMessage, selectMessage, setTextMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
 import { pageTexts, rebased } from './page-text';
 import type { LiveEditCommand, SectionLayerHandle } from './SectionEditor';
@@ -31,8 +31,6 @@ const RECHECK_MS = 15_000;
 // is open it sends again well before that, even when nothing was typed.
 const KEEPALIVE_MS = 5 * 60_000;
 
-const RELOAD_MESSAGE = 'sill:live-preview:reload';
-const ACK_MESSAGE = 'sill:live-preview:ack';
 // The pane repeats a reload request this often, up to RELOAD_TRIES times, then
 // reloads the frame itself.
 const RELOAD_RETRY_MS = 600;
@@ -251,6 +249,19 @@ export function LivePreview({
     if (!url) return;
     const message = parseFrameMessage(event, { origin: frameOrigin(url, frameSandbox(url, window.location.origin)), source, token: acceptedRef.current });
     if (!message) return;
+    if (message.type === 'reload-ack') {
+      // The document reloads in place, and the new one must prove itself again.
+      forgetTyping();
+      provenRef.current = false;
+      expectLoadRef.current = true;
+      reloaderRef.current?.ack();
+      return;
+    }
+    if (message.type === 'leaving') {
+      forgetTyping();
+      provenRef.current = false;
+      return;
+    }
     provenRef.current = true;
     if (message.type === 'ready') {
       tellFrame();
@@ -375,21 +386,13 @@ export function LivePreview({
 
   useEffect(() => {
     const reloader = createReloader({
-      post: () => frameRef.current?.contentWindow?.postMessage(RELOAD_MESSAGE, '*'),
+      post: () => frameRef.current?.contentWindow?.postMessage(reloadMessage(), '*'),
       hardReload,
       retryMs: RELOAD_RETRY_MS,
       maxTries: RELOAD_TRIES,
     });
     reloaderRef.current = reloader;
-    const onMessage = (event: MessageEvent) => {
-      if (event.data === ACK_MESSAGE && event.source === frameRef.current?.contentWindow) {
-        // The document reloads in place, and the new one must prove itself again.
-        forgetTyping();
-        provenRef.current = false;
-        expectLoadRef.current = true;
-        reloader.ack();
-      } else fromFrame(event);
-    };
+    const onMessage = (event: MessageEvent) => fromFrame(event);
     window.addEventListener('message', onMessage);
     const sender = createSender<EntryInput, { url: string }>({
       send: (input, revision) => sendLivePreview(entryId, input, revision),

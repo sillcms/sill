@@ -46,6 +46,11 @@ describe("parseAdminMessage", () => {
     }
   });
 
+  test("accepts a reload request from the admin", () => {
+    expect(parseAdminMessage({ origin: expected.origin, source: parent, data: { sill: "live-edit", v: 1, type: "reload" } }, expected)).toEqual({ type: "reload" });
+    expect(parseAdminMessage({ origin: "https://evil.example", source: parent, data: { sill: "live-edit", v: 1, type: "reload" } }, expected)).toBeNull();
+  });
+
   test("accepts a swap naming one section, and nothing else", () => {
     const swap = { sill: "live-edit", v: 1, type: "swap", key: "hero" };
     const parse = (data: unknown, origin = expected.origin) => parseAdminMessage({ origin, source: parent, data }, expected);

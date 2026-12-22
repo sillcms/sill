@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { startLiveEdit } from '../../../web/src/scripts/live-edit';
 import { readText } from '../../../web/src/scripts/live-edit-text';
 
@@ -11,8 +11,20 @@ const ORIGIN = 'http://localhost';
 const TOKEN = '0123456789abcdef0123456789abcdef';
 const posts: unknown[] = [];
 const fakeParent = { postMessage: (m: unknown) => posts.push(m) };
+const parentBefore = Object.getOwnPropertyDescriptor(window, 'parent');
+const hashBefore = Object.getOwnPropertyDescriptor(location, 'hash');
+const hashText = location.hash;
+const bodyBefore = document.body.innerHTML;
 Object.defineProperty(window, 'parent', { configurable: true, value: fakeParent });
 Object.defineProperty(location, 'hash', { configurable: true, value: `#sill-admin=${encodeURIComponent(ORIGIN)}&sill-token=${TOKEN}` });
+afterAll(() => {
+  if (parentBefore) Object.defineProperty(window, 'parent', parentBefore);
+  else Object.defineProperty(window, 'parent', { configurable: true, value: window });
+  if (hashBefore) Object.defineProperty(location, 'hash', hashBefore);
+  else Reflect.deleteProperty(location, 'hash');
+  if (location.hash !== hashText) location.hash = hashText;
+  document.body.innerHTML = bodyBefore;
+});
 if (!('ResizeObserver' in globalThis)) {
   class Stub {
     observe() {}
@@ -88,6 +100,11 @@ test('a click on a marked field sends its path and where it sits; one beside it 
   } finally {
     link.remove();
   }
+});
+
+test('leaving the page tells the admin at once, with the token', () => {
+  window.dispatchEvent(new Event('pagehide'));
+  expect(posts.at(-1)).toEqual({ sill: 'live-edit', v: 1, token: TOKEN, type: 'leaving' });
 });
 
 test('every message the layer sends carries the token', () => {

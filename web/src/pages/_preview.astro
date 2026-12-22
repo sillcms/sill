@@ -52,7 +52,6 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
     <title slot="head">{entry.title}</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
-    {live && <script slot="head" type="text/javascript" src="/live-preview.js"></script>}
     <EntryTemplate entry={entry} langs={langs} settings={settings} />
     {live && <LiveEdit />}
   </ThemeLayout>

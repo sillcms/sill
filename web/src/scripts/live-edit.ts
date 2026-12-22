@@ -491,6 +491,11 @@ export function startLiveEdit(): void {
   addEventListener("message", (event) => {
     const message = parseAdminMessage(event, { origin: admin, source: parent });
     if (!message) return;
+    if (message.type === "reload") {
+      post({ type: "reload-ack" });
+      location.reload();
+      return;
+    }
     if (message.type === "swap") {
       void swap(message.key);
       return;
@@ -510,6 +515,7 @@ export function startLiveEdit(): void {
     redraw();
   });
 
+  addEventListener("pagehide", () => post({ type: "leaving" }));
   document.body.append(host);
   post({ type: "ready" });
 }
