@@ -38,7 +38,11 @@ var adminToken string
 
 func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Pool) {
 	t.Helper()
-	pool := testdb.Open(t)
+	return newAppWithPool(t, testdb.Open(t), opts...)
+}
+
+func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Pool) {
+	t.Helper()
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
 	if err != nil {
 		t.Fatalf("river client: %v", err)

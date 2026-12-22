@@ -100,7 +100,10 @@ function sectionsFixture() {
   ];
 }
 
-const settings = {
+const settings: {
+  analytics: { provider: string; site_id: string } | null;
+  languages: Record<string, { site_name: string; home: { type: string; slug: string } }>;
+} = {
   analytics: { provider: "plausible", site_id: "example.com" },
   languages: {
     en: { site_name: "Fixture", home: { type: "page", slug: "home" } },
@@ -162,13 +165,74 @@ function astroSources(): string[] {
   return walkFiles(join(webRoot, "src"), ".astro");
 }
 
+// tagAttributes parses one tag's attributes, so the script scan reads the real
+// src and not a look-alike attribute such as data-src. Quotes are optional in
+// HTML, and a missing value means the empty string.
+export function tagAttributes(tag: string): Map<string, string> {
+  const attributes = new Map<string, string>();
+  const tagName = /^<\s*[a-zA-Z][^\s/>]*/.exec(tag);
+  if (!tagName) return attributes;
+  let i = tagName[0].length;
+  while (i < tag.length) {
+    while (i < tag.length && /\s/.test(tag.charAt(i))) i++;
+    if (i >= tag.length || tag.charAt(i) === ">" || tag.startsWith("/>", i)) break;
+    const name = /^[^\s=/>]+/.exec(tag.slice(i));
+    if (!name) break;
+    i += name[0].length;
+    while (i < tag.length && /\s/.test(tag.charAt(i))) i++;
+    let value = "";
+    if (tag.charAt(i) === "=") {
+      i++;
+      while (i < tag.length && /\s/.test(tag.charAt(i))) i++;
+      const quote = tag.charAt(i);
+      if (quote === '"' || quote === "'") {
+        const end = tag.indexOf(quote, i + 1);
+        value = end === -1 ? tag.slice(i + 1) : tag.slice(i + 1, end);
+        i = end === -1 ? tag.length : end + 1;
+      } else {
+        const unquoted = /^[^\s>]*/.exec(tag.slice(i));
+        value = unquoted ? unquoted[0] : "";
+        i += value.length;
+      }
+    }
+    attributes.set(name[0].toLowerCase(), value);
+  }
+  return attributes;
+}
+
+// scriptTags reads opening script tags without letting a > inside a quoted
+// attribute end the tag early.
+function scriptTags(html: string): string[] {
+  const tags: string[] = [];
+  const starts = /<script\b/gi;
+  for (let start = starts.exec(html); start !== null; start = starts.exec(html)) {
+    let end = -1;
+    let quote = "";
+    for (let i = start.index + start[0].length; i < html.length; i++) {
+      const char = html.charAt(i);
+      if (quote) {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        end = i;
+        break;
+      }
+    }
+    if (end === -1) break;
+    tags.push(html.slice(start.index, end + 1));
+    starts.lastIndex = end + 1;
+  }
+  return tags;
+}
+
 // externalScriptOrigins lists the origins of <script src> tags that load from
 // another origin; a host CSP's script-src must allow each of them.
 export function externalScriptOrigins(html: string): string[] {
   const fixtureOrigin = "http://fixture.invalid";
   const origins: string[] = [];
-  for (const match of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)) {
-    const src = match[1];
+  for (const tag of scriptTags(html)) {
+    const src = tagAttributes(tag).get("src");
     if (!src) continue;
     // Resolving against a fixture origin catches protocol-relative src values.
     const origin = new URL(src, fixtureOrigin).origin;
@@ -177,13 +241,25 @@ export function externalScriptOrigins(html: string): string[] {
   return origins;
 }
 
+// Plausible marks its script with data-domain, which still identifies it when
+// a proxy serves the script from the site's own origin.
+function analyticsScriptTags(html: string): string[] {
+  const tags: string[] = [];
+  for (const tag of scriptTags(html)) {
+    const attributes = tagAttributes(tag);
+    const type = attributes.get("type")?.trim().toLowerCase();
+    if (type !== "application/ld+json" && attributes.has("data-domain") && attributes.has("src")) tags.push(tag);
+  }
+  return tags;
+}
+
 export function inlineHTMLProblems(html: string, label: string): string[] {
   const problems: string[] = [];
-  for (const match of html.matchAll(/<(style|script)\b[^>]*>/gi)) {
-    const tag = match[0];
-    const kind = match[1]!.toLowerCase();
-    if (kind === "style") problems.push(`${label}: <style> element`);
-    if (kind === "script" && !/\bsrc\s*=/i.test(tag) && !/\btype\s*=\s*(["'])application\/ld\+json\1/i.test(tag)) {
+  problems.push(...Array.from(html.matchAll(/<style\b[^>]*>/gi), () => `${label}: <style> element`));
+  for (const tag of scriptTags(html)) {
+    const attributes = tagAttributes(tag);
+    const type = attributes.get("type")?.trim().toLowerCase();
+    if (!attributes.get("src") && type !== "application/ld+json") {
       problems.push(`${label}: <script> without src`);
     }
   }
@@ -274,6 +350,22 @@ beforeAll(async () => {
 afterAll(async () => {
   await new Promise<void>((resolve) => api.close(() => resolve()));
   rmSync(work, { recursive: true, force: true });
+});
+
+test("externalScriptOrigins reads the real src attribute", () => {
+  expect(externalScriptOrigins('<script src="/app.js" data-src="//cdn.example/app.js"></script>')).toEqual([]);
+  expect(externalScriptOrigins('<script data-src="/app.js" src="//cdn.example/app.js"></script>')).toEqual(["http://cdn.example"]);
+  expect(externalScriptOrigins("<script src='https://plausible.io/js/script.js'></script>")).toEqual(["https://plausible.io"]);
+  expect(externalScriptOrigins("<script src=https://plausible.io/js/script.js></script>")).toEqual(["https://plausible.io"]);
+  expect(externalScriptOrigins('<script data-label="a > b" src="https://plausible.io/js/script.js"></script>')).toEqual(["https://plausible.io"]);
+  expect(inlineHTMLProblems('<script data-src="/app.js">alert(1)</script>', "page")).toEqual(["page: <script> without src"]);
+});
+
+test("analyticsScriptTags identifies the analytics script in any attribute order", () => {
+  expect(analyticsScriptTags('<script src="/js/script.js" defer data-domain="example.com"></script>')).toHaveLength(1);
+  expect(analyticsScriptTags('<script data-domain="example.com" src="https://plausible.io/js/script.js" defer></script>')).toHaveLength(1);
+  expect(analyticsScriptTags('<script type="module" src="/_astro/site.js"></script>')).toHaveLength(0);
+  expect(analyticsScriptTags('<script type="application/ld+json">{"@type":"WebSite"}</script>')).toHaveLength(0);
 });
 
 test("Astro sources do not author inline JavaScript or CSS", () => {
@@ -435,4 +527,23 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   expect(serverNotFoundHTML).not.toContain("data-not-found-beacon");
   expect(readFileSync(join(staticOut, "404.html"), "utf8")).toContain(`<meta name="not-found-beacon" content="${beaconURL}" data-not-found-beacon>`);
   expect(walkFiles(staticOut, ".js").some((file) => readFileSync(file, "utf8").includes("sendBeacon"))).toBe(true);
+
+  // Disconnecting analytics removes the one script a page loads from another
+  // origin, so a host CSP needs no third-party script-src.
+  settings.analytics = null;
+  const disconnectedOut = join(work, "static-disconnected");
+  await build("static", disconnectedOut, apiURL);
+  const disconnectedHome = readFileSync(join(disconnectedOut, "index.html"), "utf8");
+  expect(disconnectedHome).not.toContain("plausible");
+  expect(disconnectedHome).not.toContain('<script defer data-domain');
+  const disconnectedOrigins = new Set<string>();
+  const disconnectedAnalytics: string[] = [];
+  for (const file of walkFiles(disconnectedOut, ".html")) {
+    const html = readFileSync(file, "utf8");
+    for (const origin of externalScriptOrigins(html)) disconnectedOrigins.add(origin);
+    const label = `static-disconnected ${relative(disconnectedOut, file).split(sep).join("/")}`;
+    for (const tag of analyticsScriptTags(html)) disconnectedAnalytics.push(`${label}: ${tag}`);
+  }
+  expect([...disconnectedOrigins]).toEqual([]);
+  expect(disconnectedAnalytics).toEqual([]);
 }, 120_000);

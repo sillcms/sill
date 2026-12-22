@@ -4547,6 +4547,12 @@ export interface components {
             canonical?: string;
             robots?: string;
             og_image?: string;
+            /** @description Overrides the site's AI usage policy for this entry's page; an absent key follows the site value */
+            ai_usage?: {
+                search?: boolean;
+                ai_input?: boolean;
+                ai_train?: boolean;
+            };
         };
         Body: {
             _type: string;
@@ -5943,7 +5949,7 @@ export interface components {
             description?: string;
             /**
              * Format: uuid
-             * @description Published entry in the same language served at the language root; null uses the page with slug home
+             * @description Published entry in the same language served at the language root; null uses the page with slug home. A home entry that is missing or in another language is refused with 422 on languages.<code>.home_entry_id
              */
             home_entry_id?: string | null;
         };

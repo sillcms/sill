@@ -1,7 +1,6 @@
 package httpapi_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -490,7 +489,7 @@ func TestAnalyticsStaleSyncDiscarded(t *testing.T) {
 			e := newReportEnv(t, reportKey)
 			e.connect(t)
 			release := e.pause(t, tc.status)
-			done := e.startSync()
+			done := e.startSync(t)
 			e.waitEntered(t, done)
 
 			if status, raw := request(t, e.app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, tc.change); status != http.StatusOK {
@@ -532,9 +531,10 @@ func (e reportEnv) pause(t *testing.T, status int) (release func()) {
 	return release
 }
 
-func (e reportEnv) startSync() chan error {
+func (e reportEnv) startSync(t *testing.T) chan error {
+	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- e.worker.Work(context.Background(), nil) }()
+	go func() { done <- e.worker.Work(t.Context(), nil) }()
 	return done
 }
 
@@ -572,7 +572,7 @@ func TestAnalyticsSyncDroppedAfterReconnectOfSameSite(t *testing.T) {
 			e := newReportEnv(t, reportKey)
 			e.connect(t)
 			release := e.pause(t, status)
-			done := e.startSync()
+			done := e.startSync(t)
 			e.waitEntered(t, done)
 
 			if st, raw := request(t, e.app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, `{"provider":null}`); st != http.StatusOK {
