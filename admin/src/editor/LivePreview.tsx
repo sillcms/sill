@@ -200,7 +200,8 @@ export function LivePreview({
   });
   useEffect(() => {
     selectedRef.current = selected;
-    if (typingRef.current && (!editing || typingRef.current.key !== selected)) endTyping();
+    const now = typingRef.current;
+    if (now && !now.stopped && (!editing || now.key !== selected)) endTyping();
     tellFrame();
   }, [editing, selected]);
   // Enter on the page moves focus into the form, so Escape there clears the
@@ -300,7 +301,7 @@ export function LivePreview({
     if (message.type === 'input' || message.type === 'edit-end') {
       const { key, field, session } = message;
       const now = typingRef.current;
-      if (!editing || !now || now.session !== session || now.key !== key || now.field !== field) return;
+      if (!now || (!editing && !now.stopped) || now.session !== session || now.key !== key || now.field !== field) return;
       if (message.type === 'edit-end') {
         endTyping();
         // An undo in the form can come just before the page says it is done.

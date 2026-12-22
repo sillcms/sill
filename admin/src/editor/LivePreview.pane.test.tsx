@@ -812,6 +812,8 @@ test('narrowing the window below the typing width ends typing on the page and ke
     // Typed before the page was told to stop, and on its way since.
     await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'Old new!', session, n: 2, seen: 0 });
     expect(text.value).toBe('Old new!');
+    // Another section selected in the form meanwhile leaves the page its last text.
+    await render(() => draft('v1'), 0, { editable: true, onLiveEdit: () => true, typing, selected: 'hero' });
     await fromFrame({ sill: 'live-edit', v: 1, type: 'edit-end', key: 'cards', field: 'cards.1.title', session });
     expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'set-text', key: 'cards', field: 'cards.1.title', text: 'Old new!' });
     const told = frame.messages.length;
