@@ -115,6 +115,17 @@ test("renders images with alt text and skips unsafe or unknown blocks", () => {
   expect(markdown).toBe("![A \\[diagram\\]](/media/2026/01/diagram.png)\n\n![Lake](/media/2026/01/lake.png)\n");
 });
 
+
+test("section images in Markdown accept only media paths", () => {
+  const markdown = portableTextMarkdown([
+    { _type: "sectionHero", heading: "External", image: { src: "https://example.test/hero.png", alt: "External hero" } },
+    { _type: "sectionHero", heading: "Mail", image: { src: "mailto:editor@example.test", alt: "Mail hero" } },
+  ]);
+  expect(markdown).toBe("## External\n\n## Mail\n");
+  expect(markdown).not.toContain("https://example.test/hero.png");
+  expect(markdown).not.toContain("mailto:editor@example.test");
+});
+
 test("keeps hard line breaks inside paragraphs", () => {
   expect(portableTextMarkdown([textBlock("one\ntwo")])).toBe("one\\\ntwo\n");
 });

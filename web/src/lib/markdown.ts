@@ -207,8 +207,13 @@ function comparisonMarkdown(block: PTBlock): string {
   return lines.join("\n");
 }
 
+// Mirrors validImageSrc in api/internal/content/blocks.go.
+function validSectionImageSrc(src: string): boolean {
+  return src.startsWith("/media/") && !/[?#%\\]/.test(src) && !src.split("/").some((segment) => segment === "." || segment === "..");
+}
+
 function sectionImage(value: unknown): string {
-  return isObj(value) ? imageBlock({ ...value, _type: "image" }) : "";
+  return isObj(value) && typeof value.src === "string" && validSectionImageSrc(value.src) ? imageBlock({ ...value, _type: "image" }) : "";
 }
 
 // A section as plain Markdown, its parts in the order the page shows them.
