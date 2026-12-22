@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { Button } from '../ui/Button';
 import { Field, Input } from '../ui/Field';
-import { AnchoredPopover, PopoverClose } from '../ui/Overlay';
+import { AnchoredPopover, PopoverClose, type PopoverAnchor } from '../ui/Overlay';
 import type { ShortField, ShortFieldPatch } from './short-fields';
 
 const filled = (message: string) => z.string().refine((v) => v.trim() !== '', message);
@@ -13,7 +13,7 @@ const ImageSchema = z.object({ alt: z.string() });
 // One field clicked on the page, with where it sits in the admin's window.
 // `opened` differs each time, so a field opened while the last one fades out
 // starts from its own text.
-export type ShortEdit = { opened: number; key: string; field: string; value: ShortField; anchor: DOMRect };
+export type ShortEdit = { opened: number; key: string; field: string; value: ShortField; anchor: PopoverAnchor };
 
 // The popover beside a button or image on the live preview. Nothing changes
 // until Save; on a phone it takes the place of the section sheet's fields.

@@ -20,6 +20,7 @@ export type Action = (typeof ACTIONS)[number];
 export type AdminMessage =
   | { type: "select"; key: string | null; edit: boolean }
   | { type: "swap"; key: string }
+  | { type: "reload" }
   | { type: "edit-text"; key: string; field: string; text: string; session: string }
   | { type: "set-text"; key: string; field: string; text: string; answers?: Answers };
 
@@ -36,6 +37,8 @@ export type FrameRect = { x: number; y: number; width: number; height: number };
 
 export type FrameMessage =
   | { type: "ready" }
+  | { type: "reload-ack" }
+  | { type: "leaving" }
   // session names the click, and the typing it may start.
   | { type: "select"; key: string | null; field?: string; rect?: FrameRect; session?: string }
   | { type: "action"; action: Action; key: string }
@@ -85,6 +88,7 @@ export function parseAdminMessage(
   if (event.origin !== expected.origin || event.source !== expected.source) return null;
   const d = event.data;
   if (!isObj(d) || d.sill !== PROTOCOL || d.v !== VERSION) return null;
+  if (d.type === "reload") return { type: "reload" };
   if (d.type === "swap") return isKey(d.key) ? { type: "swap", key: d.key } : null;
   if (d.type === "edit-text" || d.type === "set-text") {
     if (!isKey(d.key) || !isKey(d.field) || typeof d.text !== "string") return null;

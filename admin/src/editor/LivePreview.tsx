@@ -4,9 +4,10 @@ import { ApiError, errorText } from '../api';
 import type { EntryInput } from '../entries';
 import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
+import type { PopoverAnchor } from '../ui/Overlay';
 import { Switch } from '../ui/Choice';
 import { focusModeEscapeOwned } from './focus-mode';
-import { editTextMessage, type FrameRect, frameOrigin, frameSrc, historyStep, type HistoryStep, newToken, parseFrameMessage, selectMessage, setTextMessage } from './liveEditProtocol';
+import { editTextMessage, type FrameRect, frameOrigin, frameSrc, historyStep, type HistoryStep, newToken, parseFrameMessage, reloadMessage, selectMessage, setTextMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
 import { pageTexts, rebased } from './page-text';
 import type { LiveEditCommand, SectionLayerHandle } from './SectionEditor';
@@ -31,8 +32,6 @@ const RECHECK_MS = 15_000;
 // is open it sends again well before that, even when nothing was typed.
 const KEEPALIVE_MS = 5 * 60_000;
 
-const RELOAD_MESSAGE = 'sill:live-preview:reload';
-const ACK_MESSAGE = 'sill:live-preview:ack';
 // The pane repeats a reload request this often, up to RELOAD_TRIES times, then
 // reloads the frame itself.
 const RELOAD_RETRY_MS = 600;
@@ -55,7 +54,6 @@ export type PageTyping = {
 // The body editor's undo history: whether it has a step each way, and taking one.
 export type PageHistory = { undo: boolean; redo: boolean; step: (step: HistoryStep) => void };
 
-// The texts of each section with a _key, by field path.
 function sectionTexts(body: readonly Json[]): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>();
   for (const block of body) if (typeof block._key === 'string') out.set(block._key, pageTexts(block));
@@ -77,12 +75,13 @@ function refused(error: unknown): boolean {
 }
 
 // A rect in the frame's viewport as one in the window, cut to the part of the
-// frame the pane shows.
-function windowRect(frame: HTMLIFrameElement, rect: FrameRect): DOMRect {
+// frame the pane shows. The frame is scaled as a whole, so its own coordinates
+// are scale times larger than what the window shows.
+function windowRect(frame: HTMLIFrameElement, rect: FrameRect, scale: number): DOMRect {
   const at = frame.getBoundingClientRect();
   const pane = frame.parentElement?.getBoundingClientRect() ?? at;
-  const x = (v: number) => Math.min(Math.max(at.left + v, pane.left), pane.right);
-  const y = (v: number) => Math.min(Math.max(at.top + v, pane.top), pane.bottom);
+  const x = (v: number) => Math.min(Math.max(at.left + v * scale, pane.left), pane.right);
+  const y = (v: number) => Math.min(Math.max(at.top + v * scale, pane.top), pane.bottom);
   const [left, top] = [x(rect.x), y(rect.y)];
   return new DOMRect(left, top, x(rect.x + rect.width) - left, y(rect.y + rect.height) - top);
 }
@@ -100,6 +99,7 @@ export function LivePreview({
   body,
   typing,
   history = null,
+  visual = false,
 }: {
   entryId: string;
   // The fields to draw, or null while the form has an error.
@@ -111,7 +111,7 @@ export function LivePreview({
   editable: boolean;
   // Runs a select or action from the page; false when the body has no such section.
   // anchor is where the clicked field sits in the window, for a popover beside it.
-  onLiveEdit: (command: LiveEditCommand, anchor: DOMRect | null) => boolean;
+  onLiveEdit: (command: LiveEditCommand, anchor: PopoverAnchor | null) => boolean;
   // The selected section's _key. The editor keeps it, so it outlives the pane.
   selected: string | null;
   onSelect: (key: string | null) => void;
@@ -121,6 +121,8 @@ export function LivePreview({
   // The body in the form, valid or not; its texts show on the page as they change.
   body: readonly Json[];
   typing: PageTyping;
+  // Visual draws the desktop page at the canvas width rather than the fixed one.
+  visual?: boolean;
   // Null where the pane offers no undo: outside Visual, whose hidden body editor
   // can't take the shortcut itself, or for a caller who may not edit the body.
   history?: PageHistory | null;
@@ -140,16 +142,16 @@ export function LivePreview({
   const provenRef = useRef(false);
   // The field being typed in on the page, the only one an input message may
   // change. session names the click that started it and is in every message of
-  // this typing; n is the last message seen; text is what the form holds. step
-  // is the last undo or redo from the page: its n, and the field's text before
-  // and after it. What the page typed without having seen the text after is
-  // carried over to it.
-  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; step?: { n: number; was: string; now: string } } | null>(null);
+  // this typing; n is the last message seen; text is what the form holds; page
+  // is the last whole text the page typed in. step is the n of the last undo or
+  // redo from the page: each input that cannot have seen its answer is the
+  // change since page, made to the text the form holds. stopped is there once
+  // the page was told to stop: what it typed before that is still on its way.
+  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; page: string; step?: { n: number }; stopped?: true } | null>(null);
   // Whether a reload waits for the typing to end.
   const reloadOwedRef = useRef(false);
   // Goes up when typing ends with a reload waiting.
   const [typingEnds, setTypingEnds] = useState(0);
-  // The frame starts a new document, which types nowhere yet.
   const forgetTyping = () => {
     typingRef.current = null;
     reloadOwedRef.current = false;
@@ -164,8 +166,9 @@ export function LivePreview({
   };
   const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scaleRef = useRef(1);
   const urlRef = useRef<string | null>(null);
-  // Whether the frame has finished loading, and whether a draft arrived while it was still loading.
   const loadedRef = useRef(false);
   const reloadAfterLoadRef = useRef(false);
   // What the keepalive renews while the form has an error: the newest draft
@@ -180,12 +183,9 @@ export function LivePreview({
   // The first draft goes at once; later ones wait for typing to pause.
   const sent = useRef(false);
 
-  // The Edit switch: off, links on the page work and nothing is selected.
   const [edit, setEdit] = useState(true);
   const editing = editable && edit;
-  // The section the page draws as selected, by its _key.
   const selectedRef = useRef(selected);
-  // Whether the message went to a frame that has proven itself.
   const postToFrame = (message: Record<string, unknown>): boolean => {
     const url = urlRef.current;
     const frame = frameRef.current?.contentWindow;
@@ -200,13 +200,15 @@ export function LivePreview({
   });
   useEffect(() => {
     selectedRef.current = selected;
-    if (typingRef.current && (!editing || typingRef.current.key !== selected)) endTyping();
+    const now = typingRef.current;
+    if (now && !now.stopped && (!editing || now.key !== selected)) endTyping();
     tellFrame();
   }, [editing, selected]);
   // Enter on the page moves focus into the form, so Escape there clears the
   // page's selection, unless a dialog, menu or control already took the key.
   const clearSelection = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !editing || selectedRef.current === null || focusModeEscapeOwned(event)) return;
+    event.preventDefault();
     selectedRef.current = null;
     tellFrame();
     onSelect(null);
@@ -214,6 +216,18 @@ export function LivePreview({
   useEffect(() => {
     window.addEventListener('keydown', clearSelection);
     return () => window.removeEventListener('keydown', clearSelection);
+  }, []);
+  const endTypingIfNarrow = useEffectEvent(() => {
+    const now = typingRef.current;
+    if (!now || now.stopped || !window.matchMedia(NO_TYPING).matches) return;
+    if (postToFrame(setTextMessage(now.key, now.field, typing.read(now.key, now.field) ?? now.text))) now.stopped = true;
+    else endTyping();
+  });
+  useEffect(() => {
+    const query = window.matchMedia(NO_TYPING);
+    const changed = () => endTypingIfNarrow();
+    query.addEventListener('change', changed);
+    return () => query.removeEventListener('change', changed);
   }, []);
   const stepHistory = (step: HistoryStep) => {
     history?.step(step);
@@ -244,6 +258,19 @@ export function LivePreview({
     if (!url) return;
     const message = parseFrameMessage(event, { origin: frameOrigin(url, frameSandbox(url, window.location.origin)), source, token: acceptedRef.current });
     if (!message) return;
+    if (message.type === 'reload-ack') {
+      // The document reloads in place, and the new one must prove itself again.
+      forgetTyping();
+      provenRef.current = false;
+      expectLoadRef.current = true;
+      reloaderRef.current?.ack();
+      return;
+    }
+    if (message.type === 'leaving') {
+      forgetTyping();
+      provenRef.current = false;
+      return;
+    }
     provenRef.current = true;
     if (message.type === 'ready') {
       tellFrame();
@@ -265,25 +292,27 @@ export function LivePreview({
       }
       history?.step(step);
       now.n = from.n;
+      now.page = from.text;
       now.text = typing.read(now.key, now.field) ?? from.text;
-      now.step = { n: from.n, was: from.text, now: now.text };
+      now.step = { n: from.n };
       postToFrame(setTextMessage(now.key, now.field, now.text, now));
       return;
     }
     if (message.type === 'input' || message.type === 'edit-end') {
       const { key, field, session } = message;
       const now = typingRef.current;
-      if (!editing || !now || now.session !== session || now.key !== key || now.field !== field) return;
+      if (!now || (!editing && !now.stopped) || now.session !== session || now.key !== key || now.field !== field) return;
       if (message.type === 'edit-end') {
         endTyping();
         // An undo in the form can come just before the page says it is done.
         const current = typing.read(key, field);
-        if (current !== null && current !== now.text) postToFrame(setTextMessage(key, field, current));
+        if (current !== null && (now.stopped || current !== now.text)) postToFrame(setTextMessage(key, field, current));
         return;
       }
       now.n = message.n;
-      const unseen = now.step && message.seen < now.step.n ? now.step : null;
-      const text = unseen ? rebased(unseen.was, message.text, unseen.now) : message.text;
+      const unseen = now.step && message.seen < now.step.n;
+      const text = unseen ? rebased(now.page, message.text, now.text) : message.text;
+      now.page = message.text;
       // What is typed after a step is an undo step of its own.
       now.text = typing.write(key, field, text, `${session}:${now.step?.n ?? 0}`) ?? text;
       // An unseen step is answered even when the texts agree, so the page's next input counts as typed on it.
@@ -299,12 +328,14 @@ export function LivePreview({
         selectedRef.current = key;
         tellFrame();
         onSelect(key);
-        typingRef.current = { key, field, session, n: 0, text };
+        typingRef.current = { key, field, session, n: 0, text, page: text };
         postToFrame(editTextMessage(key, field, text, session));
         return;
       }
     }
-    const anchor = message.type === 'select' && message.rect && frameRef.current ? windowRect(frameRef.current, message.rect) : null;
+    const frame = frameRef.current;
+    const rect = message.type === 'select' ? message.rect : undefined;
+    const anchor: PopoverAnchor | null = frame && rect ? { getBoundingClientRect: () => windowRect(frame, rect, scaleRef.current) } : null;
     if (!editing || !onLiveEdit(message, anchor)) return;
     if (message.type === 'select') {
       selectedRef.current = message.key;
@@ -367,21 +398,13 @@ export function LivePreview({
 
   useEffect(() => {
     const reloader = createReloader({
-      post: () => frameRef.current?.contentWindow?.postMessage(RELOAD_MESSAGE, '*'),
+      post: () => frameRef.current?.contentWindow?.postMessage(reloadMessage(), '*'),
       hardReload,
       retryMs: RELOAD_RETRY_MS,
       maxTries: RELOAD_TRIES,
     });
     reloaderRef.current = reloader;
-    const onMessage = (event: MessageEvent) => {
-      if (event.data === ACK_MESSAGE && event.source === frameRef.current?.contentWindow) {
-        // The document reloads in place, and the new one must prove itself again.
-        forgetTyping();
-        provenRef.current = false;
-        expectLoadRef.current = true;
-        reloader.ack();
-      } else fromFrame(event);
-    };
+    const onMessage = (event: MessageEvent) => fromFrame(event);
     window.addEventListener('message', onMessage);
     const sender = createSender<EntryInput, { url: string }>({
       send: (input, revision) => sendLivePreview(entryId, input, revision),
@@ -391,8 +414,6 @@ export function LivePreview({
         lastAcceptedRef.current = input;
         setState({ pending: false, error: null });
         reportDrawn(preview.url, input);
-        // A change inside one section redraws only that section; the frame
-        // answers swap-failed when it cannot, and the page reloads then.
         const key = shown && preview.url === urlRef.current && loadedRef.current ? swapKey(shown, input) : null;
         if (key !== null && postToFrame(swapMessage(key))) return;
         if (preview.url !== urlRef.current) {
@@ -484,6 +505,30 @@ export function LivePreview({
   const failed = state.error !== null;
 
   const px = PREVIEW_WIDTHS.find((w) => w.key === width)?.px ?? 1280;
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll || typeof ResizeObserver === 'undefined') return;
+    // Visual's desktop canvas already takes the width left for it, as the page
+    // does in a window; the fixed desktop width is the form preview's.
+    if (width === 'desktop' && visual) return;
+    const fit = () => {
+      const scale = scroll.clientWidth > 0 ? Math.min(1, scroll.clientWidth / px) : 1;
+      scaleRef.current = scale;
+      scroll.style.setProperty('--ed-live-scale', String(scale));
+      scroll.style.setProperty('--ed-live-frame-height', `${100 / scale}%`);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(scroll);
+    scroll.dataset.scaling = 'true';
+    fit();
+    return () => {
+      observer.disconnect();
+      scaleRef.current = 1;
+      delete scroll.dataset.scaling;
+      scroll.style.removeProperty('--ed-live-scale');
+      scroll.style.removeProperty('--ed-live-frame-height');
+    };
+  }, [px, width, visual]);
 
   return (
     <section className="ed-live" aria-labelledby="live-preview-title">
@@ -520,18 +565,20 @@ export function LivePreview({
           <X size={16} aria-hidden />
         </IconButton>
       </header>
-      <div className="ed-live-scroll">
+      <div ref={scrollRef} className="ed-live-scroll">
         {url ? (
-          <iframe
-            ref={frameRef}
-            className="ed-live-frame"
-            data-width={width}
-            title={`Preview at ${px} px wide`}
-            src={frameSrc(url, window.location.origin, token)}
-            onLoad={onFrameLoad}
-            sandbox={frameSandbox(url, window.location.origin)}
-            referrerPolicy="no-referrer"
-          />
+          <div className="ed-live-scale">
+            <iframe
+              ref={frameRef}
+              className="ed-live-frame"
+              data-width={width}
+              title={`Preview at ${px} px wide`}
+              src={frameSrc(url, window.location.origin, token)}
+              onLoad={onFrameLoad}
+              sandbox={frameSandbox(url, window.location.origin)}
+              referrerPolicy="no-referrer"
+            />
+          </div>
         ) : (
           <p className="ed-muted ed-live-empty">{failed ? 'The preview could not be drawn.' : 'Drawing the preview…'}</p>
         )}

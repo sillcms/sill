@@ -145,30 +145,30 @@ const renderLive = (block: PTBlock) =>
   });
 
 const everySection: PTBlock[] = [
-  { _type: "sectionHero", _key: "hero", label: "Why", heading: "A CMS", subheading: "Sub", buttons: [{ text: "Bad", href: "javascript:x" }, { text: "Start", href: "/start/" }] },
+  { _type: "sectionHero", _key: "hero", label: "Why", heading: "A CMS", subheading: "Sub", buttons: [null, { text: "Bad", href: "javascript:x" }, { text: "Start", href: "/start/" }] },
   { _type: "sectionColumns", _key: "cols", label: "Cols", heading: "Columns", columns: [{ blocks: [] }] },
-  { _type: "sectionCards", _key: "cards", label: "Steps", heading: "Cards", cards: [{ title: "" }, { title: "Two", text: "Second" }] },
+  { _type: "sectionCards", _key: "cards", label: "Steps", heading: "Cards", cards: [null, { title: "" }, { title: "Two", text: "Second" }] },
   { _type: "sectionCta", _key: "cta", label: "Now", heading: "Start", text: "Act", button: { text: "Go", href: "/go/" } },
-  { _type: "sectionFaq", _key: "faq", label: "FAQ", heading: "Questions", items: [{ question: "Empty?" }, { question: "Why?", answer: [{ _type: "block", children: [{ _type: "span", text: "Because." }] }] }] },
+  { _type: "sectionFaq", _key: "faq", label: "FAQ", heading: "Questions", items: [null, { question: "Empty?" }, { question: "Why?", answer: [{ _type: "block", children: [{ _type: "span", text: "Because." }] }] }] },
   { _type: "sectionQuote", _key: "quote", label: "Said", quote: "Great", name: "Ada", role: "Engineer" },
   { _type: "sectionLogos", _key: "logos", label: "Users", heading: "Logos", logos: [] },
   { _type: "sectionInstall", _key: "install", label: "Get", heading: "Install", intro: "One step.", commands: [{ command: "make" }] },
-  { _type: "sectionComparison", _key: "compare", label: "Vs", heading: "Compare", intro: "How.", columns: [{ heading: "Sill" }], rows: [{ label: "" }, { label: "Fast", note: "ms", cells: [{ value: "text", text: "Yes, fast" }] }] },
+  { _type: "sectionComparison", _key: "compare", label: "Vs", heading: "Compare", intro: "How.", columns: [null, { heading: "Sill" }], rows: [null, { label: "" }, { label: "Fast", note: "ms", cells: [{ value: "text", text: "Yes, fast" }] }] },
 ];
 
 const fieldsOf = (html: string) => [...html.matchAll(/data-sill-field="([^"]+)"/g)].map((match) => match[1]);
 
 test("a live preview marks each section by its key and type, and the fields Section.astro draws", async () => {
   const drawn: Record<string, string[]> = {
-    hero: ["label", "heading", "subheading", "buttons.1.text"],
+    hero: ["label", "heading", "subheading", "buttons.2.text"],
     cols: ["label", "heading"],
-    cards: ["label", "heading", "cards.1.title", "cards.1.text"],
+    cards: ["label", "heading", "cards.2.title", "cards.2.text"],
     cta: ["label", "heading", "text", "button.text"],
-    faq: ["label", "heading", "items.1.question"],
+    faq: ["label", "heading", "items.2.question"],
     quote: ["label", "quote", "name", "role"],
     logos: ["label", "heading"],
     install: ["label", "heading", "intro"],
-    compare: ["label", "heading", "intro", "columns.0.heading", "rows.1.label", "rows.1.note", "rows.1.cells.0.text"],
+    compare: ["label", "heading", "intro", "columns.1.heading", "rows.2.label", "rows.2.note", "rows.2.cells.0.text"],
   };
   for (const block of everySection) {
     const html = await renderLive(block);
@@ -188,6 +188,16 @@ test("a theme's style component that spreads editable() gets the mark in a live 
   expect(await withStyles(styles, () => render(block))).not.toContain("data-sill-");
 });
 
+test("overlapping live and ordinary renders keep their own marks", async () => {
+  const block = everySection[0];
+  if (!block) throw new Error("no section");
+  const live = renderLive(block);
+  const plain = editScope.withEditScope(() => render(block));
+  const [liveHtml, plainHtml] = await Promise.all([live, plain]);
+  expect(liveHtml).toContain('data-sill-field="heading"');
+  expect(plainHtml).not.toContain("data-sill-");
+});
+
 test("outside a live preview no section carries a mark", async () => {
   for (const block of everySection) {
     expect(await render(block)).not.toContain("data-sill-");
@@ -201,7 +211,7 @@ test("a live preview marks each image with the path of its alt text", async () =
     [{ _type: "sectionHero", _key: "h", heading: "H", image }, ["heading", "image.alt"]],
     [{ _type: "sectionCards", _key: "c", cards: [{ title: "" }, { title: "Two", image }] }, ["cards.1.image.alt", "cards.1.title"]],
     [{ _type: "sectionQuote", _key: "q", quote: "Q", name: "N", photo: image }, ["quote", "photo.alt", "name"]],
-    [{ _type: "sectionLogos", _key: "l", logos: [{ src: "bad" }, image] }, ["logos.1.alt"]],
+    [{ _type: "sectionLogos", _key: "l", logos: [null, { src: "bad" }, image] }, ["logos.2.alt"]],
   ];
   for (const [block, fields] of drawn) {
     expect(fieldsOf(await renderLive(block))).toEqual(fields);

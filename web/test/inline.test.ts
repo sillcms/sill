@@ -467,6 +467,9 @@ test("server-rendered and statically built pages contain no inline JavaScript or
         const section = await fetch(`http://127.0.0.1:${port}/preview/${path}/`, { headers: { origin: "null" } });
         sections.push({ path, status: section.status, cacheControl: section.headers.get("cache-control"), allowOrigin: section.headers.get("access-control-allow-origin"), html: await section.text() });
       }
+      // A section request from another origin gets no cross-origin read.
+      const crossOrigin = await fetch(`http://127.0.0.1:${port}/preview/lp_sections/section/hero/`, { headers: { origin: "https://other.example" } });
+      sections.push({ path: "lp_sections/section/hero from another origin", status: crossOrigin.status, cacheControl: crossOrigin.headers.get("cache-control"), allowOrigin: crossOrigin.headers.get("access-control-allow-origin"), html: await crossOrigin.text() });
       // The section picker's samples (#785), drawn by the theme for a live preview token only.
       for (const path of ["lp_sections/sample/sectionHero/_default", "lp_sections/sample/sectionHero/nope", "lp_sections/sample/sectionNope/_default", "pv_sections/sample/sectionHero/_default", "lp_signedout/sample/sectionHero/_default", "lp_sections/sample/_draft/hero", "lp_sections/sample/_draft/nope", "pv_sections/sample/_draft/hero", "lp_signedout/sample/_draft/hero"]) {
         const sample = await fetch(`http://127.0.0.1:${port}/preview/${path}/`);
@@ -491,6 +494,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       ["lp_sections/section/nope", 404, "private, no-store", "null"],
       ["pv_sections/section/hero", 404, "private, no-store", "null"],
       ["lp_signedout/section/hero", 401, "private, no-store", "null"],
+      ["lp_sections/section/hero from another origin", 200, "private, no-store", null],
     ]);
     expect(samples.map(({ path, status, cacheControl }) => [path, status, cacheControl])).toEqual([
       ["lp_sections/sample/sectionHero/_default", 200, "private, no-store"],
@@ -532,7 +536,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     expect(previews[0]?.html).not.toContain("/live-preview.js");
     expect(previews[1]?.html).toContain("This preview link has expired");
     expect(previews[3]?.html).toContain("Fixture draft");
-    expect(previews[3]?.html).toContain('src="/live-preview.js"');
+    expect(previews[3]?.html).not.toContain("/live-preview.js");
     expect(previews[4]?.html).toContain("Sign in to see this preview");
     expect(previews[4]?.html).not.toContain("Fixture draft");
     const marked = [["server /", serverHTML], ["server /sections/", serverSectionsHTML], ["server 404", serverNotFoundHTML], ...previews.filter((preview) => !preview.token.startsWith("lp_")).map((preview) => [`${theme} server /preview/${preview.token}/`, preview.html])];

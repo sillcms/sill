@@ -56,6 +56,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .add::before { content: ""; position: absolute; inset: 11px 0 auto; height: 2px; background: #2563eb; }
 .add:hover, .add:focus-within { opacity: 1; }
 .add button { position: relative; color: #fff; background: #2563eb; border-radius: 12px; padding: 0 10px; }
+@media (width < 600px) { .status { display: none; } }
 @media (prefers-reduced-motion: reduce) { .add { transition: none; } }
 `;
 
@@ -68,12 +69,22 @@ const MENU: { action: Action; label: string; d: string }[] = [
   { action: "delete", label: "Delete", d: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" },
 ];
 
-export function startLiveEdit(): void {
+/** The drawing of one section, under a preview address whose own path may or may not end in a slash. */
+export function sectionURL(href: string, key: string): URL {
+  const base = new URL(href);
+  if (!base.pathname.endsWith("/")) base.pathname += "/";
+  return new URL(`section/${encodeURIComponent(key)}/`, base);
+}
+
+export function startLiveEdit(): () => void {
   const admin = adminOriginFrom(location.hash);
   const token = tokenFrom(location.hash);
-  if (!admin || !token || window.parent === window) return;
+  if (!admin || !token || window.parent === window) return () => {};
   const parent = window.parent;
   const post = (message: FrameMessage) => parent.postMessage(frameMessage(message, token), admin);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  let disposed = false;
 
   const host = document.createElement("sill-live-edit");
   const root = host.attachShadow({ mode: "open" });
@@ -128,6 +139,14 @@ export function startLiveEdit(): void {
   const sections = () => [...document.querySelectorAll<HTMLElement>(SECTION)];
   const keyOf = (el: Element) => el.getAttribute("data-sill-section") ?? "";
   const find = (key: string | null) => (key === null ? undefined : sections().find((s) => keyOf(s) === key));
+
+  function makeFocusable(section: Element) {
+    for (const el of [section, ...section.querySelectorAll(FIELD)]) {
+      if (!(el instanceof HTMLElement) || el.hasAttribute("tabindex") || el.tabIndex >= 0) continue;
+      el.tabIndex = 0;
+      focusable.add(el);
+    }
+  }
 
   // The rule that puts a box over a rect; a section at the top of the view keeps its label inside the ring.
   function place(box: HTMLElement, selector: string, rect: DOMRect, rules: string[]) {
@@ -200,7 +219,8 @@ export function startLiveEdit(): void {
 
   let frame = 0;
   const redraw = () => {
-    if (!frame) frame = requestAnimationFrame(() => {
+    if (disposed || frame) return;
+    frame = requestAnimationFrame(() => {
       frame = 0;
       draw();
     });
@@ -277,7 +297,7 @@ export function startLiveEdit(): void {
       onEnd(byKey) {
         typing = null;
         post({ type: "edit-end", key, field, session });
-        if (byKey) section.focus({ preventScroll: true });
+        if (byKey) marked.focus({ preventScroll: true });
         setTimeout(() => {
           if (held.delete(key)) void swap(key);
         }, SWAP_AFTER_TYPING_MS);
@@ -292,11 +312,7 @@ export function startLiveEdit(): void {
     if (on === edit) return;
     edit = on;
     if (on) {
-      for (const s of sections()) {
-        if (s.hasAttribute("tabindex")) continue;
-        s.tabIndex = 0;
-        focusable.add(s);
-      }
+      for (const s of sections()) makeFocusable(s);
     } else {
       for (const s of focusable) s.removeAttribute("tabindex");
       focusable.clear();
@@ -338,13 +354,13 @@ export function startLiveEdit(): void {
       e.preventDefault();
       for (const b of buttons) b.tabIndex = b === next ? 0 : -1;
       next.focus();
-    });
+    }, { signal });
   }
   toolbar.addEventListener("click", (e) => {
     const button = e.target instanceof Element ? e.target.closest("button") : null;
     const action = MENU.find((m) => m.action === button?.dataset.action)?.action;
     if (action && selected !== null) post({ type: "action", action, key: selected });
-  });
+  }, { signal });
 
   // Capture runs before the theme's own handlers, so a click on a link inside a
   // section selects it instead of leaving the page. Alt (Option) or Edit off
@@ -371,7 +387,7 @@ export function startLiveEdit(): void {
       const field = e.target.closest<HTMLElement>(FIELD);
       select(section, field && section.contains(field) ? field : null, { x: e.clientX, y: e.clientY });
     },
-    true,
+    { capture: true, signal },
   );
   document.addEventListener("keydown", (e) => {
     if (!edit) return;
@@ -387,24 +403,30 @@ export function startLiveEdit(): void {
     if (e.key === "Enter" && target?.matches(SECTION)) {
       e.preventDefault();
       select(target, null);
+    } else if (e.key === "Enter" && target instanceof HTMLElement && target.matches(FIELD)) {
+      const section = target.closest(SECTION);
+      if (!section) return;
+      e.preventDefault();
+      const rect = target.getBoundingClientRect();
+      select(section, target, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
     } else if (e.key === "Escape" && selected !== null) {
       selected = null;
       clicked = null;
       post({ type: "select", key: null });
       redraw();
     }
-  });
+  }, { signal });
   const hoverOn = (e: Event) => {
     if (e instanceof MouseEvent && e.altKey) hovered = null;
     else hovered = e.target instanceof Element ? e.target.closest(SECTION) : null;
     redraw();
   };
-  document.addEventListener("pointerover", hoverOn);
-  document.addEventListener("focusin", hoverOn);
+  document.addEventListener("pointerover", hoverOn, { signal });
+  document.addEventListener("focusin", hoverOn, { signal });
   document.documentElement.addEventListener("pointerleave", () => {
     hovered = null;
     redraw();
-  });
+  }, { signal });
   // Focus the admin gives back when its popover closes lands on the document,
   // not on what was clicked; put it on that field, or on its section when the
   // field takes no focus, so Tab goes on from there.
@@ -414,18 +436,18 @@ export function startLiveEdit(): void {
     const section = find(key);
     fieldsIn(section, field)[0]?.focus({ preventScroll: true });
     if (document.activeElement === document.body) section?.focus({ preventScroll: true });
-  });
-  addEventListener("scroll", redraw, { passive: true });
-  addEventListener("resize", redraw);
-  new ResizeObserver(redraw).observe(document.body);
+  }, { signal });
+  addEventListener("scroll", redraw, { passive: true, signal });
+  addEventListener("resize", redraw, { signal });
+  const sizeObserver = new ResizeObserver(redraw);
+  sizeObserver.observe(document.body);
 
   // The newest swap asked for per section; an older answer that arrives late is dropped.
   const swaps = new Map<string, number>();
   let swapCount = 0;
-  // Draws one section again from the server's copy of the draft, in place, so
-  // the page keeps its scroll position and every other node. Anything short of
-  // a section with that key in the answer asks the admin to reload the page.
+  // Swapping in place keeps the page's scroll position and every other node.
   async function swap(key: string) {
+    if (disposed) return;
     if (typing?.key === key) {
       held.add(key);
       return;
@@ -434,7 +456,7 @@ export function startLiveEdit(): void {
     swaps.set(key, ticket);
     let next: Element | undefined;
     try {
-      const response = await fetch(new URL(`section/${encodeURIComponent(key)}/`, location.href), { cache: "no-store", credentials: "omit" });
+      const response = await fetch(sectionURL(location.href, key), { cache: "no-store", credentials: "omit" });
       if (response.ok) {
         const parsed = document.createElement("template");
         parsed.innerHTML = await response.text();
@@ -443,7 +465,7 @@ export function startLiveEdit(): void {
     } catch {
       next = undefined;
     }
-    if (swaps.get(key) !== ticket) return;
+    if (disposed || swaps.get(key) !== ticket) return;
     swaps.delete(key);
     // Typing began while the section was on its way.
     if (typing?.key === key) {
@@ -455,10 +477,8 @@ export function startLiveEdit(): void {
       post({ type: "swap-failed", key });
       return;
     }
-    if (focusable.delete(old)) {
-      next.tabIndex = 0;
-      focusable.add(next);
-    }
+    for (const el of [...focusable]) if (el === old || old.contains(el)) focusable.delete(el);
+    if (edit) makeFocusable(next);
     if (hovered === old) hovered = next;
     // Compared without spacing, which the page trims, so a theme's own markup inside an unchanged text stays.
     const flat = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -469,13 +489,20 @@ export function startLiveEdit(): void {
       }
     }
     // Focus on the old section, or on something inside it, would be dropped by
-    // the swap; move it to the new one. Focus elsewhere (the admin's form is in
-    // the parent window) is left alone.
-    const hadFocus = old.contains(document.activeElement);
+    // the swap; move it to the same field where there is one. Focus elsewhere
+    // (the admin's form is in the parent window) is left alone.
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement ? active.closest(FIELD) : null;
+    const focusedPath = focused && old.contains(focused) ? focused.getAttribute("data-sill-field") : null;
+    const hadFocus = old.contains(active);
     old.replaceWith(next);
     if (hadFocus) {
-      if (next.tabIndex < 0) next.tabIndex = -1;
-      next.focus({ preventScroll: true });
+      const field = focusedPath ? fieldsIn(next, focusedPath)[0] : undefined;
+      field?.focus({ preventScroll: true });
+      if (document.activeElement !== field) {
+        if (next.tabIndex < 0) next.tabIndex = -1;
+        next.focus({ preventScroll: true });
+      }
     }
     redraw();
   }
@@ -483,6 +510,11 @@ export function startLiveEdit(): void {
   addEventListener("message", (event) => {
     const message = parseAdminMessage(event, { origin: admin, source: parent });
     if (!message) return;
+    if (message.type === "reload") {
+      post({ type: "reload-ack" });
+      location.reload();
+      return;
+    }
     if (message.type === "swap") {
       void swap(message.key);
       return;
@@ -500,8 +532,22 @@ export function startLiveEdit(): void {
     if (selected === null) clicked = null;
     setEdit(message.edit);
     redraw();
-  });
+  }, { signal });
 
+  addEventListener("pagehide", () => post({ type: "leaving" }), { signal });
   document.body.append(host);
   post({ type: "ready" });
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    listeners.abort();
+    typing?.editor.stop();
+    sizeObserver.disconnect();
+    if (frame) cancelAnimationFrame(frame);
+    for (const el of focusable) el.removeAttribute("tabindex");
+    focusable.clear();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== typingSheet);
+    host.remove();
+  };
 }

@@ -69,6 +69,14 @@ describe('parseFrameMessage', () => {
     expect(parseFrameMessage({ origin: expected.origin, source: frame, data: msg({ type: 'ready', token: null }) }, { ...expected, token: null })).toBeNull();
   });
 
+  test('accepts a reload acknowledgement and a leaving notice only with the token', () => {
+    expect(parse(msg({ type: 'reload-ack' }))).toEqual({ type: 'reload-ack' });
+    expect(parse(msg({ type: 'leaving' }))).toEqual({ type: 'leaving' });
+    const { token: _, ...bare } = msg({ type: 'reload-ack' });
+    expect(parse(bare)).toBeNull();
+    expect(parse({ ...bare, token: 'f'.repeat(32) })).toBeNull();
+  });
+
   test('ignores an unknown protocol, version, type or shape', () => {
     expect(parse(msg({ type: 'ready', v: 2 }))).toBeNull();
     expect(parse({ sill: 'other', v: 1, type: 'ready' })).toBeNull();

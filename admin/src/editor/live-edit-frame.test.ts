@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { expect, test } from 'bun:test';
-import { startLiveEdit } from '../../../web/src/scripts/live-edit';
+import { afterAll, expect, test } from 'bun:test';
+import { sectionURL, startLiveEdit } from '../../../web/src/scripts/live-edit';
 import { readText } from '../../../web/src/scripts/live-edit-text';
 
 // The page's edit layer (web/src/scripts/live-edit.ts) run in a DOM whose
@@ -11,8 +11,21 @@ const ORIGIN = 'http://localhost';
 const TOKEN = '0123456789abcdef0123456789abcdef';
 const posts: unknown[] = [];
 const fakeParent = { postMessage: (m: unknown) => posts.push(m) };
+const parentBefore = Object.getOwnPropertyDescriptor(window, 'parent');
+const hashBefore = Object.getOwnPropertyDescriptor(location, 'hash');
+const hashText = location.hash;
+const bodyBefore = document.body.innerHTML;
 Object.defineProperty(window, 'parent', { configurable: true, value: fakeParent });
 Object.defineProperty(location, 'hash', { configurable: true, value: `#sill-admin=${encodeURIComponent(ORIGIN)}&sill-token=${TOKEN}` });
+afterAll(() => {
+  stopLiveEdit();
+  if (parentBefore) Object.defineProperty(window, 'parent', parentBefore);
+  else Object.defineProperty(window, 'parent', { configurable: true, value: window });
+  if (hashBefore) Object.defineProperty(location, 'hash', hashBefore);
+  else Reflect.deleteProperty(location, 'hash');
+  if (location.hash !== hashText) location.hash = hashText;
+  document.body.innerHTML = bodyBefore;
+});
 if (!('ResizeObserver' in globalThis)) {
   class Stub {
     observe() {}
@@ -23,7 +36,7 @@ if (!('ResizeObserver' in globalThis)) {
 }
 
 document.body.innerHTML = ['hero', 'cards', 'cta'].map((k) => `<section data-sill-section="${k}" data-sill-type="sectionHero"><h2>${k}</h2></section>`).join('');
-startLiveEdit();
+const stopLiveEdit = startLiveEdit();
 
 const root = () => {
   const shadow = document.querySelector('sill-live-edit')?.shadowRoot;
@@ -40,6 +53,12 @@ async function adminSelect(key: string | null) {
   await frames();
   await frames();
 }
+
+test('a section drawing is under the preview address whether that address ends in a slash or not', () => {
+  expect(sectionURL('https://site.test/preview/lp_token/', 'cards').pathname).toBe('/preview/lp_token/section/cards/');
+  expect(sectionURL('https://site.test/preview/lp_token', 'cards').pathname).toBe('/preview/lp_token/section/cards/');
+  expect(sectionURL('https://site.test/preview/lp_token/#sill-admin=x', 'cards').hash).toBe('');
+});
 
 test('the first section leaves an enabled toolbar button in the tab order', async () => {
   await adminSelect('hero');
@@ -90,6 +109,11 @@ test('a click on a marked field sends its path and where it sits; one beside it 
   }
 });
 
+test('leaving the page tells the admin at once, with the token', () => {
+  window.dispatchEvent(new Event('pagehide'));
+  expect(posts.at(-1)).toEqual({ sill: 'live-edit', v: 1, token: TOKEN, type: 'leaving' });
+});
+
 test('every message the layer sends carries the token', () => {
   expect(posts.length).toBeGreaterThan(0);
   for (const post of posts) expect(post).toMatchObject({ sill: 'live-edit', token: TOKEN });
@@ -126,6 +150,7 @@ test('a swap redraws that section only: the other sections keep their nodes and 
   const [hero, cards, cta] = [...document.querySelectorAll('[data-sill-section]')];
   window.scrollTo(0, 120);
   const scrolled = window.scrollY;
+  expect(scrolled).toBe(120);
   await withFetch(
     async () => new Response('<link rel="stylesheet" href="/x.css"><section data-sill-section="cards" data-sill-type="sectionCards"><h2>New cards</h2></section>'),
     async (asked) => {
@@ -162,6 +187,25 @@ test('a swap keeps keyboard focus on the section that had it, and leaves focus e
   expect(document.activeElement).toBe(other);
   await withFetch(answer, () => adminSwap('cards'));
   expect(document.activeElement).toBe(other);
+});
+
+
+test('a swap keeps keyboard focus on the replacement of the focused field', async () => {
+  await adminSelect('cards');
+  const old = document.querySelector<HTMLElement>('[data-sill-section="cards"]');
+  old?.insertAdjacentHTML('beforeend', '<h2 data-sill-field="heading">Old</h2>');
+  const field = old?.querySelector<HTMLElement>('[data-sill-field="heading"]');
+  if (!field) throw new Error('no field');
+  field.tabIndex = 0;
+  field.focus();
+  expect(document.activeElement).toBe(field);
+  await withFetch(
+    async () => new Response('<section data-sill-section="cards" data-sill-type="sectionCards"><h2 data-sill-field="heading">New</h2></section>'),
+    () => adminSwap('cards'),
+  );
+  const replacement = document.querySelector<HTMLElement>('[data-sill-section="cards"] [data-sill-field="heading"]');
+  expect(replacement).not.toBe(field);
+  expect(document.activeElement).toBe(replacement);
 });
 
 test('a swap that fails on the network, with a 4xx or without the section, asks the admin to reload', async () => {
@@ -214,6 +258,28 @@ async function typeIn(html: string, field: string, text: string) {
 const answer = (text: string, n: number, id = session) => adminSend({ type: 'set-text', key: 'typed', field: 'heading', text, answers: { session: id, n } });
 const HEADING = '<h2 id="t" data-sill-field="heading">Old</h2>';
 
+test('Enter on a marked field starts typing in it by keyboard, and Escape gives it focus back', async () => {
+  document.querySelector('[data-sill-section="typed"]')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<section data-sill-section="typed" data-sill-type="sectionHero">${HEADING}</section>`);
+  await adminSend({ type: 'select', key: null, edit: false });
+  await adminSelect('typed');
+  const heading = document.querySelector<HTMLElement>('[data-sill-section="typed"] [data-sill-field="heading"]');
+  if (!heading) throw new Error('no heading');
+  expect(heading.tabIndex).toBe(0);
+  heading.focus();
+  expect(document.activeElement).toBe(heading);
+  const before = posts.length;
+  heading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  expect(posts.slice(before)).toMatchObject([{ type: 'select', key: 'typed', field: 'heading' }]);
+  session = clickId();
+  await adminSend({ type: 'edit-text', key: 'typed', field: 'heading', text: 'Old', session });
+  expect(document.activeElement).toBe(area());
+  expect(area().getAttribute('aria-label')).toBe('Heading');
+  input('New');
+  key('Escape');
+  expect(document.activeElement).toBe(heading);
+});
+
 test('typing sends the whole text after each input, and Enter ends it and gives the element back', async () => {
   await typeIn(HEADING, 'heading', 'Old');
   expect(area().id).toBe('t');
@@ -223,7 +289,7 @@ test('typing sends the whole text after each input, and Enter ends it and gives 
   expect(document.querySelector('[data-sill-typing]')).toBeNull();
   expect(document.querySelector('#t')?.outerHTML).toBe('<h2 id="t" data-sill-field="heading">Olde</h2>');
   expect(last('edit-end')).toMatchObject({ key: 'typed', field: 'heading', session });
-  expect(document.activeElement?.getAttribute('data-sill-section')).toBe('typed');
+  expect(document.activeElement).toBe(document.querySelector('#t'));
 });
 
 test('Escape ends typing and keeps the text and the selection; a multi-line field takes Enter', async () => {
@@ -249,6 +315,33 @@ test('Enter and Escape that belong to an input method do not end typing, and the
   area().dispatchEvent(new Event('compositionend'));
   await answer('Old', 2);
   expect(area().textContent).toBe('Old');
+  key('Enter');
+});
+
+test('a correction typed over a composition reaches the admin, past an answer held for the word', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  area().dispatchEvent(new Event('compositionstart'));
+  input('n');
+  await answer('Old', 1);
+  input('に');
+  input('二');
+  area().dispatchEvent(new Event('compositionend'));
+  expect(area().textContent).toBe('二');
+  expect(last('input')).toMatchObject({ text: '二', n: 4, seen: 0 });
+  await answer('二', 4);
+  expect(area().textContent).toBe('二');
+  key('Enter');
+});
+
+test('a cancelled composition leaves the field text unchanged and typing still active', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  area().dispatchEvent(new Event('compositionstart'));
+  area().textContent = 'Old';
+  area().dispatchEvent(new Event('compositionend'));
+  expect(area().textContent).toBe('Old');
+  expect(last('input')).toMatchObject({ text: 'Old', n: 1 });
+  input('New');
+  expect(last('input')).toMatchObject({ text: 'New', n: 2 });
   key('Enter');
 });
 
@@ -390,3 +483,24 @@ for (const [did, html, text] of [
     key('Escape');
   });
 }
+
+test('disposing the layer removes its listeners, focus keys and typing stylesheet', async () => {
+  await adminSelect('cards');
+  const styles = document.adoptedStyleSheets.length;
+  const sent = posts.length;
+  stopLiveEdit();
+  expect(document.querySelector('sill-live-edit')).toBeNull();
+  expect(document.adoptedStyleSheets).toHaveLength(styles - 1);
+  expect(document.querySelector('[data-sill-section]')?.hasAttribute('tabindex')).toBe(false);
+
+  const section = document.querySelector('[data-sill-section="cards"]');
+  if (!section) throw new Error('no section');
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+  section.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(false);
+  const event = new MessageEvent('message', { data: { sill: 'live-edit', v: 1, token: TOKEN, type: 'select', key: 'cards', edit: true }, origin: ORIGIN });
+  Object.defineProperty(event, 'source', { value: fakeParent });
+  window.dispatchEvent(event);
+  section.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(posts).toHaveLength(sent);
+});

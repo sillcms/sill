@@ -80,6 +80,7 @@ export function BodyEditor({
   previewUrl = null,
   loadPreviewUrl,
   drawn = null,
+  onThumbVisible,
   ref,
 }: {
   initial: readonly PTObject[];
@@ -104,6 +105,7 @@ export function BodyEditor({
   loadPreviewUrl?: (() => Promise<string | null>) | undefined;
   // The sections of the draft the server holds, for the collapsed cards' thumbnails.
   drawn?: DrawnSections | null;
+  onThumbVisible?: (() => void) | undefined;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
@@ -320,7 +322,6 @@ export function BodyEditor({
     <div
       className="body-editor"
       ref={wrapRef}
-      // Focus inside a section card selects its section.
       onFocus={(e) => {
         const key = e.target instanceof Element ? e.target.closest<HTMLElement>('.sec-host')?.dataset.key : undefined;
         if (key) onSelect(key);
@@ -435,6 +436,7 @@ export function BodyEditor({
         selected={selected}
         onSelect={onSelect}
         drawn={drawn}
+        onThumbVisible={onThumbVisible}
         ref={sectionLayerRef}
       />
       {editable && (

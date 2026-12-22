@@ -20,6 +20,7 @@ const anchorPattern = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 // Ids the shipped layouts own outside page sections.
 const siteElementIds = new Set(["content", "language-menu", "language-menu-trigger", "footer-language-menu", "footer-language-menu-trigger", "tt5-search-input"]);
 
+/** Reports whether block is a page section, known to this site or not. */
 export function isSection(block: PTBlock): boolean {
   return typeof block._type === "string" && block._type.startsWith("section");
 }
@@ -54,6 +55,7 @@ export function sectionEmpty(block: PTBlock): boolean {
   }
 }
 
+/** blocks without the sections marked hidden on the site. */
 export function visibleBlocks(blocks: PTBlock[]): PTBlock[] {
   return blocks.filter((block) => !sectionHidden(block));
 }
@@ -95,13 +97,17 @@ export type SectionStyle = {
 
 export type SectionStyles = Partial<Record<SectionType, readonly SectionStyle[]>>;
 
+/**
+ * The style the section asks for when the theme declares it for the
+ * section's type, else undefined: a style the theme no longer offers, or
+ * none, gets the default look.
+ */
 export function sectionStyle(block: PTBlock, styles: SectionStyles | undefined): SectionStyle | undefined {
   const key = settingsOf(block).style;
   if (typeof key !== "string" || !isKnownSection(block._type)) return undefined;
   return styles?.[block._type]?.find((style) => style.key === key);
 }
 
-/** The styles as the admin lists them: keys, labels and descriptions only. */
 export function sectionStylesJson(styles: SectionStyles | undefined): Record<string, { key: string; label: string; description: string }[]> {
   const out: Record<string, { key: string; label: string; description: string }[]> = {};
   for (const type of sectionTypes) {
@@ -115,6 +121,7 @@ export function sectionLabel(block: PTBlock): string {
   return text(block.label).replace(/\s+/g, " ").trim();
 }
 
+/** The section's id: its anchor id when valid, else one made from its key or position. */
 export function sectionId(block: PTBlock, fallback: string): { id: string; anchored: boolean } {
   const anchor = settingsOf(block).anchorId;
   if (typeof anchor === "string" && anchorPattern.test(anchor) && !siteElementIds.has(anchor)) return { id: anchor, anchored: true };
@@ -128,7 +135,8 @@ export function sectionId(block: PTBlock, fallback: string): { id: string; ancho
  * body can number differently from a section drawn on its own.
  */
 export function sectionIdIsStable(block: PTBlock): boolean {
-  return sectionId(block, "").id !== "section-";
+  const named = sectionId(block, "");
+  return named.anchored || named.id !== "section-";
 }
 
 // Anchors are document-global while sections are edited one at a time. A
@@ -170,6 +178,10 @@ export function objects(value: unknown): Obj[] {
   return Array.isArray(value) ? value.filter(isObj) : [];
 }
 
+export function indexedObjects(value: unknown): { item: Obj; index: number }[] {
+  return Array.isArray(value) ? value.flatMap((item, index) => (isObj(item) ? [{ item, index }] : [])) : [];
+}
+
 /** value as text blocks, for an FAQ answer or a column. */
 export function blocksOf(value: unknown): PTBlock[] {
   return objects(value).filter((block): block is PTBlock => typeof block._type === "string");
@@ -183,7 +195,7 @@ export function href(value: unknown): string {
 
 export function buttons(block: PTBlock): SectionButton[] {
   const list = block._type === "sectionCta" ? [block.button] : Array.isArray(block.buttons) ? block.buttons : [];
-  return list.filter(isObj).flatMap((button, index) => {
+  return indexedObjects(list).flatMap(({ item: button, index }) => {
     const label = text(button.text).trim();
     const target = href(button.href);
     return label && target ? [{ text: label, href: target, index }] : [];
@@ -221,7 +233,7 @@ export function installCommands(block: PTBlock): InstallCommand[] {
 export type FaqItem = { question: string; answer: PTBlock[]; index: number };
 
 export function faqItems(block: PTBlock): FaqItem[] {
-  return objects(block.items).flatMap((item, index) => {
+  return indexedObjects(block.items).flatMap(({ item, index }) => {
     const question = text(item.question).trim();
     const answer = blocksOf(item.answer).filter((b) => b._type === "block");
     return question && answer.length ? [{ question, answer, index }] : [];
@@ -248,7 +260,7 @@ export function faqPageJsonLd(blocks: PTBlock[], id: string) {
 export type ComparisonValue = "yes" | "no" | "partial" | "text";
 export type ComparisonCell = { value: ComparisonValue; text: string };
 export type ComparisonTable = {
-  columns: { heading: string; highlighted: boolean }[];
+  columns: { heading: string; highlighted: boolean; index: number }[];
   rows: { label: string; note: string; cells: ComparisonCell[]; index: number }[];
 };
 
@@ -269,12 +281,12 @@ function comparisonCell(value: unknown): ComparisonCell {
  */
 export function comparisonTable(block: PTBlock): ComparisonTable {
   let highlighted = false;
-  const columns = objects(block.columns).map((column) => {
+  const columns = indexedObjects(block.columns).map(({ item: column, index }) => {
     const on = column.highlighted === true && !highlighted;
     highlighted ||= on;
-    return { heading: text(column.heading).trim(), highlighted: on };
+    return { heading: text(column.heading).trim(), highlighted: on, index };
   });
-  const rows = objects(block.rows).flatMap((row, index) => {
+  const rows = indexedObjects(block.rows).flatMap(({ item: row, index }) => {
     const label = text(row.label).trim();
     if (!label) return [];
     const cells = Array.isArray(row.cells) ? row.cells : [];

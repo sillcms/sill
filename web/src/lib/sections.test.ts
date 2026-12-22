@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks, withEntrySectionKeys } from "./sections";
+import { buttons, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks, withEntrySectionKeys } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -57,6 +57,13 @@ test("hidden sections leave the visible blocks", () => {
 test("buttons keep only safe targets", () => {
   const block: PTBlock = { _type: "sectionHero", heading: "H", buttons: [{ text: "Ok", href: "/ok/" }, { text: "Bad", href: "javascript:alert(1)" }, { text: "Ext", href: "https://example.com/" }] };
   expect(buttons(block)).toEqual([{ text: "Ok", href: "/ok/", index: 0 }, { text: "Ext", href: "https://example.com/", index: 2 }]);
+});
+
+test("malformed list entries do not renumber the buttons, questions and rows after them", () => {
+  expect(buttons({ _type: "sectionHero", buttons: [null, { text: "Go", href: "/" }] })).toEqual([{ text: "Go", href: "/", index: 1 }]);
+  expect(faqItems({ _type: "sectionFaq", items: [null, { question: "Why?", answer: [text("Because.")] }] })[0]?.index).toBe(1);
+  const table = comparisonTable({ _type: "sectionComparison", columns: [null, { heading: "Sill" }], rows: [null, { label: "Free", cells: [{ value: "yes" }] }] });
+  expect(table.rows[0]?.index).toBe(1);
 });
 
 test("a column never shows imported HTML or a nested section", () => {
@@ -232,6 +239,7 @@ test("the admin's copy of the styles has keys, labels and descriptions only, for
 
 test("a section id is stable when an anchor or a key with safe characters gives it", () => {
   expect(sectionIdIsStable({ _type: "sectionFaq", settings: { anchorId: "faq" } })).toBe(true);
+  expect(sectionIdIsStable({ _type: "sectionFaq", settings: { anchorId: "section-" } })).toBe(true);
   expect(sectionIdIsStable({ _type: "sectionFaq", _key: "abc" })).toBe(true);
   expect(sectionIdIsStable({ _type: "sectionFaq", _key: "!!!" })).toBe(false);
   expect(sectionIdIsStable({ _type: "sectionFaq" })).toBe(false);

@@ -13,8 +13,8 @@ import { themeTemplate } from "../themes/template-modules";
 
 const token = Astro.params.token ?? "";
 const live = token.startsWith("lp_");
-if (live) markLivePreview();
 const [found, langs, settings] = await Promise.all([previewEntry(token), languages(), siteSettings()]);
+if (live && found.state === "ok") markLivePreview();
 // A live preview's draft is dropped when its session ends, so for it "not found"
 // means the editor signed out or the draft was replaced: the sign-in prompt fits.
 const preview = live && found.state === "not-found" ? ({ state: "signed-out" } as const) : found;
@@ -53,7 +53,6 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
     <title slot="head">{entry.title}</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
-    {live && <script slot="head" type="text/javascript" src="/live-preview.js"></script>}
     <EntryTemplate entry={entry} langs={langs} settings={settings} />
     {live && <LiveEdit />}
   </ThemeLayout>

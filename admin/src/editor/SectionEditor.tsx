@@ -226,6 +226,7 @@ export function SectionLayer({
   selected,
   onSelect,
   drawn,
+  onThumbVisible,
   ref,
 }: {
   editor: Editor;
@@ -245,6 +246,7 @@ export function SectionLayer({
   onSelect: (key: string) => void;
   // The sections of the draft the server holds, for the collapsed cards' thumbnails.
   drawn: DrawnSections | null;
+  onThumbVisible?: (() => void) | undefined;
   ref?: Ref<SectionLayerHandle>;
 }) {
   const doc = useEditorState({ editor, selector: ({ editor: e }) => e?.state.doc ?? null, equalityFn: (a, b) => a === b });
@@ -547,6 +549,7 @@ export function SectionLayer({
                 total={total}
                 editable={editable}
                 thumb={thumbSrc(drawn, section.block)}
+                onThumbVisible={onThumbVisible}
                 lifted={lift?.from === index}
                 dropEdge={
                   liftEdge(index) ?? (drag && drag.slot === index ? 'before' : drag && drag.slot === index + 1 && index === total - 1 ? 'after' : null)
@@ -659,6 +662,7 @@ export function SectionCard({
   total,
   editable,
   thumb = null,
+  onThumbVisible,
   lifted,
   dropEdge,
   instructionsId,
@@ -680,6 +684,7 @@ export function SectionCard({
   editable: boolean;
   // The theme's drawing of this section, shown while the card is collapsed. version changes when the drawing does.
   thumb?: { src: string; version: string } | null;
+  onThumbVisible?: (() => void) | undefined;
   lifted: boolean;
   dropEdge: 'before' | 'after' | null;
   instructionsId: string;
@@ -765,7 +770,7 @@ export function SectionCard({
             <GripVertical size={16} aria-hidden />
           </button>
         )}
-        {collapsed && thumb && <SampleFrame key={thumb.version} src={thumb.src} title={`${label} section`} className="sec-card-thumb" />}
+        {collapsed && thumb && <SampleFrame key={thumb.version} src={thumb.src} title={`${label} section`} className="sec-card-thumb" onVisible={onThumbVisible} />}
         <span id={`${id}-title`} className="sec-type" tabIndex={editable ? undefined : -1}>
           {label}
           <span className="visually-hidden"> section</span>
@@ -812,6 +817,7 @@ export function SectionCard({
                 value={block.label}
                 editable={editable}
                 max={MAX_SECTION_LABEL}
+                maxCountsTrimmed
                 description="A short line shown above the heading, such as “How it works”."
                 onChange={(v) => set({ label: v === '' ? undefined : v })}
               />
@@ -930,6 +936,10 @@ function SettingsFields({
 
 type Patch = (patch: Json) => void;
 
+// Unicode White_Space, the set Go's strings.TrimSpace trims; JavaScript's own
+// trim() instead drops U+FEFF and keeps U+0085.
+const trimSpace = (text: string) => text.replace(/^[\p{White_Space}]+|[\p{White_Space}]+$/gu, '');
+
 function TextField({
   label,
   value,
@@ -938,6 +948,7 @@ function TextField({
   long,
   required,
   max,
+  maxCountsTrimmed,
   description,
   field,
 }: {
@@ -948,12 +959,14 @@ function TextField({
   long?: boolean;
   required?: boolean;
   max?: number;
+  maxCountsTrimmed?: boolean;
   description?: string;
   // The section field's path, which a click on the live preview focuses.
   field?: string;
 }) {
   const text = str(value);
-  const tooLong = max !== undefined && editable && [...text].length > max;
+  const counted = maxCountsTrimmed ? trimSpace(text) : text;
+  const tooLong = max !== undefined && editable && [...counted].length > max;
   const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : undefined;
   return (
     <Field label={label} description={description} error={error}>

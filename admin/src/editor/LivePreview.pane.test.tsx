@@ -5,6 +5,8 @@ import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { EntryInput } from '../entries';
+import { installEditorKeys } from './focus-mode';
+import type { PopoverAnchor } from '../ui/Overlay';
 import { LivePreview, type PageTyping } from './LivePreview';
 import type { Json } from './sections';
 import { panelOpenChange } from './SidePanel';
@@ -15,8 +17,7 @@ import { panelOpenChange } from './SidePanel';
 
 const TTL_MS = 30 * 60_000;
 const MINUTE = 60_000;
-const RELOAD_MESSAGE = 'sill:live-preview:reload';
-const ACK_MESSAGE = 'sill:live-preview:ack';
+const isReload = (message: unknown) => typeof message === 'object' && message !== null && 'type' in message && message.type === 'reload';
 
 const realSetTimeout = globalThis.setTimeout;
 const realFetch = globalThis.fetch;
@@ -130,11 +131,11 @@ function wireFrame() {
   const fakeWindow = {
     postMessage(message: unknown) {
       frame.posts++;
-      if (message !== RELOAD_MESSAGE) frame.messages.push(message);
-      if (!frame.listening || message !== RELOAD_MESSAGE) return;
+      if (!isReload(message)) frame.messages.push(message);
+      if (!frame.listening || !isReload(message)) return;
       // Messages arrive later, never during the postMessage call.
       queueMicrotask(() => {
-        const ack = new MessageEvent('message', { data: ACK_MESSAGE });
+        const ack = new MessageEvent('message', { data: { sill: 'live-edit', v: 1, token: token(), type: 'reload-ack' }, origin: 'null' });
         Object.defineProperty(ack, 'source', { value: fakeWindow });
         window.dispatchEvent(ack);
         loaded(served());
@@ -157,7 +158,7 @@ function wireFrame() {
 const draft = (title: string): EntryInput => ({ type: 'page', slug: 'about', lang: 'en', title });
 
 const NO_TYPING: PageTyping = { allowed: false, read: () => null, write: () => null };
-async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown) => boolean; selected?: string; body?: Json[]; typing?: PageTyping } = { editable: false, onLiveEdit: () => false }) {
+async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown, anchor: PopoverAnchor | null) => boolean; selected?: string; body?: Json[]; typing?: PageTyping } = { editable: false, onLiveEdit: () => false }) {
   await act(async () => {
     root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} selected={edit.selected ?? null} onSelect={() => {}} onDrawn={() => {}} body={edit.body ?? []} typing={edit.typing ?? NO_TYPING} />);
     await flush();
@@ -351,6 +352,74 @@ async function openEditable(editable: boolean) {
   return commands;
 }
 
+test('the desktop page scales to the width left for it, and a click rect scales with it', async () => {
+  class FakeResizeObserver {
+    element: Element | null = null;
+    callback: (...args: unknown[]) => void;
+    constructor(callback: (...args: unknown[]) => void) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe(element: Element) {
+      this.element = element;
+    }
+    unobserve() {}
+    disconnect() {}
+    fire() {
+      this.callback([], this);
+    }
+  }
+  const observers: FakeResizeObserver[] = [];
+  const observerBefore = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: FakeResizeObserver });
+  try {
+    const anchors: (PopoverAnchor | null)[] = [];
+    await render(() => draft('v1'), 0, {
+      editable: true,
+      onLiveEdit: (_c, anchor) => {
+        anchors.push(anchor);
+        return true;
+      },
+    });
+    wireFrame();
+    await load();
+    const scroll = host.querySelector<HTMLElement>('.ed-live-scroll');
+    if (!scroll) throw new Error('no preview scroll box');
+    Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 640 });
+    const box = new DOMRect(100, 100, 640, 450);
+    scroll.getBoundingClientRect = () => box;
+    const frameEl = iframe();
+    frameEl.getBoundingClientRect = () => box;
+    const pane = frameEl.parentElement;
+    if (!pane) throw new Error('no frame pane');
+    pane.getBoundingClientRect = () => box;
+    await act(async () => {
+      for (const observer of observers) observer.fire();
+      await flush();
+    });
+    expect(scroll.style.getPropertyValue('--ed-live-scale')).toBe('0.5');
+    expect(scroll.style.getPropertyValue('--ed-live-frame-height')).toBe('200%');
+    await fromFrame(ready);
+    await fromFrame({ ...select, rect: { x: 20, y: 30, width: 90, height: 40 } });
+    const anchor = anchors.at(-1);
+    if (!anchor) throw new Error('no anchor');
+    const measured = () => {
+      const rect = anchor.getBoundingClientRect();
+      return [rect.x, rect.y, rect.width, rect.height];
+    };
+    expect(measured()).toEqual([110, 115, 45, 20]);
+    Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 320 });
+    await act(async () => {
+      for (const observer of observers) observer.fire();
+      await flush();
+    });
+    expect(measured()).toEqual([105, 107.5, 22.5, 10]);
+  } finally {
+    if (observerBefore) Object.defineProperty(globalThis, 'ResizeObserver', observerBefore);
+    else Reflect.deleteProperty(globalThis, 'ResizeObserver');
+  }
+});
+
 test('a user without edit rights gets the preview without the edit layer', async () => {
   const commands = await openEditable(false);
   await fromFrame(ready);
@@ -396,7 +465,7 @@ test('a frame message without the token, or with a wrong one, changes nothing an
   const commands = await openEditable(true);
   expect(token()).toMatch(/^[0-9a-f]{32}$/);
   const action = { sill: 'live-edit', v: 1, type: 'action', action: 'delete', key: 'cards' };
-  for (const wrong of [undefined, null, '', 'f'.repeat(32), token().toUpperCase()]) {
+  for (const wrong of [undefined, null, '', 'f'.repeat(32), '0123456789abcdef0123456789abcdef']) {
     await fromFrame({ ...ready, token: wrong });
     await fromFrame({ ...select, token: wrong });
     await fromFrame({ ...action, token: wrong });
@@ -448,6 +517,33 @@ test('after the frame loads a page the pane did not ask for, the old token is de
   expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: 'cards', edit: true });
 });
 
+test('a reload acknowledgement without the current token does not count', async () => {
+  await openEditable(true);
+  await fromFrame(ready);
+  frame.listening = false;
+  await render(() => draft('v2'), 1, { editable: true, onLiveEdit: () => true });
+  await advance(1000);
+  await fromFrame({ sill: 'live-edit', v: 1, type: 'reload-ack', token: '0123456789abcdef0123456789abcdef' });
+  await advance(5 * 600);
+  expect(frame.hardReloads).toBe(1);
+  expect(frame.shown).toBe('v2');
+});
+
+test('a page that starts leaving drops its proof before the outside page loads', async () => {
+  const commands = await openEditable(true);
+  await fromFrame(ready);
+  await fromFrame({ sill: 'live-edit', v: 1, type: 'leaving' });
+  const told = frame.messages.length;
+  const edit = host.querySelector<HTMLElement>('[role="switch"]')?.closest('label');
+  if (!edit) throw new Error('no Edit switch');
+  await act(async () => {
+    edit.click();
+    await flush();
+  });
+  expect(frame.messages).toHaveLength(told);
+  expect(commands).toEqual([]);
+});
+
 test('a frame that reloads in place keeps its token but must prove itself again', async () => {
   const commands = await openEditable(true);
   const kept = token();
@@ -478,6 +574,78 @@ test('Escape in the admin clears the page selection', async () => {
   await fromFrame(select);
   await press(document.body, escape());
   expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+});
+
+test('Escape that clears the page selection does not also leave focus mode', async () => {
+  const focusMode: boolean[] = [];
+  const stop = installEditorKeys({ focusMode: () => true, toggleFocusMode: (next) => focusMode.push(next ?? true), save: () => {} });
+  try {
+    await openEditable(true);
+    await fromFrame(ready);
+    await fromFrame(select);
+    await press(document.body, escape());
+    expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+    expect(focusMode).toEqual([]);
+  } finally {
+    stop();
+  }
+});
+
+
+// A browser can empty the microtask queue between two listeners of one native
+// key event. Invoke the captured listeners in registration order with that
+// checkpoint between them, rather than dispatching the event synchronously.
+test('Escape waits for native delivery before focus mode decides', async () => {
+  type KeyListener = { listener: EventListenerOrEventListenerObject; capture: boolean };
+  const listeners: KeyListener[] = [];
+  const realAdd = window.addEventListener;
+  const realRemove = window.removeEventListener;
+  const captureOf = (options?: boolean | AddEventListenerOptions) => options === true || (typeof options === 'object' && options.capture === true);
+  const add = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+    if (type !== 'keydown') {
+      // A null listener is a no-op in the real method too.
+      if (listener) realAdd.call(window, type, listener, options);
+      return;
+    }
+    if (listener) listeners.push({ listener, capture: captureOf(options) });
+  };
+  const remove = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) => {
+    if (type !== 'keydown') {
+      if (listener) realRemove.call(window, type, listener, options);
+      return;
+    }
+    if (!listener) return;
+    const index = listeners.findIndex((item) => item.listener === listener);
+    if (index >= 0) listeners.splice(index, 1);
+  };
+  Object.defineProperty(window, 'addEventListener', { configurable: true, writable: true, value: add });
+  Object.defineProperty(window, 'removeEventListener', { configurable: true, writable: true, value: remove });
+  const focusMode: boolean[] = [];
+  try {
+    const stop = installEditorKeys({ focusMode: () => true, toggleFocusMode: (next) => focusMode.push(next ?? true), save: () => {} });
+    try {
+      await openEditable(true);
+      await fromFrame(ready);
+      await fromFrame(select);
+      const event = escape();
+      await act(async () => {
+        for (const item of listeners.filter((item) => !item.capture)) {
+          if (typeof item.listener === 'function') item.listener.call(window, event);
+          else item.listener.handleEvent(event);
+          // The microtask checkpoint a native browser event can run before the next listener.
+          await Promise.resolve();
+        }
+      });
+      expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+      await advance(1);
+      expect(focusMode).toEqual([]);
+    } finally {
+      stop();
+    }
+  } finally {
+    Object.defineProperty(window, 'addEventListener', { configurable: true, writable: true, value: realAdd });
+    Object.defineProperty(window, 'removeEventListener', { configurable: true, writable: true, value: realRemove });
+  }
 });
 
 test('Escape does not clear the page selection when a dialog or a control already took it', async () => {
@@ -604,4 +772,55 @@ test('while an editor types on the page nothing reloads it, and the reload it mi
   await fromFrame({ sill: 'live-edit', v: 1, type: 'edit-end', key: 'cards', field: 'heading', session });
   await advance(500);
   expect(frame.shown).toBe('v2');
+});
+
+test('narrowing the window below the typing width ends typing on the page and keeps its text', async () => {
+  let narrow = false;
+  const listeners: { query: string; listener: EventListener }[] = [];
+  const realMatchMedia = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (query: string): MediaQueryList => ({
+      matches: narrow && query.includes('width < 600px'),
+      media: query,
+      addEventListener: (_type: string, listener: EventListener) => void listeners.push({ query, listener }),
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    }),
+  });
+  try {
+    const text = { value: 'Old' };
+    const typing: PageTyping = { allowed: true, read: () => text.value, write: (_key, _field, next) => (text.value = next) };
+    await render(() => draft('v1'), 0, { editable: true, onLiveEdit: () => true, typing });
+    wireFrame();
+    await load();
+    await fromFrame(ready);
+    const session = 'a'.repeat(32);
+    await fromFrame({ ...select, session });
+    expect(frame.messages.at(-1)).toMatchObject({ type: 'edit-text', text: 'Old', session });
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'Old new', session, n: 1, seen: 0 });
+    expect(text.value).toBe('Old new');
+    narrow = true;
+    for (const { query, listener } of listeners) {
+      if (query.includes('width < 600px')) listener(Object.assign(new Event('change'), { matches: true, media: query }));
+    }
+    await flush();
+    expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'set-text', key: 'cards', field: 'cards.1.title', text: 'Old new' });
+    // Typed before the page was told to stop, and on its way since.
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'Old new!', session, n: 2, seen: 0 });
+    expect(text.value).toBe('Old new!');
+    // Another section selected in the form meanwhile leaves the page its last text.
+    await render(() => draft('v1'), 0, { editable: true, onLiveEdit: () => true, typing, selected: 'hero' });
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'edit-end', key: 'cards', field: 'cards.1.title', session });
+    expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'set-text', key: 'cards', field: 'cards.1.title', text: 'Old new!' });
+    const told = frame.messages.length;
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'ignored', session, n: 3, seen: 0 });
+    expect(text.value).toBe('Old new!');
+    expect(frame.messages).toHaveLength(told);
+  } finally {
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: realMatchMedia });
+  }
 });

@@ -70,12 +70,14 @@ const entry: Entry = {
 };
 
 let puts: string[] = [];
+let liveBodies: unknown[] = [];
 // The bodies of the saves sent to the entry itself.
 let saves: unknown[] = [];
 let next = 0;
 beforeEach(() => {
   next = 0;
   puts = [];
+  liveBodies = [];
   saves = [];
   told = [];
   localStorage.clear();
@@ -85,6 +87,7 @@ beforeEach(() => {
       const url = new URL(String(input), 'http://localhost');
       if (init?.method === 'PUT' && url.pathname.endsWith('/live-preview')) {
         puts.push(url.pathname);
+        liveBodies.push(JSON.parse(String(init.body)));
         return Response.json({ data: { url: PREVIEW, expires_at: '2099-01-01T00:00:00Z' } });
       }
       if (init?.method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
@@ -106,7 +109,9 @@ afterEach(() => {
 
 function phone(on: boolean) {
   window.matchMedia = (query: string): MediaQueryList => ({
-    matches: on && (query.includes('max-width: 767px') || query.includes('width < 768px') || query.includes('width < 600px')),
+    matches:
+      (on && (query.includes('max-width: 767px') || query.includes('width < 768px') || query.includes('width < 600px'))) ||
+      (!on && (query.includes('width >= 768px') || query.includes('width >= 1100px'))),
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -177,6 +182,79 @@ const selectHero = async () => {
   await settle();
 };
 
+test('a stored width below the narrow window minimum is raised to the width drawn', async () => {
+  phone(false);
+  class FakeResizeObserver {
+    callback: (...args: unknown[]) => void;
+    element: Element | null = null;
+    constructor(callback: (...args: unknown[]) => void) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe(element: Element) {
+      this.element = element;
+    }
+    unobserve() {}
+    disconnect() {}
+    fire() {
+      this.callback([], this);
+    }
+  }
+  const observers: FakeResizeObserver[] = [];
+  const realObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: FakeResizeObserver });
+  localStorage.setItem('sill.editor.fields-width', '10');
+  const page = await mount('visual');
+  try {
+    const ed = q('.ed');
+    ed.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 800);
+    await act(async () => observers.forEach((observer) => observer.fire()));
+    await settle();
+    expect(localStorage.getItem('sill.editor.fields-width')).toBe('14');
+    expect(ed.style.getPropertyValue('--ed-fields')).toBe('14%');
+    expect(q('[role="separator"]').getAttribute('aria-valuenow')).toBe('14');
+  } finally {
+    if (realObserver) Object.defineProperty(globalThis, 'ResizeObserver', realObserver);
+    else Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    await page.unmount();
+  }
+});
+
+
+test('a phone minimum does not overwrite the stored desktop width', async () => {
+  phone(true);
+  class FakeResizeObserver {
+    callback: (...args: unknown[]) => void;
+    constructor(callback: (...args: unknown[]) => void) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    fire() {
+      this.callback([], this);
+    }
+  }
+  const observers: FakeResizeObserver[] = [];
+  const realObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: FakeResizeObserver });
+  localStorage.setItem('sill.editor.fields-width', '10');
+  const page = await mount('visual');
+  try {
+    const ed = q('.ed');
+    ed.getBoundingClientRect = () => new DOMRect(0, 0, 390, 800);
+    await act(async () => observers.forEach((observer) => observer.fire()));
+    await settle();
+    expect(ed.style.getPropertyValue('--ed-fields')).toBe('42%');
+    expect(localStorage.getItem('sill.editor.fields-width')).toBe('10');
+  } finally {
+    if (realObserver) Object.defineProperty(globalThis, 'ResizeObserver', realObserver);
+    else Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    await page.unmount();
+  }
+});
+
 test('the form picker draws each choice from a private preview address while the preview pane is closed', async () => {
   phone(false);
   const page = await mount('form');
@@ -185,6 +263,7 @@ test('the form picker draws each choice from a private preview address while the
     await click(q('.sec-add'));
     await settle();
     expect(puts.length).toBeGreaterThan(0);
+    expect(liveBodies.at(-1)).toEqual({ type: 'page', slug: 'home', lang: 'en', title: 'Section samples', body: [], seo: {} });
     const frames = [...document.querySelectorAll('.sec-pick iframe')];
     expect(frames.length).toBeGreaterThan(0);
     expect(frames[0]?.getAttribute('src')).toStartWith(`${PREVIEW}sample/`);
@@ -345,6 +424,25 @@ for (const how of ['Escape', 'Cancel'] as const) {
   });
 }
 
+test('at 390 px Escape in the popover closes only it, not the section sheet', async () => {
+  phone(true);
+  const page = await mount('visual');
+  try {
+    await settle();
+    await pageSelect('cta', 'button.text');
+    expect(popover()).not.toBeNull();
+    expect(q('.ed').hasAttribute('data-picked')).toBe(true);
+    await act(async () => {
+      inPopover('Button text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(popover()).toBeNull();
+    expect(q('.ed').hasAttribute('data-picked')).toBe(true);
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('a blank button text is not saved, and an unknown section or field opens nothing', async () => {
   phone(false);
   const page = await mount('visual');
@@ -375,6 +473,50 @@ test('a collapsed card shows the draft section drawn by the theme, with no previ
     const thumbs = [...document.querySelectorAll('.sec-card-thumb iframe')].map((f) => f.getAttribute('src'));
     expect(thumbs).toEqual([`${PREVIEW}sample/_draft/hero/#sill-sample`]);
   } finally {
+    await page.unmount();
+  }
+});
+
+test('a collapsed card scrolled into view after its draft expired renews the drawing without an edit', async () => {
+  phone(false);
+  class FakeIntersectionObserver {
+    element: Element | null = null;
+    callback: (...args: unknown[]) => void;
+    constructor(callback: (...args: unknown[]) => void) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe(element: Element) {
+      this.element = element;
+    }
+    unobserve() {}
+    disconnect() {}
+    fire(intersecting: boolean) {
+      this.callback([{ isIntersecting: intersecting, target: this.element }], this);
+    }
+  }
+  const observers: FakeIntersectionObserver[] = [];
+  const realObserver = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
+  Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: FakeIntersectionObserver });
+  const [first, ...rest] = entry.body;
+  if (!first) throw new Error('no hero');
+  const page = await mount('form', { ...entry, body: [Object.assign({}, first, { collapsed: true }), ...rest] });
+  const pause = () => act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
+  try {
+    await settle();
+    expect(puts).toHaveLength(1);
+    expect(observers.length).toBeGreaterThan(0);
+    setSystemTime(Date.now() + 31 * 60_000);
+    const stale = q('.sec-card-thumb iframe');
+    await act(async () => observers.at(-1)?.fire(false));
+    await act(async () => observers.at(-1)?.fire(true));
+    await pause();
+    expect(puts).toHaveLength(2);
+    expect(q('.sec-card-thumb iframe')).not.toBe(stale);
+  } finally {
+    setSystemTime();
+    if (realObserver) Object.defineProperty(globalThis, 'IntersectionObserver', realObserver);
+    else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
     await page.unmount();
   }
 });
@@ -636,7 +778,7 @@ async function joinPage(sections: string) {
   const real = Object.getOwnPropertyDescriptor(window, 'parent');
   Object.defineProperty(window, 'parent', { configurable: true, value: adminWindow });
   location.hash = new URL(frame.src).hash;
-  startLiveEdit();
+  const stopLiveEdit = startLiveEdit();
   if (real) Object.defineProperty(window, 'parent', real);
   else Reflect.deleteProperty(window, 'parent');
   const send = async (data: unknown, origin: string, from: unknown) => {
@@ -670,6 +812,7 @@ async function joinPage(sections: string) {
     },
     key: (key: string, init: KeyboardEventInit = {}) => void area().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })),
     leave: () => send({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false }, location.origin, adminWindow),
+    stop: stopLiveEdit,
   };
 }
 const HERO = '<section data-sill-section="hero" data-sill-type="sectionHero"><h1 data-sill-field="heading"></h1><p data-sill-field="subheading" data-sill-multiline="true"></p></section>';
@@ -681,8 +824,12 @@ async function joined(run: (page: Awaited<ReturnType<typeof joinPage>>, title: H
   const editor = await mount('visual');
   try {
     const page = await joinPage(HERO);
-    await run(page, q('main [data-sill-field="heading"]'));
-    await page.leave();
+    try {
+      await run(page, q('main [data-sill-field="heading"]'));
+      await page.leave();
+    } finally {
+      page.stop();
+    }
   } finally {
     await editor.unmount();
   }
@@ -746,6 +893,24 @@ for (const end of ['goes on', 'ends with Enter'] as const) {
     }));
 }
 
+test('two keys after undo, in different places and before the answer, both go into the restored text', () =>
+  joined(async (page, title) => {
+    const before = heading().value;
+    title.click();
+    await page.all();
+    page.enter(`${before}B`);
+    await page.all();
+    page.key('z', CTRL_Z);
+    await page.admin();
+    page.enter(`${before}BC`);
+    await page.admin();
+    page.enter(`X${before}BC`);
+    await page.admin();
+    await page.all();
+    expect(heading().value).toBe(`X${before}C`);
+    expect(title.textContent).toBe(`X${before}C`);
+  }));
+
 test('undo, a key and undo again, all before the first answer, leave the restored text', () =>
   joined(async (page, title) => {
     const before = heading().value;
@@ -764,6 +929,33 @@ test('undo, a key and undo again, all before the first answer, leave the restore
     expect(heading().value).toBe(`${before}D`);
   }));
 
+
+test('a key typed fast after an acknowledged undo and a delayed redo keeps the redone text', () =>
+  joined(async (page, title) => {
+    await type(heading(), 'A');
+    title.click();
+    await page.all();
+    page.enter('AB');
+    await page.all();
+    expect(heading().value).toBe('AB');
+
+    page.key('z', CTRL_Z);
+    await page.all();
+    expect(heading().value).toBe('A');
+    expect(title.textContent).toBe('A');
+
+    page.key('z', { ...CTRL_Z, shiftKey: true });
+    // The admin takes the redo, but its answer has not reached the page yet.
+    await page.admin();
+    expect(heading().value).toBe('AB');
+    expect(title.textContent).toBe('A');
+
+    page.enter('AC');
+    await page.all();
+    expect(heading().value).toBe('ABC');
+    expect(title.textContent).toBe('ABC');
+  }));
+
 test('an undo in the admin is not overridden by a key the page sent just before it', () =>
   joined(async (page, title) => {
     const before = heading().value;
@@ -777,6 +969,37 @@ test('an undo in the admin is not overridden by a key the page sent just before 
     expect(heading().value).toBe(before);
     expect(title.textContent).toBe(before);
   }));
+
+test("typing past a field's length limit is cut in the form and on the page, and cannot grow it", async () => {
+  phone(false);
+  const comparison = {
+    ...section('sectionComparison', 'cmp'),
+    rows: [{ label: 'A feature', cells: [{ value: 'text', text: 'x' }, { value: 'no' }] }],
+  };
+  const editor = await mount('visual', { ...entry, body: [comparison] });
+  try {
+    const page = await joinPage('<section data-sill-section="cmp" data-sill-type="sectionComparison"><span data-sill-field="rows.0.cells.0.text">x</span></section>');
+    try {
+      const marked = q('main [data-sill-field="rows.0.cells.0.text"]');
+      marked.click();
+      await page.all();
+      page.enter('a'.repeat(125));
+      await page.all();
+      const field = q<HTMLInputElement>('.sec-host[data-key="cmp"] [data-field="rows.0.cells.0.text"]');
+      expect([...field.value]).toHaveLength(120);
+      expect([...(marked.textContent ?? '')]).toHaveLength(120);
+      page.enter(`${'a'.repeat(120)}b`);
+      await page.all();
+      expect([...field.value]).toHaveLength(120);
+      expect(field.value.endsWith('b')).toBe(false);
+      await page.leave();
+    } finally {
+      page.stop();
+    }
+  } finally {
+    await editor.unmount();
+  }
+});
 
 test('several lines typed on the page save the same body as the same lines typed in the form', async () => {
   const field = () => q<HTMLTextAreaElement>('.sec-host[data-key="hero"] [data-field="subheading"]');

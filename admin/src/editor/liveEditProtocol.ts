@@ -14,6 +14,8 @@ export type FrameRect = { x: number; y: number; width: number; height: number };
 
 export type FrameMessage =
   | { type: 'ready' }
+  | { type: 'reload-ack' }
+  | { type: 'leaving' }
   // session names the click, and the typing it may start.
   | { type: 'select'; key: string | null; field?: string; rect?: FrameRect; session?: string }
   | { type: 'action'; action: LiveEditAction; key: string }
@@ -67,6 +69,10 @@ export function parseFrameMessage(
   switch (d.type) {
     case 'ready':
       return { type: 'ready' };
+    case 'reload-ack':
+      return { type: 'reload-ack' };
+    case 'leaving':
+      return { type: 'leaving' };
     case 'select': {
       if (d.key === null) return { type: 'select', key: null };
       if (!isKey(d.key)) return null;
@@ -101,6 +107,10 @@ export function parseFrameMessage(
 
 export function selectMessage(key: string | null, edit: boolean) {
   return { sill: PROTOCOL, v: VERSION, type: 'select', key, edit };
+}
+
+export function reloadMessage() {
+  return { sill: PROTOCOL, v: VERSION, type: 'reload' };
 }
 
 /** Answers the click named session: the page makes the field editable, holding the form's text. */

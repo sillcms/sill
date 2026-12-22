@@ -1,5 +1,6 @@
 // Sample sections the admin's section picker shows, each drawn by the active
-// theme (#785). The text is fixed here: a sample carries nothing from any entry.
+// theme (#785). The text is fixed here; only a _draft sample carries a section
+// of the entry being edited, under the live preview token's privacy rules.
 import type { PTBlock } from "./cms";
 import { isKnownSection, isObj, isSection, type SectionStyles, type SectionType } from "./sections";
 

@@ -14,7 +14,6 @@ const DROPPED_EMPTY = /^(label|rows\.\d+\.note)$/;
 
 const maxOf = (field: string) => (field === 'label' ? MAX_SECTION_LABEL : CELL.test(field) ? MAX_CELL_TEXT : Infinity);
 
-// The object holding the field and the field's key in it.
 function holderOf(block: Json, field: string): { holder: Json; key: string } | null {
   const path = field.split('.');
   const key = path.pop();
@@ -43,7 +42,6 @@ export function readPageText(block: Json, field: string): string | null {
   return str(at.holder[at.key]);
 }
 
-// How many characters two texts share at the start, and after that at the end.
 function shared(a: readonly string[], b: readonly string[]): { start: number; end: number } {
   const most = Math.min(a.length, b.length);
   let start = 0;

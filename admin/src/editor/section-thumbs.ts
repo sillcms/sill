@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 import type { EntryInput } from '../entries';
 import { sendLivePreview } from '../preview';
 import { sampleSrc } from './SectionPicker';
@@ -70,6 +70,8 @@ export function useDrawnSections({
   enabled: boolean;
 }) {
   const [drawn, setDrawn] = useState<DrawnSections | null>(null);
+  const [visible, setVisible] = useState(0);
+  const thumbVisible = useCallback(() => setVisible((n) => n + 1), []);
   const onDrawn = (url: string, input: EntryInput) =>
     setDrawn((before) => ({
       url,
@@ -97,6 +99,6 @@ export function useDrawnSections({
       live = false;
       window.clearTimeout(timer);
     };
-  }, [enabled, paneOpen, changes]);
-  return { drawn, onDrawn };
+  }, [enabled, paneOpen, changes, visible]);
+  return { drawn, onDrawn, thumbVisible };
 }

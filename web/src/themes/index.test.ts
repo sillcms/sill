@@ -65,9 +65,26 @@ test("getTheme reads SITE_THEME and falls back to starter", () => {
   }
 });
 
-test("Sill's own themes declare no section styles, and the renderer serves the active theme's", async () => {
+test("Sill's own themes declare no section styles, and the renderer serves the active theme's without their components", async () => {
   for (const theme of Object.values(themes)) expect(theme.sectionStyles).toBeUndefined();
-  const { GET } = await import("../pages/section-styles.json");
-  const response = await GET(Object.create(null));
-  expect(await response.json()).toEqual({ theme: "starter", styles: {} });
+  const starter = themes.starter;
+  const themeBefore = process.env.SITE_THEME;
+  const component = () => null;
+  themes.starter = {
+    ...starter,
+    sectionStyles: { sectionCards: [{ key: "diagram", label: "Diagram", description: "Cards joined by arrows.", component }] },
+  };
+  process.env.SITE_THEME = "starter";
+  try {
+    const { GET } = await import("../pages/section-styles.json");
+    const response = await GET(Object.create(null));
+    expect(await response.json()).toEqual({
+      theme: "starter",
+      styles: { sectionCards: [{ key: "diagram", label: "Diagram", description: "Cards joined by arrows." }] },
+    });
+  } finally {
+    themes.starter = starter;
+    if (themeBefore === undefined) delete process.env.SITE_THEME;
+    else process.env.SITE_THEME = themeBefore;
+  }
 });

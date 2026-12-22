@@ -192,6 +192,7 @@ test('Escape in the body text with no control open leaves focus mode', async () 
   await act(async () => {
     editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
   });
+  await settle();
   expect(exits).toEqual([false]);
 });
 
@@ -439,6 +440,7 @@ async function mountCard(initial: Record<string, unknown>) {
   return {
     host,
     sent,
+    client,
     replace: async (b: Record<string, unknown>) => {
       await act(async () => external.set?.(b));
     },
@@ -466,12 +468,52 @@ test('Remove photo takes the photo off the stored quote', async () => {
   expect(host.textContent).toContain('No image.');
 });
 
+async function choose(host: HTMLElement, label: string, option: string) {
+  const field = [...host.querySelectorAll('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === label);
+  const trigger = field?.querySelector('button');
+  if (!trigger) throw new Error(`no ${label} select`);
+  await click(trigger);
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.closest('[data-open]') !== null && el.textContent?.trim() === option);
+  if (!choice) throw new Error(`no ${option} option`);
+  await click(choice);
+}
+
+test("a section label's limit counts the text after surrounding space is trimmed", async () => {
+  const inside = await mountCard(section('sectionHero', 'h', { label: ` ${'a'.repeat(80)} ` }));
+  expect(inside.host.textContent).not.toContain('Label must be at most 80 characters.');
+  const over = await mountCard(section('sectionHero', 'h2', { label: ` ${'a'.repeat(81)} ` }));
+  expect(over.host.textContent).toContain('Label must be at most 80 characters.');
+  // Go's strings.TrimSpace trims U+0085 but not U+FEFF; JavaScript's trim does the reverse.
+  const nextLine = await mountCard(section('sectionHero', 'h3', { label: `\u0085${'a'.repeat(80)}` }));
+  expect(nextLine.host.textContent).not.toContain('Label must be at most 80 characters.');
+  const byteOrderMark = await mountCard(section('sectionHero', 'h4', { label: `\uFEFF${'a'.repeat(80)}` }));
+  expect(byteOrderMark.host.textContent).toContain('Label must be at most 80 characters.');
+});
+
 test('the CTA names its two style controls apart: CTA appearance and the theme Style', async () => {
   const { host } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
   await click(button(host, 'Call to action settings'));
   const labels = [...host.querySelectorAll('.ui-label')].map((l) => l.textContent);
   expect(labels.filter((l) => l === 'Style')).toHaveLength(1);
   expect(labels.filter((l) => l === 'CTA appearance')).toHaveLength(1);
+});
+
+test('the CTA appearance and theme style selectors each keep the other setting', async () => {
+  const { host, sent, client } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
+  client.setQueryData(sectionStylesQuery.queryKey, { theme: 'starter', styles: { sectionCta: [{ key: 'split', label: 'Split', description: '' }] } });
+  await click(button(host, 'Call to action settings'));
+  await choose(host, 'Style', 'Split');
+  let last = sent.at(-1);
+  expect(last?.style).toBe('accent');
+  expect(last?.settings).toMatchObject({ style: 'split' });
+  await choose(host, 'CTA appearance', 'Default');
+  last = sent.at(-1);
+  expect(last?.style).toBe('default');
+  expect(last?.settings).toMatchObject({ style: 'split' });
+  await choose(host, 'Style', 'Default');
+  last = sent.at(-1);
+  expect(last?.style).toBe('default');
+  expect(last?.settings).toEqual({ anchorId: 'cta-c' });
 });
 
 const anchorInput = (host: HTMLElement) => {

@@ -34,7 +34,7 @@ import { type AdminEvent, onAdminEvent } from '../admin-events';
 import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
 import { scheduleTimeZone } from '../calendar';
-import { cancelScheduledDraft, discardDraft, type Entry, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
+import { cancelScheduledDraft, discardDraft, type Entry, type EntryInput, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
@@ -91,12 +91,20 @@ import {
 import './editor.css';
 
 const PHONE = '(max-width: 767px)';
+const RESIZABLE_FORM = '(width >= 1100px)';
+const RESIZABLE_VISUAL = '(width >= 768px)';
 const PANEL_KEY = 'sill.editor.panel';
 
 // Thrown when an action that needs the saved state finds edits it could not save.
 class NotSaved extends Error {}
 
 const failText = (err: unknown) => (err instanceof NotSaved ? err.message : errorText(err));
+
+// The picker's samples are fixed, so the draft the server holds for them
+// carries none of the entry's unsaved fields.
+function samplePreviewInput(entry: Entry): EntryInput {
+  return { type: entry.type, slug: entry.slug, lang: entry.lang, title: 'Section samples', body: [], seo: {} };
+}
 
 export function EntryEditor({
   entry,
@@ -151,6 +159,8 @@ export function EntryEditor({
   // The view chosen on this page, else the one this user last chose.
   const [chosenView, setChosenView] = useState<EditorView | null>(null);
   const visual = livePreviewAllowed && (chosenView ?? readView(session.data?.id)) === 'visual';
+  const paneOpen = (livePreview || visual) && livePreviewAllowed;
+  const fieldsResizable = paneOpen && window.matchMedia(visual ? RESIZABLE_VISUAL : RESIZABLE_FORM).matches;
   // The fields panel's share beside the preview; null keeps the view's default.
   const [fieldsWidth, setFieldsWidth] = useState<number | null>(() => readFieldsWidth());
   // The editor's width, so a narrow window raises the minimum to 160 px.
@@ -165,7 +175,11 @@ export function EntryEditor({
   }, []);
   useEffect(() => {
     edRef.current?.style.setProperty('--ed-fields', `${fieldsShown}%`);
-  }, [fieldsShown, visual, livePreview]);
+    if (fieldsResizable && fieldsWidth !== null && fieldsWidth !== fieldsShown) {
+      setFieldsWidth(fieldsShown);
+      writeFieldsWidth(fieldsShown);
+    }
+  }, [fieldsWidth, fieldsShown, fieldsResizable]);
   // The selected page section by its _key, shared by the form, the preview and both views.
   const [selected, setSelected] = useState<string | null>(null);
   // Whether the body editor has a step to undo and one to redo.
@@ -396,12 +410,11 @@ export function EntryEditor({
     };
   }, [entry.id]);
 
-  const paneOpen = (livePreview || visual) && livePreviewAllowed;
   const readInput = () => {
     const values = getValues();
     return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;
   };
-  const { drawn, onDrawn } = useDrawnSections({ entryId: entry.id, read: readInput, changes, paneOpen, enabled: livePreviewAllowed });
+  const { drawn, onDrawn, thumbVisible } = useDrawnSections({ entryId: entry.id, read: readInput, changes, paneOpen, enabled: livePreviewAllowed });
 
   const preview = useMutation({
     mutationFn: async () => {
@@ -786,7 +799,6 @@ export function EntryEditor({
           <span className="ed-top-label">Preview</span>
         </Button>
         {livePreviewAllowed && (
-          // Pressed, the editor is in Visual; released, in Form.
           <Button className="ed-view-btn" aria-pressed={visual} onClick={() => chooseView(visual ? 'form' : 'visual')}>
             <MousePointerClick size={16} aria-hidden />
             <span className="ed-top-label">Visual</span>
@@ -957,12 +969,12 @@ export function EntryEditor({
               // A closed preview's draft expires, and its samples with it.
               previewUrl={paneOpen ? previewUrl : null}
               drawn={drawn}
+              onThumbVisible={thumbVisible}
               loadPreviewUrl={
                 livePreviewAllowed
                   ? async () => {
-                      const input = readInput();
                       // Revision 0 never replaces a draft a pane has already sent.
-                      return input && (await sendLivePreview(entry.id, input, 0)).url;
+                      return (await sendLivePreview(entry.id, samplePreviewInput(entry), 0)).url;
                     }
                   : undefined
               }
@@ -1024,6 +1036,7 @@ export function EntryEditor({
             selected={selected}
             onSelect={select}
             body={body}
+            visual={visual}
             typing={{
               allowed: visual && !shortOpen,
               read: (key, field) => bodyEditorRef.current?.readText(key, field) ?? null,

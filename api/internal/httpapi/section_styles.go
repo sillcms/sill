@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -25,6 +26,8 @@ const SectionStylesPath = "/section-styles.json"
 const (
 	sectionStylesTimeout  = 3 * time.Second
 	sectionStylesMaxBytes = 64 << 10
+	// Brief enough that a theme deploy shows up in the editor almost at once.
+	sectionStylesCacheTTL = 15 * time.Second
 )
 
 // SectionStyle is one look a theme offers for a section type.
@@ -40,10 +43,68 @@ type SectionStyles struct {
 	Styles map[string][]SectionStyle `json:"styles"`
 }
 
+type sectionStylesCache struct {
+	mu     sync.Mutex
+	until  time.Time
+	styles SectionStyles
+	flight *sectionStylesFetch
+}
+
+type sectionStylesFetch struct {
+	done   chan struct{}
+	styles SectionStyles
+	err    error
+}
+
+// One renderer read serves every admin caller for a few seconds. A caller's
+// context stops only its own wait: the shared read runs without that context's
+// cancellation so every waiter gets the same answer, failure included. Only a
+// success is cached.
+func (c *sectionStylesCache) read(ctx context.Context, client *http.Client, origin string) (SectionStyles, error) {
+	c.mu.Lock()
+	if now := time.Now(); now.Before(c.until) {
+		styles := c.styles
+		c.mu.Unlock()
+		return styles, nil
+	}
+	flight := c.flight
+	if flight == nil {
+		flight = &sectionStylesFetch{done: make(chan struct{})}
+		c.flight = flight
+		go c.fetch(context.WithoutCancel(ctx), client, origin, flight)
+	}
+	c.mu.Unlock()
+
+	select {
+	case <-flight.done:
+		return flight.styles, flight.err
+	case <-ctx.Done():
+		return SectionStyles{}, ctx.Err()
+	}
+}
+
+func (c *sectionStylesCache) fetch(ctx context.Context, client *http.Client, origin string, flight *sectionStylesFetch) {
+	styles, err := fetchSectionStyles(ctx, client, origin)
+	flight.styles = styles
+	flight.err = err
+
+	// The flight is cleared before its waiters wake, so one that asks again
+	// after a failure starts a new read.
+	c.mu.Lock()
+	if err == nil {
+		c.styles = styles
+		c.until = time.Now().Add(sectionStylesCacheTTL)
+	}
+	c.flight = nil
+	c.mu.Unlock()
+	close(flight.done)
+}
+
 func registerSectionStyleRoutes(adm fiber.Router, d Deps) {
 	client := &http.Client{Timeout: sectionStylesTimeout}
+	cache := &sectionStylesCache{}
 	adm.Get("/section-styles", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
-		styles, err := fetchSectionStyles(c.Context(), client, d.RenderOrigin)
+		styles, err := cache.read(c.Context(), client, d.RenderOrigin)
 		if err != nil {
 			slog.Warn("read section styles from the renderer", "event", "section_styles.fetch_failed", "err", err)
 			return fiber.NewError(fiber.StatusServiceUnavailable, "the site's section styles could not be read; try again shortly")
@@ -71,6 +132,9 @@ func fetchSectionStyles(ctx context.Context, client *http.Client, origin string)
 	var in SectionStyles
 	if err := json.NewDecoder(io.LimitReader(res.Body, sectionStylesMaxBytes)).Decode(&in); err != nil {
 		return SectionStyles{}, fmt.Errorf("decode section styles: %w", err)
+	}
+	if strings.TrimSpace(in.Theme) == "" || in.Styles == nil {
+		return SectionStyles{}, fmt.Errorf("renderer answered a malformed section styles object")
 	}
 	// Only keys a section could store reach the admin, so a theme typo shows
 	// up as a missing choice instead of one that fails on save.

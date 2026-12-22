@@ -4,12 +4,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // down through every layout and template.
 const request = new AsyncLocalStorage<{ live: boolean }>();
 
-/** Runs one request with the live preview flag off; the middleware wraps every request in it. */
 export function withEditScope<T>(fn: () => T): T {
   return request.run({ live: false }, fn);
 }
 
-/** Turns the marks on for the rest of this request. Only _preview.astro calls it, for an lp_ token. */
 export function markLivePreview(): void {
   const scope = request.getStore();
   if (scope) scope.live = true;
