@@ -567,7 +567,7 @@ func FuzzSanitizeUpload(f *testing.F) {
 			return
 		}
 		out, width, height, err := sanitizeUpload(data, mime)
-		if err != nil || mime == "image/gif" || width == 0 {
+		if err != nil {
 			return
 		}
 		if len(out) > len(data)+36 {
@@ -575,6 +575,9 @@ func FuzzSanitizeUpload(f *testing.F) {
 		}
 		if storage.Sniff(out) != mime {
 			t.Fatalf("output sniffs as %q, input as %q", storage.Sniff(out), mime)
+		}
+		if mime == "image/gif" || width == 0 {
+			return
 		}
 		if mime == "image/webp" {
 			if _, err := webp.DecodeConfig(bytes.NewReader(out)); err != nil {
