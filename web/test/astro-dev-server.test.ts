@@ -6,9 +6,14 @@ test("astroDevServerReady fails when Astro's readiness hook is missing", async (
 });
 
 test("astroDevServerReady waits for Astro's readiness hook", async () => {
-  let settled = false;
+  const ready = Promise.withResolvers<void>();
   const server = {};
-  Reflect.set(server, Symbol.for("astro.devServerAppReady"), Promise.resolve().then(() => { settled = true; }));
-  await astroDevServerReady(server);
-  expect(settled).toBe(true);
+  Reflect.set(server, Symbol.for("astro.devServerAppReady"), ready.promise);
+  let returned = false;
+  const waiting = astroDevServerReady(server).then(() => { returned = true; });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(returned).toBe(false);
+  ready.resolve();
+  await waiting;
+  expect(returned).toBe(true);
 });
