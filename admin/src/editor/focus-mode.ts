@@ -9,10 +9,12 @@ type EditorKeyActions = {
 };
 
 // The shortcut listener stays in the capture phase so Ctrl/Cmd+Shift+F works
-// before a control's own binding. Escape's answer waits for the bubble phase to
-// finish: another window listener can run either before or after this one, and
-// a menu, dialog or editor control that owns the key prevents it first.
+// before a control's own binding. Escape's answer waits for a later task: a
+// browser can empty the microtask queue between two listeners of one native
+// key event, and a menu, dialog, page selection or editor control that owns
+// the key must have prevented it before focus mode uses it.
 export function installEditorKeys(actions: EditorKeyActions): () => void {
+  const escapeTimers = new Set<number>();
   function shortcut(event: KeyboardEvent) {
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
       event.preventDefault();
@@ -21,11 +23,13 @@ export function installEditorKeys(actions: EditorKeyActions): () => void {
   }
   function keys(event: KeyboardEvent) {
     if (event.key === 'Escape' && actions.focusMode() && !focusModeEscapeOwned(event)) {
-      queueMicrotask(() => {
+      const timer = window.setTimeout(() => {
+        escapeTimers.delete(timer);
         if (event.defaultPrevented) return;
         event.preventDefault();
         actions.toggleFocusMode(false);
-      });
+      }, 0);
+      escapeTimers.add(timer);
       return;
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
@@ -36,6 +40,8 @@ export function installEditorKeys(actions: EditorKeyActions): () => void {
   window.addEventListener('keydown', shortcut, true);
   window.addEventListener('keydown', keys);
   return () => {
+    for (const timer of escapeTimers) window.clearTimeout(timer);
+    escapeTimers.clear();
     window.removeEventListener('keydown', shortcut, true);
     window.removeEventListener('keydown', keys);
   };

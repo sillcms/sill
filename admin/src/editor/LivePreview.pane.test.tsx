@@ -579,6 +579,62 @@ test('Escape that clears the page selection does not also leave focus mode', asy
   }
 });
 
+
+// A browser can empty the microtask queue between two listeners of one native
+// key event. Invoke the captured listeners in registration order with that
+// checkpoint between them, rather than dispatching the event synchronously.
+test('Escape waits for native delivery before focus mode decides', async () => {
+  type KeyListener = { listener: EventListenerOrEventListenerObject; capture: boolean };
+  const listeners: KeyListener[] = [];
+  const realAdd = window.addEventListener;
+  const realRemove = window.removeEventListener;
+  const captureOf = (options?: boolean | AddEventListenerOptions) => options === true || (typeof options === 'object' && options.capture === true);
+  const add = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+    if (type !== 'keydown') {
+      realAdd.call(window, type, listener, options);
+      return;
+    }
+    if (listener) listeners.push({ listener, capture: captureOf(options) });
+  };
+  const remove = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) => {
+    if (type !== 'keydown') {
+      realRemove.call(window, type, listener, options);
+      return;
+    }
+    if (!listener) return;
+    const index = listeners.findIndex((item) => item.listener === listener);
+    if (index >= 0) listeners.splice(index, 1);
+  };
+  Object.defineProperty(window, 'addEventListener', { configurable: true, writable: true, value: add });
+  Object.defineProperty(window, 'removeEventListener', { configurable: true, writable: true, value: remove });
+  const focusMode: boolean[] = [];
+  try {
+    const stop = installEditorKeys({ focusMode: () => true, toggleFocusMode: (next) => focusMode.push(next ?? true), save: () => {} });
+    try {
+      await openEditable(true);
+      await fromFrame(ready);
+      await fromFrame(select);
+      const event = escape();
+      await act(async () => {
+        for (const item of listeners.filter((item) => !item.capture)) {
+          if (typeof item.listener === 'function') item.listener.call(window, event);
+          else item.listener.handleEvent(event);
+          // The microtask checkpoint a native browser event can run before the next listener.
+          await Promise.resolve();
+        }
+      });
+      expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+      await advance(1);
+      expect(focusMode).toEqual([]);
+    } finally {
+      stop();
+    }
+  } finally {
+    Object.defineProperty(window, 'addEventListener', { configurable: true, writable: true, value: realAdd });
+    Object.defineProperty(window, 'removeEventListener', { configurable: true, writable: true, value: realRemove });
+  }
+});
+
 test('Escape does not clear the page selection when a dialog or a control already took it', async () => {
   await openEditable(true);
   await fromFrame(ready);
