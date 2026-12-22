@@ -1,6 +1,6 @@
 import { can } from '../../capabilities';
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, Link } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
@@ -49,6 +49,7 @@ export const Route = createFileRoute('/_app/users')({
     q: z.string().max(200).optional().catch(undefined),
     role: z.enum(['administrator', 'editor', 'author', 'contributor']).optional().catch(undefined),
     status: z.enum(['active', 'deactivated']).optional().catch(undefined),
+    inviteStatus: z.enum(['pending', 'expired', 'used', 'revoked']).optional().catch(undefined),
   }),
   loaderDeps: ({ search }) => search,
   loader: ({ context, deps }) => {
@@ -58,7 +59,7 @@ export const Route = createFileRoute('/_app/users')({
       void context.queryClient.query(directoryQuery(deps.page, { q: deps.q, role: deps.role, status: deps.status })).catch(noop);
       void context.queryClient.query(pendingInvitesQuery).catch(noop);
     }
-    if (deps.tab === 'invites') void context.queryClient.query(invitesQuery(deps.page)).catch(noop);
+    if (deps.tab === 'invites') void context.queryClient.query(invitesQuery(deps.page, deps.inviteStatus)).catch(noop);
     if (deps.tab === 'view-as') void context.queryClient.query(impersonationsQuery(deps.page)).catch(noop);
   },
   component: UsersPage,
@@ -68,7 +69,7 @@ const ROLE_OPTIONS = ROLE_NAMES.map((r) => ({ value: r, label: ROLES[r].label })
 
 function UsersPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const { tab, page, q, role, status } = Route.useSearch();
+  const { tab, page, q, role, status, inviteStatus } = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
   const allowed = can(me, 'users:manage');
@@ -81,7 +82,7 @@ function UsersPage() {
   // The filtered response carries the tab counts, so People never reads the unfiltered invite list.
   const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' });
   const invites = useQuery({
-    ...invitesQuery(tab === 'invites' ? page : 1),
+    ...invitesQuery(tab === 'invites' ? page : 1, inviteStatus),
     placeholderData: keepPreviousData,
     enabled: allowed && tab === 'invites',
   });
@@ -151,6 +152,7 @@ function UsersPage() {
   const inactiveCounts = tab === 'people' ? invites.data?.counts : pendingQuery.data?.counts;
   const counts = activeCounts ?? inactiveCounts;
   const pendingInvites = page === 1 ? (pendingQuery.data?.data ?? []) : [];
+  const pendingTotal = pendingQuery.data?.counts.invites ?? 0;
   const now = new Date();
   return (
     <Page>
@@ -193,6 +195,14 @@ function UsersPage() {
               onValueChange={(value) => void navigate({ search: (prev) => ({ ...prev, status: value === 'active' || value === 'deactivated' ? value : undefined, page: 1 }) })}
             />
           </Toolbar>
+          {page === 1 && pendingTotal > pendingInvites.length && (
+            <p className="ui-help">
+              Showing {pendingInvites.length} of {pendingTotal} pending invites.{' '}
+              <Link to="/users" search={{ tab: 'invites', page: 1, inviteStatus: 'pending' }}>
+                Open the filtered Invites tab
+              </Link>
+            </p>
+          )}
           {isError && !data ? (
             <div className="ui-tbl-wrap">
               <LoadError what="users" onRetry={() => void refetch()} />
@@ -326,6 +336,29 @@ function UsersPage() {
           />
         </TabPanel>
         <TabPanel value="invites">
+          <Toolbar>
+            <Select
+              hideLabel
+              label="Filter invites by status"
+              options={[
+                { value: '', label: 'Every status' },
+                { value: 'pending', label: 'Pending' },
+                { value: 'expired', label: 'Expired' },
+                { value: 'used', label: 'Used' },
+                { value: 'revoked', label: 'Revoked' },
+              ]}
+              value={inviteStatus ?? ''}
+              onValueChange={(value) =>
+                void navigate({
+                  search: (prev) => ({
+                    ...prev,
+                    inviteStatus: value === 'pending' || value === 'expired' || value === 'used' || value === 'revoked' ? value : undefined,
+                    page: 1,
+                  }),
+                })
+              }
+            />
+          </Toolbar>
           {invites.isError && !invites.data ? (
             <div className="ui-tbl-wrap">
               <LoadError what="invites" onRetry={() => void invites.refetch()} />

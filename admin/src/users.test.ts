@@ -1,5 +1,6 @@
 /// <reference types="bun" />
 import { afterEach, describe, expect, test } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from './api';
 import { capabilitiesFor } from './test-capabilities';
 import { mustAt } from './test-utils';
@@ -9,6 +10,7 @@ import {
   fetchPendingInvites,
   inviteDeadEnd,
   inviteLookupQuery,
+  invitesQuery,
   publishingFor,
   resendQueuedMessage,
   createInvite,
@@ -99,6 +101,19 @@ describe('invite requests', () => {
     expect(call.url).toBe('/api/v1/admin/invite/accept');
     expect(call.body).toEqual({ token: 'abc', name: 'Noa', password: 'long enough secret', language: 'he' });
   });
+  test('the invite list sends a chosen status', async () => {
+    const urls: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        return Response.json({ data: [], total: 0, counts: { people: 0, invites: 0 } });
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    await new QueryClient().query(invitesQuery(2, 'pending'));
+    expect(urls).toEqual(['/api/v1/admin/invites?limit=50&offset=50&status=pending']);
+  });
+
 });
 
 describe('suggestMailDomain', () => {

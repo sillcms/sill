@@ -184,11 +184,12 @@ export const inviteKeys = {
   lookup: (token: string) => [...inviteKeys.all, 'lookup', token] as const,
 };
 
-export const invitesQuery = (page: number) =>
+export const invitesQuery = (page: number, status?: InviteStatus) =>
   queryOptions({
-    queryKey: inviteKeys.list(page),
+    queryKey: [...inviteKeys.list(page), { status }] as const,
     queryFn: async ({ signal }) => {
       const q = new URLSearchParams({ limit: String(INVITES_PAGE_SIZE), offset: String((page - 1) * INVITES_PAGE_SIZE) });
+      if (status) q.set('status', status);
       return api<{ data: Invite[]; total: number; counts: InviteCounts }>(`/invites?${q}`, { signal });
     },
   });
