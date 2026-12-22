@@ -188,6 +188,25 @@ test('a swap keeps keyboard focus on the section that had it, and leaves focus e
   expect(document.activeElement).toBe(other);
 });
 
+
+test('a swap keeps keyboard focus on the replacement of the focused field', async () => {
+  await adminSelect('cards');
+  const old = document.querySelector<HTMLElement>('[data-sill-section="cards"]');
+  old?.insertAdjacentHTML('beforeend', '<h2 data-sill-field="heading">Old</h2>');
+  const field = old?.querySelector<HTMLElement>('[data-sill-field="heading"]');
+  if (!field) throw new Error('no field');
+  field.tabIndex = 0;
+  field.focus();
+  expect(document.activeElement).toBe(field);
+  await withFetch(
+    async () => new Response('<section data-sill-section="cards" data-sill-type="sectionCards"><h2 data-sill-field="heading">New</h2></section>'),
+    () => adminSwap('cards'),
+  );
+  const replacement = document.querySelector<HTMLElement>('[data-sill-section="cards"] [data-sill-field="heading"]');
+  expect(replacement).not.toBe(field);
+  expect(document.activeElement).toBe(replacement);
+});
+
 test('a swap that fails on the network, with a 4xx or without the section, asks the admin to reload', async () => {
   const before = [...document.querySelectorAll('[data-sill-section]')];
   await withFetch(() => Promise.reject(new TypeError('offline')), () => adminSwap('hero'));

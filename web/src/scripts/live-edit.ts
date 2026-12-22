@@ -483,13 +483,20 @@ export function startLiveEdit(): void {
       }
     }
     // Focus on the old section, or on something inside it, would be dropped by
-    // the swap; move it to the new one. Focus elsewhere (the admin's form is in
-    // the parent window) is left alone.
-    const hadFocus = old.contains(document.activeElement);
+    // the swap; move it to the same field where there is one. Focus elsewhere
+    // (the admin's form is in the parent window) is left alone.
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement ? active.closest(FIELD) : null;
+    const focusedPath = focused && old.contains(focused) ? focused.getAttribute("data-sill-field") : null;
+    const hadFocus = old.contains(active);
     old.replaceWith(next);
     if (hadFocus) {
-      if (next.tabIndex < 0) next.tabIndex = -1;
-      next.focus({ preventScroll: true });
+      const field = focusedPath ? fieldsIn(next, focusedPath)[0] : undefined;
+      field?.focus({ preventScroll: true });
+      if (document.activeElement !== field) {
+        if (next.tabIndex < 0) next.tabIndex = -1;
+        next.focus({ preventScroll: true });
+      }
     }
     redraw();
   }
