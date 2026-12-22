@@ -680,12 +680,12 @@ func TestScheduledEntryIsChangedOnlyByWhoMayPublishIt(t *testing.T) {
 	}
 	before := read()
 
-	bulk := func(token string, body map[string]any) (int, []byte) {
+	bulkWrite := func(token string, body map[string]any) (int, []byte) {
 		t.Helper()
 		body["ids"] = []uuid.UUID{e.ID}
-		status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/entries/bulk", token, body)
+		status, out, raw := bulk(t, app, token, body)
 		// Bulk reports each entry's refusal in its own result.
-		if status == http.StatusOK && strings.Contains(string(raw), `"error":"forbidden"`) {
+		if status == http.StatusOK && len(out.Results) == 1 && out.Results[0].Error == "forbidden" {
 			return http.StatusForbidden, raw
 		}
 		return status, raw
@@ -708,13 +708,13 @@ func TestScheduledEntryIsChangedOnlyByWhoMayPublishIt(t *testing.T) {
 			return opsJSON(t, app, http.MethodPut, path+"/terms", token, map[string]any{"term_ids": []uuid.UUID{tag}})
 		}},
 		{"bulk add_tag", func(token string) (int, []byte) {
-			return bulk(token, map[string]any{"action": "add_tag", "term_id": tag})
+			return bulkWrite(token, map[string]any{"action": "add_tag", "term_id": tag})
 		}},
 		{"bulk set_author", func(token string) (int, []byte) {
-			return bulk(token, map[string]any{"action": "set_author", "author_id": editor.id})
+			return bulkWrite(token, map[string]any{"action": "set_author", "author_id": editor.id})
 		}},
 		{"bulk status", func(token string) (int, []byte) {
-			return bulk(token, map[string]any{"action": "status", "status": "published"})
+			return bulkWrite(token, map[string]any{"action": "status", "status": "published"})
 		}},
 	}
 
@@ -736,11 +736,33 @@ func TestScheduledEntryIsChangedOnlyByWhoMayPublishIt(t *testing.T) {
 	// Whoever may publish the entry keeps editing it in place.
 	setCanPublish(t, pool, author.id, true)
 	for _, w := range writes {
-		if w.name == "bulk set_author" {
+		// Bulk answers 200 even when the entry's write failed, so it is checked below.
+		if strings.HasPrefix(w.name, "bulk ") {
 			continue
 		}
 		if status, raw := w.do(author.token); status != http.StatusOK {
 			t.Errorf("%s by the author who may publish = %d %s, want 200", w.name, status, raw)
+		}
+	}
+	added := opsTerm(t, pool, "en", "sched-added-"+uuid.NewString()[:8])
+	for _, w := range []struct {
+		body   map[string]any
+		stored string
+		args   []any
+	}{
+		{map[string]any{"action": "add_tag", "term_id": added},
+			`SELECT EXISTS (SELECT 1 FROM entry_terms WHERE entry_id = $1 AND term_id = $2)`, []any{e.ID, added}},
+		{map[string]any{"action": "status", "status": "published"},
+			`SELECT status = 'published' FROM entries WHERE id = $1`, []any{e.ID}},
+	} {
+		w.body["ids"] = []uuid.UUID{e.ID}
+		status, out, raw := bulk(t, app, author.token, w.body)
+		if status != http.StatusOK || len(out.Results) != 1 || !out.Results[0].OK {
+			t.Errorf("bulk %s by the author who may publish = %d %s, want one successful result", w.body["action"], status, raw)
+		}
+		var stored bool
+		if err := pool.QueryRow(t.Context(), w.stored, w.args...).Scan(&stored); err != nil || !stored {
+			t.Errorf("bulk %s was not stored: %v", w.body["action"], err)
 		}
 	}
 }
