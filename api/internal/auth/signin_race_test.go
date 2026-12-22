@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/testdb"
 )
 
 // waitForLockWaiter returns once some connection waits on a lock or done
@@ -78,6 +80,15 @@ func TestIssuanceWaitsForInFlightRevocation(t *testing.T) {
 				return func() error {
 					_, err := store.CreateAuthorizationCode(ctx, &login.User, sessionID, clientID, redirectURI,
 						[]string{string(auth.CapEntriesRead)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+					return err
+				}
+			}},
+		{name: "email change from a revoked session", table: "email_changes",
+			issue: func(ctx context.Context, t *testing.T, store *auth.Store, pool *pgxpool.Pool, u auth.User) func() error {
+				sessionID := signedIn(t, ctx, pool, store, u)
+				store.SetEmailJobs(testdb.Jobs(t, pool))
+				return func() error {
+					_, err := store.RequestEmailChange(ctx, u.ID, auth.Credential{SessionID: sessionID}, "late-"+u.Email)
 					return err
 				}
 			}},
@@ -335,5 +346,47 @@ func TestChangePasswordWaitsForInFlightReset(t *testing.T) {
 				t.Errorf("password_hash after the change = %q, want the reset's", hash)
 			}
 		})
+	}
+}
+
+// A confirmation that overlaps a password reset waits for it and is then
+// refused, whichever of the two reached the account first.
+func TestEmailChangeConfirmationWaitsForInFlightRevocation(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	token := strings.Repeat("ab", 32)
+	hash := auth.HashToken(token)
+	if _, err := pool.Exec(ctx, `INSERT INTO email_changes (user_id, new_email, token_hash, expires_at)
+		VALUES ($1, $2, $3, now() + interval '1 hour')`, u.ID, "new-"+u.Email, hash[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	revocation, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = revocation.Rollback(ctx) }()
+	if _, err := revocation.Exec(ctx, `UPDATE users SET password_changed_at = now() WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := make(chan error, 1)
+	go func() {
+		_, err := store.ConfirmEmailChange(ctx, token)
+		confirmed <- err
+	}()
+	waitForLockWaiter(t, ctx, pool, confirmed)
+	if err := auth.RevokeSignIns(ctx, revocation, u.ID); err != nil {
+		t.Fatalf("revoke while a confirmation waits: %v", err)
+	}
+	if err := revocation.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-confirmed; !errors.Is(err, auth.ErrInvalidEmailChangeToken) {
+		t.Errorf("confirmation error = %v, want ErrInvalidEmailChangeToken", err)
+	}
+	var email string
+	if err := pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, u.ID).Scan(&email); err != nil || email != u.Email {
+		t.Errorf("email = %q, %v, want %q kept", email, err, u.Email)
 	}
 }

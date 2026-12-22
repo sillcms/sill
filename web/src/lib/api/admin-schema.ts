@@ -1353,7 +1353,7 @@ export interface paths {
         get?: never;
         /**
          * Change my password; signs out my other sessions
-         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys and any outstanding reset link. The calling session stays signed in.
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.
          */
         put: operations["changePassword"];
         post?: never;
@@ -2872,7 +2872,7 @@ export interface paths {
         put?: never;
         /**
          * Deactivate a user
-         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold, in one transaction. Their entries and media stay; scheduled entries go back to draft. The last active administrator cannot be deactivated (422).
+         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay; scheduled entries go back to draft. The last active administrator cannot be deactivated (422).
          */
         post: operations["deactivateUser"];
         delete?: never;

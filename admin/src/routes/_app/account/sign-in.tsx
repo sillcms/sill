@@ -79,9 +79,11 @@ function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       reset();
       save.reset();
       onOpenChange(false);
-      // The change removes other sessions, passkeys and personal tokens.
+      // The change removes other sessions, passkeys, personal tokens and a
+      // pending email change.
       void queryClient.invalidateQueries({ queryKey: securityKeys.sessions });
       void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.passkeys() });
+      void queryClient.invalidateQueries({ queryKey: securityKeys.emailChange });
       void queryClient.invalidateQueries({ queryKey: tokenKeys.all });
       showToast('Password changed. Other sessions were signed out.');
     },
@@ -92,7 +94,7 @@ function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     },
   });
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Change password" description="Your other sessions, passkeys and personal API tokens are removed. This device stays signed in."
+    <Dialog open={open} onOpenChange={onOpenChange} title="Change password" description="Your other sessions, passkeys and personal API tokens are removed, and a pending email change is cancelled. This device stays signed in."
       footer={<><Button onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" type="submit" form="change-password" disabled={save.isPending}>{save.isPending ? 'Changing…' : 'Change password'}</Button></>}>
       <form id="change-password" className="rd-form" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
         <FormAlert errors={errors} />

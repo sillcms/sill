@@ -338,6 +338,82 @@ func TestEmailChangeExpiredTakenResendAndCancel(t *testing.T) {
 	}
 }
 
+// requestEmailChange starts a change to the address to and returns the token
+// of the link mailed there.
+func requestEmailChange(t *testing.T, app *fiber.App, pool *pgxpool.Pool, cookie, to string) string {
+	t.Helper()
+	if status, body := cookieCall(t, app, http.MethodPost, "/api/v1/admin/session/email-change", cookie,
+		`{"new_email":"`+to+`","current_password":"`+sessionPassword+`"}`); status != http.StatusAccepted {
+		t.Fatalf("request email change = %d %s, want 202", status, body)
+	}
+	mailer := &recordingMailer{}
+	runEmailJobs(t, pool, mailer)
+	for _, m := range mailer.sent {
+		if m.To == to {
+			return linkToken(t, m)
+		}
+	}
+	t.Fatalf("no confirmation mail to %s", to)
+	return ""
+}
+
+// Someone who knew the password can have asked for the change, so recovering
+// the account must stop its link.
+func TestPendingEmailChangeEndsWithThePasswordOrTheAccount(t *testing.T) {
+	const newPassword = "a brand new passphrase 9471"
+	tests := []struct {
+		name string
+		end  func(t *testing.T, app *fiber.App, pool *pgxpool.Pool, userID uuid.UUID, email, cookie string)
+	}{
+		{"password reset", func(t *testing.T, _ *fiber.App, pool *pgxpool.Pool, _ uuid.UUID, email, _ string) {
+			store := auth.NewStore(pool)
+			reset, _, err := store.CreateResetToken(t.Context(), email)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.ResetPassword(t.Context(), reset, newPassword); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"password change", func(t *testing.T, app *fiber.App, _ *pgxpool.Pool, _ uuid.UUID, _, cookie string) {
+			if status, body := cookieCall(t, app, http.MethodPut, "/api/v1/admin/session/password", cookie,
+				`{"current_password":"`+sessionPassword+`","new_password":"`+newPassword+`"}`); status != http.StatusNoContent {
+				t.Fatalf("change password = %d %s", status, body)
+			}
+			// The person stays signed in, sees no pending change and can start it again.
+			if status, body := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session/email-change", cookie, ""); status != http.StatusNotFound {
+				t.Fatalf("pending change after a password change = %d %s, want 404", status, body)
+			}
+			if status, body := cookieCall(t, app, http.MethodPost, "/api/v1/admin/session/email-change", cookie,
+				`{"new_email":"again@example.test","current_password":"`+newPassword+`"}`); status != http.StatusAccepted {
+				t.Fatalf("new request after a password change = %d %s, want 202", status, body)
+			}
+		}},
+		{"deactivation", func(t *testing.T, app *fiber.App, _ *pgxpool.Pool, userID uuid.UUID, _, _ string) {
+			if status, body := request(t, app, http.MethodPost, "/api/v1/admin/users/"+userID.String()+"/deactivate", adminToken, ""); status != http.StatusOK {
+				t.Fatalf("deactivate = %d %s", status, body)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app, pool := newApp(t)
+			userID, email, cookie := passwordUser(t, app, pool, auth.RoleEditor)
+			link := requestEmailChange(t, app, pool, cookie, "attacker@example.test")
+			tt.end(t, app, pool, userID, email, cookie)
+
+			resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/email-change/confirm", "", true, `{"token":"`+link+`"}`)
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("confirm after the %s = %d, want 400", tt.name, resp.StatusCode)
+			}
+			var got string
+			if err := pool.QueryRow(t.Context(), `SELECT email FROM users WHERE id = $1`, userID).Scan(&got); err != nil || got != email {
+				t.Errorf("email = %q, %v, want %q kept", got, err, email)
+			}
+		})
+	}
+}
+
 func TestEmailChangeWithoutMailerIsUnavailable(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) { d.Auth = auth.NewStore(d.Pool) })
 	userID, _, token := passwordUser(t, app, pool, auth.RoleEditor)
