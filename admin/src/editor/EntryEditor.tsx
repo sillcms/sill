@@ -796,7 +796,6 @@ export function EntryEditor({
           <span className="ed-top-label">Preview</span>
         </Button>
         {livePreviewAllowed && (
-          // Pressed, the editor is in Visual; released, in Form.
           <Button className="ed-view-btn" aria-pressed={visual} onClick={() => chooseView(visual ? 'form' : 'visual')}>
             <MousePointerClick size={16} aria-hidden />
             <span className="ed-top-label">Visual</span>

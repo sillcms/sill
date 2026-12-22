@@ -56,6 +56,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .add::before { content: ""; position: absolute; inset: 11px 0 auto; height: 2px; background: #2563eb; }
 .add:hover, .add:focus-within { opacity: 1; }
 .add button { position: relative; color: #fff; background: #2563eb; border-radius: 12px; padding: 0 10px; }
+@media (width < 600px) { .status { display: none; } }
 @media (prefers-reduced-motion: reduce) { .add { transition: none; } }
 `;
 

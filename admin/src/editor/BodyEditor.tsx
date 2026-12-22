@@ -322,7 +322,6 @@ export function BodyEditor({
     <div
       className="body-editor"
       ref={wrapRef}
-      // Focus inside a section card selects its section.
       onFocus={(e) => {
         const key = e.target instanceof Element ? e.target.closest<HTMLElement>('.sec-host')?.dataset.key : undefined;
         if (key) onSelect(key);
