@@ -78,7 +78,7 @@ function sectionsFixture() {
   return [
     { _type: "sectionHero", _key: "hero", heading: "Fixture hero", subheading: "Sub", buttons: [{ text: "Start", href: "/start/" }], image: { src: "/media/hero.svg", alt: "Hero image", width: 120, height: 60 }, alignment: "center", settings: { background: "dark", spacing: "large", width: "full", anchorId: "top" } },
     { _type: "sectionColumns", _key: "cols", columns: [{ blocks: [text("Column one")] }, { blocks: [text("Column two")] }, { blocks: [text("Column three")] }], settings: { width: "wide" } },
-    { _type: "sectionCards", _key: "cards", heading: "Cards", cards: [{ title: "Card one", text: "One", href: "/one/", image: { src: "/media/card.svg", alt: "Card image", width: 120, height: 80 } }, { title: "Card two" }], settings: { background: "muted" } },
+    { _type: "sectionCards", _key: "cards", heading: "Cards", cards: [{ title: "Card one", text: "One", href: "/one/", image: { src: "/media/card.svg", alt: "Card image", width: 120, height: 80 } }, { title: "Card two" }], settings: { background: "muted", anchorId: "top" } },
     { _type: "sectionCta", _key: "cta", heading: "Fixture call", text: "Act now", button: { text: "Go", href: "/go/" }, style: "accent" },
     { _type: "sectionFaq", _key: "faq", heading: "Questions", items: [{ question: "Fixture question?", answer: [text("Fixture answer.")] }], settings: { spacing: "small" } },
     { _type: "sectionQuote", _key: "quote", quote: "Fixture quote", name: "Ada", role: "Engineer", settings: { width: "narrow" } },
@@ -371,7 +371,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
         });
       }
       // One section of a live preview's draft, as the sandboxed frame (origin "null") asks for it.
-      for (const path of ["lp_sections/section/hero", "lp_sections/section/nope", "pv_sections/section/hero", "lp_signedout/section/hero"]) {
+      for (const path of ["lp_sections/section/hero", "lp_sections/section/cards", "lp_sections/section/nope", "pv_sections/section/hero", "lp_signedout/section/hero"]) {
         const section = await fetch(`http://127.0.0.1:${port}/preview/${path}/`, { headers: { origin: "null" } });
         sections.push({ path, status: section.status, cacheControl: section.headers.get("cache-control"), allowOrigin: section.headers.get("access-control-allow-origin"), html: await section.text() });
       }
@@ -392,6 +392,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     if (defaultSections) {
       expect(sections.map(({ path, status, cacheControl, allowOrigin }) => [path, status, cacheControl, allowOrigin])).toEqual([
         ["lp_sections/section/hero", 200, "private, no-store", "null"],
+        ["lp_sections/section/cards", 200, "private, no-store", "null"],
         ["lp_sections/section/nope", 404, "private, no-store", "null"],
         ["pv_sections/section/hero", 404, "private, no-store", "null"],
         ["lp_signedout/section/hero", 401, "private, no-store", "null"],
@@ -420,6 +421,9 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       expect(swapped).toContain('data-sill-field="heading"');
       expect(swapped).not.toContain('data-sill-section="cards"');
       expect(swapped).not.toContain("live-edit");
+      const duplicateAnchor = sections.find(({ path }) => path === "lp_sections/section/cards")?.html ?? "";
+      expect(duplicateAnchor).not.toContain('id="top"');
+      expect(sectionsPage.match(/id="top"/g)).toHaveLength(1);
 
       expect(previews.map(({ token, status, cacheControl }) => [token, status, cacheControl])).toEqual([
         ["pv_draft", 200, "private, no-store"],
