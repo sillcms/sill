@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
 )
 
@@ -26,7 +27,7 @@ const (
 	// front door cannot answer from its cache. Each one is a full-text query.
 	publicAPISearchRate    = 30
 	publicAPICacheTTL      = time.Minute
-	publicAPITag           = "public-api"
+	publicAPITag           = deploy.PublicAPITag
 	publicAPICORSMethods   = "GET, HEAD, OPTIONS"
 	publicAPIDiscoveryLink = `</api/public/v1/openapi.json>; rel="service-desc"`
 )

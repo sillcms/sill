@@ -80,6 +80,10 @@ type Settings struct {
 	Debounce time.Duration
 }
 
+// PublicAPITag is the cache tag every full publish purges. It is not pending
+// content, so RecordTagsTx records only its durable generation.
+const PublicAPITag = "public-api"
+
 // PurgeGeneration is the durable generation at which a tag was last purged.
 type PurgeGeneration struct {
 	Tag        string
@@ -289,10 +293,16 @@ func RecordChangeTx(ctx context.Context, tx pgx.Tx, change Change) error {
 // RecordTagsTx upserts pending publish tags and bumps their durable purge
 // generations. A repeated tag moves changed_at forward to the newest write;
 // pending_since keeps the first write's time until a deploy publishes the tag.
+// The public API generation moves only with a full publish, so an address-only
+// purge does not empty responses its paths never carried.
 func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
 	tags = uniqueTags(tags)
 	if len(tags) == 0 {
 		return nil
+	}
+	generationTags := tags
+	if !pathTagsOnly(tags) {
+		generationTags = uniqueTags(append(append([]string(nil), tags...), PublicAPITag))
 	}
 	// prunePurgeGenerationsBatch locks candidates in tag order; keep upserts in
 	// the same order so neither writer waits on rows in reverse order.
@@ -300,7 +310,7 @@ func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
 		INSERT INTO purge_generations (tag, generation)
 		SELECT tags.tag, tick.generation FROM unnest($1::text[]) AS tags(tag), tick
 		ORDER BY tags.tag
-		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)`, tags); err != nil {
+		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)`, generationTags); err != nil {
 		return err
 	}
 	for _, tag := range tags {

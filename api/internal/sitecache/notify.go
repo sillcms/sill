@@ -331,21 +331,9 @@ func (l *NotifyListener) reconcileDurable(ctx context.Context, applier purgeGene
 		return err
 	}
 	var newest uint64
-	publicAPI := -1
-	for i, generation := range generations {
-		if generation.Tag == publicAPITag {
-			publicAPI = i
-		}
+	for _, generation := range generations {
 		if generation.Generation > newest {
 			newest = generation.Generation
-		}
-	}
-	// Every publish purges the public API, whether or not its content tags name it.
-	if newest > 0 {
-		if publicAPI >= 0 {
-			generations[publicAPI].Generation = newest
-		} else {
-			generations = append(generations, deploy.PurgeGeneration{Tag: publicAPITag, Generation: newest})
 		}
 	}
 	if err := applier.applyPurgeGenerations(ctx, generations); err != nil {
