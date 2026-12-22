@@ -35,8 +35,7 @@ func previewEntryID(c fiber.Ctx, d Deps, create bool) (uuid.UUID, error) {
 	u, _ := auth.UserFromContext(c)
 	allowed := auth.CanAccessEntry(u, e.AuthorID)
 	if create {
-		isAuthor := u != nil && e.AuthorID != nil && *e.AuthorID == u.ID
-		allowed = auth.CanPublishEntry(u, e.AuthorID) || (isAuthor && auth.CanEditEntry(u, e.AuthorID, e.Status))
+		allowed = auth.CanPreviewEntry(u, e.AuthorID, e.Status)
 	}
 	if !allowed {
 		return id, fiber.NewError(fiber.StatusForbidden, "forbidden")
@@ -123,14 +122,14 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 			return err
 		}
 		if target.ReleaseID != nil {
-			return releasePreview(c, d, *target.ReleaseID, target.CreatedBy)
+			return releasePreview(c, d, *target.ReleaseID, target.Creator)
 		}
 		entryID := *target.EntryID
 		entry, err := d.Store.GetForEdit(c.Context(), entryID)
 		if err != nil {
 			return err
 		}
-		if entry.Status == "trash" {
+		if entry.Status == "trash" || !auth.CanPreviewEntry(target.Creator, entry.AuthorID, entry.Status) {
 			return previews.ErrNotFound
 		}
 		langs, err := d.Store.Languages(c.Context())
@@ -153,7 +152,7 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 // entry link, and entries lists every entry in the release with its pinned
 // content, as it will look once the release is published. It lists only what
 // the link's creator may still preview.
-func releasePreview(c fiber.Ctx, d Deps, releaseID uuid.UUID, creator *uuid.UUID) error {
+func releasePreview(c fiber.Ctx, d Deps, releaseID uuid.UUID, creator *auth.User) error {
 	list, err := d.Releases.PreviewEntries(c.Context(), releaseID, creator)
 	if err != nil {
 		return err

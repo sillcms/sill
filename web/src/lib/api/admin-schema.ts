@@ -3093,7 +3093,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for an entry
-         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link answers as a missing one.
          */
         post: operations["createPreviewLink"];
         delete?: never;

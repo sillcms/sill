@@ -253,6 +253,12 @@ func CanSaveEntry(u *User, authorID *uuid.UUID, status string) bool {
 	return CanEditEntry(u, authorID, status) && (status != "scheduled" || CanPublishEntry(u, authorID))
 }
 
+// CanPreviewEntry reports whether the user may share a preview of the entry with
+// someone who has no account: they can publish it, or wrote it and can edit it.
+func CanPreviewEntry(u *User, authorID *uuid.UUID, status string) bool {
+	return CanPublishEntry(u, authorID) || (ownsEntry(u, authorID) && CanEditEntry(u, authorID, status))
+}
+
 func CanDeleteEntry(u *User, authorID *uuid.UUID, status string) bool {
 	if u == nil {
 		return false

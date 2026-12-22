@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 )
 
@@ -184,8 +185,9 @@ func (s *Store) Revoke(ctx context.Context, entryID, linkID uuid.UUID) (Link, er
 type Target struct {
 	EntryID   *uuid.UUID
 	ReleaseID *uuid.UUID
-	// CreatedBy is the user who made the link, or nil once they are deleted.
-	CreatedBy *uuid.UUID
+	// Creator is the user who made the link, with the rights they have now, or
+	// nil once they are deactivated or deleted.
+	Creator *auth.User
 }
 
 // Open counts one visit through the token's link and returns what it shows. It
@@ -197,8 +199,18 @@ func (s *Store) Open(ctx context.Context, token string) (Target, error) {
 	}
 	hash := hashToken(token)
 	var t Target
-	err := s.pool.QueryRow(ctx, `UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
-		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id, created_by`, hash).Scan(&t.EntryID, &t.ReleaseID, &t.CreatedBy)
+	var creator *uuid.UUID
+	var role string
+	var withdrawn bool
+	err := s.pool.QueryRow(ctx, `WITH opened AS (
+			UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
+			WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id, created_by)
+		SELECT o.entry_id, o.release_id, u.id, COALESCE(u.role, ''), COALESCE(NOT u.can_publish, false)
+		FROM opened o LEFT JOIN users u ON u.id = o.created_by AND u.deactivated_at IS NULL`, hash).
+		Scan(&t.EntryID, &t.ReleaseID, &creator, &role, &withdrawn)
+	if err == nil && creator != nil {
+		t.Creator = &auth.User{ID: *creator, Role: auth.Role(role), PublishingWithdrawn: withdrawn}
+	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return t, err
 	}
