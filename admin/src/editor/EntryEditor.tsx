@@ -168,6 +168,9 @@ export function EntryEditor({
   }, [fieldsShown, visual, livePreview]);
   // The selected page section by its _key, shared by the form, the preview and both views.
   const [selected, setSelected] = useState<string | null>(null);
+  // Whether the body editor has a step to undo and one to redo.
+  const [undoable, setUndoable] = useState(false);
+  const [redoable, setRedoable] = useState(false);
   // The live preview's address, for the section picker's samples.
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   // The button or image being edited in the popover on the page. It stays set
@@ -937,6 +940,10 @@ export function EntryEditor({
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
               onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}
+              onHistoryChange={(undo, redo) => {
+                setUndoable(undo);
+                setRedoable(redo);
+              }}
               marks={marks}
               activeMark={activeThread}
               onComment={() => void startComment()}
@@ -1016,6 +1023,13 @@ export function EntryEditor({
             }}
             selected={selected}
             onSelect={select}
+            body={body}
+            typing={{
+              allowed: visual && !shortOpen,
+              read: (key, field) => bodyEditorRef.current?.readText(key, field) ?? null,
+              write: (key, field, text, group) => bodyEditorRef.current?.writeText(key, field, text, group) ?? null,
+            }}
+            history={visual && session.data && canEditBody(entry, session.data) ? { undo: undoable, redo: redoable, step: (step) => bodyEditorRef.current?.stepHistory(step) } : null}
             onDrawn={(url, input) => {
               setPreviewUrl(url);
               onDrawn(url, input);

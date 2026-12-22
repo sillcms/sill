@@ -2,6 +2,7 @@
 import '../test-dom';
 import { expect, test } from 'bun:test';
 import { startLiveEdit } from '../../../web/src/scripts/live-edit';
+import { readText } from '../../../web/src/scripts/live-edit-text';
 
 // The page's edit layer (web/src/scripts/live-edit.ts) run in a DOM whose
 // parent window is a stub admin.
@@ -173,3 +174,219 @@ test('a swap that fails on the network, with a 4xx or without the section, asks 
   expect(swapFailed('hero')).toHaveLength(3);
   expect([...document.querySelectorAll('[data-sill-section]')]).toEqual(before);
 });
+
+// ---- typing (#786) --------------------------------------------------------------------
+
+// The id of the click that started the last typing.
+let session = '';
+const LATER = 'b'.repeat(32);
+async function adminSend(data: Record<string, unknown>) {
+  const event = new MessageEvent('message', { data: { sill: 'live-edit', v: 1, ...data }, origin: ORIGIN });
+  Object.defineProperty(event, 'source', { value: fakeParent });
+  window.dispatchEvent(event);
+  await frames();
+}
+const last = (type: string) => posts.filter((p) => typeof p === 'object' && p !== null && 'type' in p && p.type === type).at(-1);
+const clickId = () => {
+  const click = last('select');
+  if (typeof click !== 'object' || click === null || !('session' in click) || typeof click.session !== 'string') throw new Error('no click');
+  return click.session;
+};
+const area = () => {
+  const el = document.querySelector<HTMLElement>('[data-sill-typing]');
+  if (!el) throw new Error('nothing is being typed in');
+  return el;
+};
+const key = (name: string, init: KeyboardEventInit = {}) => area().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }));
+const input = (text: string) => {
+  area().textContent = text;
+  area().dispatchEvent(new Event('input', { bubbles: true }));
+};
+// Draws a hero section of its own and starts typing in one of its fields.
+async function typeIn(html: string, field: string, text: string) {
+  document.querySelector('[data-sill-section="typed"]')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<section data-sill-section="typed" data-sill-type="sectionHero">${html}</section>`);
+  await adminSelect('typed');
+  document.querySelector<HTMLElement>(`[data-sill-section="typed"] [data-sill-field="${field}"]`)?.click();
+  session = clickId();
+  await adminSend({ type: 'edit-text', key: 'typed', field, text, session });
+}
+const answer = (text: string, n: number, id = session) => adminSend({ type: 'set-text', key: 'typed', field: 'heading', text, answers: { session: id, n } });
+const HEADING = '<h2 id="t" data-sill-field="heading">Old</h2>';
+
+test('typing sends the whole text after each input, and Enter ends it and gives the element back', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  expect(area().id).toBe('t');
+  input('Olde');
+  expect(last('input')).toEqual({ sill: 'live-edit', v: 1, token: TOKEN, type: 'input', key: 'typed', field: 'heading', text: 'Olde', session, n: 1, seen: 0 });
+  key('Enter');
+  expect(document.querySelector('[data-sill-typing]')).toBeNull();
+  expect(document.querySelector('#t')?.outerHTML).toBe('<h2 id="t" data-sill-field="heading">Olde</h2>');
+  expect(last('edit-end')).toMatchObject({ key: 'typed', field: 'heading', session });
+  expect(document.activeElement?.getAttribute('data-sill-section')).toBe('typed');
+});
+
+test('Escape ends typing and keeps the text and the selection; a multi-line field takes Enter', async () => {
+  await typeIn('<p data-sill-field="subheading" data-sill-multiline="true">Old</p>', 'subheading', 'Old');
+  input('New');
+  key('Enter');
+  expect(area().textContent).toBe('New');
+  const selects = posts.length;
+  key('Escape');
+  expect(document.querySelector('[data-sill-typing]')).toBeNull();
+  expect(document.querySelector('[data-sill-field="subheading"]')?.textContent).toBe('New');
+  expect(posts.slice(selects)).toMatchObject([{ type: 'edit-end' }]);
+});
+
+test('Enter and Escape that belong to an input method do not end typing, and the admin waits for its word', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  area().dispatchEvent(new Event('compositionstart'));
+  key('Enter', { isComposing: true });
+  key('Escape', { isComposing: true });
+  input('に');
+  await answer('Old', 1);
+  expect(area().textContent).toBe('に');
+  area().dispatchEvent(new Event('compositionend'));
+  await answer('Old', 2);
+  expect(area().textContent).toBe('Old');
+  key('Enter');
+});
+
+test('a paste inserts the plain text only, on one line in a single-line field', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  const inserted: unknown[] = [];
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: (...args: unknown[]) => inserted.push(args) > 0 });
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, 'clipboardData', { value: { getData: (type: string) => (type === 'text/plain' ? 'a\r\nb' : '<b>a</b>') } });
+  area().dispatchEvent(paste);
+  expect(paste.defaultPrevented).toBe(true);
+  expect(inserted).toEqual([['insertText', false, 'a b']]);
+  key('Enter');
+});
+
+test('a section is not redrawn while it is typed in, and is once typing ends', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  const el = area();
+  input('Newer');
+  await withFetch(
+    async () => new Response('<section data-sill-section="typed" data-sill-type="sectionHero"><h2 data-sill-field="heading">Older draft</h2></section>'),
+    async (asked) => {
+      await adminSwap('typed');
+      expect(asked).toHaveLength(0);
+      expect(area()).toBe(el);
+      key('Enter');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(asked).toHaveLength(1);
+    },
+  );
+  const now = document.querySelector('[data-sill-section="typed"] h2');
+  expect(now).not.toBe(el);
+  // The server drew a draft older than what was typed.
+  expect(now?.textContent).toBe('Newer');
+});
+
+test('set-text shows the form text as text, inside the link of a linked title', async () => {
+  await typeIn('<h3 data-sill-field="cards.0.title"><a href="/x">Old</a></h3>', 'cards.0.title', 'Old');
+  expect(area().nodeName).toBe('A');
+  await adminSelect(null);
+  expect(document.querySelector('[data-sill-typing]')).toBeNull();
+  await adminSend({ type: 'set-text', key: 'typed', field: 'cards.0.title', text: '<i>New</i>' });
+  expect(document.querySelector('[data-sill-field="cards.0.title"]')?.innerHTML).toBe('<a href="/x">&lt;i&gt;New&lt;/i&gt;</a>');
+});
+
+test('edit-text for a field the editor did not click starts nothing', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  key('Enter');
+  await adminSend({ type: 'edit-text', key: 'hero', field: 'heading', text: 'x', session: LATER });
+  expect(document.querySelector('[data-sill-typing]')).toBeNull();
+  expect(last('edit-end')).toMatchObject({ key: 'hero', field: 'heading', session: LATER });
+});
+
+test('an answer to an earlier input never replaces what was typed after it', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  input('Far too long');
+  input('Short');
+  await answer('Far too l', 1);
+  expect(area().textContent).toBe('Short');
+  await answer('Shor', 2, LATER);
+  expect(area().textContent).toBe('Short');
+  await answer('Shor', 2);
+  expect(area().textContent).toBe('Shor');
+  input('Shore');
+  key('Enter');
+  // Late answers count after the typing has ended, too.
+  await answer('Shor', 2);
+  expect(document.querySelector('#t')?.textContent).toBe('Shore');
+  await answer('Sho', 3);
+  expect(document.querySelector('#t')?.textContent).toBe('Sho');
+});
+
+test('a click on another field ends the typing before the admin hears of the click', async () => {
+  await typeIn(`${HEADING}<p data-sill-field="subheading">Sub</p>`, 'heading', 'Old');
+  input('Older');
+  const from = posts.length;
+  document.querySelector<HTMLElement>('[data-sill-section="typed"] [data-sill-field="subheading"]')?.click();
+  expect(posts.slice(from)).toMatchObject([{ type: 'edit-end', field: 'heading', session }, { type: 'select', field: 'subheading' }]);
+  expect(clickId()).not.toBe(session);
+});
+
+test('an input says which answer its text includes, and one that came during a word counts only when shown', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  input('Olds');
+  await answer('Old', 1);
+  input('Oldt');
+  expect(last('input')).toMatchObject({ n: 2, seen: 1 });
+  area().dispatchEvent(new Event('compositionstart'));
+  input('Oldに');
+  await answer('Old', 3);
+  area().dispatchEvent(new Event('compositionend'));
+  expect(last('input')).toMatchObject({ text: 'Oldに', n: 4, seen: 1 });
+  key('Enter');
+});
+
+test('undo and redo on the page go to the admin, while typing and after it', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  input('New');
+  const from = posts.length;
+  expect(key('z', { ctrlKey: true })).toBe(false);
+  expect(key('Z', { ctrlKey: true, shiftKey: true })).toBe(false);
+  key('Escape');
+  const press = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true }));
+  const section = document.querySelector('[data-sill-section="typed"]');
+  if (!section) throw new Error('no section');
+  expect(press(section)).toBe(false);
+  expect(posts.slice(from)).toMatchObject([{ type: 'history', step: 'undo', from: { session, n: 2, seen: 0, text: 'New' } }, { type: 'history', step: 'redo', from: { n: 3 } }, { type: 'edit-end' }, { type: 'history', step: 'undo' }]);
+  // A search box on the page keeps its own undo.
+  const box = section.appendChild(document.createElement('input'));
+  const before = posts.length;
+  expect(press(box)).toBe(true);
+  expect(posts).toHaveLength(before);
+});
+
+// What Chromium's plaintext-only editing leaves in the element, and the
+// text a form field holds after the same keys.
+for (const [did, html, text] of [
+  ['Enter at the end', 'a\n\n', 'a\n'],
+  ['Enter twice at the end', 'a\n\n\n', 'a\n\n'],
+  ['a blank line, then text', 'a\n\nb', 'a\n\nb'],
+  ['Backspace over the last line', 'a\n<br>', 'a\n'],
+  ['Backspace over the last break', 'a<br>', 'a'],
+  ['Enter, then Backspace', 'a\n', 'a'],
+  ['Backspace over everything', '<br>', ''],
+  ['a paste with a blank line', 'ax<div>y</div><div><br></div><div>z</div>', 'ax\ny\n\nz'],
+  ['a paste that ends in a break', 'aq<div><br></div>', 'aq\n'],
+  ['a paste before other text', 'ax<div>y</div><div>b</div>', 'ax\ny\nb'],
+  ['one empty block between two lines', 'a<div><br></div><div>b</div>', 'a\n\nb'],
+] as const) {
+  test(`a multi-line field after ${did} sends the text a form would hold`, async () => {
+    await typeIn('<p data-sill-field="subheading" data-sill-multiline="true">Old</p>', 'subheading', 'Old');
+    area().innerHTML = html;
+    area().dispatchEvent(new Event('input', { bubbles: true }));
+    expect(last('input')).toMatchObject({ text });
+    // Showing that text again changes nothing in it.
+    await adminSend({ type: 'set-text', key: 'typed', field: 'subheading', text: `${text}!`, answers: { session, n: 1 } });
+    await adminSend({ type: 'set-text', key: 'typed', field: 'subheading', text, answers: { session, n: 1 } });
+    expect(readText(area())).toBe(text);
+    key('Escape');
+  });
+}

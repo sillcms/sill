@@ -1989,6 +1989,23 @@ button.ed-seo-check:focus-visible {
   font-weight: 600;
 }
 
+.ed-live-history {
+  display: inline-flex;
+}
+
+/* Not the disabled attribute: that would drop focus when the last step is taken. */
+.ed-live-history > [aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The bar has one row on a phone, where nobody types on the page. */
+@media (width < 600px) {
+  .ed-live-history {
+    display: none;
+  }
+}
+
 .ed-live-widths {
   display: inline-flex;
   border: 1px solid var(--line);

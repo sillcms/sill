@@ -44,6 +44,16 @@ or the image's alternative text. **Save** changes the entry as the same fields i
 press outside closes it and changes nothing. Focus then goes back to the page. On a phone the popover fills the bottom
 sheet. An image marked decorative takes no alternative text, so a click on it opens no popover.
 
+In Visual, a click on any other marked text on the page (a heading, a label, a card title, an FAQ question) puts the
+caret there and you type in place. The form's field changes with each keystroke, and typing in the form changes the page
+the same way, before any redraw. Enter or Escape ends typing and keeps the text; in a multi-line field Enter starts a new line. A paste
+inserts plain text, and a field with a length limit takes no more than that. Ctrl+Z (⌘Z on a Mac), or
+**Undo** in the preview's bar (in a window at least 600 px wide), takes back everything typed since the click (or since the last undo or redo) in one step, both while you type and after Enter or
+Escape; Ctrl+Shift+Z (⌘⇧Z), Ctrl+Y or **Redo** brings it back. The shortcut works with focus on the page or in the editor around
+it. Pressed in one of the form's own fields, it undoes only that field's typing. The history is the body editor's, so a further undo takes
+back the change to the body before that. The section is redrawn only after typing ends. Column text and FAQ answers are
+edited in the form, and in a window narrower than 600 px so is all other text.
+
 A collapsed card shows a small drawing of its section, made by the active theme from the entry's unsaved fields. The
 drawings come from `/preview/TOKEN/sample/_draft/KEY/`, where `KEY` is the section's `_key`, under the same rules as the
 picker's samples below. With no live preview open, the editor sends the draft for them only while a card is collapsed.
@@ -184,6 +194,12 @@ const { block, headingId, styleKey } = Astro.props;
 The preview's edit layer reads these marks. A message naming a field the section does not have (a
 path the editor's form has no field for, or an item past the end) changes nothing: the form keeps its focus and the
 page keeps its selection.
+
+Typing on the page uses the same marks. The element with the mark becomes editable (or the link in it, when the link holds
+all of its text), and the edit layer sends its plain text to the form. Keep the field's text alone in the marked element: markup
+your component puts inside it is gone while an editor types and comes back with the redraw. Enter adds a line only in an element with
+`data-sill-multiline`. Ctrl+Z and Ctrl+Y (⌘Z and ⌘⇧Z) on the page act on the entry's body, except in an `input`, a `textarea` or an
+editable element of your own.
 
 To redraw one section, the edit layer fetches `/preview/<token>/section/<_key>/`, which draws that section of the
 draft with `Section.astro` and the active theme, marks included. It answers only for an `lp_` token whose draft is

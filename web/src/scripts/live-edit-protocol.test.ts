@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adminOriginFrom, frameMessage, parseAdminMessage, tokenFrom } from "./live-edit-protocol";
+import { adminOriginFrom, frameMessage, historyStep, parseAdminMessage, tokenFrom } from "./live-edit-protocol";
 import { fieldName, sectionName } from "./live-edit";
 
 const parent = {};
@@ -27,6 +27,23 @@ describe("parseAdminMessage", () => {
     expect(parse({ ...select, key: "" })).toBeNull();
     expect(parse("sill:live-preview:reload")).toBeNull();
     expect(parse(null)).toBeNull();
+  });
+
+  test("accepts a field's text, and nothing without a section, a field and text", () => {
+    const parse = (data: unknown) => parseAdminMessage({ origin: expected.origin, source: parent, data }, expected);
+    const session = "a".repeat(32);
+    const edit = { type: "edit-text" as const, key: "hero", field: "heading", text: "Hi", session };
+    const set = { type: "set-text" as const, key: "hero", field: "heading", text: "Hi" };
+    const answer = { ...set, answers: { session, n: 0 } };
+    expect(parse({ sill: "live-edit", v: 1, ...edit, session: undefined })).toBeNull();
+    for (const answers of [null, {}, { session }, { session, n: -1 }, { session, n: "1" }, { session: "x", n: 1 }]) expect(parse({ sill: "live-edit", v: 1, ...set, answers })).toBeNull();
+    for (const sent of [edit, set, answer]) {
+      const message = { sill: "live-edit", v: 1, ...sent };
+      expect(parse(message)).toEqual(sent);
+      expect(parse({ ...message, text: 1 })).toBeNull();
+      expect(parse({ ...message, field: "" })).toBeNull();
+      expect(parse({ ...message, key: null })).toBeNull();
+    }
   });
 
   test("accepts a swap naming one section, and nothing else", () => {
@@ -72,6 +89,18 @@ describe("tokenFrom", () => {
 
 test("frame messages carry the protocol name, version and token", () => {
   expect(frameMessage({ type: "action", action: "up", key: "hero" }, TOKEN)).toEqual({ sill: "live-edit", v: 1, token: TOKEN, type: "action", action: "up", key: "hero" });
+});
+
+test("the undo and redo shortcuts, on any keyboard layout", () => {
+  const press = { key: "", code: "", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, isComposing: false };
+  expect(historyStep({ ...press, key: "z", code: "KeyZ" })).toBe("undo");
+  expect(historyStep({ ...press, ctrlKey: false, metaKey: true, shiftKey: true, key: "Z", code: "KeyZ" })).toBe("redo");
+  expect(historyStep({ ...press, key: "y", code: "KeyY" })).toBe("redo");
+  expect(historyStep({ ...press, key: "ז", code: "KeyZ" })).toBe("undo");
+  // The key in Z's place on a French keyboard.
+  expect(historyStep({ ...press, key: "w", code: "KeyZ" })).toBeNull();
+  expect(historyStep({ ...press, ctrlKey: false, key: "z", code: "KeyZ" })).toBeNull();
+  expect(historyStep({ ...press, altKey: true, key: "z", code: "KeyZ" })).toBeNull();
 });
 
 test("names read as words", () => {

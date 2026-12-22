@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { type Editor, Extension } from '@tiptap/core';
+import { redoDepth, undoDepth } from '@tiptap/pm/history';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
@@ -24,6 +25,7 @@ import { LoadError } from '../ui/Page';
 import { Select } from '../ui/Select';
 import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor } from './comments';
 import { escapeUnused } from './focus-mode';
+import type { HistoryStep } from './liveEditProtocol';
 import type { DrawnSections } from './section-thumbs';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
 import { AddSectionButton, createSectionHosts, type InsertPlace, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
@@ -41,6 +43,9 @@ export type BodyEditorHandle = {
   liveEdit: (command: LiveEditCommand) => boolean;
   readShort: SectionLayerHandle['readShort'];
   writeShort: SectionLayerHandle['writeShort'];
+  readText: SectionLayerHandle['readText'];
+  writeText: SectionLayerHandle['writeText'];
+  stepHistory: (step: HistoryStep) => void;
 };
 
 const CommentMarks = Extension.create({
@@ -63,6 +68,7 @@ export function BodyEditor({
   initial,
   onChange,
   onOutlineChange,
+  onHistoryChange,
   labelledBy,
   marks,
   activeMark,
@@ -79,6 +85,8 @@ export function BodyEditor({
   initial: readonly PTObject[];
   onChange: (body: PTObject[]) => void;
   onOutlineChange?: (headings: OutlineHeading[]) => void;
+  // Whether there is a step to undo and one to redo.
+  onHistoryChange?: (undo: boolean, redo: boolean) => void;
   labelledBy: string;
   // Open review threads, whose quotes are marked in the body.
   marks: readonly Pick<ReviewThread, 'id' | 'anchor'>[];
@@ -138,10 +146,14 @@ export function BodyEditor({
         },
       },
     },
-    onCreate: ({ editor }) => onOutlineChange?.(buildOutline(editor.state.doc)),
+    onCreate: ({ editor }) => {
+      onOutlineChange?.(buildOutline(editor.state.doc));
+      tellHistory(editor);
+    },
     onUpdate: ({ editor }) => {
       onChange(fromEditor(editor.getJSON() as PMNode));
       onOutlineChange?.(buildOutline(editor.state.doc));
+      tellHistory(editor);
       updateSlash(editor);
     },
     onSelectionUpdate: ({ editor }) => updateSlash(editor),
@@ -161,6 +173,10 @@ export function BodyEditor({
           }
         : null,
   });
+
+  function tellHistory({ state }: Editor) {
+    onHistoryChange?.(undoDepth(state) > 0, redoDepth(state) > 0);
+  }
 
   function updateSlash(ed: Editor) {
     const { selection } = ed.state;
@@ -283,6 +299,13 @@ export function BodyEditor({
       },
       readShort: (key, field) => sectionLayerRef.current?.readShort(key, field) ?? null,
       writeShort: (key, field, patch) => sectionLayerRef.current?.writeShort(key, field, patch) ?? false,
+      readText: (key, field) => sectionLayerRef.current?.readText(key, field) ?? null,
+      writeText: (key, field, text, group) => sectionLayerRef.current?.writeText(key, field, text, group) ?? null,
+      stepHistory(step) {
+        if (!editor || editor.isDestroyed || !editor.isEditable) return;
+        if (step === 'undo') editor.commands.undo();
+        else editor.commands.redo();
+      },
     }),
     [editor],
   );
