@@ -290,6 +290,7 @@ export function LivePreview({
       }
       history?.step(step);
       now.n = from.n;
+      now.page = from.text;
       now.text = typing.read(now.key, now.field) ?? from.text;
       now.step = { n: from.n };
       postToFrame(setTextMessage(now.key, now.field, now.text, now));

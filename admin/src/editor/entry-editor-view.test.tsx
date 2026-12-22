@@ -887,6 +887,33 @@ test('undo, a key and undo again, all before the first answer, leave the restore
     expect(heading().value).toBe(`${before}D`);
   }));
 
+
+test('a key typed fast after an acknowledged undo and a delayed redo keeps the redone text', () =>
+  joined(async (page, title) => {
+    await type(heading(), 'A');
+    title.click();
+    await page.all();
+    page.enter('AB');
+    await page.all();
+    expect(heading().value).toBe('AB');
+
+    page.key('z', CTRL_Z);
+    await page.all();
+    expect(heading().value).toBe('A');
+    expect(title.textContent).toBe('A');
+
+    page.key('z', { ...CTRL_Z, shiftKey: true });
+    // The admin takes the redo, but its answer has not reached the page yet.
+    await page.admin();
+    expect(heading().value).toBe('AB');
+    expect(title.textContent).toBe('A');
+
+    page.enter('AC');
+    await page.all();
+    expect(heading().value).toBe('ABC');
+    expect(title.textContent).toBe('ABC');
+  }));
+
 test('an undo in the admin is not overridden by a key the page sent just before it', () =>
   joined(async (page, title) => {
     const before = heading().value;
