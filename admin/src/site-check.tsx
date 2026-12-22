@@ -58,7 +58,7 @@ function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; pa
     ...seoCheckQuery({ flag, page }),
     placeholderData: keepWithinFilter(flag),
   });
-  const pastEnd = !!data && !isPlaceholderData && data.data.length === 0 && data.total > 0 && page > lastPage(data.total);
+  const pastEnd = !!data && !isPlaceholderData && data.data.length === 0 && page > lastPage(data.total);
   const last = lastPage(data?.total ?? 0);
   useEffect(() => {
     if (pastEnd) void navigate({ to: '/settings/agents', search: { flag, page: last }, replace: true });
