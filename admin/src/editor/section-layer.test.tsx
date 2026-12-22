@@ -439,6 +439,7 @@ async function mountCard(initial: Record<string, unknown>) {
   return {
     host,
     sent,
+    client,
     replace: async (b: Record<string, unknown>) => {
       await act(async () => external.set?.(b));
     },
@@ -466,12 +467,36 @@ test('Remove photo takes the photo off the stored quote', async () => {
   expect(host.textContent).toContain('No image.');
 });
 
+async function choose(host: HTMLElement, label: string, option: string) {
+  const field = [...host.querySelectorAll('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === label);
+  const trigger = field?.querySelector('button');
+  if (!trigger) throw new Error(`no ${label} select`);
+  await click(trigger);
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.closest('[data-open]') !== null && el.textContent?.trim() === option);
+  if (!choice) throw new Error(`no ${option} option`);
+  await click(choice);
+}
+
 test('the CTA names its two style controls apart: CTA appearance and the theme Style', async () => {
   const { host } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
   await click(button(host, 'Call to action settings'));
   const labels = [...host.querySelectorAll('.ui-label')].map((l) => l.textContent);
   expect(labels.filter((l) => l === 'Style')).toHaveLength(1);
   expect(labels.filter((l) => l === 'CTA appearance')).toHaveLength(1);
+});
+
+test('the CTA appearance and theme style selectors each keep the other setting', async () => {
+  const { host, sent, client } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
+  client.setQueryData(sectionStylesQuery.queryKey, { theme: 'starter', styles: { sectionCta: [{ key: 'split', label: 'Split', description: '' }] } });
+  await click(button(host, 'Call to action settings'));
+  await choose(host, 'Style', 'Split');
+  let last = sent.at(-1);
+  expect(last?.style).toBe('accent');
+  expect(last?.settings).toMatchObject({ style: 'split' });
+  await choose(host, 'CTA appearance', 'Default');
+  last = sent.at(-1);
+  expect(last?.style).toBe('default');
+  expect(last?.settings).toMatchObject({ style: 'split' });
 });
 
 const anchorInput = (host: HTMLElement) => {
