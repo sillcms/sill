@@ -160,20 +160,22 @@ async function renderClient(total: number) {
   client.setQueryDefaults(seoCheckKeys.all, { staleTime: Infinity });
   const summary = report().summary;
   summary[flag] = total;
+  client.setQueryData(seoCheckQuery({ flag: 'seo_description_missing', page: 1 }).queryKey, report());
   client.setQueryData(seoCheckQuery({ flag, page: 1 }).queryKey, report({ total, summary }));
   client.setQueryData(seoCheckQuery({ flag, page: 2 }).queryKey, report({ total, summary }));
   const root = createRootRoute();
+  function ClientComponent() {
+    const search = useRouterState({ select: (state) => clientSearch.parse(state.location.search) });
+    return <SiteCheckSection me={profile('administrator')} flag={search.flag} page={search.page} />;
+  }
   const view = createRoute({
     getParentRoute: () => root,
     path: '/settings/agents',
     validateSearch: clientSearch,
-    component: () => {
-      const search = useRouterState({ select: (state) => clientSearch.parse(state.location.search) });
-      return <SiteCheckSection me={profile('administrator')} flag={search.flag} page={search.page} />;
-    },
+    component: ClientComponent,
   });
   const history = createMemoryHistory({
-    initialEntries: [`/settings/agents?flag=${flag}&page=1`, `/settings/agents?flag=${flag}&page=2`],
+    initialEntries: ['/settings/agents?flag=seo_description_missing&page=1', `/settings/agents?flag=${flag}&page=2`],
     initialIndex: 1,
   });
   const router = createRouter({ routeTree: root.addChildren([view]), history, origin: 'http://admin.test' });
@@ -209,8 +211,11 @@ for (const total of [25, 0]) {
       expect(page.router.state.location.search).toMatchObject({ flag: 'share_image_missing', page: 1 });
       expect(page.router.history.length).toBe(2);
       await act(async () => page.router.history.back());
-      await page.settle(() => page.router.state.location.search.page === 1, 'Back to stay on page 1');
-      expect(page.router.state.location.search.page).toBe(1);
+      await page.settle(
+        () => page.router.state.location.search.flag === 'seo_description_missing',
+        'Back to reach the preceding location',
+      );
+      expect(page.router.state.location.search).toMatchObject({ flag: 'seo_description_missing', page: 1 });
     } finally {
       await page.unmount();
     }

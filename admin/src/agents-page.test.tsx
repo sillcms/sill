@@ -244,7 +244,13 @@ test('a user without the settings capability sees no readiness score', async () 
   expect(html).not.toContain('Readiness score');
 });
 
-const botsCard = (html: string) => html.slice(html.indexOf('id="ag-bots-title"'), html.indexOf('</article>', html.indexOf('id="ag-bots-title"')));
+const botsCard = (html: string) => {
+  const title = html.indexOf('id="ag-bots-title"');
+  const start = html.lastIndexOf('<article', title);
+  const end = html.indexOf('</article>', title);
+  if (title === -1 || start === -1 || end === -1) throw new Error('the signed bots card is not rendered');
+  return html.slice(start, end + '</article>'.length);
+};
 
 test('with no signed bots seen the card shows the empty state and the explainer', async () => {
   const card = botsCard(await renderAgents('administrator'));
@@ -274,8 +280,11 @@ test('a signed bot shows its unverified name, last seen time, count and last ans
   expect(card).toContain('&lt;b&gt;crawler.example&lt;/b&gt;');
   expect(card).not.toContain('href="https://crawler.example');
   expect(card).toContain('&lt;span&gt;poqkLGiym&lt;/span&gt;');
-  const tbody = card.slice(card.indexOf('<tbody>'), card.indexOf('</tbody>'));
-  expect(tbody).not.toContain('<a ');
+  const parsed = new DOMParser().parseFromString(card, 'text/html');
+  const tbody = parsed.querySelector('tbody');
+  expect(tbody).not.toBeNull();
+  if (!tbody) throw new Error('the signed bots card has no table body');
+  expect(tbody.querySelectorAll('a').length).toBe(0);
   expect(card).toContain(formatDateTime('2026-12-19T12:30:00Z'));
   expect(card).toContain((1234).toLocaleString());
   expect(card).toContain('Rate limited');

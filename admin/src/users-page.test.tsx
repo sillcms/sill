@@ -1,14 +1,23 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
-import { expect, test } from 'bun:test';
+import './test-dom';
+import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
 import { impersonationsQuery } from './impersonation';
 import { sessionQuery } from './api';
-import { directoryQuery, type Invite, invitesQuery, pendingInvitesQuery } from './users';
+import { directoryQuery, type Invite, inviteKeys, invitesQuery, pendingInvitesQuery } from './users';
 import { Route as UsersRoute } from './routes/_app/users';
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  document.body.innerHTML = '';
+});
 
 function profile(role: Profile['role']): Profile {
   return {
@@ -51,7 +60,7 @@ function invite(n: number, status: Invite['status'] = 'pending'): Invite {
   };
 }
 
-async function renderUsers(start: string, pendingRows: number, pendingTotal: number): Promise<string> {
+async function renderUsers(start: string, pendingRows: number, pendingTotal: number, emptyInviteStatus?: Invite['status']): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile('administrator'));
   client.setQueryData(directoryQuery(1, { q: undefined, role: undefined, status: undefined }).queryKey, { data: [], total: 0 });
@@ -65,6 +74,9 @@ async function renderUsers(start: string, pendingRows: number, pendingTotal: num
     total: pendingTotal,
     counts: { people: 0, invites: pendingTotal },
   });
+  if (emptyInviteStatus) {
+    client.setQueryData(invitesQuery(1, emptyInviteStatus).queryKey, { data: [], total: 0, counts: { people: 0, invites: pendingTotal } });
+  }
   client.setQueryData(impersonationsQuery(1).queryKey, []);
   const component = UsersRoute.options.component;
   if (!component) throw new Error('the users route has no component');
@@ -103,4 +115,83 @@ test('the filtered Invites tab keeps the pending filter visible', async () => {
   const control = html.slice(html.indexOf('Filter invites by status'), html.indexOf('Filter invites by status') + 1000);
   expect(control).toContain('<span>Pending</span>');
   expect(control).toContain('value="pending"');
+});
+
+test('a filtered Invites tab with no rows names that filter', async () => {
+  const html = await renderUsers('/users?tab=invites&page=1&inviteStatus=revoked', 0, 130, 'revoked');
+  expect(html).toContain('No revoked invites.');
+  expect(html).not.toContain('No invites yet.');
+});
+
+async function settle(check: () => boolean, what: string) {
+  for (let i = 0; i < 100; i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1)));
+    if (check()) return;
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+test('paging invites keeps rows only inside the same status', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(sessionQuery.queryKey, profile('administrator'));
+  client.setQueryDefaults(inviteKeys.lists(), { staleTime: Infinity });
+  const first = invite(1);
+  client.setQueryData(invitesQuery(1, 'pending').queryKey, {
+    data: [first],
+    total: 51,
+    counts: { people: 0, invites: 51 },
+  });
+  globalThis.fetch = Object.assign(async () => new Promise<Response>(() => {}), { preconnect: realFetch.preconnect });
+  const component = UsersRoute.options.component;
+  if (!component) throw new Error('the users route has no component');
+  const root = createRootRoute();
+  const app = createRoute({ getParentRoute: () => root, id: '_app' });
+  const page = createRoute({
+    getParentRoute: () => app,
+    path: '/users',
+    validateSearch: UsersRoute.options.validateSearch,
+    component,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([app.addChildren([page])]),
+    history: createMemoryHistory({ initialEntries: ['/users?tab=invites&page=1&inviteStatus=pending'] }),
+    origin: 'http://admin.test',
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  try {
+    await act(async () => {
+      mounted.render(
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => router.load());
+    const invitesTable = () => {
+      const table = host.querySelector('table[aria-label="Invites"]');
+      if (!table) throw new Error('the invites table is not rendered');
+      return table;
+    };
+    expect(invitesTable().textContent).toContain(first.email);
+
+    await act(async () => {
+      await router.navigate({ to: '/users', search: { tab: 'invites', page: 2, inviteStatus: 'pending' } });
+    });
+    await settle(() => router.state.location.search.page === 2, 'page 2 of the same invite filter');
+    expect(invitesTable().textContent).toContain(first.email);
+    expect(invitesTable().querySelectorAll('.pg-skel').length).toBe(0);
+
+    await act(async () => {
+      await router.navigate({ to: '/users', search: { tab: 'invites', page: 1, inviteStatus: 'revoked' } });
+    });
+    await settle(() => router.state.location.search.inviteStatus === 'revoked', 'the changed invite filter');
+    expect(invitesTable().textContent).not.toContain(first.email);
+    expect(invitesTable().querySelectorAll('.pg-skel').length).toBeGreaterThan(0);
+  } finally {
+    await act(async () => mounted.unmount());
+    host.remove();
+    client.clear();
+  }
 });

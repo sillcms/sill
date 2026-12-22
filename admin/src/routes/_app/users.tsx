@@ -27,6 +27,8 @@ import {
   expiresIn,
   INVITES_PAGE_SIZE,
   invitesQuery,
+  INVITE_STATUS,
+  keepInvitesWithinStatus,
   pendingInvitesQuery,
   reactivateUser,
   ROLE_NAMES,
@@ -83,7 +85,7 @@ function UsersPage() {
   const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' });
   const invites = useQuery({
     ...invitesQuery(tab === 'invites' ? page : 1, inviteStatus),
-    placeholderData: keepPreviousData,
+    placeholderData: keepInvitesWithinStatus(inviteStatus),
     enabled: allowed && tab === 'invites',
   });
   const viewAsLog = useQuery({
@@ -371,9 +373,12 @@ function UsersPage() {
                 loading={invites.isPending}
                 busy={invites.isPlaceholderData}
               />
-              {!invites.isPending && invites.data?.data.length === 0 && (
-                <EmptyState title="No invites yet.">Invite people with the button above.</EmptyState>
-              )}
+              {!invites.isPending && invites.data?.data.length === 0 &&
+                (inviteStatus ? (
+                  <EmptyState title={`No ${INVITE_STATUS[inviteStatus].label.toLowerCase()} invites.`} />
+                ) : (
+                  <EmptyState title="No invites yet.">Invite people with the button above.</EmptyState>
+                ))}
             </div>
           )}
           <PrevNext
