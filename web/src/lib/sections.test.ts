@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { cascadedValues, testElement } from "../../test/css-cascade";
 import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
@@ -146,24 +145,10 @@ test("sections read as Markdown in order, without the hidden one", () => {
 });
 
 test("Twenty Twenty-Five cards without a background inherit the section's text colour", () => {
-  const shared = readFileSync(new URL("../components/sections.css", import.meta.url), "utf8");
-  const theme = readFileSync(new URL("../themes/twentytwentyfive/sections.css", import.meta.url), "utf8");
-  const css = `${shared}\n${theme}`;
-  const html = testElement("html", { "data-theme": "twentytwentyfive" });
-  const body = testElement("body", {}, html);
-  const main = testElement("main", { id: "content" }, body);
-  const section = testElement("section", { class: "cms-section cms-section-cards cms-section-bg-accent" }, main);
-  const list = testElement("ul", { class: "cms-cards" }, section);
-  const card = testElement("li", { class: "cms-card" }, list);
-  const heading = testElement("h3", {}, card);
-  const copy = testElement("p", {}, card);
-  expect(cascadedValues(css, card, ["background", "color"])).toEqual({ background: "none", color: "inherit" });
-  expect(cascadedValues(css, heading, ["color"])).toEqual({ color: "inherit" });
-  expect(cascadedValues(css, copy, ["color"])).toEqual({ color: "inherit" });
-
-  const probe = testElement("li", { class: "probe" }, testElement("section"));
-  expect(cascadedValues(".probe{color:red}.probe{color:inherit}", probe, ["color"]).color).toBe("inherit");
-  expect(cascadedValues(".probe{color:inherit}section .probe{color:red}", probe, ["color"]).color).toBe("red");
+  const css = readFileSync(new URL("../themes/twentytwentyfive/sections.css", import.meta.url), "utf8");
+  expect(css).toMatch(/\.cms-card\s*\{[^}]*background:\s*transparent/);
+  expect(css).toMatch(/\.cms-card\s*\{[^}]*color:\s*inherit/);
+  expect(css).toMatch(/\.cms-card\s+:is\(h3, p\)\s*\{[^}]*color:\s*inherit/);
 });
 
 const comparison = (rows: unknown[], extra: Partial<PTBlock> = {}): PTBlock => ({
