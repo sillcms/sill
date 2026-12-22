@@ -145,8 +145,9 @@ export function LivePreview({
   // this typing; n is the last message seen; text is what the form holds; page
   // is the last whole text the page typed in. step is the n of the last undo or
   // redo from the page: each input that cannot have seen its answer is the
-  // change since page, made to the text the form holds.
-  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; page: string; step?: { n: number } } | null>(null);
+  // change since page, made to the text the form holds. stopped is there once
+  // the page was told to stop: what it typed before that is still on its way.
+  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; page: string; step?: { n: number }; stopped?: true } | null>(null);
   // Whether a reload waits for the typing to end.
   const reloadOwedRef = useRef(false);
   // Goes up when typing ends with a reload waiting.
@@ -217,10 +218,9 @@ export function LivePreview({
   }, []);
   const endTypingIfNarrow = useEffectEvent(() => {
     const now = typingRef.current;
-    if (!now || !window.matchMedia(NO_TYPING).matches) return;
-    const text = typing.read(now.key, now.field);
-    endTyping();
-    if (text !== null) postToFrame(setTextMessage(now.key, now.field, text));
+    if (!now || now.stopped || !window.matchMedia(NO_TYPING).matches) return;
+    if (postToFrame(setTextMessage(now.key, now.field, typing.read(now.key, now.field) ?? now.text))) now.stopped = true;
+    else endTyping();
   });
   useEffect(() => {
     const query = window.matchMedia(NO_TYPING);
@@ -305,7 +305,7 @@ export function LivePreview({
         endTyping();
         // An undo in the form can come just before the page says it is done.
         const current = typing.read(key, field);
-        if (current !== null && current !== now.text) postToFrame(setTextMessage(key, field, current));
+        if (current !== null && (now.stopped || current !== now.text)) postToFrame(setTextMessage(key, field, current));
         return;
       }
       now.n = message.n;

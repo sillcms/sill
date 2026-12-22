@@ -809,9 +809,14 @@ test('narrowing the window below the typing width ends typing on the page and ke
     }
     await flush();
     expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'set-text', key: 'cards', field: 'cards.1.title', text: 'Old new' });
+    // Typed before the page was told to stop, and on its way since.
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'Old new!', session, n: 2, seen: 0 });
+    expect(text.value).toBe('Old new!');
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'edit-end', key: 'cards', field: 'cards.1.title', session });
+    expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'set-text', key: 'cards', field: 'cards.1.title', text: 'Old new!' });
     const told = frame.messages.length;
-    await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'ignored', session, n: 2, seen: 1 });
-    expect(text.value).toBe('Old new');
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'ignored', session, n: 3, seen: 0 });
+    expect(text.value).toBe('Old new!');
     expect(frame.messages).toHaveLength(told);
   } finally {
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: realMatchMedia });
