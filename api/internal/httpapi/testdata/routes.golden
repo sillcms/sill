@@ -8,7 +8,7 @@ GET /mcp 1
 GET /api/v1/openapi.json 1
 GET /api/public/v1 1
 GET /api/public/v1/languages 1
-GET /api/public/v1/redirects 1
+GET /api/public/v1/redirects 2
 GET /api/public/v1/settings 1
 GET /api/public/v1/entries 1
 GET /api/public/v1/search 2
@@ -128,7 +128,7 @@ HEAD / 3
 HEAD /mcp 1
 HEAD /api/public/v1 1
 HEAD /api/public/v1/languages 1
-HEAD /api/public/v1/redirects 1
+HEAD /api/public/v1/redirects 2
 HEAD /api/public/v1/settings 1
 HEAD /api/public/v1/entries 1
 HEAD /api/public/v1/search 2

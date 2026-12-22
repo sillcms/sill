@@ -70,10 +70,11 @@ A limited route counts each request against a one-minute window and sets `RateLi
 | Route | Counted per | Setting (default a minute) |
 | --- | --- | --- |
 | `GET /api/public/v1/search` (also served as `/.well-known/search`) | Client address | `PUBLIC_SEARCH_RATE` (60) |
+| `GET /api/public/v1/redirects`, the full redirect list the static build reads | Client address | fixed (30) |
 | `GET /api/v1/admin/search` | Signed-in user | `ADMIN_SEARCH_RATE` (120) |
 | `POST /api/v1/admin/entries`, `PUT /api/v1/admin/entries/:id` (autosaves included) | Signed-in user | `ENTRY_SAVE_RATE` (120) |
 
-`0` turns a limit off, so these three settings mean unlimited at `0`; `PUBLIC_API_RATE=0` is different and disables the public API. The editor autosaves at most every 2 seconds, so steady typing stays well under the entry limit. The client address is the connecting address unless the request comes from a `TRUSTED_PROXIES` CIDR, which makes the rightmost untrusted `X-Forwarded-For` hop count.
+`0` turns a limit off, so these three settings mean unlimited at `0`. The redirect list's limit has no setting, and its answer may be up to 5 seconds old; a static build that starts sooner than that after a change (`DEPLOY_DEBOUNCE` under `5s`) can miss the change. `PUBLIC_API_RATE=0` is different and disables the public API. The editor autosaves at most every 2 seconds, so steady typing stays well under the entry limit. The client address is the connecting address unless the request comes from a `TRUSTED_PROXIES` CIDR, which makes the rightmost untrusted `X-Forwarded-For` hop count.
 
 Behind the front door, the API sees every visitor's search from one address: the front door's own, or the renderer's for the `/search/` page. Those requests carry a site key that the front door makes at startup and shares with the API in memory; the renderer passes on the key the front door sent it. The front door already limits search per visitor (30 uncached searches a minute), so `PUBLIC_SEARCH_RATE` does not count requests with that key, and visitors never share it. Requests without the key, or with a wrong one, are direct callers and count under their connecting address. The front door drops a site key a visitor sends.
 
