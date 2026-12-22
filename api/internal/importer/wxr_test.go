@@ -276,8 +276,19 @@ func FuzzValidateWXR(f *testing.F) {
 		if len(data) > 1<<20 {
 			return
 		}
-		_, err := ValidateWXR(bytes.NewReader(data), MaxWXRBytes)
+		info, err := ValidateWXR(bytes.NewReader(data), MaxWXRBytes)
 		if err == nil {
+			if info.WXRVersion == "" {
+				t.Fatal("accepted WXR has no version")
+			}
+			doc, err := parseWXRImportDocument(bytes.NewReader(data))
+			if err != nil {
+				t.Fatalf("validated WXR fails the import parse: %v", err)
+			}
+			again, err := parseWXRImportDocument(bytes.NewReader(data))
+			if err != nil || !reflect.DeepEqual(doc, again) {
+				t.Fatalf("validated WXR parse is not stable: first %+v err %v, second %+v err %v", doc, err, again, err)
+			}
 			return
 		}
 		var validation ValidationError
