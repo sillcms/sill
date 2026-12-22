@@ -6,6 +6,7 @@ import { createServer, type ViteDevServer } from "vite";
 import type { PTBlock } from "../lib/cms";
 import type { SectionStyle, SectionStyles } from "../lib/sections";
 import type { Theme } from "../themes";
+import { astroDevServerReady } from "../../test/astro-dev-server";
 
 // Section.astro renders through Astro's container, loaded by a Vite dev server
 // because bun cannot compile .astro files itself (as in middleware.test.ts).
@@ -18,8 +19,7 @@ let editScope: { withEditScope: <T>(fn: () => T) => T; markLivePreview: () => vo
 beforeAll(async () => {
   const config = await getViteConfig({ appType: "custom", logLevel: "silent", server: { middlewareMode: true, hmr: false } })({ command: "serve", mode: "test" });
   vite = await createServer(config);
-  const ready: unknown = Reflect.get(vite, Symbol.for("astro.devServerAppReady"));
-  if (ready instanceof Promise) await ready;
+  await astroDevServerReady(vite);
   const loaded = await vite.ssrLoadModule("/src/components/Section.astro");
   if (!isComponent(loaded.default)) throw new Error("Section.astro has no default component");
   section = loaded.default;
