@@ -47,23 +47,56 @@ type sectionStylesCache struct {
 	mu     sync.Mutex
 	until  time.Time
 	styles SectionStyles
+	flight *sectionStylesFetch
 }
 
-// One renderer read serves every admin caller for a few seconds; the lock
-// keeps simultaneous first reads from becoming one renderer request each.
+type sectionStylesFetch struct {
+	done   chan struct{}
+	styles SectionStyles
+	err    error
+}
+
+// One renderer read serves every admin caller for a few seconds. A caller's
+// context stops only its own wait: the shared read runs without that context's
+// cancellation so every waiter gets the same answer, failure included. Only a
+// success is cached.
 func (c *sectionStylesCache) read(ctx context.Context, client *http.Client, origin string) (SectionStyles, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if now := time.Now(); now.Before(c.until) {
+		c.mu.Unlock()
 		return c.styles, nil
 	}
-	styles, err := fetchSectionStyles(ctx, client, origin)
-	if err != nil {
-		return SectionStyles{}, err
+	flight := c.flight
+	if flight == nil {
+		flight = &sectionStylesFetch{done: make(chan struct{})}
+		c.flight = flight
+		go c.fetch(context.WithoutCancel(ctx), client, origin, flight)
 	}
-	c.styles = styles
-	c.until = time.Now().Add(sectionStylesCacheTTL)
-	return styles, nil
+	c.mu.Unlock()
+
+	select {
+	case <-flight.done:
+		return flight.styles, flight.err
+	case <-ctx.Done():
+		return SectionStyles{}, ctx.Err()
+	}
+}
+
+func (c *sectionStylesCache) fetch(ctx context.Context, client *http.Client, origin string, flight *sectionStylesFetch) {
+	styles, err := fetchSectionStyles(ctx, client, origin)
+	flight.styles = styles
+	flight.err = err
+	close(flight.done)
+
+	c.mu.Lock()
+	if err == nil {
+		c.styles = styles
+		c.until = time.Now().Add(sectionStylesCacheTTL)
+	}
+	if c.flight == flight {
+		c.flight = nil
+	}
+	c.mu.Unlock()
 }
 
 func registerSectionStyleRoutes(adm fiber.Router, d Deps) {
