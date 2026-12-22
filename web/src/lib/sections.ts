@@ -17,6 +17,8 @@ const spacings = ["none", "small", "medium", "large"];
 const widths = ["narrow", "normal", "wide", "full"];
 const alignments = ["left", "center", "right"];
 const anchorPattern = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+// Ids the shipped layouts own outside page sections.
+const siteElementIds = new Set(["content", "language-menu", "language-menu-trigger", "footer-language-menu", "footer-language-menu-trigger", "tt5-search-input"]);
 
 /** Reports whether block is a page section, known to this site or not. */
 export function isSection(block: PTBlock): boolean {
@@ -33,6 +35,24 @@ function settingsOf(block: PTBlock): Obj {
 
 export function sectionHidden(block: PTBlock): boolean {
   return isSection(block) && settingsOf(block).hidden === true;
+}
+
+/** Whether a known section draws any of its own content, before a theme's style runs. */
+export function sectionEmpty(block: PTBlock): boolean {
+  const heading = text(block.heading).trim();
+  switch (block._type) {
+    case "sectionHero":
+    case "sectionCta":
+      return !heading;
+    case "sectionQuote":
+      return !text(block.quote).trim();
+    case "sectionInstall":
+      return installCommands(block).length === 0;
+    case "sectionComparison":
+      return !heading || comparisonTable(block).rows.length === 0;
+    default:
+      return false;
+  }
 }
 
 /** blocks without the sections marked hidden on the site. */
@@ -104,7 +124,7 @@ export function sectionLabel(block: PTBlock): string {
 /** The section's id: its anchor id when valid, else one made from its key or position. */
 export function sectionId(block: PTBlock, fallback: string): { id: string; anchored: boolean } {
   const anchor = settingsOf(block).anchorId;
-  if (typeof anchor === "string" && anchorPattern.test(anchor)) return { id: anchor, anchored: true };
+  if (typeof anchor === "string" && anchorPattern.test(anchor) && !siteElementIds.has(anchor)) return { id: anchor, anchored: true };
   const key = typeof block._key === "string" ? block._key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) : "";
   return { id: `section-${key || fallback}`, anchored: false };
 }
@@ -117,6 +137,33 @@ export function sectionId(block: PTBlock, fallback: string): { id: string; ancho
 export function sectionIdIsStable(block: PTBlock): boolean {
   const named = sectionId(block, "");
   return named.anchored || named.id !== "section-";
+}
+
+// Anchors are document-global while sections are edited one at a time. A
+// stored duplicate keeps the first target; the rest fall back to no anchor.
+export function uniqueSectionAnchors(blocks: PTBlock[]): PTBlock[] {
+  const taken = new Set(siteElementIds);
+  let changed = false;
+  const out = blocks.map((block) => {
+    if (!isKnownSection(block._type) || sectionHidden(block) || sectionEmpty(block)) return block;
+    const settings = settingsOf(block);
+    const anchor = settings.anchorId;
+    if (typeof anchor !== "string" || !anchorPattern.test(anchor)) return block;
+    if (!taken.has(anchor)) {
+      taken.add(anchor);
+      return block;
+    }
+    const clean = { ...settings };
+    delete clean.anchorId;
+    changed = true;
+    return { ...block, settings: clean };
+  });
+  return changed ? out : blocks;
+}
+
+/** blocks with section keys of their own, for entries drawn together in one document. */
+export function withEntrySectionKeys(blocks: PTBlock[], entry: number): PTBlock[] {
+  return blocks.map((block, index) => (isSection(block) ? { ...block, _key: `${entry}-${text(block._key) || index + 1}` } : block));
 }
 
 export function isObj(value: unknown): value is Obj {

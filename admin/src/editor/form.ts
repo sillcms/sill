@@ -12,7 +12,7 @@ export type AIUse = (typeof AI_USES)[number];
 const aiChoice = z.enum(['follow', 'allow', 'block']);
 export type AIChoice = z.infer<typeof aiChoice>;
 
-function aiChoiceOf(v: unknown): AIChoice {
+function aiChoiceOf(v: boolean | undefined): AIChoice {
   if (v === true) return 'allow';
   if (v === false) return 'block';
   return 'follow';
@@ -48,18 +48,25 @@ export type EntryFormValues = z.infer<typeof EntryFormSchema>;
 export const entryFields = ['title', 'slug', 'body', 'seo', 'translation_status', 'cover_media_id'] as const;
 
 const SEO_KEYS = ['title', 'description', 'canonical', 'robots', 'og_image'] as const;
+type SeoInput = NonNullable<EntryInput['seo']>;
+type StoredAIUsage = NonNullable<SeoInput['ai_usage']>;
 
 export function formValues(entry: Entry): EntryFormValues {
-  const seo = entry.seo as Record<string, unknown>;
-  const text = (k: string) => (typeof seo[k] === 'string' ? (seo[k] as string) : '');
-  const stored: unknown = seo.ai_usage;
-  const use = (k: AIUse) => aiChoiceOf(stored && typeof stored === 'object' ? Reflect.get(stored, k) : undefined);
+  const stored = entry.seo.ai_usage;
+  const use = (k: AIUse) => aiChoiceOf(stored?.[k]);
   const ai_usage = { search: use('search'), ai_input: use('ai_input'), ai_train: use('ai_train') };
   return {
     title: entry.title,
     slug: entry.slug,
     body: entry.body as PTObject[],
-    seo: { title: text('title'), description: text('description'), canonical: text('canonical'), robots: text('robots'), og_image: text('og_image'), ai_usage },
+    seo: {
+      title: entry.seo.title ?? '',
+      description: entry.seo.description ?? '',
+      canonical: entry.seo.canonical ?? '',
+      robots: entry.seo.robots ?? '',
+      og_image: entry.seo.og_image ?? '',
+      ai_usage,
+    },
     translation_status: '',
     cover_media_id: entry.cover_media_id ?? null,
   };
@@ -68,12 +75,12 @@ export function formValues(entry: Entry): EntryFormValues {
 // Keeps SEO keys the form does not show; an emptied field is left out, and
 // ai_usage is dropped when every use follows the site.
 export function toInput(entry: Entry, values: EntryFormValues): EntryInput {
-  const seo: Record<string, unknown> = { ...(entry.seo as Record<string, unknown>) };
+  const seo: SeoInput = { ...entry.seo };
   for (const key of SEO_KEYS) {
     if (values.seo[key] === '') delete seo[key];
     else seo[key] = values.seo[key];
   }
-  const ai_usage: Partial<Record<AIUse, boolean>> = {};
+  const ai_usage: StoredAIUsage = {};
   for (const use of AI_USES) {
     const choice = values.seo.ai_usage[use];
     if (choice !== 'follow') ai_usage[use] = choice === 'allow';

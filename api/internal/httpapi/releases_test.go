@@ -171,6 +171,24 @@ func TestReleaseEntriesFollowEntryVisibility(t *testing.T) {
 	}
 }
 
+func TestEntryReleasesRequireEntriesReadScope(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
+	entry := createReleaseEntry(t, pool, editorUser, "post", "scoped-releases-"+uuid.NewString()[:8], "Scoped releases")
+	withoutRead := scopedToken(t, pool, editor.id, auth.CapEntriesCreate)
+	withRead := scopedToken(t, pool, editor.id, auth.CapEntriesRead)
+	path := "/api/v1/admin/entries/" + entry.ID.String() + "/releases"
+
+	status, raw := opsJSON(t, app, http.MethodGet, path, withoutRead, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("entry releases without entries:read = %d %s, want 403", status, raw)
+	}
+	status, raw = opsJSON(t, app, http.MethodGet, path, withRead, nil)
+	if status != http.StatusOK {
+		t.Fatalf("entry releases with entries:read = %d %s, want 200", status, raw)
+	}
+}
+
 func releaseFromList(list []releases.Release, id uuid.UUID) (releases.Release, bool) {
 	for _, release := range list {
 		if release.ID == id {

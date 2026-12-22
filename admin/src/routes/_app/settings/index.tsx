@@ -18,6 +18,7 @@ import {
   settingsFormValues,
   settingsInput,
   settingsQuery,
+  settingsServerFields,
   type SiteSettings,
 } from '../../../settings';
 import { SettingsLayout } from '../../../settings-layout';
@@ -76,31 +77,6 @@ function SettingsData({ section }: { section: SettingsSection }) {
   );
 }
 
-const settingsFields = [
-  'site_url',
-  'default_share_image_id',
-  'google_site_verification',
-  'bing_site_verification',
-  'timezone',
-  'robots_txt',
-  'scheduled_publishing',
-  'maintenance_mode',
-  'require_approval',
-  'render_mode',
-  'language_fallback.post',
-  'language_fallback.page',
-  'seo_templates.title',
-  'seo_templates.description',
-  'seo_templates.category.title',
-  'seo_templates.category.description',
-  'seo_templates.tag.title',
-  'seo_templates.tag.description',
-  'seo_templates.post.title',
-  'seo_templates.post.description',
-  'seo_templates.page.title',
-  'seo_templates.page.description',
-] as const;
-
 function SettingsForm({ section, settings, siteLanguages }: { section: SettingsSection; settings: SiteSettings; siteLanguages: AdminSite['languages'] }) {
   const queryClient = useQueryClient();
   const formId = useId();
@@ -141,7 +117,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
         return;
       }
       setConflict(false);
-      applyServerErrors(err, setError, settingsFields.filter((field) => settingSection(field) === section));
+      applyServerErrors(err, setError, settingsServerFields(codes).filter((field) => settingSection(field) === section));
     },
   });
 

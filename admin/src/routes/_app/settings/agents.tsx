@@ -30,6 +30,7 @@ import { seoCheckCodes } from '../../../seo-check';
 import { settingsSections } from '../../../settings-sections';
 import { SiteCheckSection } from '../../../site-check';
 import { Badge, type BadgeTone } from '../../../ui/Badge';
+import { Button } from '../../../ui/Button';
 import { EmptyState, LoadError, Page, PageHeader, SkeletonRows } from '../../../ui/Page';
 import { Table } from '../../../ui/Table';
 import { settingsLoader } from './index';
@@ -252,8 +253,9 @@ function LastBuild() {
 
 // Only administrators reach this card: AgentsPage renders AgentsData for
 // settings:manage, the capability the signed-bots route requires.
-function SignedBotsCard() {
-  const { data, isPending, isError, refetch } = useQuery(signedBotsQuery);
+export function SignedBotsCard() {
+  const { data, isPending, isError, isFetching, refetch } = useQuery(signedBotsQuery);
+  const refreshFailed = isError && data !== undefined && !isFetching;
   return (
     <article className="pg-card ag-card ag-bots" aria-labelledby="ag-bots-title">
       <header>
@@ -270,6 +272,12 @@ function SignedBotsCard() {
           The name is what the bot declared, the host of its key directory and its key id. A valid signature proves the
           request came from whoever holds that key, not who owns the host, so the names are unverified.
         </p>
+        {refreshFailed && (
+          <div className="pg-alert" role="alert">
+            <p>Could not refresh signed bots. The rows shown may be out of date.</p>
+            <Button size="sm" onClick={() => void refetch()}>Try again</Button>
+          </div>
+        )}
         {isError && !data ? (
           <LoadError what="the signed bots" onRetry={() => void refetch()} />
         ) : (

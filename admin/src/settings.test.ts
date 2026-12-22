@@ -1,7 +1,9 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
-import { createFormControl } from 'react-hook-form';
-import { type SettingsFormValues, type SiteSettings, settingsFormValues, settingsInput } from './settings';
+import { createFormControl, type UseFormSetError } from 'react-hook-form';
+import { ApiError } from './api';
+import { applyServerErrors } from './form-errors';
+import { type SettingsFormValues, type SiteSettings, settingsFormValues, settingsInput, settingsServerFields } from './settings';
 
 function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   return {
@@ -131,4 +133,17 @@ describe('settingsInput', () => {
     expect(input.render_mode).toBeNull();
     expect(input.default_share_image_id).toBeNull();
   });
+});
+
+test('a server error for a language home page lands on that language field', () => {
+  const calls: string[] = [];
+  const setError: UseFormSetError<SettingsFormValues> = (name) => {
+    calls.push(name);
+  };
+  const err = new ApiError(422, 'Fix the highlighted fields.', 'languages.fr.home_entry_id', [
+    { field: 'languages.fr.home_entry_id', message: 'home_entry_id must be an entry in the same language' },
+  ]);
+  const placed = applyServerErrors(err, setError, settingsServerFields(['en', 'fr']));
+  expect(placed).toBe(true);
+  expect(calls).toEqual(['languages.fr.home_entry_id']);
 });

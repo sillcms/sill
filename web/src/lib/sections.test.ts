@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, visibleBlocks } from "./sections";
+import { buttons, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks, withEntrySectionKeys } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -22,6 +22,30 @@ test("a section id is its valid anchor, else one made from its key or position",
   expect(sectionId({ _type: "sectionFaq", settings: { anchorId: "faq" } }, "3")).toEqual({ id: "faq", anchored: true });
   expect(sectionId({ _type: "sectionFaq", _key: "a b\"<c", settings: { anchorId: "1bad" } }, "3")).toEqual({ id: "section-abc", anchored: false });
   expect(sectionId({ _type: "sectionFaq" }, "3")).toEqual({ id: "section-3", anchored: false });
+});
+
+test("reserved and duplicate section anchors do not reach the page", () => {
+  const first: PTBlock = { _type: "sectionCta", heading: "One", settings: { anchorId: "same" } };
+  const duplicate: PTBlock = { _type: "sectionCta", heading: "Two", settings: { anchorId: "same" } };
+  const reserved: PTBlock[] = ["content", "language-menu", "language-menu-trigger"].map((anchorId) => ({ _type: "sectionCta", heading: anchorId, settings: { anchorId } }));
+  const out = uniqueSectionAnchors([first, duplicate, ...reserved]);
+  expect(out[0]).toBe(first);
+  expect(out[1]?.settings).toEqual({});
+  for (const [index, block] of reserved.entries()) {
+    expect(out[index + 2]?.settings).toEqual({});
+    expect(sectionId(block, "3")).toEqual({ id: "section-3", anchored: false });
+  }
+});
+
+test("a section that draws nothing does not claim an anchor", () => {
+  const empty: PTBlock = { _type: "sectionComparison", heading: "Compare", columns: [{ heading: "Sill" }], rows: [], settings: { anchorId: "pricing" } };
+  const shown: PTBlock = { _type: "sectionCta", heading: "Prices", settings: { anchorId: "pricing" } };
+  expect(uniqueSectionAnchors([empty, shown])[1]).toBe(shown);
+});
+
+test("sections of entries shown together get keys of their own", () => {
+  const body: PTBlock[] = [text("a"), { _type: "sectionHero", _key: "hero", heading: "H" }, { _type: "sectionCta", heading: "C" }];
+  expect(withEntrySectionKeys(body, 2).map((block) => block._key)).toEqual([undefined, "2-hero", "2-3"]);
 });
 
 test("hidden sections leave the visible blocks", () => {
@@ -73,6 +97,19 @@ test("the page's JSON-LD graph holds the FAQPage", () => {
   expect(graph["@graph"].filter((node) => node["@type"] === "FAQPage")).toHaveLength(1);
 });
 
+test("the FAQPage follows the article JSON-LD switch", () => {
+  const entry = { id: "1", type: "page" as const, lang: "en", slug: "help", translation_group: "g", title: "Help", body: [faq("One")], seo: {}, updated_at: "2026-01-01T00:00:00Z" };
+  const graph = jsonLdGraph({
+    entry,
+    langs: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" as const }],
+    settings: { languages: {}, agent_settings: { json_ld: { article: false } } },
+    site: "https://x.test/",
+    canonical: "https://x.test/help/",
+    siteName: "X",
+  });
+  expect(graph["@graph"].some((node) => node["@type"] === "FAQPage")).toBe(false);
+});
+
 test("install commands keep only one-line commands, labels optional", () => {
   const block: PTBlock = { _type: "sectionInstall", commands: [{ label: " Docker ", command: "docker compose up " }, { command: "" }, { command: "a\nb" }, "x", { command: " make" }] };
   expect(installCommands(block)).toEqual([{ label: "Docker", command: "docker compose up " }, { label: "", command: " make" }]);
@@ -122,15 +159,14 @@ test("sections read as Markdown in order, without the hidden one", () => {
     ].join("\n\n") + "\n",
   );
   const entry = { id: "1", type: "page" as const, lang: "en", slug: "p", translation_group: "g", title: "P", body, seo: {}, updated_at: "2026-01-01T00:00:00Z" };
-  expect(entryMarkdown(entry, "https://x.test/p/")).not.toContain("Hidden CTA");
+  expect(entryMarkdown(entry, "https://x.test/p/", "https://x.test/")).not.toContain("Hidden CTA");
 });
 
 test("Twenty Twenty-Five cards without a background inherit the section's text colour", () => {
   const css = readFileSync(new URL("../themes/twentytwentyfive/sections.css", import.meta.url), "utf8");
-  const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/[()|]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
-  expect(rule(".cms-card")).toMatch(/background:\s*transparent/);
-  expect(rule(".cms-card")).toMatch(/color:\s*inherit/);
-  expect(rule(".cms-card :is(h3, p)")).toMatch(/color:\s*inherit/);
+  expect(css).toMatch(/\.cms-card\s*\{[^}]*background:\s*transparent/);
+  expect(css).toMatch(/\.cms-card\s*\{[^}]*color:\s*inherit/);
+  expect(css).toMatch(/\.cms-card\s+:is\(h3, p\)\s*\{[^}]*color:\s*inherit/);
 });
 
 const comparison = (rows: unknown[], extra: Partial<PTBlock> = {}): PTBlock => ({
@@ -207,4 +243,15 @@ test("a section id is stable when an anchor or a key with safe characters gives 
   expect(sectionIdIsStable({ _type: "sectionFaq", _key: "abc" })).toBe(true);
   expect(sectionIdIsStable({ _type: "sectionFaq", _key: "!!!" })).toBe(false);
   expect(sectionIdIsStable({ _type: "sectionFaq" })).toBe(false);
+});
+
+test("carriage returns and quote line starts cannot become Markdown blocks", () => {
+  const markdown = portableTextMarkdown([
+    { _type: "sectionHero", heading: "H", buttons: [{ text: "Go\r# not a heading", href: "/go/" }] },
+    { _type: "sectionQuote", quote: "Quote\n# not a heading\r1. not a list", name: "Ada\r# still text" },
+  ]);
+  expect(markdown).not.toContain("\r");
+  expect(markdown).toContain("[Go # not a heading](/go/)");
+  expect(markdown).toContain("> Quote\\\n> \\# not a heading\\\n> 1\\. not a list");
+  expect(markdown).toContain("— Ada # still text");
 });

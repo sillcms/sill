@@ -21,7 +21,7 @@ test("writes YAML frontmatter with strings safely quoted", () => {
     published_at: "2026-01-02T03:04:05Z",
     updated_at: "2026-01-03T04:05:06Z",
   };
-  const markdown = entryMarkdown(entry, "https://example.test/blog/hello/");
+  const markdown = entryMarkdown(entry, "https://example.test/blog/hello/", "https://example.test/");
   expect(markdown.startsWith(`---
 title: "A \\"quoted\\" title"
 description: "Line one\\nLine two"
@@ -113,6 +113,34 @@ test("renders images with alt text and skips unsafe or unknown blocks", () => {
     { _type: "mystery", children: [{ _type: "span", text: "must not appear" }] },
   ]);
   expect(markdown).toBe("![A \\[diagram\\]](/media/2026/01/diagram.png)\n\n![Lake](/media/2026/01/lake.png)\n");
+});
+
+test("section images in Markdown accept only the site's own media", () => {
+  const hero = (heading: string, src: string) => ({ _type: "sectionHero", heading, image: { src, alt: heading } });
+  const body = [
+    hero("Stored", "/media/2026/12/hero.png"),
+    hero("Public", "https://site.test/media/2026/12/hero.png"),
+    hero("External", "https://example.test/media/hero.png"),
+    hero("Lookalike", "https://site.test.example.test/media/hero.png"),
+    hero("Outside media", "https://site.test/admin/hero.png"),
+    hero("Climbing", "https://site.test/media/../admin/hero.png"),
+    hero("Mail", "mailto:editor@example.test"),
+  ];
+  expect(portableTextMarkdown(body, "https://site.test/")).toBe(
+    "## Stored\n\n![Stored](/media/2026/12/hero.png)\n\n" +
+      "## Public\n\n![Public](https://site.test/media/2026/12/hero.png)\n\n" +
+      "## External\n\n## Lookalike\n\n## Outside media\n\n## Climbing\n\n## Mail\n",
+  );
+});
+
+test("Markdown leaves out a section the page does not draw", () => {
+  expect(portableTextMarkdown([{ _type: "sectionHero", heading: " ", subheading: "Orphan", image: { src: "/media/hero.png", alt: "Hero" } }])).toBe("");
+});
+
+test("entryMarkdown keeps a section image when the canonical address is on another site", () => {
+  const body = [{ _type: "sectionHero", heading: "Hi", image: { src: "https://site.test/media/hero.png", alt: "Hero" } }];
+  const entry: Entry = { id: "1", type: "page", lang: "en", slug: "hi", translation_group: "g", title: "Hi", body, seo: {}, updated_at: "2026-01-01T00:00:00Z" };
+  expect(entryMarkdown(entry, "https://elsewhere.test/hi/", "https://site.test")).toContain("![Hero](https://site.test/media/hero.png)");
 });
 
 test("keeps hard line breaks inside paragraphs", () => {

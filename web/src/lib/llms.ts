@@ -126,7 +126,7 @@ export function llmsFullText(
   byteLimit = llmsFullByteLimit,
   settings?: SiteSettings,
 ): string {
-  const parts = entriesInLanguageOrder(entries, langs).map((entry) => entryMarkdown(entry, canonicalURL(entry, langs, site, settings)));
+  const parts = entriesInLanguageOrder(entries, langs).map((entry) => entryMarkdown(entry, canonicalURL(entry, langs, site, settings), site));
   const full = parts.join("\n---\n\n");
   if (byteLength(full) <= byteLimit) return full;
 

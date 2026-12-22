@@ -7,6 +7,7 @@ import LiveEdit from "../components/LiveEdit.astro";
 import { languages, previewEntry, siteSettings } from "../lib/cms";
 import { markLivePreview } from "../lib/editable";
 import { withGlobals } from "../lib/globals";
+import { withEntrySectionKeys } from "../lib/sections";
 import { getTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 
@@ -43,9 +44,9 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
     <title slot="head">{entry.title}</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
-    {releaseEntries.map((item) => {
+    {releaseEntries.map((item, index) => {
       const ItemTemplate = templateFor(item);
-      return <ItemTemplate entry={item} langs={langs} settings={settings} />;
+      return <ItemTemplate entry={{ ...item, body: withEntrySectionKeys(item.body, index + 1) }} langs={langs} settings={settings} />;
     })}
   </ThemeLayout>
 ) : entry ? (

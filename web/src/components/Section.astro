@@ -6,7 +6,7 @@ import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import { editable, isLivePreview } from "../lib/editable";
 import { isStaticOutput } from "../lib/mode";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, indexedObjects, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, sectionLabel, sectionStyle, text } from "../lib/sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, indexedObjects, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionEmpty, sectionId, sectionLabel, sectionStyle, text } from "../lib/sections";
 import { getTheme } from "../themes";
 import CmsImage from "./CmsImage.astro";
 import InstallCommands from "./InstallCommands.astro";
@@ -30,7 +30,9 @@ async function image(value: unknown): Promise<PTImage | null> {
 
 const type = block._type;
 const { id, anchored } = sectionId(block, position);
-const headingId = `${id}-heading`;
+// Colons cannot appear in an author anchor, so these internal ids cannot meet one.
+const internalId = `section:${`${text(block._key)}.${position}`.replace(/[^A-Za-z0-9_.-]/g, "")}:`;
+const headingId = `${internalId}heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
 const kicker = sectionLabel(block);
 const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command" };
@@ -57,7 +59,7 @@ const comparison = type === "sectionComparison" ? comparisonTable(block) : { col
 const quote = { text: text(block.quote).trim(), name: text(block.name).trim(), role: text(block.role).trim() };
 const known = isKnownSection(type);
 if (!known) onUnknown(type);
-const empty = (type === "sectionHero" || type === "sectionCta") ? !heading : type === "sectionQuote" ? !quote.text : type === "sectionInstall" ? commands.length === 0 : type === "sectionComparison" ? !heading || comparison.rows.length === 0 : false;
+const empty = sectionEmpty(block);
 const label = heading ? undefined : labels[type];
 const key = text(block._key);
 const live = isLivePreview();
@@ -129,7 +131,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
       {!StyleComponent && type === "sectionQuote" && (
         <figure class="cms-quote">
           <blockquote><p {...editable("quote", { multiline: true })}>{quote.text}</p></blockquote>
-          {(quote.name || photo) && (
+          {(quote.name || quote.role || photo) && (
             <figcaption>
               {photo && <CmsImage class="cms-quote-photo" src={photo.src} alt={photo.alt} display={{ width: 96, height: 96 }} original={photo} placeholder={photo} version={photo.version} mark={editable("photo.alt")} />}
               <span>
@@ -143,16 +145,16 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
       {!StyleComponent && type === "sectionInstall" && (
         <>
           {text(block.intro).trim() && <p class="cms-install-intro" {...editable("intro", { multiline: true })}>{text(block.intro)}</p>}
-          <InstallCommands id={id} commands={commands} />
+          <InstallCommands id={internalId} commands={commands} />
         </>
       )}
       {!StyleComponent && type === "sectionComparison" && (
         <>
           {text(block.intro).trim() && <p class="cms-comparison-intro" {...editable("intro", { multiline: true })}>{text(block.intro)}</p>}
           {/* The heading above stays in view while the table scrolls; the caption names the table for screen readers. */}
-          <div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby={`${id}-caption`}>
+          <div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby={`${internalId}caption`}>
             <table class="cms-comparison">
-              <caption id={`${id}-caption`} class="cms-visually-hidden">{heading}</caption>
+              <caption id={`${internalId}caption`} class="cms-visually-hidden">{heading}</caption>
               <thead>
                 <tr>
                   <td></td>

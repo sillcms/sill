@@ -12,6 +12,7 @@ test('search and server field errors target the section that owns the setting', 
   expect(settingDestination('scheduled_publishing')).toBe('/settings/publishing');
   expect(settingSection('languages.ar.description')).toBe('seo');
   expect(settingSection('languages.ar.site_name')).toBe('general');
+  expect(settingSection('languages.ar.home_entry_id')).toBe('general');
   expect(settingSection('language_fallback.post')).toBe('publishing');
 });
 

@@ -6,6 +6,7 @@ import { createServer, type ViteDevServer } from "vite";
 import type { EntryAIUsage } from "./lib/aipolicy";
 import type { Entry } from "./lib/cms";
 import { markdownCopyResponse } from "./pages/[...path].md";
+import { astroDevServerReady } from "../test/astro-dev-server";
 
 mock.module("astro:middleware", () => ({ defineMiddleware: <T>(fn: T) => fn }));
 const { withSiteHeaders } = await import("./middleware");
@@ -93,11 +94,7 @@ let container: experimental_AstroContainer;
 beforeAll(async () => {
   const config = await getViteConfig({ appType: "custom", logLevel: "silent", server: { middlewareMode: true, hmr: false } })({ command: "serve", mode: "test" });
   vite = await createServer(config);
-  // Astro compiles its dev-server app in the background and stores the promise under
-  // this symbol; closing Vite before it settles disconnects the module runner's transport.
-  // https://github.com/sillcms/sill/issues/712
-  const ready: unknown = Reflect.get(vite, Symbol.for("astro.devServerAppReady"));
-  if (ready instanceof Promise) await ready;
+  await astroDevServerReady(vite);
   const route = await vite.ssrLoadModule("/src/pages/[...path].astro");
   if (!isComponent(route.default)) throw new Error("the page route has no default component");
   pageRoute = route.default;
