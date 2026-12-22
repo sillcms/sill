@@ -24,9 +24,15 @@ describe('parseFrameMessage', () => {
     for (const bad of [null, 'x', [], { ...rect, x: '10' }, { ...rect, y: Number.NaN }, { ...rect, width: -1 }, { x: 1, y: 1 }]) expect(parse(msg({ ...select, rect: bad }))).toBeNull();
   });
 
+  test('takes a click id only as 32 hex digits', () => {
+    const select = { type: 'select' as const, key: 'hero', field: 'heading', session: 'a'.repeat(32) };
+    expect(parse(msg(select))).toEqual(select);
+    for (const session of [null, 1, '', 'A'.repeat(32)]) expect(parse(msg({ ...select, session }))).toBeNull();
+  });
+
   test('accepts typed text and its end only with a section, a field path and plain text', () => {
     const session = 'a'.repeat(32);
-    const input = { type: 'input' as const, key: 'hero', field: 'heading', text: '<b>x</b>', session, n: 1 };
+    const input = { type: 'input' as const, key: 'hero', field: 'heading', text: '<b>x</b>', session, n: 1, seen: 0 };
     const end = { type: 'edit-end' as const, key: 'hero', field: 'heading', session };
     expect(parse(msg({ ...input, html: '<b>' }))).toEqual(input);
     expect(parse(msg(end))).toEqual(end);
@@ -35,12 +41,16 @@ describe('parseFrameMessage', () => {
       expect(parse(msg({ ...end, session }))).toBeNull();
     }
     for (const n of [undefined, '1', 0, -1, 1.5, Number.NaN]) expect(parse(msg({ ...input, n }))).toBeNull();
+    for (const seen of [undefined, '0', -1, 0.5, 1]) expect(parse(msg({ ...input, seen }))).toBeNull();
     for (const bad of [{ text: 1 }, { text: undefined }, { key: null }, { field: undefined }, { field: '__proto__' }, { token: 'f'.repeat(32) }]) expect(parse(msg({ ...input, ...bad }))).toBeNull();
   });
 
   test('accepts a history step only as undo or redo', () => {
     expect(parse(msg({ type: 'history', step: 'undo' }))).toEqual({ type: 'history', step: 'undo' });
     expect(parse(msg({ type: 'history', step: 'redo' }))).toEqual({ type: 'history', step: 'redo' });
+    const from = { session: 'a'.repeat(32), n: 2, seen: 1, text: 'x' };
+    expect(parse(msg({ type: 'history', step: 'undo', from: { ...from, html: '<b>' } }))).toEqual({ type: 'history', step: 'undo', from });
+    for (const bad of [null, 'x', { ...from, session: 'x' }, { ...from, n: 0 }, { ...from, seen: 2 }, { ...from, text: 1 }]) expect(parse(msg({ type: 'history', step: 'undo', from: bad }))).toBeNull();
     for (const step of [undefined, null, 'toString', 1]) expect(parse(msg({ type: 'history', step }))).toBeNull();
   });
 

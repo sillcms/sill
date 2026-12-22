@@ -13,9 +13,9 @@ export type Action = (typeof ACTIONS)[number];
 /**
  * What the admin sends: the section to draw as selected and whether editing is
  * on; a section whose draft changed, to draw again from the server; the
- * clicked field to type in, with the form's text and the id the admin gave
- * that typing; or a field's new text. A text that answers typing names the
- * typing and the number of the input it answers.
+ * clicked field to type in, with the form's text and the id of the click it
+ * answers; or a field's new text. A text that answers typing names the typing
+ * and the number of the message it answers.
  */
 export type AdminMessage =
   | { type: "select"; key: string | null; edit: boolean }
@@ -23,8 +23,11 @@ export type AdminMessage =
   | { type: "edit-text"; key: string; field: string; text: string; session: string }
   | { type: "set-text"; key: string; field: string; text: string; answers?: Answers };
 
-/** One input of one typing: the inputs of a typing count from 1, and 0 is its start. */
+/** One message of one typing: its inputs and history steps count from 1, and 0 is its start. */
 export type Answers = { session: string; n: number };
+
+/** What a message from the page's typing carries: seen is the newest answer the page's text includes. */
+export type Count = Answers & { seen: number };
 
 export type HistoryStep = "undo" | "redo";
 
@@ -33,13 +36,15 @@ export type FrameRect = { x: number; y: number; width: number; height: number };
 
 export type FrameMessage =
   | { type: "ready" }
-  | { type: "select"; key: string | null; field?: string; rect?: FrameRect }
+  // session names the click, and the typing it may start.
+  | { type: "select"; key: string | null; field?: string; rect?: FrameRect; session?: string }
   | { type: "action"; action: Action; key: string }
   | { type: "swap-failed"; key: string }
-  | { type: "input"; key: string; field: string; text: string; session: string; n: number }
+  | ({ type: "input"; key: string; field: string; text: string } & Count)
   | { type: "edit-end"; key: string; field: string; session: string }
-  // The undo or redo shortcut, pressed on the page; the admin holds the history.
-  | { type: "history"; step: HistoryStep };
+  // The undo or redo shortcut, pressed on the page; the admin holds the
+  // history. from is there while a field is typed in, with its text at that moment.
+  | { type: "history"; step: HistoryStep; from?: Count & { text: string } };
 
 // The hash the admin adds to the frame's address: the frame cannot see the
 // admin's origin itself, as the pane sends no referrer.
@@ -100,6 +105,11 @@ export function historyStep(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | 
   const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.replace(/^Key/, "").toLowerCase();
   if (letter === "z") return e.shiftKey ? "redo" : "undo";
   return letter === "y" && !e.shiftKey ? "redo" : null;
+}
+
+/** A new id for a click: 128 random bits as hex. randomUUID needs a secure page, which a preview may not be. */
+export function newSession(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export function frameMessage(message: FrameMessage, token: string): Record<string, unknown> {

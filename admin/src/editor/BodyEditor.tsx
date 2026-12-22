@@ -300,7 +300,7 @@ export function BodyEditor({
       readShort: (key, field) => sectionLayerRef.current?.readShort(key, field) ?? null,
       writeShort: (key, field, patch) => sectionLayerRef.current?.writeShort(key, field, patch) ?? false,
       readText: (key, field) => sectionLayerRef.current?.readText(key, field) ?? null,
-      writeText: (key, field, text, session) => sectionLayerRef.current?.writeText(key, field, text, session) ?? null,
+      writeText: (key, field, text, group) => sectionLayerRef.current?.writeText(key, field, text, group) ?? null,
       stepHistory(step) {
         if (!editor || editor.isDestroyed || !editor.isEditable) return;
         if (step === 'undo') editor.commands.undo();

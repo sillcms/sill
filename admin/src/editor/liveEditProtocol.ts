@@ -14,15 +14,21 @@ export type FrameRect = { x: number; y: number; width: number; height: number };
 
 export type FrameMessage =
   | { type: 'ready' }
-  | { type: 'select'; key: string | null; field?: string; rect?: FrameRect }
+  // session names the click, and the typing it may start.
+  | { type: 'select'; key: string | null; field?: string; rect?: FrameRect; session?: string }
   | { type: 'action'; action: LiveEditAction; key: string }
   | { type: 'swap-failed'; key: string }
-  // The whole text of the field being typed in, after each keystroke. session
-  // is the id the admin gave this typing; n counts its inputs from 1.
-  | { type: 'input'; key: string; field: string; text: string; session: string; n: number }
+  // The whole text of the field being typed in, after each keystroke.
+  | ({ type: 'input'; key: string; field: string; text: string } & Count)
   | { type: 'edit-end'; key: string; field: string; session: string }
-  // The undo or redo shortcut, pressed on the page.
-  | { type: 'history'; step: HistoryStep };
+  // The undo or redo shortcut, pressed on the page. from is there while a
+  // field is typed in, with its text at that moment.
+  | { type: 'history'; step: HistoryStep; from?: Count & { text: string } };
+
+// session is the id of the click that started the typing; n counts the
+// typing's inputs and history steps from 1; seen is the n of the newest answer
+// the page's text includes, or 0.
+export type Count = { session: string; n: number; seen: number };
 
 export type HistoryStep = 'undo' | 'redo';
 
@@ -34,7 +40,10 @@ const FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*(\.(\d{1,3}|[A-Za-z][A-Za-z0-9]*))*$/;
 const isField = (v: unknown): v is string => typeof v === 'string' && v.length <= 100 && FIELD_SHAPE.test(v);
 
 const isSession = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
-const isInputNumber = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1;
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+function countOf(d: Record<string, unknown>): Count | null {
+  return isSession(d.session) && isCount(d.n) && isCount(d.seen) && d.seen < d.n ? { session: d.session, n: d.n, seen: d.seen } : null;
+}
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 function rectOf(v: unknown): FrameRect | null {
@@ -63,22 +72,28 @@ export function parseFrameMessage(
       if (!isKey(d.key)) return null;
       if (d.field === undefined) return { type: 'select', key: d.key };
       if (!isField(d.field)) return null;
-      if (d.rect === undefined) return { type: 'select', key: d.key, field: d.field };
+      if (d.session !== undefined && !isSession(d.session)) return null;
+      const select = { type: 'select' as const, key: d.key, field: d.field, ...(d.session !== undefined && { session: d.session }) };
+      if (d.rect === undefined) return select;
       const rect = rectOf(d.rect);
-      return rect && { type: 'select', key: d.key, field: d.field, rect };
+      return rect && { ...select, rect };
     }
     case 'action':
       return isKey(d.key) && isAction(d.action) ? { type: 'action', action: d.action, key: d.key } : null;
     case 'swap-failed':
       return isKey(d.key) ? { type: 'swap-failed', key: d.key } : null;
-    case 'input':
-      return isKey(d.key) && isField(d.field) && typeof d.text === 'string' && isSession(d.session) && isInputNumber(d.n)
-        ? { type: 'input', key: d.key, field: d.field, text: d.text, session: d.session, n: d.n }
-        : null;
+    case 'input': {
+      const count = countOf(d);
+      return count && isKey(d.key) && isField(d.field) && typeof d.text === 'string' ? { type: 'input', key: d.key, field: d.field, text: d.text, ...count } : null;
+    }
     case 'edit-end':
       return isKey(d.key) && isField(d.field) && isSession(d.session) ? { type: 'edit-end', key: d.key, field: d.field, session: d.session } : null;
-    case 'history':
-      return d.step === 'undo' || d.step === 'redo' ? { type: 'history', step: d.step } : null;
+    case 'history': {
+      if (d.step !== 'undo' && d.step !== 'redo') return null;
+      if (d.from === undefined) return { type: 'history', step: d.step };
+      const count = isObj(d.from) ? countOf(d.from) : null;
+      return count && isObj(d.from) && typeof d.from.text === 'string' ? { type: 'history', step: d.step, from: { ...count, text: d.from.text } } : null;
+    }
     default:
       return null;
   }
@@ -88,15 +103,16 @@ export function selectMessage(key: string | null, edit: boolean) {
   return { sill: PROTOCOL, v: VERSION, type: 'select', key, edit };
 }
 
-/** Tells the page to make a clicked field editable, holding the form's text. */
+/** Answers the click named session: the page makes the field editable, holding the form's text. */
 export function editTextMessage(key: string, field: string, text: string, session: string) {
   return { sill: PROTOCOL, v: VERSION, type: 'edit-text', key, field, text, session };
 }
 
 /**
  * Tells the page a field's new text, to show without a request. For the field
- * being typed in, answers names the newest input the admin has seen, so the
- * page drops a text its editor has already typed past.
+ * being typed in, answers names the typing's newest message the admin has seen,
+ * so the page drops a text its editor has already typed past. Without answers
+ * it ends typing in that field.
  */
 export function setTextMessage(key: string, field: string, text: string, answers?: { session: string; n: number }) {
   return { sill: PROTOCOL, v: VERSION, type: 'set-text', key, field, text, ...(answers && { answers: { session: answers.session, n: answers.n } }) };

@@ -362,9 +362,9 @@ export function updateSection(state: EditorState, pos: number, block: Json): Tra
 
 // updateSection for text typed on the live preview's page. The history plugin
 // keeps transactions with the same "composition" in one undo step however long
-// the pauses between them, so the typing named by session undoes at once.
-export function typeInSection(state: EditorState, pos: number, block: Json, session: string, first: boolean): Transaction {
-  const tr = updateSection(state, pos, block).setMeta('composition', session);
+// the pauses between them, so the writes named by group undo at once.
+export function typeInSection(state: EditorState, pos: number, block: Json, group: string, first: boolean): Transaction {
+  const tr = updateSection(state, pos, block).setMeta('composition', group);
   return first ? closeHistory(tr) : tr;
 }
 

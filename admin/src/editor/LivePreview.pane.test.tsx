@@ -592,7 +592,7 @@ test('while an editor types on the page nothing reloads it, and the reload it mi
   wireFrame();
   await load();
   await fromFrame(ready);
-  await fromFrame({ ...select, field: 'heading' });
+  await fromFrame({ ...select, field: 'heading', session: 'a'.repeat(32) });
   expect(frame.messages.at(-1)).toMatchObject({ type: 'edit-text', key: 'cards', field: 'heading', text: 'Old' });
   // A change outside the body and the periodic recheck would both reload.
   await render(() => draft('v2'), 1, props);

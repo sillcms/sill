@@ -8,7 +8,7 @@ import { Switch } from '../ui/Choice';
 import { focusModeEscapeOwned } from './focus-mode';
 import { editTextMessage, type FrameRect, frameOrigin, frameSrc, historyStep, type HistoryStep, newToken, parseFrameMessage, selectMessage, setTextMessage } from './liveEditProtocol';
 import { createReloader, createSender } from './livePreviewSync';
-import { pageTexts } from './page-text';
+import { pageTexts, rebased } from './page-text';
 import type { LiveEditCommand, SectionLayerHandle } from './SectionEditor';
 import type { Json } from './sections';
 import { swapKey, swapMessage } from './sectionSwap';
@@ -139,9 +139,12 @@ export function LivePreview({
   // pane tells the frame nothing before that.
   const provenRef = useRef(false);
   // The field being typed in on the page, the only one an input message may
-  // change. session is in every message of this typing and names its undo
-  // step; n is the last input seen; text is what the page shows.
-  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string } | null>(null);
+  // change. session names the click that started it and is in every message of
+  // this typing; n is the last message seen; text is what the form holds. step
+  // is the last undo or redo from the page: its n, and the field's text before
+  // and after it. What the page typed without having seen the text after is
+  // carried over to it.
+  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; step?: { n: number; was: string; now: string } } | null>(null);
   // Whether a reload waits for the typing to end.
   const reloadOwedRef = useRef(false);
   // Goes up when typing ends with a reload waiting.
@@ -215,17 +218,19 @@ export function LivePreview({
   const stepHistory = (step: HistoryStep) => {
     history?.step(step);
     const now = typingRef.current;
-    if (!now) return;
-    const text = typing.read(now.key, now.field);
-    if (text === null || text === now.text) return;
-    now.text = text;
-    postToFrame(setTextMessage(now.key, now.field, text, now));
+    const text = now && typing.read(now.key, now.field);
+    if (!now || text === null || text === now.text) return;
+    // Pressed outside the page, so typing there is over; input still on its way
+    // was typed on the text this step just replaced.
+    endTyping();
+    postToFrame(setTextMessage(now.key, now.field, text));
   };
   const historyKey = useEffectEvent((event: KeyboardEvent) => {
     const step = historyStep(event);
     if (!step || !history || event.defaultPrevented) return;
-    // A form field keeps its own undo, and a dialog covers the page.
+    // A form field or other editable control keeps its own undo, and a dialog covers the page.
     if (event.target instanceof Element && event.target.closest('input, textarea, [role="dialog"], [role="alertdialog"]')) return;
+    if (event.target instanceof HTMLElement && event.target.isContentEditable) return;
     event.preventDefault();
     stepHistory(step);
   });
@@ -251,7 +256,18 @@ export function LivePreview({
       return;
     }
     if (message.type === 'history') {
-      if (editing && typing.allowed) stepHistory(message.step);
+      if (!editing || !typing.allowed) return;
+      const { step, from } = message;
+      const now = typingRef.current;
+      if (!from || now?.session !== from.session) {
+        stepHistory(step);
+        return;
+      }
+      history?.step(step);
+      now.n = from.n;
+      now.text = typing.read(now.key, now.field) ?? from.text;
+      now.step = { n: from.n, was: from.text, now: now.text };
+      postToFrame(setTextMessage(now.key, now.field, now.text, now));
       return;
     }
     if (message.type === 'input' || message.type === 'edit-end') {
@@ -266,19 +282,23 @@ export function LivePreview({
         return;
       }
       now.n = message.n;
-      const stored = typing.write(key, field, message.text, session);
-      now.text = stored ?? message.text;
-      if (now.text !== message.text) postToFrame(setTextMessage(key, field, now.text, now));
+      const unseen = now.step && message.seen < now.step.n ? now.step : null;
+      const text = unseen ? rebased(unseen.was, message.text, unseen.now) : message.text;
+      // What is typed after a step is an undo step of its own.
+      now.text = typing.write(key, field, text, `${session}:${now.step?.n ?? 0}`) ?? text;
+      // An unseen step is answered even when the texts agree, so the page's next input counts as typed on it.
+      if (unseen || now.text !== message.text) postToFrame(setTextMessage(key, field, now.text, now));
       return;
     }
-    if (editing && typing.allowed && message.type === 'select' && message.key !== null && message.field !== undefined && !window.matchMedia(NO_TYPING).matches) {
-      const { key, field } = message;
+    if (editing && typing.allowed && message.type === 'select' && message.key !== null && message.field !== undefined && message.session !== undefined && !window.matchMedia(NO_TYPING).matches) {
+      const { key, field, session } = message;
+      // Quick clicks on one field are one click, already answered.
+      if (typingRef.current?.session === session) return;
       const text = typing.read(key, field);
       if (text !== null) {
         selectedRef.current = key;
         tellFrame();
         onSelect(key);
-        const session = newToken();
         typingRef.current = { key, field, session, n: 0, text };
         postToFrame(editTextMessage(key, field, text, session));
         return;

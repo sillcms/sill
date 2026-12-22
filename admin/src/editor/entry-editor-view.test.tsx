@@ -10,9 +10,11 @@ import type { Entry } from '../entries';
 import { siteQuery } from '../nav';
 import { preferencesQuery } from '../preferences';
 import type { PTObject } from '../pt/convert';
+import { startLiveEdit } from '../../../web/src/scripts/live-edit';
 import { SlotContext } from '../shell/Shell';
 import { capabilitiesFor, editsOwnPublished } from '../test-capabilities';
 import { EntryEditor } from './EntryEditor';
+import { newToken } from './liveEditProtocol';
 import { sectionStylesQuery } from './section-styles';
 import { sectionType, setSectionKeySource } from './sections';
 
@@ -160,7 +162,7 @@ const hero = () => q('.sec-host');
 const hasSetValue = (v: unknown): v is { setValue: (value: string) => void } => typeof v === 'object' && v !== null && 'setValue' in v;
 const hasEditor = (v: unknown): v is { editor: { commands: { clearContent: (emitUpdate: boolean) => void; } } } => typeof v === 'object' && v !== null && 'editor' in v;
 const setTitle = (value: string) => type(q<HTMLInputElement>('.ed-title'), value);
-const type = async (input: HTMLInputElement, value: string) => {
+const type = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   await act(async () => {
     // React skips an input event whose value its tracker already holds.
     input.value = value;
@@ -245,7 +247,7 @@ for (const how of ['close button', 'Escape'] as const) {
 // ---- the popover on the page (#795) ---------------------------------------------------
 
 // A click on a marked field, as the page's edit layer reports it.
-const pageSelect = (key: string, field: string) => fromPage({ type: 'select', key, field, rect: { x: 20, y: 30, width: 90, height: 40 } });
+const pageSelect = (key: string, field: string, click = newToken()) => fromPage({ type: 'select', key, field, rect: { x: 20, y: 30, width: 90, height: 40 }, session: click });
 
 // What the admin sent the page, reloads included.
 let told: unknown[] = [];
@@ -449,7 +451,8 @@ test('expanding and collapsing a card after its preview draft expired draws it f
 // The id the admin gave the last typing it started.
 const session = () => told.flatMap((m) => (typeof m === 'object' && m !== null && 'session' in m ? [m.session] : [])).at(-1);
 let inputs = 0;
-const typed = (text: string, key = 'hero', field = 'heading', id = session() ?? 'a'.repeat(32)) => fromPage({ type: 'input', key, field, text, session: id, n: ++inputs });
+const typed = (text: string, key = 'hero', field = 'heading', id = session() ?? 'a'.repeat(32)) => fromPage({ type: 'input', key, field, text, session: id, n: ++inputs, seen: inputs - 1 });
+const pageStep = (step: string, text: string) => fromPage({ type: 'history', step, from: { session: session(), n: ++inputs, seen: inputs - 1, text } });
 const typingEnds = (id = session()) => fromPage({ type: 'edit-end', key: 'hero', field: 'heading', session: id });
 const heading = () => q<HTMLInputElement>('.sec-host[data-key="hero"] [data-field="heading"]');
 
@@ -529,11 +532,11 @@ test('the shortcut undoes typing on the page from the page, during and after it,
     await pageSelect('hero', 'heading');
     await typed('One');
     await typed('One two');
-    await fromPage({ type: 'history', step: 'undo' });
+    await pageStep('undo', 'One two');
     expect(heading().value).toBe(before);
-    // Typing goes on, so the page gets the text as the answer to its last input.
+    // Typing goes on, so the page gets the text as the answer to its last message.
     expect(told.at(-1)).toMatchObject({ type: 'set-text', text: before, answers: { session: session(), n: inputs } });
-    await fromPage({ type: 'history', step: 'redo' });
+    await pageStep('redo', before);
     expect(heading().value).toBe('One two');
     await typingEnds();
     await fromPage({ type: 'history', step: 'undo' });
@@ -545,6 +548,23 @@ test('the shortcut undoes typing on the page from the page, during and after it,
     await shortcut(document.body, { key: 'y', code: 'KeyY' });
     expect(await shortcut(q('.ed-title'))).toBe(false);
     expect(heading().value).toBe('One two');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('the shortcut leaves a contenteditable control outside the body editor its own undo', async () => {
+  phone(false);
+  const page = await mount('visual');
+  try {
+    await pageSelect('hero', 'heading');
+    await typed('Typed');
+    await typingEnds();
+    const note = document.body.appendChild(document.createElement('div'));
+    note.contentEditable = 'true';
+    const word = note.appendChild(document.createElement('b'));
+    expect(await shortcut(word)).toBe(false);
+    expect(heading().value).toBe('Typed');
   } finally {
     await page.unmount();
   }
@@ -599,3 +619,182 @@ for (const [where, view, small] of [['on a phone', 'visual', true], ['in the for
     }
   });
 }
+
+// ---- the page's own edit layer and the editor, joined (#786) ------------------------------
+
+// Runs the real edit layer in this window as the framed page. Messages wait in
+// a queue each way until the test delivers them, so either side can act first.
+async function joinPage(sections: string) {
+  const toPage: unknown[] = [];
+  const toAdmin: unknown[] = [];
+  const pageWindow = { postMessage: (message: unknown) => void toPage.push(message) };
+  const adminWindow = { postMessage: (message: unknown) => void toAdmin.push(message) };
+  const frame = q<HTMLIFrameElement>('.ed-live-frame');
+  Object.defineProperty(frame, 'contentWindow', { configurable: true, get: () => pageWindow });
+  const site = document.body.appendChild(document.createElement('main'));
+  site.innerHTML = sections;
+  const real = Object.getOwnPropertyDescriptor(window, 'parent');
+  Object.defineProperty(window, 'parent', { configurable: true, value: adminWindow });
+  location.hash = new URL(frame.src).hash;
+  startLiveEdit();
+  if (real) Object.defineProperty(window, 'parent', real);
+  else Reflect.deleteProperty(window, 'parent');
+  const send = async (data: unknown, origin: string, from: unknown) => {
+    const event = new MessageEvent('message', { origin, data });
+    Object.defineProperty(event, 'source', { value: from });
+    await act(async () => void window.dispatchEvent(event));
+  };
+  const admin = async (count = toAdmin.length) => {
+    for (const message of toAdmin.splice(0, count)) await send(message, new URL(PREVIEW).origin, pageWindow);
+    await settle();
+  };
+  const pageGets = async () => {
+    for (const message of toPage.splice(0)) await send(message, location.origin, adminWindow);
+  };
+  const all = async () => {
+    while (toAdmin.length + toPage.length > 0) {
+      await admin();
+      await pageGets();
+    }
+  };
+  const area = () => q('[data-sill-typing]');
+  await all();
+  return {
+    admin,
+    pageGets,
+    all,
+    area,
+    enter: (html: string) => {
+      area().innerHTML = html;
+      area().dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    key: (key: string, init: KeyboardEventInit = {}) => void area().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })),
+    leave: () => send({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false }, location.origin, adminWindow),
+  };
+}
+const HERO = '<section data-sill-section="hero" data-sill-type="sectionHero"><h1 data-sill-field="heading"></h1><p data-sill-field="subheading" data-sill-multiline="true"></p></section>';
+const CTRL_Z = { code: 'KeyZ', ctrlKey: true };
+const typingNow = () => document.querySelector('[data-sill-typing]');
+
+async function joined(run: (page: Awaited<ReturnType<typeof joinPage>>, title: HTMLElement) => Promise<void>) {
+  phone(false);
+  const editor = await mount('visual');
+  try {
+    const page = await joinPage(HERO);
+    await run(page, q('main [data-sill-field="heading"]'));
+    await page.leave();
+  } finally {
+    await editor.unmount();
+  }
+}
+
+test('text typed and ended with Enter before the answer to a second quick click is kept', () =>
+  joined(async (page, title) => {
+    title.click();
+    title.click();
+    await page.admin(1);
+    await page.pageGets();
+    page.enter('Typed');
+    page.key('Enter');
+    await page.all();
+    expect(heading().value).toBe('Typed');
+    expect(title.textContent).toBe('Typed');
+    expect(typingNow()).toBeNull();
+  }));
+
+test('of clicks on one field, another and the first again, the last one starts the typing', () =>
+  joined(async (page, title) => {
+    title.click();
+    q('main [data-sill-field="subheading"]').click();
+    title.click();
+    await page.admin(1);
+    await page.pageGets();
+    // The answer to the first click: typing now would be lost to the later ones.
+    expect(typingNow()).toBeNull();
+    await page.all();
+    page.enter('Typed');
+    page.key('Enter');
+    await page.all();
+    expect(heading().value).toBe('Typed');
+    expect(title.textContent).toBe('Typed');
+    expect(typingNow()).toBeNull();
+  }));
+
+for (const end of ['goes on', 'ends with Enter'] as const) {
+  test(`a key pressed after undo, before the page has the answer, goes into the restored text when typing ${end}`, () =>
+    joined(async (page, title) => {
+      const before = heading().value;
+      title.click();
+      await page.all();
+      page.enter(`${before}B`);
+      await page.all();
+      page.key('z', CTRL_Z);
+      page.enter(`${before}BC`);
+      if (end === 'ends with Enter') page.key('Enter');
+      await page.all();
+      expect(heading().value).toBe(`${before}C`);
+      expect(title.textContent).toBe(`${before}C`);
+      if (end === 'ends with Enter') return;
+      // The page has the answer now, so what it sends next is taken as it is.
+      page.enter(`${before}CD`);
+      await page.all();
+      expect(heading().value).toBe(`${before}CD`);
+      page.key('z', CTRL_Z);
+      await page.all();
+      expect(heading().value).toBe(before);
+      expect(title.textContent).toBe(before);
+    }));
+}
+
+test('undo, a key and undo again, all before the first answer, leave the restored text', () =>
+  joined(async (page, title) => {
+    const before = heading().value;
+    title.click();
+    await page.all();
+    page.enter(`${before}B`);
+    await page.all();
+    page.key('z', CTRL_Z);
+    page.enter(`${before}BC`);
+    page.key('z', CTRL_Z);
+    await page.all();
+    expect(heading().value).toBe(before);
+    expect(title.textContent).toBe(before);
+    page.enter(`${before}D`);
+    await page.all();
+    expect(heading().value).toBe(`${before}D`);
+  }));
+
+test('an undo in the admin is not overridden by a key the page sent just before it', () =>
+  joined(async (page, title) => {
+    const before = heading().value;
+    title.click();
+    await page.all();
+    page.enter(`${before}B`);
+    await page.all();
+    page.enter(`${before}BC`);
+    await click(historyButton('Undo'));
+    await page.all();
+    expect(heading().value).toBe(before);
+    expect(title.textContent).toBe(before);
+  }));
+
+test('several lines typed on the page save the same body as the same lines typed in the form', async () => {
+  const field = () => q<HTMLTextAreaElement>('.sec-host[data-key="hero"] [data-field="subheading"]');
+  phone(false);
+  const form = await mount('form');
+  await type(field(), 'a\n\nb\nc\n');
+  const byForm = await save();
+  await form.unmount();
+  document.body.innerHTML = '';
+  localStorage.clear();
+  await joined(async (page) => {
+    q('main [data-sill-field="subheading"]').click();
+    await page.all();
+    // What Chromium and WebKit leave after a, Enter, Enter, b, a paste of "\nc" and Enter.
+    page.enter('a\n\nb<div>c</div><div><br></div>');
+    page.key('Escape');
+    await page.all();
+    expect(field().value).toBe('a\n\nb\nc\n');
+    expect(await save()).toEqual(byForm);
+  });
+});

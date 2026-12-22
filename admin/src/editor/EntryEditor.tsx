@@ -1027,7 +1027,7 @@ export function EntryEditor({
             typing={{
               allowed: visual && !shortOpen,
               read: (key, field) => bodyEditorRef.current?.readText(key, field) ?? null,
-              write: (key, field, text, session) => bodyEditorRef.current?.writeText(key, field, text, session) ?? null,
+              write: (key, field, text, group) => bodyEditorRef.current?.writeText(key, field, text, group) ?? null,
             }}
             history={visual && session.data && canEditBody(entry, session.data) ? { undo: undoable, redo: redoable, step: (step) => bodyEditorRef.current?.stepHistory(step) } : null}
             onDrawn={(url, input) => {

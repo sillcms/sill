@@ -43,6 +43,26 @@ export function readPageText(block: Json, field: string): string | null {
   return str(at.holder[at.key]);
 }
 
+// How many characters two texts share at the start, and after that at the end.
+function shared(a: readonly string[], b: readonly string[]): { start: number; end: number } {
+  const most = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < most && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < most - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  return { start, end };
+}
+
+/** The change an editor made from one text to another, made to a third text that also came from the first. */
+export function rebased(from: string, to: string, onto: string): string {
+  const [was, typed, now] = [[...from], [...to], [...onto]];
+  const mine = shared(was, typed);
+  const theirs = shared(was, now);
+  // A place in was, as a place in now. Inside what now replaced, it is the end of that.
+  const place = (at: number) => (at < was.length - theirs.end ? Math.min(at, theirs.start) : at + now.length - was.length);
+  return [...now.slice(0, place(mine.start)), ...typed.slice(mine.start, typed.length - mine.end), ...now.slice(place(was.length - mine.end))].join('');
+}
+
 // next with what was inserted into was cut to fit, as an input's maxlength
 // does. A text already over the limit may shrink but not grow.
 function fitted(was: string, next: string, max: number): string {
@@ -50,10 +70,7 @@ function fitted(was: string, next: string, max: number): string {
   const after = [...next];
   const excess = after.length - Math.max(max, before.length);
   if (excess <= 0) return next;
-  let start = 0;
-  while (start < before.length && before[start] === after[start]) start++;
-  let end = 0;
-  while (end < before.length - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  const { start, end } = shared(before, after);
   const tail = after.length - end;
   return [...after.slice(0, Math.max(start, tail - excess)), ...after.slice(tail)].join('');
 }

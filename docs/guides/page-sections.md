@@ -48,7 +48,7 @@ In Visual, a click on any other marked text on the page (a heading, a label, a c
 caret there and you type in place. The form's field changes with each keystroke, and typing in the form changes the page
 the same way, before any redraw. Enter or Escape ends typing and keeps the text; in a multi-line field Enter starts a new line. A paste
 inserts plain text, and a field with a length limit takes no more than that. Ctrl+Z (⌘Z on a Mac), or
-**Undo** in the preview's bar (in a window at least 600 px wide), takes back everything typed since the click in one step, both while you type and after Enter or
+**Undo** in the preview's bar (in a window at least 600 px wide), takes back everything typed since the click (or since the last undo or redo) in one step, both while you type and after Enter or
 Escape; Ctrl+Shift+Z (⌘⇧Z), Ctrl+Y or **Redo** brings it back. The shortcut works with focus on the page or in the editor around
 it. Pressed in one of the form's own fields, it undoes only that field's typing. The history is the body editor's, so a further undo takes
 back the change to the body before that. The section is redrawn only after typing ends. Column text and FAQ answers are

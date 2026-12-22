@@ -26,7 +26,9 @@ export function textHolder(marked: HTMLElement): HTMLElement {
  * The text in an element as the form's field would hold it. Browsers put the
  * lines of a multi-line paste in blocks, and end a line that would otherwise
  * be empty with one extra break to give it height, so each run of text between
- * block edges is a line and its last break is not part of the text.
+ * block edges is a line and its last break is not part of the text. A single
+ * last break is no exception: Chromium and WebKit leave "a\n" after Enter and
+ * Backspace, where a form field holds "a".
  */
 export function readText(el: Element): string {
   const lines: string[] = [];
@@ -86,8 +88,8 @@ function caretFromPoint(x: number, y: number): { node: Node; offset: number } | 
 
 export type TextEditor = {
   el: HTMLElement;
-  /** Shows the admin's text and keeps the caret; waits for an input method to finish its word. */
-  set: (text: string) => void;
+  /** Shows the admin's text and keeps the caret; false while an input method is in the middle of a word, which it leaves alone. */
+  set: (text: string) => boolean;
   stop: () => void;
 };
 
@@ -197,10 +199,12 @@ export function editText(
   return {
     el,
     set(text) {
-      if (composing || readText(el) === text) return;
+      if (composing) return false;
+      if (readText(el) === text) return true;
       const after = afterCaret(el);
       writeText(el, text);
       putCaret(el, (el.textContent?.length ?? 0) - after);
+      return true;
     },
     stop: () => end(false),
   };

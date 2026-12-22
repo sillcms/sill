@@ -210,8 +210,8 @@ export type SectionLayerHandle = {
   // A text field typed on the page; null when the section or field is unknown or may not change.
   readText: (key: string, field: string) => string | null;
   // Stores the page's text and returns what the field now holds, or null when
-  // nothing may change. Writes with one session undo in one step.
-  writeText: (key: string, field: string, text: string, session: string) => string | null;
+  // nothing may change. Consecutive writes with one group undo in one step.
+  writeText: (key: string, field: string, text: string, group: string) => string | null;
 };
 
 export function SectionLayer({
@@ -269,8 +269,8 @@ export function SectionLayer({
   const moving = useRef(false);
   const sections = doc ? sectionsIn(doc) : [];
   const total = sections.length;
-  // The page typing whose first change is already in the undo history.
-  const typedSession = useRef('');
+  // The group of page writes whose first change is already in the undo history.
+  const typedGroup = useRef('');
   const mayEdit = () => canEdit.current && editor.isEditable && !editor.isDestroyed;
 
   // The host of each section by its index among sections.
@@ -393,13 +393,13 @@ export function SectionLayer({
       const at = sectionsIn(editor.state.doc).find((s) => s.block._key === key);
       return at && mayEdit() ? readPageText(at.block, field) : null;
     },
-    writeText(key, field, text, session) {
+    writeText(key, field, text, group) {
       const at = sectionsIn(editor.state.doc).find((s) => s.block._key === key);
       const next = at && mayEdit() ? writePageText(at.block, field, text) : null;
       if (!at || !next) return null;
       if (next.text !== readPageText(at.block, field)) {
-        editor.view.dispatch(typeInSection(editor.state, at.pos, next.block, session, typedSession.current !== session));
-        typedSession.current = session;
+        editor.view.dispatch(typeInSection(editor.state, at.pos, next.block, group, typedGroup.current !== group));
+        typedGroup.current = group;
       }
       return next.text;
     },

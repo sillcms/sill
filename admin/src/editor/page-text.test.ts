@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { pageTexts, readPageText, writePageText } from './page-text';
+import { pageTexts, readPageText, rebased, writePageText } from './page-text';
 
 const cards = { _type: 'sectionCards', _key: 'c', heading: 'Cards', cards: [{ title: 'A', text: 'x', href: '/a' }, { title: 'B' }] };
 const table = {
@@ -42,6 +42,24 @@ test('text past the limit is cut from what was inserted, counted in characters',
   // A text the form already let past the limit can only shrink.
   expect(at('b'.repeat(90), 'b'.repeat(89))).toBe('b'.repeat(89));
   expect(at('b'.repeat(90), 'b'.repeat(91))).toBe('b'.repeat(90));
+});
+
+test('a change made on the text from before an undo is made on the restored text', () => {
+  for (const [from, to, onto, text] of [
+    ['AB', 'ABC', 'A', 'AC'],
+    ['AB', 'XAB', 'A', 'XA'],
+    ['AB', 'A', 'AB', 'A'],
+    // Redo brought B back; the caret was after it.
+    ['A', 'AC', 'AB', 'ABC'],
+    ['one two', 'one 2', 'one', 'one2'],
+    ['one two three', 'One two three', 'one three', 'One three'],
+    ['aa', 'aaa', 'a', 'aa'],
+    ['a😀', 'a😀b', 'a', 'ab'],
+    ['AB', '', 'A', ''],
+    ['AB', 'AB', 'xyz', 'xyz'],
+  ] as const) {
+    expect(rebased(from, to, onto)).toBe(text);
+  }
 });
 
 test('pageTexts lists what the page draws, button texts included', () => {

@@ -4,7 +4,7 @@
 // CSS and this layer cannot change each other, and it stays passive until the
 // admin turns editing on.
 import { editText, readText, textHolder, type TextEditor, TYPING_CSS, writeText } from "./live-edit-text";
-import { adminOriginFrom, type Answers, frameMessage, historyStep, parseAdminMessage, tokenFrom, type Action, type FrameMessage } from "./live-edit-protocol";
+import { adminOriginFrom, type Answers, type Count, frameMessage, historyStep, newSession, parseAdminMessage, tokenFrom, type Action, type FrameMessage } from "./live-edit-protocol";
 
 const SECTION = "[data-sill-section]";
 const FIELD = "[data-sill-field]";
@@ -115,10 +115,11 @@ export function startLiveEdit(): void {
   let selected: string | null = null;
   let hovered: Element | null = null;
   // The field last clicked, named in the status line while its section stays selected.
-  let clicked: { key: string; field: string; marked: HTMLElement; x: number; y: number } | null = null;
+  // session names the click until its answer starts the typing.
+  let clicked: { key: string; field: string; marked: HTMLElement; x: number; y: number; session: string | null } | null = null;
   // The field being typed in on the page.
-  let typing: { key: string; field: string; editor: TextEditor; count: Answers } | null = null;
-  // The newest typing the admin asked for and its last input, kept after the
+  let typing: { key: string; field: string; editor: TextEditor; count: Count } | null = null;
+  // The newest typing and its last message to the admin, kept after the
   // typing ends: a text answering anything older would put back what was typed over.
   let newest: Answers | null = null;
   // The sections this layer made focusable, so turning editing off undoes only that.
@@ -217,12 +218,14 @@ export function startLiveEdit(): void {
   }
 
   function showText(key: string, field: string, text: string, answers?: Answers) {
-    const here = typing?.key === key && typing.field === field ? typing.editor : null;
-    if (answers ? answers.session !== newest?.session || answers.n !== newest.n : here) return;
+    if (answers && (answers.session !== newest?.session || answers.n !== newest.n)) return;
+    // The admin ended this typing itself, with an undo pressed outside the page.
+    if (!answers && typing?.key === key && typing.field === field) typing.editor.stop();
+    const here = typing?.key === key && typing.field === field ? typing : null;
     remember(key, field, text);
     for (const marked of fieldsIn(find(key), field)) {
-      if (here && marked.contains(here.el)) {
-        here.set(text);
+      if (here && marked.contains(here.editor.el)) {
+        if (here.editor.set(text) && answers) here.count.seen = answers.n;
         continue;
       }
       const el = textHolder(marked);
@@ -237,36 +240,24 @@ export function startLiveEdit(): void {
   // element it began on, which the redraw replaces.
   const SWAP_AFTER_TYPING_MS = 500;
 
-  function sendInput(key: string, field: string, text: string, count: Answers) {
+  function sendInput(key: string, field: string, text: string, count: Count) {
     count.n++;
     remember(key, field, text);
     post({ type: "input", key, field, text, ...count });
   }
 
   function startTyping(key: string, field: string, text: string, session: string) {
-    const count: Answers = { session, n: 0 };
-    newest = count;
     const section = find(key);
-    if (!edit || !section || clicked?.key !== key || clicked.field !== field) {
+    // An answer to any click but the last one starts nothing: the admin has
+    // moved on to the later click, or is about to.
+    const marked = edit && section && clicked?.session === session ? (section.contains(clicked.marked) ? clicked.marked : fieldsIn(section, field)[0]) : undefined;
+    if (!section || !clicked || !marked) {
       post({ type: "edit-end", key, field, session });
       return;
     }
-    const marked = section.contains(clicked.marked) ? clicked.marked : fieldsIn(section, field)[0];
-    if (!marked) {
-      post({ type: "edit-end", key, field, session });
-      return;
-    }
-    // Two quick clicks ask for two typings in the field, and the first may
-    // have begun: go on under the new id, with what was typed meanwhile, which
-    // the admin turned down as the older one's.
-    if (typing && marked.contains(typing.editor.el)) {
-      const typed = typing.count.n > 0;
-      typing.count = count;
-      if (typed) sendInput(key, field, readText(typing.editor.el), count);
-      else showText(key, field, text, count);
-      return;
-    }
-    typing?.editor.stop();
+    clicked.session = null;
+    const count: Count = { session, n: 0, seen: 0 };
+    newest = count;
     remember(key, field, text);
     const editor = editText(textHolder(marked), {
       text,
@@ -274,14 +265,18 @@ export function startLiveEdit(): void {
       multiline: marked.hasAttribute("data-sill-multiline"),
       point: clicked,
       onInput(next) {
-        sendInput(key, field, next, typing?.count ?? count);
+        sendInput(key, field, next, count);
         redraw();
       },
-      onHistory: (step) => post({ type: "history", step }),
+      // A step counts as a message of the typing, so an answer to anything
+      // before it is dropped, and the admin can tell what was typed on the text from before it.
+      onHistory(step) {
+        count.n++;
+        post({ type: "history", step, from: { ...count, text: readText(editor.el) } });
+      },
       onEnd(byKey) {
-        const ended = typing?.count ?? count;
         typing = null;
-        post({ type: "edit-end", key, field, session: ended.session });
+        post({ type: "edit-end", key, field, session });
         if (byKey) section.focus({ preventScroll: true });
         setTimeout(() => {
           if (held.delete(key)) void swap(key);
@@ -313,15 +308,20 @@ export function startLiveEdit(): void {
 
   // marked is the clicked field's element; the admin opens its popover beside it.
   function select(section: Element, marked: HTMLElement | null, at = { x: 0, y: 0 }) {
+    // The typing before ends first, so the admin has all of it before the click.
+    typing?.editor.stop();
     const key = keyOf(section);
     const field = marked?.getAttribute("data-sill-field");
-    clicked = marked && field ? { key, field, marked, ...at } : null;
+    // Quick clicks on one field are one click, so the first answer starts the
+    // typing and nothing typed waits for the second.
+    const session = (clicked?.key === key && clicked.field === field && clicked.session) || newSession();
+    clicked = marked && field ? { key, field, marked, ...at, session } : null;
     if (!marked || !field) {
       post({ type: "select", key });
       return;
     }
     const { x, y, width, height } = marked.getBoundingClientRect();
-    post({ type: "select", key, field, rect: { x, y, width, height } });
+    post({ type: "select", key, field, rect: { x, y, width, height }, session });
   }
 
   // A roving tab stop for the menu where the browser has no focusgroup.
