@@ -22,10 +22,17 @@ test("shared entry SEO cases match the web SEO rules", () => {
   }
 });
 
+function fixtureLanguage(l: (typeof cases.llms.languages)[number]): Language {
+  if (l.direction !== "ltr" && l.direction !== "rtl") throw new Error(`invalid language direction "${l.direction}"`);
+  return { code: l.code, url_prefix: l.url_prefix, is_default: l.is_default, direction: l.direction };
+}
+
+test("the fixture builder rejects an invalid language direction", () => {
+  expect(() => fixtureLanguage({ code: "en", url_prefix: "", is_default: true, direction: "sideways" })).toThrow('invalid language direction "sideways"');
+});
+
 test("shared llms.txt cases list the same entries as the renderer", () => {
-  const langs: Language[] = cases.llms.languages.map((l) => ({
-    code: l.code, url_prefix: l.url_prefix, is_default: l.is_default, direction: l.direction === "rtl" ? "rtl" : "ltr",
-  }));
+  const langs: Language[] = cases.llms.languages.map(fixtureLanguage);
   for (const c of cases.llms.cases) {
     const entries: Entry[] = [];
     for (const group of c.entries) {
