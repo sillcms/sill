@@ -24,7 +24,8 @@ const heroCandidate = heroImageSrc(cover?.url || entry.seo.og_image || "", media
 const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
 const dateFormat = new Intl.DateTimeFormat(entry.lang, { dateStyle: "medium" });
 const published = entry.type === "post" && entry.published_at ? new Date(entry.published_at) : null;
-const sections = home ? homeSections(entry.body) : [];
+const reportUnknown = (type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`);
+const sections = home ? homeSections(entry.body, reportUnknown) : [];
 ---
 {home ? (
   <article class="business-home">
@@ -48,12 +49,12 @@ const sections = home ? homeSections(entry.body) : [];
     </section>
     {sections.map((blocks, index) => blocks.length === 1 && blocks[0] && isSection(blocks[0]) ? (
       <div class="business-home-section-inner">
-        <PortableText blocks={blocks} idPrefix={`${index + 1}-`} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />
+        <PortableText blocks={blocks} idPrefix={`${index + 1}-`} onUnknown={reportUnknown} />
       </div>
     ) : (
       <section class="business-home-section">
         <div class="business-home-section-inner">
-          <PortableText blocks={blocks} idPrefix={`${index + 1}-`} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />
+          <PortableText blocks={blocks} idPrefix={`${index + 1}-`} onUnknown={reportUnknown} />
         </div>
       </section>
     ))}
@@ -67,6 +68,6 @@ const sections = home ? homeSections(entry.body) : [];
     {heroSrc && (
       <CmsImage class="business-article-image" src={heroSrc} alt={cover ? cover.alt : entry.title} display={{ width: 1200, height: 630 }} original={knownBox(cover)} placeholder={cover} focal={cover} version={cover?.version} priority />
     )}
-    <PortableText blocks={entry.body} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />
+    <PortableText blocks={entry.body} onUnknown={reportUnknown} />
   </article>
 )}

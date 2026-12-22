@@ -36,6 +36,24 @@ export function sectionHidden(block: PTBlock): boolean {
   return isSection(block) && settingsOf(block).hidden === true;
 }
 
+/** Whether a known section draws any of its own content, before a theme's style runs. */
+export function sectionEmpty(block: PTBlock): boolean {
+  const heading = text(block.heading).trim();
+  switch (block._type) {
+    case "sectionHero":
+    case "sectionCta":
+      return !heading;
+    case "sectionQuote":
+      return !text(block.quote).trim();
+    case "sectionInstall":
+      return installCommands(block).length === 0;
+    case "sectionComparison":
+      return !heading || comparisonTable(block).rows.length === 0;
+    default:
+      return false;
+  }
+}
+
 export function visibleBlocks(blocks: PTBlock[]): PTBlock[] {
   return blocks.filter((block) => !sectionHidden(block));
 }

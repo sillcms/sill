@@ -31,14 +31,21 @@ test("homeSections puts each page section in a part of its own", () => {
   expect(homeSections([text("a"), hero, quote, text("b")])).toEqual([[text("a")], [hero], [quote], [text("b")]]);
 });
 
-test("homeSections keeps an unknown section inside its content part", () => {
-  const text = (value: string) => ({ _type: "block", children: [{ _type: "span" as const, text: value }] });
+test("homeSections leaves unknown sections out and still reports them", () => {
+  const hero = { _type: "sectionHero", heading: "Hi" };
+  const quote = { _type: "sectionQuote", quote: "Q" };
   const future = { _type: "sectionFuture", heading: "Later" };
-  expect(homeSections([text("a"), future, text("b")])).toEqual([[text("a"), future, text("b")]]);
+  const later = { _type: "sectionLater", heading: "Later" };
+  const reported: string[] = [];
+  expect(homeSections([hero, future, later, quote], (type) => reported.push(type))).toEqual([[hero], [quote]]);
+  expect(reported).toEqual(["sectionFuture", "sectionLater"]);
 });
 
-test("homeSections keeps a hidden section inside its content part", () => {
+test("homeSections leaves hidden and empty sections out without splitting text", () => {
   const text = (value: string) => ({ _type: "block", children: [{ _type: "span" as const, text: value }] });
+  const first = text("a");
+  const last = text("b");
   const hidden = { _type: "sectionCta", heading: "Later", settings: { hidden: true } };
-  expect(homeSections([text("a"), hidden, text("b")])).toEqual([[text("a"), hidden, text("b")]]);
+  const empty = { _type: "sectionComparison", heading: "Compare", columns: [{ heading: "Sill" }], rows: [] };
+  expect(homeSections([first, hidden, empty, last])).toEqual([[first, last]]);
 });
