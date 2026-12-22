@@ -136,9 +136,7 @@ const settingsServerKeys = [
   'seo_templates.page.description',
 ] as const;
 
-// The allow-list of fields a server validation error can land on: the fixed
-// keys plus each language's home page, which the API names
-// languages.<code>.home_entry_id.
+// The API names a home-page validation error languages.<code>.home_entry_id.
 export function settingsServerFields(codes: readonly string[]): Path<SettingsFormValues>[] {
   return [...settingsServerKeys, ...codes.map((code): Path<SettingsFormValues> => `languages.${code}.home_entry_id`)];
 }

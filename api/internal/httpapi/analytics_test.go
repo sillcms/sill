@@ -218,7 +218,6 @@ func (s *countingSource) Public(ctx context.Context) (settings.Public, error) {
 	return s.inner.Public(ctx)
 }
 
-// statementCounter counts the SQL statements a pool runs.
 type statementCounter struct{ n atomic.Int64 }
 
 func (c *statementCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
