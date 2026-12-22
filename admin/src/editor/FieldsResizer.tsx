@@ -18,10 +18,12 @@ export function FieldsResizer({
   // The pointer that holds the border, or null when no drag is under way.
   const dragging = useRef<number | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const resizeHost = useRef<HTMLElement | null>(null);
   const end = (pointerId?: number) => {
     if (pointerId !== undefined && dragging.current !== pointerId) return;
     dragging.current = null;
-    barRef.current?.parentElement?.removeAttribute('data-resizing');
+    resizeHost.current?.removeAttribute('data-resizing');
+    resizeHost.current = null;
   };
   const stop = (event: PointerEvent<HTMLDivElement>) => end(event.pointerId);
 
@@ -29,7 +31,11 @@ export function FieldsResizer({
   useEffect(() => {
     const blur = () => end();
     window.addEventListener('blur', blur);
-    return () => window.removeEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('blur', blur);
+      resizeHost.current?.removeAttribute('data-resizing');
+      resizeHost.current = null;
+    };
   }, []);
 
   function move(event: PointerEvent<HTMLDivElement>) {
@@ -62,7 +68,8 @@ export function FieldsResizer({
       onPointerDown={(event) => {
         if (event.button !== 0 || dragging.current !== null) return;
         dragging.current = event.pointerId;
-        event.currentTarget.parentElement?.setAttribute('data-resizing', '');
+        resizeHost.current = event.currentTarget.parentElement;
+        resizeHost.current?.setAttribute('data-resizing', '');
         event.currentTarget.setPointerCapture(event.pointerId);
         event.preventDefault();
       }}

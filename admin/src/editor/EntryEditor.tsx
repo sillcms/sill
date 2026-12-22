@@ -91,6 +91,8 @@ import {
 import './editor.css';
 
 const PHONE = '(max-width: 767px)';
+const RESIZABLE_FORM = '(width >= 1100px)';
+const RESIZABLE_VISUAL = '(width >= 768px)';
 const PANEL_KEY = 'sill.editor.panel';
 
 // Thrown when an action that needs the saved state finds edits it could not save.
@@ -157,6 +159,8 @@ export function EntryEditor({
   // The view chosen on this page, else the one this user last chose.
   const [chosenView, setChosenView] = useState<EditorView | null>(null);
   const visual = livePreviewAllowed && (chosenView ?? readView(session.data?.id)) === 'visual';
+  const paneOpen = (livePreview || visual) && livePreviewAllowed;
+  const fieldsResizable = paneOpen && window.matchMedia(visual ? RESIZABLE_VISUAL : RESIZABLE_FORM).matches;
   // The fields panel's share beside the preview; null keeps the view's default.
   const [fieldsWidth, setFieldsWidth] = useState<number | null>(() => readFieldsWidth());
   // The editor's width, so a narrow window raises the minimum to 160 px.
@@ -171,11 +175,11 @@ export function EntryEditor({
   }, []);
   useEffect(() => {
     edRef.current?.style.setProperty('--ed-fields', `${fieldsShown}%`);
-    if (fieldsWidth !== null && fieldsWidth !== fieldsShown) {
+    if (fieldsResizable && fieldsWidth !== null && fieldsWidth !== fieldsShown) {
       setFieldsWidth(fieldsShown);
       writeFieldsWidth(fieldsShown);
     }
-  }, [fieldsWidth, fieldsShown, visual, livePreview]);
+  }, [fieldsWidth, fieldsShown, fieldsResizable]);
   // The selected page section by its _key, shared by the form, the preview and both views.
   const [selected, setSelected] = useState<string | null>(null);
   // Whether the body editor has a step to undo and one to redo.
@@ -406,7 +410,6 @@ export function EntryEditor({
     };
   }, [entry.id]);
 
-  const paneOpen = (livePreview || visual) && livePreviewAllowed;
   const readInput = () => {
     const values = getValues();
     return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;

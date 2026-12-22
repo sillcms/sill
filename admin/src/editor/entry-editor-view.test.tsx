@@ -109,7 +109,9 @@ afterEach(() => {
 
 function phone(on: boolean) {
   window.matchMedia = (query: string): MediaQueryList => ({
-    matches: on && (query.includes('max-width: 767px') || query.includes('width < 768px') || query.includes('width < 600px')),
+    matches:
+      (on && (query.includes('max-width: 767px') || query.includes('width < 768px') || query.includes('width < 600px'))) ||
+      (!on && (query.includes('width >= 768px') || query.includes('width >= 1100px'))),
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -211,6 +213,41 @@ test('a stored width below the narrow window minimum is raised to the width draw
     expect(localStorage.getItem('sill.editor.fields-width')).toBe('14');
     expect(ed.style.getPropertyValue('--ed-fields')).toBe('14%');
     expect(q('[role="separator"]').getAttribute('aria-valuenow')).toBe('14');
+  } finally {
+    if (realObserver) Object.defineProperty(globalThis, 'ResizeObserver', realObserver);
+    else Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    await page.unmount();
+  }
+});
+
+
+test('a phone minimum does not overwrite the stored desktop width', async () => {
+  phone(true);
+  class FakeResizeObserver {
+    callback: (...args: unknown[]) => void;
+    constructor(callback: (...args: unknown[]) => void) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    fire() {
+      this.callback([], this);
+    }
+  }
+  const observers: FakeResizeObserver[] = [];
+  const realObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: FakeResizeObserver });
+  localStorage.setItem('sill.editor.fields-width', '10');
+  const page = await mount('visual');
+  try {
+    const ed = q('.ed');
+    ed.getBoundingClientRect = () => new DOMRect(0, 0, 390, 800);
+    await act(async () => observers.forEach((observer) => observer.fire()));
+    await settle();
+    expect(ed.style.getPropertyValue('--ed-fields')).toBe('42%');
+    expect(localStorage.getItem('sill.editor.fields-width')).toBe('10');
   } finally {
     if (realObserver) Object.defineProperty(globalThis, 'ResizeObserver', realObserver);
     else Reflect.deleteProperty(globalThis, 'ResizeObserver');

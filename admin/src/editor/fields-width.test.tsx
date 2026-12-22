@@ -150,6 +150,15 @@ describe('FieldsResizer', () => {
     expect(host.hasAttribute('data-resizing')).toBe(false);
   });
 
+
+  test('unmounting the separator during a drag unmarks the editor', () => {
+    const { fire } = mount(false);
+    fire('pointerdown', { clientX: 300, buttons: 1 });
+    expect(host.hasAttribute('data-resizing')).toBe(true);
+    act(() => root.render(null));
+    expect(host.hasAttribute('data-resizing')).toBe(false);
+  });
+
   test('dragging moves the width with the pointer, left panel', () => {
     const { bar, seen, captured, fire } = mount(false);
     fire('pointermove', { clientX: 400, buttons: 0 });
