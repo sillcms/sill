@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"os"
 	"reflect"
@@ -273,27 +274,99 @@ func FuzzValidateWXR(f *testing.F) {
 	f.Add([]byte("not xml"))
 	f.Add([]byte(`<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		if len(data) > 1<<20 {
+		if len(data) > 64<<10 {
 			return
 		}
-		info, err := ValidateWXR(bytes.NewReader(data), MaxWXRBytes)
-		if err == nil {
-			if info.WXRVersion == "" {
-				t.Fatal("accepted WXR has no version")
-			}
-			doc, err := parseWXRImportDocument(bytes.NewReader(data))
-			if err != nil {
-				t.Fatalf("validated WXR fails the import parse: %v", err)
-			}
-			again, err := parseWXRImportDocument(bytes.NewReader(data))
-			if err != nil || !reflect.DeepEqual(doc, again) {
-				t.Fatalf("validated WXR parse is not stable: first %+v err %v, second %+v err %v", doc, err, again, err)
-			}
-			return
+		fuzzCheckWXR(t, data, false)
+		fuzzCheckWXR(t, fuzzGeneratedWXR(data), true)
+	})
+}
+
+func fuzzCheckWXR(t *testing.T, data []byte, mustValidate bool) {
+	t.Helper()
+	info, err := ValidateWXR(bytes.NewReader(data), MaxWXRBytes)
+	if err != nil {
+		if mustValidate {
+			t.Fatalf("generated WXR does not validate: %v", err)
 		}
 		var validation ValidationError
 		if !errors.As(err, &validation) && !errors.Is(err, ErrTooLarge) {
 			t.Fatalf("err %v is neither a safe validation error nor ErrTooLarge", err)
 		}
-	})
+		return
+	}
+	if info.WXRVersion == "" {
+		t.Fatal("accepted WXR has no version")
+	}
+	doc, err := parseWXRImportDocument(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("validated WXR fails the import parse: %v", err)
+	}
+	again, err := parseWXRImportDocument(bytes.NewReader(data))
+	if err != nil || !reflect.DeepEqual(doc, again) {
+		t.Fatalf("validated WXR parse is not stable: first %+v err %v, second %+v err %v", doc, err, again, err)
+	}
+}
+
+// fuzzGeneratedWXR uses arbitrary bytes as field content inside fixed, well-
+// formed XML. Byte-level mutation of a whole XML document almost always makes
+// it invalid before the import parser is reached; this shape keeps fuzzing on
+// the accepted path while the raw input above still covers malformed XML.
+func fuzzGeneratedWXR(data []byte) []byte {
+	parts := bytes.Split(data, []byte{0})
+	part := func(i int, fallback string) string {
+		if i < len(parts) && len(parts[i]) != 0 {
+			return fuzzXMLText(parts[i])
+		}
+		return fallback
+	}
+	items := 1
+	if len(data) != 0 {
+		items += int(data[0] & 3)
+	}
+	var out strings.Builder
+	out.WriteString(`<?xml version="1.0"?><rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>`)
+	fuzzWriteXMLElement(&out, "title", part(1, "Fuzz site"))
+	fuzzWriteXMLElement(&out, "link", part(2, "https://wp.example.test"))
+	fuzzWriteXMLElement(&out, "wp:base_site_url", part(3, "https://wp.example.test"))
+	version := part(4, "1.2")
+	if strings.TrimSpace(version) == "" {
+		version = "1.2"
+	}
+	fuzzWriteXMLElement(&out, "wp:wxr_version", version)
+	out.WriteString("<wp:author>")
+	fuzzWriteXMLElement(&out, "wp:author_id", part(5, "7"))
+	fuzzWriteXMLElement(&out, "wp:author_login", part(6, "author"))
+	fuzzWriteXMLElement(&out, "wp:author_email", part(7, "author@example.test"))
+	out.WriteString("</wp:author>")
+	for i := 0; i < items; i++ {
+		out.WriteString("<item>")
+		fuzzWriteXMLElement(&out, "title", part(8+i, "Post"))
+		fuzzWriteXMLElement(&out, "wp:post_id", part(12+i, "10"))
+		fuzzWriteXMLElement(&out, "wp:post_type", part(16+i, "post"))
+		fuzzWriteXMLElement(&out, "wp:status", part(20+i, "publish"))
+		fuzzWriteXMLElement(&out, "content:encoded", part(24+i, "body"))
+		out.WriteString("<wp:postmeta>")
+		fuzzWriteXMLElement(&out, "wp:meta_key", part(28+i, "_menu_item_type"))
+		fuzzWriteXMLElement(&out, "wp:meta_value", part(32+i, "custom"))
+		out.WriteString("</wp:postmeta>")
+		out.WriteString("</item>")
+	}
+	out.WriteString("</channel></rss>")
+	return []byte(out.String())
+}
+
+func fuzzWriteXMLElement(out *strings.Builder, name, value string) {
+	out.WriteString("<" + name + ">")
+	_ = xml.EscapeText(out, []byte(value))
+	out.WriteString("</" + name + ">")
+}
+
+func fuzzXMLText(data []byte) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' || r >= 0x20 && r < 0xd800 || r > 0xdfff && r <= 0x10ffff {
+			return r
+		}
+		return -1
+	}, strings.ToValidUTF8(string(data), "\ufffd"))
 }
