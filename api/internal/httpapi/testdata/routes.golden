@@ -1,4 +1,4 @@
-GET / 2
+GET / 3
 GET /healthz 1
 GET /readyz 1
 GET /.well-known/oauth-protected-resource 1
@@ -124,7 +124,7 @@ GET /api/v1/admin/health 2
 GET /api/v1/admin/sitemap 2
 GET /api/v1/admin/metrics/summary 2
 GET /api/v1/admin/setup 2
-HEAD / 2
+HEAD / 3
 HEAD /mcp 1
 HEAD /api/public/v1 1
 HEAD /api/public/v1/languages 1
@@ -141,7 +141,7 @@ HEAD /api/public/v1/globals/:lang 1
 HEAD /api/public/v1/openapi.json 1
 HEAD /api/public/v1 1
 HEAD /api/v1/admin 2
-POST / 2
+POST / 3
 POST /oauth/authorize 3
 POST /oauth/token 2
 POST /mcp 1
@@ -181,7 +181,7 @@ POST /api/v1/admin/entries/:id/revisions/:rev/restore 2
 POST /api/v1/admin/entries/:id/draft/publish 2
 POST /api/v1/admin/entries/:id/draft/schedule 2
 POST /api/v1/admin/entries/:id/preview-links 3
-POST /api/v1/admin/media 3
+POST /api/v1/admin/media 4
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
 POST /api/v1/admin/media/folders 2
@@ -204,7 +204,7 @@ POST /api/v1/admin/backups 3
 POST /api/v1/admin/backups/drills 3
 POST /api/v1/admin/backups/:id/restore 2
 POST /api/v1/admin/exports 3
-POST /api/v1/admin/imports/wordpress/wxr 3
+POST /api/v1/admin/imports/wordpress/wxr 4
 POST /api/v1/admin/imports/wordpress/runs/:id/import 2
 POST /api/v1/admin/imports/wordpress/runs/:id/retry 2
 POST /api/v1/admin/webhooks 3
@@ -238,7 +238,7 @@ POST /api/v1/admin/invites/:id/link 2
 POST /api/v1/admin/tokens 3
 POST /api/v1/admin/tokens/:id/rotate 3
 POST /api/v1/admin/setup/dismiss 2
-PUT / 2
+PUT / 3
 PUT /mcp 1
 PUT /api/public/v1 1
 PUT /api/public/v1 1
@@ -256,7 +256,7 @@ PUT /api/v1/admin/entry-views/:id 3
 PUT /api/v1/admin/me/notification-preferences 2
 PUT /api/v1/admin/redirects/:id 2
 PUT /api/v1/admin/entries/:id/live-preview 3
-PUT /api/v1/admin/media/:id/file 2
+PUT /api/v1/admin/media/:id/file 3
 PUT /api/v1/admin/media/:id/translations/:lang 2
 PUT /api/v1/admin/menus/:location/:lang 2
 PUT /api/v1/admin/globals/:id 2
@@ -269,7 +269,7 @@ PUT /api/v1/admin/entries/:id 3
 PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/releases/:id/entries/:entryId 2
 PUT /api/v1/admin/users/:id/role 2
-DELETE / 2
+DELETE / 3
 DELETE /mcp 1
 DELETE /api/public/v1 1
 DELETE /api/public/v1 1
@@ -306,22 +306,22 @@ DELETE /api/v1/admin/users/:id/tokens 2
 DELETE /api/v1/admin/invites/:id 2
 DELETE /api/v1/admin/oauth/grants/:clientID 2
 DELETE /api/v1/admin/tokens/:id 2
-CONNECT / 2
+CONNECT / 3
 CONNECT /mcp 1
 CONNECT /api/public/v1 1
 CONNECT /api/public/v1 1
 CONNECT /api/v1/admin 2
-OPTIONS / 2
+OPTIONS / 3
 OPTIONS /mcp 1
 OPTIONS /api/public/v1 1
 OPTIONS /api/public/v1 1
 OPTIONS /api/v1/admin 2
-TRACE / 2
+TRACE / 3
 TRACE /mcp 1
 TRACE /api/public/v1 1
 TRACE /api/public/v1 1
 TRACE /api/v1/admin 2
-PATCH / 2
+PATCH / 3
 PATCH /mcp 1
 PATCH /api/public/v1 1
 PATCH /api/public/v1 1
@@ -336,7 +336,7 @@ PATCH /api/v1/admin/releases/:id 2
 PATCH /api/v1/admin/deploy-hooks/:name 2
 PATCH /api/v1/admin/users/:id 2
 PATCH /api/v1/admin/tokens/:id 2
-QUERY / 2
+QUERY / 3
 QUERY /mcp 1
 QUERY /api/public/v1 1
 QUERY /api/public/v1 1

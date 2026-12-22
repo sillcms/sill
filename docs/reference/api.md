@@ -54,7 +54,12 @@ Every API response carries `X-Request-Id`. The server reuses the request's heade
 
 | What | Limit | Over it |
 | --- | --- | --- |
+| Request body on every route except the uploads below | 3 MiB, also after decompression | 413 `too_large`; a compressed body that expands past the limit is a 4xx |
 | An entry's `body` on create, save, autosave, restore, duplicate and import, and in the MCP entry tools | 2 MiB of JSON, not counting spaces between tokens | 422 `validation` on `body`. A WordPress import lists the entry in `entry_errors` and carries on |
+| `POST /api/v1/admin/media`, `PUT /api/v1/admin/media/:id/file` | `MEDIA_MAX_MB` (10 MiB) per file | 413 `too_large` |
+| `POST /api/v1/admin/imports/wordpress/wxr` | 64 MiB per file | 413 `too_large` |
+
+An upload is authorized before its body is read, so a caller who may not upload gets the 401 or 403 at once. When most of a refused body is still unsent, the server closes the connection after its answer. A request must arrive within 60 seconds; an allowed upload gets longer, enough for a full-size file at 32 KiB a second.
 
 An entry stored before the body limit existed still loads and stays published. Saving it needs a smaller body.
 

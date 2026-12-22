@@ -31,7 +31,7 @@ func folderQuery(c fiber.Ctx, name string) (set bool, id *uuid.UUID, err error) 
 }
 
 func registerMediaRoutes(adm fiber.Router, d Deps) {
-	adm.Post("/media", auth.Require(auth.CapMediaUpload), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/media", auth.Require(auth.CapMediaUpload), receiveUpload(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		file, err := c.FormFile("file")
 		if err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "file is required")
@@ -249,7 +249,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, item)
 	})
-	adm.Put("/media/:id/file", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+	adm.Put("/media/:id/file", auth.Require(auth.CapMediaUpload), receiveUpload(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
