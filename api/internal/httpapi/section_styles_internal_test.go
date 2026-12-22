@@ -120,3 +120,28 @@ func TestSectionStylesConcurrentFailureIsShared(t *testing.T) {
 		t.Fatalf("renderer reads after the failure = %d, want 2", got)
 	}
 }
+
+// The overlap is a few instructions wide, so the race detector needs many tries.
+func TestSectionStylesHitMayOverlapARefresh(t *testing.T) {
+	const tries = 20000
+	cache := &sectionStylesCache{until: time.Now().Add(time.Hour)}
+	var group sync.WaitGroup
+	group.Go(func() {
+		for range tries {
+			cache.mu.Lock()
+			cache.styles = SectionStyles{Theme: "default", Styles: map[string][]SectionStyle{}}
+			cache.mu.Unlock()
+		}
+	})
+	for range 4 {
+		group.Go(func() {
+			for range tries {
+				if _, err := cache.read(context.Background(), nil, ""); err != nil {
+					t.Errorf("cached read: %v", err)
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+}

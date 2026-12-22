@@ -63,8 +63,9 @@ type sectionStylesFetch struct {
 func (c *sectionStylesCache) read(ctx context.Context, client *http.Client, origin string) (SectionStyles, error) {
 	c.mu.Lock()
 	if now := time.Now(); now.Before(c.until) {
+		styles := c.styles
 		c.mu.Unlock()
-		return c.styles, nil
+		return styles, nil
 	}
 	flight := c.flight
 	if flight == nil {
@@ -86,17 +87,17 @@ func (c *sectionStylesCache) fetch(ctx context.Context, client *http.Client, ori
 	styles, err := fetchSectionStyles(ctx, client, origin)
 	flight.styles = styles
 	flight.err = err
-	close(flight.done)
 
+	// The flight is cleared before its waiters wake, so one that asks again
+	// after a failure starts a new read.
 	c.mu.Lock()
 	if err == nil {
 		c.styles = styles
 		c.until = time.Now().Add(sectionStylesCacheTTL)
 	}
-	if c.flight == flight {
-		c.flight = nil
-	}
+	c.flight = nil
 	c.mu.Unlock()
+	close(flight.done)
 }
 
 func registerSectionStyleRoutes(adm fiber.Router, d Deps) {
