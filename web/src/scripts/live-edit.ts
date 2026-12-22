@@ -68,6 +68,13 @@ const MENU: { action: Action; label: string; d: string }[] = [
   { action: "delete", label: "Delete", d: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" },
 ];
 
+/** The drawing of one section, under a preview address whose own path may or may not end in a slash. */
+export function sectionURL(href: string, key: string): URL {
+  const base = new URL(href);
+  if (!base.pathname.endsWith("/")) base.pathname += "/";
+  return new URL(`section/${encodeURIComponent(key)}/`, base);
+}
+
 export function startLiveEdit(): void {
   const admin = adminOriginFrom(location.hash);
   const token = tokenFrom(location.hash);
@@ -432,9 +439,7 @@ export function startLiveEdit(): void {
   // The newest swap asked for per section; an older answer that arrives late is dropped.
   const swaps = new Map<string, number>();
   let swapCount = 0;
-  // Draws one section again from the server's copy of the draft, in place, so
-  // the page keeps its scroll position and every other node. Anything short of
-  // a section with that key in the answer asks the admin to reload the page.
+  // Swapping in place keeps the page's scroll position and every other node.
   async function swap(key: string) {
     if (typing?.key === key) {
       held.add(key);
@@ -444,7 +449,7 @@ export function startLiveEdit(): void {
     swaps.set(key, ticket);
     let next: Element | undefined;
     try {
-      const response = await fetch(new URL(`section/${encodeURIComponent(key)}/`, location.href), { cache: "no-store", credentials: "omit" });
+      const response = await fetch(sectionURL(location.href, key), { cache: "no-store", credentials: "omit" });
       if (response.ok) {
         const parsed = document.createElement("template");
         parsed.innerHTML = await response.text();

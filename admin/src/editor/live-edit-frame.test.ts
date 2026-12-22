@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import '../test-dom';
 import { afterAll, expect, test } from 'bun:test';
-import { startLiveEdit } from '../../../web/src/scripts/live-edit';
+import { sectionURL, startLiveEdit } from '../../../web/src/scripts/live-edit';
 import { readText } from '../../../web/src/scripts/live-edit-text';
 
 // The page's edit layer (web/src/scripts/live-edit.ts) run in a DOM whose
@@ -52,6 +52,12 @@ async function adminSelect(key: string | null) {
   await frames();
   await frames();
 }
+
+test('a section drawing is under the preview address whether that address ends in a slash or not', () => {
+  expect(sectionURL('https://site.test/preview/lp_token/', 'cards').pathname).toBe('/preview/lp_token/section/cards/');
+  expect(sectionURL('https://site.test/preview/lp_token', 'cards').pathname).toBe('/preview/lp_token/section/cards/');
+  expect(sectionURL('https://site.test/preview/lp_token/#sill-admin=x', 'cards').hash).toBe('');
+});
 
 test('the first section leaves an enabled toolbar button in the tab order', async () => {
   await adminSelect('hero');
@@ -143,6 +149,7 @@ test('a swap redraws that section only: the other sections keep their nodes and 
   const [hero, cards, cta] = [...document.querySelectorAll('[data-sill-section]')];
   window.scrollTo(0, 120);
   const scrolled = window.scrollY;
+  expect(scrolled).toBe(120);
   await withFetch(
     async () => new Response('<link rel="stylesheet" href="/x.css"><section data-sill-section="cards" data-sill-type="sectionCards"><h2>New cards</h2></section>'),
     async (asked) => {

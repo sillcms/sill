@@ -402,8 +402,6 @@ export function LivePreview({
         lastAcceptedRef.current = input;
         setState({ pending: false, error: null });
         reportDrawn(preview.url, input);
-        // A change inside one section redraws only that section; the frame
-        // answers swap-failed when it cannot, and the page reloads then.
         const key = shown && preview.url === urlRef.current && loadedRef.current ? swapKey(shown, input) : null;
         if (key !== null && postToFrame(swapMessage(key))) return;
         if (preview.url !== urlRef.current) {

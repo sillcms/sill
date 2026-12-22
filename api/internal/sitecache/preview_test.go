@@ -62,7 +62,9 @@ func TestPreviewSectionIsRenderedEveryTimeAndNeverShared(t *testing.T) {
 		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "public, s-maxage=60")
-		w.Header().Set("Access-Control-Allow-Origin", "null")
+		if r.Header.Get("Origin") == "null" {
+			w.Header().Set("Access-Control-Allow-Origin", "null")
+		}
 		_, _ = w.Write([]byte("<section>Hero</section>"))
 	}), cache, nil)
 
@@ -79,7 +81,11 @@ func TestPreviewSectionIsRenderedEveryTimeAndNeverShared(t *testing.T) {
 			t.Errorf("Access-Control-Allow-Origin = %q, want the renderer's", got)
 		}
 	}
-	if len(paths) != 2 || paths[0] != path+"/" {
+	status, header, _ := request(t, app, http.MethodGet, path, map[string]string{"Origin": "https://other.example"})
+	if status != http.StatusOK || header.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("GET with another Origin = %d ACAO %q, want 200 with none", status, header.Get("Access-Control-Allow-Origin"))
+	}
+	if len(paths) != 3 || paths[0] != path+"/" {
 		t.Fatalf("renderer asked for %q, want %s/ once per request", paths, path)
 	}
 	if _, ok, _ := cache.Get(t.Context(), path+"/"); ok {
