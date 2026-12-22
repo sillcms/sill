@@ -390,3 +390,62 @@ func TestEmailChangeConfirmationWaitsForInFlightRevocation(t *testing.T) {
 		t.Errorf("email = %q, %v, want %q kept", email, err, u.Email)
 	}
 }
+
+// A reset link mailed to the old address before an email change must not open
+// the account afterwards, or the old mailbox keeps a way in.
+func TestConfirmedEmailChangeEndsOutstandingResetLinks(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	reset, _, err := store.CreateResetToken(ctx, u.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("cd", 32)
+	hash := auth.HashToken(token)
+	if _, err := pool.Exec(ctx, `INSERT INTO email_changes (user_id, new_email, token_hash, expires_at)
+		VALUES ($1, $2, $3, now() + interval '1 hour')`, u.ID, "new-"+u.Email, hash[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ConfirmEmailChange(ctx, token); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if err := store.ResetPassword(ctx, reset, "a brand new password"); !errors.Is(err, auth.ErrInvalidResetToken) {
+		t.Errorf("reset with the old address's link = %v, want ErrInvalidResetToken", err)
+	}
+	if _, _, err := store.CreateResetToken(ctx, "new-"+u.Email); err != nil {
+		t.Errorf("reset link for the new address: %v", err)
+	}
+}
+
+// A reset link for the old address that is being issued while the change
+// commits is refused, because it would be mailed to the old address.
+func TestResetLinkIssuanceWaitsForInFlightEmailChange(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	change, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = change.Rollback(ctx) }()
+	if _, err := change.Exec(ctx, `UPDATE users SET email = $2 WHERE id = $1`, u.ID, "new-"+u.Email); err != nil {
+		t.Fatal(err)
+	}
+	issued := make(chan error, 1)
+	go func() {
+		_, _, err := store.CreateResetToken(ctx, u.Email)
+		issued <- err
+	}()
+	waitForLockWaiter(t, ctx, pool, issued)
+	if err := change.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-issued; !errors.Is(err, auth.ErrNotFound) {
+		t.Errorf("issuance error = %v, want ErrNotFound", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM password_reset_tokens WHERE user_id = $1`, u.ID).Scan(&n); err != nil || n != 0 {
+		t.Errorf("reset links after the change = %d, %v, want 0", n, err)
+	}
+}

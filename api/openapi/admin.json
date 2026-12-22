@@ -6099,7 +6099,7 @@
     "/api/v1/admin/email-change/confirm": {
       "post": {
         "operationId": "confirmEmailChange",
-        "summary": "Confirm an email change with the token from the link; works signed out",
+        "summary": "Confirm an email change with the token from the link; works signed out. Password reset links mailed to the old address stop working",
         "tags": [
           "session"
         ],

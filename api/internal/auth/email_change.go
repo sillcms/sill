@@ -178,7 +178,7 @@ func (s *Store) CancelEmailChange(ctx context.Context, userID uuid.UUID) error {
 }
 
 // ConfirmEmailChange spends a confirmation link and moves the user to the new
-// address.
+// address. Reset links already mailed to the old address stop working.
 func (s *Store) ConfirmEmailChange(ctx context.Context, token string) (User, error) {
 	if !validHex64(token) {
 		return User{}, ErrInvalidEmailChangeToken
@@ -222,6 +222,9 @@ func (s *Store) ConfirmEmailChange(ctx context.Context, token string) (User, err
 			return User{}, err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM email_changes WHERE user_id = $1`, userID); err != nil {
+			return User{}, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
 			return User{}, err
 		}
 		return u, nil

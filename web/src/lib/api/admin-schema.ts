@@ -1601,7 +1601,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm an email change with the token from the link; works signed out */
+        /** Confirm an email change with the token from the link; works signed out. Password reset links mailed to the old address stop working */
         post: operations["confirmEmailChange"];
         delete?: never;
         options?: never;

@@ -347,8 +347,9 @@ func (w *PasswordResetWorker) Work(ctx context.Context, job *river.Job[PasswordR
 		return err
 	}
 	// The token is issued here rather than when the job is queued so its
-	// plaintext is never stored; a retry replaces the link an earlier attempt sent.
-	token, err := issueResetToken(ctx, w.pool, userID)
+	// plaintext is never stored; a retry replaces the link an earlier attempt sent
+	// and reads the address again if it changed in between.
+	token, err := issueResetToken(ctx, w.pool, userID, email)
 	if err != nil {
 		return err
 	}
