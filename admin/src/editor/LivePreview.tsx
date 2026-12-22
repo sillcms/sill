@@ -4,6 +4,7 @@ import { ApiError, errorText } from '../api';
 import type { EntryInput } from '../entries';
 import { sendLivePreview } from '../preview';
 import { IconButton } from '../ui/Button';
+import type { PopoverAnchor } from '../ui/Overlay';
 import { Switch } from '../ui/Choice';
 import { focusModeEscapeOwned } from './focus-mode';
 import { editTextMessage, type FrameRect, frameOrigin, frameSrc, historyStep, type HistoryStep, newToken, parseFrameMessage, reloadMessage, selectMessage, setTextMessage } from './liveEditProtocol';
@@ -110,7 +111,7 @@ export function LivePreview({
   editable: boolean;
   // Runs a select or action from the page; false when the body has no such section.
   // anchor is where the clicked field sits in the window, for a popover beside it.
-  onLiveEdit: (command: LiveEditCommand, anchor: DOMRect | null) => boolean;
+  onLiveEdit: (command: LiveEditCommand, anchor: PopoverAnchor | null) => boolean;
   // The selected section's _key. The editor keeps it, so it outlives the pane.
   selected: string | null;
   onSelect: (key: string | null) => void;
@@ -331,7 +332,9 @@ export function LivePreview({
         return;
       }
     }
-    const anchor = message.type === 'select' && message.rect && frameRef.current ? windowRect(frameRef.current, message.rect, scaleRef.current) : null;
+    const frame = frameRef.current;
+    const rect = message.type === 'select' ? message.rect : undefined;
+    const anchor: PopoverAnchor | null = frame && rect ? { getBoundingClientRect: () => windowRect(frame, rect, scaleRef.current) } : null;
     if (!editing || !onLiveEdit(message, anchor)) return;
     if (message.type === 'select') {
       selectedRef.current = message.key;

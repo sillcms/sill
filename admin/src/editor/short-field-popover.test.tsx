@@ -11,7 +11,13 @@ test('another field opened while the popover is still on screen shows its own te
   const root = createRoot(host);
   const show = (edit: ShortEdit) =>
     act(async () => root.render(<ShortFieldPopover edit={edit} open onSave={() => true} onClose={() => {}} returnFocus={() => null} />));
-  const button = (opened: number, key: string, text: string): ShortEdit => ({ opened, key, field: 'button.text', value: { kind: 'button', text, href: '/' }, anchor: new DOMRect(0, 0, 10, 10) });
+  const button = (opened: number, key: string, text: string): ShortEdit => ({
+    opened,
+    key,
+    field: 'button.text',
+    value: { kind: 'button', text, href: '/' },
+    anchor: { getBoundingClientRect: () => new DOMRect(0, 0, 10, 10) },
+  });
   const text = () => document.querySelector<HTMLInputElement>('.ed-short input[name="text"]')?.value;
   try {
     await show(button(1, 'first', 'Join'));

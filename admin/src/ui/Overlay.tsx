@@ -108,6 +108,9 @@ export function Popover({
   );
 }
 
+// The place an anchored form follows, measured anew whenever it is positioned.
+export type PopoverAnchor = { getBoundingClientRect: () => DOMRect };
+
 // A small form beside a point on the page that no trigger element marks, such
 // as a field inside the live preview's frame. It is modal: its backdrop covers
 // the frame, which would otherwise swallow the press outside that closes it.
@@ -124,7 +127,7 @@ export function AnchoredPopover({
   open: boolean;
   onClose: () => void;
   title: string;
-  anchor: DOMRect;
+  anchor: PopoverAnchor;
   finalFocus: () => HTMLElement | null;
   className?: string;
   positionerClassName?: string;
@@ -141,13 +144,13 @@ export function AnchoredPopover({
       <BasePopover.Portal>
         <BasePopover.Positioner
           className={positionerClassName}
-          anchor={{ getBoundingClientRect: () => anchor }}
+          anchor={anchor}
           positionMethod="fixed"
           sideOffset={6}
           align="start"
           collisionPadding={8}
           // An anchor that fills the window leaves no free side; shifting lays the form over it.
-          collisionAvoidance={anchor.height > window.innerHeight / 2 ? { side: 'shift', align: 'shift' } : { side: 'flip', align: 'shift' }}
+          collisionAvoidance={anchor.getBoundingClientRect().height > window.innerHeight / 2 ? { side: 'shift', align: 'shift' } : { side: 'flip', align: 'shift' }}
         >
           {/* As in Dialog, a submit here must not reach an enclosing form through React's tree. */}
           <BasePopover.Popup className={cx('ui-pop', className)} onSubmit={(e) => e.stopPropagation()} finalFocus={finalFocus}>

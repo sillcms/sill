@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { EntryInput } from '../entries';
 import { installEditorKeys } from './focus-mode';
+import type { PopoverAnchor } from '../ui/Overlay';
 import { LivePreview, type PageTyping } from './LivePreview';
 import type { Json } from './sections';
 import { panelOpenChange } from './SidePanel';
@@ -157,7 +158,7 @@ function wireFrame() {
 const draft = (title: string): EntryInput => ({ type: 'page', slug: 'about', lang: 'en', title });
 
 const NO_TYPING: PageTyping = { allowed: false, read: () => null, write: () => null };
-async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown, anchor: DOMRect | null) => boolean; selected?: string; body?: Json[]; typing?: PageTyping } = { editable: false, onLiveEdit: () => false }) {
+async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown, anchor: PopoverAnchor | null) => boolean; selected?: string; body?: Json[]; typing?: PageTyping } = { editable: false, onLiveEdit: () => false }) {
   await act(async () => {
     root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} selected={edit.selected ?? null} onSelect={() => {}} onDrawn={() => {}} body={edit.body ?? []} typing={edit.typing ?? NO_TYPING} />);
     await flush();
@@ -372,7 +373,7 @@ test('the desktop page scales to the width left for it, and a click rect scales 
   const observerBefore = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
   Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: FakeResizeObserver });
   try {
-    const anchors: (DOMRect | null)[] = [];
+    const anchors: (PopoverAnchor | null)[] = [];
     await render(() => draft('v1'), 0, {
       editable: true,
       onLiveEdit: (_c, anchor) => {
@@ -401,7 +402,18 @@ test('the desktop page scales to the width left for it, and a click rect scales 
     await fromFrame(ready);
     await fromFrame({ ...select, rect: { x: 20, y: 30, width: 90, height: 40 } });
     const anchor = anchors.at(-1);
-    expect([anchor?.x, anchor?.y, anchor?.width, anchor?.height]).toEqual([110, 115, 45, 20]);
+    if (!anchor) throw new Error('no anchor');
+    const measured = () => {
+      const rect = anchor.getBoundingClientRect();
+      return [rect.x, rect.y, rect.width, rect.height];
+    };
+    expect(measured()).toEqual([110, 115, 45, 20]);
+    Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 320 });
+    await act(async () => {
+      for (const observer of observers) observer.fire();
+      await flush();
+    });
+    expect(measured()).toEqual([105, 107.5, 22.5, 10]);
   } finally {
     if (observerBefore) Object.defineProperty(globalThis, 'ResizeObserver', observerBefore);
     else Reflect.deleteProperty(globalThis, 'ResizeObserver');
