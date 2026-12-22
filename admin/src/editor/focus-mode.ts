@@ -9,8 +9,9 @@ type EditorKeyActions = {
 };
 
 // The shortcut listener stays in the capture phase so Ctrl/Cmd+Shift+F works
-// before a control's own binding; Escape waits for the bubble phase so a menu,
-// dialog or editor control that owns the key can handle it first.
+// before a control's own binding. Escape's answer waits for the bubble phase to
+// finish: another window listener can run either before or after this one, and
+// a menu, dialog or editor control that owns the key prevents it first.
 export function installEditorKeys(actions: EditorKeyActions): () => void {
   function shortcut(event: KeyboardEvent) {
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
@@ -20,8 +21,11 @@ export function installEditorKeys(actions: EditorKeyActions): () => void {
   }
   function keys(event: KeyboardEvent) {
     if (event.key === 'Escape' && actions.focusMode() && !focusModeEscapeOwned(event)) {
-      event.preventDefault();
-      actions.toggleFocusMode(false);
+      queueMicrotask(() => {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        actions.toggleFocusMode(false);
+      });
       return;
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {

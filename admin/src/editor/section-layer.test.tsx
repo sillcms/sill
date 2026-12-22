@@ -192,6 +192,7 @@ test('Escape in the body text with no control open leaves focus mode', async () 
   await act(async () => {
     editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
   });
+  await settle();
   expect(exits).toEqual([false]);
 });
 

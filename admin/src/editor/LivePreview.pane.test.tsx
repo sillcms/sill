@@ -5,6 +5,7 @@ import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { EntryInput } from '../entries';
+import { installEditorKeys } from './focus-mode';
 import { LivePreview, type PageTyping } from './LivePreview';
 import type { Json } from './sections';
 import { panelOpenChange } from './SidePanel';
@@ -504,6 +505,21 @@ test('Escape in the admin clears the page selection', async () => {
   await fromFrame(select);
   await press(document.body, escape());
   expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+});
+
+test('Escape that clears the page selection does not also leave focus mode', async () => {
+  const focusMode: boolean[] = [];
+  const stop = installEditorKeys({ focusMode: () => true, toggleFocusMode: (next) => focusMode.push(next ?? true), save: () => {} });
+  try {
+    await openEditable(true);
+    await fromFrame(ready);
+    await fromFrame(select);
+    await press(document.body, escape());
+    expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: true });
+    expect(focusMode).toEqual([]);
+  } finally {
+    stop();
+  }
 });
 
 test('Escape does not clear the page selection when a dialog or a control already took it', async () => {

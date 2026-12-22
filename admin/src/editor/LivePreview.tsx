@@ -199,6 +199,7 @@ export function LivePreview({
   // page's selection, unless a dialog, menu or control already took the key.
   const clearSelection = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !editing || selectedRef.current === null || focusModeEscapeOwned(event)) return;
+    event.preventDefault();
     selectedRef.current = null;
     tellFrame();
     onSelect(null);

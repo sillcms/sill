@@ -73,11 +73,12 @@ test('Escape inside a dialog or open menu does not exit focus mode', () => {
   expect(focusModeEscapeOwned(event)).toBe(false);
 });
 
-test('an unowned Escape exits focus mode and Ctrl+Shift+F toggles it', () => {
+test('an unowned Escape exits focus mode and Ctrl+Shift+F toggles it', async () => {
   const toggles: Array<boolean | undefined> = [];
   const stop = installEditorKeys({ focusMode: () => true, toggleFocusMode: (next) => toggles.push(next), save: () => {} });
 
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await Promise.resolve();
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
 
   expect(toggles).toEqual([false, undefined]);
