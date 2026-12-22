@@ -519,8 +519,8 @@ func TestSetEntryTermsRejectsTooManyAndUnknownIDs(t *testing.T) {
 }
 
 // The handler authorises on a read outside the write transaction, so an editor
-// can publish between that check and the write; the store must re-check.
-func TestSetEntryTermsAfterEditorPublishIsRefused(t *testing.T) {
+// can publish while the write waits for the row: the committed state decides.
+func TestSetEntryTermsDuringEditorPublishIsRefused(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}
 	contentStore, termStore := content.NewStore(pool, notify), terms.NewStore(pool, notify)
@@ -537,12 +537,12 @@ func TestSetEntryTermsAfterEditorPublishIsRefused(t *testing.T) {
 	if err := termStore.SetEntryTermsBy(ctx, entry.ID, []uuid.UUID{term.ID}, "", contributor); err != nil {
 		t.Fatalf("contributor sets the terms of their own draft: %v", err)
 	}
-	if _, err := contentStore.SetStatus(ctx, entry.ID, "published"); err != nil {
-		t.Fatal(err)
-	}
 	calls := len(notify.Calls())
-	if err := termStore.SetEntryTermsBy(ctx, entry.ID, []uuid.UUID{}, "", contributor); !errors.Is(err, content.ErrForbidden) {
-		t.Errorf("set terms after the publish = %v, want content.ErrForbidden", err)
+	err = testdb.ChangeDuring(t, pool, func() error {
+		return termStore.SetEntryTermsBy(ctx, entry.ID, []uuid.UUID{}, "", contributor)
+	}, `UPDATE entries SET status = 'published', published_at = now() WHERE id = $1`, entry.ID)
+	if !errors.Is(err, content.ErrForbidden) {
+		t.Errorf("set terms during the publish = %v, want content.ErrForbidden", err)
 	}
 	list, err := termStore.EntryTerms(ctx, entry.ID)
 	if err != nil || len(list) != 1 || list[0].ID != term.ID {
