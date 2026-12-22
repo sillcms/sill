@@ -12,7 +12,8 @@ import { preferencesQuery } from '../preferences';
 import type { PTObject } from '../pt/convert';
 import { startLiveEdit } from '../../../web/src/scripts/live-edit';
 import { SlotContext } from '../shell/Shell';
-import { capabilitiesFor, editsOwnPublished } from '../test-capabilities';
+import { capabilitiesFor, editsOwnPublished, withoutPublishing } from '../test-capabilities';
+import { SAVE_REFUSED } from '../entry-save';
 import { EntryEditor } from './EntryEditor';
 import { newToken } from './liveEditProtocol';
 import { sectionStylesQuery } from './section-styles';
@@ -95,6 +96,13 @@ beforeEach(() => {
         saves.push(sent.body);
         return Response.json({ data: { ...entry, body: sent.body, version: 2 } });
       }
+      if (url.pathname.endsWith('/entries/e1/terms')) {
+        return Response.json({ data: [{ id: 't1', taxonomy: 'tag', name: 'News', slug: 'news', lang: 'en' }], version: 'v1' });
+      }
+      if (url.pathname.endsWith('/entries/e1/revisions')) {
+        return Response.json({ data: [{ id: 'r1', title: 'Old', status: 'draft', created_at: '2026-12-01T09:00:00Z' }] });
+      }
+      if (url.pathname.endsWith('/revisions/r1')) return Response.json({ data: { id: 'r1', title: 'Old', body: [] } });
       return Response.json({ data: [] });
     },
     { preconnect: realFetch.preconnect },
@@ -124,10 +132,10 @@ function phone(on: boolean) {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry) {
-  localStorage.setItem(`sill.editor.view.${me.id}`, view);
+async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me) {
+  localStorage.setItem(`sill.editor.view.${who.id}`, view);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(sessionQuery.queryKey, me);
+  client.setQueryData(sessionQuery.queryKey, who);
   client.setQueryData(preferencesQuery.queryKey, {});
   client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [] });
   client.setQueryData(sectionStylesQuery.queryKey, { theme: 'business', styles: {} });
@@ -1020,4 +1028,83 @@ test('several lines typed on the page save the same body as the same lines typed
     expect(field().value).toBe('a\n\nb\nc\n');
     expect(await save()).toEqual(byForm);
   });
+});
+
+const scheduled: Entry = { ...entry, author_id: 'u1', status: 'scheduled', publish_at: '2027-01-18T09:00:00Z' };
+const withdrawn: Profile = { ...me, role: 'author', can_publish: false, ...withoutPublishing('author') };
+
+// A control is off when it is read-only, or it or a fieldset around it is disabled.
+const off = (sel: string) => q(sel).matches(':disabled, textarea[readonly]') || q(sel).closest('fieldset[disabled]') !== null;
+const button = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith(name));
+const need = (name: string) => {
+  const found = button(name);
+  if (!found) throw new Error(`no button ${name}`);
+  return found;
+};
+const pressSave = async () => {
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })));
+  await settle();
+};
+const openRevision = async () => {
+  await click(need('History'));
+  await click(q('.ed-rev'));
+};
+const WRITABLE = ['.ed-title', '#slug', '#seo-title-input', '#seo-description', '#seo-robots', '.ui-sw'];
+
+test('a scheduled entry the user may not publish is read-only as a whole', async () => {
+  phone(false);
+  const page = await mount('visual', scheduled, withdrawn);
+  try {
+    for (const sel of WRITABLE) expect([sel, off(sel)]).toEqual([sel, true]);
+    for (const name of ['Choose from media', 'Remove News', 'Add a tag', 'Add a category']) {
+      const control = button(name);
+      expect([name, !control || control.matches(':disabled') || control.closest('fieldset[disabled]') !== null]).toEqual([name, true]);
+    }
+    // The stored choice of the Visual view does not apply.
+    expect(q('.ed').getAttribute('data-view')).toBeNull();
+    expect(document.querySelector('.ed-view-btn')).toBeNull();
+    expect(q('.ed .pt-editor').getAttribute('contenteditable')).toBe('false');
+    expect(document.body.textContent?.split(SAVE_REFUSED).length).toBe(2);
+
+    // The switch is no form control: a browser still clicks it inside a disabled
+    // fieldset, which happy-dom does not show, so it has to be disabled itself.
+    expect(q('.ui-sw').getAttribute('aria-disabled')).toBe('true');
+
+    await pressSave();
+    expect(saves).toEqual([]);
+
+    await click(need('More actions'));
+    expect(button('Save a revision')).toBeUndefined();
+    for (const name of ['Preview', 'Comments', 'History', 'Move to trash']) expect([name, !!button(name)]).toEqual([name, true]);
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+
+    await openRevision();
+    expect(document.querySelector('.revision-diff .diff')).not.toBeNull();
+    expect(button('Restore this revision')).toBeUndefined();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a publisher edits a scheduled entry as before', async () => {
+  phone(false);
+  const page = await mount('form', scheduled);
+  try {
+    for (const sel of WRITABLE) expect([sel, off(sel)]).toEqual([sel, false]);
+    expect(off('[aria-label="Remove News"]')).toBe(false);
+    expect(document.querySelector('.ed-view-btn')).not.toBeNull();
+    expect(document.body.textContent).not.toContain(SAVE_REFUSED);
+
+    await click(need('More actions'));
+    expect(button('Save a revision')).toBeDefined();
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await openRevision();
+    expect(button('Restore this revision')).toBeDefined();
+
+    await pressSave();
+    expect(saves).toHaveLength(1);
+  } finally {
+    await page.unmount();
+  }
 });

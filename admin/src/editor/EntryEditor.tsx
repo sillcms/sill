@@ -35,7 +35,7 @@ import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
 import { scheduleTimeZone } from '../calendar';
 import { cancelScheduledDraft, discardDraft, type Entry, type EntryInput, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
-import { StaleVersionError, supportsVersions } from '../entry-save';
+import { SAVE_REFUSED, StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
@@ -128,6 +128,9 @@ export function EntryEditor({
   const preferences = useSuspenseQuery(preferencesQuery);
   const site = useQuery(siteQuery);
   const publisher = session.data ? canPublish(entry, session.data) : false;
+  // The one rule behind every control that changes the entry: where the API
+  // would refuse the write, the editor is read-only.
+  const readOnly = !(session.data && canEditBody(entry, session.data));
   const livePreviewAllowed = session.data ? canLivePreview(entry, session.data) : false;
   const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
   const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
@@ -158,7 +161,8 @@ export function EntryEditor({
   const [livePreview, setLivePreview] = useState(startLivePreview);
   // The view chosen on this page, else the one this user last chose.
   const [chosenView, setChosenView] = useState<EditorView | null>(null);
-  const visual = livePreviewAllowed && (chosenView ?? readView(session.data?.id)) === 'visual';
+  const visualAllowed = livePreviewAllowed && !readOnly;
+  const visual = visualAllowed && (chosenView ?? readView(session.data?.id)) === 'visual';
   const paneOpen = (livePreview || visual) && livePreviewAllowed;
   const fieldsResizable = paneOpen && window.matchMedia(visual ? RESIZABLE_VISUAL : RESIZABLE_FORM).matches;
   // The fields panel's share beside the preview; null keeps the view's default.
@@ -239,9 +243,11 @@ export function EntryEditor({
   // The saver lives as long as the editor and outlives it by one flush, so it
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
+  const readOnlyRef = useRef(readOnly);
   useEffect(() => {
     entryRef.current = entry;
-  }, [entry]);
+    readOnlyRef.current = readOnly;
+  }, [entry, readOnly]);
   // The saver holds the version this editor last wrote or loaded. A background
   // refetch of the entry must not move it, or a save would overwrite someone
   // else's change.
@@ -249,7 +255,9 @@ export function EntryEditor({
     createEntrySaver<EntryFormValues>({
       id: entry.id,
       version: entry.version,
+      // Autosave, Ctrl+S and the save before another action all come here.
       read: (autosave) => {
+        if (readOnlyRef.current) return null;
         const values = getValues();
         if (autosave && !EntryFormSchema.safeParse(values).success) return null;
         return { input: toInput(entryRef.current, values), sent: values };
@@ -687,9 +695,11 @@ export function EntryEditor({
         </IconButton>
       }
     >
-      <MenuItem icon={<Save size={16} />} shortcut="⌘S" onClick={() => void saveNow()} disabled={conflict}>
-        Save a revision
-      </MenuItem>
+      {!readOnly && (
+        <MenuItem icon={<Save size={16} />} shortcut="⌘S" onClick={() => void saveNow()} disabled={conflict}>
+          Save a revision
+        </MenuItem>
+      )}
       <MenuItem icon={<Eye size={16} />} onClick={openPreview} disabled={conflict || preview.isPending}>
         Preview
       </MenuItem>
@@ -798,7 +808,7 @@ export function EntryEditor({
           <Eye size={16} aria-hidden />
           <span className="ed-top-label">Preview</span>
         </Button>
-        {livePreviewAllowed && (
+        {visualAllowed && (
           <Button className="ed-view-btn" aria-pressed={visual} onClick={() => chooseView(visual ? 'form' : 'visual')}>
             <MousePointerClick size={16} aria-hidden />
             <span className="ed-top-label">Visual</span>
@@ -895,6 +905,7 @@ export function EntryEditor({
                 <p>{entry.review_note}</p>
               </section>
             )}
+            {readOnly && entry.status === 'scheduled' && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
             <ScheduledChange
               entry={entry}
               timeZone={timeZone}
@@ -908,6 +919,7 @@ export function EntryEditor({
               rows={1}
               placeholder="Title"
               aria-label="Title"
+              readOnly={readOnly}
               {...register('title', {
                 onChange: (e) => {
                   const next = slugify(e.target.value);
@@ -931,6 +943,7 @@ export function EntryEditor({
             )}
             <Details
               entry={entry}
+              readOnly={readOnly}
               slugHelp={slugFollows ? 'Follows the title until you edit it.' : 'Part of the page address.'}
               onSlugEdit={() => setSlugFollows(false)}
               onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
@@ -963,7 +976,7 @@ export function EntryEditor({
                 setActiveThread(id);
                 showPanel('comments');
               }}
-              editable={session.data ? canEditBody(entry, session.data) : false}
+              editable={!readOnly}
               selected={selected}
               onSelect={select}
               // A closed preview's draft expires, and its samples with it.
@@ -1011,7 +1024,7 @@ export function EntryEditor({
             changes={changes}
             read={readInput}
             onClose={() => (visual ? chooseView('form') : setLivePreview(false))}
-            editable={session.data ? canEditBody(entry, session.data) : false}
+            editable={!readOnly}
             onLiveEdit={(command, anchor) => {
               // The popover holds unsaved text for one field, so nothing on
               // the page may replace it or change the body until it closes.
@@ -1042,7 +1055,7 @@ export function EntryEditor({
               read: (key, field) => bodyEditorRef.current?.readText(key, field) ?? null,
               write: (key, field, text, group) => bodyEditorRef.current?.writeText(key, field, text, group) ?? null,
             }}
-            history={visual && session.data && canEditBody(entry, session.data) ? { undo: undoable, redo: redoable, step: (step) => bodyEditorRef.current?.stepHistory(step) } : null}
+            history={visual ? { undo: undoable, redo: redoable, step: (step) => bodyEditorRef.current?.stepHistory(step) } : null}
             onDrawn={(url, input) => {
               setPreviewUrl(url);
               onDrawn(url, input);
@@ -1065,6 +1078,7 @@ export function EntryEditor({
 
         <SidePanel
           entry={entry}
+          readOnly={readOnly}
           pickedCover={pickedCover}
           tab={tab}
           onTab={setTab}
