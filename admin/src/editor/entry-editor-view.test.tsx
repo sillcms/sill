@@ -177,6 +177,44 @@ const selectHero = async () => {
   await settle();
 };
 
+test('a stored width below the narrow window minimum is raised to the width drawn', async () => {
+  phone(false);
+  class FakeResizeObserver {
+    callback: (...args: unknown[]) => void;
+    element: Element | null = null;
+    constructor(callback: (...args: unknown[]) => void) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe(element: Element) {
+      this.element = element;
+    }
+    unobserve() {}
+    disconnect() {}
+    fire() {
+      this.callback([], this);
+    }
+  }
+  const observers: FakeResizeObserver[] = [];
+  const realObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: FakeResizeObserver });
+  localStorage.setItem('sill.editor.fields-width', '10');
+  const page = await mount('visual');
+  try {
+    const ed = q('.ed');
+    ed.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 800);
+    await act(async () => observers.forEach((observer) => observer.fire()));
+    await settle();
+    expect(localStorage.getItem('sill.editor.fields-width')).toBe('14');
+    expect(ed.style.getPropertyValue('--ed-fields')).toBe('14%');
+    expect(q('[role="separator"]').getAttribute('aria-valuenow')).toBe('14');
+  } finally {
+    if (realObserver) Object.defineProperty(globalThis, 'ResizeObserver', realObserver);
+    else Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    await page.unmount();
+  }
+});
+
 test('the form picker draws each choice from a private preview address while the preview pane is closed', async () => {
   phone(false);
   const page = await mount('form');

@@ -29,15 +29,23 @@ export function shownFields(percent: number, width: number): number {
   return clampFields(percent, minFieldsFor(width));
 }
 
-export function readFieldsWidth(storage: Pick<Storage, 'getItem'> = localStorage): number | null {
-  const raw = storage.getItem(KEY);
-  const value = raw === null ? NaN : Number(raw);
-  return Number.isFinite(value) ? clampFields(value) : null;
+export function readFieldsWidth(storage?: Pick<Storage, 'getItem'>): number | null {
+  try {
+    const raw = (storage ?? localStorage).getItem(KEY);
+    const value = raw === null ? NaN : Number(raw);
+    return Number.isFinite(value) ? clampFields(value) : null;
+  } catch {
+    return null;
+  }
 }
 
-export function writeFieldsWidth(percent: number | null, storage: Pick<Storage, 'setItem' | 'removeItem'> = localStorage) {
-  if (percent === null) storage.removeItem(KEY);
-  else storage.setItem(KEY, String(clampFields(percent)));
+export function writeFieldsWidth(percent: number | null, storage?: Pick<Storage, 'setItem' | 'removeItem'>) {
+  try {
+    if (percent === null) (storage ?? localStorage).removeItem(KEY);
+    else (storage ?? localStorage).setItem(KEY, String(clampFields(percent)));
+  } catch {
+    // The width still applies to this open editor; remembering it is optional.
+  }
 }
 
 // The fields panel's share for a pointer at x. In the Form view the panel is

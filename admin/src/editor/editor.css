@@ -2236,11 +2236,6 @@ button.ed-seo-check:focus-visible {
   background: transparent;
 }
 
-.ed[data-live] .ed-live,
-.ed[data-view='visual'] .ed-live {
-  min-inline-size: 240px;
-}
-
 .ed-resize:is(:hover, :focus-visible, :active) {
   background: var(--ring);
 }
@@ -2258,11 +2253,19 @@ button.ed-seo-check:focus-visible {
   .ed[data-live] .ed-resize {
     display: block;
   }
+
+  .ed[data-live] .ed-live {
+    min-inline-size: 240px;
+  }
 }
 
 @media (width >= 768px) {
   .ed[data-view='visual'] .ed-resize {
     display: block;
+  }
+
+  .ed[data-view='visual'] .ed-live {
+    min-inline-size: 240px;
   }
 
   .ed[data-view='visual'] .ed-main {

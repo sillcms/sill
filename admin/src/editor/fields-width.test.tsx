@@ -54,6 +54,24 @@ describe('fields width', () => {
     expect(readFieldsWidth(storage)).toBeNull();
     expect(clampFields(500)).toBe(60);
   });
+  test('storage that throws is optional', () => {
+    const storage = {
+      getItem: () => {
+        throw new Error('off');
+      },
+      setItem: () => {
+        throw new Error('full');
+      },
+      removeItem: () => {
+        throw new Error('off');
+      },
+    };
+    expect(readFieldsWidth(storage)).toBeNull();
+    expect(() => {
+      writeFieldsWidth(30, storage);
+      writeFieldsWidth(null, storage);
+    }).not.toThrow();
+  });
 });
 
 describe('FieldsResizer', () => {
@@ -82,6 +100,7 @@ describe('FieldsResizer', () => {
     expect(bar.getAttribute('aria-orientation')).toBe('vertical');
     expect(bar.tabIndex).toBe(0);
     expect(bar.getAttribute('aria-valuenow')).toBe('30');
+    expect(bar.getAttribute('aria-valuetext')).toBe('30% of the editor');
     act(() => void bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })));
     expect(bar.getAttribute('aria-valuenow')).toBe('28');
     act(() => void bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })));
@@ -214,10 +233,19 @@ describe('FieldsResizer', () => {
     }
   });
 
-  test('a move from another pointer does not drag', () => {
-    const { seen, fire } = mount(false);
+  test('another pointer neither starts nor ends the active drag', () => {
+    const { seen, captured, fire } = mount(false);
     fire('pointerdown', { clientX: 300, buttons: 1 });
     fire('pointermove', { clientX: 400, buttons: 1, pointerId: 9 });
-    expect(seen).toEqual([]);
+    fire('pointerdown', { clientX: 900, buttons: 1, pointerId: 9 });
+    expect(captured).toEqual(['set7']);
+    for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      fire(end, { clientX: 500, buttons: 0, pointerId: 9 });
+      fire('pointermove', { clientX: 500, buttons: 1 });
+    }
+    expect(seen).toEqual([50, 50, 50]);
+    fire('pointerup', { clientX: 500, buttons: 0 });
+    fire('pointermove', { clientX: 600, buttons: 1 });
+    expect(seen).toEqual([50, 50, 50]);
   });
 });

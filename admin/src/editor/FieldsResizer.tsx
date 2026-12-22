@@ -1,7 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
 import { MAX_FIELDS, MIN_FIELDS, fieldsFromKey, fieldsFromPointer } from './fields-width';
 
-// The border between the fields panel and the preview, a separator that moves.
 export function FieldsResizer({
   value,
   min = MIN_FIELDS,
@@ -18,20 +17,23 @@ export function FieldsResizer({
 }) {
   // The pointer that holds the border, or null when no drag is under way.
   const dragging = useRef<number | null>(null);
-  const stop = () => {
+  const end = (pointerId?: number) => {
+    if (pointerId !== undefined && dragging.current !== pointerId) return;
     dragging.current = null;
   };
+  const stop = (event: PointerEvent<HTMLDivElement>) => end(event.pointerId);
 
   // A release outside the window never reaches the bar; losing focus ends the drag too.
   useEffect(() => {
-    window.addEventListener('blur', stop);
-    return () => window.removeEventListener('blur', stop);
+    const blur = () => end();
+    window.addEventListener('blur', blur);
+    return () => window.removeEventListener('blur', blur);
   }, []);
 
   function move(event: PointerEvent<HTMLDivElement>) {
     const box = event.currentTarget.parentElement?.getBoundingClientRect();
     if (dragging.current !== event.pointerId) return;
-    if ((event.buttons & 1) === 0) return stop();
+    if ((event.buttons & 1) === 0) return end();
     if (box) onChange(fieldsFromPointer(event.clientX, box, fieldsOnRight));
   }
 
@@ -50,12 +52,12 @@ export function FieldsResizer({
       aria-valuemin={min}
       aria-valuemax={MAX_FIELDS}
       aria-valuenow={value}
-      aria-valuetext={`${value}% of the window`}
+      aria-valuetext={`${value}% of the editor`}
       tabIndex={0}
       className="ed-resize"
       title="Drag to resize. Double-click to reset."
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || dragging.current !== null) return;
         dragging.current = event.pointerId;
         event.currentTarget.setPointerCapture(event.pointerId);
         event.preventDefault();

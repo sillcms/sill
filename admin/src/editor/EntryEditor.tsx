@@ -165,7 +165,11 @@ export function EntryEditor({
   }, []);
   useEffect(() => {
     edRef.current?.style.setProperty('--ed-fields', `${fieldsShown}%`);
-  }, [fieldsShown, visual, livePreview]);
+    if (fieldsWidth !== null && fieldsWidth !== fieldsShown) {
+      setFieldsWidth(fieldsShown);
+      writeFieldsWidth(fieldsShown);
+    }
+  }, [fieldsWidth, fieldsShown, visual, livePreview]);
   // The selected page section by its _key, shared by the form, the preview and both views.
   const [selected, setSelected] = useState<string | null>(null);
   // Whether the body editor has a step to undo and one to redo.
