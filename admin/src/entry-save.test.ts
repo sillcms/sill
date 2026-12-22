@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ApiError } from './api';
 import type { EntryInput } from './entries';
-import { saveEntry, StaleVersionError } from './entry-save';
+import { SAVE_REFUSED, saveEntry, StaleVersionError } from './entry-save';
 import { mustAt } from './test-utils';
 
 type Call = { url: string; method?: string | undefined; headers: Record<string, string>; body: unknown };
@@ -30,6 +30,15 @@ const input: EntryInput = { type: 'post', lang: 'en', slug: 'hello', title: 'Hel
 const saved = { id: 'e1', ...input, version: 8 };
 
 describe('saveEntry', () => {
+  test('a refused save, autosave included, says what the editor may not do', async () => {
+    fakeFetch(403, { status: 403, detail: 'forbidden', code: 'forbidden' });
+    for (const autosave of [true, false]) {
+      const err = await saveEntry('e1', input, { version: 7, autosave }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({ status: 403, message: SAVE_REFUSED });
+    }
+  });
+
   test('a versioned autosave sends If-Match and ?autosave=1', async () => {
     const calls = fakeFetch(200, { data: saved });
     expect(await saveEntry('e1', input, { version: 7, autosave: true })).toEqual(saved as never);

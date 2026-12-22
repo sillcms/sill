@@ -226,7 +226,8 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 }
 
 // DeactivateUser stops a user from signing in and ends every session, API
-// token and OAuth grant they hold, in one transaction. Their entries, media
+// token and OAuth grant they hold and any pending email change, in one
+// transaction. Their entries, media
 // and other work stay; scheduled entries go back to draft, as they do when a
 // user loses publishing. The last active administrator cannot be deactivated.
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
@@ -253,6 +254,7 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id = $1),
 			codes AS (DELETE FROM oauth_authorization_codes WHERE user_id = $1),
 			resets AS (DELETE FROM password_reset_tokens WHERE user_id = $1),
+			email AS (DELETE FROM email_changes WHERE user_id = $1),
 			invites AS (UPDATE user_invites SET revoked_at = now()
 				WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL)
 			UPDATE users SET deactivated_at = COALESCE(deactivated_at, now()), updated_at = now()
@@ -345,8 +347,9 @@ func (w *PasswordResetWorker) Work(ctx context.Context, job *river.Job[PasswordR
 		return err
 	}
 	// The token is issued here rather than when the job is queued so its
-	// plaintext is never stored; a retry replaces the link an earlier attempt sent.
-	token, err := issueResetToken(ctx, w.pool, userID)
+	// plaintext is never stored; a retry replaces the link an earlier attempt sent
+	// and reads the address again if it changed in between.
+	token, err := issueResetToken(ctx, w.pool, userID, email)
 	if err != nil {
 		return err
 	}

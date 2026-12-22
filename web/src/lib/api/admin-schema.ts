@@ -358,7 +358,7 @@ export interface paths {
         get: operations["getEntry"];
         /**
          * Update an entry
-         * @description Saves the entry if it is still at the version given in If-Match. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status.
+         * @description Saves the entry if it is still at the version given in If-Match. The caller must be able to edit the entry, and to publish it while it is scheduled, since a scheduled entry goes live without another check. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status.
          */
         put: operations["updateEntry"];
         post?: never;
@@ -494,7 +494,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a revision
-         * @description On a published entry the revision goes to the working draft, like PUT. The ETag header carries the new version.
+         * @description On a published entry the revision goes to the working draft, like PUT, and needs the same permission as PUT. The ETag header carries the new version.
          */
         post: operations["restoreRevision"];
         delete?: never;
@@ -514,7 +514,7 @@ export interface paths {
         put?: never;
         /**
          * Run one action on up to 100 entries
-         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403.
+         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403. Both refuse a scheduled entry the caller may not publish.
          */
         post: operations["bulkEntries"];
         delete?: never;
@@ -765,7 +765,7 @@ export interface paths {
         get: operations["getEntryTerms"];
         /**
          * Replace an entry's terms
-         * @description On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone.
+         * @description On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone. Needs the same permission as PUT /entries/{id}.
          */
         put: operations["setEntryTerms"];
         post?: never;
@@ -1353,7 +1353,7 @@ export interface paths {
         get?: never;
         /**
          * Change my password; signs out my other sessions
-         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys and any outstanding reset link. The calling session stays signed in.
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.
          */
         put: operations["changePassword"];
         post?: never;
@@ -1601,7 +1601,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm an email change with the token from the link; works signed out */
+        /** Confirm an email change with the token from the link; works signed out. Password reset links mailed to the old address stop working */
         post: operations["confirmEmailChange"];
         delete?: never;
         options?: never;
@@ -2648,7 +2648,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a person by email with a role and Can publish
-         * @description With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link.
+         * @description With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link. A scoped or OAuth token gets 403.
          */
         post: operations["createInvite"];
         delete?: never;
@@ -2683,7 +2683,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Email a new link with a new expiry; the previous link stops working */
+        /**
+         * Email a new link with a new expiry; the previous link stops working
+         * @description The caller becomes the inviter, so the invite is revoked when they are deactivated, deleted or lose the administrator role. A scoped or OAuth token gets 403.
+         */
         post: operations["resendInvite"];
         delete?: never;
         options?: never;
@@ -2700,7 +2703,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Issue a new copyable link without emailing it; the previous link stops working */
+        /**
+         * Issue a new copyable link without emailing it; the previous link stops working
+         * @description The caller becomes the inviter, so the invite is revoked when they are deactivated, deleted or lose the administrator role. A scoped or OAuth token gets 403.
+         */
         post: operations["newInviteLink"];
         delete?: never;
         options?: never;
@@ -2795,7 +2801,10 @@ export interface paths {
          */
         get: operations["listUsers"];
         put?: never;
-        /** Create a user */
+        /**
+         * Create a user
+         * @description A scoped or OAuth token gets 403.
+         */
         post: operations["createUser"];
         delete?: never;
         options?: never;
@@ -2819,7 +2828,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user's role, publishing permission or both in one save
-         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft.
+         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft. A scoped or OAuth token gets 403.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -2832,7 +2841,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change a user's role */
+        /**
+         * Change a user's role
+         * @description A scoped or OAuth token gets 403.
+         */
         put: operations["setUserRole"];
         post?: never;
         delete?: never;
@@ -2872,7 +2884,7 @@ export interface paths {
         put?: never;
         /**
          * Deactivate a user
-         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold, in one transaction. Their entries and media stay; scheduled entries go back to draft. The last active administrator cannot be deactivated (422).
+         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay; scheduled entries go back to draft. The last active administrator cannot be deactivated (422).
          */
         post: operations["deactivateUser"];
         delete?: never;
@@ -2892,7 +2904,7 @@ export interface paths {
         put?: never;
         /**
          * Let a deactivated user sign in again
-         * @description Revoked sessions and tokens stay revoked.
+         * @description Revoked sessions and tokens stay revoked. A scoped or OAuth token gets 403.
          */
         post: operations["reactivateUser"];
         delete?: never;
@@ -3081,7 +3093,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for an entry
-         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link answers as a missing one.
          */
         post: operations["createPreviewLink"];
         delete?: never;
@@ -3193,7 +3205,7 @@ export interface paths {
         put?: never;
         /**
          * Pin an entry in a release
-         * @description Pins the working draft of a live entry, or the entry itself before it is live. The response's created is true when this call added the entry and false when the entry was already in the release; an entry already in the release keeps its pin (PUT /api/v1/admin/releases/{id}/entries/{entryId} with use latest re-pins it). An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.
+         * @description Pins the working draft of a live entry, or the entry itself before it is live. The response's created is true when this call added the entry and false when the entry was already in the release; an entry already in the release keeps its pin (PUT /api/v1/admin/releases/{id}/entries/{entryId} with use latest re-pins it). An entry can be in only one open or scheduled release. The caller must be able to edit the entry, and to publish it while the release is scheduled. Requires entries:edit_own.
          */
         post: operations["addReleaseEntry"];
         delete?: never;
@@ -3212,13 +3224,13 @@ export interface paths {
         get?: never;
         /**
          * Choose the pinned or the latest version of an entry in a release
-         * @description use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.
+         * @description use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry, and to publish it while the release is scheduled. Requires entries:edit_own.
          */
         put: operations["chooseReleaseEntryVersion"];
         post?: never;
         /**
          * Remove an entry from a release
-         * @description Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.
+         * @description Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it; while the release is scheduled they must also be able to publish the entry. Requires entries:edit_own.
          */
         delete: operations["removeReleaseEntry"];
         options?: never;

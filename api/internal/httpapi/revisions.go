@@ -69,7 +69,7 @@ func canAccessRevisionEntry(c fiber.Ctx, d Deps, id uuid.UUID, edit bool) error 
 	u, _ := auth.UserFromContext(c)
 	allowed := auth.CanAccessEntry(u, e.AuthorID)
 	if edit {
-		allowed = auth.CanEditEntry(u, e.AuthorID, e.Status)
+		allowed = auth.CanSaveEntry(u, e.AuthorID, e.Status)
 	}
 	if !allowed {
 		return fiber.NewError(fiber.StatusForbidden, "forbidden")

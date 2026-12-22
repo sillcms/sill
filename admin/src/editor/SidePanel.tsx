@@ -51,6 +51,7 @@ export function panelOpenChange(phone: boolean, onClose: () => void) {
 // under History, review threads under Comments, translations under Language.
 export function SidePanel({
   entry,
+  readOnly,
   tab,
   onTab,
   open,
@@ -72,6 +73,7 @@ export function SidePanel({
   pickedCover,
 }: {
   entry: Entry;
+  readOnly: boolean;
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
   open: boolean;
@@ -112,20 +114,22 @@ export function SidePanel({
                 </IconButton>
                 <div className="ed-side-body">
                   <TabPanel value="seo">
-                    <SeoPanel entry={entry} defaultTitle={title} pickedCover={pickedCover} />
+                    <fieldset className="ed-lock" disabled={readOnly}>
+                      <SeoPanel entry={entry} readOnly={readOnly} defaultTitle={title} pickedCover={pickedCover} />
+                    </fieldset>
                     <div className="ed-side-extra">
                       <OutlinePanel headings={outline} onSelect={onOutlineSelect} />
                       <AnalysisPanel />
                     </div>
                   </TabPanel>
                   <TabPanel value="history">
-                    <RevisionsPanel entry={entry} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
+                    <RevisionsPanel entry={entry} readOnly={readOnly} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
                   </TabPanel>
                   <TabPanel value="comments">
                     <CommentsPanel entryId={entry.id} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
                   </TabPanel>
                   <TabPanel value="language">
-                    <LanguagePanel entry={entry} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
+                    <LanguagePanel entry={entry} readOnly={readOnly} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
                   </TabPanel>
                 </div>
               </Tabs>

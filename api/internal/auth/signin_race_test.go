@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/testdb"
 )
 
 // waitForLockWaiter returns once some connection waits on a lock or done
@@ -78,6 +80,15 @@ func TestIssuanceWaitsForInFlightRevocation(t *testing.T) {
 				return func() error {
 					_, err := store.CreateAuthorizationCode(ctx, &login.User, sessionID, clientID, redirectURI,
 						[]string{string(auth.CapEntriesRead)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+					return err
+				}
+			}},
+		{name: "email change from a revoked session", table: "email_changes",
+			issue: func(ctx context.Context, t *testing.T, store *auth.Store, pool *pgxpool.Pool, u auth.User) func() error {
+				sessionID := signedIn(t, ctx, pool, store, u)
+				store.SetEmailJobs(testdb.Jobs(t, pool))
+				return func() error {
+					_, err := store.RequestEmailChange(ctx, u.ID, auth.Credential{SessionID: sessionID}, "late-"+u.Email)
 					return err
 				}
 			}},
@@ -335,5 +346,164 @@ func TestChangePasswordWaitsForInFlightReset(t *testing.T) {
 				t.Errorf("password_hash after the change = %q, want the reset's", hash)
 			}
 		})
+	}
+}
+
+// A password reset that reaches the account first ends the pending change: a
+// confirmation that arrives during it waits and is then refused.
+func TestEmailChangeConfirmationWaitsForInFlightRevocation(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	token := strings.Repeat("ab", 32)
+	hash := auth.HashToken(token)
+	if _, err := pool.Exec(ctx, `INSERT INTO email_changes (user_id, new_email, token_hash, expires_at)
+		VALUES ($1, $2, $3, now() + interval '1 hour')`, u.ID, "new-"+u.Email, hash[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	revocation, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = revocation.Rollback(ctx) }()
+	if _, err := revocation.Exec(ctx, `UPDATE users SET password_changed_at = now() WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := make(chan error, 1)
+	go func() {
+		_, err := store.ConfirmEmailChange(ctx, token)
+		confirmed <- err
+	}()
+	waitForLockWaiter(t, ctx, pool, confirmed)
+	if err := auth.RevokeSignIns(ctx, revocation, u.ID); err != nil {
+		t.Fatalf("revoke while a confirmation waits: %v", err)
+	}
+	if err := revocation.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-confirmed; !errors.Is(err, auth.ErrInvalidEmailChangeToken) {
+		t.Errorf("confirmation error = %v, want ErrInvalidEmailChangeToken", err)
+	}
+	var email string
+	if err := pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, u.ID).Scan(&email); err != nil || email != u.Email {
+		t.Errorf("email = %q, %v, want %q kept", email, err, u.Email)
+	}
+}
+
+// A confirmation that reaches the account first stands: a reset through the old
+// address's link that arrives during it waits and is then refused.
+func TestPasswordResetWaitsForInFlightEmailConfirmation(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	reset, _, err := store.CreateResetToken(ctx, u.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("ef", 32)
+	hash := auth.HashToken(token)
+	if _, err := pool.Exec(ctx, `INSERT INTO email_changes (user_id, new_email, token_hash, expires_at)
+		VALUES ($1, $2, $3, now() + interval '1 hour')`, u.ID, "new-"+u.Email, hash[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	// Holding the change's row stops the confirmation after it has locked the
+	// user's row and before it commits.
+	holder, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	if _, err := holder.Exec(ctx, `SELECT 1 FROM email_changes WHERE user_id = $1 FOR UPDATE`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := make(chan error, 1)
+	go func() {
+		_, err := store.ConfirmEmailChange(ctx, token)
+		confirmed <- err
+	}()
+	waitForLockWaiter(t, ctx, pool, confirmed)
+	done := make(chan error, 1)
+	go func() { done <- store.ResetPassword(ctx, reset, "a brand new password") }()
+	waitForLockWaiters(t, ctx, pool, 2, done)
+	if len(confirmed) != 0 || len(done) != 0 {
+		t.Fatal("the confirmation and the reset did not overlap")
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-confirmed; err != nil {
+		t.Errorf("confirmation error = %v, want none", err)
+	}
+	if err := <-done; !errors.Is(err, auth.ErrInvalidResetToken) {
+		t.Errorf("reset error = %v, want ErrInvalidResetToken", err)
+	}
+	var email string
+	if err := pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, u.ID).Scan(&email); err != nil || email != "new-"+u.Email {
+		t.Errorf("email = %q, %v, want the confirmed address", email, err)
+	}
+	if _, err := store.Login(ctx, email, testPassword, auth.LoginMetadata{IPAddress: "203.0.113.9"}); err != nil {
+		t.Errorf("login with the password the refused reset left = %v", err)
+	}
+}
+
+// A reset link mailed to the old address before an email change must not open
+// the account afterwards, or the old mailbox keeps a way in.
+func TestConfirmedEmailChangeEndsOutstandingResetLinks(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	reset, _, err := store.CreateResetToken(ctx, u.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("cd", 32)
+	hash := auth.HashToken(token)
+	if _, err := pool.Exec(ctx, `INSERT INTO email_changes (user_id, new_email, token_hash, expires_at)
+		VALUES ($1, $2, $3, now() + interval '1 hour')`, u.ID, "new-"+u.Email, hash[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ConfirmEmailChange(ctx, token); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if err := store.ResetPassword(ctx, reset, "a brand new password"); !errors.Is(err, auth.ErrInvalidResetToken) {
+		t.Errorf("reset with the old address's link = %v, want ErrInvalidResetToken", err)
+	}
+	if _, _, err := store.CreateResetToken(ctx, "new-"+u.Email); err != nil {
+		t.Errorf("reset link for the new address: %v", err)
+	}
+}
+
+// A reset link for the old address that is being issued while the change
+// commits is refused, because it would be mailed to the old address.
+func TestResetLinkIssuanceWaitsForInFlightEmailChange(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	change, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = change.Rollback(ctx) }()
+	if _, err := change.Exec(ctx, `UPDATE users SET email = $2 WHERE id = $1`, u.ID, "new-"+u.Email); err != nil {
+		t.Fatal(err)
+	}
+	issued := make(chan error, 1)
+	go func() {
+		_, _, err := store.CreateResetToken(ctx, u.Email)
+		issued <- err
+	}()
+	waitForLockWaiter(t, ctx, pool, issued)
+	if err := change.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-issued; !errors.Is(err, auth.ErrNotFound) {
+		t.Errorf("issuance error = %v, want ErrNotFound", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM password_reset_tokens WHERE user_id = $1`, u.ID).Scan(&n); err != nil || n != 0 {
+		t.Errorf("reset links after the change = %d, %v, want 0", n, err)
 	}
 }

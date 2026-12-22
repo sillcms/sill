@@ -146,7 +146,7 @@ func checkAuthor(ctx context.Context, q interface {
 }
 
 func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.User) error {
-	allowed := func(before Entry) bool { return auth.CanEditEntry(u, before.AuthorID, before.Status) }
+	allowed := func(before Entry) bool { return auth.CanSaveEntry(u, before.AuthorID, before.Status) }
 	_, err := s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
 		// The request checked the author up front; check again under a row
 		// lock, since the user may have been deactivated since.
@@ -167,7 +167,7 @@ func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.U
 // already has the tag is left as it is. Where TermsInDraftTx says so, the tag
 // goes to the working draft and the public site is left alone.
 func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) error {
-	allowed := func(before Entry) bool { return auth.CanEditEntry(u, before.AuthorID, before.Status) }
+	allowed := func(before Entry) bool { return auth.CanSaveEntry(u, before.AuthorID, before.Status) }
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
