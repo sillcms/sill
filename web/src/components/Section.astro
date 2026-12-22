@@ -6,7 +6,7 @@ import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import { editable, isLivePreview } from "../lib/editable";
 import { isStaticOutput } from "../lib/mode";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, sectionLabel, sectionStyle, text } from "../lib/sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, indexedObjects, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionId, sectionLabel, sectionStyle, text } from "../lib/sections";
 import { getTheme } from "../themes";
 import CmsImage from "./CmsImage.astro";
 import InstallCommands from "./InstallCommands.astro";
@@ -45,12 +45,12 @@ const heroImage = type === "sectionHero" ? await image(block.image) : null;
 if (heroImage) classes.push("cms-hero-has-image");
 const columns = type === "sectionColumns" ? objects(block.columns).map(columnBlocks) : [];
 const cards = type === "sectionCards"
-  ? await Promise.all(objects(block.cards).map(async (card, index) => ({ index, title: text(card.title).trim(), text: text(card.text), href: href(card.href), image: await image(card.image) })))
+  ? await Promise.all(indexedObjects(block.cards).map(async ({ item: card, index }) => ({ index, title: text(card.title).trim(), text: text(card.text), href: href(card.href), image: await image(card.image) })))
   : [];
 const faq = type === "sectionFaq" ? faqItems(block).map((item) => ({ index: item.index, question: item.question, answer: toHTML(item.answer) })) : [];
 const photo = type === "sectionQuote" ? await image(block.photo) : null;
 const logos = type === "sectionLogos"
-  ? (await Promise.all(objects(block.logos).map(async (logo, index) => ({ index, image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
+  ? (await Promise.all(indexedObjects(block.logos).map(async ({ item: logo, index }) => ({ index, image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
   : [];
 const commands = type === "sectionInstall" ? installCommands(block) : [];
 const comparison = type === "sectionComparison" ? comparisonTable(block) : { columns: [], rows: [] };
@@ -156,8 +156,8 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
               <thead>
                 <tr>
                   <td></td>
-                  {comparison.columns.map((column, i) => (
-                    <th scope="col" class={column.highlighted ? "cms-comparison-highlight" : undefined} {...editable(`columns.${i}.heading`)}>{column.heading}</th>
+                  {comparison.columns.map((column) => (
+                    <th scope="col" class={column.highlighted ? "cms-comparison-highlight" : undefined} {...editable(`columns.${column.index}.heading`)}>{column.heading}</th>
                   ))}
                 </tr>
               </thead>

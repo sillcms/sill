@@ -385,7 +385,6 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   expect(previews[3]?.html).toContain('src="/live-preview.js"');
   expect(previews[4]?.html).toContain("Sign in to see this preview");
   expect(previews[4]?.html).not.toContain("Fixture draft");
-  // Only a live preview carries the marks its edit layer reads.
   const livePage = previews[6]?.html ?? "";
   for (const key of ["hero", "cols", "cards", "cta", "faq", "quote", "install", "logos", "compare"]) expect(livePage).toContain(`data-sill-section="${key}"`);
   expect(livePage).toContain('data-sill-field="heading"');

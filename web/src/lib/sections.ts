@@ -134,6 +134,10 @@ export function objects(value: unknown): Obj[] {
   return Array.isArray(value) ? value.filter(isObj) : [];
 }
 
+export function indexedObjects(value: unknown): { item: Obj; index: number }[] {
+  return Array.isArray(value) ? value.flatMap((item, index) => (isObj(item) ? [{ item, index }] : [])) : [];
+}
+
 /** value as text blocks, for an FAQ answer or a column. */
 export function blocksOf(value: unknown): PTBlock[] {
   return objects(value).filter((block): block is PTBlock => typeof block._type === "string");
@@ -147,7 +151,7 @@ export function href(value: unknown): string {
 
 export function buttons(block: PTBlock): SectionButton[] {
   const list = block._type === "sectionCta" ? [block.button] : Array.isArray(block.buttons) ? block.buttons : [];
-  return list.filter(isObj).flatMap((button, index) => {
+  return indexedObjects(list).flatMap(({ item: button, index }) => {
     const label = text(button.text).trim();
     const target = href(button.href);
     return label && target ? [{ text: label, href: target, index }] : [];
@@ -185,7 +189,7 @@ export function installCommands(block: PTBlock): InstallCommand[] {
 export type FaqItem = { question: string; answer: PTBlock[]; index: number };
 
 export function faqItems(block: PTBlock): FaqItem[] {
-  return objects(block.items).flatMap((item, index) => {
+  return indexedObjects(block.items).flatMap(({ item, index }) => {
     const question = text(item.question).trim();
     const answer = blocksOf(item.answer).filter((b) => b._type === "block");
     return question && answer.length ? [{ question, answer, index }] : [];
@@ -212,7 +216,7 @@ export function faqPageJsonLd(blocks: PTBlock[], id: string) {
 export type ComparisonValue = "yes" | "no" | "partial" | "text";
 export type ComparisonCell = { value: ComparisonValue; text: string };
 export type ComparisonTable = {
-  columns: { heading: string; highlighted: boolean }[];
+  columns: { heading: string; highlighted: boolean; index: number }[];
   rows: { label: string; note: string; cells: ComparisonCell[]; index: number }[];
 };
 
@@ -233,12 +237,12 @@ function comparisonCell(value: unknown): ComparisonCell {
  */
 export function comparisonTable(block: PTBlock): ComparisonTable {
   let highlighted = false;
-  const columns = objects(block.columns).map((column) => {
+  const columns = indexedObjects(block.columns).map(({ item: column, index }) => {
     const on = column.highlighted === true && !highlighted;
     highlighted ||= on;
-    return { heading: text(column.heading).trim(), highlighted: on };
+    return { heading: text(column.heading).trim(), highlighted: on, index };
   });
-  const rows = objects(block.rows).flatMap((row, index) => {
+  const rows = indexedObjects(block.rows).flatMap(({ item: row, index }) => {
     const label = text(row.label).trim();
     if (!label) return [];
     const cells = Array.isArray(row.cells) ? row.cells : [];
