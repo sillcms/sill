@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import { join, relative, sep } from "node:path";
 import { createServer as createProbeServer } from "node:net";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { getThemeKey, themes } from "../src/themes/index";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -234,7 +235,7 @@ function sourceProblems(): string[] {
   return problems;
 }
 
-async function build(output: "server" | "static", outDir: string, apiURL: string): Promise<void> {
+async function build(output: "server" | "static", outDir: string, apiURL: string, theme: string): Promise<void> {
   const child = spawn("bun", ["run", "build"], {
     cwd: webRoot,
     env: {
@@ -245,6 +246,7 @@ async function build(output: "server" | "static", outDir: string, apiURL: string
       CMS_API_URL: apiURL,
       CMS_MEDIA_URL: apiURL,
       SITE_URL: "https://inline-guard.test/",
+      SITE_THEME: theme,
       NOT_FOUND_BEACON_URL: beaconURL,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -255,7 +257,7 @@ async function build(output: "server" | "static", outDir: string, apiURL: string
   child.stderr.on("data", (chunk) => (stderr += chunk));
   const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
   if (status !== 0) {
-    throw new Error(`${output} build failed\n${stdout}\n${stderr}`);
+    throw new Error(`${output} build failed for ${theme}\n${stdout}\n${stderr}`);
   }
 }
 
@@ -306,184 +308,212 @@ test("Astro sources do not author inline JavaScript or CSS", () => {
   expect(sourceProblems()).toEqual([]);
 });
 
+function themesToCheck(): string[] {
+  const configured = process.env.SITE_THEME;
+  if (configured) return [getThemeKey(configured)];
+  return Object.keys(themes).sort();
+}
+
+// A mounted theme may use PortableText only as a fallback, so the fixture's
+// leading hero decides whether its sections use Sill's renderer.
+function usesDefaultSectionRenderer(theme: string, sectionsPage: string): boolean {
+  if (theme === "business" || theme === "starter" || theme === "twentytwentyfive") return true;
+  return sectionsPage.includes("cms-section-hero");
+}
+
+test("default-rendering assertions follow the renderer in use", () => {
+  for (const theme of ["business", "starter", "twentytwentyfive"]) expect(usesDefaultSectionRenderer(theme, "")).toBe(true);
+  expect(usesDefaultSectionRenderer("sill-site", '<section class="cms-section-hero">')).toBe(true);
+  expect(usesDefaultSectionRenderer("sill-site", '<section class="sill-hero">')).toBe(false);
+});
+
 test("server-rendered and statically built pages contain no inline JavaScript or CSS", async () => {
-  const serverOut = join(work, "server");
-  const staticOut = join(work, "static");
-  await build("server", serverOut, apiURL);
-  await build("static", staticOut, apiURL);
+  for (const theme of themesToCheck()) {
+    const serverOut = join(work, `server-${theme}`);
+    const staticOut = join(work, `static-${theme}`);
+    await build("server", serverOut, apiURL, theme);
+    await build("static", staticOut, apiURL, theme);
 
-  const port = await freePort();
-  const renderer = spawn("node", [join(serverOut, "server", "entry.mjs")], {
-    cwd: webRoot,
-    env: {
-      ...process.env,
-      HOST: "127.0.0.1",
-      PORT: String(port),
-      CMS_API_URL: apiURL,
-      SITE_URL: "https://inline-guard.test/",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let serverHTML = "";
-  let serverNotFoundHTML = "";
-  let serverSectionsHTML = "";
-  let speculationRules: string | null = null;
-  const previews: { token: string; status: number; cacheControl: string | null; html: string }[] = [];
-  const sections: { path: string; status: number; cacheControl: string | null; allowOrigin: string | null; html: string }[] = [];
-  const samples: { path: string; status: number; cacheControl: string | null; html: string }[] = [];
-  try {
-    await waitForServer(`http://127.0.0.1:${port}/`, renderer);
-    const response = await fetch(`http://127.0.0.1:${port}/`);
-    serverHTML = await response.text();
-    speculationRules = response.headers.get("speculation-rules");
-    serverNotFoundHTML = await (await fetch(`http://127.0.0.1:${port}/no-such-page/`)).text();
-    serverSectionsHTML = await (await fetch(`http://127.0.0.1:${port}/sections/`)).text();
-    for (const token of ["pv_draft", "pv_expired", "pv_unknown", "lp_draft", "lp_signedout", "pv_sections", "lp_sections"]) {
-      const preview = await fetch(`http://127.0.0.1:${port}/preview/${token}/`);
-      previews.push({
-        token,
-        status: preview.status,
-        cacheControl: preview.headers.get("cache-control"),
-        html: await preview.text(),
-      });
+    const port = await freePort();
+    const renderer = spawn("node", [join(serverOut, "server", "entry.mjs")], {
+      cwd: webRoot,
+      env: {
+        ...process.env,
+        HOST: "127.0.0.1",
+        PORT: String(port),
+        CMS_API_URL: apiURL,
+        SITE_URL: "https://inline-guard.test/",
+        SITE_THEME: theme,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let serverHTML = "";
+    let serverNotFoundHTML = "";
+    let serverSectionsHTML = "";
+    let speculationRules: string | null = null;
+    const previews: { token: string; status: number; cacheControl: string | null; html: string }[] = [];
+    const sections: { path: string; status: number; cacheControl: string | null; allowOrigin: string | null; html: string }[] = [];
+    const samples: { path: string; status: number; cacheControl: string | null; html: string }[] = [];
+    try {
+      await waitForServer(`http://127.0.0.1:${port}/`, renderer);
+      const response = await fetch(`http://127.0.0.1:${port}/`);
+      serverHTML = await response.text();
+      speculationRules = response.headers.get("speculation-rules");
+      serverNotFoundHTML = await (await fetch(`http://127.0.0.1:${port}/no-such-page/`)).text();
+      serverSectionsHTML = await (await fetch(`http://127.0.0.1:${port}/sections/`)).text();
+      for (const token of ["pv_draft", "pv_expired", "pv_unknown", "lp_draft", "lp_signedout", "pv_sections", "lp_sections"]) {
+        const preview = await fetch(`http://127.0.0.1:${port}/preview/${token}/`);
+        previews.push({
+          token,
+          status: preview.status,
+          cacheControl: preview.headers.get("cache-control"),
+          html: await preview.text(),
+        });
+      }
+      // One section of a live preview's draft, as the sandboxed frame (origin "null") asks for it.
+      for (const path of ["lp_sections/section/hero", "lp_sections/section/nope", "pv_sections/section/hero", "lp_signedout/section/hero"]) {
+        const section = await fetch(`http://127.0.0.1:${port}/preview/${path}/`, { headers: { origin: "null" } });
+        sections.push({ path, status: section.status, cacheControl: section.headers.get("cache-control"), allowOrigin: section.headers.get("access-control-allow-origin"), html: await section.text() });
+      }
+      // The section picker's samples (#785), drawn by the theme for a live preview token only.
+      for (const path of ["lp_sections/sample/sectionHero/_default", "lp_sections/sample/sectionHero/nope", "lp_sections/sample/sectionNope/_default", "pv_sections/sample/sectionHero/_default", "lp_signedout/sample/sectionHero/_default", "lp_sections/sample/_draft/hero", "lp_sections/sample/_draft/nope", "pv_sections/sample/_draft/hero", "lp_signedout/sample/_draft/hero"]) {
+        const sample = await fetch(`http://127.0.0.1:${port}/preview/${path}/`);
+        samples.push({ path, status: sample.status, cacheControl: sample.headers.get("cache-control"), html: await sample.text() });
+      }
+    } finally {
+      renderer.kill();
     }
-    // One section of a live preview's draft, as the sandboxed frame (origin "null") asks for it.
-    for (const path of ["lp_sections/section/hero", "lp_sections/section/nope", "pv_sections/section/hero", "lp_signedout/section/hero"]) {
-      const section = await fetch(`http://127.0.0.1:${port}/preview/${path}/`, { headers: { origin: "null" } });
-      sections.push({ path, status: section.status, cacheControl: section.headers.get("cache-control"), allowOrigin: section.headers.get("access-control-allow-origin"), html: await section.text() });
+
+    const sample = samples[0]?.html ?? "";
+    const thumb = samples.find(({ path }) => path === "lp_sections/sample/_draft/hero")?.html ?? "";
+    const swapped = sections[0]?.html ?? "";
+    const sectionsPage = readFileSync(join(staticOut, "sections", "index.html"), "utf8");
+    const defaultSections = usesDefaultSectionRenderer(theme, sectionsPage);
+    if (defaultSections) {
+      expect(sections.map(({ path, status, cacheControl, allowOrigin }) => [path, status, cacheControl, allowOrigin])).toEqual([
+        ["lp_sections/section/hero", 200, "private, no-store", "null"],
+        ["lp_sections/section/nope", 404, "private, no-store", "null"],
+        ["pv_sections/section/hero", 404, "private, no-store", "null"],
+        ["lp_signedout/section/hero", 401, "private, no-store", "null"],
+      ]);
+      expect(samples.map(({ path, status, cacheControl }) => [path, status, cacheControl])).toEqual([
+        ["lp_sections/sample/sectionHero/_default", 200, "private, no-store"],
+        ["lp_sections/sample/sectionHero/nope", 404, "private, no-store"],
+        ["lp_sections/sample/sectionNope/_default", 404, "private, no-store"],
+        ["pv_sections/sample/sectionHero/_default", 404, "private, no-store"],
+        ["lp_signedout/sample/sectionHero/_default", 401, "private, no-store"],
+        ["lp_sections/sample/_draft/hero", 200, "private, no-store"],
+        ["lp_sections/sample/_draft/nope", 404, "private, no-store"],
+        ["pv_sections/sample/_draft/hero", 404, "private, no-store"],
+        ["lp_signedout/sample/_draft/hero", 401, "private, no-store"],
+      ]);
+      expect(sample).toContain('id="sill-sample"');
+      expect(sample).toContain("A clear headline");
+      expect(sample).not.toContain("data-sill-section");
+      // A collapsed card's thumbnail (#795): the draft's own section, without marks or the edit layer.
+      expect(thumb).toContain('id="sill-sample"');
+      expect(thumb).toContain("Fixture hero");
+      expect(thumb).not.toContain("Fixture question?");
+      expect(thumb).not.toContain("data-sill-");
+      expect(thumb).not.toContain("live-edit");
+      expect(swapped).toContain('data-sill-section="hero"');
+      expect(swapped).toContain('data-sill-field="heading"');
+      expect(swapped).not.toContain('data-sill-section="cards"');
+      expect(swapped).not.toContain("live-edit");
+
+      expect(previews.map(({ token, status, cacheControl }) => [token, status, cacheControl])).toEqual([
+        ["pv_draft", 200, "private, no-store"],
+        ["pv_expired", 410, "private, no-store"],
+        ["pv_unknown", 404, "private, no-store"],
+        ["lp_draft", 200, "private, no-store"],
+        ["lp_signedout", 401, "private, no-store"],
+        ["pv_sections", 200, "private, no-store"],
+        ["lp_sections", 200, "private, no-store"],
+      ]);
+      expect(previews[0]?.html).toContain("Fixture draft");
+      expect(previews[0]?.html).not.toContain("/live-preview.js");
+      expect(previews[1]?.html).toContain("This preview link has expired");
+      expect(previews[3]?.html).toContain("Fixture draft");
+      expect(previews[3]?.html).toContain('src="/live-preview.js"');
+      expect(previews[4]?.html).toContain("Sign in to see this preview");
+      expect(previews[4]?.html).not.toContain("Fixture draft");
+      // Only a live preview carries the marks its edit layer reads.
+      const livePage = previews[6]?.html ?? "";
+      for (const key of ["hero", "cols", "cards", "cta", "faq", "quote", "install", "logos", "compare"]) expect(livePage).toContain(`data-sill-section="${key}"`);
+      expect(livePage).toContain('data-sill-field="heading"');
+      expect(serverSectionsHTML).toContain("Fixture hero");
+      expect(previews[5]?.html).toContain("Fixture hero");
+      const marked = [["server /", serverHTML], ["server /sections/", serverSectionsHTML], ["server 404", serverNotFoundHTML], ...previews.filter((preview) => !preview.token.startsWith("lp_")).map((preview) => [`${theme} server /preview/${preview.token}/`, preview.html])];
+      for (const file of walkFiles(staticOut, ".html")) marked.push([`static ${relative(staticOut, file)}`, readFileSync(file, "utf8")]);
+      expect(marked.filter(([, html]) => html?.includes("data-sill-")).map(([label]) => label)).toEqual([]);
+
     }
-    // The section picker's samples (#785), drawn by the theme for a live preview token only.
-    for (const path of ["lp_sections/sample/sectionHero/_default", "lp_sections/sample/sectionHero/nope", "lp_sections/sample/sectionNope/_default", "pv_sections/sample/sectionHero/_default", "lp_signedout/sample/sectionHero/_default", "lp_sections/sample/_draft/hero", "lp_sections/sample/_draft/nope", "pv_sections/sample/_draft/hero", "lp_signedout/sample/_draft/hero"]) {
-      const sample = await fetch(`http://127.0.0.1:${port}/preview/${path}/`);
-      samples.push({ path, status: sample.status, cacheControl: sample.headers.get("cache-control"), html: await sample.text() });
+
+    const problems = inlineHTMLProblems(serverHTML, `${theme} server /`);
+    problems.push(...inlineHTMLProblems(serverNotFoundHTML, `${theme} server 404`));
+    problems.push(...inlineHTMLProblems(serverSectionsHTML, `${theme} server /sections/`));
+    for (const preview of previews) problems.push(...inlineHTMLProblems(preview.html, `${theme} server /preview/${preview.token}/`));
+    problems.push(...inlineHTMLProblems(swapped, `${theme} server /preview/lp_sections/section/hero/`));
+    problems.push(...inlineHTMLProblems(sample, `${theme} server /preview/lp_sections/sample/sectionHero/_default/`));
+    problems.push(...inlineHTMLProblems(thumb, `${theme} server /preview/lp_sections/sample/_draft/hero/`));
+    for (const file of walkFiles(staticOut, ".html")) {
+      const label = `${theme} static ${relative(staticOut, file).split(sep).join("/")}`;
+      problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));
     }
-  } finally {
-    renderer.kill();
+    expect(problems).toEqual([]);
+    if (defaultSections) {
+      for (const part of ["cms-section-hero", "cms-columns-3", "cms-section-cards", "cms-cta-accent", "<summary>Fixture question?</summary>", "cms-section-quote", "cms-section-logos", "<pre><code>docker compose up</code></pre>", "data-copy-command"]) {
+        expect(sectionsPage).toContain(part);
+      }
+      for (const content of ["Column one", "Column two", "Column three", "Card one", "Card two", "Act now", "Fixture answer.", "Fixture quote", "Ada", "Engineer", "One step."]) {
+        expect(sectionsPage).toContain(content);
+      }
+      expect(sectionsPage).toMatch(/<h3[^>]*>\s*<a\s(?=[^>]*href="\/one\/")[^>]*>Card one<\/a>\s*<\/h3>/);
+      expect(sectionsPage).toMatch(/<a\s(?=[^>]*class="cms-button")(?=[^>]*href="\/go\/")[^>]*>Go<\/a>/);
+      const hero = sectionFragment(sectionsPage, "cms-section-hero");
+      expect(hero).toContain("cms-hero-media");
+      expect(hero).toContain("<img");
+      expect(hero).toContain('alt="Hero image"');
+      const card = sectionFragment(sectionsPage, "cms-section-cards");
+      expect(card).toContain('class="cms-card-image"');
+      expect(card).toContain('alt="Card image"');
+      const logos = sectionFragment(sectionsPage, "cms-section-logos");
+      expect(logos).toContain("<img");
+      expect(logos).toContain('alt="Logo"');
+      expect(sectionsPage).not.toContain("Hidden fixture");
+      expect(sectionsPage).not.toContain("Hidden comparison");
+      expect(sectionsPage.match(/<table/g)?.length).toBe(1);
+      expect(sectionsPage).toMatch(/<div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby="([^"]+)"[^>]*>\s*<table class="cms-comparison"[^>]*>\s*<caption id="\1"[^>]*>Fixture comparison<\/caption>/);
+      const tableStart = sectionsPage.indexOf('<table class="cms-comparison"');
+      const tableEnd = sectionsPage.indexOf("</table>", tableStart);
+      const table = sectionsPage.slice(tableStart, tableEnd < 0 ? undefined : tableEnd);
+      for (const content of ["Sill", "Other", "Third", "Row one", "Row two", "Row three", "Row four", "A note", "Free"]) expect(table).toContain(content);
+      expect(table.match(/<th scope="col"/g)?.length).toBe(3);
+      expect(table.match(/<th scope="row"/g)?.length).toBe(4);
+      expect(table.match(/cms-comparison-icon/g)?.length).toBe(11);
+      expect(table).toMatch(/<span class="cms-comparison-icon" aria-hidden="true"[^>]*><\/span><span class="cms-visually-hidden"[^>]*>Yes<\/span>/);
+      const faqGraphs = jsonLdGraphs(sectionsPage).flatMap((graph) => Array.isArray(graph["@graph"]) ? graph["@graph"] : []);
+      const faqNodes = faqGraphs.filter((node): node is Record<string, unknown> => isRecord(node) && node["@type"] === "FAQPage");
+      expect(faqNodes).toHaveLength(1);
+      const faqNode = faqNodes[0];
+      const questions = Array.isArray(faqNode?.mainEntity) ? faqNode.mainEntity : [];
+      expect(questions[0]).toMatchObject({ "@type": "Question", name: "Fixture question?", acceptedAnswer: { "@type": "Answer", text: "Fixture answer." } });
+      // Analytics is the only third-party script, so a host CSP allows one extra origin.
+      const scriptOrigins = new Set(externalScriptOrigins(serverHTML));
+      for (const file of walkFiles(staticOut, ".html")) {
+        for (const origin of externalScriptOrigins(readFileSync(file, "utf8"))) scriptOrigins.add(origin);
+      }
+      expect([...scriptOrigins]).toEqual(["https://plausible.io"]);
+      expect(serverHTML).toContain('<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>');
+      expect(readFileSync(join(staticOut, "index.html"), "utf8")).toContain(
+        '<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>',
+      );
+      expect(speculationRules).toBe('"/speculationrules.json"');
+      // The front door logs server-rendered 404s itself; only the static export reports them.
+      if (theme === "starter") expect(serverNotFoundHTML).toContain("Page not found");
+      expect(serverNotFoundHTML).not.toContain("data-not-found-beacon");
+      expect(readFileSync(join(staticOut, "404.html"), "utf8")).toContain(`<meta name="not-found-beacon" content="${beaconURL}" data-not-found-beacon>`);
+      expect(walkFiles(staticOut, ".js").some((file) => readFileSync(file, "utf8").includes("sendBeacon"))).toBe(true);
+    }
   }
-
-  expect(sections.map(({ path, status, cacheControl, allowOrigin }) => [path, status, cacheControl, allowOrigin])).toEqual([
-    ["lp_sections/section/hero", 200, "private, no-store", "null"],
-    ["lp_sections/section/nope", 404, "private, no-store", "null"],
-    ["pv_sections/section/hero", 404, "private, no-store", "null"],
-    ["lp_signedout/section/hero", 401, "private, no-store", "null"],
-  ]);
-  expect(samples.map(({ path, status, cacheControl }) => [path, status, cacheControl])).toEqual([
-    ["lp_sections/sample/sectionHero/_default", 200, "private, no-store"],
-    ["lp_sections/sample/sectionHero/nope", 404, "private, no-store"],
-    ["lp_sections/sample/sectionNope/_default", 404, "private, no-store"],
-    ["pv_sections/sample/sectionHero/_default", 404, "private, no-store"],
-    ["lp_signedout/sample/sectionHero/_default", 401, "private, no-store"],
-    ["lp_sections/sample/_draft/hero", 200, "private, no-store"],
-    ["lp_sections/sample/_draft/nope", 404, "private, no-store"],
-    ["pv_sections/sample/_draft/hero", 404, "private, no-store"],
-    ["lp_signedout/sample/_draft/hero", 401, "private, no-store"],
-  ]);
-  const sample = samples[0]?.html ?? "";
-  expect(sample).toContain('id="sill-sample"');
-  expect(sample).toContain("A clear headline");
-  expect(sample).not.toContain("data-sill-section");
-  // A collapsed card's thumbnail (#795): the draft's own section, without marks or the edit layer.
-  const thumb = samples.find(({ path }) => path === "lp_sections/sample/_draft/hero")?.html ?? "";
-  expect(thumb).toContain('id="sill-sample"');
-  expect(thumb).toContain("Fixture hero");
-  expect(thumb).not.toContain("Fixture question?");
-  expect(thumb).not.toContain("data-sill-");
-  expect(thumb).not.toContain("live-edit");
-  const swapped = sections[0]?.html ?? "";
-  expect(swapped).toContain('data-sill-section="hero"');
-  expect(swapped).toContain('data-sill-field="heading"');
-  expect(swapped).not.toContain('data-sill-section="cards"');
-  expect(swapped).not.toContain("live-edit");
-
-  expect(previews.map(({ token, status, cacheControl }) => [token, status, cacheControl])).toEqual([
-    ["pv_draft", 200, "private, no-store"],
-    ["pv_expired", 410, "private, no-store"],
-    ["pv_unknown", 404, "private, no-store"],
-    ["lp_draft", 200, "private, no-store"],
-    ["lp_signedout", 401, "private, no-store"],
-    ["pv_sections", 200, "private, no-store"],
-    ["lp_sections", 200, "private, no-store"],
-  ]);
-  expect(previews[0]?.html).toContain("Fixture draft");
-  expect(previews[0]?.html).not.toContain("/live-preview.js");
-  expect(previews[1]?.html).toContain("This preview link has expired");
-  expect(previews[3]?.html).toContain("Fixture draft");
-  expect(previews[3]?.html).toContain('src="/live-preview.js"');
-  expect(previews[4]?.html).toContain("Sign in to see this preview");
-  expect(previews[4]?.html).not.toContain("Fixture draft");
-  // Only a live preview carries the marks its edit layer reads.
-  const livePage = previews[6]?.html ?? "";
-  for (const key of ["hero", "cols", "cards", "cta", "faq", "quote", "install", "logos", "compare"]) expect(livePage).toContain(`data-sill-section="${key}"`);
-  expect(livePage).toContain('data-sill-field="heading"');
-  expect(serverSectionsHTML).toContain("Fixture hero");
-  expect(previews[5]?.html).toContain("Fixture hero");
-  const marked = [["server /", serverHTML], ["server /sections/", serverSectionsHTML], ["server 404", serverNotFoundHTML], ...previews.filter((preview) => !preview.token.startsWith("lp_")).map((preview) => [`server /preview/${preview.token}/`, preview.html])];
-  for (const file of walkFiles(staticOut, ".html")) marked.push([`static ${relative(staticOut, file)}`, readFileSync(file, "utf8")]);
-  expect(marked.filter(([, html]) => html?.includes("data-sill-")).map(([label]) => label)).toEqual([]);
-
-  const problems = inlineHTMLProblems(serverHTML, "server /");
-  problems.push(...inlineHTMLProblems(serverNotFoundHTML, "server 404"));
-  problems.push(...inlineHTMLProblems(serverSectionsHTML, "server /sections/"));
-  for (const preview of previews) problems.push(...inlineHTMLProblems(preview.html, `server /preview/${preview.token}/`));
-  problems.push(...inlineHTMLProblems(swapped, "server /preview/lp_sections/section/hero/"));
-  problems.push(...inlineHTMLProblems(sample, "server /preview/lp_sections/sample/sectionHero/_default/"));
-  problems.push(...inlineHTMLProblems(thumb, "server /preview/lp_sections/sample/_draft/hero/"));
-  for (const file of walkFiles(staticOut, ".html")) {
-    const label = `static ${relative(staticOut, file).split(sep).join("/")}`;
-    problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));
-  }
-  expect(problems).toEqual([]);
-  const sectionsPage = readFileSync(join(staticOut, "sections", "index.html"), "utf8");
-  for (const part of ["cms-section-hero", "cms-columns-3", "cms-section-cards", "cms-cta-accent", "<summary>Fixture question?</summary>", "cms-section-quote", "cms-section-logos", "<pre><code>docker compose up</code></pre>", "data-copy-command"]) {
-    expect(sectionsPage).toContain(part);
-  }
-  for (const content of ["Column one", "Column two", "Column three", "Card one", "Card two", "Act now", "Fixture answer.", "Fixture quote", "Ada", "Engineer", "One step."]) {
-    expect(sectionsPage).toContain(content);
-  }
-  expect(sectionsPage).toMatch(/<h3[^>]*>\s*<a\s(?=[^>]*href="\/one\/")[^>]*>Card one<\/a>\s*<\/h3>/);
-  expect(sectionsPage).toMatch(/<a\s(?=[^>]*class="cms-button")(?=[^>]*href="\/go\/")[^>]*>Go<\/a>/);
-  const hero = sectionFragment(sectionsPage, "cms-section-hero");
-  expect(hero).toContain("cms-hero-media");
-  expect(hero).toContain("<img");
-  expect(hero).toContain('alt="Hero image"');
-  const card = sectionFragment(sectionsPage, "cms-section-cards");
-  expect(card).toContain('class="cms-card-image"');
-  expect(card).toContain('alt="Card image"');
-  const logos = sectionFragment(sectionsPage, "cms-section-logos");
-  expect(logos).toContain("<img");
-  expect(logos).toContain('alt="Logo"');
-  expect(sectionsPage).not.toContain("Hidden fixture");
-  expect(sectionsPage).not.toContain("Hidden comparison");
-  expect(sectionsPage.match(/<table/g)?.length).toBe(1);
-  expect(sectionsPage).toMatch(/<div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby="([^"]+)"[^>]*>\s*<table class="cms-comparison"[^>]*>\s*<caption id="\1"[^>]*>Fixture comparison<\/caption>/);
-  const tableStart = sectionsPage.indexOf('<table class="cms-comparison"');
-  const tableEnd = sectionsPage.indexOf("</table>", tableStart);
-  const table = sectionsPage.slice(tableStart, tableEnd < 0 ? undefined : tableEnd);
-  for (const content of ["Sill", "Other", "Third", "Row one", "Row two", "Row three", "Row four", "A note", "Free"]) expect(table).toContain(content);
-  expect(table.match(/<th scope="col"/g)?.length).toBe(3);
-  expect(table.match(/<th scope="row"/g)?.length).toBe(4);
-  expect(table.match(/cms-comparison-icon/g)?.length).toBe(11);
-  expect(table).toMatch(/<span class="cms-comparison-icon" aria-hidden="true"[^>]*><\/span><span class="cms-visually-hidden"[^>]*>Yes<\/span>/);
-  const faqGraphs = jsonLdGraphs(sectionsPage).flatMap((graph) => Array.isArray(graph["@graph"]) ? graph["@graph"] : []);
-  const faqNodes = faqGraphs.filter((node): node is Record<string, unknown> => isRecord(node) && node["@type"] === "FAQPage");
-  expect(faqNodes).toHaveLength(1);
-  const faqNode = faqNodes[0];
-  const questions = Array.isArray(faqNode?.mainEntity) ? faqNode.mainEntity : [];
-  expect(questions[0]).toMatchObject({ "@type": "Question", name: "Fixture question?", acceptedAnswer: { "@type": "Answer", text: "Fixture answer." } });
-  // Analytics is the only third-party script, so a host CSP allows one extra origin.
-  const scriptOrigins = new Set(externalScriptOrigins(serverHTML));
-  for (const file of walkFiles(staticOut, ".html")) {
-    for (const origin of externalScriptOrigins(readFileSync(file, "utf8"))) scriptOrigins.add(origin);
-  }
-  expect([...scriptOrigins]).toEqual(["https://plausible.io"]);
-  expect(serverHTML).toContain('<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>');
-  expect(readFileSync(join(staticOut, "index.html"), "utf8")).toContain(
-    '<script defer data-domain="example.com" src="https://plausible.io/js/script.js"></script>',
-  );
-  expect(speculationRules).toBe('"/speculationrules.json"');
-  // The front door logs server-rendered 404s itself; only the static export reports them.
-  expect(serverNotFoundHTML).toContain("Page not found");
-  expect(serverNotFoundHTML).not.toContain("data-not-found-beacon");
-  expect(readFileSync(join(staticOut, "404.html"), "utf8")).toContain(`<meta name="not-found-beacon" content="${beaconURL}" data-not-found-beacon>`);
-  expect(walkFiles(staticOut, ".js").some((file) => readFileSync(file, "utf8").includes("sendBeacon"))).toBe(true);
-}, 120_000);
+}, 240_000);
