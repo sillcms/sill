@@ -3,10 +3,13 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
@@ -594,5 +598,170 @@ func TestBulkSetAuthorRechecksAuthorPerEntry(t *testing.T) {
 	}
 	if author != editor.id {
 		t.Fatalf("author = %s, want %s unchanged", author, editor.id)
+	}
+}
+
+// A scheduled entry goes live without another check, so changing one needs the
+// right to publish it, whatever the write.
+func TestScheduledEntryIsChangedOnlyByWhoMayPublishIt(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, _ := releaseUser(t, pool, auth.RoleEditor)
+	author, authorUser := releaseUser(t, pool, auth.RoleAuthor)
+	withdrawnEditor, _ := releaseUser(t, pool, auth.RoleEditor)
+	setCanPublish(t, pool, withdrawnEditor.id, false)
+	editOnly, _, err := auth.NewStore(pool).IssueToken(t.Context(), editor.id, auth.Credential{}, auth.NewToken{Name: "edit only",
+		Access: auth.AccessReadWrite, Scopes: []string{string(auth.CapEntriesRead), string(auth.CapEntriesEditOwn), string(auth.CapEntriesEditAny)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := opsTerm(t, pool, "en", "sched-tag-"+uuid.NewString()[:8])
+	e := createReleaseEntry(t, pool, authorUser, "post", "sched-"+uuid.NewString()[:8], "First title")
+	path := "/api/v1/admin/entries/" + e.ID.String()
+
+	save := func(query, token string, fields map[string]any) (int, []byte) {
+		t.Helper()
+		body := map[string]any{"type": e.Type, "slug": e.Slug, "lang": e.Lang, "title": "Reviewed title"}
+		for k, v := range fields {
+			body[k] = v
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPut, path+query, strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version int
+		if err := pool.QueryRow(t.Context(), `SELECT version FROM entries WHERE id = $1`, e.ID).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("If-Match", strconv.Quote(strconv.Itoa(version)))
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, out
+	}
+	// The second save leaves "First title" behind as a revision to restore.
+	if status, raw := save("", author.token, nil); status != http.StatusOK {
+		t.Fatalf("author saves the draft = %d %s", status, raw)
+	}
+	var revision uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM entry_revisions WHERE entry_id = $1 ORDER BY created_at LIMIT 1`, e.ID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	publishAt := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if status, raw := opsJSON(t, app, http.MethodPost, path+"/status", editor.token, map[string]any{"status": "scheduled", "publish_at": publishAt}); status != http.StatusOK {
+		t.Fatalf("editor schedules = %d %s", status, raw)
+	}
+
+	type snapshot struct {
+		title, status string
+		publishAt     time.Time
+		author        uuid.UUID
+		version       int
+		terms         int
+	}
+	read := func() (s snapshot) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT title, status, publish_at, author_id, version,
+			(SELECT count(*) FROM entry_terms WHERE entry_id = id) FROM entries WHERE id = $1`, e.ID).
+			Scan(&s.title, &s.status, &s.publishAt, &s.author, &s.version, &s.terms); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := read()
+
+	bulk := func(token string, body map[string]any) (int, []byte) {
+		t.Helper()
+		body["ids"] = []uuid.UUID{e.ID}
+		status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/entries/bulk", token, body)
+		// Bulk reports each entry's refusal in its own result.
+		if status == http.StatusOK && strings.Contains(string(raw), `"error":"forbidden"`) {
+			return http.StatusForbidden, raw
+		}
+		return status, raw
+	}
+	writes := []struct {
+		name string
+		do   func(token string) (int, []byte)
+	}{
+		{"content", func(token string) (int, []byte) { return save("", token, map[string]any{"title": "Swapped"}) }},
+		{"autosave", func(token string) (int, []byte) {
+			return save("?autosave=1", token, map[string]any{"title": "Swapped"})
+		}},
+		{"publish_at", func(token string) (int, []byte) {
+			return save("", token, map[string]any{"publish_at": time.Now().Add(time.Minute)})
+		}},
+		{"restore", func(token string) (int, []byte) {
+			return opsJSON(t, app, http.MethodPost, path+"/revisions/"+revision.String()+"/restore", token, nil)
+		}},
+		{"terms", func(token string) (int, []byte) {
+			return opsJSON(t, app, http.MethodPut, path+"/terms", token, map[string]any{"term_ids": []uuid.UUID{tag}})
+		}},
+		{"bulk add_tag", func(token string) (int, []byte) {
+			return bulk(token, map[string]any{"action": "add_tag", "term_id": tag})
+		}},
+		{"bulk set_author", func(token string) (int, []byte) {
+			return bulk(token, map[string]any{"action": "set_author", "author_id": editor.id})
+		}},
+		{"bulk status", func(token string) (int, []byte) {
+			return bulk(token, map[string]any{"action": "status", "status": "published"})
+		}},
+	}
+
+	setCanPublish(t, pool, author.id, false)
+	for _, who := range []struct{ name, token string }{
+		{"withdrawn author", author.token}, {"withdrawn editor", withdrawnEditor.token}, {"edit-only token", editOnly},
+	} {
+		for _, w := range writes {
+			if status, raw := w.do(who.token); status != http.StatusForbidden {
+				t.Errorf("%s by a %s = %d %s, want 403", w.name, who.name, status, raw)
+			}
+			if after := read(); after != before {
+				t.Errorf("%s by a %s changed the entry from %+v to %+v", w.name, who.name, before, after)
+				before = after
+			}
+		}
+	}
+
+	// Whoever may publish the entry keeps editing it in place.
+	setCanPublish(t, pool, author.id, true)
+	for _, w := range writes {
+		if w.name == "bulk set_author" {
+			continue
+		}
+		if status, raw := w.do(author.token); status != http.StatusOK {
+			t.Errorf("%s by the author who may publish = %d %s, want 200", w.name, status, raw)
+		}
+	}
+}
+
+// The handler authorises on a read outside the write, so the store must check
+// again: an editor can schedule the entry in between.
+func TestStoreRefusesASaveOfAnEntryScheduledMeanwhile(t *testing.T) {
+	_, pool, _ := releaseApp(t)
+	_, author := releaseUser(t, pool, auth.RoleAuthor)
+	author.PublishingWithdrawn = true
+	store := content.NewStore(pool, &testdb.Notifier{})
+	e := createReleaseEntry(t, pool, author, "post", "sched-race-"+uuid.NewString()[:8], "Reviewed title")
+	at := time.Now().Add(time.Hour)
+	if _, err := store.SetStatus(t.Context(), e.ID, "scheduled", &at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), e.ID, content.Input{Type: e.Type, Slug: e.Slug, Lang: e.Lang, Title: "Swapped"}, author); !errors.Is(err, content.ErrForbidden) {
+		t.Errorf("save = %v, want ErrForbidden", err)
+	}
+	tag := opsTerm(t, pool, "en", "sched-race-tag-"+uuid.NewString()[:8])
+	if err := terms.NewStore(pool, &testdb.Notifier{}).SetEntryTermsBy(t.Context(), e.ID, []uuid.UUID{tag}, "", author); !errors.Is(err, content.ErrForbidden) {
+		t.Errorf("set terms = %v, want ErrForbidden", err)
 	}
 }

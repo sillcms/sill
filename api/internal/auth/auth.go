@@ -246,6 +246,13 @@ func CanPublishEntry(u *User, authorID *uuid.UUID) bool {
 	return u.Has(CapEntriesPublishAny) || (u.Has(CapEntriesPublishOwn) && ownsEntry(u, authorID))
 }
 
+// CanSaveEntry reports whether the user may change what an entry publishes: its
+// fields, publish time, author or terms. A scheduled entry goes live later with
+// no further check, so changing one also needs the right to publish it.
+func CanSaveEntry(u *User, authorID *uuid.UUID, status string) bool {
+	return CanEditEntry(u, authorID, status) && (status != "scheduled" || CanPublishEntry(u, authorID))
+}
+
 func CanDeleteEntry(u *User, authorID *uuid.UUID, status string) bool {
 	if u == nil {
 		return false

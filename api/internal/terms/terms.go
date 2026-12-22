@@ -424,7 +424,7 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 
 	// Callers authorise on an earlier read that a concurrent publish can make
 	// stale, so the locked row decides.
-	if editor != nil && !auth.CanEditEntry(editor, authorID, entryStatus) {
+	if editor != nil && !auth.CanSaveEntry(editor, authorID, entryStatus) {
 		return content.ErrForbidden
 	}
 

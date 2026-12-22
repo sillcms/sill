@@ -291,7 +291,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		if !auth.CanEditEntry(u, current.AuthorID, current.Status) {
+		if !auth.CanSaveEntry(u, current.AuthorID, current.Status) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
 		opts := content.SaveOptions{IfVersion: version, Autosave: c.Query("autosave") == "1"}

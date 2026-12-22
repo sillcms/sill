@@ -251,7 +251,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if err != nil {
 				return content.Entry{}, err
 			}
-			if !auth.CanEditEntry(u, current.AuthorID, current.Status) {
+			if !auth.CanSaveEntry(u, current.AuthorID, current.Status) {
 				return content.Entry{}, errForbidden
 			}
 			input, err := in.contentInput()
@@ -332,7 +332,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if err != nil {
 				return nil, err
 			}
-			if !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+			if !auth.CanSaveEntry(u, entry.AuthorID, entry.Status) {
 				return nil, errForbidden
 			}
 			if in.TermIDs == nil {
@@ -367,7 +367,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if err != nil {
 				return content.Entry{}, err
 			}
-			if !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+			if !auth.CanSaveEntry(u, entry.AuthorID, entry.Status) {
 				return content.Entry{}, errForbidden
 			}
 			revisionID, err := parseRevisionUUID(in.RevisionID)

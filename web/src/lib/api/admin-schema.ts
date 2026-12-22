@@ -358,7 +358,7 @@ export interface paths {
         get: operations["getEntry"];
         /**
          * Update an entry
-         * @description Saves the entry if it is still at the version given in If-Match. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status.
+         * @description Saves the entry if it is still at the version given in If-Match. The caller must be able to edit the entry, and to publish it while it is scheduled, since a scheduled entry goes live without another check. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status.
          */
         put: operations["updateEntry"];
         post?: never;
@@ -494,7 +494,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a revision
-         * @description On a published entry the revision goes to the working draft, like PUT. The ETag header carries the new version.
+         * @description On a published entry the revision goes to the working draft, like PUT, and needs the same permission as PUT. The ETag header carries the new version.
          */
         post: operations["restoreRevision"];
         delete?: never;
@@ -514,7 +514,7 @@ export interface paths {
         put?: never;
         /**
          * Run one action on up to 100 entries
-         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403.
+         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403. Both refuse a scheduled entry the caller may not publish.
          */
         post: operations["bulkEntries"];
         delete?: never;
@@ -765,7 +765,7 @@ export interface paths {
         get: operations["getEntryTerms"];
         /**
          * Replace an entry's terms
-         * @description On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone.
+         * @description On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone. Needs the same permission as PUT /entries/{id}.
          */
         put: operations["setEntryTerms"];
         post?: never;

@@ -2,6 +2,7 @@ import { mutationOptions, type QueryClient, queryOptions } from '@tanstack/react
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { ApiError, api, type Fetcher } from './api';
 import { entryKeys } from './entries';
+import { explainRefusal } from './entry-save';
 import { slugify } from './slug';
 
 export type AdminTerm = components['schemas']['AdminTerm'];
@@ -121,7 +122,12 @@ type EntryTerms = { data: Term[]; version: string };
 // longer at `version`.
 export function setEntryTerms(entryId: string, termIds: readonly string[], version: string, fetcher?: Fetcher) {
   const init = { method: 'PUT', body: JSON.stringify({ term_ids: termIds, version }) };
-  return api<EntryTerms>(`/entries/${entryId}/terms`, init, fetcher).then((r) => r.data);
+  return api<EntryTerms>(`/entries/${entryId}/terms`, init, fetcher).then(
+    (r) => r.data,
+    (err: unknown) => {
+      throw explainRefusal(err);
+    },
+  );
 }
 
 export function fetchEntryTerms(entryId: string, fetcher?: Fetcher) {
