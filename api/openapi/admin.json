@@ -17130,6 +17130,21 @@
           },
           "og_image": {
             "type": "string"
+          },
+          "ai_usage": {
+            "type": "object",
+            "properties": {
+              "search": {
+                "type": "boolean"
+              },
+              "ai_input": {
+                "type": "boolean"
+              },
+              "ai_train": {
+                "type": "boolean"
+              }
+            },
+            "description": "Overrides the site's AI usage policy for this entry's page; an absent key follows the site value"
           }
         },
         "description": "SEO metadata"
