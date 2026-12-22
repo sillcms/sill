@@ -136,7 +136,14 @@ test('after a 409 and a reload, the next save builds from the reloaded settings 
 });
 
 test('a card switch saves with the policy and records only what changed', async () => {
-  const stale = settings();
+  const stale = settings({
+    agent_settings: {
+      ai_policy: { search: false, ai_train: true },
+      ai_crawlers: { GPTBot: 'block' },
+      surfaces: {},
+      json_ld: {},
+    },
+  });
   const llms = agentCards.find((c) => c.id === 'llms-txt')?.switches?.[0];
   if (!llms) throw new Error('no llms.txt switch on the card');
   const { host, puts, unmount } = await mount(
@@ -154,8 +161,12 @@ test('a card switch saves with the policy and records only what changed', async 
     await act(async () => button(host, 'Save agent settings')?.click());
     await tick();
     expect(puts).toHaveLength(1);
-    expect(puts[0]?.body.agent_settings?.surfaces).toEqual({ llms_txt: false });
-    expect(puts[0]?.body.agent_settings?.json_ld).toEqual({});
+    expect(puts[0]?.body.agent_settings).toEqual({
+      ai_policy: { search: false, ai_train: true },
+      ai_crawlers: { GPTBot: 'block' },
+      surfaces: { llms_txt: false },
+      json_ld: {},
+    });
   } finally {
     await unmount();
   }

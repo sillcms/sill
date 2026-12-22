@@ -15,6 +15,7 @@ const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
   document.body.innerHTML = '';
+  localStorage.clear();
 });
 
 const NEWS = '11111111-1111-4111-8111-111111111111';
@@ -308,6 +309,13 @@ async function openColumns(host: HTMLElement) {
   await settle(() => document.body.textContent?.includes('Always shown') === true);
 }
 
+async function closeColumns() {
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await settle(() => document.body.textContent?.includes('Always shown') !== true);
+}
+
 test('hiding Author, showing Tags and moving Updated by up is kept on the server and survives a reload', async () => {
   const server = backend();
   const first = await mount('/entries');
@@ -315,9 +323,9 @@ test('hiding Author, showing Tags and moving Updated by up is kept on the server
   expect(headers(first.host)).not.toContain('Tags');
   await openColumns(first.host);
   await click(columnSwitch('Author'));
-  await settle(() => server.columnWrites.length === 1);
+  await settle(() => server.columnWrites.length === 1 && !headers(first.host).includes('Author'));
   await click(columnSwitch('Tags'));
-  await settle(() => server.columnWrites.length === 2);
+  await settle(() => server.columnWrites.length === 2 && headers(first.host).includes('Tags'));
   await click(document.querySelector<HTMLElement>('[aria-label="Move Updated by up"]'));
   await settle(() => server.columnWrites.length === 3);
   const saved = server.columns.all;
@@ -365,7 +373,7 @@ test('reopening a view drops column edits that were never saved to it', async ()
   await openColumns(page.host);
   await click(columnSwitch('Author'));
   await settle(() => headers(page.host).includes('Author'));
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await closeColumns();
 
   await press(page.host, 'Live news');
   await choose('All entries');
@@ -391,9 +399,10 @@ test('a view saved with Published, News and its own columns reopens exactly that
   await settle(() => lastList(server)?.get('category') === NEWS);
   await openColumns(page.host);
   await click(columnSwitch('Author'));
+  await settle(() => server.columnWrites.length === 1 && !headers(page.host).includes('Author'));
   await click(document.querySelector<HTMLElement>('[aria-label="Move Updated by up"]'));
   await settle(() => server.columnWrites.length === 2);
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await closeColumns();
 
   await press(page.host, 'All entries');
   await choose('Save view');
@@ -421,7 +430,7 @@ test('a view saved with Published, News and its own columns reopens exactly that
   await openColumns(page.host);
   await click(columnSwitch('Author'));
   await settle(() => headers(page.host).includes('Author'));
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await closeColumns();
 
   // Reopening it brings back its filters and its columns, not the newer ones.
   await press(page.host, 'All entries');

@@ -184,8 +184,14 @@ func TestHomeEntryMustBeInSameLanguage(t *testing.T) {
 
 	_, err := store.Put(ctx, uuid.Nil, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Site", HomeEntryID: &german}}})
 	var v ValidationError
-	if !errors.As(err, &v) || v.Field != "home_entry_id" {
-		t.Fatalf("put with a German home for English = %v, want home_entry_id validation error", err)
+	if !errors.As(err, &v) || v.Field != "languages.en.home_entry_id" {
+		t.Fatalf("put with a German home for English = %v, want languages.en.home_entry_id validation error", err)
+	}
+
+	missing := uuid.New()
+	_, err = store.Put(ctx, uuid.Nil, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Site", HomeEntryID: &missing}}})
+	if !errors.As(err, &v) || v.Field != "languages.en.home_entry_id" {
+		t.Fatalf("put with a missing home for English = %v, want languages.en.home_entry_id validation error", err)
 	}
 
 	_, err = pool.Exec(ctx, `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ('en', $1)`, german)
