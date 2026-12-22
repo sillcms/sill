@@ -129,6 +129,14 @@ export function startLiveEdit(): void {
   const keyOf = (el: Element) => el.getAttribute("data-sill-section") ?? "";
   const find = (key: string | null) => (key === null ? undefined : sections().find((s) => keyOf(s) === key));
 
+  function makeFocusable(section: Element) {
+    for (const el of [section, ...section.querySelectorAll(FIELD)]) {
+      if (!(el instanceof HTMLElement) || el.hasAttribute("tabindex") || el.tabIndex >= 0) continue;
+      el.tabIndex = 0;
+      focusable.add(el);
+    }
+  }
+
   // The rule that puts a box over a rect; a section at the top of the view keeps its label inside the ring.
   function place(box: HTMLElement, selector: string, rect: DOMRect, rules: string[]) {
     rules.push(`${selector} { translate: ${rect.left}px ${rect.top}px; width: ${rect.width}px; height: ${rect.height}px; }`);
@@ -277,7 +285,7 @@ export function startLiveEdit(): void {
       onEnd(byKey) {
         typing = null;
         post({ type: "edit-end", key, field, session });
-        if (byKey) section.focus({ preventScroll: true });
+        if (byKey) marked.focus({ preventScroll: true });
         setTimeout(() => {
           if (held.delete(key)) void swap(key);
         }, SWAP_AFTER_TYPING_MS);
@@ -292,11 +300,7 @@ export function startLiveEdit(): void {
     if (on === edit) return;
     edit = on;
     if (on) {
-      for (const s of sections()) {
-        if (s.hasAttribute("tabindex")) continue;
-        s.tabIndex = 0;
-        focusable.add(s);
-      }
+      for (const s of sections()) makeFocusable(s);
     } else {
       for (const s of focusable) s.removeAttribute("tabindex");
       focusable.clear();
@@ -387,6 +391,12 @@ export function startLiveEdit(): void {
     if (e.key === "Enter" && target?.matches(SECTION)) {
       e.preventDefault();
       select(target, null);
+    } else if (e.key === "Enter" && target instanceof HTMLElement && target.matches(FIELD)) {
+      const section = target.closest(SECTION);
+      if (!section) return;
+      e.preventDefault();
+      const rect = target.getBoundingClientRect();
+      select(section, target, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
     } else if (e.key === "Escape" && selected !== null) {
       selected = null;
       clicked = null;
@@ -455,10 +465,8 @@ export function startLiveEdit(): void {
       post({ type: "swap-failed", key });
       return;
     }
-    if (focusable.delete(old)) {
-      next.tabIndex = 0;
-      focusable.add(next);
-    }
+    for (const el of [...focusable]) if (el === old || old.contains(el)) focusable.delete(el);
+    if (edit) makeFocusable(next);
     if (hovered === old) hovered = next;
     // Compared without spacing, which the page trims, so a theme's own markup inside an unchanged text stays.
     const flat = (text: string) => text.replace(/\s+/g, " ").trim();

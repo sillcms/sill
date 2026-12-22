@@ -214,6 +214,28 @@ async function typeIn(html: string, field: string, text: string) {
 const answer = (text: string, n: number, id = session) => adminSend({ type: 'set-text', key: 'typed', field: 'heading', text, answers: { session: id, n } });
 const HEADING = '<h2 id="t" data-sill-field="heading">Old</h2>';
 
+test('Enter on a marked field starts typing in it by keyboard, and Escape gives it focus back', async () => {
+  document.querySelector('[data-sill-section="typed"]')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<section data-sill-section="typed" data-sill-type="sectionHero">${HEADING}</section>`);
+  await adminSend({ type: 'select', key: null, edit: false });
+  await adminSelect('typed');
+  const heading = document.querySelector<HTMLElement>('[data-sill-section="typed"] [data-sill-field="heading"]');
+  if (!heading) throw new Error('no heading');
+  expect(heading.tabIndex).toBe(0);
+  heading.focus();
+  expect(document.activeElement).toBe(heading);
+  const before = posts.length;
+  heading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  expect(posts.slice(before)).toMatchObject([{ type: 'select', key: 'typed', field: 'heading' }]);
+  session = clickId();
+  await adminSend({ type: 'edit-text', key: 'typed', field: 'heading', text: 'Old', session });
+  expect(document.activeElement).toBe(area());
+  expect(area().getAttribute('aria-label')).toBe('Heading');
+  input('New');
+  key('Escape');
+  expect(document.activeElement).toBe(heading);
+});
+
 test('typing sends the whole text after each input, and Enter ends it and gives the element back', async () => {
   await typeIn(HEADING, 'heading', 'Old');
   expect(area().id).toBe('t');
@@ -223,7 +245,7 @@ test('typing sends the whole text after each input, and Enter ends it and gives 
   expect(document.querySelector('[data-sill-typing]')).toBeNull();
   expect(document.querySelector('#t')?.outerHTML).toBe('<h2 id="t" data-sill-field="heading">Olde</h2>');
   expect(last('edit-end')).toMatchObject({ key: 'typed', field: 'heading', session });
-  expect(document.activeElement?.getAttribute('data-sill-section')).toBe('typed');
+  expect(document.activeElement).toBe(document.querySelector('#t'));
 });
 
 test('Escape ends typing and keeps the text and the selection; a multi-line field takes Enter', async () => {
@@ -249,6 +271,33 @@ test('Enter and Escape that belong to an input method do not end typing, and the
   area().dispatchEvent(new Event('compositionend'));
   await answer('Old', 2);
   expect(area().textContent).toBe('Old');
+  key('Enter');
+});
+
+test('a correction typed over a composition reaches the admin, past an answer held for the word', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  area().dispatchEvent(new Event('compositionstart'));
+  input('n');
+  await answer('Old', 1);
+  input('に');
+  input('二');
+  area().dispatchEvent(new Event('compositionend'));
+  expect(area().textContent).toBe('二');
+  expect(last('input')).toMatchObject({ text: '二', n: 4, seen: 0 });
+  await answer('二', 4);
+  expect(area().textContent).toBe('二');
+  key('Enter');
+});
+
+test('a cancelled composition leaves the field text unchanged and typing still active', async () => {
+  await typeIn(HEADING, 'heading', 'Old');
+  area().dispatchEvent(new Event('compositionstart'));
+  area().textContent = 'Old';
+  area().dispatchEvent(new Event('compositionend'));
+  expect(area().textContent).toBe('Old');
+  expect(last('input')).toMatchObject({ text: 'Old', n: 1 });
+  input('New');
+  expect(last('input')).toMatchObject({ text: 'New', n: 2 });
   key('Enter');
 });
 

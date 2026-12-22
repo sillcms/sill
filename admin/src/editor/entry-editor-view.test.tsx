@@ -746,6 +746,24 @@ for (const end of ['goes on', 'ends with Enter'] as const) {
     }));
 }
 
+test('two keys after undo, in different places and before the answer, both go into the restored text', () =>
+  joined(async (page, title) => {
+    const before = heading().value;
+    title.click();
+    await page.all();
+    page.enter(`${before}B`);
+    await page.all();
+    page.key('z', CTRL_Z);
+    await page.admin();
+    page.enter(`${before}BC`);
+    await page.admin();
+    page.enter(`X${before}BC`);
+    await page.admin();
+    await page.all();
+    expect(heading().value).toBe(`X${before}C`);
+    expect(title.textContent).toBe(`X${before}C`);
+  }));
+
 test('undo, a key and undo again, all before the first answer, leave the restored text', () =>
   joined(async (page, title) => {
     const before = heading().value;
@@ -777,6 +795,33 @@ test('an undo in the admin is not overridden by a key the page sent just before 
     expect(heading().value).toBe(before);
     expect(title.textContent).toBe(before);
   }));
+
+test("typing past a field's length limit is cut in the form and on the page, and cannot grow it", async () => {
+  phone(false);
+  const comparison = {
+    ...section('sectionComparison', 'cmp'),
+    rows: [{ label: 'A feature', cells: [{ value: 'text', text: 'x' }, { value: 'no' }] }],
+  };
+  const editor = await mount('visual', { ...entry, body: [comparison] });
+  try {
+    const page = await joinPage('<section data-sill-section="cmp" data-sill-type="sectionComparison"><span data-sill-field="rows.0.cells.0.text">x</span></section>');
+    const marked = q('main [data-sill-field="rows.0.cells.0.text"]');
+    marked.click();
+    await page.all();
+    page.enter('a'.repeat(125));
+    await page.all();
+    const field = q<HTMLInputElement>('.sec-host[data-key="cmp"] [data-field="rows.0.cells.0.text"]');
+    expect([...field.value]).toHaveLength(120);
+    expect([...(marked.textContent ?? '')]).toHaveLength(120);
+    page.enter(`${'a'.repeat(120)}b`);
+    await page.all();
+    expect([...field.value]).toHaveLength(120);
+    expect(field.value.endsWith('b')).toBe(false);
+    await page.leave();
+  } finally {
+    await editor.unmount();
+  }
+});
 
 test('several lines typed on the page save the same body as the same lines typed in the form', async () => {
   const field = () => q<HTMLTextAreaElement>('.sec-host[data-key="hero"] [data-field="subheading"]');

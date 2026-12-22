@@ -191,6 +191,8 @@ const { block, headingId, styleKey } = Astro.props;
 
 `editable()` reads a flag the renderer sets for the request, so a component needs no extra prop.
 
+Scripts a theme loads run in the live preview too and are trusted there: they can change the editable text and the page's edit layer, so load only scripts you would trust with the entry being edited.
+
 The preview's edit layer reads these marks. A message naming a field the section does not have (a
 path the editor's form has no field for, or an item past the end) changes nothing: the form keeps its focus and the
 page keeps its selection.

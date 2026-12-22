@@ -55,7 +55,6 @@ export type PageTyping = {
 // The body editor's undo history: whether it has a step each way, and taking one.
 export type PageHistory = { undo: boolean; redo: boolean; step: (step: HistoryStep) => void };
 
-// The texts of each section with a _key, by field path.
 function sectionTexts(body: readonly Json[]): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>();
   for (const block of body) if (typeof block._key === 'string') out.set(block._key, pageTexts(block));
@@ -140,16 +139,15 @@ export function LivePreview({
   const provenRef = useRef(false);
   // The field being typed in on the page, the only one an input message may
   // change. session names the click that started it and is in every message of
-  // this typing; n is the last message seen; text is what the form holds. step
-  // is the last undo or redo from the page: its n, and the field's text before
-  // and after it. What the page typed without having seen the text after is
-  // carried over to it.
-  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; step?: { n: number; was: string; now: string } } | null>(null);
+  // this typing; n is the last message seen; text is what the form holds; page
+  // is the last whole text the page typed in. step is the n of the last undo or
+  // redo from the page: each input that cannot have seen its answer is the
+  // change since page, made to the text the form holds.
+  const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; page: string; step?: { n: number } } | null>(null);
   // Whether a reload waits for the typing to end.
   const reloadOwedRef = useRef(false);
   // Goes up when typing ends with a reload waiting.
   const [typingEnds, setTypingEnds] = useState(0);
-  // The frame starts a new document, which types nowhere yet.
   const forgetTyping = () => {
     typingRef.current = null;
     reloadOwedRef.current = false;
@@ -165,7 +163,6 @@ export function LivePreview({
   const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
   const frameRef = useRef<HTMLIFrameElement>(null);
   const urlRef = useRef<string | null>(null);
-  // Whether the frame has finished loading, and whether a draft arrived while it was still loading.
   const loadedRef = useRef(false);
   const reloadAfterLoadRef = useRef(false);
   // What the keepalive renews while the form has an error: the newest draft
@@ -180,12 +177,9 @@ export function LivePreview({
   // The first draft goes at once; later ones wait for typing to pause.
   const sent = useRef(false);
 
-  // The Edit switch: off, links on the page work and nothing is selected.
   const [edit, setEdit] = useState(true);
   const editing = editable && edit;
-  // The section the page draws as selected, by its _key.
   const selectedRef = useRef(selected);
-  // Whether the message went to a frame that has proven itself.
   const postToFrame = (message: Record<string, unknown>): boolean => {
     const url = urlRef.current;
     const frame = frameRef.current?.contentWindow;
@@ -214,6 +208,19 @@ export function LivePreview({
   useEffect(() => {
     window.addEventListener('keydown', clearSelection);
     return () => window.removeEventListener('keydown', clearSelection);
+  }, []);
+  const endTypingIfNarrow = useEffectEvent(() => {
+    const now = typingRef.current;
+    if (!now || !window.matchMedia(NO_TYPING).matches) return;
+    const text = typing.read(now.key, now.field);
+    endTyping();
+    if (text !== null) postToFrame(setTextMessage(now.key, now.field, text));
+  });
+  useEffect(() => {
+    const query = window.matchMedia(NO_TYPING);
+    const changed = () => endTypingIfNarrow();
+    query.addEventListener('change', changed);
+    return () => query.removeEventListener('change', changed);
   }, []);
   const stepHistory = (step: HistoryStep) => {
     history?.step(step);
@@ -266,7 +273,7 @@ export function LivePreview({
       history?.step(step);
       now.n = from.n;
       now.text = typing.read(now.key, now.field) ?? from.text;
-      now.step = { n: from.n, was: from.text, now: now.text };
+      now.step = { n: from.n };
       postToFrame(setTextMessage(now.key, now.field, now.text, now));
       return;
     }
@@ -282,8 +289,9 @@ export function LivePreview({
         return;
       }
       now.n = message.n;
-      const unseen = now.step && message.seen < now.step.n ? now.step : null;
-      const text = unseen ? rebased(unseen.was, message.text, unseen.now) : message.text;
+      const unseen = now.step && message.seen < now.step.n;
+      const text = unseen ? rebased(now.page, message.text, now.text) : message.text;
+      now.page = message.text;
       // What is typed after a step is an undo step of its own.
       now.text = typing.write(key, field, text, `${session}:${now.step?.n ?? 0}`) ?? text;
       // An unseen step is answered even when the texts agree, so the page's next input counts as typed on it.
@@ -299,7 +307,7 @@ export function LivePreview({
         selectedRef.current = key;
         tellFrame();
         onSelect(key);
-        typingRef.current = { key, field, session, n: 0, text };
+        typingRef.current = { key, field, session, n: 0, text, page: text };
         postToFrame(editTextMessage(key, field, text, session));
         return;
       }

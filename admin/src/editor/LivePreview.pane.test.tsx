@@ -605,3 +605,47 @@ test('while an editor types on the page nothing reloads it, and the reload it mi
   await advance(500);
   expect(frame.shown).toBe('v2');
 });
+
+test('narrowing the window below the typing width ends typing on the page and keeps its text', async () => {
+  let narrow = false;
+  const listeners: { query: string; listener: EventListener }[] = [];
+  const realMatchMedia = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (query: string): MediaQueryList => ({
+      matches: narrow && query.includes('width < 600px'),
+      media: query,
+      addEventListener: (_type: string, listener: EventListener) => void listeners.push({ query, listener }),
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    }),
+  });
+  try {
+    const text = { value: 'Old' };
+    const typing: PageTyping = { allowed: true, read: () => text.value, write: (_key, _field, next) => (text.value = next) };
+    await render(() => draft('v1'), 0, { editable: true, onLiveEdit: () => true, typing });
+    wireFrame();
+    await load();
+    await fromFrame(ready);
+    const session = 'a'.repeat(32);
+    await fromFrame({ ...select, session });
+    expect(frame.messages.at(-1)).toMatchObject({ type: 'edit-text', text: 'Old', session });
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'Old new', session, n: 1, seen: 0 });
+    expect(text.value).toBe('Old new');
+    narrow = true;
+    for (const { query, listener } of listeners) {
+      if (query.includes('width < 600px')) listener(Object.assign(new Event('change'), { matches: true, media: query }));
+    }
+    await flush();
+    expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'set-text', key: 'cards', field: 'cards.1.title', text: 'Old new' });
+    const told = frame.messages.length;
+    await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'ignored', session, n: 2, seen: 1 });
+    expect(text.value).toBe('Old new');
+    expect(frame.messages).toHaveLength(told);
+  } finally {
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: realMatchMedia });
+  }
+});
