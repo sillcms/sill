@@ -12,6 +12,7 @@ import { astroDevServerReady } from "../../test/astro-dev-server";
 // because bun cannot compile .astro files itself (as in middleware.test.ts).
 let vite: ViteDevServer | undefined;
 let section: AstroComponentFactory;
+let portableText: AstroComponentFactory;
 let container: experimental_AstroContainer;
 let themes: Record<string, Theme>;
 let diagram: NonNullable<SectionStyle["component"]>;
@@ -23,6 +24,9 @@ beforeAll(async () => {
   const loaded = await vite.ssrLoadModule("/src/components/Section.astro");
   if (!isComponent(loaded.default)) throw new Error("Section.astro has no default component");
   section = loaded.default;
+  const textRenderer = await vite.ssrLoadModule("/src/components/PortableText.astro");
+  if (!isComponent(textRenderer.default)) throw new Error("PortableText.astro has no default component");
+  portableText = textRenderer.default;
   // The same module instances Section.astro reads, so a test can give the
   // active theme styles.
   themes = (await vite.ssrLoadModule("/src/themes/index.ts")).themes;
@@ -41,6 +45,28 @@ function isComponent(value: unknown): value is AstroComponentFactory {
 }
 
 const render = (block: PTBlock) => container.renderToString(section, { props: { block, position: "1" } });
+
+test("duplicate and reserved section anchors produce unique rendered ids", async () => {
+  const cta = (heading: string, anchorId: string) => ({ _type: "sectionCta", heading, button: { text: "Go", href: "/go/" }, settings: { anchorId } });
+  const html = await container.renderToString(portableText, { props: { blocks: [cta("One", "same"), cta("Two", "same"), cta("Three", "content")] } });
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.filter((id) => id === "same")).toHaveLength(1);
+  expect(ids).not.toContain("content");
+});
+
+test("a quote shows a role even without a name or photo", async () => {
+  const html = await render({ _type: "sectionQuote", quote: "Great", role: "Engineer" });
+  expect(html).toContain("<figcaption>");
+  expect(html).toContain('<span class="cms-quote-role">Engineer</span>');
+});
+
+test("a section's internal ids cannot collide with its anchor", async () => {
+  const html = await render({ _type: "sectionCta", heading: "Start", button: { text: "Go", href: "/go/" }, settings: { anchorId: "cta" } });
+  expect(html).toContain('<section id="cta"');
+  expect(html).not.toContain('id="cta-heading"');
+  expect(html).toMatch(/id="section:[^"]*heading"/);
+});
 
 test("the default rendering shows a section's label above its heading", async () => {
   const html = await render({ _type: "sectionCta", label: " How it works ", heading: "Start today", button: { text: "Go", href: "/go/" } });

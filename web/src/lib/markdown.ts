@@ -24,19 +24,33 @@ export function htmlPathForMirror(mirrorPath: string): string {
 
 // Escapes only what would change the meaning, so agents read plain prose:
 // inline markup anywhere, block markers only where a line starts.
-function escapeInline(line: string): string {
+function escapeInlineWith(line: string, pattern: RegExp): string {
   return line
-    .replace(/([\\`*_[\]<>])/g, "\\$1")
+    .replace(pattern, "\\$1")
     .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&")
     .replace(/!(?=\\\[)/g, "\\!");
+}
+
+function escapeInline(line: string): string {
+  return escapeInlineWith(line, /([\\`*_[\]<>])/g);
+}
+
+function escapeTableInline(line: string): string {
+  return escapeInlineWith(line, /([\\`*_[\]<>|])/g);
 }
 
 function escapeLineStart(text: string): string {
   return text.replace(/^(\s*)([#>+=~-])/gm, "$1\\$2").replace(/^(\s*\d+)([.)])/gm, "$1\\$2");
 }
 
+const lineBreak = /\r\n|[\r\n]/g;
+
+function linesOf(text: string): string[] {
+  return text.replace(/\r\n/g, "\n").split(/[\r\n]/);
+}
+
 function escapeInlineText(text: string): string {
-  return text.split("\n").map(escapeInline).join("\\\n");
+  return linesOf(text).map(escapeInline).join("\\\n");
 }
 
 function escapeText(text: string): string {
@@ -47,7 +61,7 @@ function codeSpan(text: string): string {
   const runs = text.match(/`+/g) ?? [];
   const longest = runs.reduce((max, run) => Math.max(max, run.length), 0);
   const ticks = "`".repeat(longest + 1);
-  const body = text.replace(/\n/g, " ");
+  const body = text.replace(lineBreak, " ");
   const padding = body.startsWith(" ") || body.endsWith(" ") || body.startsWith("`") || body.endsWith("`") ? " " : "";
   return `${ticks}${padding}${body}${padding}${ticks}`;
 }
@@ -158,12 +172,12 @@ function codeBlock(block: PTBlock): string {
 function imageBlock(block: PTBlock): string {
   const url = typeof block.src === "string" ? block.src : "";
   if (!url || safeHref(url) === "#") return "";
-  const alt = escapeText((block.alt ?? "").replace(/\n/g, " "));
+  const alt = escapeText((block.alt ?? "").replace(lineBreak, " "));
   return `![${alt}](${destination(url)})`;
 }
 
 function link(label: string, target: string): string {
-  const escaped = escapeInlineText(label.replace(/\n/g, " "));
+  const escaped = escapeInlineText(label.replace(lineBreak, " "));
   return target ? `[${escaped}](${destination(target)})` : escaped;
 }
 
@@ -173,7 +187,7 @@ function buttonLinks(list: SectionButton[]): string {
 
 // A table cell on one line, its pipes escaped so they do not split the cell.
 function tableCell(value: string): string {
-  return escapeInline(value.replace(/\s+/g, " ").trim()).replace(/\|/g, "\\|");
+  return escapeTableInline(value.replace(/\s+/g, " ").trim());
 }
 
 function comparisonMarkdown(block: PTBlock): string {
@@ -244,8 +258,8 @@ function sectionMarkdown(block: PTBlock): string {
       const quote = text(block.quote).trim();
       if (!quote) break;
       const by = [text(block.name).trim(), text(block.role).trim()].filter(Boolean).join(", ");
-      const lines = escapeInlineText(quote).split("\n");
-      if (by) lines.push("", `— ${escapeInlineText(by)}`);
+      const lines = escapeText(quote).split("\n");
+      if (by) lines.push("", `— ${escapeInlineText(by.replace(lineBreak, " "))}`);
       parts.push(lines.map((line) => (line ? `> ${line}` : ">")).join("\n"));
       break;
     }

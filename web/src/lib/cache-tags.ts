@@ -17,9 +17,25 @@ function mediaTag(src: string): string {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function mediaSrcs(value: unknown, found: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) mediaSrcs(item, found);
+    return;
+  }
+  if (!isRecord(value)) return;
+  if (typeof value.src === "string") found.add(value.src);
+  for (const child of Object.values(value)) mediaSrcs(child, found);
+}
+
 // Media tags let translated alt text and captions purge the pages showing the image.
 export function mediaCacheTags(blocks: PTBlock[] = []): string[] {
-  return [...new Set(blocks.filter((block) => block._type === "image" && block.src).map((block) => mediaTag(block.src!)).filter(Boolean))];
+  const srcs = new Set<string>();
+  mediaSrcs(blocks, srcs);
+  return [...new Set([...srcs].map(mediaTag).filter(Boolean))];
 }
 
 // A page without its own og_image or a cover shows the default share image, so

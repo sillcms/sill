@@ -30,7 +30,9 @@ async function image(value: unknown): Promise<PTImage | null> {
 
 const type = block._type;
 const { id, anchored } = sectionId(block, position);
-const headingId = `${id}-heading`;
+// Colons cannot appear in an author anchor, so these internal ids cannot meet one.
+const internalId = `section:${position.replace(/[^A-Za-z0-9_-]/g, "") || "x"}:`;
+const headingId = `${internalId}heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
 const kicker = sectionLabel(block);
 const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command" };
@@ -129,7 +131,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
       {!StyleComponent && type === "sectionQuote" && (
         <figure class="cms-quote">
           <blockquote><p {...editable("quote", { multiline: true })}>{quote.text}</p></blockquote>
-          {(quote.name || photo) && (
+          {(quote.name || quote.role || photo) && (
             <figcaption>
               {photo && <CmsImage class="cms-quote-photo" src={photo.src} alt={photo.alt} display={{ width: 96, height: 96 }} original={photo} placeholder={photo} version={photo.version} mark={editable("photo.alt")} />}
               <span>
@@ -143,16 +145,16 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
       {!StyleComponent && type === "sectionInstall" && (
         <>
           {text(block.intro).trim() && <p class="cms-install-intro" {...editable("intro", { multiline: true })}>{text(block.intro)}</p>}
-          <InstallCommands id={id} commands={commands} />
+          <InstallCommands id={internalId} commands={commands} />
         </>
       )}
       {!StyleComponent && type === "sectionComparison" && (
         <>
           {text(block.intro).trim() && <p class="cms-comparison-intro" {...editable("intro", { multiline: true })}>{text(block.intro)}</p>}
           {/* The heading above stays in view while the table scrolls; the caption names the table for screen readers. */}
-          <div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby={`${id}-caption`}>
+          <div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby={`${internalId}caption`}>
             <table class="cms-comparison">
-              <caption id={`${id}-caption`} class="cms-visually-hidden">{heading}</caption>
+              <caption id={`${internalId}caption`} class="cms-visually-hidden">{heading}</caption>
               <thead>
                 <tr>
                   <td></td>

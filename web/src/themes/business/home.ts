@@ -1,5 +1,5 @@
 import type { Entry, PTBlock, SiteSettings } from "../../lib/cms";
-import { isSection } from "../../lib/sections";
+import { isKnownSection, isSection, sectionHidden, uniqueSectionAnchors } from "../../lib/sections";
 import { homeFor } from "../../lib/site";
 
 export function isHomeEntry(entry: Pick<Entry, "type" | "slug" | "lang">, settings: SiteSettings): boolean {
@@ -12,8 +12,8 @@ export function isHomeEntry(entry: Pick<Entry, "type" | "slug" | "lang">, settin
 export function homeSections(blocks: PTBlock[]): PTBlock[][] {
   const sections: PTBlock[][] = [];
   let current: PTBlock[] = [];
-  for (const block of blocks) {
-    if (isSection(block)) {
+  for (const block of uniqueSectionAnchors(blocks)) {
+    if (isSection(block) && isKnownSection(block._type) && !sectionHidden(block)) {
       if (current.length > 0) sections.push(current);
       sections.push([block]);
       current = [];

@@ -30,3 +30,15 @@ test("homeSections puts each page section in a part of its own", () => {
   const quote = { _type: "sectionQuote", quote: "Q" };
   expect(homeSections([text("a"), hero, quote, text("b")])).toEqual([[text("a")], [hero], [quote], [text("b")]]);
 });
+
+test("homeSections keeps an unknown section inside its content part", () => {
+  const text = (value: string) => ({ _type: "block", children: [{ _type: "span" as const, text: value }] });
+  const future = { _type: "sectionFuture", heading: "Later" };
+  expect(homeSections([text("a"), future, text("b")])).toEqual([[text("a"), future, text("b")]]);
+});
+
+test("homeSections keeps a hidden section inside its content part", () => {
+  const text = (value: string) => ({ _type: "block", children: [{ _type: "span" as const, text: value }] });
+  const hidden = { _type: "sectionCta", heading: "Later", settings: { hidden: true } };
+  expect(homeSections([text("a"), hidden, text("b")])).toEqual([[text("a"), hidden, text("b")]]);
+});

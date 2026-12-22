@@ -75,14 +75,14 @@ const entries = [
 function sectionsFixture() {
   const text = (value: string) => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }] });
   return [
-    { _type: "sectionHero", _key: "hero", heading: "Fixture hero", subheading: "Sub", buttons: [{ text: "Start", href: "/start/" }], alignment: "center", settings: { background: "dark", spacing: "large", width: "full", anchorId: "top" } },
+    { _type: "sectionHero", _key: "hero", heading: "Fixture hero", subheading: "Sub", buttons: [{ text: "Start", href: "/start/" }], image: { src: "/media/hero.svg", alt: "Hero image", width: 120, height: 60 }, alignment: "center", settings: { background: "dark", spacing: "large", width: "full", anchorId: "top" } },
     { _type: "sectionColumns", _key: "cols", columns: [{ blocks: [text("Column one")] }, { blocks: [text("Column two")] }, { blocks: [text("Column three")] }], settings: { width: "wide" } },
-    { _type: "sectionCards", _key: "cards", heading: "Cards", cards: [{ title: "Card one", text: "One", href: "/one/" }, { title: "Card two" }], settings: { background: "muted" } },
+    { _type: "sectionCards", _key: "cards", heading: "Cards", cards: [{ title: "Card one", text: "One", href: "/one/", image: { src: "/media/card.svg", alt: "Card image", width: 120, height: 80 } }, { title: "Card two" }], settings: { background: "muted" } },
     { _type: "sectionCta", _key: "cta", heading: "Fixture call", text: "Act now", button: { text: "Go", href: "/go/" }, style: "accent" },
     { _type: "sectionFaq", _key: "faq", heading: "Questions", items: [{ question: "Fixture question?", answer: [text("Fixture answer.")] }], settings: { spacing: "small" } },
     { _type: "sectionQuote", _key: "quote", quote: "Fixture quote", name: "Ada", role: "Engineer", settings: { width: "narrow" } },
     { _type: "sectionInstall", _key: "install", heading: "Install", intro: "One step.", commands: [{ label: "Docker", command: "docker compose up" }, { command: "go install ./cmd/sill" }] },
-    { _type: "sectionLogos", _key: "logos", heading: "Logos", logos: [{ src: "/logo.svg", alt: "Logo", width: 120, height: 40 }] },
+    { _type: "sectionLogos", _key: "logos", heading: "Logos", logos: [{ src: "/media/logo.svg", alt: "Logo", width: 120, height: 40 }] },
     {
       _type: "sectionComparison",
       _key: "compare",
@@ -115,6 +115,10 @@ function mockCMS(): Server {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://cms.test");
     const path = url.pathname;
+    if (path.startsWith("/media/")) {
+      res.writeHead(200, { "content-type": "image/svg+xml" });
+      return res.end(req.method === "HEAD" ? undefined : "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"/>");
+    }
     if (path === `${apiPrefix}/languages`) return json(res, { data: languages });
     if (path === `${apiPrefix}/settings`) return json(res, { data: settings });
     if (path === `${apiPrefix}/entries`) {
@@ -175,6 +179,28 @@ export function externalScriptOrigins(html: string): string[] {
     if (origin !== fixtureOrigin) origins.push(origin);
   }
   return origins;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function jsonLdGraphs(html: string): Record<string, unknown>[] {
+  const graphs: Record<string, unknown>[] = [];
+  for (const match of html.matchAll(/<script\b[^>]*\btype=(["'])application\/ld\+json\1[^>]*>([\s\S]*?)<\/script>/gi)) {
+    const source = match[2];
+    if (!source) continue;
+    const parsed: unknown = JSON.parse(source);
+    if (isRecord(parsed)) graphs.push(parsed);
+  }
+  return graphs;
+}
+
+function sectionFragment(html: string, className: string): string {
+  const start = html.indexOf(className);
+  if (start < 0) return "";
+  const end = html.indexOf("</section>", start);
+  return html.slice(start, end < 0 ? undefined : end);
 }
 
 export function inlineHTMLProblems(html: string, label: string): string[] {
@@ -411,14 +437,39 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   for (const part of ["cms-section-hero", "cms-columns-3", "cms-section-cards", "cms-cta-accent", "<summary>Fixture question?</summary>", "cms-section-quote", "cms-section-logos", "<pre><code>docker compose up</code></pre>", "data-copy-command"]) {
     expect(sectionsPage).toContain(part);
   }
+  for (const content of ["Column one", "Column two", "Column three", "Card one", "Card two", "Act now", "Fixture answer.", "Fixture quote", "Ada", "Engineer", "One step."]) {
+    expect(sectionsPage).toContain(content);
+  }
+  expect(sectionsPage).toMatch(/<h3[^>]*>\s*<a\s(?=[^>]*href="\/one\/")[^>]*>Card one<\/a>\s*<\/h3>/);
+  expect(sectionsPage).toMatch(/<a\s(?=[^>]*class="cms-button")(?=[^>]*href="\/go\/")[^>]*>Go<\/a>/);
+  const hero = sectionFragment(sectionsPage, "cms-section-hero");
+  expect(hero).toContain("cms-hero-media");
+  expect(hero).toContain("<img");
+  expect(hero).toContain('alt="Hero image"');
+  const card = sectionFragment(sectionsPage, "cms-section-cards");
+  expect(card).toContain('class="cms-card-image"');
+  expect(card).toContain('alt="Card image"');
+  const logos = sectionFragment(sectionsPage, "cms-section-logos");
+  expect(logos).toContain("<img");
+  expect(logos).toContain('alt="Logo"');
   expect(sectionsPage).not.toContain("Hidden fixture");
   expect(sectionsPage).not.toContain("Hidden comparison");
   expect(sectionsPage.match(/<table/g)?.length).toBe(1);
   expect(sectionsPage).toMatch(/<div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby="([^"]+)"[^>]*>\s*<table class="cms-comparison"[^>]*>\s*<caption id="\1"[^>]*>Fixture comparison<\/caption>/);
-  expect(sectionsPage.match(/<th scope="col"/g)?.length).toBe(3);
-  expect(sectionsPage.match(/<th scope="row"/g)?.length).toBe(4);
-  expect(sectionsPage).toMatch(/<span class="cms-comparison-icon" aria-hidden="true"[^>]*><\/span><span class="cms-visually-hidden"[^>]*>Yes<\/span>/);
-  expect(sectionsPage.match(/"@type":"FAQPage"/g)?.length).toBe(1);
+  const tableStart = sectionsPage.indexOf('<table class="cms-comparison"');
+  const tableEnd = sectionsPage.indexOf("</table>", tableStart);
+  const table = sectionsPage.slice(tableStart, tableEnd < 0 ? undefined : tableEnd);
+  for (const content of ["Sill", "Other", "Third", "Row one", "Row two", "Row three", "Row four", "A note", "Free"]) expect(table).toContain(content);
+  expect(table.match(/<th scope="col"/g)?.length).toBe(3);
+  expect(table.match(/<th scope="row"/g)?.length).toBe(4);
+  expect(table.match(/cms-comparison-icon/g)?.length).toBe(11);
+  expect(table).toMatch(/<span class="cms-comparison-icon" aria-hidden="true"[^>]*><\/span><span class="cms-visually-hidden"[^>]*>Yes<\/span>/);
+  const faqGraphs = jsonLdGraphs(sectionsPage).flatMap((graph) => Array.isArray(graph["@graph"]) ? graph["@graph"] : []);
+  const faqNodes = faqGraphs.filter((node): node is Record<string, unknown> => isRecord(node) && node["@type"] === "FAQPage");
+  expect(faqNodes).toHaveLength(1);
+  const faqNode = faqNodes[0];
+  const questions = Array.isArray(faqNode?.mainEntity) ? faqNode.mainEntity : [];
+  expect(questions[0]).toMatchObject({ "@type": "Question", name: "Fixture question?", acceptedAnswer: { "@type": "Answer", text: "Fixture answer." } });
   // Analytics is the only third-party script, so a host CSP allows one extra origin.
   const scriptOrigins = new Set(externalScriptOrigins(serverHTML));
   for (const file of walkFiles(staticOut, ".html")) {
