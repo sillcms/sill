@@ -1,11 +1,15 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import './test-dom';
 import { expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider, useRouterState } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { z } from 'zod';
 import type { Profile } from './api';
-import { entriesToFix, type SeoCheckCode, type SeoCheckReport, seoCheckCodes, seoCheckPath, seoCheckQuery } from './seo-check';
+import { entriesToFix, type SeoCheckCode, type SeoCheckReport, seoCheckCodes, seoCheckKeys, seoCheckPath, seoCheckQuery } from './seo-check';
 import { keepWithinFilter, lastPage, SiteCheckSection } from './site-check';
 
 function profile(role: Profile['role'], capabilities = capabilitiesFor(role)): Profile {
@@ -136,3 +140,79 @@ test('previous rows are kept while paging in one filter, never across filters', 
   expect(keepWithinFilter('share_image_missing')(old, { queryKey: key(undefined) })).toBeUndefined();
   expect(keepWithinFilter(undefined)(undefined, undefined)).toBeUndefined();
 });
+
+async function settle(check: () => boolean, what: string) {
+  for (let i = 0; i < 100; i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1)));
+    if (check()) return;
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const clientSearch = z.object({
+  flag: z.enum(seoCheckCodes).optional().catch(undefined),
+  page: z.number().int().positive().default(1).catch(1),
+});
+
+async function renderClient(total: number) {
+  const flag: SeoCheckCode = 'share_image_missing';
+  const client = new QueryClient();
+  client.setQueryDefaults(seoCheckKeys.all, { staleTime: Infinity });
+  const summary = report().summary;
+  summary[flag] = total;
+  client.setQueryData(seoCheckQuery({ flag, page: 1 }).queryKey, report({ total, summary }));
+  client.setQueryData(seoCheckQuery({ flag, page: 2 }).queryKey, report({ total, summary }));
+  const root = createRootRoute();
+  const view = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/agents',
+    validateSearch: clientSearch,
+    component: () => {
+      const search = useRouterState({ select: (state) => clientSearch.parse(state.location.search) });
+      return <SiteCheckSection me={profile('administrator')} flag={search.flag} page={search.page} />;
+    },
+  });
+  const history = createMemoryHistory({
+    initialEntries: [`/settings/agents?flag=${flag}&page=1`, `/settings/agents?flag=${flag}&page=2`],
+    initialIndex: 1,
+  });
+  const router = createRouter({ routeTree: root.addChildren([view]), history, origin: 'http://admin.test' });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  await act(async () => {
+    mounted.render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+  });
+  await act(async () => router.load());
+  return {
+    router,
+    settle: (check: () => boolean, what: string) => settle(check, what),
+    unmount: async () => {
+      await act(async () => mounted.unmount());
+      host.remove();
+    },
+  };
+}
+
+for (const total of [25, 0]) {
+  test(`a filtered page past the end is replaced with page 1 and Back skips it (total ${total})`, async () => {
+    const page = await renderClient(total);
+    try {
+      await page.settle(
+        () => page.router.state.location.search.page === 1,
+        'the out-of-range page to be replaced',
+      );
+      expect(page.router.state.location.search).toMatchObject({ flag: 'share_image_missing', page: 1 });
+      expect(page.router.history.length).toBe(2);
+      await act(async () => page.router.history.back());
+      await page.settle(() => page.router.state.location.search.page === 1, 'Back to stay on page 1');
+      expect(page.router.state.location.search.page).toBe(1);
+    } finally {
+      await page.unmount();
+    }
+  });
+}

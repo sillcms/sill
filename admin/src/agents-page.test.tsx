@@ -152,7 +152,7 @@ test('each card switch shows its effect when off and a View link to its file', a
   }
   expect(html).toContain('Off: /llms.txt answers 404');
   expect(count(html, 'Safe to turn off')).toBe(4);
-  expect(html).toContain('href="https://example.org/llms.txt"');
+  expect(html).toMatch(/<div class="ag-switch-row"><label[^>]*>.*Publish llms\.txt<\/label><a href="https:\/\/example\.org\/llms\.txt"/);
   expect(html).toContain('href="https://example.org/llms-full.txt"');
   expect(html).toContain('href="https://example.org/.well-known/search?q=hello"');
   expect(count(html, 'role="switch"')).toBe(3 + 10);
