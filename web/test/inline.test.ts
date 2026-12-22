@@ -622,7 +622,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   // origin, so a host CSP needs no third-party script-src.
   settings.analytics = null;
   const disconnectedOut = join(work, "static-disconnected");
-  await build("static", disconnectedOut, apiURL, "starter");
+  await build("static", disconnectedOut, apiURL, getThemeKey(process.env.SITE_THEME || "starter"));
   const disconnectedHome = readFileSync(join(disconnectedOut, "index.html"), "utf8");
   expect(disconnectedHome).not.toContain("plausible");
   expect(disconnectedHome).not.toContain('<script defer data-domain');
