@@ -2,7 +2,7 @@
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { Entry, PTBlock, PTSpan } from "./cms";
 import { textSpans } from "./pt-spans";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
 // or "/\t/evil" would leave the site.
@@ -24,19 +24,33 @@ export function htmlPathForMirror(mirrorPath: string): string {
 
 // Escapes only what would change the meaning, so agents read plain prose:
 // inline markup anywhere, block markers only where a line starts.
-function escapeInline(line: string): string {
+function escapeInlineWith(line: string, pattern: RegExp): string {
   return line
-    .replace(/([\\`*_[\]<>])/g, "\\$1")
+    .replace(pattern, "\\$1")
     .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&")
     .replace(/!(?=\\\[)/g, "\\!");
+}
+
+function escapeInline(line: string): string {
+  return escapeInlineWith(line, /([\\`*_[\]<>])/g);
+}
+
+function escapeTableInline(line: string): string {
+  return escapeInlineWith(line, /([\\`*_[\]<>|])/g);
 }
 
 function escapeLineStart(text: string): string {
   return text.replace(/^(\s*)([#>+=~-])/gm, "$1\\$2").replace(/^(\s*\d+)([.)])/gm, "$1\\$2");
 }
 
+const lineBreak = /\r\n|[\r\n]/g;
+
+function linesOf(text: string): string[] {
+  return text.replace(/\r\n/g, "\n").split(/[\r\n]/);
+}
+
 function escapeInlineText(text: string): string {
-  return text.split("\n").map(escapeInline).join("\\\n");
+  return linesOf(text).map(escapeInline).join("\\\n");
 }
 
 function escapeText(text: string): string {
@@ -47,7 +61,7 @@ function codeSpan(text: string): string {
   const runs = text.match(/`+/g) ?? [];
   const longest = runs.reduce((max, run) => Math.max(max, run.length), 0);
   const ticks = "`".repeat(longest + 1);
-  const body = text.replace(/\n/g, " ");
+  const body = text.replace(lineBreak, " ");
   const padding = body.startsWith(" ") || body.endsWith(" ") || body.startsWith("`") || body.endsWith("`") ? " " : "";
   return `${ticks}${padding}${body}${padding}${ticks}`;
 }
@@ -158,12 +172,12 @@ function codeBlock(block: PTBlock): string {
 function imageBlock(block: PTBlock): string {
   const url = typeof block.src === "string" ? block.src : "";
   if (!url || safeHref(url) === "#") return "";
-  const alt = escapeText((block.alt ?? "").replace(/\n/g, " "));
+  const alt = escapeText((block.alt ?? "").replace(lineBreak, " "));
   return `![${alt}](${destination(url)})`;
 }
 
 function link(label: string, target: string): string {
-  const escaped = escapeInlineText(label.replace(/\n/g, " "));
+  const escaped = escapeInlineText(label.replace(lineBreak, " "));
   return target ? `[${escaped}](${destination(target)})` : escaped;
 }
 
@@ -173,7 +187,7 @@ function buttonLinks(list: SectionButton[]): string {
 
 // A table cell on one line, its pipes escaped so they do not split the cell.
 function tableCell(value: string): string {
-  return escapeInline(value.replace(/\s+/g, " ").trim()).replace(/\|/g, "\\|");
+  return escapeTableInline(value.replace(/\s+/g, " ").trim());
 }
 
 function comparisonMarkdown(block: PTBlock): string {
@@ -193,12 +207,20 @@ function comparisonMarkdown(block: PTBlock): string {
   return lines.join("\n");
 }
 
-function sectionImage(value: unknown): string {
-  return isObj(value) ? imageBlock({ ...value, _type: "image" }) : "";
+// Mirrors validImageSrc in api/internal/content/blocks.go. The public API makes
+// stored paths absolute, so the site's own origin is accepted before the path.
+function validSectionImageSrc(src: string, site?: string | URL): boolean {
+  const origin = site ? new URL(site).origin : "";
+  const path = origin && src.startsWith(`${origin}/`) ? src.slice(origin.length) : src;
+  return path.startsWith("/media/") && !/[?#%\\]/.test(path) && !path.split("/").some((segment) => segment === "." || segment === "..");
+}
+
+function sectionImage(value: unknown, site?: string | URL): string {
+  return isObj(value) && typeof value.src === "string" && validSectionImageSrc(value.src, site) ? imageBlock({ ...value, _type: "image" }) : "";
 }
 
 // A section as plain Markdown, its parts in the order the page shows them.
-function sectionMarkdown(block: PTBlock): string {
+function sectionMarkdown(block: PTBlock, site?: string | URL): string {
   const parts: string[] = [];
   const heading = (value: unknown, level = "##") => {
     const line = text(value).replace(/\s+/g, " ").trim();
@@ -212,7 +234,7 @@ function sectionMarkdown(block: PTBlock): string {
     case "sectionHero":
       heading(block.heading);
       paragraph(block.subheading);
-      parts.push(buttonLinks(buttons(block)), sectionImage(block.image));
+      parts.push(buttonLinks(buttons(block)), sectionImage(block.image, site));
       break;
     case "sectionColumns":
       heading(block.heading);
@@ -223,7 +245,7 @@ function sectionMarkdown(block: PTBlock): string {
       for (const card of objects(block.cards)) {
         const title = text(card.title).replace(/\s+/g, " ").trim();
         if (!title) continue;
-        if (isObj(card.image) && card.image.decorative !== true) parts.push(sectionImage(card.image));
+        if (isObj(card.image) && card.image.decorative !== true) parts.push(sectionImage(card.image, site));
         parts.push(`### ${link(title, href(card.href))}`);
         paragraph(card.text);
       }
@@ -244,8 +266,8 @@ function sectionMarkdown(block: PTBlock): string {
       const quote = text(block.quote).trim();
       if (!quote) break;
       const by = [text(block.name).trim(), text(block.role).trim()].filter(Boolean).join(", ");
-      const lines = escapeInlineText(quote).split("\n");
-      if (by) lines.push("", `— ${escapeInlineText(by)}`);
+      const lines = escapeText(quote).split("\n");
+      if (by) lines.push("", `— ${escapeInlineText(by.replace(lineBreak, " "))}`);
       parts.push(lines.map((line) => (line ? `> ${line}` : ">")).join("\n"));
       break;
     }
@@ -282,7 +304,7 @@ function isListBlock(block: PTBlock): boolean {
   return block._type === "block" && (block.listItem === "bullet" || block.listItem === "number");
 }
 
-export function portableTextMarkdown(blocks: PTBlock[]): string {
+export function portableTextMarkdown(blocks: PTBlock[], site?: string | URL): string {
   const parts: string[] = [];
   let index = 0;
   while (index < blocks.length) {
@@ -306,15 +328,15 @@ export function portableTextMarkdown(blocks: PTBlock[]): string {
       parts.push(codeBlock(block));
     } else if (block._type === "image") {
       parts.push(imageBlock(block));
-    } else if (isSection(block) && !sectionHidden(block)) {
-      parts.push(sectionMarkdown(block));
+    } else if (isSection(block) && !sectionHidden(block) && !sectionEmpty(block)) {
+      parts.push(sectionMarkdown(block, site));
     }
   }
   const body = parts.filter(Boolean).join("\n\n").trimEnd();
   return body ? `${body}\n` : "";
 }
 
-export function entryMarkdown(entry: Entry, canonical: string): string {
+export function entryMarkdown(entry: Entry, canonical: string, site: string | URL): string {
   const fields: [string, string | undefined][] = [
     ["title", entry.title],
     ["description", entry.seo.description],
@@ -326,5 +348,5 @@ export function entryMarkdown(entry: Entry, canonical: string): string {
   const yaml = fields
     .filter((pair): pair is [string, string] => typeof pair[1] === "string" && pair[1] !== "")
     .map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
-  return `---\n${yaml.join("\n")}\n---\n\n${portableTextMarkdown(entry.body)}`;
+  return `---\n${yaml.join("\n")}\n---\n\n${portableTextMarkdown(entry.body, site)}`;
 }

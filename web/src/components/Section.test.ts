@@ -4,13 +4,15 @@ import { experimental_AstroContainer } from "astro/container";
 import type { AstroComponentFactory } from "astro/runtime/server/index.js";
 import { createServer, type ViteDevServer } from "vite";
 import type { PTBlock } from "../lib/cms";
-import type { SectionStyle, SectionStyles } from "../lib/sections";
+import { withEntrySectionKeys, type SectionStyle, type SectionStyles } from "../lib/sections";
 import type { Theme } from "../themes";
+import { astroDevServerReady } from "../../test/astro-dev-server";
 
 // Section.astro renders through Astro's container, loaded by a Vite dev server
 // because bun cannot compile .astro files itself (as in middleware.test.ts).
 let vite: ViteDevServer | undefined;
 let section: AstroComponentFactory;
+let portableText: AstroComponentFactory;
 let container: experimental_AstroContainer;
 let themes: Record<string, Theme>;
 let diagram: NonNullable<SectionStyle["component"]>;
@@ -18,11 +20,13 @@ let editScope: { withEditScope: <T>(fn: () => T) => T; markLivePreview: () => vo
 beforeAll(async () => {
   const config = await getViteConfig({ appType: "custom", logLevel: "silent", server: { middlewareMode: true, hmr: false } })({ command: "serve", mode: "test" });
   vite = await createServer(config);
-  const ready: unknown = Reflect.get(vite, Symbol.for("astro.devServerAppReady"));
-  if (ready instanceof Promise) await ready;
+  await astroDevServerReady(vite);
   const loaded = await vite.ssrLoadModule("/src/components/Section.astro");
   if (!isComponent(loaded.default)) throw new Error("Section.astro has no default component");
   section = loaded.default;
+  const textRenderer = await vite.ssrLoadModule("/src/components/PortableText.astro");
+  if (!isComponent(textRenderer.default)) throw new Error("PortableText.astro has no default component");
+  portableText = textRenderer.default;
   // The same module instances Section.astro reads, so a test can give the
   // active theme styles.
   themes = (await vite.ssrLoadModule("/src/themes/index.ts")).themes;
@@ -41,6 +45,40 @@ function isComponent(value: unknown): value is AstroComponentFactory {
 }
 
 const render = (block: PTBlock) => container.renderToString(section, { props: { block, position: "1" } });
+
+test("duplicate and reserved section anchors produce unique rendered ids", async () => {
+  const cta = (heading: string, anchorId: string) => ({ _type: "sectionCta", heading, button: { text: "Go", href: "/go/" }, settings: { anchorId } });
+  const html = await container.renderToString(portableText, { props: { blocks: [cta("One", "same"), cta("Two", "same"), cta("Three", "content")] } });
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.filter((id) => id === "same")).toHaveLength(1);
+  expect(ids).not.toContain("content");
+});
+
+test("entries shown in one document share no section ids", async () => {
+  const body: PTBlock[] = [
+    { _type: "sectionHero", _key: "hero", heading: "Hello" },
+    { _type: "sectionInstall", heading: "Run it", commands: [{ label: "Docker", command: "docker compose up" }] },
+    { _type: "sectionComparison", heading: "Compare", columns: [{ heading: "Sill" }], rows: [{ label: "Free", cells: [{ value: "yes" }] }] },
+  ];
+  const pages = await Promise.all([1, 2].map((entry) => container.renderToString(portableText, { props: { blocks: withEntrySectionKeys(body, entry) } })));
+  const ids = [...pages.join("").matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+  expect(ids.length).toBeGreaterThan(6);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
+test("a quote shows a role even without a name or photo", async () => {
+  const html = await render({ _type: "sectionQuote", quote: "Great", role: "Engineer" });
+  expect(html).toContain("<figcaption>");
+  expect(html).toContain('<span class="cms-quote-role">Engineer</span>');
+});
+
+test("a section's internal ids cannot collide with its anchor", async () => {
+  const html = await render({ _type: "sectionCta", heading: "Start", button: { text: "Go", href: "/go/" }, settings: { anchorId: "cta" } });
+  expect(html).toContain('<section id="cta"');
+  expect(html).not.toContain('id="cta-heading"');
+  expect(html).toMatch(/id="section:[^"]*heading"/);
+});
 
 test("the default rendering shows a section's label above its heading", async () => {
   const html = await render({ _type: "sectionCta", label: " How it works ", heading: "Start today", button: { text: "Go", href: "/go/" } });

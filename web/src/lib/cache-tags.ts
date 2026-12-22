@@ -1,6 +1,7 @@
 // Cache tags shared with the Go front door. Keep this free of Astro APIs so
 // the exact contract is unit-testable with Bun.
 import type { Entry, PTBlock, Term, TermTranslation } from "./cms";
+import { columnBlocks, isObj, objects, sectionEmpty, sectionHidden, text } from "./sections";
 
 const mediaID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,9 +18,41 @@ function mediaTag(src: string): string {
   }
 }
 
+function addImageSrc(value: unknown, found: Set<string>): void {
+  if (isObj(value) && typeof value.src === "string") found.add(value.src);
+}
+
+function mediaSrcs(blocks: PTBlock[], found: Set<string>): void {
+  for (const block of blocks) {
+    if (block._type === "image") addImageSrc(block, found);
+    if (sectionHidden(block) || sectionEmpty(block)) continue;
+    switch (block._type) {
+      case "sectionHero":
+        addImageSrc(block.image, found);
+        break;
+      case "sectionQuote":
+        addImageSrc(block.photo, found);
+        break;
+      case "sectionCards":
+        for (const card of objects(block.cards)) {
+          if (text(card.title).trim()) addImageSrc(card.image, found);
+        }
+        break;
+      case "sectionLogos":
+        for (const logo of objects(block.logos)) addImageSrc(logo, found);
+        break;
+      case "sectionColumns":
+        for (const column of objects(block.columns)) mediaSrcs(columnBlocks(column), found);
+        break;
+    }
+  }
+}
+
 // Media tags let translated alt text and captions purge the pages showing the image.
 export function mediaCacheTags(blocks: PTBlock[] = []): string[] {
-  return [...new Set(blocks.filter((block) => block._type === "image" && block.src).map((block) => mediaTag(block.src!)).filter(Boolean))];
+  const srcs = new Set<string>();
+  mediaSrcs(blocks, srcs);
+  return [...new Set([...srcs].map(mediaTag).filter(Boolean))];
 }
 
 // A page without its own og_image or a cover shows the default share image, so
