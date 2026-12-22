@@ -3193,7 +3193,7 @@ export interface paths {
         put?: never;
         /**
          * Pin an entry in a release
-         * @description Pins the working draft of a live entry, or the entry itself before it is live. The response's created is true when this call added the entry and false when the entry was already in the release; an entry already in the release keeps its pin (PUT /api/v1/admin/releases/{id}/entries/{entryId} with use latest re-pins it). An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.
+         * @description Pins the working draft of a live entry, or the entry itself before it is live. The response's created is true when this call added the entry and false when the entry was already in the release; an entry already in the release keeps its pin (PUT /api/v1/admin/releases/{id}/entries/{entryId} with use latest re-pins it). An entry can be in only one open or scheduled release. The caller must be able to edit the entry, and to publish it while the release is scheduled. Requires entries:edit_own.
          */
         post: operations["addReleaseEntry"];
         delete?: never;
@@ -3212,13 +3212,13 @@ export interface paths {
         get?: never;
         /**
          * Choose the pinned or the latest version of an entry in a release
-         * @description use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.
+         * @description use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry, and to publish it while the release is scheduled. Requires entries:edit_own.
          */
         put: operations["chooseReleaseEntryVersion"];
         post?: never;
         /**
          * Remove an entry from a release
-         * @description Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.
+         * @description Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it; while the release is scheduled they must also be able to publish the entry. Requires entries:edit_own.
          */
         delete: operations["removeReleaseEntry"];
         options?: never;

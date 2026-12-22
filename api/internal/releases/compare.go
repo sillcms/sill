@@ -147,7 +147,7 @@ func (s *Store) notInRelease(ctx context.Context, entryID uuid.UUID, u *auth.Use
 // re-pins the entry to its latest version. "pinned" keeps the pinned content
 // and accepts the entry's changes since: the release then publishes the pin,
 // and the newer working draft stays as the entry's working draft. u must be
-// able to edit the entry.
+// able to edit the entry, and to publish it when the release is scheduled.
 func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use string, u *auth.User) (Release, error) {
 	if use != "latest" && use != "pinned" {
 		return Release{}, ValidationError{Msg: `use must be "latest" or "pinned"`, Field: "use"}
@@ -176,7 +176,7 @@ func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use strin
 		if err != nil {
 			return err
 		}
-		if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+		if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) || !mayChangeMember(u, status, entry.AuthorID) {
 			return content.ErrForbidden
 		}
 		var termsVersion int

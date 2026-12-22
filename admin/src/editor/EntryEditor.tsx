@@ -1140,7 +1140,7 @@ export function EntryEditor({
       />
       <RequestChangesDialog open={requesting} onOpenChange={setRequesting} onSend={sendChanges} />
       <SharePreviewDialog entryId={entry.id} open={sharing} onOpenChange={setSharing} />
-      <AddToReleaseDialog entryId={entry.id} title={entry.title} open={releasing} onOpenChange={setReleasing} />
+      <AddToReleaseDialog entryId={entry.id} title={entry.title} mayPublish={publisher} open={releasing} onOpenChange={setReleasing} />
       <NewCommentDialog
         quote={commentDraft?.quote ?? null}
         onOpenChange={(open) => {
