@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks } from "./sections";
+import { buttons, columnBlocks, comparisonTable, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks, withEntrySectionKeys } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -35,6 +35,17 @@ test("reserved and duplicate section anchors do not reach the page", () => {
     expect(out[index + 2]?.settings).toEqual({});
     expect(sectionId(block, "3")).toEqual({ id: "section-3", anchored: false });
   }
+});
+
+test("a section that draws nothing does not claim an anchor", () => {
+  const empty: PTBlock = { _type: "sectionComparison", heading: "Compare", columns: [{ heading: "Sill" }], rows: [], settings: { anchorId: "pricing" } };
+  const shown: PTBlock = { _type: "sectionCta", heading: "Prices", settings: { anchorId: "pricing" } };
+  expect(uniqueSectionAnchors([empty, shown])[1]).toBe(shown);
+});
+
+test("sections of entries shown together get keys of their own", () => {
+  const body: PTBlock[] = [text("a"), { _type: "sectionHero", _key: "hero", heading: "H" }, { _type: "sectionCta", heading: "C" }];
+  expect(withEntrySectionKeys(body, 2).map((block) => block._key)).toEqual([undefined, "2-hero", "2-3"]);
 });
 
 test("hidden sections leave the visible blocks", () => {

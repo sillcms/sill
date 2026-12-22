@@ -31,7 +31,7 @@ async function image(value: unknown): Promise<PTImage | null> {
 const type = block._type;
 const { id, anchored } = sectionId(block, position);
 // Colons cannot appear in an author anchor, so these internal ids cannot meet one.
-const internalId = `section:${position.replace(/[^A-Za-z0-9_-]/g, "") || "x"}:`;
+const internalId = `section:${`${text(block._key)}.${position}`.replace(/[^A-Za-z0-9_.-]/g, "")}:`;
 const headingId = `${internalId}heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
 const kicker = sectionLabel(block);

@@ -137,7 +137,7 @@ export function uniqueSectionAnchors(blocks: PTBlock[]): PTBlock[] {
   const taken = new Set(siteElementIds);
   let changed = false;
   const out = blocks.map((block) => {
-    if (!isKnownSection(block._type) || sectionHidden(block)) return block;
+    if (!isKnownSection(block._type) || sectionHidden(block) || sectionEmpty(block)) return block;
     const settings = settingsOf(block);
     const anchor = settings.anchorId;
     if (typeof anchor !== "string" || !anchorPattern.test(anchor)) return block;
@@ -151,6 +151,11 @@ export function uniqueSectionAnchors(blocks: PTBlock[]): PTBlock[] {
     return { ...block, settings: clean };
   });
   return changed ? out : blocks;
+}
+
+/** blocks with section keys of their own, for entries drawn together in one document. */
+export function withEntrySectionKeys(blocks: PTBlock[], entry: number): PTBlock[] {
+  return blocks.map((block, index) => (isSection(block) ? { ...block, _key: `${entry}-${text(block._key) || index + 1}` } : block));
 }
 
 export function isObj(value: unknown): value is Obj {

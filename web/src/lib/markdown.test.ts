@@ -133,6 +133,10 @@ test("section images in Markdown accept only the site's own media", () => {
   );
 });
 
+test("Markdown leaves out a section the page does not draw", () => {
+  expect(portableTextMarkdown([{ _type: "sectionHero", heading: " ", subheading: "Orphan", image: { src: "/media/hero.png", alt: "Hero" } }])).toBe("");
+});
+
 test("entryMarkdown keeps a section image when the canonical address is on another site", () => {
   const body = [{ _type: "sectionHero", heading: "Hi", image: { src: "https://site.test/media/hero.png", alt: "Hero" } }];
   const entry: Entry = { id: "1", type: "page", lang: "en", slug: "hi", translation_group: "g", title: "Hi", body, seo: {}, updated_at: "2026-01-01T00:00:00Z" };
