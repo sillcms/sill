@@ -17,9 +17,11 @@ export function FieldsResizer({
 }) {
   // The pointer that holds the border, or null when no drag is under way.
   const dragging = useRef<number | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const end = (pointerId?: number) => {
     if (pointerId !== undefined && dragging.current !== pointerId) return;
     dragging.current = null;
+    barRef.current?.parentElement?.removeAttribute('data-resizing');
   };
   const stop = (event: PointerEvent<HTMLDivElement>) => end(event.pointerId);
 
@@ -54,11 +56,13 @@ export function FieldsResizer({
       aria-valuenow={value}
       aria-valuetext={`${value}% of the editor`}
       tabIndex={0}
+      ref={barRef}
       className="ed-resize"
       title="Drag to resize. Double-click to reset."
       onPointerDown={(event) => {
         if (event.button !== 0 || dragging.current !== null) return;
         dragging.current = event.pointerId;
+        event.currentTarget.parentElement?.setAttribute('data-resizing', '');
         event.currentTarget.setPointerCapture(event.pointerId);
         event.preventDefault();
       }}

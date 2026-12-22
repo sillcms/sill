@@ -2236,6 +2236,11 @@ button.ed-seo-check:focus-visible {
   background: transparent;
 }
 
+/* While the border moves, the preview frame must not swallow the pointer. */
+.ed[data-resizing] .ed-live-frame {
+  pointer-events: none;
+}
+
 .ed-resize:is(:hover, :focus-visible, :active) {
   background: var(--ring);
 }

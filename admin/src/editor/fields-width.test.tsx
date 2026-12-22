@@ -140,6 +140,16 @@ describe('FieldsResizer', () => {
     return { bar, seen, captured, fire };
   }
 
+  test('the editor is marked while a drag crosses the preview frame', () => {
+    const { fire } = mount(false);
+    expect(host.hasAttribute('data-resizing')).toBe(false);
+    fire('pointerdown', { clientX: 300, buttons: 1 });
+    expect(host.hasAttribute('data-resizing')).toBe(true);
+    fire('pointermove', { clientX: 400, buttons: 1 });
+    fire('pointerup', { clientX: 400, buttons: 0 });
+    expect(host.hasAttribute('data-resizing')).toBe(false);
+  });
+
   test('dragging moves the width with the pointer, left panel', () => {
     const { bar, seen, captured, fire } = mount(false);
     fire('pointermove', { clientX: 400, buttons: 0 });
