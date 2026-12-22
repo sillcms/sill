@@ -18,7 +18,7 @@ const widths = ["narrow", "normal", "wide", "full"];
 const alignments = ["left", "center", "right"];
 const anchorPattern = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 // Ids the shipped layouts own outside page sections.
-const siteElementIds = new Set(["content", "footer-language-menu", "footer-language-menu-trigger", "tt5-search-input"]);
+const siteElementIds = new Set(["content", "language-menu", "language-menu-trigger", "footer-language-menu", "footer-language-menu-trigger", "tt5-search-input"]);
 
 export function isSection(block: PTBlock): boolean {
   return typeof block._type === "string" && block._type.startsWith("section");

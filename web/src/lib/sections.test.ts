@@ -28,12 +28,14 @@ test("a section id is its valid anchor, else one made from its key or position",
 test("reserved and duplicate section anchors do not reach the page", () => {
   const first: PTBlock = { _type: "sectionCta", heading: "One", settings: { anchorId: "same" } };
   const duplicate: PTBlock = { _type: "sectionCta", heading: "Two", settings: { anchorId: "same" } };
-  const reserved: PTBlock = { _type: "sectionCta", heading: "Three", settings: { anchorId: "content" } };
-  const out = uniqueSectionAnchors([first, duplicate, reserved]);
+  const reserved: PTBlock[] = ["content", "language-menu", "language-menu-trigger"].map((anchorId) => ({ _type: "sectionCta", heading: anchorId, settings: { anchorId } }));
+  const out = uniqueSectionAnchors([first, duplicate, ...reserved]);
   expect(out[0]).toBe(first);
   expect(out[1]?.settings).toEqual({});
-  expect(out[2]?.settings).toEqual({});
-  expect(sectionId(reserved, "3")).toEqual({ id: "section-3", anchored: false });
+  for (const [index, block] of reserved.entries()) {
+    expect(out[index + 2]?.settings).toEqual({});
+    expect(sectionId(block, "3")).toEqual({ id: "section-3", anchored: false });
+  }
 });
 
 test("hidden sections leave the visible blocks", () => {
