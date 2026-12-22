@@ -338,7 +338,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if in.TermIDs == nil {
 				return nil, safeError("term_ids is required")
 			}
-			if err := d.Terms.SetEntryTermsBy(ctx, id, in.TermIDs, "", u.ID); err != nil {
+			if err := d.Terms.SetEntryTermsBy(ctx, id, in.TermIDs, "", u); err != nil {
 				return nil, err
 			}
 			return d.Terms.EntryTerms(ctx, id)

@@ -183,7 +183,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		if err := d.Terms.SetEntryTermsBy(c.Context(), id, in.TermIDs, in.Version, u.ID); err != nil {
+		if err := d.Terms.SetEntryTermsBy(c.Context(), id, in.TermIDs, in.Version, u); err != nil {
 			return err
 		}
 		list, err := d.Terms.EntryTerms(c.Context(), id)

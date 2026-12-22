@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/adminevents"
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
@@ -371,10 +372,11 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 	return s.SetEntryTermsFrom(ctx, entryID, termIDs, "")
 }
 
-// SetEntryTermsBy is SetEntryTermsFrom for a change made by the user editorID,
-// who is then counted out of deciding the entry's review.
-func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID uuid.UUID) error {
-	return s.setEntryTerms(ctx, entryID, termIDs, base, &editorID)
+// SetEntryTermsBy is SetEntryTermsFrom for a change made by the user editor,
+// who is then counted out of deciding the entry's review. It is
+// content.ErrForbidden when editor may not edit the entry.
+func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editor *auth.User) error {
+	return s.setEntryTerms(ctx, entryID, termIDs, base, editor)
 }
 
 // SetEntryTermsFrom replaces an entry's term set. Every term must use the
@@ -389,9 +391,9 @@ func (s *Store) SetEntryTermsFrom(ctx context.Context, entryID uuid.UUID, termID
 	return s.setEntryTerms(ctx, entryID, termIDs, base, nil)
 }
 
-func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID *uuid.UUID) error {
+func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editor *auth.User) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.setEntryTermsTx(ctx, tx, entryID, termIDs, base, editorID)
+		return s.setEntryTermsTx(ctx, tx, entryID, termIDs, base, editor)
 	})
 }
 
@@ -402,17 +404,28 @@ func (s *Store) SetEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 	return s.setEntryTermsTx(ctx, tx, entryID, termIDs, "", nil)
 }
 
-func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID *uuid.UUID) error {
+func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, termIDs []uuid.UUID, base string, editor *auth.User) error {
+	var editorID *uuid.UUID
+	if editor != nil {
+		editorID = &editor.ID
+	}
 	if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 		return err
 	}
 	var entryLang, entryStatus string
-	err := tx.QueryRow(ctx, `SELECT lang, status FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&entryLang, &entryStatus)
+	var authorID *uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT lang, status, author_id FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&entryLang, &entryStatus, &authorID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
+	}
+
+	// Callers authorise on an earlier read that a concurrent publish can make
+	// stale, so the locked row decides.
+	if editor != nil && !auth.CanEditEntry(editor, authorID, entryStatus) {
+		return content.ErrForbidden
 	}
 
 	inDraft, err := content.TermsInDraftTx(ctx, tx, entryID, entryStatus)

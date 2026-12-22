@@ -517,3 +517,38 @@ func TestSetEntryTermsRejectsTooManyAndUnknownIDs(t *testing.T) {
 		}
 	}
 }
+
+// The handler authorises on a read outside the write transaction, so an editor
+// can publish between that check and the write; the store must re-check.
+func TestSetEntryTermsAfterEditorPublishIsRefused(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	contentStore, termStore := content.NewStore(pool, notify), terms.NewStore(pool, notify)
+	ctx := t.Context()
+	contributor := &auth.User{ID: testdb.User(t, pool, "contributor"), Role: auth.RoleContributor}
+	entry, err := contentStore.Create(ctx, content.Input{Type: "post", Slug: uniqueSlug("terms-race"), Lang: "en", Title: "Draft"}, contributor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	term, err := termStore.Create(ctx, validInput(uniqueSlug("terms-race"), "en"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := termStore.SetEntryTermsBy(ctx, entry.ID, []uuid.UUID{term.ID}, "", contributor); err != nil {
+		t.Fatalf("contributor sets the terms of their own draft: %v", err)
+	}
+	if _, err := contentStore.SetStatus(ctx, entry.ID, "published"); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(notify.Calls())
+	if err := termStore.SetEntryTermsBy(ctx, entry.ID, []uuid.UUID{}, "", contributor); !errors.Is(err, content.ErrForbidden) {
+		t.Errorf("set terms after the publish = %v, want content.ErrForbidden", err)
+	}
+	list, err := termStore.EntryTerms(ctx, entry.ID)
+	if err != nil || len(list) != 1 || list[0].ID != term.ID {
+		t.Errorf("terms after the refused write = %+v, %v, want the one term kept", list, err)
+	}
+	if len(notify.Calls()) != calls {
+		t.Error("the refused write queued a deploy")
+	}
+}
