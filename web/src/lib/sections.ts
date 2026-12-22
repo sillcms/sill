@@ -119,7 +119,8 @@ export function sectionId(block: PTBlock, fallback: string): { id: string; ancho
  * body can number differently from a section drawn on its own.
  */
 export function sectionIdIsStable(block: PTBlock): boolean {
-  return sectionId(block, "").id !== "section-";
+  const named = sectionId(block, "");
+  return named.anchored || named.id !== "section-";
 }
 
 export function isObj(value: unknown): value is Obj {

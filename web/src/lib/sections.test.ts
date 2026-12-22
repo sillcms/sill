@@ -203,6 +203,7 @@ test("the admin's copy of the styles has keys, labels and descriptions only, for
 
 test("a section id is stable when an anchor or a key with safe characters gives it", () => {
   expect(sectionIdIsStable({ _type: "sectionFaq", settings: { anchorId: "faq" } })).toBe(true);
+  expect(sectionIdIsStable({ _type: "sectionFaq", settings: { anchorId: "section-" } })).toBe(true);
   expect(sectionIdIsStable({ _type: "sectionFaq", _key: "abc" })).toBe(true);
   expect(sectionIdIsStable({ _type: "sectionFaq", _key: "!!!" })).toBe(false);
   expect(sectionIdIsStable({ _type: "sectionFaq" })).toBe(false);
