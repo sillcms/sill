@@ -17144,6 +17144,7 @@
                 "type": "boolean"
               }
             },
+            "additionalProperties": false,
             "description": "Overrides the site's AI usage policy for this entry's page; an absent key follows the site value"
           }
         },
