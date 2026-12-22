@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
+import type { Path } from 'react-hook-form';
 import { z } from 'zod';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
@@ -108,6 +109,38 @@ export function settingsFormValues(settings: SiteSettings, activeLanguages: read
       page: seoTypeValues(settings.seo_templates.page),
     },
   };
+}
+
+const settingsServerKeys = [
+  'site_url',
+  'default_share_image_id',
+  'google_site_verification',
+  'bing_site_verification',
+  'timezone',
+  'robots_txt',
+  'scheduled_publishing',
+  'maintenance_mode',
+  'require_approval',
+  'render_mode',
+  'language_fallback.post',
+  'language_fallback.page',
+  'seo_templates.title',
+  'seo_templates.description',
+  'seo_templates.category.title',
+  'seo_templates.category.description',
+  'seo_templates.tag.title',
+  'seo_templates.tag.description',
+  'seo_templates.post.title',
+  'seo_templates.post.description',
+  'seo_templates.page.title',
+  'seo_templates.page.description',
+] as const;
+
+// The allow-list of fields a server validation error can land on: the fixed
+// keys plus each language's home page, which the API names
+// languages.<code>.home_entry_id.
+export function settingsServerFields(codes: readonly string[]): Path<SettingsFormValues>[] {
+  return [...settingsServerKeys, ...codes.map((code): Path<SettingsFormValues> => `languages.${code}.home_entry_id`)];
 }
 
 export function settingsInput(values: SettingsFormValues, updatedAt: string | undefined): SiteSettingsInput {

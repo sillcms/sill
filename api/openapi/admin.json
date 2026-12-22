@@ -20804,7 +20804,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Published entry in the same language served at the language root; null uses the page with slug home"
+            "description": "Published entry in the same language served at the language root; null uses the page with slug home. A home entry that is missing or in another language is refused with 422 on languages.<code>.home_entry_id"
           }
         }
       },

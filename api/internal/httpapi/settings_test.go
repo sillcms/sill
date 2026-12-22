@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -63,6 +64,32 @@ func TestSettingsAPI(t *testing.T) {
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/settings", "", nil)
 	if status != fiber.StatusOK || !strings.Contains(string(raw), name) {
 		t.Fatalf("public get = %d %s, want the saved name", status, raw)
+	}
+}
+
+func TestSettingsHomeEntryErrorNamesLanguage(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	u, err := auth.NewStore(pool).CreateUser(ctx, uuid.NewString()+"@example.test", "Settings", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	admin, _, err := auth.NewStore(pool).CreateToken(ctx, u.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+
+	other := publicAPILanguage(t, pool)
+	published := time.Now()
+	foreign, _ := insertPublicAPIEntry(t, pool, other, "foreign-home", "published", &published, nil, "", "")
+	field := "languages.en.home_entry_id"
+
+	for name, home := range map[string]uuid.UUID{"wrong language": foreign, "missing entry": uuid.New()} {
+		body := map[string]any{"languages": map[string]any{"en": map[string]any{"site_name": "Site", "home_entry_id": home.String()}}}
+		status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, body)
+		if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), `"field":"`+field+`"`) {
+			t.Errorf("%s as the en home = %d %s, want 422 naming %s", name, status, raw, field)
+		}
 	}
 }
 
