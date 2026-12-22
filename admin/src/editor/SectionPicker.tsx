@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Overlay';
 import { DEFAULT_STYLE, sectionStylesQuery } from './section-styles';
@@ -21,9 +21,23 @@ function sampleSandbox(src: string): string {
 
 // A 1280 px wide page drawn by the theme, shrunk to a thumbnail. It repeats
 // what the text beside it names, so assistive technology skips it.
-export function SampleFrame({ src, title, className }: { src: string; title: string; className: string }) {
+export function SampleFrame({ src, title, className, onVisible }: { src: string; title: string; className: string; onVisible?: (() => void) | undefined }) {
+  const host = useRef<HTMLSpanElement>(null);
+  const visible = useEffectEvent(() => onVisible?.());
+  useEffect(() => {
+    const el = host.current;
+    if (!el || !onVisible) return;
+    let observed = false;
+    const observer = new IntersectionObserver((entries) => {
+      const first = !observed;
+      observed = true;
+      if (!first && entries.some((entry) => entry.isIntersecting)) visible();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [onVisible]);
   return (
-    <span className={className} aria-hidden>
+    <span ref={host} className={className} aria-hidden>
       <iframe src={src} title={title} tabIndex={-1} loading="lazy" sandbox={sampleSandbox(src)} referrerPolicy="no-referrer" />
     </span>
   );

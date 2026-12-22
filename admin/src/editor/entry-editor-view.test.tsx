@@ -345,6 +345,25 @@ for (const how of ['Escape', 'Cancel'] as const) {
   });
 }
 
+test('at 390 px Escape in the popover closes only it, not the section sheet', async () => {
+  phone(true);
+  const page = await mount('visual');
+  try {
+    await settle();
+    await pageSelect('cta', 'button.text');
+    expect(popover()).not.toBeNull();
+    expect(q('.ed').hasAttribute('data-picked')).toBe(true);
+    await act(async () => {
+      inPopover('Button text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(popover()).toBeNull();
+    expect(q('.ed').hasAttribute('data-picked')).toBe(true);
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('a blank button text is not saved, and an unknown section or field opens nothing', async () => {
   phone(false);
   const page = await mount('visual');
@@ -375,6 +394,50 @@ test('a collapsed card shows the draft section drawn by the theme, with no previ
     const thumbs = [...document.querySelectorAll('.sec-card-thumb iframe')].map((f) => f.getAttribute('src'));
     expect(thumbs).toEqual([`${PREVIEW}sample/_draft/hero/#sill-sample`]);
   } finally {
+    await page.unmount();
+  }
+});
+
+test('a collapsed card scrolled into view after its draft expired renews the drawing without an edit', async () => {
+  phone(false);
+  class FakeIntersectionObserver {
+    element: Element | null = null;
+    callback: (...args: unknown[]) => void;
+    constructor(callback: (...args: unknown[]) => void) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe(element: Element) {
+      this.element = element;
+    }
+    unobserve() {}
+    disconnect() {}
+    fire(intersecting: boolean) {
+      this.callback([{ isIntersecting: intersecting, target: this.element }], this);
+    }
+  }
+  const observers: FakeIntersectionObserver[] = [];
+  const realObserver = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
+  Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: FakeIntersectionObserver });
+  const [first, ...rest] = entry.body;
+  if (!first) throw new Error('no hero');
+  const page = await mount('form', { ...entry, body: [Object.assign({}, first, { collapsed: true }), ...rest] });
+  const pause = () => act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
+  try {
+    await settle();
+    expect(puts).toHaveLength(1);
+    expect(observers.length).toBeGreaterThan(0);
+    setSystemTime(Date.now() + 31 * 60_000);
+    const stale = q('.sec-card-thumb iframe');
+    await act(async () => observers.at(-1)?.fire(false));
+    await act(async () => observers.at(-1)?.fire(true));
+    await pause();
+    expect(puts).toHaveLength(2);
+    expect(q('.sec-card-thumb iframe')).not.toBe(stale);
+  } finally {
+    setSystemTime();
+    if (realObserver) Object.defineProperty(globalThis, 'IntersectionObserver', realObserver);
+    else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
     await page.unmount();
   }
 });

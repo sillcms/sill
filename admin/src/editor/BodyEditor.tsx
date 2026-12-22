@@ -80,6 +80,7 @@ export function BodyEditor({
   previewUrl = null,
   loadPreviewUrl,
   drawn = null,
+  onThumbVisible,
   ref,
 }: {
   initial: readonly PTObject[];
@@ -104,6 +105,7 @@ export function BodyEditor({
   loadPreviewUrl?: (() => Promise<string | null>) | undefined;
   // The sections of the draft the server holds, for the collapsed cards' thumbnails.
   drawn?: DrawnSections | null;
+  onThumbVisible?: (() => void) | undefined;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
@@ -435,6 +437,7 @@ export function BodyEditor({
         selected={selected}
         onSelect={onSelect}
         drawn={drawn}
+        onThumbVisible={onThumbVisible}
         ref={sectionLayerRef}
       />
       {editable && (

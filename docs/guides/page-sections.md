@@ -61,8 +61,8 @@ A user who may not use the live preview sees the cards without drawings.
 
 **Add section**, from the form or from the page, opens a picker with every section type and every style the active
 theme declares for it, each drawn by the theme from fixed sample text. The samples come from
-`/preview/TOKEN/sample/TYPE/STYLE/`, served only for a live preview token that is still good; without a live preview the
-picker lists the names only.
+`/preview/TOKEN/sample/TYPE/STYLE/`, served only for a live preview token that is still good; without permission to use
+the live preview the picker lists the names only.
 
 ## How a section reaches the page
 

@@ -401,7 +401,7 @@ export function EntryEditor({
     const values = getValues();
     return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;
   };
-  const { drawn, onDrawn } = useDrawnSections({ entryId: entry.id, read: readInput, changes, paneOpen, enabled: livePreviewAllowed });
+  const { drawn, onDrawn, thumbVisible } = useDrawnSections({ entryId: entry.id, read: readInput, changes, paneOpen, enabled: livePreviewAllowed });
 
   const preview = useMutation({
     mutationFn: async () => {
@@ -957,6 +957,7 @@ export function EntryEditor({
               // A closed preview's draft expires, and its samples with it.
               previewUrl={paneOpen ? previewUrl : null}
               drawn={drawn}
+              onThumbVisible={thumbVisible}
               loadPreviewUrl={
                 livePreviewAllowed
                   ? async () => {
