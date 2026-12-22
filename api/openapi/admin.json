@@ -10024,7 +10024,7 @@
       "post": {
         "operationId": "resendInvite",
         "summary": "Email a new link with a new expiry; the previous link stops working",
-        "description": "A scoped or OAuth token gets 403.",
+        "description": "The caller becomes the inviter, so the invite is revoked when they are deactivated, deleted or lose the administrator role. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10108,7 +10108,7 @@
       "post": {
         "operationId": "newInviteLink",
         "summary": "Issue a new copyable link without emailing it; the previous link stops working",
-        "description": "A scoped or OAuth token gets 403.",
+        "description": "The caller becomes the inviter, so the invite is revoked when they are deactivated, deleted or lose the administrator role. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],

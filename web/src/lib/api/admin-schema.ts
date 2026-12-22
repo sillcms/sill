@@ -2685,7 +2685,7 @@ export interface paths {
         put?: never;
         /**
          * Email a new link with a new expiry; the previous link stops working
-         * @description A scoped or OAuth token gets 403.
+         * @description The caller becomes the inviter, so the invite is revoked when they are deactivated, deleted or lose the administrator role. A scoped or OAuth token gets 403.
          */
         post: operations["resendInvite"];
         delete?: never;
@@ -2705,7 +2705,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a new copyable link without emailing it; the previous link stops working
-         * @description A scoped or OAuth token gets 403.
+         * @description The caller becomes the inviter, so the invite is revoked when they are deactivated, deleted or lose the administrator role. A scoped or OAuth token gets 403.
          */
         post: operations["newInviteLink"];
         delete?: never;

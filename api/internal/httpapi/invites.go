@@ -80,7 +80,8 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		inv, err := d.Auth.ResendInvite(c.Context(), id, days)
+		u, _ := auth.UserFromContext(c)
+		inv, err := d.Auth.ResendInvite(c.Context(), u.ID, id, days)
 		if err != nil {
 			return deliveryUnavailable(err)
 		}
@@ -95,7 +96,8 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		inv, link, err := d.Auth.NewInviteLink(c.Context(), id, days)
+		u, _ := auth.UserFromContext(c)
+		inv, link, err := d.Auth.NewInviteLink(c.Context(), u.ID, id, days)
 		if err != nil {
 			return err
 		}
