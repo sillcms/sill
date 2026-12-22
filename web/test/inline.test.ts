@@ -200,13 +200,39 @@ export function tagAttributes(tag: string): Map<string, string> {
   return attributes;
 }
 
+// scriptTags reads opening script tags without letting a > inside a quoted
+// attribute end the tag early.
+function scriptTags(html: string): string[] {
+  const tags: string[] = [];
+  const starts = /<script\b/gi;
+  for (let start = starts.exec(html); start !== null; start = starts.exec(html)) {
+    let end = -1;
+    let quote = "";
+    for (let i = start.index + start[0].length; i < html.length; i++) {
+      const char = html.charAt(i);
+      if (quote) {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        end = i;
+        break;
+      }
+    }
+    if (end === -1) break;
+    tags.push(html.slice(start.index, end + 1));
+    starts.lastIndex = end + 1;
+  }
+  return tags;
+}
+
 // externalScriptOrigins lists the origins of <script src> tags that load from
 // another origin; a host CSP's script-src must allow each of them.
 export function externalScriptOrigins(html: string): string[] {
   const fixtureOrigin = "http://fixture.invalid";
   const origins: string[] = [];
-  for (const match of html.matchAll(/<script\b[^>]*>/gi)) {
-    const src = tagAttributes(match[0]).get("src");
+  for (const tag of scriptTags(html)) {
+    const src = tagAttributes(tag).get("src");
     if (!src) continue;
     // Resolving against a fixture origin catches protocol-relative src values.
     const origin = new URL(src, fixtureOrigin).origin;
@@ -217,11 +243,11 @@ export function externalScriptOrigins(html: string): string[] {
 
 export function inlineHTMLProblems(html: string, label: string): string[] {
   const problems: string[] = [];
-  for (const match of html.matchAll(/<(style|script)\b[^>]*>/gi)) {
-    const tag = match[0];
-    const kind = match[1]!.toLowerCase();
-    if (kind === "style") problems.push(`${label}: <style> element`);
-    if (kind === "script" && !tagAttributes(tag).get("src") && !/\btype\s*=\s*(["'])application\/ld\+json\1/i.test(tag)) {
+  problems.push(...Array.from(html.matchAll(/<style\b[^>]*>/gi), () => `${label}: <style> element`));
+  for (const tag of scriptTags(html)) {
+    const attributes = tagAttributes(tag);
+    const type = attributes.get("type")?.trim().toLowerCase();
+    if (!attributes.get("src") && type !== "application/ld+json") {
       problems.push(`${label}: <script> without src`);
     }
   }
@@ -319,6 +345,7 @@ test("externalScriptOrigins reads the real src attribute", () => {
   expect(externalScriptOrigins('<script data-src="/app.js" src="//cdn.example/app.js"></script>')).toEqual(["http://cdn.example"]);
   expect(externalScriptOrigins("<script src='https://plausible.io/js/script.js'></script>")).toEqual(["https://plausible.io"]);
   expect(externalScriptOrigins("<script src=https://plausible.io/js/script.js></script>")).toEqual(["https://plausible.io"]);
+  expect(externalScriptOrigins('<script data-label="a > b" src="https://plausible.io/js/script.js"></script>')).toEqual(["https://plausible.io"]);
   expect(inlineHTMLProblems('<script data-src="/app.js">alert(1)</script>', "page")).toEqual(["page: <script> without src"]);
 });
 
