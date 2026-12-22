@@ -936,6 +936,10 @@ function SettingsFields({
 
 type Patch = (patch: Json) => void;
 
+// Unicode White_Space, the set Go's strings.TrimSpace trims; JavaScript's own
+// trim() instead drops U+FEFF and keeps U+0085.
+const trimSpace = (text: string) => text.replace(/^[\p{White_Space}]+|[\p{White_Space}]+$/gu, '');
+
 function TextField({
   label,
   value,
@@ -961,7 +965,7 @@ function TextField({
   field?: string;
 }) {
   const text = str(value);
-  const counted = maxCountsTrimmed ? text.trim() : text;
+  const counted = maxCountsTrimmed ? trimSpace(text) : text;
   const tooLong = max !== undefined && editable && [...counted].length > max;
   const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : undefined;
   return (

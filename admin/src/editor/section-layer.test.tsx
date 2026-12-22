@@ -483,6 +483,11 @@ test("a section label's limit counts the text after surrounding space is trimmed
   expect(inside.host.textContent).not.toContain('Label must be at most 80 characters.');
   const over = await mountCard(section('sectionHero', 'h2', { label: ` ${'a'.repeat(81)} ` }));
   expect(over.host.textContent).toContain('Label must be at most 80 characters.');
+  // Go's strings.TrimSpace trims U+0085 but not U+FEFF; JavaScript's trim does the reverse.
+  const nextLine = await mountCard(section('sectionHero', 'h3', { label: `\u0085${'a'.repeat(80)}` }));
+  expect(nextLine.host.textContent).not.toContain('Label must be at most 80 characters.');
+  const byteOrderMark = await mountCard(section('sectionHero', 'h4', { label: `\uFEFF${'a'.repeat(80)}` }));
+  expect(byteOrderMark.host.textContent).toContain('Label must be at most 80 characters.');
 });
 
 test('the CTA names its two style controls apart: CTA appearance and the theme Style', async () => {
