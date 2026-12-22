@@ -817,6 +817,7 @@ export function SectionCard({
                 value={block.label}
                 editable={editable}
                 max={MAX_SECTION_LABEL}
+                maxCountsTrimmed
                 description="A short line shown above the heading, such as “How it works”."
                 onChange={(v) => set({ label: v === '' ? undefined : v })}
               />
@@ -943,6 +944,7 @@ function TextField({
   long,
   required,
   max,
+  maxCountsTrimmed,
   description,
   field,
 }: {
@@ -953,12 +955,14 @@ function TextField({
   long?: boolean;
   required?: boolean;
   max?: number;
+  maxCountsTrimmed?: boolean;
   description?: string;
   // The section field's path, which a click on the live preview focuses.
   field?: string;
 }) {
   const text = str(value);
-  const tooLong = max !== undefined && editable && [...text].length > max;
+  const counted = maxCountsTrimmed ? text.trim() : text;
+  const tooLong = max !== undefined && editable && [...counted].length > max;
   const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : undefined;
   return (
     <Field label={label} description={description} error={error}>

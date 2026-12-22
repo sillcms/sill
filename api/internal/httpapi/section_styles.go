@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -25,6 +26,8 @@ const SectionStylesPath = "/section-styles.json"
 const (
 	sectionStylesTimeout  = 3 * time.Second
 	sectionStylesMaxBytes = 64 << 10
+	// Brief enough that a theme deploy shows up in the editor almost at once.
+	sectionStylesCacheTTL = 15 * time.Second
 )
 
 // SectionStyle is one look a theme offers for a section type.
@@ -40,10 +43,34 @@ type SectionStyles struct {
 	Styles map[string][]SectionStyle `json:"styles"`
 }
 
+type sectionStylesCache struct {
+	mu     sync.Mutex
+	until  time.Time
+	styles SectionStyles
+}
+
+// One renderer read serves every admin caller for a few seconds; the lock
+// keeps simultaneous first reads from becoming one renderer request each.
+func (c *sectionStylesCache) read(ctx context.Context, client *http.Client, origin string) (SectionStyles, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now := time.Now(); now.Before(c.until) {
+		return c.styles, nil
+	}
+	styles, err := fetchSectionStyles(ctx, client, origin)
+	if err != nil {
+		return SectionStyles{}, err
+	}
+	c.styles = styles
+	c.until = time.Now().Add(sectionStylesCacheTTL)
+	return styles, nil
+}
+
 func registerSectionStyleRoutes(adm fiber.Router, d Deps) {
 	client := &http.Client{Timeout: sectionStylesTimeout}
+	cache := &sectionStylesCache{}
 	adm.Get("/section-styles", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
-		styles, err := fetchSectionStyles(c.Context(), client, d.RenderOrigin)
+		styles, err := cache.read(c.Context(), client, d.RenderOrigin)
 		if err != nil {
 			slog.Warn("read section styles from the renderer", "event", "section_styles.fetch_failed", "err", err)
 			return fiber.NewError(fiber.StatusServiceUnavailable, "the site's section styles could not be read; try again shortly")
@@ -71,6 +98,9 @@ func fetchSectionStyles(ctx context.Context, client *http.Client, origin string)
 	var in SectionStyles
 	if err := json.NewDecoder(io.LimitReader(res.Body, sectionStylesMaxBytes)).Decode(&in); err != nil {
 		return SectionStyles{}, fmt.Errorf("decode section styles: %w", err)
+	}
+	if strings.TrimSpace(in.Theme) == "" || in.Styles == nil {
+		return SectionStyles{}, fmt.Errorf("renderer answered a malformed section styles object")
 	}
 	// Only keys a section could store reach the admin, so a theme typo shows
 	// up as a missing choice instead of one that fails on save.

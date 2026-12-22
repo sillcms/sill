@@ -60,7 +60,6 @@ export function sectionClasses(block: PTBlock): string[] {
   return classes;
 }
 
-/** What a theme's own component for a section style receives. */
 export type SectionStyleProps = { block: PTBlock; id: string; headingId: string; styleKey: string };
 
 /**
@@ -76,7 +75,6 @@ export type SectionStyle = {
   component?: (props: SectionStyleProps) => unknown;
 };
 
-/** A theme's section styles by section type. */
 export type SectionStyles = Partial<Record<SectionType, readonly SectionStyle[]>>;
 
 /**
@@ -90,7 +88,6 @@ export function sectionStyle(block: PTBlock, styles: SectionStyles | undefined):
   return styles?.[block._type]?.find((style) => style.key === key);
 }
 
-/** The styles as the admin lists them: keys, labels and descriptions only. */
 export function sectionStylesJson(styles: SectionStyles | undefined): Record<string, { key: string; label: string; description: string }[]> {
   const out: Record<string, { key: string; label: string; description: string }[]> = {};
   for (const type of sectionTypes) {
@@ -100,7 +97,6 @@ export function sectionStylesJson(styles: SectionStyles | undefined): Record<str
   return out;
 }
 
-/** The label shown above the section's heading, or "" for none. */
 export function sectionLabel(block: PTBlock): string {
   return text(block.label).replace(/\s+/g, " ").trim();
 }

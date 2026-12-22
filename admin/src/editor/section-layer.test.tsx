@@ -477,6 +477,13 @@ async function choose(host: HTMLElement, label: string, option: string) {
   await click(choice);
 }
 
+test("a section label's limit counts the text after surrounding space is trimmed", async () => {
+  const inside = await mountCard(section('sectionHero', 'h', { label: ` ${'a'.repeat(80)} ` }));
+  expect(inside.host.textContent).not.toContain('Label must be at most 80 characters.');
+  const over = await mountCard(section('sectionHero', 'h2', { label: ` ${'a'.repeat(81)} ` }));
+  expect(over.host.textContent).toContain('Label must be at most 80 characters.');
+});
+
 test('the CTA names its two style controls apart: CTA appearance and the theme Style', async () => {
   const { host } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
   await click(button(host, 'Call to action settings'));
@@ -497,6 +504,10 @@ test('the CTA appearance and theme style selectors each keep the other setting',
   last = sent.at(-1);
   expect(last?.style).toBe('default');
   expect(last?.settings).toMatchObject({ style: 'split' });
+  await choose(host, 'Style', 'Default');
+  last = sent.at(-1);
+  expect(last?.style).toBe('default');
+  expect(last?.settings).toEqual({ anchorId: 'cta-c' });
 });
 
 const anchorInput = (host: HTMLElement) => {
