@@ -1076,7 +1076,10 @@ test('a scheduled entry the user may not publish is read-only as a whole', async
 
     await click(need('More actions'));
     expect(button('Save a revision')).toBeUndefined();
-    for (const name of ['Preview', 'Comments', 'History', 'Move to trash']) expect([name, !!button(name)]).toEqual([name, true]);
+    for (const name of ['Preview', 'Comments', 'History', 'Move to trash']) {
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent?.trim().startsWith(name));
+      expect([name, item !== undefined && !item.matches(':disabled, [aria-disabled="true"]')]).toEqual([name, true]);
+    }
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 
     await openRevision();
