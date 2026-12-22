@@ -1955,7 +1955,8 @@ button.ed-seo-check:focus-visible {
 }
 
 /* Live preview: the draft in the site's theme beside the fields. The frame
-   keeps the chosen device width and scrolls inside the pane. */
+   keeps the chosen device width; where the pane is narrower it is scaled down
+   as a whole, so the page keeps that width's layout and every edge stays visible. */
 .ed-top-live[aria-pressed='true'] {
   background: var(--fill);
 }
@@ -2049,12 +2050,26 @@ button.ed-seo-check:focus-visible {
   background: var(--fill);
 }
 
+.ed-live-scale {
+  block-size: 100%;
+}
+
+.ed-live-scroll[data-scaling] {
+  overflow: clip;
+}
+
+.ed-live-scroll[data-scaling] .ed-live-scale {
+  overflow: clip;
+}
+
 .ed-live-frame {
   display: block;
   margin-inline: auto;
-  block-size: 100%;
+  block-size: var(--ed-live-frame-height, 100%);
   border: 0;
   background: #fff;
+  transform: scale(var(--ed-live-scale, 1));
+  transform-origin: 0 0;
 }
 
 .ed-live-frame[data-width='desktop'] {

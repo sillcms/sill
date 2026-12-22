@@ -157,7 +157,7 @@ function wireFrame() {
 const draft = (title: string): EntryInput => ({ type: 'page', slug: 'about', lang: 'en', title });
 
 const NO_TYPING: PageTyping = { allowed: false, read: () => null, write: () => null };
-async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown) => boolean; selected?: string; body?: Json[]; typing?: PageTyping } = { editable: false, onLiveEdit: () => false }) {
+async function render(read: () => EntryInput | null, changes: number, edit: { editable: boolean; onLiveEdit: (c: unknown, anchor: DOMRect | null) => boolean; selected?: string; body?: Json[]; typing?: PageTyping } = { editable: false, onLiveEdit: () => false }) {
   await act(async () => {
     root.render(<LivePreview entryId="e1" read={read} changes={changes} onClose={() => {}} editable={edit.editable} onLiveEdit={edit.onLiveEdit} selected={edit.selected ?? null} onSelect={() => {}} onDrawn={() => {}} body={edit.body ?? []} typing={edit.typing ?? NO_TYPING} />);
     await flush();
@@ -350,6 +350,63 @@ async function openEditable(editable: boolean) {
   await load();
   return commands;
 }
+
+test('the desktop page scales to the width left for it, and a click rect scales with it', async () => {
+  class FakeResizeObserver {
+    element: Element | null = null;
+    callback: (...args: unknown[]) => void;
+    constructor(callback: (...args: unknown[]) => void) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe(element: Element) {
+      this.element = element;
+    }
+    unobserve() {}
+    disconnect() {}
+    fire() {
+      this.callback([], this);
+    }
+  }
+  const observers: FakeResizeObserver[] = [];
+  const observerBefore = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: FakeResizeObserver });
+  try {
+    const anchors: (DOMRect | null)[] = [];
+    await render(() => draft('v1'), 0, {
+      editable: true,
+      onLiveEdit: (_c, anchor) => {
+        anchors.push(anchor);
+        return true;
+      },
+    });
+    wireFrame();
+    await load();
+    const scroll = host.querySelector<HTMLElement>('.ed-live-scroll');
+    if (!scroll) throw new Error('no preview scroll box');
+    Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 640 });
+    const box = new DOMRect(100, 100, 640, 450);
+    scroll.getBoundingClientRect = () => box;
+    const frameEl = iframe();
+    frameEl.getBoundingClientRect = () => box;
+    const pane = frameEl.parentElement;
+    if (!pane) throw new Error('no frame pane');
+    pane.getBoundingClientRect = () => box;
+    await act(async () => {
+      for (const observer of observers) observer.fire();
+      await flush();
+    });
+    expect(scroll.style.getPropertyValue('--ed-live-scale')).toBe('0.5');
+    expect(scroll.style.getPropertyValue('--ed-live-frame-height')).toBe('200%');
+    await fromFrame(ready);
+    await fromFrame({ ...select, rect: { x: 20, y: 30, width: 90, height: 40 } });
+    const anchor = anchors.at(-1);
+    expect([anchor?.x, anchor?.y, anchor?.width, anchor?.height]).toEqual([110, 115, 45, 20]);
+  } finally {
+    if (observerBefore) Object.defineProperty(globalThis, 'ResizeObserver', observerBefore);
+    else Reflect.deleteProperty(globalThis, 'ResizeObserver');
+  }
+});
 
 test('a user without edit rights gets the preview without the edit layer', async () => {
   const commands = await openEditable(false);

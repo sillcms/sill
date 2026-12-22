@@ -74,12 +74,13 @@ function refused(error: unknown): boolean {
 }
 
 // A rect in the frame's viewport as one in the window, cut to the part of the
-// frame the pane shows.
-function windowRect(frame: HTMLIFrameElement, rect: FrameRect): DOMRect {
+// frame the pane shows. The frame is scaled as a whole, so its own coordinates
+// are scale times larger than what the window shows.
+function windowRect(frame: HTMLIFrameElement, rect: FrameRect, scale: number): DOMRect {
   const at = frame.getBoundingClientRect();
   const pane = frame.parentElement?.getBoundingClientRect() ?? at;
-  const x = (v: number) => Math.min(Math.max(at.left + v, pane.left), pane.right);
-  const y = (v: number) => Math.min(Math.max(at.top + v, pane.top), pane.bottom);
+  const x = (v: number) => Math.min(Math.max(at.left + v * scale, pane.left), pane.right);
+  const y = (v: number) => Math.min(Math.max(at.top + v * scale, pane.top), pane.bottom);
   const [left, top] = [x(rect.x), y(rect.y)];
   return new DOMRect(left, top, x(rect.x + rect.width) - left, y(rect.y + rect.height) - top);
 }
@@ -97,6 +98,7 @@ export function LivePreview({
   body,
   typing,
   history = null,
+  visual = false,
 }: {
   entryId: string;
   // The fields to draw, or null while the form has an error.
@@ -118,6 +120,8 @@ export function LivePreview({
   // The body in the form, valid or not; its texts show on the page as they change.
   body: readonly Json[];
   typing: PageTyping;
+  // Visual draws the desktop page at the canvas width rather than the fixed one.
+  visual?: boolean;
   // Null where the pane offers no undo: outside Visual, whose hidden body editor
   // can't take the shortcut itself, or for a caller who may not edit the body.
   history?: PageHistory | null;
@@ -160,6 +164,8 @@ export function LivePreview({
   };
   const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scaleRef = useRef(1);
   const urlRef = useRef<string | null>(null);
   const loadedRef = useRef(false);
   const reloadAfterLoadRef = useRef(false);
@@ -324,7 +330,7 @@ export function LivePreview({
         return;
       }
     }
-    const anchor = message.type === 'select' && message.rect && frameRef.current ? windowRect(frameRef.current, message.rect) : null;
+    const anchor = message.type === 'select' && message.rect && frameRef.current ? windowRect(frameRef.current, message.rect, scaleRef.current) : null;
     if (!editing || !onLiveEdit(message, anchor)) return;
     if (message.type === 'select') {
       selectedRef.current = message.key;
@@ -494,6 +500,30 @@ export function LivePreview({
   const failed = state.error !== null;
 
   const px = PREVIEW_WIDTHS.find((w) => w.key === width)?.px ?? 1280;
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll || typeof ResizeObserver === 'undefined') return;
+    // Visual's desktop canvas already takes the width left for it, as the page
+    // does in a window; the fixed desktop width is the form preview's.
+    if (width === 'desktop' && visual) return;
+    const fit = () => {
+      const scale = scroll.clientWidth > 0 ? Math.min(1, scroll.clientWidth / px) : 1;
+      scaleRef.current = scale;
+      scroll.style.setProperty('--ed-live-scale', String(scale));
+      scroll.style.setProperty('--ed-live-frame-height', `${100 / scale}%`);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(scroll);
+    scroll.dataset.scaling = 'true';
+    fit();
+    return () => {
+      observer.disconnect();
+      scaleRef.current = 1;
+      delete scroll.dataset.scaling;
+      scroll.style.removeProperty('--ed-live-scale');
+      scroll.style.removeProperty('--ed-live-frame-height');
+    };
+  }, [px, width, visual]);
 
   return (
     <section className="ed-live" aria-labelledby="live-preview-title">
@@ -530,18 +560,20 @@ export function LivePreview({
           <X size={16} aria-hidden />
         </IconButton>
       </header>
-      <div className="ed-live-scroll">
+      <div ref={scrollRef} className="ed-live-scroll">
         {url ? (
-          <iframe
-            ref={frameRef}
-            className="ed-live-frame"
-            data-width={width}
-            title={`Preview at ${px} px wide`}
-            src={frameSrc(url, window.location.origin, token)}
-            onLoad={onFrameLoad}
-            sandbox={frameSandbox(url, window.location.origin)}
-            referrerPolicy="no-referrer"
-          />
+          <div className="ed-live-scale">
+            <iframe
+              ref={frameRef}
+              className="ed-live-frame"
+              data-width={width}
+              title={`Preview at ${px} px wide`}
+              src={frameSrc(url, window.location.origin, token)}
+              onLoad={onFrameLoad}
+              sandbox={frameSandbox(url, window.location.origin)}
+              referrerPolicy="no-referrer"
+            />
+          </div>
         ) : (
           <p className="ed-muted ed-live-empty">{failed ? 'The preview could not be drawn.' : 'Drawing the preview…'}</p>
         )}

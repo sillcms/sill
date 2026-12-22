@@ -1033,6 +1033,7 @@ export function EntryEditor({
             selected={selected}
             onSelect={select}
             body={body}
+            visual={visual}
             typing={{
               allowed: visual && !shortOpen,
               read: (key, field) => bodyEditorRef.current?.readText(key, field) ?? null,
