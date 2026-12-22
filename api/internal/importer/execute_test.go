@@ -1377,6 +1377,34 @@ func TestExecuteWorkerRecordsEntryOverBlockLimitAndContinues(t *testing.T) {
 	}
 }
 
+func TestExecuteWorkerRecordsEntryOverByteLimitAndContinues(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	huge := "<!-- wp:paragraph --><p>" + strings.Repeat("word ", content.MaxBodyBytes/5+1) + "</p><!-- /wp:paragraph -->"
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxrTestDocument(
+		wxrTestPost(101, huge, ""),
+		wxrTestPost(102, `<p>A normal post.</p>`, ""),
+	))
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.Status != "succeeded" || got.ImportReport == nil {
+		t.Fatalf("run = %q report %+v, want success despite the oversized post", got.Status, got.ImportReport)
+	}
+	report := got.ImportReport
+	if report.EntriesCreated != 1 || len(report.EntryErrors) != 1 || report.EntryErrors[0].SourceID != "101" || !strings.Contains(report.EntryErrors[0].Reason, "2 MiB") {
+		t.Fatalf("report = %d created, errors %+v, want the normal post created and post 101 refused over 2 MiB", report.EntriesCreated, report.EntryErrors)
+	}
+}
+
 // A report saved before entry_errors existed decodes with no entry errors and
 // encodes without the field, as the OpenAPI spec says, rather than as null.
 func TestImportReportWithoutEntryErrorsOmitsTheField(t *testing.T) {

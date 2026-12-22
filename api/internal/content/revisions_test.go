@@ -3,6 +3,7 @@ package content_test
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gocms/api/internal/auth"
@@ -102,6 +103,36 @@ func TestRevisionLimitAndRestore(t *testing.T) {
 	wantTag := "entry:" + entry.ID.String()
 	if !contains(notifier.Tags(), wantTag) {
 		t.Fatalf("publish of restored draft tags = %v, want %q", notifier.Tags(), wantTag)
+	}
+}
+
+// jsonb comes back with spaces between tokens, which must not push a body that
+// was saved under the byte limit over it.
+func TestRestoreRevisionOfABodyAtTheByteLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	const head, tail = `[{"_type":"block","children":[],"pad":"`, `"}]`
+	full := validInput("full", "en")
+	full.Body = json.RawMessage(head + strings.Repeat("x", content.MaxBodyBytes-len(head)-len(tail)) + tail)
+	entry, err := store.Create(t.Context(), full, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := validInput("full", "en")
+	if _, err := store.Update(t.Context(), entry.ID, short, editor); err != nil {
+		t.Fatal(err)
+	}
+	revisions, err := store.ListRevisions(t.Context(), entry.ID)
+	if err != nil || len(revisions) != 1 {
+		t.Fatalf("revisions = %d, %v, want 1", len(revisions), err)
+	}
+	restored, err := store.RestoreRevision(t.Context(), entry.ID, revisions[0].ID, editor)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if !sameJSON(restored.Body, full.Body) {
+		t.Fatal("restored body differs from the saved one")
 	}
 }
 

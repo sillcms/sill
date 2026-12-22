@@ -15,6 +15,17 @@ export class StaleVersionError extends Error {
   }
 }
 
+// The API's limit on an entry body (MaxBodyBytes in api/internal/content).
+export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+// The API closes the connection on a request far over the limit, which a
+// browser reports as a network failure, so the editor is told before sending.
+function checkBodySize(body: EntryInput['body']) {
+  if (new TextEncoder().encode(JSON.stringify(body ?? [])).length <= MAX_BODY_BYTES) return;
+  const message = 'This entry is too large to save: its content may be at most 2 MiB. Split it into several entries.';
+  throw new ApiError(422, message, 'body', [{ field: 'body', message }]);
+}
+
 export type SaveOptions = { version: number | undefined; autosave: boolean };
 
 export function supportsVersions(entry: Entry): boolean {
@@ -22,6 +33,7 @@ export function supportsVersions(entry: Entry): boolean {
 }
 
 export async function saveEntry(id: string, input: EntryInput, { version, autosave }: SaveOptions): Promise<Entry> {
+  checkBodySize(input.body);
   const versioned = typeof version === 'number';
   const path = versioned && autosave ? `/entries/${id}?autosave=1` : `/entries/${id}`;
   try {

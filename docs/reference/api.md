@@ -50,6 +50,14 @@ Error responses are RFC 9457 problem details with the `application/problem+json`
 
 Every API response carries `X-Request-Id`. The server reuses the request's header value when it is an RFC 9110 token of at most 64 characters and otherwise generates a UUID. Problem responses carry the same value in `request_id`, and the log line for a 500 response includes it.
 
+## Request size limits
+
+| What | Limit | Over it |
+| --- | --- | --- |
+| An entry's `body` on create, save, autosave, restore, duplicate and import, and in the MCP entry tools | 2 MiB of JSON, not counting spaces between tokens | 422 `validation` on `body`. A WordPress import lists the entry in `entry_errors` and carries on |
+
+An entry stored before the body limit existed still loads and stays published. Saving it needs a smaller body.
+
 ## Rate limits
 
 A limited route counts each request against a one-minute window and sets `RateLimit-Limit`, `RateLimit-Remaining` (requests left in the window) and `RateLimit-Reset` (seconds until it resets) on every response it passes. Past the limit it answers 429 with `Retry-After` in seconds, the same three headers (`RateLimit-Remaining` is `0`) and a problem body with code `rate_limited`.

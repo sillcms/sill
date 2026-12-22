@@ -166,6 +166,33 @@ func TestSectionSchemas(t *testing.T) {
 	}
 }
 
+func TestBodyByteLimit(t *testing.T) {
+	const head, tail = `[{"_type":"block","children":[],"pad":"`, `"}]`
+	body := func(n int) json.RawMessage {
+		return json.RawMessage(head + strings.Repeat("x", n-len(head)-len(tail)) + tail)
+	}
+	input := func(body json.RawMessage) *Input {
+		return &Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: body}
+	}
+	if err := input(body(MaxBodyBytes)).validate(); err != nil {
+		t.Fatalf("body of %d bytes: %v, want valid", MaxBodyBytes, err)
+	}
+	// Spaces PostgreSQL adds to stored JSON do not count.
+	spaced := json.RawMessage(strings.ReplaceAll(string(body(MaxBodyBytes)), `,"`, `, "`))
+	if err := input(spaced).validate(); err != nil {
+		t.Fatalf("body at the limit with spaces between tokens: %v, want valid", err)
+	}
+	// The size is checked before the JSON is, so neither body is parsed.
+	for name, over := range map[string]json.RawMessage{
+		"valid": body(MaxBodyBytes + 1), "broken": json.RawMessage(strings.Repeat("[", MaxBodyBytes+1)),
+	} {
+		var ve ValidationError
+		if err := input(over).validate(); !errors.As(err, &ve) || ve.Field != "body" || !strings.Contains(ve.Msg, "2 MiB") {
+			t.Fatalf("%s body over the limit: %v, want a body ValidationError naming 2 MiB", name, err)
+		}
+	}
+}
+
 func TestBodyBlockLimit(t *testing.T) {
 	block := `{"_type":"divider"}`
 	body := func(n int) json.RawMessage {

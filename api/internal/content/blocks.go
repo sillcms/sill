@@ -1,6 +1,7 @@
 package content
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -65,6 +66,25 @@ const (
 	MaxBodyBlocks = 2000
 	MaxBodyNodes  = 3000
 )
+
+// MaxBodyBytes is the largest body an entry may have, as JSON without the
+// spaces between its tokens. A body stored over it still loads; only saving
+// one is refused.
+const MaxBodyBytes = 2 << 20
+
+// checkBodySize refuses a body over MaxBodyBytes before it is parsed.
+func checkBodySize(body json.RawMessage) error {
+	if len(body) <= MaxBodyBytes {
+		return nil
+	}
+	// PostgreSQL writes jsonb with spaces, so a stored body can come back, as
+	// it does when a revision is restored, longer than it was saved.
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, body); err == nil && compact.Len() <= MaxBodyBytes {
+		return nil
+	}
+	return ValidationError{Msg: fmt.Sprintf("the content is too large: an entry body may be at most %d MiB; split it into several entries", MaxBodyBytes>>20), Field: "body"}
+}
 
 func validateBody(blocks []map[string]any) error {
 	if len(blocks) > MaxBodyBlocks {
