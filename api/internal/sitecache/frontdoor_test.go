@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -217,6 +218,48 @@ func TestConfiguredCacheTTLControlsFreshnessAndHeader(t *testing.T) {
 	_, _, body = request(t, app, http.MethodGet, "/ttl/", nil)
 	if !strings.Contains(string(body), "render 2") || renders.Load() != 2 {
 		t.Fatalf("expired cache body %q renders %d, want re-render", body, renders.Load())
+	}
+}
+
+func TestPageWith400MediaTagsIsServedCachedAndPurged(t *testing.T) {
+	tags := []string{"entry:123e4567-e89b-42d3-a456-426614174000", "group:123e4567-e89b-42d3-a456-426614174000", "lang:en", "site"}
+	mediaTags := make([]string, 0, 400)
+	for i := range 400 {
+		tag := fmt.Sprintf("media:00000000-0000-4000-8000-%012x", i)
+		mediaTags = append(mediaTags, tag)
+		tags = append(tags, tag)
+	}
+	tagHeader := strings.Join(tags, ", ")
+	t.Logf("cache-tag header with %d media tags holds %d tags in %d bytes", len(mediaTags), len(tags), len(tagHeader))
+
+	var renders atomic.Int64
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, htmlOrigin(&renders, tagHeader), cache, nil)
+
+	status, _, body := request(t, app, http.MethodGet, "/media-heavy/", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "render 1") {
+		t.Fatalf("first response = %d %q, want 200 render 1", status, body)
+	}
+	status, _, body = request(t, app, http.MethodGet, "/media-heavy/", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "render 1") || renders.Load() != 1 {
+		t.Fatalf("second response = %d %q with %d renders, want cached render 1", status, body, renders.Load())
+	}
+	entry, ok, err := cache.Get(context.Background(), "/media-heavy/")
+	if err != nil || !ok || entry.Purged {
+		t.Fatalf("cached entry = %+v, %v, %v; want fresh", entry, ok, err)
+	}
+	for _, tag := range tags {
+		if !slices.Contains(entry.Tags, tag) {
+			t.Fatalf("cached entry is missing tag %q", tag)
+		}
+	}
+
+	if err := cache.PurgeTags(context.Background(), []string{mediaTags[137]}); err != nil {
+		t.Fatal(err)
+	}
+	status, _, body = request(t, app, http.MethodGet, "/media-heavy/", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "render 2") || renders.Load() != 2 {
+		t.Fatalf("response after purging one image = %d %q with %d renders, want render 2", status, body, renders.Load())
 	}
 }
 

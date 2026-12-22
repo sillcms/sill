@@ -75,20 +75,24 @@ test("coverCacheTags tags each listed cover so a focal point edit purges the lis
   expect(coverCacheTags([])).toEqual([]);
 });
 
-test("mediaCacheTags finds images inside page sections", () => {
+test("mediaCacheTags finds only the image fields page sections render", () => {
   const hero = "123e4567-e89b-42d3-a456-426614174000";
   const photo = "0f8fad5b-d9cb-469f-a165-70867728950e";
   const card = "11111111-2222-4333-8444-555555555555";
   const logo = "22222222-3333-4444-8555-666666666666";
   const column = "33333333-4444-4555-8666-777777777777";
+  const ignored = "44444444-5555-4666-8777-888888888888";
   const ids = [hero, photo, card, logo, column];
   const src = (id: string) => `/media/2026/12/${id}.png`;
   const body = [
-    { _type: "sectionHero", image: { src: src(hero) } },
-    { _type: "sectionQuote", photo: { src: src(photo) } },
-    { _type: "sectionCards", cards: [{ image: { src: src(card) } }] },
-    { _type: "sectionLogos", logos: [{ src: src(logo) }] },
-    { _type: "sectionColumns", columns: [{ blocks: [{ _type: "image", src: src(column) }] }] },
+    { _type: "sectionHero", heading: "Hero", image: { src: src(hero), thumbnail: { src: src(ignored) } }, settings: { src: src(ignored) } },
+    { _type: "sectionQuote", quote: "Quote", photo: { src: src(photo) } },
+    { _type: "sectionCards", cards: [{ title: "Card", image: { src: src(card) }, imageMeta: { src: src(ignored) } }, { image: { src: src(ignored) } }] },
+    { _type: "sectionLogos", logos: [{ src: src(logo), thumbnail: { src: src(ignored) } }] },
+    { _type: "sectionColumns", columns: [{ blocks: [{ _type: "image", src: src(column), metadata: { src: src(ignored) } }] }] },
+    { _type: "sectionFuture", image: { src: src(ignored) }, logos: [{ src: src(ignored) }] },
+    { _type: "sectionHero", heading: "Hidden", image: { src: src(ignored) }, settings: { hidden: true } },
+    { _type: "sectionQuote", photo: { src: src(ignored) } },
   ];
   expect(mediaCacheTags(body)).toEqual(ids.map((id) => `media:${id}`));
 });

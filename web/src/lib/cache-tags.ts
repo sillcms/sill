@@ -1,6 +1,7 @@
 // Cache tags shared with the Go front door. Keep this free of Astro APIs so
 // the exact contract is unit-testable with Bun.
 import type { Entry, PTBlock, Term, TermTranslation } from "./cms";
+import { columnBlocks, isObj, objects, sectionEmpty, sectionHidden, text } from "./sections";
 
 const mediaID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,18 +18,34 @@ function mediaTag(src: string): string {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+function addImageSrc(value: unknown, found: Set<string>): void {
+  if (isObj(value) && typeof value.src === "string") found.add(value.src);
 }
 
-function mediaSrcs(value: unknown, found: Set<string>): void {
-  if (Array.isArray(value)) {
-    for (const item of value) mediaSrcs(item, found);
-    return;
+function mediaSrcs(blocks: PTBlock[], found: Set<string>): void {
+  for (const block of blocks) {
+    if (block._type === "image") addImageSrc(block, found);
+    if (sectionHidden(block) || sectionEmpty(block)) continue;
+    switch (block._type) {
+      case "sectionHero":
+        addImageSrc(block.image, found);
+        break;
+      case "sectionQuote":
+        addImageSrc(block.photo, found);
+        break;
+      case "sectionCards":
+        for (const card of objects(block.cards)) {
+          if (text(card.title).trim()) addImageSrc(card.image, found);
+        }
+        break;
+      case "sectionLogos":
+        for (const logo of objects(block.logos)) addImageSrc(logo, found);
+        break;
+      case "sectionColumns":
+        for (const column of objects(block.columns)) mediaSrcs(columnBlocks(column), found);
+        break;
+    }
   }
-  if (!isRecord(value)) return;
-  if (typeof value.src === "string") found.add(value.src);
-  for (const child of Object.values(value)) mediaSrcs(child, found);
 }
 
 // Media tags let translated alt text and captions purge the pages showing the image.
