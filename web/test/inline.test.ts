@@ -241,6 +241,18 @@ export function externalScriptOrigins(html: string): string[] {
   return origins;
 }
 
+// Plausible marks its script with data-domain, which still identifies it when
+// a proxy serves the script from the site's own origin.
+function analyticsScriptTags(html: string): string[] {
+  const tags: string[] = [];
+  for (const tag of scriptTags(html)) {
+    const attributes = tagAttributes(tag);
+    const type = attributes.get("type")?.trim().toLowerCase();
+    if (type !== "application/ld+json" && attributes.has("data-domain") && attributes.has("src")) tags.push(tag);
+  }
+  return tags;
+}
+
 export function inlineHTMLProblems(html: string, label: string): string[] {
   const problems: string[] = [];
   problems.push(...Array.from(html.matchAll(/<style\b[^>]*>/gi), () => `${label}: <style> element`));
@@ -347,6 +359,13 @@ test("externalScriptOrigins reads the real src attribute", () => {
   expect(externalScriptOrigins("<script src=https://plausible.io/js/script.js></script>")).toEqual(["https://plausible.io"]);
   expect(externalScriptOrigins('<script data-label="a > b" src="https://plausible.io/js/script.js"></script>')).toEqual(["https://plausible.io"]);
   expect(inlineHTMLProblems('<script data-src="/app.js">alert(1)</script>', "page")).toEqual(["page: <script> without src"]);
+});
+
+test("analyticsScriptTags identifies the analytics script in any attribute order", () => {
+  expect(analyticsScriptTags('<script src="/js/script.js" defer data-domain="example.com"></script>')).toHaveLength(1);
+  expect(analyticsScriptTags('<script data-domain="example.com" src="https://plausible.io/js/script.js" defer></script>')).toHaveLength(1);
+  expect(analyticsScriptTags('<script type="module" src="/_astro/site.js"></script>')).toHaveLength(0);
+  expect(analyticsScriptTags('<script type="application/ld+json">{"@type":"WebSite"}</script>')).toHaveLength(0);
 });
 
 test("Astro sources do not author inline JavaScript or CSS", () => {
@@ -518,8 +537,13 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   expect(disconnectedHome).not.toContain("plausible");
   expect(disconnectedHome).not.toContain('<script defer data-domain');
   const disconnectedOrigins = new Set<string>();
+  const disconnectedAnalytics: string[] = [];
   for (const file of walkFiles(disconnectedOut, ".html")) {
-    for (const origin of externalScriptOrigins(readFileSync(file, "utf8"))) disconnectedOrigins.add(origin);
+    const html = readFileSync(file, "utf8");
+    for (const origin of externalScriptOrigins(html)) disconnectedOrigins.add(origin);
+    const label = `static-disconnected ${relative(disconnectedOut, file).split(sep).join("/")}`;
+    for (const tag of analyticsScriptTags(html)) disconnectedAnalytics.push(`${label}: ${tag}`);
   }
   expect([...disconnectedOrigins]).toEqual([]);
+  expect(disconnectedAnalytics).toEqual([]);
 }, 120_000);
