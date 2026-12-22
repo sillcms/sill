@@ -603,14 +603,15 @@ test('Escape waits for native delivery before focus mode decides', async () => {
   const captureOf = (options?: boolean | AddEventListenerOptions) => options === true || (typeof options === 'object' && options.capture === true);
   const add = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
     if (type !== 'keydown') {
-      realAdd.call(window, type, listener, options);
+      // A null listener is a no-op in the real method too.
+      if (listener) realAdd.call(window, type, listener, options);
       return;
     }
     if (listener) listeners.push({ listener, capture: captureOf(options) });
   };
   const remove = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) => {
     if (type !== 'keydown') {
-      realRemove.call(window, type, listener, options);
+      if (listener) realRemove.call(window, type, listener, options);
       return;
     }
     if (!listener) return;
