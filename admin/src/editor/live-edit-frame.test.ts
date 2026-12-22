@@ -18,6 +18,7 @@ const bodyBefore = document.body.innerHTML;
 Object.defineProperty(window, 'parent', { configurable: true, value: fakeParent });
 Object.defineProperty(location, 'hash', { configurable: true, value: `#sill-admin=${encodeURIComponent(ORIGIN)}&sill-token=${TOKEN}` });
 afterAll(() => {
+  stopLiveEdit();
   if (parentBefore) Object.defineProperty(window, 'parent', parentBefore);
   else Object.defineProperty(window, 'parent', { configurable: true, value: window });
   if (hashBefore) Object.defineProperty(location, 'hash', hashBefore);
@@ -35,7 +36,7 @@ if (!('ResizeObserver' in globalThis)) {
 }
 
 document.body.innerHTML = ['hero', 'cards', 'cta'].map((k) => `<section data-sill-section="${k}" data-sill-type="sectionHero"><h2>${k}</h2></section>`).join('');
-startLiveEdit();
+const stopLiveEdit = startLiveEdit();
 
 const root = () => {
   const shadow = document.querySelector('sill-live-edit')?.shadowRoot;
@@ -482,3 +483,24 @@ for (const [did, html, text] of [
     key('Escape');
   });
 }
+
+test('disposing the layer removes its listeners, focus keys and typing stylesheet', async () => {
+  await adminSelect('cards');
+  const styles = document.adoptedStyleSheets.length;
+  const sent = posts.length;
+  stopLiveEdit();
+  expect(document.querySelector('sill-live-edit')).toBeNull();
+  expect(document.adoptedStyleSheets).toHaveLength(styles - 1);
+  expect(document.querySelector('[data-sill-section]')?.hasAttribute('tabindex')).toBe(false);
+
+  const section = document.querySelector('[data-sill-section="cards"]');
+  if (!section) throw new Error('no section');
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+  section.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(false);
+  const event = new MessageEvent('message', { data: { sill: 'live-edit', v: 1, token: TOKEN, type: 'select', key: 'cards', edit: true }, origin: ORIGIN });
+  Object.defineProperty(event, 'source', { value: fakeParent });
+  window.dispatchEvent(event);
+  section.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(posts).toHaveLength(sent);
+});

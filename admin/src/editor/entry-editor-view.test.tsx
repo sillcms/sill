@@ -778,7 +778,7 @@ async function joinPage(sections: string) {
   const real = Object.getOwnPropertyDescriptor(window, 'parent');
   Object.defineProperty(window, 'parent', { configurable: true, value: adminWindow });
   location.hash = new URL(frame.src).hash;
-  startLiveEdit();
+  const stopLiveEdit = startLiveEdit();
   if (real) Object.defineProperty(window, 'parent', real);
   else Reflect.deleteProperty(window, 'parent');
   const send = async (data: unknown, origin: string, from: unknown) => {
@@ -812,6 +812,7 @@ async function joinPage(sections: string) {
     },
     key: (key: string, init: KeyboardEventInit = {}) => void area().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })),
     leave: () => send({ sill: 'live-edit', v: 1, type: 'select', key: null, edit: false }, location.origin, adminWindow),
+    stop: stopLiveEdit,
   };
 }
 const HERO = '<section data-sill-section="hero" data-sill-type="sectionHero"><h1 data-sill-field="heading"></h1><p data-sill-field="subheading" data-sill-multiline="true"></p></section>';
@@ -823,8 +824,12 @@ async function joined(run: (page: Awaited<ReturnType<typeof joinPage>>, title: H
   const editor = await mount('visual');
   try {
     const page = await joinPage(HERO);
-    await run(page, q('main [data-sill-field="heading"]'));
-    await page.leave();
+    try {
+      await run(page, q('main [data-sill-field="heading"]'));
+      await page.leave();
+    } finally {
+      page.stop();
+    }
   } finally {
     await editor.unmount();
   }
@@ -974,19 +979,23 @@ test("typing past a field's length limit is cut in the form and on the page, and
   const editor = await mount('visual', { ...entry, body: [comparison] });
   try {
     const page = await joinPage('<section data-sill-section="cmp" data-sill-type="sectionComparison"><span data-sill-field="rows.0.cells.0.text">x</span></section>');
-    const marked = q('main [data-sill-field="rows.0.cells.0.text"]');
-    marked.click();
-    await page.all();
-    page.enter('a'.repeat(125));
-    await page.all();
-    const field = q<HTMLInputElement>('.sec-host[data-key="cmp"] [data-field="rows.0.cells.0.text"]');
-    expect([...field.value]).toHaveLength(120);
-    expect([...(marked.textContent ?? '')]).toHaveLength(120);
-    page.enter(`${'a'.repeat(120)}b`);
-    await page.all();
-    expect([...field.value]).toHaveLength(120);
-    expect(field.value.endsWith('b')).toBe(false);
-    await page.leave();
+    try {
+      const marked = q('main [data-sill-field="rows.0.cells.0.text"]');
+      marked.click();
+      await page.all();
+      page.enter('a'.repeat(125));
+      await page.all();
+      const field = q<HTMLInputElement>('.sec-host[data-key="cmp"] [data-field="rows.0.cells.0.text"]');
+      expect([...field.value]).toHaveLength(120);
+      expect([...(marked.textContent ?? '')]).toHaveLength(120);
+      page.enter(`${'a'.repeat(120)}b`);
+      await page.all();
+      expect([...field.value]).toHaveLength(120);
+      expect(field.value.endsWith('b')).toBe(false);
+      await page.leave();
+    } finally {
+      page.stop();
+    }
   } finally {
     await editor.unmount();
   }

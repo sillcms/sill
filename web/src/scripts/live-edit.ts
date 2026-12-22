@@ -76,12 +76,15 @@ export function sectionURL(href: string, key: string): URL {
   return new URL(`section/${encodeURIComponent(key)}/`, base);
 }
 
-export function startLiveEdit(): void {
+export function startLiveEdit(): () => void {
   const admin = adminOriginFrom(location.hash);
   const token = tokenFrom(location.hash);
-  if (!admin || !token || window.parent === window) return;
+  if (!admin || !token || window.parent === window) return () => {};
   const parent = window.parent;
   const post = (message: FrameMessage) => parent.postMessage(frameMessage(message, token), admin);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  let disposed = false;
 
   const host = document.createElement("sill-live-edit");
   const root = host.attachShadow({ mode: "open" });
@@ -216,7 +219,8 @@ export function startLiveEdit(): void {
 
   let frame = 0;
   const redraw = () => {
-    if (!frame) frame = requestAnimationFrame(() => {
+    if (disposed || frame) return;
+    frame = requestAnimationFrame(() => {
       frame = 0;
       draw();
     });
@@ -350,13 +354,13 @@ export function startLiveEdit(): void {
       e.preventDefault();
       for (const b of buttons) b.tabIndex = b === next ? 0 : -1;
       next.focus();
-    });
+    }, { signal });
   }
   toolbar.addEventListener("click", (e) => {
     const button = e.target instanceof Element ? e.target.closest("button") : null;
     const action = MENU.find((m) => m.action === button?.dataset.action)?.action;
     if (action && selected !== null) post({ type: "action", action, key: selected });
-  });
+  }, { signal });
 
   // Capture runs before the theme's own handlers, so a click on a link inside a
   // section selects it instead of leaving the page. Alt (Option) or Edit off
@@ -383,7 +387,7 @@ export function startLiveEdit(): void {
       const field = e.target.closest<HTMLElement>(FIELD);
       select(section, field && section.contains(field) ? field : null, { x: e.clientX, y: e.clientY });
     },
-    true,
+    { capture: true, signal },
   );
   document.addEventListener("keydown", (e) => {
     if (!edit) return;
@@ -411,18 +415,18 @@ export function startLiveEdit(): void {
       post({ type: "select", key: null });
       redraw();
     }
-  });
+  }, { signal });
   const hoverOn = (e: Event) => {
     if (e instanceof MouseEvent && e.altKey) hovered = null;
     else hovered = e.target instanceof Element ? e.target.closest(SECTION) : null;
     redraw();
   };
-  document.addEventListener("pointerover", hoverOn);
-  document.addEventListener("focusin", hoverOn);
+  document.addEventListener("pointerover", hoverOn, { signal });
+  document.addEventListener("focusin", hoverOn, { signal });
   document.documentElement.addEventListener("pointerleave", () => {
     hovered = null;
     redraw();
-  });
+  }, { signal });
   // Focus the admin gives back when its popover closes lands on the document,
   // not on what was clicked; put it on that field, or on its section when the
   // field takes no focus, so Tab goes on from there.
@@ -432,16 +436,18 @@ export function startLiveEdit(): void {
     const section = find(key);
     fieldsIn(section, field)[0]?.focus({ preventScroll: true });
     if (document.activeElement === document.body) section?.focus({ preventScroll: true });
-  });
-  addEventListener("scroll", redraw, { passive: true });
-  addEventListener("resize", redraw);
-  new ResizeObserver(redraw).observe(document.body);
+  }, { signal });
+  addEventListener("scroll", redraw, { passive: true, signal });
+  addEventListener("resize", redraw, { signal });
+  const sizeObserver = new ResizeObserver(redraw);
+  sizeObserver.observe(document.body);
 
   // The newest swap asked for per section; an older answer that arrives late is dropped.
   const swaps = new Map<string, number>();
   let swapCount = 0;
   // Swapping in place keeps the page's scroll position and every other node.
   async function swap(key: string) {
+    if (disposed) return;
     if (typing?.key === key) {
       held.add(key);
       return;
@@ -459,7 +465,7 @@ export function startLiveEdit(): void {
     } catch {
       next = undefined;
     }
-    if (swaps.get(key) !== ticket) return;
+    if (disposed || swaps.get(key) !== ticket) return;
     swaps.delete(key);
     // Typing began while the section was on its way.
     if (typing?.key === key) {
@@ -526,9 +532,22 @@ export function startLiveEdit(): void {
     if (selected === null) clicked = null;
     setEdit(message.edit);
     redraw();
-  });
+  }, { signal });
 
-  addEventListener("pagehide", () => post({ type: "leaving" }));
+  addEventListener("pagehide", () => post({ type: "leaving" }), { signal });
   document.body.append(host);
   post({ type: "ready" });
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    listeners.abort();
+    typing?.editor.stop();
+    sizeObserver.disconnect();
+    if (frame) cancelAnimationFrame(frame);
+    for (const el of focusable) el.removeAttribute("tabindex");
+    focusable.clear();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== typingSheet);
+    host.remove();
+  };
 }
