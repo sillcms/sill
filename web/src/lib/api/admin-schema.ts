@@ -2648,7 +2648,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a person by email with a role and Can publish
-         * @description With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link.
+         * @description With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link. A scoped or OAuth token gets 403.
          */
         post: operations["createInvite"];
         delete?: never;
@@ -2683,7 +2683,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Email a new link with a new expiry; the previous link stops working */
+        /**
+         * Email a new link with a new expiry; the previous link stops working
+         * @description A scoped or OAuth token gets 403.
+         */
         post: operations["resendInvite"];
         delete?: never;
         options?: never;
@@ -2700,7 +2703,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Issue a new copyable link without emailing it; the previous link stops working */
+        /**
+         * Issue a new copyable link without emailing it; the previous link stops working
+         * @description A scoped or OAuth token gets 403.
+         */
         post: operations["newInviteLink"];
         delete?: never;
         options?: never;
@@ -2795,7 +2801,10 @@ export interface paths {
          */
         get: operations["listUsers"];
         put?: never;
-        /** Create a user */
+        /**
+         * Create a user
+         * @description A scoped or OAuth token gets 403.
+         */
         post: operations["createUser"];
         delete?: never;
         options?: never;
@@ -2819,7 +2828,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user's role, publishing permission or both in one save
-         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft.
+         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft. A scoped or OAuth token gets 403.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -2832,7 +2841,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change a user's role */
+        /**
+         * Change a user's role
+         * @description A scoped or OAuth token gets 403.
+         */
         put: operations["setUserRole"];
         post?: never;
         delete?: never;
@@ -2892,7 +2904,7 @@ export interface paths {
         put?: never;
         /**
          * Let a deactivated user sign in again
-         * @description Revoked sessions and tokens stay revoked.
+         * @description Revoked sessions and tokens stay revoked. A scoped or OAuth token gets 403.
          */
         post: operations["reactivateUser"];
         delete?: never;

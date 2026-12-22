@@ -9919,7 +9919,7 @@
       "post": {
         "operationId": "createInvite",
         "summary": "Invite a person by email with a role and Can publish",
-        "description": "With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link.",
+        "description": "With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10024,6 +10024,7 @@
       "post": {
         "operationId": "resendInvite",
         "summary": "Email a new link with a new expiry; the previous link stops working",
+        "description": "A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10107,6 +10108,7 @@
       "post": {
         "operationId": "newInviteLink",
         "summary": "Issue a new copyable link without emailing it; the previous link stops working",
+        "description": "A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10641,6 +10643,7 @@
       "post": {
         "operationId": "createUser",
         "summary": "Create a user",
+        "description": "A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10720,7 +10723,7 @@
       "patch": {
         "operationId": "updateUser",
         "summary": "Change a user's role, publishing permission or both in one save",
-        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft.",
+        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10812,6 +10815,7 @@
       "put": {
         "operationId": "setUserRole",
         "summary": "Change a user's role",
+        "description": "A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10999,7 +11003,7 @@
       "post": {
         "operationId": "reactivateUser",
         "summary": "Let a deactivated user sign in again",
-        "description": "Revoked sessions and tokens stay revoked.",
+        "description": "Revoked sessions and tokens stay revoked. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
