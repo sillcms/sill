@@ -70,12 +70,14 @@ const entry: Entry = {
 };
 
 let puts: string[] = [];
+let liveBodies: unknown[] = [];
 // The bodies of the saves sent to the entry itself.
 let saves: unknown[] = [];
 let next = 0;
 beforeEach(() => {
   next = 0;
   puts = [];
+  liveBodies = [];
   saves = [];
   told = [];
   localStorage.clear();
@@ -85,6 +87,7 @@ beforeEach(() => {
       const url = new URL(String(input), 'http://localhost');
       if (init?.method === 'PUT' && url.pathname.endsWith('/live-preview')) {
         puts.push(url.pathname);
+        liveBodies.push(JSON.parse(String(init.body)));
         return Response.json({ data: { url: PREVIEW, expires_at: '2099-01-01T00:00:00Z' } });
       }
       if (init?.method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
@@ -223,6 +226,7 @@ test('the form picker draws each choice from a private preview address while the
     await click(q('.sec-add'));
     await settle();
     expect(puts.length).toBeGreaterThan(0);
+    expect(liveBodies.at(-1)).toEqual({ type: 'page', slug: 'home', lang: 'en', title: 'Section samples', body: [], seo: {} });
     const frames = [...document.querySelectorAll('.sec-pick iframe')];
     expect(frames.length).toBeGreaterThan(0);
     expect(frames[0]?.getAttribute('src')).toStartWith(`${PREVIEW}sample/`);

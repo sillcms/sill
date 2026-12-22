@@ -34,7 +34,7 @@ import { type AdminEvent, onAdminEvent } from '../admin-events';
 import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
 import { scheduleTimeZone } from '../calendar';
-import { cancelScheduledDraft, discardDraft, type Entry, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
+import { cancelScheduledDraft, discardDraft, type Entry, type EntryInput, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
@@ -97,6 +97,12 @@ const PANEL_KEY = 'sill.editor.panel';
 class NotSaved extends Error {}
 
 const failText = (err: unknown) => (err instanceof NotSaved ? err.message : errorText(err));
+
+// The picker's samples are fixed, so the draft the server holds for them
+// carries none of the entry's unsaved fields.
+function samplePreviewInput(entry: Entry): EntryInput {
+  return { type: entry.type, slug: entry.slug, lang: entry.lang, title: 'Section samples', body: [], seo: {} };
+}
 
 export function EntryEditor({
   entry,
@@ -965,9 +971,8 @@ export function EntryEditor({
               loadPreviewUrl={
                 livePreviewAllowed
                   ? async () => {
-                      const input = readInput();
                       // Revision 0 never replaces a draft a pane has already sent.
-                      return input && (await sendLivePreview(entry.id, input, 0)).url;
+                      return (await sendLivePreview(entry.id, samplePreviewInput(entry), 0)).url;
                     }
                   : undefined
               }
