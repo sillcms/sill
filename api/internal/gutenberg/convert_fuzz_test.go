@@ -35,7 +35,7 @@ func FuzzConvertProducesSafeBlocks(f *testing.F) {
 			t.Fatalf("converted body is not a block array: %v", err)
 		}
 		for i, block := range blocks {
-			fuzzCheckConvertedValue(t, block, fmt.Sprintf("body[%d]", i), false)
+			fuzzCheckConvertedValue(t, block, fmt.Sprintf("body[%d]", i))
 		}
 		if len(blocks) > content.MaxBodyBlocks {
 			return
@@ -47,7 +47,7 @@ func FuzzConvertProducesSafeBlocks(f *testing.F) {
 	})
 }
 
-func fuzzCheckConvertedValue(t *testing.T, value any, path string, insideImportedHTML bool) {
+func fuzzCheckConvertedValue(t *testing.T, value any, path string) {
 	t.Helper()
 	switch v := value.(type) {
 	case map[string]any:
@@ -77,11 +77,11 @@ func fuzzCheckConvertedValue(t *testing.T, value any, path string, insideImporte
 					}
 				}
 			}
-			fuzzCheckConvertedValue(t, child, at, insideImportedHTML)
+			fuzzCheckConvertedValue(t, child, at)
 		}
 	case []any:
 		for i, child := range v {
-			fuzzCheckConvertedValue(t, child, fmt.Sprintf("%s[%d]", path, i), insideImportedHTML)
+			fuzzCheckConvertedValue(t, child, fmt.Sprintf("%s[%d]", path, i))
 		}
 	}
 }
