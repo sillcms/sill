@@ -14,14 +14,17 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/config"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/settings"
+	"gocms/api/internal/sitecache"
 	"gocms/api/internal/testdb"
 )
 
@@ -277,16 +280,50 @@ func TestPublicAnalyticsServedFromSettingsCache(t *testing.T) {
 		t.Fatalf("entry before connecting = %d, want 200", status)
 	}
 
+	channel := "analytics_settings_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	listenerCtx, stopListener := context.WithCancel(ctx)
+	defer stopListener()
+	listener := &sitecache.NotifyListener{
+		Pool: traced, Store: sitecache.NewMemoryStore(1 << 20), Channel: channel, Settings: cache,
+	}
+	go func() { _ = listener.Run(listenerCtx) }()
+	listenQuery := `LISTEN "` + channel + `"`
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query = $1`, listenQuery).Scan(&n); err != nil {
+			t.Fatalf("find settings listener: %v", err)
+		}
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("settings listener did not start listening")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
 	plausible := settings.AnalyticsProviderPlausible
 	if _, err := store.PutAnalytics(ctx, settings.AnalyticsInput{Provider: &plausible, SiteID: "example.com"}); err != nil {
 		t.Fatalf("put analytics: %v", err)
 	}
-	// The save queues the site purge whose listener reloads the cache in production.
 	if !slices.Contains(notify.Tags(), "site") {
 		t.Fatalf("save queued purges %v, want the site tag", notify.Tags())
 	}
-	if err := cache.Reload(ctx); err != nil {
-		t.Fatalf("reload cache: %v", err)
+	publisher := sitecache.CachePublisher{Pool: pool, Channel: channel}
+	if err := publisher.Publish(ctx, deploy.PublishEvent{Tags: []string{"site"}}); err != nil {
+		t.Fatalf("publish settings purge: %v", err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		snapshot, err := cache.Public(ctx)
+		if err == nil && snapshot.Analytics != nil && snapshot.Analytics.SiteID == "example.com" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("settings cache after the purge = %+v (err %v), want the new site id", snapshot, err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 
 	for range 10 {
