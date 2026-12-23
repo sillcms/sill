@@ -134,6 +134,7 @@ func main() {
 	analyticsStore := analytics.NewStore(pool)
 	river.AddWorker(workers, analytics.NewSyncWorker(analyticsStore, analytics.NewClient(cfg.AnalyticsAPIURL, cfg.AnalyticsAPIKey)))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
+	river.AddWorker(workers, media.NewDeletedSweepWorker(pool))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
 	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
@@ -156,18 +157,21 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault: {MaxWorkers: 2},
 			"deploy":           {MaxWorkers: 1},
+			deploy.HookQueue:   {MaxWorkers: 1},
+			media.PurgeQueue:   {MaxWorkers: 2},
 			scheduler.Queue:    {MaxWorkers: 1},
 			"webhooks":         {MaxWorkers: 4},
 			exports.Queue:      {MaxWorkers: 1},
 			importer.Queue:     {MaxWorkers: 1},
 			backups.Queue:      {MaxWorkers: 1},
 		},
-		Workers: workers,
+		Workers:                     workers,
+		DiscardedJobRetentionPeriod: media.DiscardedJobRetention,
 	})
 	if err != nil {
 		fatal("river", err)

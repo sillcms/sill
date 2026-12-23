@@ -16,6 +16,9 @@ import { SlotContext } from '../shell/Shell';
 import { capabilitiesFor, editsOwnPublished, withoutPublishing } from '../test-capabilities';
 import { SAVE_REFUSED } from '../entry-save';
 import { EntryEditor } from './EntryEditor';
+import { sessionState } from '../session-expiry';
+import { readDrafts, saveDraft } from './draft-store';
+import { formValues } from './form';
 import { newToken } from './liveEditProtocol';
 import { sectionStylesQuery } from './section-styles';
 import { sectionType, setSectionKeySource } from './sections';
@@ -1204,4 +1207,51 @@ test('a publisher edits a scheduled entry as before', async () => {
   } finally {
     await page.unmount();
   }
+});
+
+test('Restore in the editor asks before it replaces a title typed since signing in', async () => {
+  phone(false);
+  const base = formValues(entry);
+  saveDraft(localStorage, me.id, entry.id, 'p1-1', { base, baseVersion: 1, values: { ...base, title: 'Kept title' } });
+  const { host, unmount } = await mount();
+  const button = (name: string) => {
+    const found = [...host.querySelectorAll<HTMLButtonElement>('.ed-kept button')].find((b) => b.textContent === name);
+    if (!found) throw new Error(`no ${name}`);
+    return found;
+  };
+  await setTitle('Typed since');
+  await click(button('Restore'));
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Typed since');
+  expect(document.activeElement).toBe(button('Restore, keep the newer Title'));
+  await click(button('Restore and replace the newer'));
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Kept title');
+  await unmount();
+});
+
+test('unsaved text is kept while signed out, and goes on saving once the same user is back', async () => {
+  phone(false);
+  const { unmount } = await mount();
+  await setTitle('Typed before');
+  await act(async () => sessionState.end());
+  expect(readDrafts(localStorage, me.id, entry.id)[0]?.draft.values.title).toBe('Typed before');
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 2200)));
+  expect(saves).toHaveLength(0);
+  await act(async () => sessionState.signedIn());
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Typed before');
+  expect(readDrafts(localStorage, me.id, entry.id)).toEqual([]);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 2200)));
+  expect(saves).toHaveLength(1);
+  await unmount();
+});
+
+test("another user signing in sends none of this user's text and leaves a copy only under their name", async () => {
+  phone(false);
+  const { unmount } = await mount();
+  await setTitle('Mine');
+  await act(async () => sessionState.userChanged(false));
+  await unmount();
+  await settle();
+  expect(saves).toHaveLength(0);
+  expect(readDrafts(localStorage, me.id, entry.id)[0]?.draft.values.title).toBe('Mine');
+  expect(readDrafts(localStorage, 'u2', entry.id)).toEqual([]);
 });

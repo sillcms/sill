@@ -7,21 +7,16 @@ import "bytes"
 // Astro logs "15:04:05   ├─ /path/index.html" without a newline when it starts
 // a page and " (+3ms)" once the page is written. Output written while the page
 // renders, such as a warning, lands after the path and ends the line early;
-// the completion then arrives on a later line of its own. A build that fails
-// mid-page leaves the page unfinished. The build's stdout and stderr share one
-// writer, which exec calls from one goroutine.
+// the completion then arrives on a later line of its own. The page a
+// failed build stopped on comes from the build report instead, because a page
+// can print a line shaped like Astro's. The build's stdout and stderr share
+// one writer, which exec calls from one goroutine.
 type buildProgress struct {
 	line     []byte
 	overflow bool
 	done     int
 	// open is set while a started page has no completion yet.
 	open bool
-	// started is the open page's path, or "" when it was not certain.
-	started string
-	// routes is set once Astro has announced its static routes; a page line
-	// printed before that, such as a listing from another build step, is not
-	// Astro's.
-	routes bool
 }
 
 // maxProgressLine bounds the line kept while it streams; a longer line holds
@@ -34,12 +29,6 @@ var (
 	// Astro ends a page line with its render time, or with "(cached)" or
 	// "(restored)" when an incremental build skipped the page.
 	pageSkipped = [][]byte{[]byte("(cached)"), []byte("(restored)")}
-	htmlSuffix  = []byte(".html")
-	// Astro's logger writes its clock, a space, then the page line's two-space
-	// indent before the tree marker.
-	clockGap = []byte("   ")
-	// Astro announces its pages with one of these banners.
-	routeBanners = [][]byte{[]byte("generating static routes"), []byte("prerendering static routes")}
 )
 
 func (p *buildProgress) Write(b []byte) (int, error) {
@@ -74,10 +63,7 @@ func (p *buildProgress) finish() {
 }
 
 func (p *buildProgress) endLine() {
-	if p.overflow {
-		// The line is lost, so the open page's path is no longer certain.
-		p.started = ""
-	} else {
+	if !p.overflow {
 		p.parse(p.line)
 	}
 	p.line = p.line[:0]
@@ -85,11 +71,7 @@ func (p *buildProgress) endLine() {
 }
 
 func (p *buildProgress) parse(line []byte) {
-	if isRouteBanner(bytes.TrimSpace(line)) {
-		p.routes = true
-		return
-	}
-	prefix, rest, ok := splitPageLine(line)
+	rest, ok := cutPageLine(line)
 	if !ok {
 		// A line of its own that completes the open page, after output the
 		// page wrote while rendering.
@@ -98,35 +80,19 @@ func (p *buildProgress) parse(line []byte) {
 		}
 		return
 	}
-	path, tail := rest, []byte(nil)
-	if i := bytes.IndexByte(rest, ' '); i >= 0 {
-		path, tail = rest[:i], bytes.TrimSpace(rest[i+1:])
-	}
-	if isPageFinished(tail) {
+	_, tail, _ := bytes.Cut(rest, []byte(" "))
+	if tail = bytes.TrimSpace(tail); isPageFinished(tail) {
 		p.complete(tail)
 		return
 	}
 	p.open = true
-	p.started = ""
-	if p.routes && isLogClock(prefix) {
-		p.started = pagePath(path)
-	}
 }
 
 func (p *buildProgress) complete(tail []byte) {
-	p.open, p.started = false, ""
+	p.open = false
 	if !bytes.HasSuffix(tail, notWritten) {
 		p.done++
 	}
-}
-
-func isRouteBanner(b []byte) bool {
-	for _, banner := range routeBanners {
-		if bytes.Equal(b, banner) {
-			return true
-		}
-	}
-	return false
 }
 
 // isPageFinished reports whether b, trimmed, is all of Astro's completion of a
@@ -181,68 +147,12 @@ func isDigits(b []byte) bool {
 	return len(b) > 0
 }
 
-// splitPageLine splits a page line at its tree marker into what comes before
-// the marker and the rest of the line.
-func splitPageLine(line []byte) (prefix, rest []byte, ok bool) {
+// cutPageLine returns what follows the tree marker of a page line.
+func cutPageLine(line []byte) (rest []byte, ok bool) {
 	for _, marker := range pageMarkers {
-		if i := bytes.Index(line, marker); i >= 0 {
-			return line[:i], line[i+len(marker):], true
+		if _, rest, ok := bytes.Cut(line, marker); ok {
+			return rest, true
 		}
 	}
-	return nil, nil, false
-}
-
-// isLogClock reports whether prefix is exactly what Astro's logger puts
-// before a page line: an HH:MM:SS clock and the three spaces after it. Other
-// output with a tree marker, such as a numbered file listing, has no such
-// prefix, so its paths are never taken for the failed page.
-func isLogClock(prefix []byte) bool {
-	clock, ok := bytes.CutSuffix(prefix, clockGap)
-	return ok && isClock(clock)
-}
-
-// pagePath returns the page path in path, Astro's output file name for the
-// page, or "" when it is not certain. The path ends in ".html"; output the
-// page wrote while rendering, or the error of a page that failed, is written
-// straight after it, as in "/broken/index.html15:04:05 [ERROR] ...". That
-// rest is dropped when it is an HH:MM:SS clock, and anything else makes the
-// path uncertain.
-func pagePath(path []byte) string {
-	i := bytes.LastIndex(path, htmlSuffix)
-	if i < 0 {
-		return ""
-	}
-	end := i + len(htmlSuffix)
-	if rest := path[end:]; len(rest) > 0 && !isClock(rest) {
-		return ""
-	}
-	return safePagePath(string(path[:end]))
-}
-
-// isClock reports whether b has Astro's HH:MM:SS clock shape.
-func isClock(b []byte) bool {
-	if len(b) != 8 || b[2] != ':' || b[5] != ':' {
-		return false
-	}
-	for i, c := range b {
-		if i == 2 || i == 5 {
-			continue
-		}
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	hour := int(b[0]-'0')*10 + int(b[1]-'0')
-	minute := int(b[3]-'0')*10 + int(b[4]-'0')
-	second := int(b[6]-'0')*10 + int(b[7]-'0')
-	return hour < 24 && minute < 60 && second < 60
-}
-
-// failedPage returns the page the build stopped on, when it is certain and
-// safe to show.
-func (p *buildProgress) failedPage() string {
-	if !p.open {
-		return ""
-	}
-	return p.started
+	return nil, false
 }

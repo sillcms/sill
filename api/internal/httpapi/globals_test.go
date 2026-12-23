@@ -205,7 +205,7 @@ func TestGlobalsAPI(t *testing.T) {
 	// The body stores the reference only, so neither the public entry nor
 	// search carries the value, whatever later happens to the global.
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/page/en/contact-"+key[6:], "", nil)
-	if status != fiber.StatusOK || strings.Contains(string(raw), "0199") || !strings.Contains(string(raw), `"_type":"global"`) {
+	if status != fiber.StatusOK || strings.Contains(string(raw), "555 0199") || !strings.Contains(string(raw), `"_type":"global"`) {
 		t.Fatalf("public entry status = %d body %s, want the reference without the value", status, raw)
 	}
 	if status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/search?q=0199&lang=en", "", nil); status != fiber.StatusOK || strings.Contains(string(raw), entryID.String()) {

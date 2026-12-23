@@ -12,6 +12,18 @@ These backups hold the database only, like the scripts below. A drill restores a
 
 When several API servers run, stop all but one before restoring. The server running the restore waits for every write it already accepted, but another server can accept a request just before the restore starts and save it a moment later, and the restore would discard that change. To enforce this, each API server registers a heartbeat before starting workers or HTTP listeners, then refreshes it every 5 seconds. Registration is refused while a restore holds the write fence; a starting server retries every 5 seconds for up to 10 minutes, then exits. Refreshes have a five-second deadline. A failed refresh is retried every second, so a short database outage passes unnoticed, but once 20 seconds have passed since the last successful refresh was sent, the process exits without deleting its row, rather than continuing to accept writes while its heartbeat expires. Restart the server after database access is restored. A clean shutdown deletes the row only after every HTTP server and job has stopped; a timed-out shutdown leaves it to expire. The preview lists every other server whose heartbeat is under 30 seconds old, a restore request answers `409` while there is one, and the restore job checks both before maintenance mode and after raising the write fence, before signing users out or backing up the current site. A server that crashed stops blocking restores 30 seconds after its last heartbeat. When you are sure the other servers take no writes, an administrator can send `"force": true` with the restore to skip this check.
 
+## Production: point-in-time recovery
+
+The admin backups and `scripts/backup.sh` are logical snapshots: each holds the database as it was when the dump started. With `BACKUP_INTERVAL=24h`, a disk failure can lose up to a day of edits. Point-in-time recovery closes that gap. PostgreSQL's write-ahead log (WAL) is archived continuously next to a physical base backup, and you can restore to any moment the archive covers, such as just before a mistaken delete.
+
+Use both in production:
+
+- **Managed PostgreSQL:** find out whether your provider and plan include point-in-time recovery, whether it is on, and how far back it reaches. Do one trial restore.
+- **Self-hosted PostgreSQL:** archive WAL to storage off the database host with a tool made for it, such as pgBackRest or WAL-G. The compose file does not set this up: `archive_mode` is off. A `pg_dump` file can't serve as the base backup.
+- **Logical dumps:** keep taking them. They restore into another server or PostgreSQL version, and Sill can drill them.
+
+Recover into a new database server rather than over the old one, stop the API, point `DATABASE_URL` at the recovered server and start the API again. Uploaded media are not in the WAL, so recover `MEDIA_DIR` or the bucket to the same moment.
+
 ## Run a backup
 
 Export `DATABASE_URL` for the database being backed up. For the compose deployment, derive it from `POSTGRES_PASSWORD` without executing the rest of `.env`:

@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,14 @@ type PurgeDeletedArgs struct {
 
 func (PurgeDeletedArgs) Kind() string { return "purge_deleted_media" }
 
+// PurgeQueue holds the object deletes and their sweep. It is separate from the
+// default queue so that a storage outage never holds up email.
+const PurgeQueue = "media_purge"
+
+func (PurgeDeletedArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: PurgeQueue}
+}
+
 type PurgeWorker struct {
 	river.WorkerDefaults[PurgeDeletedArgs]
 	pool   *pgxpool.Pool
@@ -51,8 +60,16 @@ func NewPurgeWorker(pool *pgxpool.Pool, driver storage.Driver, notify deploy.Pub
 // which history leaves out.
 func (w *PurgeWorker) Work(ctx context.Context, job *river.Job[PurgeDeletedArgs]) error {
 	a := job.Args
-	// No row can take this key again: every write stores under a fresh
-	// attempt key, even one that reuses the deleted row's id (attemptKey).
+	// Every write stores under a fresh attempt key, even one that reuses the
+	// deleted row's id (attemptKey), so only a restored backup brings the key
+	// back. Its file is in use again and must stay.
+	var inUse bool
+	if err := w.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE storage_key = $1)`, a.Key).Scan(&inUse); err != nil {
+		return fmt.Errorf("look up media key: %w", err)
+	}
+	if inUse {
+		return nil
+	}
 	if err := w.driver.Delete(ctx, a.Key); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
