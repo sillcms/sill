@@ -86,7 +86,11 @@ func TestFailedScheduledChangePublishesAnEntryEvent(t *testing.T) {
 	if _, err := store.ScheduleDraft(ctx, e.ID, time.Now().Add(time.Hour), editor); err != nil {
 		t.Fatal(err)
 	}
-	publishedEntry(t, store, editor, "taken-later")
+	// The API refuses a reserved address, so the clash is written directly.
+	other, _ := publishedEntry(t, store, editor, "takes-it")
+	if _, err := pool.Exec(ctx, `UPDATE entries SET slug = 'taken-later' WHERE id = $1`, other.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, e.ID); err != nil {
 		t.Fatal(err)
 	}
