@@ -16,7 +16,8 @@ import (
 var ErrSearchTimeout = errors.New("search timed out")
 
 // searchTimeout bounds one search, which on the public site anyone can trigger
-// with a query shaped to be expensive.
+// with a query shaped to be expensive. It limits the time spent in the database:
+// once the last query has answered, a late result is worth more than an error.
 const searchTimeout = 500 * time.Millisecond
 
 // PublishedCursor is the position after one published entry in newest-first order.
