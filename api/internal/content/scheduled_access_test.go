@@ -164,6 +164,9 @@ func TestWritesOnScheduledWorkNeedThePublishRight(t *testing.T) {
 			_, err := f.store.WithdrawReview(t.Context(), e.ID, u)
 			return err
 		}},
+		{"delete", func(t *testing.T, e content.Entry, u *auth.User) error {
+			return f.store.Delete(t.Context(), e.ID, u)
+		}},
 		{"assign a reviewer", func(t *testing.T, e content.Entry, u *auth.User) error {
 			_, err := f.store.Assign(t.Context(), e.ID, content.AssignmentInput{ReviewerID: &u.ID}, u)
 			return err
@@ -591,7 +594,7 @@ func TestPublishingASourceLocksItsTranslationsInOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			return func() error {
-				_, err := f.releases.Publish(t.Context(), r.ID, f.editor)
+				_, err := f.releases.Publish(t.Context(), r.ID, nil, f.editor)
 				return err
 			}
 		}},

@@ -1,0 +1,99 @@
+package auth_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/testdb"
+)
+
+// open runs sql in a transaction that stays open until the test ends.
+func open(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tokens(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM api_tokens WHERE user_id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func userWithToken(t *testing.T, pool *pgxpool.Pool, role string) (*auth.Store, uuid.UUID) {
+	t.Helper()
+	store, id := auth.NewStore(pool), testdb.User(t, pool, role)
+	if _, _, err := store.CreateToken(t.Context(), id, "own", nil); err != nil {
+		t.Fatal(err)
+	}
+	return store, id
+}
+
+// A save in progress names its author, and must not hold up closing the account.
+func TestDeactivationDoesNotWaitForARowThatNamesTheUser(t *testing.T) {
+	for _, role := range []string{"author", "administrator"} {
+		t.Run(role, func(t *testing.T) {
+			pool := testdb.Open(t)
+			testdb.User(t, pool, "administrator")
+			store, id := userWithToken(t, pool, role)
+			entry := uuid.New()
+			open(t, pool, `INSERT INTO entries (id, type, slug, lang, translation_group, title, author_id)
+				VALUES ($1, 'post', $2, 'en', $1, 'Open save', $3)`, entry, "open-"+entry.String(), id)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			if _, err := store.DeactivateUser(ctx, id); err != nil {
+				t.Fatalf("deactivate during the user's save: %v", err)
+			}
+		})
+	}
+}
+
+// A request that holds the user's row delays the deactivation, not the end of
+// their access.
+func TestDeactivationEndsAccessBeforeItWaits(t *testing.T) {
+	pool := testdb.Open(t)
+	store, id := userWithToken(t, pool, "author")
+	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, id)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := store.DeactivateUser(ctx, id); err == nil {
+		t.Fatal("deactivation did not wait for the share lock")
+	}
+	if n := tokens(t, pool, id); n != 0 {
+		t.Fatalf("tokens while the deactivation waits = %d, want 0", n)
+	}
+}
+
+func TestRefusedDeactivationKeepsTheLastAdministratorsAccess(t *testing.T) {
+	pool := testdb.Open(t)
+	testdb.Reset(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'editor' WHERE role = 'administrator'`); err != nil {
+		t.Fatal(err)
+	}
+	store, id := userWithToken(t, pool, "administrator")
+	_, err := store.DeactivateUser(t.Context(), id)
+	if _, ok := errors.AsType[auth.ValidationError](err); !ok {
+		t.Fatalf("deactivate the last administrator = %v, want a refusal", err)
+	}
+	if n := tokens(t, pool, id); n != 1 {
+		t.Fatalf("tokens after the refusal = %d, want 1", n)
+	}
+}

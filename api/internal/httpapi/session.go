@@ -349,7 +349,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		type policyInput struct {
 			IdleTimeoutSeconds      int `json:"idle_timeout_seconds"`
 			AbsoluteLifetimeSeconds int `json:"absolute_lifetime_seconds"`
@@ -371,7 +371,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		if !d.TwoFactorEnabled {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
@@ -408,7 +408,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/password-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+	adm.Put("/security/password-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		in, err := bindBody[auth.PasswordPolicyInput](c)
 		if err != nil {
 			return err

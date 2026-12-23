@@ -237,6 +237,9 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 // and other work stay; what they scheduled, or wrote and could publish, no longer
 // goes live by itself, as when a user loses publishing. The last active administrator cannot be deactivated.
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
+	if err := s.endAccess(ctx, id); err != nil {
+		return DirectoryUser{}, err
+	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
 		work, err := lockScheduledWorkTx(ctx, tx, id, false)
 		if err != nil {
@@ -245,7 +248,7 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err := keepAnAdministrator(ctx, tx, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		// FOR UPDATE conflicts with the share lock a sign-in takes before it
+		// The lock conflicts with the share lock a sign-in takes before it
 		// inserts a session (insertLoginSession), so no session can appear after
 		// the deletes below.
 		was, err := lockUserTx(ctx, tx, id)
@@ -278,6 +281,21 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		}
 		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
 	})
+}
+
+// endAccess ends the sessions and tokens of a user about to be deactivated, in a
+// transaction of its own that waits for no user lock. Requests that keep the
+// user's row locked then stop, so the deactivation that follows gets its turn. It
+// leaves the last active administrator alone, whom DeactivateUser refuses.
+func (s *Store) endAccess(ctx context.Context, id uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `WITH leaving AS (SELECT id FROM users u WHERE id = $1
+			AND (role <> 'administrator' OR EXISTS (SELECT 1 FROM users o
+				WHERE o.role = 'administrator' AND o.deactivated_at IS NULL AND o.id <> u.id))),
+		api AS (DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM leaving)),
+		access AS (DELETE FROM oauth_access_tokens WHERE user_id IN (SELECT id FROM leaving)),
+		refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id IN (SELECT id FROM leaving))
+		DELETE FROM admin_sessions WHERE user_id IN (SELECT id FROM leaving)`, id)
+	return err
 }
 
 // ReactivateUser lets a deactivated user sign in again. Their old sessions

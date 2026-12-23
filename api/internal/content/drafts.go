@@ -166,6 +166,11 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		} else if ok {
 			working = overlay(before, d)
 		}
+		if movesTo(working, in) {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in); err != nil {
+				return Entry{}, err
+			}
+		}
 		in.fill(working)
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err

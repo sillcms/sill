@@ -233,7 +233,8 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		type input struct {
-			SkipFailed bool `json:"skip_failed"`
+			SkipFailed        bool       `json:"skip_failed"`
+			ExpectedUpdatedAt *time.Time `json:"expected_updated_at"`
 		}
 		var in input
 		if len(c.Body()) > 0 {
@@ -243,13 +244,13 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		}
 		u, _ := auth.UserFromContext(c)
 		if !in.SkipFailed {
-			release, err := d.Releases.Publish(c.Context(), id, u)
+			release, err := d.Releases.Publish(c.Context(), id, in.ExpectedUpdatedAt, u)
 			if err != nil {
 				return err
 			}
 			return sendData(c, fiber.StatusOK, release)
 		}
-		release, skipped, err := d.Releases.PublishAvailable(c.Context(), id, u)
+		release, skipped, err := d.Releases.PublishAvailable(c.Context(), id, in.ExpectedUpdatedAt, u)
 		if err != nil {
 			return err
 		}

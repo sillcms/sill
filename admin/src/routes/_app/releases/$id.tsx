@@ -67,7 +67,10 @@ function ReleasePage() {
   const blocked = entries.filter((e) => e.failure_reason);
   const changed = entries.filter((e) => e.changed_since_pin && live);
 
-  const [confirming, setConfirming] = useState<'all' | 'rest' | null>(null);
+  const [confirming, setConfirming] = useState<{ rest: boolean; seen: string } | null>(null);
+  // Keeps the version on screen when the dialog opens: a refetch behind it must not
+  // vouch for entries the user has not seen.
+  const confirm = (rest: boolean) => setConfirming({ rest, seen: release.updated_at });
   const [scheduling, setScheduling] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -80,7 +83,7 @@ function ReleasePage() {
     void queryClient.invalidateQueries({ queryKey: releaseKeys.lists() });
   };
   const publish = useMutation({
-    mutationFn: (rest: boolean) => publishRelease(id, rest),
+    mutationFn: ({ rest, seen }: { rest: boolean; seen: string }) => publishRelease(id, rest, seen),
     onSuccess: ({ data, skipped }) => {
       settle(data);
       void queryClient.invalidateQueries({ queryKey: entryKeys.all });
@@ -138,7 +141,7 @@ function ReleasePage() {
         actions={
           <>
             {canPublishNow && release.status !== 'failed' && (
-              <Button variant="primary" disabled={busy} onClick={() => setConfirming('all')}>
+              <Button variant="primary" disabled={busy} onClick={() => confirm(false)}>
                 Publish now…
               </Button>
             )}
@@ -185,7 +188,7 @@ function ReleasePage() {
             )}
             {canPublishNow && (
               <div className="rl-alert-a">
-                <Button variant="primary" disabled={busy} onClick={() => setConfirming('rest')}>
+                <Button variant="primary" disabled={busy} onClick={() => confirm(true)}>
                   Publish the rest
                 </Button>
               </div>
@@ -328,9 +331,9 @@ function ReleasePage() {
         }}
         size="sm"
         role="alertdialog"
-        title={confirming === 'rest' ? `Publish the rest of ${release.name}?` : `Publish ${release.name} now?`}
+        title={confirming?.rest ? `Publish the rest of ${release.name}?` : `Publish ${release.name} now?`}
         description={
-          confirming === 'rest'
+          confirming?.rest
             ? 'Every entry that can go live now is published together. Any entry that still can’t go stays in the release.'
             : `${entries.length} ${entries.length === 1 ? 'entry goes' : 'entries go'} live together, or none of them do.${release.status === 'scheduled' && release.publish_at ? ` The schedule for ${time(release.publish_at)} is removed.` : ''}`
         }
@@ -339,8 +342,8 @@ function ReleasePage() {
             <DialogClose>
               <Button disabled={publish.isPending}>Cancel</Button>
             </DialogClose>
-            <Button variant="primary" disabled={publish.isPending} aria-busy={publish.isPending} onClick={() => publish.mutate(confirming === 'rest')}>
-              {confirming === 'rest' ? 'Publish the rest' : `Publish ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`}
+            <Button variant="primary" disabled={publish.isPending} aria-busy={publish.isPending} onClick={() => confirming && publish.mutate(confirming)}>
+              {confirming?.rest ? 'Publish the rest' : `Publish ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`}
             </Button>
           </>
         }

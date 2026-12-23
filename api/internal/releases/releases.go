@@ -462,28 +462,30 @@ func (s *Store) RemoveEntry(ctx context.Context, releaseID, entryID uuid.UUID, u
 
 // Publish makes every pinned entry live in one transaction and marks the
 // release published. Any permission, readiness or pin failure rolls the whole
-// publish back. A failed scheduled release may be published again.
-func (s *Store) Publish(ctx context.Context, id uuid.UUID, u *auth.User) (Release, error) {
-	r, _, err := s.publish(ctx, id, u, false)
+// publish back. A failed scheduled release may be published again. seen is the
+// UpdatedAt u last read, when given: a release that changed since is refused.
+func (s *Store) Publish(ctx context.Context, id uuid.UUID, seen *time.Time, u *auth.User) (Release, error) {
+	r, _, err := s.publish(ctx, id, seen, u, false)
 	return r, err
 }
 
 // PublishAvailable publishes the entries that can go and leaves the others in
 // the release with the reason each was skipped, which it also returns. u still
 // needs permission to publish every entry. With nothing left to publish it
-// fails as Publish does.
-func (s *Store) PublishAvailable(ctx context.Context, id uuid.UUID, u *auth.User) (Release, []Skipped, error) {
-	return s.publish(ctx, id, u, true)
+// fails as Publish does. seen is as in Publish.
+func (s *Store) PublishAvailable(ctx context.Context, id uuid.UUID, seen *time.Time, u *auth.User) (Release, []Skipped, error) {
+	return s.publish(ctx, id, seen, u, true)
 }
 
-func (s *Store) publish(ctx context.Context, id uuid.UUID, u *auth.User, skipFailed bool) (Release, []Skipped, error) {
+func (s *Store) publish(ctx context.Context, id uuid.UUID, seen *time.Time, u *auth.User, skipFailed bool) (Release, []Skipped, error) {
 	if u == nil {
 		return Release{}, nil, content.ErrForbidden
 	}
 	var skipped []Skipped
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status, name string
-		err := tx.QueryRow(ctx, `SELECT status, name FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &name)
+		var updatedAt time.Time
+		err := tx.QueryRow(ctx, `SELECT status, name, updated_at FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &name, &updatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -495,6 +497,9 @@ func (s *Store) publish(ctx context.Context, id uuid.UUID, u *auth.User, skipFai
 		}
 		if skipFailed && status != "failed" {
 			return db.Conflict("blocked entries can be skipped only when publishing a failed release")
+		}
+		if seen != nil && !seen.Equal(updatedAt) {
+			return db.Conflict("the release changed since you opened it; check its entries and publish it again")
 		}
 		pins, err := pinnedEntriesTx(ctx, tx, id)
 		if err != nil {

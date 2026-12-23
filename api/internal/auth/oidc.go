@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
 
+	"gocms/api/internal/config"
 	"gocms/api/internal/db"
 )
 
@@ -84,7 +85,7 @@ type OIDCConfig struct {
 	// ReturnOrigins are further origins an absolute return URL may use.
 	ReturnOrigins []string
 	// HTTPClient makes the discovery, key and token requests. Nil uses a
-	// client with a 10 second timeout.
+	// client with a 10 second timeout. Redirects follow checkOIDCRedirect.
 	HTTPClient *http.Client
 }
 
@@ -114,6 +115,9 @@ func (s *Store) ConfigureOIDC(cfg OIDCConfig) error {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: oidcHTTPTimeout}
 	}
+	client := *cfg.HTTPClient
+	client.CheckRedirect = checkOIDCRedirect
+	cfg.HTTPClient = &client
 	cfg.AdminURL = strings.TrimSuffix(cfg.AdminURL, "/")
 	key := sha256.Sum256([]byte("sill/oidc-state/v1\x00" + cfg.ClientSecret))
 	sealer, err := NewSealer(key[:])
@@ -160,12 +164,50 @@ func (o *oidcSignIn) discover(ctx context.Context) (*oidc.Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery: %w", err)
 	}
+	if err := checkOIDCEndpoints(p); err != nil {
+		return nil, fmt.Errorf("oidc discovery: %w", err)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.provider == nil {
 		o.provider = p
 	}
 	return o.provider, nil
+}
+
+// checkOIDCRedirect refuses a provider redirect to an address without https,
+// except on loopback, and more redirects than net/http follows by default.
+func checkOIDCRedirect(req *http.Request, via []*http.Request) error {
+	if !config.SecureTransport(req.URL) {
+		return errors.New("the provider redirects to an address without https")
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
+// checkOIDCEndpoints refuses a provider whose discovery document names an
+// address without https, except on loopback: the client secret, the codes and
+// the signing keys travel over them.
+func checkOIDCEndpoints(p *oidc.Provider) error {
+	var doc struct {
+		JWKSURL string `json:"jwks_uri"`
+	}
+	if err := p.Claims(&doc); err != nil {
+		return err
+	}
+	for _, endpoint := range []struct{ name, address string }{
+		{"authorization_endpoint", p.Endpoint().AuthURL},
+		{"token_endpoint", p.Endpoint().TokenURL},
+		{"jwks_uri", doc.JWKSURL},
+	} {
+		u, err := url.Parse(endpoint.address)
+		if err != nil || u.Host == "" || !config.SecureTransport(u) {
+			return fmt.Errorf("%s must be an https address", endpoint.name)
+		}
+	}
+	return nil
 }
 
 func (o *oidcSignIn) oauth(p *oidc.Provider) *oauth2.Config {

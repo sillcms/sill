@@ -1300,6 +1300,7 @@
       "delete": {
         "operationId": "deleteEntry",
         "summary": "Delete an entry",
+        "description": "Deletes the entry for good. While it goes live later (it is scheduled, its working draft is, or a scheduled release holds it) the caller must also be able to publish it.",
         "tags": [
           "entries"
         ],
@@ -3308,7 +3309,7 @@
         "tags": [
           "media"
         ],
-        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace or a delete of the same file waits for this one. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
+        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when the file is the cover of an entry that goes live later and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -3369,6 +3370,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -3716,6 +3720,7 @@
       "delete": {
         "operationId": "deleteMedia",
         "summary": "Delete media",
+        "description": "Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when it is the cover of an entry that goes live later and the caller may not publish that entry.",
         "tags": [
           "media"
         ],
@@ -12610,7 +12615,7 @@
       "post": {
         "operationId": "publishRelease",
         "summary": "Publish every entry in a release",
-        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.",
+        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.",
         "tags": [
           "releases"
         ],
@@ -12630,6 +12635,11 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Publish the entries that can go and leave the others in the release."
+                  },
+                  "expected_updated_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "The release's updated_at as last read. 409 when the release changed since, so that nobody publishes entries or versions they did not see. Leave it out to skip this check."
                   }
                 }
               }
@@ -14276,6 +14286,7 @@
       "put": {
         "operationId": "putSessionPolicy",
         "summary": "Replace session lifetime policy",
+        "description": "Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": [
           "session"
         ],
@@ -14906,6 +14917,7 @@
       "put": {
         "operationId": "putTwoFactorPolicy",
         "summary": "Replace the roles required to use two-step verification",
+        "description": "Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": ["security"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TwoFactorPolicyInput"}}}},
         "responses": {
@@ -14966,6 +14978,7 @@
       "put": {
         "operationId": "putPasswordPolicy",
         "summary": "Replace password policy",
+        "description": "Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": [
           "session"
         ],

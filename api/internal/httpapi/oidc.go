@@ -134,7 +134,7 @@ func registerOIDCPolicyRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), OIDCPolicy: p})
 	})
-	adm.Put("/security/oidc-policy", auth.Require(auth.CapSettingsManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Put("/security/oidc-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		type oidcPolicyInput struct {
 			AllowedDomains    []string  `json:"allowed_domains"`
 			DefaultRole       auth.Role `json:"default_role"`

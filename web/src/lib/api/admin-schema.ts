@@ -362,7 +362,10 @@ export interface paths {
          */
         put: operations["updateEntry"];
         post?: never;
-        /** Delete an entry */
+        /**
+         * Delete an entry
+         * @description Deletes the entry for good. While it goes live later (it is scheduled, its working draft is, or a scheduled release holds it) the caller must also be able to publish it.
+         */
         delete: operations["deleteEntry"];
         options?: never;
         head?: never;
@@ -915,7 +918,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a file's bytes
-         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace or a delete of the same file waits for this one. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
+         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when the file is the cover of an entry that goes live later and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
          */
         put: operations["replaceMediaFile"];
         post?: never;
@@ -980,7 +983,10 @@ export interface paths {
         get: operations["getMedia"];
         put?: never;
         post?: never;
-        /** Delete media */
+        /**
+         * Delete media
+         * @description Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when it is the cover of an entry that goes live later and the caller may not publish that entry.
+         */
         delete: operations["deleteMedia"];
         options?: never;
         head?: never;
@@ -3332,7 +3338,7 @@ export interface paths {
         put?: never;
         /**
          * Publish every entry in a release
-         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.
+         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.
          */
         post: operations["publishRelease"];
         delete?: never;
@@ -3835,7 +3841,10 @@ export interface paths {
         };
         /** Read session lifetime policy */
         get: operations["getSessionPolicy"];
-        /** Replace session lifetime policy */
+        /**
+         * Replace session lifetime policy
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putSessionPolicy"];
         post?: never;
         delete?: never;
@@ -3996,7 +4005,10 @@ export interface paths {
         };
         /** Read the roles required to use two-step verification */
         get: operations["getTwoFactorPolicy"];
-        /** Replace the roles required to use two-step verification */
+        /**
+         * Replace the roles required to use two-step verification
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putTwoFactorPolicy"];
         post?: never;
         delete?: never;
@@ -4017,7 +4029,10 @@ export interface paths {
          * @description Administrators (settings.manage) get the full policy. Every other signed-in user gets PasswordPolicySummary, so a password form can say what will be accepted.
          */
         get: operations["getPasswordPolicy"];
-        /** Replace password policy */
+        /**
+         * Replace password policy
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putPasswordPolicy"];
         post?: never;
         delete?: never;
@@ -8805,6 +8820,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
@@ -14004,6 +14020,11 @@ export interface operations {
                      * @default false
                      */
                     skip_failed?: boolean;
+                    /**
+                     * Format: date-time
+                     * @description The release's updated_at as last read. 409 when the release changed since, so that nobody publishes entries or versions they did not see. Leave it out to skip this check.
+                     */
+                    expected_updated_at?: string;
                 };
             };
         };
