@@ -138,7 +138,7 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, id uuid.UUID, item ImportEntry,
 	imported map[uuid.UUID]importedEntry, gated bool) (Entry, []string, error) {
 	in := item.Input
-	if err := s.validate(&in); err != nil {
+	if err := s.validate(&in, nil); err != nil {
 		return Entry{}, nil, err
 	}
 	status := item.Status

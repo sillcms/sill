@@ -38,7 +38,9 @@ type Revision struct {
 	// admin as its author, or null.
 	Impersonator *Impersonator `json:"impersonator,omitempty"`
 
-	fields json.RawMessage
+	// fields is what the revision stored, and fieldsType the entry's type then.
+	fields     json.RawMessage
+	fieldsType string
 }
 
 // Actor types a revision records.
@@ -88,10 +90,10 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO entry_revisions
-		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type, impersonator_id, fields)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, id, before.ID, before.Title,
+		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type, impersonator_id, fields, fields_type)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`, id, before.ID, before.Title,
 		before.Slug, before.Status, before.Body, before.SEO, authorID, *in.revisionNote(false), actorType,
-		deploy.ImpersonatorFrom(ctx), before.fields); err != nil {
+		deploy.ImpersonatorFrom(ctx), before.fields, before.Type); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM entry_revisions WHERE id IN (
@@ -128,15 +130,19 @@ func (s *Store) ListRevisions(ctx context.Context, entryID uuid.UUID) ([]Revisio
 func (s *Store) GetRevision(ctx context.Context, entryID, revisionID uuid.UUID) (Revision, error) {
 	var r Revision
 	var typ string
-	err := s.pool.QueryRow(ctx, `SELECT `+revisionCols+`, r.body, r.seo, r.fields,
+	err := s.pool.QueryRow(ctx, `SELECT `+revisionCols+`, r.body, r.seo, r.fields, r.fields_type,
 		(SELECT type FROM entries WHERE id = r.entry_id)`+revisionFrom+`
 		WHERE r.entry_id = $1 AND r.id = $2`, entryID, revisionID).Scan(
-		append(scanRevisionFields(&r), &r.Body, &r.SEO, &r.fields, &typ)...)
+		append(scanRevisionFields(&r), &r.Body, &r.SEO, &r.fields, &r.fieldsType, &typ)...)
 	dropEmptyImpersonator(&r)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}
-	r.Fields, _ = s.visibleFields(typ, r.fields)
+	if err != nil {
+		return r, err
+	}
+	carried, err := s.carryFields(r.fieldsType, typ, r.fields)
+	r.Fields, _ = s.visibleFields(typ, carried)
 	return r, err
 }
 
@@ -153,7 +159,11 @@ func (s *Store) RestoreRevision(ctx context.Context, entryID, revisionID uuid.UU
 	if err != nil {
 		return Entry{}, err
 	}
-	fields, err := restoredFields(t, r.fields)
+	carried, err := s.carryFields(r.fieldsType, t.Key, r.fields)
+	if err != nil {
+		return Entry{}, err
+	}
+	fields, err := restoredFields(t, carried)
 	if err != nil {
 		return Entry{}, err
 	}

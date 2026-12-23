@@ -608,7 +608,7 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 
 // create is Create with after, when set, run in the insert's transaction.
 func (s *Store) create(ctx context.Context, in Input, author *auth.User, after func(tx pgx.Tx, e Entry) error) (Entry, error) {
-	if err := s.validate(&in); err != nil {
+	if err := s.validate(&in, author); err != nil {
 		return Entry{}, err
 	}
 	if author == nil {
@@ -712,7 +712,7 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 }
 
 func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
-	if err := s.validate(&in); err != nil {
+	if err := s.validate(&in, editor); err != nil {
 		return Entry{}, err
 	}
 	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
@@ -1410,7 +1410,7 @@ func (in *Input) fill(cur Entry) {
 
 // fieldsBase is where a save of in starts for e's custom fields.
 func (e Entry) fieldsBase(in Input) fieldsBase {
-	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, restore: in.restore}
+	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, restore: in.restore}
 }
 
 // checkReassign refuses a change of author unless the editor may edit any

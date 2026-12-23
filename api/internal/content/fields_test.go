@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,7 +140,7 @@ func TestCreateChecksFields(t *testing.T) {
 		{"required missing", `{"starts_on":"2027-01-31"}`, "fields.venue", "is required"},
 		{"too long", `{"venue":"` + strings.Repeat("a", 121) + `"}`, "fields.venue", "at most 120 characters"},
 		{"unknown key", `{"venue":"Hall","colour":"red"}`, "fields.colour", `"colour" is not a field`},
-		{"outside the options", `{"venue":"Hall","level":"mid"}`, "fields.level", "not one of the options"},
+		{"outside the options", `{"venue":"Hall","level":"mid"}`, "fields.level", "must be one of the options"},
 		{"reference to another type", `{"venue":"Hall","speakers":["` + post.ID.String() + `"]}`, "fields.speakers", "existing person"},
 		{"reference to no entry", `{"venue":"Hall","speakers":["` + uuid.NewString() + `"]}`, "fields.speakers", "existing person"},
 		{"media that is not there", `{"venue":"Hall","poster":"` + uuid.NewString() + `"}`, "fields.poster", "media library"},
@@ -494,12 +496,22 @@ func TestPublicSearchFollowsTheModel(t *testing.T) {
 			before, after := f.declaring(t, model.Text("venue").Searchable()), f.declaring(t, tc.after...)
 			in := event("moved", "en", `{"venue":"Zanzibar"}`)
 			in.Title = "Gathering"
-			before.publish(t, before.create(t, in))
+			live := before.publish(t, before.create(t, in))
+			in.Slug = "waiting"
+			before.create(t, in)
 
 			after.wantPublicHits(t, "Zanzibar", 0)
 			after.wantPublicHits(t, "Gathering", 0)
-			if err := after.RefreshSearchText(t.Context()); err != nil {
-				t.Fatal(err)
+			f.notify.Reset()
+			// The second run finds nothing left to change.
+			for range 2 {
+				if err := after.RefreshSearchText(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Cached search answers may still hold the value, so it takes a purge.
+			if want := []string{"entry:" + live.ID.String()}; !slices.Equal(f.notify.Tags(), want) || len(f.notify.Calls()) != 1 {
+				t.Errorf("purged tags = %v, want %v once", f.notify.Calls(), want)
 			}
 			after.wantPublicHits(t, "Zanzibar", 0)
 			after.wantPublicHits(t, "Gathering", 1)
@@ -507,8 +519,8 @@ func TestPublicSearchFollowsTheModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(admin) != tc.adminHits {
-				t.Errorf("admin search for the value = %d hits, want %d", len(admin), tc.adminHits)
+			if len(admin) != 2*tc.adminHits {
+				t.Errorf("admin search for the value = %d hits, want %d", len(admin), 2*tc.adminHits)
 			}
 		})
 	}
@@ -633,4 +645,142 @@ func TestDuplicateClearsUniqueFieldWithDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFields(t, "copy's fields", dup.Fields, `{"code":null}`)
+}
+
+// hidingModel declares "event", whose tier only the admin shows, "talk", which
+// shows its own tier to everyone, and "post" without fields.
+func (f fieldsFixture) hidingModel(t *testing.T) fieldsFixture {
+	t.Helper()
+	declare := func(key string, fields ...model.Field) model.Type {
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+	}
+	m, err := model.New(declare("post"),
+		declare("event", model.Text("venue").Searchable(), model.Text("tier").Searchable().AdminOnly()),
+		declare("talk", model.Text("venue").Searchable(), model.Text("tier").Searchable()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Store = content.NewStore(f.pool, f.notify).WithModel(m)
+	return f
+}
+
+func TestTypeChangeLeavesHiddenValuesBehind(t *testing.T) {
+	as := func(typ, fields string) content.Input {
+		in := event("moving", "en", fields)
+		in.Type = typ
+		return in
+	}
+	for _, live := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, want string
+			through    []string
+		}{
+			{"to a type that shows the field", `{"venue":"Hall"}`, []string{"talk"}},
+			{"through a type without fields", `{}`, []string{"post", "talk"}},
+		} {
+			t.Run(fmt.Sprintf("%s, live %t", tc.name, live), func(t *testing.T) {
+				f := newFieldsFixture(t).hidingModel(t)
+				e := f.create(t, as("event", `{"venue":"Hall","tier":"Zanzibar"}`))
+				if live {
+					e = f.publish(t, e)
+				}
+				for _, typ := range tc.through {
+					e = f.save(t, e.ID, as(typ, ""))
+				}
+				wantFields(t, "fields after the type change", e.Fields, tc.want)
+				if live {
+					if _, err := f.PublishDraft(t.Context(), e.ID, e.Version, f.editor); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					f.publish(t, e)
+				}
+				f.wantPublicHits(t, "Zanzibar", 0)
+			})
+		}
+	}
+}
+
+func TestRestoreLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
+	f := newFieldsFixture(t).hidingModel(t)
+	in := event("restored", "en", `{"venue":"Hall","tier":"Zanzibar"}`)
+	e := f.create(t, in)
+	restoreOldest := func() content.Entry {
+		t.Helper()
+		revisions, err := f.ListRevisions(t.Context(), e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldest := revisions[len(revisions)-1].ID
+		rev, err := f.GetRevision(t.Context(), e.ID, oldest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored, err := f.RestoreRevision(t.Context(), e.ID, oldest, f.editor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantFields(t, "revision beside what restoring it gave", rev.Fields, string(restored.Fields))
+		return restored
+	}
+	// The cleared tier leaves the revision as the only place that has it.
+	in.Type, in.Fields = "talk", json.RawMessage(`{"venue":"Barn","tier":null}`)
+	f.save(t, e.ID, in)
+	wantFields(t, "event restored as a talk", restoreOldest().Fields, `{"venue":"Hall"}`)
+
+	in.Type, in.Fields = "event", nil
+	f.save(t, e.ID, in)
+	wantFields(t, "event restored as an event", restoreOldest().Fields, `{"venue":"Hall","tier":"Zanzibar"}`)
+}
+
+func TestRefusalDoesNotQuoteAStoredValue(t *testing.T) {
+	f := newFieldsFixture(t)
+	gold, silver := model.Option{Value: "Zanzibar", Label: "Gold"}, model.Option{Value: "silver", Label: "Silver"}
+	before := f.declaring(t, model.Select("tier", gold, silver).AdminOnly(), model.Multiselect("tiers", gold, silver).AdminOnly())
+	for field, fields := range map[string][]model.Field{
+		"tier":  {model.Select("tier", silver).AdminOnly()},
+		"tiers": {model.Multiselect("tiers", silver).AdminOnly()},
+	} {
+		in := event("quoted-"+field, "en", `{"tier":"Zanzibar","tiers":["Zanzibar"]}`)
+		e := before.create(t, in)
+		in.Fields = nil
+		_, err := f.declaring(t, fields...).Save(t.Context(), e.ID, in, f.editor, content.SaveOptions{})
+		wantRefused(t, "stored option that is gone", err, "fields."+field, "one of the options")
+		if err != nil && strings.Contains(err.Error(), "Zanzibar") {
+			t.Errorf("refusal of %s quotes the stored value: %v", field, err)
+		}
+	}
+}
+
+func TestAdminOnlyFieldNeedsReadAccess(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Text("code").Unique().AdminOnly(), model.Text("budget").NotTranslatable().AdminOnly())
+	f.german(t)
+	writer := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesCreate: true, auth.CapEntriesEditAny: true}}
+	source := f.create(t, event("source", "en", `{"code":"right","budget":"right"}`))
+	in := event("quelle", "de", "")
+	in.TranslationGroup = &source.TranslationGroup
+	translation := f.create(t, in)
+	for _, guess := range []string{"right", "wrong"} {
+		_, err := f.Create(t.Context(), event("guess-"+guess, "en", `{"code":"`+guess+`"}`), writer)
+		wantRefused(t, "unique value "+guess, err, "fields.code", "entries:read")
+		in.Fields = json.RawMessage(`{"budget":"` + guess + `"}`)
+		_, err = f.Save(t.Context(), translation.ID, in, writer, content.SaveOptions{})
+		wantRefused(t, "shared value "+guess, err, "fields.budget", "entries:read")
+	}
+
+	in = event("source", "en", "")
+	in.Title = "Renamed"
+	if _, err := f.Save(t.Context(), source.ID, in, writer, content.SaveOptions{}); err != nil {
+		t.Errorf("save without admin-only fields = %v, want it accepted", err)
+	}
+	revisions, err := f.ListRevisions(t.Context(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := f.RestoreRevision(t.Context(), source.ID, revisions[0].ID, writer)
+	if err != nil {
+		t.Fatalf("restore, which sends no values = %v, want it accepted", err)
+	}
+	wantFields(t, "restored fields", restored.Fields, `{"code":"right","budget":"right"}`)
 }

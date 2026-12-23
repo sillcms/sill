@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
 )
@@ -42,11 +43,31 @@ func (s *Store) WithModel(m *model.Model) *Store {
 // of fields the model no longer declares. Clients get Fields instead.
 func (e Entry) StoredFields() json.RawMessage { return e.fields }
 
-// WithStoredFields is e with the custom fields another version of it stored,
-// as StoredFields returned them.
-func (s *Store) WithStoredFields(e Entry, stored json.RawMessage) Entry {
-	e.fields = stored
-	return s.show(e)
+// WithStoredFields is e with the custom fields another version of it stored
+// while its type was typ, as StoredFields returned them.
+func (s *Store) WithStoredFields(e Entry, typ string, stored json.RawMessage) (Entry, error) {
+	var err error
+	if e.fields, err = s.carryFields(typ, e.Type, stored); err != nil {
+		return Entry{}, err
+	}
+	return s.show(e), nil
+}
+
+// carryFields is what an entry of type to keeps of custom fields stored while
+// its type was from. Stored values that can come from another type, in a save,
+// a revision or a release pin, reach an entry only through it: the new type may
+// show to everyone what the old one kept admin-only.
+func (s *Store) carryFields(from, to string, stored json.RawMessage) (json.RawMessage, error) {
+	if from == to {
+		return stored, nil
+	}
+	values, err := model.ParseValues(stored)
+	if err != nil {
+		return nil, fmt.Errorf("decode stored fields: %w", err)
+	}
+	was, _ := s.model.Type(from)
+	is, _ := s.model.Type(to)
+	return is.Carry(was, values).JSON()
 }
 
 // show sets the custom fields a client may see on an entry the store read.
@@ -134,13 +155,24 @@ func (in *Input) ValidateFor(m *model.Model) error {
 	return fieldError(err)
 }
 
-// validate is Input.validate plus the type and the values the caller sent.
-func (s *Store) validate(in *Input) error {
+// validate is Input.validate plus the type and the values u sent. A caller who
+// may not read entries cannot set an admin-only field: from a unique or shared
+// value that is refused, or a save that changes nothing, they could tell
+// whether they guessed the stored one. A nil u is an internal caller.
+func (s *Store) validate(in *Input, u *auth.User) error {
 	if err := in.validate(); err != nil {
 		return err
 	}
-	_, _, err := in.checkFields(s.model)
-	return err
+	t, changes, err := in.checkFields(s.model)
+	if err != nil || u == nil || in.restore || u.Has(auth.CapEntriesRead) {
+		return err
+	}
+	for _, f := range t.Fields {
+		if _, sent := changes[f.Key]; sent && f.AdminOnly {
+			return refuseField(f, "is admin-only: setting it needs the right to read entries (entries:read)")
+		}
+	}
+	return nil
 }
 
 func checkType(m *model.Model, typ string) (model.TypeDef, error) {
@@ -188,6 +220,8 @@ type fieldsBase struct {
 	id     uuid.UUID
 	group  uuid.UUID
 	stored json.RawMessage
+	// typ is the entry's type when stored was saved.
+	typ string
 	// restore takes the shared fields of a translation from its source
 	// instead of refusing other values.
 	restore bool
@@ -207,7 +241,11 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	if err != nil {
 		return err
 	}
-	stored, err := model.ParseValues(base.stored)
+	carried, err := s.carryFields(base.typ, t.Key, base.stored)
+	if err != nil {
+		return err
+	}
+	stored, err := model.ParseValues(carried)
 	if err != nil {
 		return fmt.Errorf("decode stored fields: %w", err)
 	}
@@ -404,7 +442,8 @@ func checkUniqueTx(ctx context.Context, tx pgx.Tx, typ string, f model.FieldDef,
 
 // RefreshSearchText rewrites the search text of the entries whose text is not
 // what the content model makes of their fields, as after a field became
-// admin-only. Versions stay: what the entries show does not change.
+// admin-only, and purges the search answers cached with the old text. Versions
+// stay: what the entries show does not change.
 func (s *Store) RefreshSearchText(ctx context.Context) error {
 	var searchable []string
 	for _, t := range s.model.Manifest().Types {
@@ -414,13 +453,13 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 	}
 	type row struct {
 		ID              uuid.UUID
-		Type            string
+		Type, Status    string
 		Fields          json.RawMessage
 		Text, AdminText string
 	}
 	for after := uuid.Nil; ; {
 		// A small page, since one entry's fields can take 256 KiB.
-		rows, err := s.pool.Query(ctx, `SELECT id, type, fields, fields_text, fields_admin_text FROM entries
+		rows, err := s.pool.Query(ctx, `SELECT id, type, status, fields, fields_text, fields_admin_text FROM entries
 			WHERE id > $1 AND (type = ANY($2) OR fields_text <> '' OR fields_admin_text <> '') ORDER BY id LIMIT 100`, after, searchable)
 		if err != nil {
 			return err
@@ -432,17 +471,29 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 		if len(page) == 0 {
 			return nil
 		}
-		for _, r := range page {
-			after = r.ID
-			text, adminText := s.fieldsText(r.Type, r.Fields)
-			if text == r.Text && adminText == r.AdminText {
-				continue
+		after = page[len(page)-1].ID
+		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			var tags []string
+			for _, r := range page {
+				text, adminText := s.fieldsText(r.Type, r.Fields)
+				if text == r.Text && adminText == r.AdminText {
+					continue
+				}
+				// A save since the read has written its own text.
+				if _, err := tx.Exec(ctx, `UPDATE entries SET fields_text = $4, fields_admin_text = $5
+					WHERE id = $1 AND type = $2 AND fields = $3`, r.ID, r.Type, r.Fields, text, adminText); err != nil {
+					return err
+				}
+				if r.Status == "published" && text != r.Text {
+					tags = append(tags, "entry:"+r.ID.String())
+				}
 			}
-			// A save since the read has written its own text.
-			if _, err := s.pool.Exec(ctx, `UPDATE entries SET fields_text = $4, fields_admin_text = $5
-				WHERE id = $1 AND type = $2 AND fields = $3`, r.ID, r.Type, r.Fields, text, adminText); err != nil {
-				return err
+			if len(tags) == 0 {
+				return nil
 			}
+			return s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.Change{Kind: deploy.KindPublish, Summary: "Updated search text after a content model change"})
+		}); err != nil {
+			return err
 		}
 	}
 }

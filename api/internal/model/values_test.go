@@ -78,11 +78,11 @@ func TestValuesOfEachKind(t *testing.T) {
 		{"datetime", DateTime("f"), `"2027-02-28T09:00:00+02:00"`, `"2027-02-28T09:00:00+02:00"`, false},
 		{"datetime without a zone", DateTime("f"), `"2027-02-28T09:00:00"`, "F must be a time", true},
 		{"select", Select("f", opts...), `"a"`, `"a"`, false},
-		{"select outside its options", Select("f", opts...), `"c"`, `F "c" is not one of the options`, true},
+		{"select outside its options", Select("f", opts...), `"c"`, `F must be one of the options`, true},
 		{"multiselect", Multiselect("f", opts...), `["b","a"]`, `["b","a"]`, false},
 		{"empty multiselect", Multiselect("f", opts...), `[]`, `null`, false},
-		{"multiselect outside its options", Multiselect("f", opts...), `["a","c"]`, `F "c" is not one of the options`, true},
-		{"multiselect with a repeat", Multiselect("f", opts...), `["a","a"]`, `F lists "a" twice`, true},
+		{"multiselect outside its options", Multiselect("f", opts...), `["a","c"]`, `F has a value that is not one of the options`, true},
+		{"multiselect with a repeat", Multiselect("f", opts...), `["a","a"]`, `F lists a value twice`, true},
 		{"multiselect with too few", Multiselect("f", opts...).MinItems(2), `["a"]`, "F must have at least 2 items", true},
 		{"multiselect with too many", Multiselect("f", opts...).MaxItems(1), `["a","b"]`, "F must have at most 1 item", true},
 		{"multiselect as text", Multiselect("f", opts...), `"a"`, "F must be a list", true},
@@ -95,7 +95,7 @@ func TestValuesOfEachKind(t *testing.T) {
 		{"media that is no id", Media("f"), `"cover.png"`, "F must be an id", true},
 		{"reference", Reference("f", "other"), `"` + id + `"`, `"` + id + `"`, false},
 		{"references", References("f", "other"), `["` + id + `"]`, `["` + id + `"]`, false},
-		{"references with a repeat", References("f", "other"), `["` + id + `","` + strings.ToUpper(id) + `"]`, "F lists", true},
+		{"references with a repeat", References("f", "other"), `["` + id + `","` + strings.ToUpper(id) + `"]`, "F lists a value twice", true},
 		{"one reference given a list", Reference("f", "other"), `["` + id + `"]`, "F must be text", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,6 +140,18 @@ func TestMergeAndResolve(t *testing.T) {
 	}
 	if _, err := typ.Check(parse(t, `{"nope":1}`)); err == nil || err.Error() != `"nope" is not a field of type thing` {
 		t.Errorf("undeclared key error = %v", err)
+	}
+}
+
+func TestCarryBetweenTypes(t *testing.T) {
+	from := typeWith(t, Text("open"), Text("hidden").AdminOnly(), Text("tier").AdminOnly().Was("level"), Text("only_here"))
+	to := typeWith(t, Text("open"), Text("hidden"), Text("level"), Text("tier").AdminOnly(), Text("gone"))
+	stored := parse(t, `{"open":"a","hidden":"b","level":"c","only_here":"d","gone":"e"}`)
+	if got, want := encode(t, to.Carry(from, stored)), `{"open":"a","tier":"c"}`; got != want {
+		t.Errorf("Carry = %s, want %s", got, want)
+	}
+	if got := encode(t, to.Carry(TypeDef{}, stored)); got != `{}` {
+		t.Errorf("Carry from a type the model does not have = %s, want {}", got)
 	}
 }
 

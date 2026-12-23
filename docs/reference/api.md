@@ -496,7 +496,13 @@ Create, update, autosave, the MCP entry tools and `sill entries import` take `fi
   working draft over the size limit below.
 - All values together may take 256 KiB of JSON, counted like an entry's `body`; more is a `422` on `fields`.
 
-A field marked admin-only is left out of a write response when the token lacks `entries:read`.
+A field marked admin-only is left out of a write response when the token lacks `entries:read`. Such a token cannot set one
+either: a save that sends it is a `422` on the field, whatever the value.
+
+A save that changes the entry's `type` keeps the values of fields both types declare under the same key. The rest are
+dropped, and so is a value that was admin-only in the old type and would not be in the new one. Restoring a revision and
+publishing a release follow the same rule when the entry's type changed since. The revision of the earlier version keeps
+every value; an autosave makes no revision.
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.
