@@ -274,11 +274,17 @@ func FuzzValidateWXR(f *testing.F) {
 	f.Add([]byte("not xml"))
 	f.Add([]byte(`<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		if len(data) > 64<<10 {
+		if len(data) > 1<<20 {
 			return
 		}
 		fuzzCheckWXR(t, data, false)
-		fuzzCheckWXR(t, fuzzGeneratedWXR(data), true)
+		if len(data) > 64<<10 {
+			return
+		}
+		generated := fuzzGeneratedWXR(data)
+		if len(generated) <= 64<<10 {
+			fuzzCheckWXR(t, generated, true)
+		}
 	})
 }
 
@@ -302,9 +308,9 @@ func fuzzCheckWXR(t *testing.T, data []byte, mustValidate bool) {
 	if err != nil {
 		t.Fatalf("validated WXR fails the import parse: %v", err)
 	}
-	again, err := parseWXRImportDocument(bytes.NewReader(data))
-	if err != nil || !reflect.DeepEqual(doc, again) {
-		t.Fatalf("validated WXR parse is not stable: first %+v err %v, second %+v err %v", doc, err, again, err)
+	again, againErr := parseWXRImportDocument(bytes.NewReader(data))
+	if againErr != nil || !reflect.DeepEqual(doc, again) {
+		t.Fatalf("validated WXR parse is not stable: first %+v, second %+v, second err %v", doc, again, againErr)
 	}
 }
 

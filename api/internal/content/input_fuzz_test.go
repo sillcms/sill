@@ -3,9 +3,8 @@ package content
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
-
-	"gocms/api/internal/redirects"
 )
 
 func FuzzEntryInputValidate(f *testing.F) {
@@ -34,22 +33,48 @@ func FuzzEntryInputValidate(f *testing.F) {
 		if !bytes.Equal(in.Body, body) || !bytes.Equal(in.SEO, seo) {
 			t.Fatalf("validation is not stable: body %s then %s, seo %s then %s", body, in.Body, seo, in.SEO)
 		}
-		if !slugRe.MatchString(in.Slug) || len(in.Slug) > 200 {
+		if !fuzzValidSlug(in.Slug) {
 			t.Fatalf("accepted invalid slug %q", in.Slug)
 		}
 
-		var seoFields struct {
-			Canonical string `json:"canonical"`
-			OGImage   string `json:"og_image"`
-		}
+		var seoFields map[string]json.RawMessage
 		if err := json.Unmarshal(in.SEO, &seoFields); err != nil {
 			t.Fatalf("accepted SEO does not decode: %v", err)
 		}
-		if seoFields.Canonical != "" && !redirects.ValidTarget(seoFields.Canonical) {
-			t.Fatalf("accepted unsafe canonical %q", seoFields.Canonical)
-		}
-		if seoFields.OGImage != "" && !redirects.ValidTarget(seoFields.OGImage) {
-			t.Fatalf("accepted unsafe og_image %q", seoFields.OGImage)
+		for key, raw := range seoFields {
+			if !strings.EqualFold(key, "canonical") && !strings.EqualFold(key, "og_image") {
+				continue
+			}
+			var value any
+			if err := json.Unmarshal(raw, &value); err != nil {
+				t.Fatalf("accepted SEO %q does not decode: %v", key, err)
+			}
+			target, ok := value.(string)
+			if !ok {
+				t.Fatalf("accepted non-string SEO %q: %v", key, value)
+			}
+			if !fuzzBrowserSafeTarget(target) {
+				t.Fatalf("accepted unsafe SEO %q target %q", key, target)
+			}
 		}
 	})
+}
+
+func fuzzValidSlug(slug string) bool {
+	if len(slug) == 0 || len(slug) > 200 || slug[0] == '-' || slug[len(slug)-1] == '-' {
+		return false
+	}
+	dash := false
+	for i := 0; i < len(slug); i++ {
+		c := slug[i]
+		switch {
+		case c >= 'a' && c <= 'z' || c >= '0' && c <= '9':
+			dash = false
+		case c == '-' && !dash:
+			dash = true
+		default:
+			return false
+		}
+	}
+	return true
 }

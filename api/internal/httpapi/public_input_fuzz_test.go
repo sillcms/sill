@@ -31,9 +31,9 @@ func FuzzPublicInputParsing(f *testing.F) {
 			}
 			if cursor != nil {
 				canonical := cursor.PublishedAt.UTC().Format(time.RFC3339Nano) + "|" + cursor.ID.String()
-				again, err := publicAPICursor(base64.RawURLEncoding.EncodeToString([]byte(canonical)))
-				if err != nil || again == nil || !again.PublishedAt.Equal(cursor.PublishedAt) || again.ID != cursor.ID {
-					t.Fatalf("entry cursor does not round-trip: first %+v err %v, second %+v err %v", cursor, err, again, err)
+				again, againErr := publicAPICursor(base64.RawURLEncoding.EncodeToString([]byte(canonical)))
+				if againErr != nil || again == nil || !again.PublishedAt.Equal(cursor.PublishedAt) || again.ID != cursor.ID {
+					t.Fatalf("entry cursor does not round-trip: first %+v, second %+v, second err %v", cursor, again, againErr)
 				}
 			}
 		}
