@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -39,6 +40,9 @@ func loadOIDC(adminURL string) (OIDC, error) {
 	}
 	if !absoluteHTTPURL(o.IssuerURL) {
 		return o, errors.New("OIDC_ISSUER_URL must be an absolute http(s) URL")
+	}
+	if u, _ := url.Parse(o.IssuerURL); u.Scheme == "http" && !loopbackHost(u.Hostname()) {
+		return o, errors.New("OIDC_ISSUER_URL must use https unless the host is loopback")
 	}
 	if o.ClientID == "" || o.ClientSecret == "" {
 		return o, errors.New("OIDC_CLIENT_ID and OIDC_CLIENT_SECRET are required when OIDC_ISSUER_URL is set")
@@ -77,4 +81,13 @@ func loadOIDC(adminURL string) (OIDC, error) {
 func absoluteHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil
+}
+
+func loopbackHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
