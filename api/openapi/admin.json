@@ -10971,7 +10971,7 @@
       "post": {
         "operationId": "deactivateUser",
         "summary": "Deactivate a user",
-        "description": "Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422) and keeps their access. When another write keeps the account or the scheduled work locked for more than 5 seconds the call is a 409 and the user stays active; try again. An administrator then keeps their sessions and tokens, and those of any other user have ended.",
+        "description": "Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422) and keeps their access. When another write keeps the account, a session or token of the user, or the scheduled work locked for more than 5 seconds the call is a 409 and the user stays active; try again. An administrator then keeps their sessions and tokens; those of any other user have ended, unless one of them was what stayed locked.",
         "tags": [
           "users"
         ],

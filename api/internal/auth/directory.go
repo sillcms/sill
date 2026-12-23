@@ -237,18 +237,25 @@ const deactivateLockTimeout = 5 * time.Second
 // errUserBusy reports a deactivation that gave up waiting for a lock.
 var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again")
 
+func limitDeactivateWaitTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, deactivateLockTimeout.String())
+	return err
+}
+
 // DeactivateUser stops a user from signing in and ends every session, API
 // token and OAuth grant they hold and any pending email change. It is a
-// conflict, with the user still active, when another write keeps their account
-// or scheduled work locked. Their entries, media
+// conflict, with the user still active, when another write keeps their account,
+// a session or token of theirs, or their scheduled work locked. Their entries, media
 // and other work stay; what they scheduled, or wrote and could publish, no longer
 // goes live by itself, as when a user loses publishing. The last active administrator cannot be deactivated.
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
-	if err := s.endAccess(ctx, id); err != nil {
+	if err := s.endAccess(ctx, id); db.IsLockTimeout(err) {
+		return DirectoryUser{}, errUserBusy
+	} else if err != nil {
 		return DirectoryUser{}, err
 	}
 	u, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
-		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, deactivateLockTimeout.String()); err != nil {
+		if err := limitDeactivateWaitTx(ctx, tx); err != nil {
 			return DirectoryUser{}, err
 		}
 		work, err := lockScheduledWorkTx(ctx, tx, id, false)
@@ -303,12 +310,17 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 // leaves administrators alone: which of them may go is decided under the lock of
 // keepAnAdministrator, and their access ends in the transaction that holds it.
 func (s *Store) endAccess(ctx context.Context, id uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `WITH leaving AS (SELECT id FROM users WHERE id = $1 AND role <> 'administrator'),
-		api AS (DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM leaving)),
-		access AS (DELETE FROM oauth_access_tokens WHERE user_id IN (SELECT id FROM leaving)),
-		refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id IN (SELECT id FROM leaving))
-		DELETE FROM admin_sessions WHERE user_id IN (SELECT id FROM leaving)`, id)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := limitDeactivateWaitTx(ctx, tx); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `WITH leaving AS (SELECT id FROM users WHERE id = $1 AND role <> 'administrator'),
+			api AS (DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM leaving)),
+			access AS (DELETE FROM oauth_access_tokens WHERE user_id IN (SELECT id FROM leaving)),
+			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id IN (SELECT id FROM leaving))
+			DELETE FROM admin_sessions WHERE user_id IN (SELECT id FROM leaving)`, id)
+		return err
+	})
 }
 
 // ReactivateUser lets a deactivated user sign in again. Their old sessions

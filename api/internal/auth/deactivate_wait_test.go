@@ -149,3 +149,21 @@ func TestDeactivationGivesUpOnALockedAdministrator(t *testing.T) {
 		t.Fatalf("tokens after giving up = %d, want 1", n)
 	}
 }
+
+func TestDeactivationGivesUpOnALockedToken(t *testing.T) {
+	pool := testdb.Open(t)
+	store, id := userWithToken(t, pool, "author")
+	open(t, pool, `SELECT 1 FROM api_tokens WHERE user_id = $1 FOR UPDATE`, id)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := store.DeactivateUser(ctx, id); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("deactivate a user whose token is locked = %v, want a conflict", err)
+	}
+	var active bool
+	if err := pool.QueryRow(t.Context(), `SELECT deactivated_at IS NULL FROM users WHERE id = $1`, id).Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	if n := tokens(t, pool, id); !active || n != 1 {
+		t.Fatalf("after giving up: active = %v with %d tokens, want an active user with 1", active, n)
+	}
+}
