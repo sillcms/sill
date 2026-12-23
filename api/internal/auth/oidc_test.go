@@ -554,6 +554,26 @@ func TestOIDCInviteStateWithoutTheTokenHashIsRefused(t *testing.T) {
 	}
 }
 
+// Only Google defines hd, so another provider may send anything under that name.
+func TestOIDCHostedDomainClaimOfAnotherTypeStillSignsIn(t *testing.T) {
+	p := oidctest.New(t)
+	for name, hd := range map[string]any{
+		"boolean": true,
+		"number":  7,
+		"list":    []string{"corp.example"},
+		"object":  map[string]any{"id": "corp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, _ := oidcTestStore(t, p, OIDCPolicy{})
+			state, start := startOIDC(t, store, "/")
+			p.Issue(start.URL, "code-"+name, map[string]any{"hd": hd})
+			if _, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-"+name, LoginMetadata{}); err != nil {
+				t.Fatalf("sign-in with hd = %v: %v", hd, err)
+			}
+		})
+	}
+}
+
 // Google vouches for an address outside Gmail only when the token carries the
 // hosted domain, so an allowed domain must not admit a personal Google account
 // that was registered with a work address.
@@ -561,11 +581,14 @@ func TestOIDCGoogleAllowedDomainNeedsHostedDomain(t *testing.T) {
 	const google = "https://accounts.google.com"
 	p := oidctest.New(t)
 	for _, tc := range []struct {
-		name, issuer, email, hd string
-		domains                 []string
-		want                    string
+		name, issuer, email string
+		hd                  any
+		domains             []string
+		want                string
 	}{
 		{"personal account with a work address", google, "ada@corp.example", "", []string{"corp.example"}, OIDCRefusedDomain},
+		{"no hosted domain claim", google, "ada@corp.example", nil, []string{"corp.example"}, OIDCRefusedDomain},
+		{"hosted domain that is not a string", google, "ada@corp.example", true, []string{"corp.example"}, OIDCRefusedDomain},
 		{"workspace account", google, "ada@corp.example", "corp.example", []string{"corp.example"}, ""},
 		{"workspace account on a secondary domain", google, "ada@corp.example", "parent.example", []string{"corp.example"}, ""},
 		{"hosted domain allowed but email domain not", google, "ada@other.example", "corp.example", []string{"corp.example"}, OIDCRefusedDomain},

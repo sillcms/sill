@@ -3484,7 +3484,7 @@ export interface paths {
         };
         /**
          * The provider's redirect back: verifies the sign-in and starts a session
-         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable, invite_email_mismatch, invite_unavailable. cancelled means the provider answered access_denied; any other provider error is failed.
+         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable, invite_email_mismatch, invite_unavailable. cancelled means the provider answered access_denied; any other provider error is failed. Past the per-IP limit every callback except access_denied is rate_limited instead.
          */
         get: operations["finishOIDCSignIn"];
         put?: never;

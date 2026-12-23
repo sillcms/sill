@@ -480,7 +480,7 @@ function UsersPage() {
               : confirm?.kind === 'unpublish'
                 ? 'Their scheduled entries move back to draft. The role itself does not change.'
                 : confirm?.kind === 'reset-two-factor'
-                  ? 'Their authenticator app and recovery codes are removed. Their password alone signs them in until they set up two-step verification again, so check with them first.'
+                  ? 'Their authenticator app and recovery codes are removed, so their next sign-in needs only their password. If their role requires two-step verification, they must set it up again before they get in. Check with them first.'
                 : 'This removes the user. Their entries stay but lose the author link. This cannot be undone.'
         }
         footer={

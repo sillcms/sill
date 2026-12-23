@@ -239,6 +239,19 @@ func TestOIDCCallbackProviderErrors(t *testing.T) {
 	}
 }
 
+func TestOIDCCallbackLimitComesBeforeProviderErrors(t *testing.T) {
+	app, _ := oidcApp(t)
+	const callback = "/api/v1/admin/session/oidc/callback?error="
+	for range 30 {
+		oidcGet(t, app, callback+"server_error")
+	}
+	for code, want := range map[string]string{"server_error": "rate_limited", "access_denied": "cancelled"} {
+		if loc := oidcGet(t, app, callback+code).Header.Get("Location"); loc != "https://admin.example.test/login?sso="+want {
+			t.Errorf("error=%s over the limit Location = %q, want sso=%s", code, loc, want)
+		}
+	}
+}
+
 func TestOIDCSignInThenTwoFactorCode(t *testing.T) {
 	p := oidctest.New(t)
 	var store *auth.Store

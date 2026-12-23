@@ -320,8 +320,9 @@ type oidcClaims struct {
 	EmailVerified any    `json:"email_verified"`
 	Name          string `json:"name"`
 	// HostedDomain is Google's hd claim: the Google Workspace organization the
-	// account belongs to, absent for a personal account.
-	HostedDomain string `json:"hd"`
+	// account belongs to, absent for a personal account. It is untyped because
+	// another provider may send any JSON value under the same name.
+	HostedDomain any `json:"hd"`
 }
 
 // emailVerified accepts the claim as a JSON boolean or as the string "true",
@@ -453,7 +454,8 @@ func oidcDomainAllowed(allowed []string, id oidcIdentity) bool {
 	if !slices.Contains(allowed, domain) {
 		return false
 	}
-	return id.issuer != googleIssuer || domain == "gmail.com" || domain == "googlemail.com" || id.claims.HostedDomain != ""
+	hosted, _ := id.claims.HostedDomain.(string)
+	return id.issuer != googleIssuer || domain == "gmail.com" || domain == "googlemail.com" || hosted != ""
 }
 
 // signInWithOIDC signs id in. With an inviteID the sign-in accepts that
