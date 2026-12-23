@@ -512,7 +512,7 @@ Merging or deleting a term is the exception: whoever manages terms may do it alt
 
 To keep a `scheduled` release on time, choose the version of the entry again with `PUT /releases/:id/entries/:entryId` before then. `changed_since_pin` on the release's entries shows which ones need it.
 
-A scheduled working draft or release that gives its entry another type, language or slug reserves that address, and its language in the translation group. Creating an entry there, or moving another entry to it, answers `409` until the schedule is over, and a duplicate gets the next free slug. Unpublishing or trashing an entry moves it to the address of its working draft, so that answers `409` too when the address is reserved; give the draft another slug or discard it first. Scheduling such a change answers `409` when another entry already has the address or other scheduled work reserves it, and so does adding or re-pinning it in a `scheduled` release.
+A scheduled working draft or release that gives its entry another type, language or slug reserves that address, and its language in the translation group. Creating an entry there, or moving another entry to it, answers `409` until the schedule is over, and a duplicate gets the next free slug. Unpublishing or trashing an entry moves it to the address of its working draft, so that answers `409` too when the address is reserved; give the draft another slug, change its language when another translation reserves the address, or discard it first. Scheduling such a change answers `409` when another entry already has the address or other scheduled work reserves it, and so does adding or re-pinning it in a `scheduled` release.
 
 ### Site check flags
 

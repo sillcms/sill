@@ -96,7 +96,7 @@ export const sessionQuery = queryOptions({
   queryFn: async () => {
     const startedAt = Date.now();
     const { data } = await api<{ data: Profile }>('/session');
-    if (data.session_expires_at) recordExpiry(data.session_expires_at, undefined, undefined, data.id, startedAt);
+    if (data.session_expires_at) recordExpiry(data.session_expires_at, undefined, undefined, data.id, startedAt, data.impersonation?.id ?? '');
     return data;
   },
   retry: false,

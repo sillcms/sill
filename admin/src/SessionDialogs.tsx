@@ -22,7 +22,7 @@ export function useSessionState() {
 // What this tab's page was loaded for: the user, and the last session end it
 // has seen. A difference from the shared state means the session ended and
 // another began, also when the tab slept through all of it.
-type PageSession = { userId: string | undefined; endedAt: number };
+type PageSession = { userId: string | undefined; impersonationId: string; endedAt: number };
 
 // Brings the page in line with whoever is signed in now. The same user keeps
 // the page and everything typed in it, with fresh data under it; another user
@@ -31,9 +31,9 @@ async function followSession(queryClient: ReturnType<typeof useQueryClient>, rou
   const user = await queryClient.fetchQuery({ ...sessionQuery, staleTime: 0 });
   const was = page.current;
   const { endedAt, signedOutAt } = readShared();
-  page.current = { userId: user.id, endedAt };
+  page.current = { userId: user.id, impersonationId: user.impersonation?.id ?? '', endedAt };
   const predicate = (q: Query) => q.queryKey[0] !== sessionQuery.queryKey[0];
-  if (user.id === was.userId) {
+  if (user.id === was.userId && (user.impersonation?.id ?? '') === was.impersonationId) {
     sessionState.signedIn();
     void queryClient.invalidateQueries({ predicate });
     return;
@@ -50,20 +50,26 @@ export function SessionWatch() {
   const router = useRouter();
   const { ended } = useSessionState();
   const [remaining, setRemaining] = useState<number | null>(null);
-  const page = useRef<PageSession>({ userId: undefined, endedAt: 0 });
+  const page = useRef<PageSession>({ userId: undefined, impersonationId: '', endedAt: 0 });
   const checking = useRef(false);
   const showing = useRef(false);
   const backoff = useRef(new CheckBackoff());
 
   useEffect(() => {
-    page.current = { userId: queryClient.getQueryData(sessionQuery.queryKey)?.id, endedAt: readShared().endedAt };
+    const user = queryClient.getQueryData(sessionQuery.queryKey);
+    page.current = { userId: user?.id, impersonationId: user?.impersonation?.id ?? '', endedAt: readShared().endedAt };
   }, [queryClient]);
   useEffect(() => {
     const recheck = () => {
       if (checking.current || !backoff.current.due(Date.now())) return;
       checking.current = true;
       void checkSessionExpiry()
-        .then(() => backoff.current.succeeded())
+        .then(() => {
+          // A session answer whose end is already past starts this again on
+          // the next tick: the computer's clock runs ahead of the server's.
+          if (phase(readShared(), Date.now()).kind === 'recheck') backoff.current.failed(Date.now());
+          else backoff.current.succeeded();
+        })
         .catch((err: unknown) => {
           if (err instanceof ApiError && err.status === 401) sessionState.end();
           // Any other failure: try again later, and meanwhile the warning stays.
@@ -84,8 +90,8 @@ export function SessionWatch() {
         return;
       }
       if (p.kind === 'ended') sessionState.end();
-      const { userId, endedAt } = page.current;
-      const userMismatch = shared.userId !== '' && shared.userId !== userId;
+      const { userId, impersonationId, endedAt } = page.current;
+      const userMismatch = shared.userId !== '' && (shared.userId !== userId || shared.impersonationId !== impersonationId);
       if (userMismatch) sessionState.stopSaves();
       const another = sessionState.get().ended || shared.endedAt > endedAt || userMismatch;
       if (p.kind !== 'ended' && shared.checkedAt > 0 && another && !checking.current && backoff.current.due(Date.now())) {
@@ -203,6 +209,7 @@ type SignInForm = z.infer<typeof SignInSchema>;
 // it, and the watcher sees the new session.
 function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   const user = useQueryClient().getQueryData(sessionQuery.queryKey);
+  const { signedOut } = useSessionState();
   const [twoStep, setTwoStep] = useState(false);
   const {
     register,
@@ -229,13 +236,13 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   const serverError = failed ? errorText(failed) : '';
   // Nobody can sign in as the user they were viewing as.
   const description =
-    user && !user.impersonation
+    user && !user.impersonation && !signedOut
       ? `Sign in again as ${user.email} to keep working. Your unsaved changes stay on this page.`
       : 'Sign in again to keep working.';
 
   return (
     // The session is over: nothing but signing in closes this dialog.
-    <Dialog open onOpenChange={() => {}} role="alertdialog" size="sm" title="Your session ended" description={description}>
+    <Dialog open onOpenChange={() => {}} role="alertdialog" size="sm" title="Your session ended" description={description} opaqueBackdrop={signedOut}>
       <div role="alert">{serverError && <AuthError id="session-signin-error">{serverError}</AuthError>}</div>
       {twoStep ? (
         <div className="session-signin">

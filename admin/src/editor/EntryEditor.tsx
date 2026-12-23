@@ -334,7 +334,7 @@ export function EntryEditor({
 
   useEffect(() => () => commentDrafts.clear(entry.id), [entry.id]);
   useKeepDraftOnSessionEnd(
-    session.data?.id,
+    session.data,
     entry.id,
     () => ({ base: baseRef.current, baseVersion: saver.version, values: form.formState.isDirty ? getValues() : null }),
     () => {
