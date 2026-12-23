@@ -2,6 +2,7 @@ package content_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -950,5 +951,46 @@ func TestMediaUsageCountsMediaFieldsOnly(t *testing.T) {
 	sync(f.declaring(t, model.Media("memo")))
 	if got, want := used(), "memo"; got != want {
 		t.Errorf("uses after the media field moved = %q, want %q", got, want)
+	}
+}
+
+// A save that is still open when the keys change records its uses by the old
+// keys, and later starts skip a type whose keys are current.
+func TestMediaFieldSyncWaitsForOpenSaves(t *testing.T) {
+	f := newFieldsFixture(t)
+	file := f.media(t, "image/png")
+	if err := f.declaring(t, model.Text("memo")).SyncMediaFields(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e := f.create(t, event("poster", "en", `{"venue":"Hall"}`))
+	save, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = save.Rollback(context.Background()) }()
+	if _, err := save.Exec(t.Context(), `UPDATE entries SET fields = fields || jsonb_build_object('poster', $2::text) WHERE id = $1`, e.ID, file.String()); err != nil {
+		t.Fatal(err)
+	}
+
+	after := f.declaring(t, model.Text("memo"), model.Media("poster"))
+	synced := make(chan error, 1)
+	go func() { synced <- after.SyncMediaFields(t.Context()) }()
+	select {
+	case err := <-synced:
+		t.Fatalf("sync ended while a save was open (error %v), want it to wait", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := save.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	var uses int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM media_references WHERE media_id = $1 AND entry_id = $2 AND slot = 'field'`, file, e.ID).Scan(&uses); err != nil {
+		t.Fatal(err)
+	}
+	if uses != 1 {
+		t.Errorf("uses of the file = %d, want 1", uses)
 	}
 }
