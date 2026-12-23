@@ -1243,16 +1243,21 @@ func checkSEOText(key string, v any) error {
 
 // CheckedSEO returns a stored seo object without the text fields a save would
 // refuse today, for a reader of entries stored before that check. An object
-// that passes comes back unchanged, and anything but an object as {}.
+// that passes comes back unchanged, and anything but an object as {}. The
+// fields that stay keep their stored value, large numbers included.
 func CheckedSEO(stored json.RawMessage) json.RawMessage {
-	var seo map[string]any
+	var seo map[string]json.RawMessage
 	if err := json.Unmarshal(stored, &seo); err != nil {
 		return json.RawMessage(`{}`)
 	}
 	before := len(seo)
 	for _, key := range seoTextKeys {
-		maps.DeleteFunc(seo, func(seoKey string, v any) bool {
-			return strings.EqualFold(seoKey, key) && checkSEOText(key, v) != nil
+		maps.DeleteFunc(seo, func(seoKey string, raw json.RawMessage) bool {
+			if !strings.EqualFold(seoKey, key) {
+				return false
+			}
+			var v any
+			return json.Unmarshal(raw, &v) != nil || checkSEOText(key, v) != nil
 		})
 	}
 	if len(seo) == before {

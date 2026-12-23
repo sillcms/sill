@@ -452,12 +452,12 @@ func hasMirror(r row, langs []redirects.Language, site settings.Public) bool {
 
 // sitePolicy mirrors resolveAIPolicy in web/src/lib/aipolicy.ts: a stored
 // switch wins over the environment. While the stored settings are unreadable
-// training counts as reserved, as rememberSettings in web/src/lib/cms.ts has it.
+// every use counts as reserved, as rememberSettings in web/src/lib/cms.ts has it.
 func sitePolicy(site settings.Public) settings.AIPolicyDefault {
-	fallback := site.AIPolicyDefault
 	if site.AgentSettingsUnreadable {
-		fallback.AITrain = false
+		return settings.AIPolicyDefault{}
 	}
+	fallback := site.AIPolicyDefault
 	if site.AgentSettings == nil {
 		return fallback
 	}

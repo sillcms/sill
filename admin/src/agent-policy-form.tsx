@@ -123,9 +123,9 @@ export function AgentPolicyForm({ settings, children }: { settings: SiteSettings
       {base.agent_settings_unreadable && (
         <div className="pg-alert" role="alert">
           <p>
-            The stored agent settings can't be read. The site keeps following the last ones it read; after a restart it
-            reserves AI training and uses the defaults for the rest. The values below are the defaults, not what was
-            stored. Check them, then save to replace the stored settings.
+            The stored agent settings can't be read. Until they are saved again, the site says no to search, AI answers
+            and AI training. The values below are the defaults, not what was stored. Check them, then save to replace the
+            stored settings.
           </p>
         </div>
       )}

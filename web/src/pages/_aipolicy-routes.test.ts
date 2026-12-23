@@ -131,21 +131,40 @@ describe("robots.txt during a settings outage", () => {
 describe("agent settings the API cannot read", () => {
   const reply = (data: object) => settingsFetch(() => new Response(JSON.stringify({ data: { languages: {}, ...data } }), { status: 200 }));
 
-  test("the site keeps the last stored policy and switches", async () => {
-    process.env.SITE_AI_TRAIN = "yes";
-    reply({ agent_settings: { ai_policy: { ai_train: false, search: false }, ai_crawlers: { GPTBot: "block" }, surfaces: { llms_txt: false } } });
+  const reservedAll = "search=no, ai-input=no, ai-train=no";
+
+  test("the site reserves every use, whatever it read before, and keeps the last switches", async () => {
+    reply({ agent_settings: { ai_policy: { search: true, ai_input: true, ai_train: true }, ai_crawlers: { GPTBot: "allow" }, surfaces: { llms_txt: false } } });
     await robotsResponse(site);
     reply({ agent_settings_unreadable: true });
     const body = await (await robotsResponse(site)).text();
-    expect(body).toContain("search=no");
-    expect(body).toContain("ai-train=no");
+    expect(body).toContain(reservedAll);
+    expect(body).toContain("User-agent: GPTBot\nDisallow: /");
     expect(surfaceOn(await siteSettings(), "llms_txt")).toBe(false);
   });
 
-  test("a renderer that never read any reserves training whatever the environment says", async () => {
-    process.env.SITE_AI_TRAIN = "yes";
+  test("a renderer that never read any reserves every use whatever the environment says", async () => {
+    Object.assign(process.env, { SITE_AI_INPUT: "yes", SITE_AI_TRAIN: "yes" });
     reply({ agent_settings_unreadable: true });
-    expect(await (await robotsResponse(site)).text()).toContain("search=yes, ai-input=no, ai-train=no");
+    expect(await (await robotsResponse(site)).text()).toContain(reservedAll);
     expect(await (await tdmrepResponse()).json()).toEqual([{ location: "/", "tdm-reservation": 1 }]);
+  });
+
+  test("a readable answer that arrives after a newer unreadable one is still remembered", async () => {
+    const pending: Array<(response: Response) => void> = [];
+    spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(() => new Promise<Response>((resolve) => pending.push(resolve)), { preconnect: globalThis.fetch.preconnect }),
+    );
+    const answer = (index: number, data: object) => pending[index]?.(Response.json({ data: { languages: {}, ...data } }));
+    const older = siteSettings();
+    const newer = siteSettings();
+    answer(1, { agent_settings_unreadable: true });
+    await newer;
+    answer(0, { agent_settings: { ai_policy: { search: false }, surfaces: { llms_txt: false } } });
+    await older;
+
+    reply({ agent_settings_unreadable: true });
+    expect(surfaceOn(await siteSettings(), "llms_txt")).toBe(false);
+    expect(await (await robotsResponse(site)).text()).toContain("search=no");
   });
 });

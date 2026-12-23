@@ -294,10 +294,11 @@ func TestSeoCheckFlagsAIUsageWiderThanTheSite(t *testing.T) {
 	do := func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }
 	entries := map[string]uuid.UUID{}
 	for name, seo := range map[string]string{
-		"train-yes": `{"ai_usage":{"ai_train":true}}`,
-		"train-no":  `{"ai_usage":{"ai_train":false}}`,
-		"absent":    `{}`,
-		"input-yes": `{"ai_usage":{"ai_input":true}}`,
+		"train-yes":  `{"ai_usage":{"ai_train":true}}`,
+		"train-no":   `{"ai_usage":{"ai_train":false}}`,
+		"absent":     `{}`,
+		"input-yes":  `{"ai_usage":{"ai_input":true}}`,
+		"search-yes": `{"ai_usage":{"search":true}}`,
 	} {
 		entries[name] = seoEntry(t, pool, "post", name, "published", seo, `[]`)
 	}
@@ -308,7 +309,7 @@ func TestSeoCheckFlagsAIUsageWiderThanTheSite(t *testing.T) {
 		{"environment reserves training", `{}`, []string{"train-yes"}},
 		{"stored policy allows training", `{"ai_policy":{"ai_train":true}}`, nil},
 		{"stored policy reserves input", `{"ai_policy":{"ai_train":true,"ai_input":false}}`, []string{"input-yes"}},
-		{"unreadable policy", `{"ai_policy":"yes"}`, []string{"train-yes"}},
+		{"unreadable policy", `{"ai_policy":"yes"}`, []string{"train-yes", "input-yes", "search-yes"}},
 	} {
 		if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, agent_settings) VALUES (true, $1::jsonb)
 			ON CONFLICT (id) DO UPDATE SET agent_settings = EXCLUDED.agent_settings`, step.stored); err != nil {

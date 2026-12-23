@@ -314,17 +314,24 @@ function startSettingsRead(): SettingsRead {
   return { read, settings: (async () => rememberSettings(read, (await get<{ data: SiteSettings }>("/settings")).data))() };
 }
 
-// Unreadable agent settings are not "nothing stored": the site keeps the last
-// ones it read. A renderer that never read any reserves training, since the
-// stored value may have.
+// Unreadable agent settings are not "nothing stored": they may reserve any use,
+// so every use counts as reserved. That holds without the last policy read,
+// which sitePolicy in api/internal/seocheck/seocheck.go cannot know. The
+// surface and JSON-LD switches stay as last read.
 function rememberSettings(read: number, settings: SiteSettings): SiteSettings {
   if (read > lastSettingsRead) {
     lastSettingsRead = read;
     lastRobotsTxt = settings.robots_txt;
-    if (!settings.agent_settings_unreadable) lastAgentSettings = settings.agent_settings;
   }
-  if (!settings.agent_settings_unreadable) return settings;
-  return { ...settings, agent_settings: lastAgentSettings ?? { ai_policy: { ai_train: false } } };
+  if (settings.agent_settings_unreadable) {
+    const reserved = { search: false, ai_input: false, ai_train: false };
+    return { ...settings, agent_settings: { ...lastAgentSettings, ai_policy: reserved, ai_crawlers: {} } };
+  }
+  if (read > lastAgentSettingsRead) {
+    lastAgentSettingsRead = read;
+    lastAgentSettings = settings.agent_settings;
+  }
+  return settings;
 }
 
 /** The custom robots.txt of the last settings read that succeeded, for an outage. */
@@ -362,6 +369,7 @@ let lastStoredPolicy: AIPolicy | undefined;
 let readsStarted = 0;
 let lastStoredRead = 0;
 let lastSettingsRead = 0;
+let lastAgentSettingsRead = 0;
 let lastAgentSettings: AgentSettings | undefined;
 let lastRobotsTxt: string | undefined;
 
@@ -370,6 +378,7 @@ export function resetLastStoredAIPolicy(): void {
   lastStoredPolicy = undefined;
   lastStoredRead = 0;
   lastSettingsRead = 0;
+  lastAgentSettingsRead = 0;
   lastAgentSettings = undefined;
   lastRobotsTxt = undefined;
 }

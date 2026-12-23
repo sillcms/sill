@@ -6119,7 +6119,7 @@ export interface components {
         };
         SiteSettings: {
             agent_settings: components["schemas"]["AgentSettings"];
-            /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then empty, while the site keeps the last settings it read. Saving agent_settings replaces the stored value. */
+            /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then empty, while the site reserves every AI use. Saving agent_settings replaces the stored value. */
             agent_settings_unreadable?: boolean;
             ai_policy_default: components["schemas"]["AIPolicyDefault"];
             /**
