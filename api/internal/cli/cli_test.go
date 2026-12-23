@@ -71,6 +71,9 @@ func TestParseEntriesImportArgs(t *testing.T) {
 	}{
 		{name: "file", args: []string{"entries.jsonl"}, want: entriesImportOptions{file: "entries.jsonl"}},
 		{name: "dry run", args: []string{"--dry-run", "entries.jsonl"}, want: entriesImportOptions{dryRun: true, file: "entries.jsonl"}},
+		{name: "bundle", args: []string{"--bundle", "bundle.zip"}, want: entriesImportOptions{bundle: "bundle.zip"}},
+		{name: "dry run bundle", args: []string{"--dry-run", "--bundle", "bundle.zip"}, want: entriesImportOptions{dryRun: true, bundle: "bundle.zip"}},
+		{name: "bundle with file", args: []string{"--bundle", "bundle.zip", "entries.jsonl"}, wantErr: true},
 		{name: "missing file", wantErr: true},
 		{name: "extra argument", args: []string{"one.jsonl", "two.jsonl"}, wantErr: true},
 		{name: "unknown flag", args: []string{"--force", "entries.jsonl"}, wantErr: true},

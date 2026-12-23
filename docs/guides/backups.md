@@ -65,6 +65,18 @@ With `--force`, `pg_restore` drops objects contained in the dump before recreati
 
 Restore the media files or bucket objects that correspond to the same point in time. If the database is restored without matching media files, media rows can point at missing files; if media files are restored without the matching database, objects can exist in storage without a media row.
 
+## Move content with an export bundle
+
+A JSON export made with `include_media` is not a full backup: it holds entries and the media they reference, not users, settings, terms, menus or the rest of the database. It is useful for moving content to another Sill site. Download the export zip, or extract it into a directory, then run:
+
+```sh
+cd api
+go run ./cmd/sill entries import --dry-run --bundle /path/to/export.zip
+go run ./cmd/sill entries import --bundle /path/to/export.zip
+```
+
+The import verifies the bundle before writing, including every file's size and SHA-256 from `manifest.json`, and applies the normal upload checks to each media file. Media already in the target library with the same content are used rather than duplicated; a different file under the same media ID or storage key stops the import. Running the same import again writes nothing. This does not replace database dumps and media storage backups, which the rest of this guide covers.
+
 ## Run the restore drill
 
 The drill proves that the dump can be restored, without touching the test database. It backs up `TEST_DATABASE_URL`, creates a scratch database on the same PostgreSQL server, restores into it, compares the table list, compares exact row counts for every table, compares the applied goose migration versions, and drops the scratch database.

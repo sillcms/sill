@@ -3,6 +3,7 @@ package exports
 import (
 	"archive/zip"
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -84,15 +85,19 @@ func (w *Worker) writeBundle(ctx context.Context, out io.Writer, format string, 
 			return err
 		})
 		if err == nil {
-			err = add("media.jsonl", zip.Deflate, nil, func(fw io.Writer) error {
-				encoder := json.NewEncoder(fw)
-				for _, m := range used {
-					if err := encoder.Encode(m); err != nil {
-						return err
+			var bundleMedia []media.BundleMedia
+			bundleMedia, err = w.bundleMedia(ctx, used)
+			if err == nil {
+				err = add("media.jsonl", zip.Deflate, nil, func(fw io.Writer) error {
+					encoder := json.NewEncoder(fw)
+					for _, m := range bundleMedia {
+						if err := encoder.Encode(m); err != nil {
+							return err
+						}
 					}
-				}
-				return nil
-			})
+					return nil
+				})
+			}
 		}
 	}
 	if err != nil {
@@ -170,7 +175,7 @@ func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) (
 		keyList = append(keyList, k)
 	}
 	rows, err := w.pool.Query(ctx, `SELECT id, storage_key, filename, mime, size, width, height, alt, caption, sha256,
-		uploaded_by, created_at, folder_id FROM media
+		uploaded_by, created_at, folder_id, focal_x, focal_y FROM media
 		WHERE status = 'live' AND (id = ANY($1) OR storage_key = ANY($2)) ORDER BY created_at, id`, idList, keyList)
 	if err != nil {
 		return nil, err
@@ -178,47 +183,110 @@ func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) (
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (media.Item, error) {
 		var m media.Item
 		err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.Caption,
-			&m.SHA256, &m.UploadedBy, &m.CreatedAt, &m.FolderID)
+			&m.SHA256, &m.UploadedBy, &m.CreatedAt, &m.FolderID, &m.FocalX, &m.FocalY)
 		m.URL = "/media/" + m.StorageKey
 		return m, err
 	})
 }
 
+// bundleMedia is the media.jsonl form of the used files, including their
+// non-default-language alt text and captions. Default-language text stays in
+// alt and caption, as the media row holds it.
+func (w *Worker) bundleMedia(ctx context.Context, used []media.Item) ([]media.BundleMedia, error) {
+	out := make([]media.BundleMedia, 0, len(used))
+	if len(used) == 0 {
+		return out, nil
+	}
+	ids := make([]uuid.UUID, 0, len(used))
+	for _, m := range used {
+		ids = append(ids, m.ID)
+	}
+	texts := map[uuid.UUID][]media.ImportText{}
+	rows, err := w.pool.Query(ctx, `SELECT mt.media_id, mt.lang, mt.alt, mt.caption
+		FROM media_translations mt JOIN languages l ON l.code = mt.lang
+		WHERE mt.media_id = ANY($1) AND NOT l.is_default ORDER BY mt.lang`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var text media.ImportText
+		if err := rows.Scan(&id, &text.Lang, &text.Alt, &text.Caption); err != nil {
+			return nil, err
+		}
+		texts[id] = append(texts[id], text)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, m := range used {
+		out = append(out, media.BundleMedia{
+			ID: m.ID, StorageKey: m.StorageKey, Filename: m.Filename, MIME: m.MIME, Size: m.Size,
+			Width: m.Width, Height: m.Height, Alt: m.Alt, Caption: m.Caption, SHA256: m.SHA256,
+			UploadedBy: m.UploadedBy, CreatedAt: m.CreatedAt, FolderID: m.FolderID,
+			FocalX: m.FocalX, FocalY: m.FocalY, URL: m.URL, Texts: texts[m.ID],
+		})
+	}
+	return out, nil
+}
+
 // mediaKeys returns the storage keys of the site media an entry embeds or
-// links to: body images and galleries, link-bearing body fields, and the SEO
+// links to: images anywhere in its body, link-bearing body fields, and the SEO
 // share image.
 func mediaKeys(e content.Entry, site string) []string {
+	keys := mediaKeysInJSON(e.Body, site, false)
+	var seo seoFields
+	if err := json.Unmarshal(content.CheckedSEO(e.SEO), &seo); err == nil {
+		if key, ok := mediaReferenceKey(seo.OGImage, site); ok {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// mediaKeysInJSON finds media references under the exact lowercase keys the
+// body schema uses. It walks nested sections rather than naming each section
+// shape, so a card, hero image or logo is found wherever the shape nests it.
+// srcOnly narrows the scan to image objects for library-text resolution;
+// otherwise href and url values count too, since they can link a PDF.
+func mediaKeysInJSON(raw json.RawMessage, site string, srcOnly bool) []string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return nil
+	}
 	var keys []string
 	add := func(raw string) {
 		if key, ok := mediaReferenceKey(raw, site); ok {
 			keys = append(keys, key)
 		}
 	}
-	if blocks, err := decodeBlocks(e.Body); err == nil {
-		for _, bl := range blocks {
-			switch bl.Type {
-			case "image":
-				add(bl.Src)
-			case "gallery":
-				for _, img := range bl.Images {
-					add(img.Src)
-				}
-			case "button":
-				add(bl.Href)
-			case "video":
-				add(bl.URL)
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case []any:
+			for _, item := range v {
+				walk(item)
 			}
-			for _, def := range bl.MarkDefs {
-				if def.Type == "link" {
-					add(def.Href)
+		case map[string]any:
+			if src, ok := v["src"].(string); ok {
+				add(src)
+			}
+			if !srcOnly {
+				for _, key := range []string{"href", "url"} {
+					if raw, ok := v[key].(string); ok {
+						add(raw)
+					}
 				}
+			}
+			for _, item := range v {
+				walk(item)
 			}
 		}
 	}
-	var seo seoFields
-	if err := json.Unmarshal(content.CheckedSEO(e.SEO), &seo); err == nil {
-		add(seo.OGImage)
-	}
+	walk(value)
 	return keys
 }
 
