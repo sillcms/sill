@@ -192,7 +192,10 @@ func TestImpersonationFlow(t *testing.T) {
 // (https://github.com/sillcms/sill/issues/744). DELETE /session stays allowed:
 // signing out ends the impersonation.
 func TestAccountWritesRefusedWhileImpersonating(t *testing.T) {
-	app, pool := newApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	// Two-factor and passkey account routes sit outside the authenticated
+	// group, so their own session resolution carries the refusal; enabling
+	// them here keeps them inside the sweep.
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true; d.TwoFactorEnabled = true })
 	personWithPassword(t, pool, "admin@example.test")
 	personWithPassword(t, pool, "editor@example.test")
 	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'admin@example.test'`); err != nil {
@@ -227,6 +230,7 @@ func TestAccountWritesRefusedWhileImpersonating(t *testing.T) {
 		"POST /api/v1/admin/session":                true,
 		"POST /api/v1/admin/session/passkey/begin":  true,
 		"POST /api/v1/admin/session/passkey/finish": true,
+		"POST /api/v1/admin/session/two-factor":     true,
 	}
 	checked := 0
 	for _, route := range app.GetRoutes() {
