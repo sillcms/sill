@@ -1,6 +1,7 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import type { Entry } from './entries';
+import { EVENT_TYPE } from './test-content-model';
 import { markTranslationUpToDate, sourceOf, type TranslationProgress, translationInput, translationListParams, translationState } from './translations';
 
 const de = { lang: 'de' };
@@ -61,6 +62,12 @@ test('a translation copies the source content into its group in the new language
     excerpt: 'Who we are',
     cover_media_id: 'm1',
   });
+});
+
+test('a translation of a declared type takes the custom fields each language has its own value for', () => {
+  const event = { ...source, type: 'event', fields: { venue: 'Hall', starts_on: '2027-01-31', gone: 'x' } };
+  expect(translationInput(event, 'fr', EVENT_TYPE).fields).toEqual({ venue: 'Hall' });
+  expect('fields' in translationInput({ ...event, fields: { starts_on: '2027-01-31' } }, 'fr', EVENT_TYPE)).toBe(false);
 });
 
 test('a source without a cover gives a translation without one', () => {

@@ -4,6 +4,7 @@ import { ArrowRight, FileText, Plus, TriangleAlert } from 'lucide-react';
 import { z } from 'zod';
 import { ApiError, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
+import { contentModelQuery } from '../../../content-model';
 import { entryKeys, entryQuery } from '../../../entries';
 import { invalidateEntryWrites } from '../../../nav';
 import {
@@ -90,7 +91,7 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
   const clear = () => void navigate({ search: { page: 1 } });
   const create = useMutation({
     mutationFn: async ({ id, lang }: { id: string; lang: string; group: string }) =>
-      createTranslation(await queryClient.fetchQuery(entryQuery(id)), lang),
+      createTranslation(await queryClient.fetchQuery(entryQuery(id)), lang, await queryClient.query(contentModelQuery)),
     onSuccess: (created, { group }) => {
       void queryClient.invalidateQueries({ queryKey: translationKeys.all });
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(group) });

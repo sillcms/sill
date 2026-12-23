@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { FormProvider, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { type Profile, sessionQuery } from '../api';
-import { contentModelQuery } from '../content-model';
+import { type ContentField, contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
 import { siteQuery } from '../nav';
 import { capabilitiesFor, editsOwnPublished } from '../test-capabilities';
@@ -69,7 +69,8 @@ function profile(role: Profile['role']): Profile {
 }
 
 // The rows in a form of their own, with what a save would send.
-async function mount(stored: Stored = {}, { fields = EVENT_FIELDS, readOnly = false, role = 'editor' as Profile['role'] } = {}) {
+type Options = { fields?: ContentField[]; readOnly?: boolean; role?: Profile['role'] };
+async function mount(stored: Stored = {}, { fields = EVENT_FIELDS, readOnly = false, role = 'editor' }: Options = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, profile(role));
   client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', languages: [] });

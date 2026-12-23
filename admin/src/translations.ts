@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api, type Fetcher } from './api';
+import { type ContentModel, type ContentType, contentType } from './content-model';
 import { createEntry, type Entry, type EntryInput } from './entries';
 
 export type LanguageProgress = components['schemas']['LanguageProgress'];
@@ -121,8 +122,13 @@ export function sharedSource(entry: Pick<Entry, 'lang'>, translations: readonly 
 
 // A new translation starts as a draft copy of the source in the same group.
 // Pass the entry from GET /entries/:id: list rows show a published entry's
-// live content, not its working draft.
-export function translationInput(source: Entry, lang: string): EntryInput {
+// live content, not its working draft. Of the custom fields only those with a
+// value per language go along; the API takes the shared ones from the source.
+export function translationInput(source: Entry, lang: string, type?: ContentType): EntryInput {
+  const own = (type?.fields ?? []).flatMap((f) => {
+    const value = source.fields?.[f.key];
+    return f.translatable && value !== undefined ? [[f.key, value] as const] : [];
+  });
   return {
     type: source.type,
     lang,
@@ -133,6 +139,7 @@ export function translationInput(source: Entry, lang: string): EntryInput {
     translation_group: source.translation_group,
     ...(source.excerpt !== undefined && { excerpt: source.excerpt }),
     ...(source.cover_media_id !== undefined && { cover_media_id: source.cover_media_id }),
+    ...(own.length > 0 && { fields: Object.fromEntries(own) }),
   };
 }
 
@@ -140,6 +147,6 @@ export async function markTranslationUpToDate(id: string, fetcher?: Fetcher): Pr
   return (await api<{ data: Entry }>(`/entries/${id}/translation/up-to-date`, { method: 'POST' }, fetcher)).data;
 }
 
-export function createTranslation(source: Entry, lang: string) {
-  return createEntry(translationInput(source, lang));
+export function createTranslation(source: Entry, lang: string, model: ContentModel) {
+  return createEntry(translationInput(source, lang, contentType(model, source.type)));
 }

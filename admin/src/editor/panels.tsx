@@ -6,6 +6,7 @@ import { useController, useFormContext } from 'react-hook-form';
 import { policySwitches } from '../ai-crawlers';
 import { sessionQuery } from '../api';
 import { can } from '../capabilities';
+import { contentModelQuery } from '../content-model';
 import {
   type Entry,
   entryKeys,
@@ -275,7 +276,7 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
     mutationFn: async (lang: string) => {
       await onBeforeTranslate();
       const fresh = await queryClient.fetchQuery({ ...entryQuery(entry.id), staleTime: 0 });
-      return createTranslation(fresh, lang);
+      return createTranslation(fresh, lang, await queryClient.query(contentModelQuery));
     },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(entry.translation_group) });
