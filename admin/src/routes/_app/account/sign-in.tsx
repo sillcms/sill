@@ -43,6 +43,8 @@ function SignInPage() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   // The status is 404 when the server has two-step verification turned off.
   const statusFailed = twoFactor.isError && !(twoFactor.error instanceof ApiError && twoFactor.error.status === 404);
+  // data keeps the last good answer after a failed refresh.
+  const status = twoFactor.isSuccess ? twoFactor.data : undefined;
 
   return (
     <AccountSecurityPage profile={profile} title="Password and sign-in" sub={`How ${profile.display_name || profile.name} proves it is you.`}>
@@ -54,8 +56,8 @@ function SignInPage() {
           </div>
           <div className="security-row credential-row">
             <div className="security-device"><Fingerprint size={20} aria-hidden /><div>
-              <strong>Two-step verification and passkeys {twoFactor.data?.enabled && <Badge tone="ok">On</Badge>}</strong>
-              <small role={statusFailed ? 'alert' : undefined}>{statusFailed ? 'Could not load the two-step status.' : twoFactor.isPending ? 'Checking status…' : twoFactor.data?.enabled ? `Authenticator app on${twoFactor.data.required ? ' · required for your role' : ''}` : 'Authenticator app off'}</small>
+              <strong>Two-step verification and passkeys {status?.enabled && <Badge tone="ok">On</Badge>}</strong>
+              <small role={statusFailed ? 'alert' : undefined}>{statusFailed ? 'Could not load the two-step status.' : twoFactor.isPending ? 'Checking status…' : status?.enabled ? `Authenticator app on${status.required ? ' · required for your role' : ''}` : 'Authenticator app off'}</small>
             </div></div>
             <div className="security-actions">
               {statusFailed && <Button size="sm" onClick={() => void twoFactor.refetch()} disabled={twoFactor.isFetching}>Try again</Button>}

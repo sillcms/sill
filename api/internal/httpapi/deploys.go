@@ -3,7 +3,9 @@ package httpapi
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -50,20 +52,45 @@ func mayReadRuns(u *auth.User) bool {
 	return u.Has(auth.CapDeploysRun) || u.Has(auth.CapDeploysManage)
 }
 
-// runFor returns r as u may see it. Hook names stay with deploys:manage, which
-// GET /deploy-hooks needs. A summary, or the page a build stopped on, can name
-// any entry and records neither the entry nor its author, so only a caller who
-// may open every entry gets them.
-func runFor(u *auth.User, r deploy.Run) deploy.Run {
-	manualHook := r.HookName != "" && r.Summary == deploy.ManualHookSummary(r.HookName)
-	if !u.Has(auth.CapEntriesEditAny) {
-		r.Summary, r.FailedPage = "", ""
+// runTextCaps open what a run's text can name: an entry, a term, a menu, a
+// redirect or a file. The run does not record which one that is, so reading the
+// text takes all of them.
+var runTextCaps = []auth.Capability{
+	auth.CapEntriesEditAny, auth.CapTermsManage, auth.CapMenusManage, auth.CapRedirectsManage, auth.CapMediaManageAny,
+}
+
+// summaryCaps lists what a caller needs to read r's summary: runTextCaps, plus
+// the capability that opens a global, a language or a hook when it names one,
+// since editors hold none of those. The wording is matched anywhere because a
+// retry quotes the summary it repeats. An entry title with the same wording
+// hides its summary too, which shows too little and never too much.
+func summaryCaps(r deploy.Run) []auth.Capability {
+	caps := slices.Clone(runTextCaps)
+	if strings.Contains(r.Summary, " global '") || strings.Contains(r.Summary, " language '") {
+		caps = append(caps, auth.CapSettingsManage)
 	}
-	if !u.Has(auth.CapDeploysManage) {
-		if manualHook {
-			r.Summary = ""
-		}
+	if r.HookName != "" && r.Summary == deploy.ManualHookSummary(r.HookName) {
+		caps = append(caps, auth.CapDeploysManage)
+	}
+	return caps
+}
+
+// runFor returns r with only the names u may open elsewhere in the admin API:
+// people as in GET /users, hooks as in GET /deploy-hooks, and the text when u
+// may open everything it can name.
+func runFor(u *auth.User, r deploy.Run) deploy.Run {
+	lacks := func(c auth.Capability) bool { return !u.Has(c) }
+	if slices.ContainsFunc(summaryCaps(r), lacks) {
+		r.Summary = ""
+	}
+	if slices.ContainsFunc(runTextCaps, lacks) {
+		r.FailedPage = ""
+	}
+	if lacks(auth.CapDeploysManage) {
 		r.HookName = ""
+	}
+	if lacks(auth.CapUsersManage) && lacks(auth.CapEntriesRead) {
+		r.Actor, r.Impersonator = nil, nil
 	}
 	return r
 }

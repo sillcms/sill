@@ -344,7 +344,8 @@ func TestEventStreamClosesWhenTheSessionCheckKeepsFailing(t *testing.T) {
 	hub := adminevents.NewHub()
 	app, _ := newApp(t, func(d *httpapi.Deps) {
 		d.Events = hub
-		d.EventHeartbeat = 100 * time.Millisecond
+		// Long enough for the pool to close before the first check.
+		d.EventHeartbeat = 500 * time.Millisecond
 		d.Auth = auth.NewStore(authPool)
 	})
 	base := eventServer(t, app)
@@ -367,8 +368,11 @@ func TestEventStreamClosesWhenTheSessionCheckKeepsFailing(t *testing.T) {
 			if m.event == adminevents.TypeHeartbeat {
 				heartbeats++
 			}
+			if heartbeats > 1 {
+				t.Fatalf("stream stayed open through %d failed session checks, want it closed on the second", heartbeats)
+			}
 		case <-timeout:
-			t.Fatalf("stream stayed open through %d failed session checks", heartbeats)
+			t.Fatal("stream neither closed nor sent a heartbeat")
 		}
 	}
 }

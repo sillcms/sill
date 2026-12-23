@@ -198,10 +198,14 @@ user](admin.md#view-the-admin-as-another-user), both show
 
 ### Who sees the history
 
-Editors and administrators see the Live site card and the Publishing history. Editors do not see the
-names of deploy hooks, and only administrators can run a past publish again. A caller without
-`entries:edit_any`, such as an API token scoped to `deploys:run`, gets the runs without their summaries
-or failed page, which can name an entry.
+Editors and administrators see the Live site card and the Publishing history, and only administrators
+can run a past publish again. Each caller sees only the names they may open elsewhere in the admin:
+
+- Editors do not see the names of deploy hooks. A change to a global or a language shows as **Publish**,
+  without its name, because only administrators open those.
+- An API token sees summaries and the failed page only with every scope they can draw on:
+  `entries:edit_any`, `terms:manage`, `menus:manage`, `redirects:manage` and `media:manage_any`. It sees
+  who made a change with `entries:read` or `users:manage`.
 
 ### Manual cache clear
 

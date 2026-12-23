@@ -126,7 +126,7 @@ test('a failed two-step status request says so and can be tried again', async ()
   expect(host.textContent).toContain('Authenticator app on');
 });
 
-test('a failed two-step status refresh says so over the cached status', async () => {
+test('a failed two-step status refresh replaces the cached status and its badge', async () => {
   let failing = false;
   const host = await open('/account/sign-in', (path) =>
     path === '/security/two-factor'
@@ -135,19 +135,38 @@ test('a failed two-step status refresh says so over the cached status', async ()
         : json({ enabled: true, required: false, recovery_codes_remaining: 8 })
       : undefined,
   );
+  const badge = () => host.querySelector('.account-security-list .ui-badge')?.textContent;
   expect(host.textContent).toContain('Authenticator app on');
+  expect(badge()).toBe('On');
   failing = true;
   await act(async () => {
     await mounted?.queryClient.invalidateQueries({ queryKey: twoFactorStatusQuery.queryKey });
   });
   await settle();
   expect(host.textContent).toContain('Could not load the two-step status.');
+  expect(badge()).toBeUndefined();
   failing = false;
   const again = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again');
   if (!again) throw new Error('no Try again button');
   await act(async () => again.click());
   await settle();
   expect(host.textContent).not.toContain('Could not load the two-step status.');
+  expect(badge()).toBe('On');
+});
+
+test('a two-step status refresh answered 404 replaces a cached on with off', async () => {
+  let removed = false;
+  const host = await open('/account/sign-in', (path) =>
+    path === '/security/two-factor' && !removed ? json({ enabled: true, required: true, recovery_codes_remaining: 8 }) : undefined,
+  );
+  expect(host.textContent).toContain('Authenticator app on · required for your role');
+  removed = true;
+  await act(async () => {
+    await mounted?.queryClient.invalidateQueries({ queryKey: twoFactorStatusQuery.queryKey });
+  });
+  await settle();
+  expect(host.textContent).toContain('Authenticator app off');
+  expect(host.querySelector('.account-security-list .ui-badge')).toBeNull();
 });
 
 test('a server without two-step verification answers 404, which reads as off', async () => {

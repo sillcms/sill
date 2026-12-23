@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/testdb"
@@ -19,8 +20,11 @@ func TestListenerReconnectClosesOpenStreamsAndStopsListening(t *testing.T) {
 	t.Cleanup(hub.Close)
 	sub := hub.Subscribe(uuid.New(), allowAll)
 
+	// Its own channel, so dropping the connection below leaves any other listener
+	// in this database alone.
+	channel := "admin_events_" + uuid.NewString()
 	listening := make(chan struct{}, 4)
-	l := &adminevents.Listener{Pool: pool, Hub: hub, OnListen: func() { listening <- struct{}{} }}
+	l := &adminevents.Listener{Pool: pool, Hub: hub, Channel: channel, OnListen: func() { listening <- struct{}{} }}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = l.Run(ctx) }()
 	waitListening := func() {
@@ -38,9 +42,13 @@ func TestListenerReconnectClosesOpenStreamsAndStopsListening(t *testing.T) {
 	default:
 	}
 
-	if _, err := pool.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-		WHERE datname = current_database() AND query LIKE 'LISTEN "admin_events"%' AND pid <> pg_backend_pid()`); err != nil {
+	tag, err := pool.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+		WHERE datname = current_database() AND query = $1`, `LISTEN `+pgx.Identifier{channel}.Sanitize())
+	if err != nil {
 		t.Fatalf("drop the listener connection: %v", err)
+	}
+	if n := tag.RowsAffected(); n != 1 {
+		t.Fatalf("dropped %d connections, want the one listener", n)
 	}
 	waitListening()
 	select {
