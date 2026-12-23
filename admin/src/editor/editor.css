@@ -1838,6 +1838,11 @@ button.ed-seo-check:focus-visible {
   margin-inline-start: calc(var(--pt-level, 1) * 1.5rem);
 }
 
+/* Room for a number and its mark, on every item so their texts line up. */
+.ed .sec-blocks .pt-editor:has(> .pt-li-number:is(.pt-li-check, .pt-li-caveat)) > .pt-li {
+  margin-inline-start: calc(var(--pt-level, 1) * 1.5rem + 1.5rem);
+}
+
 .ed .sec-blocks .pt-editor:focus {
   outline: 3px solid var(--ring);
   outline-offset: 1px;

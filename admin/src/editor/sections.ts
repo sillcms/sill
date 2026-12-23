@@ -254,8 +254,16 @@ export function sectionHasContent(s: Json): boolean {
 }
 
 // Unicode White_Space, the set Go's strings.TrimSpace trims; JavaScript's own
-// trim() instead drops U+FEFF and keeps U+0085.
-export const trimSpace = (text: string): string => text.replace(/^[\p{White_Space}]+|[\p{White_Space}]+$/gu, '');
+// trim() instead drops U+FEFF and keeps U+0085. A single /\s+$/ style pattern
+// takes quadratic time on a long run of spaces inside the text.
+const SPACE = /\p{White_Space}/u;
+export function trimSpace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && SPACE.test(text.charAt(start))) start++;
+  while (end > start && SPACE.test(text.charAt(end - 1))) end--;
+  return text.slice(start, end);
+}
 
 // The longest label the API accepts, in characters after trimming.
 export const MAX_SECTION_LABEL = 80;

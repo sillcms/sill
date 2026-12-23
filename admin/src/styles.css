@@ -507,6 +507,25 @@ textarea[aria-invalid='true'] {
   list-style-type: "!\00a0";
 }
 
+/* A numbered item keeps its number, with the mark after it, as on the site. */
+@counter-style pt-number-check {
+  system: extends decimal;
+  suffix: ".\00a0\2713\00a0";
+}
+
+@counter-style pt-number-caveat {
+  system: extends decimal;
+  suffix: ".\00a0!\00a0";
+}
+
+.pt-li-number.pt-li-check {
+  list-style-type: pt-number-check;
+}
+
+.pt-li-number.pt-li-caveat {
+  list-style-type: pt-number-caveat;
+}
+
 .pt-image img {
   max-width: 100%;
   height: auto;

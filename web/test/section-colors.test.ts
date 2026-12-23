@@ -15,16 +15,20 @@ const backgrounds = ["default", "muted", "accent", "dark"] as const;
 type Background = (typeof backgrounds)[number];
 
 const paragraph = { _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: "Column text" }] };
+const numbered = { ...paragraph, listItem: "number", level: 1 };
 const button = { text: "Go", href: "/go/" };
 const second = { text: "More", href: "/more/" };
 const logo = { src: "/media/logo.svg", alt: "Logo", width: 120, height: 40 };
 const shapes: Record<string, unknown>[] = [
   { _type: "sectionHero", label: "Label", heading: "Hero", subheading: "Sub", buttons: [button, second] },
-  { _type: "sectionColumns", label: "Label", heading: "Columns", columns: [{ blocks: [{ ...paragraph, style: "h3" }, paragraph] }, { blocks: [paragraph] }] },
+  { _type: "sectionColumns", label: "Label", heading: "Columns", columns: [{ blocks: [{ ...paragraph, style: "h3" }, paragraph] }, { blocks: [paragraph, numbered, { ...numbered, itemKind: "check" }, { ...numbered, itemKind: "caveat" }] }] },
   { _type: "sectionCards", label: "Label", heading: "Cards", intro: "Intro", buttons: [button, second], cards: [{ title: "Card", text: "Text", badge: "New", href: "/card/", linkLabel: "Read" }, { title: "Linked", href: "/linked/" }] },
   { _type: "sectionCta", label: "Label", heading: "Call", text: "Text", button },
   { _type: "sectionQuote", label: "Label", quote: "Quote", name: "Ada", role: "Engineer" },
   { _type: "sectionLogos", label: "Label", heading: "Logos", logos: [logo] },
+  { _type: "sectionFaq", label: "Label", heading: "FAQ", intro: "Intro", buttons: [button, second], items: [{ question: "Why?", badge: "New", answer: [paragraph] }, { question: "How?", answer: [paragraph] }] },
+  { _type: "sectionInstall", label: "Label", heading: "Install", intro: "Intro", commands: [{ label: "macOS", command: "brew install sill" }] },
+  { _type: "sectionComparison", label: "Label", heading: "Compare", intro: "Intro", columns: [{ heading: "Sill", highlighted: true }, { heading: "Other" }], rows: [{ label: "Fast", note: "Note", cells: [{ value: "text", text: "Yes, very" }, { value: "no" }] }] },
 ];
 const page = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -134,12 +138,12 @@ function checksFor(theme: string): Check[] {
       if (text !== null) all.push({ section, selector, property: "color", want: text });
       if (fill !== null) all.push({ section, selector, property: "backgroundColor", want: fill });
     };
-    for (const kind of ["hero", "columns", "cards", "cta", "quote", "logos"]) {
+    for (const kind of ["hero", "columns", "cards", "cta", "quote", "logos", "faq", "install", "comparison"]) {
       add(kind, "", colors.text, colors.background);
       add(kind, ".cms-section-label", colors.text, none);
       if (kind !== "quote") add(kind, "h2", colors.text, none);
-      if (["hero", "cards", "cta"].includes(kind)) add(kind, ".cms-button:not(.cms-button-secondary)", primaryButton[background].text, primaryButton[background].background);
-      if (["hero", "cards"].includes(kind)) add(kind, ".cms-button-secondary", colors.text, none);
+      if (["hero", "cards", "cta", "faq"].includes(kind)) add(kind, ".cms-button:not(.cms-button-secondary)", primaryButton[background].text, primaryButton[background].background);
+      if (["hero", "cards", "faq"].includes(kind)) add(kind, ".cms-button-secondary", colors.text, none);
     }
     add("hero", ".cms-hero-subheading", colors.text, none);
     add("columns", ".cms-column h3", colors.text, none);
@@ -156,6 +160,18 @@ function checksFor(theme: string): Check[] {
     add("quote", "blockquote", boxed ? colors.muted : colors.text, none);
     add("quote", ".cms-quote-name", colors.text, none);
     add("quote", ".cms-quote-role", colors.muted, none);
+    for (const selector of [".cms-section-intro", "summary", "summary .cms-badge", "details:last-child summary", ".cms-faq-answer p"]) add("faq", selector, colors.text, none);
+    for (const selector of [".cms-install-intro", ".cms-install-label", "pre", "code", ".cms-copy-button"]) add("install", selector, colors.text, none);
+    add("install", ".cms-install-box", colors.text, background === "default" ? "var(--color-surface)" : none);
+    add("comparison", ".cms-comparison-intro", colors.text, none);
+    const highlight = "color-mix(in srgb, var(--color-accent) 12%, transparent)";
+    add("comparison", "thead .cms-comparison-highlight", colors.text, highlight);
+    add("comparison", "tbody .cms-comparison-highlight", colors.text, highlight);
+    add("comparison", "thead th:last-child", colors.text, none);
+    add("comparison", "tbody td:last-child .cms-comparison-icon", colors.text, none);
+    // The sticky row header covers the cells that scroll under it.
+    add("comparison", "tbody th", colors.text, background === "default" ? "var(--color-bg)" : colors.background);
+    add("comparison", ".cms-comparison-note", colors.muted, none);
     return all;
   });
 }
@@ -186,6 +202,8 @@ async function problemsOf(view: Bun.WebView, checks: Check[], scheme: string): P
 async function open(theme: string): Promise<Bun.WebView> {
   const view = new Bun.WebView({ width: 1280, height: 900, backend: process.platform === "darwin" ? "webkit" : { type: "chrome", url: false } });
   await view.navigate(renderers.get(theme)?.url ?? "");
+  // navigate can return before the page's scripts have added the Copy buttons.
+  await view.evaluate(`new Promise((done) => document.readyState === "complete" ? done(true) : addEventListener("load", () => done(true), { once: true }))`);
   return view;
 }
 
@@ -199,6 +217,25 @@ for (const theme of Object.keys(themes)) {
     }
   }, 30_000);
 }
+
+// With the marker inside the line, the text starts where its marker ends.
+function markerWidths(): number[] {
+  return [...document.querySelectorAll<HTMLElement>(".cms-section-columns.cms-section-bg-default ol > li")].map((li) => {
+    li.style.listStylePosition = "inside";
+    const range = document.createRange();
+    range.selectNodeContents(li.lastChild ?? li);
+    return range.getBoundingClientRect().left - li.getBoundingClientRect().left;
+  });
+}
+
+test("a numbered item marked as a check or a caveat shows its mark after the number", async () => {
+  await using view = await open("starter");
+  const [plain = 0, check = 0, caveat = 0] = JSON.parse(String(await view.evaluate(`JSON.stringify((${markerWidths.toString()})())`)));
+  expect(plain).toBeGreaterThan(0);
+  expect(check).toBeGreaterThan(plain + 4);
+  expect(caveat).toBeGreaterThan(plain + 4);
+  expect(check).not.toBe(caveat);
+}, 30_000);
 
 test("a later rule that recolours a card heading is reported", async () => {
   await using view = await open("twentytwentyfive");

@@ -171,6 +171,11 @@
 .cms-column > :last-child { margin-block-end: 0; }
 ul > .cms-item-check { list-style-type: "\2713\00a0"; }
 ul > .cms-item-caveat { list-style-type: "!\00a0"; }
+/* A numbered item keeps its number, with the mark after it. */
+@counter-style cms-number-check { system: extends decimal; suffix: ".\00a0\2713\00a0"; }
+@counter-style cms-number-caveat { system: extends decimal; suffix: ".\00a0!\00a0"; }
+ol > .cms-item-check { list-style-type: cms-number-check; }
+ol > .cms-item-caveat { list-style-type: cms-number-caveat; }
 .cms-column :is(img, .cms-image) { max-inline-size: 100%; block-size: auto; }
 
 @container (min-width: 30rem) {

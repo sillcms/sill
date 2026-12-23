@@ -78,13 +78,15 @@ function fitted(was: string, next: string, { max, count }: Limit): string {
   const after = [...next];
   const { start, end } = shared([...was], after);
   const tail = after.length - end;
-  let text = next;
-  // Cutting a space at either end leaves the trimmed count as it was, so one cut can be too few.
-  for (let cut = tail; cut > start && count(text) > most; ) {
-    cut = Math.max(start, cut - (count(text) - most));
-    text = [...after.slice(0, cut), ...after.slice(tail)].join('');
+  const extra = count(next) - most;
+  if (extra <= 0) return next;
+  const rest = after.slice(tail).join('');
+  let cut = tail;
+  // Spaces that end the text are outside the trimmed count, so cutting them alone would not shorten it.
+  if (count === trimmed && trimSpace(rest) === '') {
+    while (cut > start && trimSpace(after[cut - 1] ?? '') === '') cut--;
   }
-  return text;
+  return after.slice(0, Math.max(start, cut - extra)).join('') + rest;
 }
 
 /**

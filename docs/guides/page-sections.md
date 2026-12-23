@@ -22,7 +22,7 @@ section.
 **Badge** of at most 30 characters on each card or question, such as "New" or "Coming soon". A card with a link can
 have a **Link label**, at most 80 characters: the link then shows under the card's text with those words, instead of on
 the title. In a **Columns** section, with the cursor in a list item, the item kind dropdown marks it as a **Check** or a
-**Caveat**. A new item made with Enter keeps the kind.
+**Caveat**. A numbered item keeps its number and shows the mark after it. A new item made with Enter keeps the kind.
 
 A **Comparison table** card edits its columns and rows like cards: add, move and remove each with its own buttons.
 One column may be marked **Highlighted**. Each row has a feature name, an optional note and one cell per column set

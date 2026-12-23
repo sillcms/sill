@@ -62,6 +62,15 @@ test('spaces around a label, badge or link label do not count; those in a compar
   expect(writePageText(table, 'rows.0.cells.0.text', ` ${'a'.repeat(120)}`)?.text).toBe(` ${'a'.repeat(119)}`);
 });
 
+test('a long run of spaces in a pasted label is cut without freezing the editor', () => {
+  const at = (next: string) => writePageText({ ...cards, label: '' }, 'label', next)?.text;
+  const spaces = ' '.repeat(50_000);
+  const started = performance.now();
+  expect(at('x'.repeat(81) + spaces)).toBe('x'.repeat(80));
+  expect(at(`x${spaces}y`)).toBe(`x${' '.repeat(79)}`);
+  expect(performance.now() - started).toBeLessThan(1000);
+});
+
 test('a change made on the text from before an undo is made on the restored text', () => {
   for (const [from, to, onto, text] of [
     ['AB', 'ABC', 'A', 'AC'],
