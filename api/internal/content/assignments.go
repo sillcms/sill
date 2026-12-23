@@ -138,6 +138,9 @@ func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInpu
 			entryID, in.EditorID, in.ReviewerID, in.DueAt, by.ID); err != nil {
 			return Assignment{}, err
 		}
+		if err := publishReviewChangedTx(ctx, tx, entryID, authorID, by); err != nil {
+			return Assignment{}, err
+		}
 		return scanAssignment(tx.QueryRow(ctx, selectAssignments+` WHERE a.entry_id = $1`, entryID))
 	})
 }
@@ -147,7 +150,8 @@ func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInpu
 // entry with an open review round returns it to draft as Assign does.
 func (s *Store) Unassign(ctx context.Context, entryID, userID uuid.UUID, by *auth.User) (Assignment, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Assignment, error) {
-		if _, _, err := lockAssignableEntryTx(ctx, tx, entryID, by); err != nil {
+		authorID, _, err := lockAssignableEntryTx(ctx, tx, entryID, by)
+		if err != nil {
 			return Assignment{}, err
 		}
 		reset, err := tx.Exec(ctx, `UPDATE entry_reviews r SET `+resetReviewSet+`
@@ -167,6 +171,9 @@ func (s *Store) Unassign(ctx context.Context, entryID, userID uuid.UUID, by *aut
 		}
 		if tag.RowsAffected() == 0 {
 			return Assignment{}, ErrAssigneeNotFound
+		}
+		if err := publishReviewChangedTx(ctx, tx, entryID, authorID, by); err != nil {
+			return Assignment{}, err
 		}
 		return scanAssignment(tx.QueryRow(ctx, selectAssignments+` WHERE a.entry_id = $1`, entryID))
 	})

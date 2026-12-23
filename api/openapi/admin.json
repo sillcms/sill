@@ -612,7 +612,7 @@
       "get": {
         "operationId": "listDeploys",
         "summary": "Deploy history, newest first",
-        "description": "A cache_purge run repeats the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind a cache clear. The history lists one only when it failed.",
+        "description": "A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started by hand are empty. Without entries:read or users:manage, actor and impersonator are null.",
         "tags": [
           "deploys"
         ],
@@ -701,7 +701,7 @@
       "get": {
         "operationId": "getLiveDeploy",
         "summary": "The run visitors see",
-        "description": "live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it.",
+        "description": "live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it. Access and hidden fields are as in GET /api/v1/admin/deploys.",
         "tags": [
           "deploys"
         ],
@@ -740,7 +740,7 @@
       "get": {
         "operationId": "getDeploy",
         "summary": "One deploy run",
-        "description": "A non-numeric or unknown id is a 404.",
+        "description": "A non-numeric or unknown id is a 404. Access and hidden fields are as in GET /api/v1/admin/deploys.",
         "tags": [
           "deploys"
         ],
@@ -6323,7 +6323,7 @@
       "post": {
         "operationId": "purgeCachePaths",
         "summary": "Clear the cached copies of single addresses",
-        "description": "Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.",
+        "description": "Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. The publishing history lists each call as a cache_purge run of its own, credited to the caller. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.",
         "tags": [
           "settings"
         ],
@@ -13583,7 +13583,7 @@
       "get": {
         "operationId": "streamAdminEvents",
         "summary": "Stream live admin invalidation events over Server-Sent Events",
-        "description": "Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin from another host. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity; a reconnect without a preceding rotate means events may have been missed.",
+        "description": "Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin that is neither the request's scheme and host nor the configured admin origin. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity. Nothing sent while a stream is disconnected is replayed, including across the planned close, so clients refetch after every reconnect; repeated database errors in the stream's session check close it.",
         "tags": [
           "session"
         ],
@@ -19989,11 +19989,11 @@
                 "type": "null"
               }
             ],
-            "description": "Null for a system change, a write not named yet, or a user since deleted."
+            "description": "Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people."
           },
           "summary": {
             "type": "string",
-            "description": "What changed in this run; empty on rows recorded before summaries were."
+            "description": "What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names."
           },
           "started_at": {
             "type": "string",

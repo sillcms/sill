@@ -60,14 +60,27 @@ type Listener struct {
 	OnListen func()
 }
 
+// unlistenTimeout bounds the UNLISTEN on a connection that may be broken.
+const unlistenTimeout = 2 * time.Second
+
 // Run listens until ctx is cancelled, reconnecting after a dropped database
-// connection.
+// connection. Events sent while it was down are lost, so after a reconnect it
+// closes the open streams for their clients to refetch.
 func (l *Listener) Run(ctx context.Context) error {
 	if l.Pool == nil || l.Hub == nil {
 		return nil
 	}
+	listened := false
 	for {
-		err := l.runOnce(ctx)
+		err := l.runOnce(ctx, func() {
+			if listened {
+				l.Hub.CloseStreams()
+			}
+			listened = true
+			if l.OnListen != nil {
+				l.OnListen()
+			}
+		})
 		if ctx.Err() != nil {
 			return err
 		}
@@ -82,7 +95,7 @@ func (l *Listener) Run(ctx context.Context) error {
 	}
 }
 
-func (l *Listener) runOnce(ctx context.Context) error {
+func (l *Listener) runOnce(ctx context.Context, onListen func()) error {
 	channel := l.Channel
 	if channel == "" {
 		channel = NotifyChannel
@@ -96,9 +109,15 @@ func (l *Listener) runOnce(ctx context.Context) error {
 	if _, err := conn.Exec(ctx, `LISTEN `+pgx.Identifier{channel}.Sanitize()); err != nil {
 		return fmt.Errorf("listen %s: %w", channel, err)
 	}
-	if l.OnListen != nil {
-		l.OnListen()
-	}
+	// The pool can hand a still-open connection to another query, which would
+	// keep receiving this channel. The error is dropped because a connection
+	// that cannot run UNLISTEN is broken, and the pool discards it.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlistenTimeout)
+		defer cancel()
+		_, _ = conn.Exec(cleanup, `UNLISTEN `+pgx.Identifier{channel}.Sanitize())
+	}()
+	onListen()
 
 	for {
 		n, err := conn.Conn().WaitForNotification(ctx)
