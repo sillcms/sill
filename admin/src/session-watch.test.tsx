@@ -253,6 +253,36 @@ test('the sign-in dialog can check the session again without a sign-in in shared
   expect(field().value).toBe('typed');
 });
 
+test('a failed sign-in check shows its own error, not an older password error', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  await act(async () => sessionState.end());
+  answer = () => Response.json({ detail: 'The password is wrong.' }, { status: 401 });
+  const input = (id: string, value: string) => {
+    const el = document.querySelector<HTMLInputElement>(`#${id}`);
+    if (!el) throw new Error(`no ${id}`);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  await act(async () => {
+    input('session-email', 'u1@example.com');
+    input('session-password', 'wrong');
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign in')?.click();
+  });
+  expect(dialog()?.textContent).toContain('The password is wrong.');
+  answer = () => {
+    throw new TypeError('network down');
+  };
+  await act(async () => {
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Check sign-in again')?.click();
+  });
+  for (let i = 0; i < 20 && !dialog()?.textContent?.includes('Could not reach the server.'); i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  }
+  expect(dialog()?.textContent).toContain('Could not reach the server.');
+  expect(dialog()?.textContent).not.toContain('The password is wrong.');
+});
+
 test('Stay closes the warning even when the session request cannot reach the server', async () => {
   recordExpiry(iso(t0 + 4 * minute));
   await mount();

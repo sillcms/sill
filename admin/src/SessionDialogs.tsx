@@ -132,7 +132,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
       try {
         await queryClient.fetchQuery({ ...sessionQuery, staleTime: 0 });
       } catch (err) {
-        noteWarningClosed();
+        noteWarningClosed(before);
         throw err;
       }
       return noteStayed(before);
@@ -216,7 +216,16 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
     onSuccess: (result) => ('user' in result ? onSignedIn() : setTwoStep(true)),
   });
   const checkAgain = useMutation({ mutationFn: () => onSignedIn(), meta: { errorToast: false } });
-  const failed = signIn.error ?? checkAgain.error;
+  const [latest, setLatest] = useState<'signIn' | 'checkAgain'>('signIn');
+  const startSignIn = (values: SignInForm) => {
+    setLatest('signIn');
+    signIn.mutate(values);
+  };
+  const startCheckAgain = () => {
+    setLatest('checkAgain');
+    checkAgain.mutate();
+  };
+  const failed = latest === 'signIn' ? signIn.error : checkAgain.error;
   const serverError = failed ? errorText(failed) : '';
   // Nobody can sign in as the user they were viewing as.
   const description =
@@ -235,13 +244,13 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
             <Link to="/login" target="_blank" className="ui-btn ui-btn-primary">
               Open the sign-in page in a new tab
             </Link>
-            <Button type="button" onClick={() => checkAgain.mutate()} disabled={checkAgain.isPending}>
+            <Button type="button" onClick={startCheckAgain} disabled={checkAgain.isPending}>
               Check sign-in again
             </Button>
           </div>
         </div>
       ) : (
-        <form className="session-signin" noValidate onSubmit={handleSubmit((values) => signIn.mutate(values))}>
+        <form className="session-signin" noValidate onSubmit={handleSubmit(startSignIn)}>
           <div className="ui-field">
             <label className="ui-label" htmlFor="session-email">
               Email
@@ -275,7 +284,7 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
             <Link to="/login" target="_blank" className="ui-btn ui-btn-ghost">
               Use the sign-in page in a new tab
             </Link>
-            <Button type="button" onClick={() => checkAgain.mutate()} disabled={checkAgain.isPending}>
+            <Button type="button" onClick={startCheckAgain} disabled={checkAgain.isPending}>
               Check sign-in again
             </Button>
             <Button type="submit" variant="primary" disabled={signIn.isPending}>

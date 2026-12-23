@@ -116,10 +116,12 @@ export function noteStayed(before: SharedSession, now = Date.now(), storage = st
 }
 
 // A warning the person chose to close does not depend on Stay reaching the
-// server: without an answer it behaves like a session that gained no time.
-export function noteWarningClosed(now = Date.now(), storage = store()) {
-  const { expiresAt } = readShared(storage);
-  update({ warnAt: expiresAt - now > LAST_WARN_MS ? LAST_WARN_MS : 0 }, storage);
+// server: without an answer it behaves like a session that gained no time. A
+// session renewed or replaced since then keeps its own warning time.
+export function noteWarningClosed(before: SharedSession, now = Date.now(), storage = store()) {
+  const current = readShared(storage);
+  if (current.expiresAt !== before.expiresAt || current.userId !== before.userId) return;
+  update({ warnAt: current.expiresAt - now > LAST_WARN_MS ? LAST_WARN_MS : 0 }, storage);
 }
 
 export function noteActivity(now = Date.now(), storage = store()) {

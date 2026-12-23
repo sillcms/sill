@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { expect, setSystemTime, test } from 'bun:test';
 import { FullStorage } from './storage-fakes';
-import { announcement, CheckBackoff, countdown, noteActivity, noteEnded, noteSignedOut, noteStayed, phase, readShared, recordExpiry, resetOwnSession, RETRY_MAX_MS, sessionState, WARN_MS, warningRemaining } from './session-expiry';
+import { announcement, CheckBackoff, countdown, noteActivity, noteEnded, noteSignedOut, noteStayed, noteWarningClosed, phase, readShared, recordExpiry, resetOwnSession, RETRY_MAX_MS, sessionState, WARN_MS, warningRemaining } from './session-expiry';
 import { checkSessionExpiry } from './api';
 import { clearAllDrafts, readDrafts, saveDraft } from './editor/draft-store';
 import type { EntryFormValues } from './editor/form';
@@ -210,4 +210,18 @@ test('an idle time shorter than the warning period warns near its end once Stay 
   expect(noteStayed(before, t0 + minute, s)).toEqual({ endsAt: t0 + 4 * minute, fixed: false });
   expect(phase(readShared(s), t0 + 2 * minute).kind).toBe('active');
   expect(phase(readShared(s), t0 + 3 * minute).kind).toBe('warn');
+});
+
+test('a failed Stay does not close the warning of a session renewed since it started', () => {
+  const s = fresh();
+  recordExpiry(new Date(t0 + 4 * minute).toISOString(), t0, s);
+  const before = readShared(s);
+  recordExpiry(new Date(t0 + 60 * minute).toISOString(), t0 + minute, s);
+  setSystemTime(t0 + minute);
+  try {
+    noteWarningClosed(before);
+    expect(readShared(s).warnAt).toBe(WARN_MS);
+  } finally {
+    setSystemTime();
+  }
 });
