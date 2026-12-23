@@ -8,7 +8,7 @@ import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
 import { markdownCopiesHeader, surfaceOn } from "../lib/agentswitches";
 import { entries, entriesPage, languages, publishedEntry, searchEntries, siteKeyHeader, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
-import { cacheTagsHeader, coverCacheTags, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
+import { cacheTagsHeader, entryImageCacheTags, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { staticBlogPages, staticTermPages } from "../lib/archives";
 import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib/fallback";
 import { isStaticOutput } from "../lib/mode";
@@ -147,7 +147,7 @@ if (resolution.kind === "search") {
   Astro.locals.entryAIUsage = entry.seo.ai_usage;
   if (!surfaceOn(settings, "markdown_copies")) Astro.response.headers.set(markdownCopiesHeader, "off");
 } else if (archive) {
-  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader([...termCacheTags(archive.term, archive.translations), ...coverCacheTags(archive.entries)]));
+  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader([...termCacheTags(archive.term, archive.translations), ...entryImageCacheTags(archive.entries)]));
 } else if (resolution.kind === "blog") {
   const borrowedFrom = fallbackLanguage(resolution.lang, "post", langs, settings);
   Astro.response.headers.set(
@@ -155,7 +155,7 @@ if (resolution.kind === "search") {
     cacheTagsHeader([
       ...listCacheTags("post", resolution.lang),
       ...(borrowedFrom ? [`list:post:${borrowedFrom}`] : []),
-      ...coverCacheTags(posts),
+      ...entryImageCacheTags(posts),
     ]),
   );
 } else {

@@ -208,11 +208,14 @@ test('editing a section loaded without a key keeps the key it was given on load,
 });
 
 test('a section with no string key is never taken for one that survives', () => {
-  const state = stateOf([keylessCta('One')]);
-  const at = sectionsIn(state.doc)[0];
-  if (!at) throw new Error('no section');
-  const { _key, ...unkeyed } = at.block;
-  expect(guardedRemoval(updateSection(state, at.pos, unkeyed))).toBe(at.pos);
+  let state = stateOf([keylessCta('One'), keylessCta('Two')]);
+  for (const { pos, block } of sectionsIn(state.doc)) {
+    const { _key, ...unkeyed } = block;
+    state = state.apply(updateSection(state, pos, unkeyed));
+  }
+  const [first] = sectionsIn(state.doc);
+  if (!first) throw new Error('no section');
+  expect(guardedRemoval(state.tr.delete(first.pos, first.pos + first.node.nodeSize))).toBe(first.pos);
 });
 
 test('sections made after load carry a string key: added, duplicated and restored', () => {
