@@ -49,7 +49,7 @@ export async function startRenderer(entry: string, options: { cwd: string; env: 
       if (child.exitCode === null && !child.signalCode) child.kill();
       if (!output.includes("EADDRINUSE")) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(output.trim() ? `${message}\n${output.trim()}` : message);
+        throw new Error(output.trim() ? `${message}\n${output.trim()}` : message, { cause: error });
       }
     }
   }
