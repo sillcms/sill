@@ -32,6 +32,8 @@ const (
 	OIDCBindingCookieName = "cms_oidc_binding"
 
 	oidcHTTPTimeout = 10 * time.Second
+
+	googleIssuer = "https://accounts.google.com"
 )
 
 var (
@@ -317,6 +319,9 @@ type oidcClaims struct {
 	Email         string `json:"email"`
 	EmailVerified any    `json:"email_verified"`
 	Name          string `json:"name"`
+	// HostedDomain is Google's hd claim: the Google Workspace organization the
+	// account belongs to, absent for a personal account.
+	HostedDomain string `json:"hd"`
 }
 
 // emailVerified accepts the claim as a JSON boolean or as the string "true",
@@ -434,6 +439,23 @@ type oidcIdentity struct {
 	claims                 oidcClaims
 }
 
+// oidcDomainAllowed reports whether the domain rule admits id. Google verifies
+// a personal account's work address once and keeps vouching for it after the
+// person leaves, so outside Gmail an address counts only with the hosted
+// domain claim. The claim need not equal the email's domain, because an
+// organization can own several.
+// https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
+func oidcDomainAllowed(allowed []string, id oidcIdentity) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	_, domain, _ := strings.Cut(id.email, "@")
+	if !slices.Contains(allowed, domain) {
+		return false
+	}
+	return id.issuer != googleIssuer || domain == "gmail.com" || domain == "googlemail.com" || id.claims.HostedDomain != ""
+}
+
 // signInWithOIDC signs id in. With an inviteID the sign-in accepts that
 // invite instead of finding an account under the policy.
 func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdentity, inviteID *uuid.UUID, inviteHash []byte, meta LoginMetadata) (LoginResult, error) {
@@ -445,8 +467,7 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 	if err != nil {
 		return LoginResult{}, err
 	}
-	_, domain, _ := strings.Cut(email, "@")
-	if len(policy.AllowedDomains) > 0 && !slices.Contains(policy.AllowedDomains, domain) {
+	if !oidcDomainAllowed(policy.AllowedDomains, id) {
 		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedDomain}
 	}
 	locked, err := lockedOut(ctx, s.pool, email, meta.ClientKey)
@@ -529,7 +550,8 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 // deactivated one. A known identity signs in to its account. Otherwise an
 // account with the same email is linked only when the policy trusts the
 // provider's verified emails, since a provider that does not own the mailbox
-// could otherwise take the account over. Without an account, one is created
+// could otherwise take the account over. An administrator's account is never
+// linked by email, whatever the policy. Without an account, one is created
 // unless the policy is invite-only.
 //
 // The user's row is locked before the identity row is touched, the order
@@ -568,13 +590,17 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
 		}
 		var active bool
+		var role string
 		err := tx.QueryRow(ctx, `UPDATE users SET email_managed_by = $2, updated_at = now() WHERE id = $1
-			RETURNING deactivated_at IS NULL`, userID, provider).Scan(&active)
+			RETURNING deactivated_at IS NULL, role`, userID, provider).Scan(&active, &role)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && !active {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 		}
 		if err != nil {
 			return uuid.Nil, err
+		}
+		if Role(role) == RoleAdministrator {
+			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
 		}
 	case errors.Is(err, pgx.ErrNoRows):
 		if policy.InviteOnly {

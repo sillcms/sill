@@ -3461,7 +3461,7 @@ export interface paths {
         };
         /**
          * The provider's redirect back: verifies the sign-in and starts a session
-         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable.
+         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable, invite_email_mismatch, invite_unavailable. cancelled means the provider answered access_denied; any other provider error is failed.
          */
         get: operations["finishOIDCSignIn"];
         put?: never;
@@ -6293,7 +6293,7 @@ export interface components {
             default_role: "editor" | "author" | "contributor";
             /** @description Only existing accounts may sign in; none are created. */
             invite_only: boolean;
-            /** @description A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes. */
+            /** @description A verified provider email may sign in to an existing account with that email, except an administrator's. Turn on only for a provider that owns the domain's mailboxes. */
             link_verified_email: boolean;
         };
         OIDCSettings: {
@@ -6308,7 +6308,7 @@ export interface components {
             default_role: "editor" | "author" | "contributor";
             /** @description Only existing accounts may sign in; none are created. */
             invite_only: boolean;
-            /** @description A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes. */
+            /** @description A verified provider email may sign in to an existing account with that email, except an administrator's. Turn on only for a provider that owns the domain's mailboxes. */
             link_verified_email: boolean;
             /** Format: date-time */
             updated_at: string;
