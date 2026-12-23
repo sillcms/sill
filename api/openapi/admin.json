@@ -6637,7 +6637,7 @@
         "tags": [
           "settings"
         ],
-        "description": "Fetches fixed public paths (robots.txt, llms.txt, AGENTS.md, a few pages and others) from the configured SITE_URL and scores 15 checks that need only HTTP. A redirect to another host is not followed. In production a SITE_URL that is or resolves to a private, loopback or link-local address is refused with 422. One run is allowed per minute for the whole site; a second answers 429 with Retry-After, and a refused address does not use the minute. A SITE_URL that is empty, not http(s), or carries credentials, a query or a fragment is refused with 409. The result is kept in memory until the API restarts. scripts/agent-readiness.sh stays the full scan; its ard-catalog check is not ported.",
+        "description": "Fetches fixed public paths (robots.txt, llms.txt, AGENTS.md, a few pages and others) from the configured SITE_URL and scores 15 checks that need only HTTP. A redirect to another host is not followed. In production a SITE_URL that is or resolves to a private, loopback or link-local address is refused with 422. One run is allowed per minute for the whole site; a second answers 429 with Retry-After, and an address refused with 422 uses the minute too. A SITE_URL that is empty, not http(s), or carries credentials, a query or a fragment is refused with 409, which does not use it. The result and the minute are kept in the memory of one API process until it restarts, so one process is assumed. scripts/agent-readiness.sh stays the full scan; its ard-catalog check is not ported.",
         "responses": {
           "200": {
             "description": "OK",
