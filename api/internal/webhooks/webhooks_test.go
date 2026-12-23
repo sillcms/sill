@@ -313,8 +313,12 @@ func TestDeliveryHasNoURLForATypeWithoutPages(t *testing.T) {
 	if _, err := entries.SetStatus(t.Context(), entry.ID, "published"); err != nil {
 		t.Fatal(err)
 	}
-	if got := deliveries(t, pool); len(got) != 1 || got[0].Payload["url"] != "" {
-		t.Errorf("deliveries = %+v, want one with an empty url", got)
+	got := deliveries(t, pool)
+	if len(got) != 1 {
+		t.Fatalf("queued %d deliveries, want 1", len(got))
+	}
+	if url := got[0].Payload["url"]; url != "" {
+		t.Errorf("url of an entry without a page = %q, want none", url)
 	}
 }
 
