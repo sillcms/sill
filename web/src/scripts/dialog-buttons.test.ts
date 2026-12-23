@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runDialogCommand, supportsInvokers, syncDialogButtons } from "./dialog-buttons";
+import { installDialogStateSync, runDialogCommand, supportsInvokers, syncDialogButtons } from "./dialog-buttons";
 
 function fakeDialog(open: boolean) {
   const calls: string[] = [];
@@ -44,7 +44,36 @@ test("the fallback keeps only the opening button's expanded state with its dialo
   expect(open.attributes.get("aria-expanded")).toBe("false");
 });
 
-test("the fallback stays out of the way where invoker commands work", () => {
+test("dialog open and close events update the opener's expanded state", () => {
+  const attributes = new Map([
+    ["commandfor", "menu"],
+    ["command", "show-modal"],
+  ]);
+  const button = {
+    getAttribute: (name: string) => attributes.get(name) ?? null,
+    setAttribute: (name: string, value: string) => void attributes.set(name, value),
+  };
+  const listeners = new Map<string, () => void>();
+  const dialog = {
+    id: "menu",
+    open: false,
+    addEventListener(type: "close" | "toggle", listener: () => void) {
+      listeners.set(type, listener);
+    },
+  };
+  installDialogStateSync([button], dialog);
+  expect(attributes.get("aria-expanded")).toBe("false");
+
+  dialog.open = true;
+  listeners.get("toggle")?.();
+  expect(attributes.get("aria-expanded")).toBe("true");
+
+  dialog.open = false;
+  listeners.get("close")?.();
+  expect(attributes.get("aria-expanded")).toBe("false");
+});
+
+test("invoker support is detected on the button prototype", () => {
   expect(supportsInvokers({ commandForElement: null })).toBe(true);
   expect(supportsInvokers({})).toBe(false);
 });

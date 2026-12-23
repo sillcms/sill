@@ -5,10 +5,11 @@ ten posts and two pages modelled on the WordPress theme unit test (long titles, 
 without a featured image, a post without content, several categories and tags, an empty category
 and tag, and a page), plus the header and footer menus. The text was written for this demo.
 
-It stops without changing anything when the site already has an entry or a menu. To run it again,
-or on a site with content, add `--existing-content`: it then reuses the objects it finds by
-filename or slug, publishes the matching entries that are drafts, and overwrites the main and
-footer menus.
+It stops without changing anything when the site already has an entry or a menu. Without
+`--existing-content` it only creates new objects; if a conflicting one appears after that check,
+it stops instead of reusing or overwriting it. To run it again, or on a site with content, add
+`--existing-content`: it then reuses the objects it finds by filename or slug, publishes the
+matching entries that are drafts, and overwrites the main and footer menus.
 
 ```sh
 CMS_API_URL=http://127.0.0.1:8795 CMS_ADMIN_TOKEN=<token> bun scripts/tt5-demo/seed.ts

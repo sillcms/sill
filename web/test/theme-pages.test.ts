@@ -83,11 +83,16 @@ test("every theme offers its search form as a WebMCP tool with a labelled input 
   }
 }, 60_000);
 
-test("Twenty Twenty-Five's phone menu is a named modal dialog opened and closed by its buttons", async () => {
+test("Twenty Twenty-Five's phone menu is plain HTML first and a named modal dialog when enhanced", async () => {
   const html = await page("twentytwentyfive", "/search/");
+  const fallback = html.match(/<details[^>]*class="tt5-nav-overlay".*?<\/details>/s)?.[0] ?? "";
+  expect(fallback).toMatch(/^<details[^>]* data-dialog-fallback="tt5-menu"/);
+  expect(fallback).toContain("<summary");
+  expect(fallback).toContain('<nav class="tt5-nav-panel" aria-label="Primary navigation">');
+
   const dialog = html.match(/<dialog[^>]*id="tt5-menu".*?<\/dialog>/s)?.[0] ?? "";
   expect(dialog).toMatch(/^<dialog[^>]* aria-label="Menu"/);
   expect(dialog).toContain('<nav class="tt5-wide tt5-nav-panel"');
   expect(dialog).toMatch(/<button[^>]* commandfor="tt5-menu" command="close"[^>]* autofocus/);
-  expect(html.replace(dialog, "")).toMatch(/<button[^>]* commandfor="tt5-menu" command="show-modal"[^>]* aria-controls="tt5-menu"[^>]* aria-expanded="false"/);
+  expect(html.replace(dialog, "")).toMatch(/<button[^>]* commandfor="tt5-menu" command="show-modal"[^>]* aria-controls="tt5-menu"[^>]* aria-expanded="false"[^>]* hidden/);
 }, 60_000);

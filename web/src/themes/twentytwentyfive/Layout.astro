@@ -60,7 +60,21 @@ const footerLinks = navLinks(footerMenu, []);
         <nav class="tt5-nav" aria-label="Primary navigation">
           <MenuList links={headerLinks} />
         </nav>
-        <button class="tt5-menu-button tt5-menu-open" type="button" commandfor="tt5-menu" command="show-modal" aria-controls="tt5-menu" aria-expanded="false">
+        <details class="tt5-nav-overlay" data-dialog-fallback="tt5-menu">
+          <summary class="tt5-menu-button">
+            <span class="visually-hidden">Menu</span>
+            <svg class="tt5-icon-open" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
+              <path d="M5 9h14M5 15h14" fill="none" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+            <svg class="tt5-icon-close" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
+              <path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+          </summary>
+          <nav class="tt5-nav-panel" aria-label="Primary navigation">
+            <MenuList links={headerLinks} />
+          </nav>
+        </details>
+        <button class="tt5-menu-button tt5-menu-open" type="button" commandfor="tt5-menu" command="show-modal" aria-controls="tt5-menu" aria-expanded="false" hidden>
           <span class="visually-hidden">Menu</span>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
             <path d="M5 9h14M5 15h14" fill="none" stroke="currentColor" stroke-width="1.5" />

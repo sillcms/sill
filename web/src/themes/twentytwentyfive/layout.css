@@ -238,8 +238,47 @@
     display: none;
   }
 
-  /* The phone menu: a modal dialog, so the browser handles Escape, focus and
-     the page behind it, and no page scroll has to be locked by hand. */
+  .tt5-menu-open[hidden],
+  .tt5-nav-overlay[hidden] {
+    display: none;
+  }
+
+  .tt5-nav-overlay {
+    display: none;
+  }
+
+  .tt5-nav-overlay summary {
+    position: relative;
+    z-index: 21;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .tt5-nav-overlay summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .tt5-icon-close,
+  .tt5-nav-overlay[open] .tt5-icon-open {
+    display: none;
+  }
+
+  .tt5-nav-overlay[open] .tt5-icon-close {
+    display: block;
+  }
+
+  .tt5-nav-overlay .tt5-nav-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    overflow-y: auto;
+    background: var(--color-bg);
+    padding: calc(var(--tt5-space-30) + 4rem) var(--tt5-space-50) var(--tt5-space-50);
+  }
+
+  /* The phone menu opens as a modal dialog where script is available, so the
+     browser handles Escape, focus and the page behind it. The details element
+     above is the same menu where script is not. */
   .tt5-menu {
     inline-size: 100%;
     max-inline-size: none;
@@ -281,6 +320,10 @@
 
     .tt5-menu-open {
       display: grid;
+    }
+
+    .tt5-nav-overlay {
+      display: block;
     }
   }
 

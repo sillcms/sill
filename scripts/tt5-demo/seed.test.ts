@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-type Handler = (request: Request) => Response | undefined;
+type Handler = (request: Request) => Response | undefined | Promise<Response | undefined>;
 const servers: { stop: (force: boolean) => void }[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.stop(true);
@@ -12,11 +12,11 @@ function cms(content: { entries?: unknown[]; menus?: unknown[] }, override: Hand
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch(request) {
+    async fetch(request) {
       const url = new URL(request.url);
       const path = url.pathname.replace("/api/v1/admin", "");
       requests.push(`${request.method} ${path}`);
-      const answer = override(request);
+      const answer = await override(request);
       if (answer) return answer;
       if (request.method === "GET") {
         const all = path === "/entries" ? content.entries : path === "/menus" ? content.menus : [];
@@ -59,11 +59,72 @@ test("a site that has only a menu is left alone", async () => {
 test("an empty site is seeded, and --existing-content reuses what is there", async () => {
   const empty = cms({});
   expect(await seed(empty.url)).toMatchObject({ code: 0, stderr: "" });
-  expect(empty.writes()).toContain("PUT /menus/main/en");
+  expect(empty.writes()).toContain("POST /menus/main/en");
+  expect(empty.writes()).not.toContain("PUT /menus/main/en");
 
   const site = cms({ entries: [homeDraft] });
   expect((await seed(site.url, "--existing-content")).code).toBe(0);
   expect(site.writes()).toContain("POST /entries/draft-1/status");
+  expect(site.writes()).toContain("PUT /menus/main/en");
+});
+
+test("an unexpected list shape stops before the first write", async () => {
+  for (const endpoint of ["/entries", "/menus"]) {
+    const site = cms({}, (request) => {
+      const path = new URL(request.url).pathname.replace("/api/v1/admin", "");
+      if (request.method === "GET" && path === endpoint) return Response.json({ data: { items: [] } });
+    });
+    const run = await seed(site.url);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("unexpected response shape");
+    expect(site.writes()).toEqual([]);
+  }
+
+  for (const endpoint of ["/media", "/terms", "/entries"]) {
+    const site = cms({}, (request) => {
+      const path = new URL(request.url).pathname.replace("/api/v1/admin", "");
+      if (request.method === "GET" && path === endpoint) return Response.json({});
+    });
+    const run = await seed(site.url, "--existing-content");
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("unexpected response shape");
+    expect(site.writes()).toEqual([]);
+  }
+});
+
+test("an entry that appears after the guard is not reused or published", async () => {
+  const site = cms({}, async (request) => {
+    const url = new URL(request.url);
+    const path = url.pathname.replace("/api/v1/admin", "");
+    if (request.method === "GET" && path === "/entries" && url.searchParams.get("lang") === "en") {
+      return Response.json({ data: Number(url.searchParams.get("offset") ?? 0) === 0 ? [homeDraft] : [] });
+    }
+    if (request.method === "POST" && path === "/entries") {
+      const body: unknown = await request.json();
+      if (typeof body === "object" && body !== null && "slug" in body && body.slug === "home") {
+        return Response.json({ error: "conflict" }, { status: 409 });
+      }
+    }
+  });
+  const run = await seed(site.url);
+  expect(run.code).toBe(1);
+  expect(run.stderr).toContain("conflicting entry page/home already exists");
+  expect(run.stderr).toContain("--existing-content");
+  expect(site.writes()).not.toContain("POST /entries/draft-1/status");
+  expect(site.writes().some((line) => line.endsWith("/menus/main/en") || line.endsWith("/menus/footer/en"))).toBe(false);
+});
+
+test("a menu that appears after the guard is not overwritten", async () => {
+  const site = cms({}, (request) => {
+    const path = new URL(request.url).pathname.replace("/api/v1/admin", "");
+    if (request.method === "POST" && path === "/menus/main/en") return Response.json({ error: "conflict" }, { status: 409 });
+  });
+  const run = await seed(site.url);
+  expect(run.code).toBe(1);
+  expect(run.stderr).toContain("conflicting menu main/en already exists");
+  expect(site.writes()).not.toContain("PUT /menus/main/en");
+  expect(site.writes()).not.toContain("PUT /menus/footer/en");
+  expect(site.writes()).not.toContain("POST /menus/footer/en");
 });
 
 test("no request follows a redirect", async () => {

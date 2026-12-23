@@ -13,7 +13,7 @@ export function runDialogCommand(command: string | null, dialog: Pick<HTMLDialog
 
 type ButtonState = Pick<HTMLButtonElement, "getAttribute" | "setAttribute">;
 
-/** Keeps a show-modal button's expanded state with its dialog in the fallback. */
+/** Keeps a show-modal button's expanded state with its dialog. */
 export function syncDialogButtons(buttons: Iterable<ButtonState>, dialog: Pick<HTMLDialogElement, "id" | "open">) {
   for (const button of buttons) {
     if (button.getAttribute("commandfor") === dialog.id && button.getAttribute("command") === "show-modal") {
@@ -22,18 +22,47 @@ export function syncDialogButtons(buttons: Iterable<ButtonState>, dialog: Pick<H
   }
 }
 
+type DialogForSync = Pick<HTMLDialogElement, "id" | "open"> & {
+  addEventListener: (type: "close" | "toggle", listener: () => void) => void;
+};
+
+/** Syncs expanded state when a dialog opens or closes, however it was opened. */
+export function installDialogStateSync(buttons: Iterable<ButtonState>, dialog: DialogForSync) {
+  const sync = () => syncDialogButtons(buttons, dialog);
+  dialog.addEventListener("close", sync);
+  dialog.addEventListener("toggle", sync);
+  sync();
+  return sync;
+}
+
 export function initDialogButtons() {
-  if (supportsInvokers(HTMLButtonElement.prototype)) return;
-  const buttons = document.querySelectorAll("button[commandfor]");
+  const dialogElement = typeof HTMLDialogElement === "undefined" ? null : HTMLDialogElement;
+  if (!dialogElement) return;
+  const buttons = document.querySelectorAll<HTMLButtonElement>("button[commandfor]");
+  const fallbacks = new Map<string, HTMLElement>();
+  for (const fallback of document.querySelectorAll<HTMLElement>("[data-dialog-fallback]")) {
+    const id = fallback.getAttribute("data-dialog-fallback");
+    if (id) fallbacks.set(id, fallback);
+  }
+  const invokers = supportsInvokers(HTMLButtonElement.prototype);
+  const synced = new Set<HTMLDialogElement>();
   for (const button of buttons) {
     const dialog = document.getElementById(button.getAttribute("commandfor") ?? "");
-    if (!(dialog instanceof HTMLDialogElement)) continue;
+    if (!(dialog instanceof dialogElement)) continue;
+    const fallback = fallbacks.get(dialog.id);
+    if (fallback && button.getAttribute("command") === "show-modal") {
+      fallback.hidden = true;
+      button.hidden = false;
+    }
+    if (!synced.has(dialog)) {
+      installDialogStateSync(buttons, dialog);
+      synced.add(dialog);
+    }
+    if (invokers) continue;
     const sync = () => syncDialogButtons(buttons, dialog);
     button.addEventListener("click", () => {
       runDialogCommand(button.getAttribute("command"), dialog);
       sync();
     });
-    dialog.addEventListener("close", sync);
-    sync();
   }
 }
