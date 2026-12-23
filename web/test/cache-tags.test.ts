@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { freePort, waitForServer } from "./renderer-server";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -101,7 +102,7 @@ test("pages carry a media tag for every image they show, and a share image's ver
   if ((await new Promise<number | null>((resolve) => builder.on("close", resolve))) !== 0) throw new Error(`server build failed\n${log}`);
 
   for (const theme of ["starter", "business", "twentytwentyfive"]) {
-    const port = 20000 + Math.floor(Math.random() * 20000);
+    const port = await freePort();
     const renderer = spawn("node", [join(serverOut, "server", "entry.mjs")], {
       cwd: webRoot,
       env: { ...process.env, SITE_THEME: theme, HOST: "127.0.0.1", PORT: String(port), CMS_API_URL: apiURL, SITE_URL: "https://tags.test/" },
@@ -110,18 +111,12 @@ test("pages carry a media tag for every image they show, and a share image's ver
     const tags: Record<string, string[]> = {};
     const pages: Record<string, string> = {};
     try {
+      await waitForServer(`http://127.0.0.1:${port}/`, renderer);
       for (const path of ["/blog/", "/category/news/", "/blog/shared/"]) {
-        let response: Response | undefined;
-        for (let attempt = 0; attempt < 100 && !response; attempt++) {
-          try {
-            response = await fetch(`http://127.0.0.1:${port}${path}`);
-          } catch {
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
-        }
-        expect(response?.status).toBe(200);
-        tags[path] = (response?.headers.get("X-Cache-Tags") ?? "").split(",").map((tag) => tag.trim());
-        pages[path] = (await response?.text()) ?? "";
+        const response = await fetch(`http://127.0.0.1:${port}${path}`);
+        expect(response.status).toBe(200);
+        tags[path] = (response.headers.get("X-Cache-Tags") ?? "").split(",").map((tag) => tag.trim());
+        pages[path] = await response.text();
       }
     } finally {
       renderer.kill();

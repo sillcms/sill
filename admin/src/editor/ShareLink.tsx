@@ -3,23 +3,14 @@ import { useState } from 'react';
 import { formatDateTime } from '../format';
 import {
   type CreatedPreviewLink,
-  type PreviewLink,
   previewLinksQuery,
   revokePreviewLink,
   sharePreviewLink,
 } from '../preview';
+import { PreviewLinkList } from '../preview-link-list';
 import { showToast } from '../toast';
-import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Overlay';
-import { LoadError } from '../ui/Page';
-
-function statusLabel(link: PreviewLink): { tone: 'ok' | 'warn' | 'default'; label: string } {
-  if (link.status === 'active') return { tone: 'ok', label: 'On' };
-  if (link.status === 'expired') return { tone: 'warn', label: 'Expired' };
-  if (link.status === 'suspended') return { tone: 'warn', label: 'Paused' };
-  return { tone: 'default', label: 'Off' };
-}
 
 export function SharePreviewDialog({
   entryId,
@@ -33,7 +24,6 @@ export function SharePreviewDialog({
   const queryClient = useQueryClient();
   const links = useQuery({ ...previewLinksQuery(entryId), enabled: open });
   const [created, setCreated] = useState<CreatedPreviewLink | null>(null);
-  const [revoking, setRevoking] = useState<PreviewLink | null>(null);
   const share = useMutation({
     mutationFn: () => sharePreviewLink(entryId),
     gcTime: 0,
@@ -43,17 +33,6 @@ export function SharePreviewDialog({
     },
     meta: { errorMessage: 'Could not create the share link.' },
   });
-  const revoke = useMutation({
-    mutationFn: (link: PreviewLink) => revokePreviewLink(entryId, link.id),
-    onSuccess: () => {
-      showToast('Link turned off.');
-      void queryClient.invalidateQueries({ queryKey: previewLinksQuery(entryId).queryKey });
-    },
-    onSettled: () => setRevoking(null),
-    meta: { errorMessage: 'Could not turn off the link.' },
-  });
-  const active = links.data?.filter((l) => l.status === 'active') ?? [];
-  const inactive = links.data?.filter((l) => l.status !== 'active') ?? [];
 
   return (
     <Dialog
@@ -90,51 +69,12 @@ export function SharePreviewDialog({
           <p className="ui-help">Copy it now — it is not shown again. Expires {formatDateTime(created.expires_at)}.</p>
         </div>
       )}
-      {links.isError && !links.data ? (
-        <LoadError what="share links" onRetry={() => void links.refetch()} />
-      ) : links.isPending ? (
-        <span className="pg-skel" />
-      ) : active.length + inactive.length === 0 ? (
-        <p className="pg-empty">No share links yet.</p>
-      ) : (
-        <div className="ed-share-list">
-          {links.data.map((link) => {
-            const status = statusLabel(link);
-            return (
-              <div key={link.id} className="ed-share-row">
-                <div className="ed-share-info">
-                  <strong>
-                    Link <Badge tone={status.tone}>{status.label}</Badge>
-                  </strong>
-                  <small>
-                    Expires {formatDateTime(link.expires_at)} · Opened {link.open_count} {link.open_count === 1 ? 'time' : 'times'}
-                    {link.last_opened_at ? ` · last ${formatDateTime(link.last_opened_at)}` : ''}
-                    {link.status === 'suspended' && ' · Doesn’t open: the person who made it can no longer share this entry'}
-                  </small>
-                </div>
-                {(link.status === 'active' || link.status === 'suspended') && (
-                  <Button size="sm" disabled={revoke.isPending} onClick={() => setRevoking(link)}>Turn off…</Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-      <Dialog
-        open={revoking !== null}
-        onOpenChange={(open2) => !open2 && setRevoking(null)}
-        size="sm"
-        role="alertdialog"
-        title="Turn off this link?"
-        description="Anyone using it sees an error instead of the draft. This cannot be undone."
-        footer={
-          <>
-            <Button onClick={() => setRevoking(null)}>Keep it on</Button>
-            <Button variant="danger" disabled={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking)}>
-              Turn off
-            </Button>
-          </>
-        }
+      <PreviewLinkList
+        links={links}
+        revoke={(link) => revokePreviewLink(entryId, link.id)}
+        empty="No share links yet."
+        suspended="the person who made it can no longer share this entry"
+        revokeEffect="Anyone using it sees an error instead of the draft."
       />
     </Dialog>
   );

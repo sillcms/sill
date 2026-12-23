@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { EntryInput } from './entries';
 import { createEntrySaver } from './entry-saver';
 import { StaleVersionError } from './entry-save';
+import { sessionState } from './session-expiry';
 import { mustAt } from './test-utils';
 
 type Pending = { url: string; ifMatch: string | undefined; title: string; respond: (status: number, body: unknown) => void };
@@ -10,6 +11,7 @@ type Pending = { url: string; ifMatch: string | undefined; title: string; respon
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  sessionState.signedIn();
 });
 
 // A fetch whose answers the test sends, in any order it likes.
@@ -124,6 +126,18 @@ describe('createEntrySaver', () => {
     await tick();
     expect(saved.map((s) => s.sent)).toEqual(['one', 'two']);
     expect(net.requests.map((r) => r.ifMatch)).toEqual(['"1"', '"2"']);
+  });
+
+  test('a save asked for after the session ended sends nothing', async () => {
+    const net = manualFetch();
+    const { saver } = setup();
+
+    sessionState.end();
+    const done = saver.save(true);
+    await tick();
+    if (net.requests[0]) net.requests[0].respond(200, entry('one', 2));
+    await done;
+    expect(net.requests).toHaveLength(0);
   });
 
   test('a conflict drops the queued save and sends nothing more', async () => {

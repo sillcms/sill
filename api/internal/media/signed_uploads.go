@@ -89,6 +89,9 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 	// failure, the commit included, removes them again.
 	var pendingKey, finalKey string
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
+		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
+			return Item{}, err
+		}
 		var item Item
 		var status string
 		err := tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,status FROM media WHERE id=$1 FOR UPDATE`, id).

@@ -25,15 +25,15 @@ func PagedPath(base string, page int) string {
 	return base + archivePageSegment + strconv.Itoa(page) + "/"
 }
 
-func FirstPageAliasPath(base string) string {
-	return base + archivePageSegment + "1/"
-}
-
-// PagedPathPage reports the archive page number path represents under base:
-// 1 for base itself, or n for a page/<n>/ address the public renderer resolves
-// as a later archive page. The boolean is false for every other path,
-// including the renderer's page/1/ alias.
-func PagedPathPage(base, path string) (int, bool) {
+// ArchivePage reports the page number an archive at base answers path with, as
+// web/src/lib/resolve.ts reads it: 1 for base and for page/1/, which redirects
+// to base, and n for page/<n>/. A missing trailing slash counts as present,
+// because the site redirects to the address that has it. The boolean is false
+// for every other path. web/test/site-paths.json holds the shared cases.
+func ArchivePage(base, path string) (int, bool) {
+	if !strings.HasSuffix(path, "/") {
+		path += "/"
+	}
 	if path == base {
 		return 1, true
 	}
@@ -41,15 +41,18 @@ func PagedPathPage(base, path string) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	number, ok := strings.CutSuffix(rest, "/")
-	if !ok || len(number) > 6 {
-		return 0, false
-	}
+	number := strings.TrimSuffix(rest, "/")
 	page, err := strconv.Atoi(number)
-	if err != nil || PagedPath(base, page) != path {
+	if err != nil || page < 1 || len(number) > 6 || strconv.Itoa(page) != number {
 		return 0, false
 	}
 	return page, true
+}
+
+// ArchivePageExists reports whether an archive with published entries has the
+// given page. An empty archive still has its first page.
+func ArchivePageExists(page int, published int64) bool {
+	return page == 1 || page > 1 && int64(page) <= (published+ArchivePageSize-1)/ArchivePageSize
 }
 
 // FeedPath is the Go equivalent of web/src/lib/feed.ts feedPath.

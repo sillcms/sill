@@ -2,9 +2,9 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join, relative, sep } from "node:path";
-import { createServer as createProbeServer } from "node:net";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { getThemeKey, themes } from "../src/themes/index";
+import { freePort, waitForServer } from "./renderer-server";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -335,31 +335,6 @@ async function build(output: "server" | "static", outDir: string, apiURL: string
   if (status !== 0) {
     throw new Error(`${output} build failed for ${theme}\n${stdout}\n${stderr}`);
   }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createProbeServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  if (!address || typeof address === "string") throw new Error("no free port");
-  const port = address.port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
-
-async function waitForServer(url: string, child: { exitCode: number | null }): Promise<void> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (child.exitCode !== null) throw new Error(`renderer exited with ${child.exitCode}`);
-    try {
-      const response = await fetch(url);
-      if (response.status) return;
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw lastError instanceof Error ? lastError : new Error("renderer did not start");
 }
 
 let api: Server;
