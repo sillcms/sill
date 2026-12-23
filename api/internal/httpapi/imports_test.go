@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -278,11 +280,8 @@ func TestImportRoutesRequireTheCapability(t *testing.T) {
 	}
 }
 
-func TestImportStartedWithScopedTokenCreatesNoAccounts(t *testing.T) {
-	app, pool, driver := newImportApp(t)
-	adminID := testdb.User(t, pool, "administrator")
-	token := scopedToken(t, pool, adminID, auth.CapImportsManage)
-	wxr := `<?xml version="1.0" encoding="UTF-8" ?>
+// oneAuthorWXR exports one post and its author, who has a usable email address.
+const oneAuthorWXR = `<?xml version="1.0" encoding="UTF-8" ?>
 <rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:wp="http://wordpress.org/export/1.2/">
 <channel>
 	<title>Imported Site</title>
@@ -311,7 +310,11 @@ func TestImportStartedWithScopedTokenCreatesNoAccounts(t *testing.T) {
 </channel>
 </rss>`
 
-	status, body := uploadWXR(t, app, token, "site-export.xml", []byte(wxr))
+func TestImportStartedWithScopedTokenCreatesNoAccounts(t *testing.T) {
+	app, pool, driver := newImportApp(t)
+	adminID := testdb.User(t, pool, "administrator")
+	token := scopedToken(t, pool, adminID, auth.CapImportsManage)
+	status, body := uploadWXR(t, app, token, "site-export.xml", []byte(oneAuthorWXR))
 	if status != http.StatusAccepted {
 		t.Fatalf("upload status = %d body %s, want 202", status, body)
 	}
@@ -358,4 +361,133 @@ func TestImportStartedWithScopedTokenCreatesNoAccounts(t *testing.T) {
 		!strings.Contains(done.ImportReport.AccountFollowUp[0].Reason, "skipped") {
 		t.Fatalf("import report = %+v, want no created users and the skipped author reported", done.ImportReport)
 	}
+}
+
+// scannedAuthorImport uploads and scans oneAuthorWXR and returns the path that
+// starts its import.
+func scannedAuthorImport(t *testing.T, app *fiber.App, pool *pgxpool.Pool, driver storage.Driver, token string) string {
+	t.Helper()
+	status, body := uploadWXR(t, app, token, "site-export.xml", []byte(oneAuthorWXR))
+	if status != http.StatusAccepted {
+		t.Fatalf("upload status = %d body %s, want 202", status, body)
+	}
+	scan := dataOf[importer.Run](t, body)
+	if err := runImportScanJob(t, pool, driver, scan); err != nil {
+		t.Fatalf("scan job: %v", err)
+	}
+	return "/api/v1/admin/imports/wordpress/runs/" + scan.ID.String() + "/import"
+}
+
+// checkAuthorAccount fails unless the finished run created the exported
+// author's account, or created none and listed the author for follow-up.
+func checkAuthorAccount(t *testing.T, app *fiber.App, pool *pgxpool.Pool, runID uuid.UUID, created bool) {
+	t.Helper()
+	want := 0
+	if created {
+		want = 1
+	}
+	var accounts int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM users WHERE email = 'wxrwriter@example.com'`).Scan(&accounts); err != nil {
+		t.Fatal(err)
+	}
+	if accounts != want {
+		t.Errorf("author accounts = %d, want %d", accounts, want)
+	}
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/imports/wordpress/runs/"+runID.String(), adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("get run status = %d body %s, want 200", status, body)
+	}
+	report := dataOf[importer.Run](t, body).ImportReport
+	if report == nil {
+		t.Fatal("finished run has no import report")
+	}
+	if report.UsersCreated != want || len(report.AccountFollowUp) != 1 ||
+		report.AccountFollowUp[0].Email != "wxrwriter@example.com" ||
+		strings.Contains(report.AccountFollowUp[0].Reason, "skipped") == created {
+		t.Errorf("users created = %d, follow-up = %+v, want %d created and the author listed", report.UsersCreated, report.AccountFollowUp, want)
+	}
+}
+
+func TestImportStartedAgainWithOtherCredentialKeepsTheDecision(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		scopedFirst  bool
+		wantAccounts bool
+	}{
+		{"scoped token, then administrator", true, false},
+		{"administrator, then scoped token", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, pool, driver := newImportApp(t)
+			first, second := adminToken, scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapImportsManage)
+			if tc.scopedFirst {
+				first, second = second, first
+			}
+			startURL := scannedAuthorImport(t, app, pool, driver, first)
+			var ids []uuid.UUID
+			for _, token := range []string{first, second} {
+				status, body := request(t, app, http.MethodPost, startURL, token, "")
+				if status != http.StatusAccepted {
+					t.Fatalf("start status = %d body %s, want 202", status, body)
+				}
+				run := dataOf[importer.Run](t, body)
+				ids = append(ids, run.ID)
+				var stored bool
+				if err := pool.QueryRow(t.Context(), `SELECT create_accounts FROM wordpress_import_runs WHERE id = $1`, run.ID).Scan(&stored); err != nil {
+					t.Fatal(err)
+				}
+				if stored != tc.wantAccounts {
+					t.Fatalf("start %d: stored decision = %v, want %v", len(ids), stored, tc.wantAccounts)
+				}
+			}
+			if ids[0] != ids[1] {
+				t.Fatalf("second start returned run %s, want %s", ids[1], ids[0])
+			}
+			if err := runImportExecuteJob(t, pool, driver, importer.Run{ID: ids[0]}); err != nil {
+				t.Fatalf("execute job: %v", err)
+			}
+			checkAuthorAccount(t, app, pool, ids[0], tc.wantAccounts)
+		})
+	}
+}
+
+// TestImportFromBeforeAccountDecisionCreatesNoAccountsOnRetry upgrades a
+// database holding an unfinished import that has no stored account decision.
+func TestImportFromBeforeAccountDecisionCreatesNoAccountsOnRetry(t *testing.T) {
+	raw, err := os.ReadFile("../db/migrations/00117_wordpress_import_account_creation.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+	up = strings.Replace(up, "-- +goose Up", "", 1)
+
+	app, pool, driver := newImportApp(t)
+	token := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapImportsManage)
+	status, body := request(t, app, http.MethodPost, scannedAuthorImport(t, app, pool, driver, token), token, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("start status = %d body %s, want 202", status, body)
+	}
+	run := dataOf[importer.Run](t, body)
+	// t.Context is already cancelled when cleanups run.
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), up); err != nil {
+			t.Errorf("restore the column: %v", err)
+		}
+	})
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_runs SET status = 'failed' WHERE mode = 'import';
+		ALTER TABLE wordpress_import_runs DROP COLUMN create_accounts`); err != nil {
+		t.Fatalf("return to the schema without the column: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), up); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/imports/wordpress/runs/"+run.ID.String()+"/retry", token, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("retry status = %d body %s, want 202", status, body)
+	}
+	if err := runImportExecuteJob(t, pool, driver, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	checkAuthorAccount(t, app, pool, run.ID, false)
 }
