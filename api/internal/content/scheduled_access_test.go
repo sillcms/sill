@@ -1,0 +1,170 @@
+package content_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
+	"gocms/api/internal/releases"
+	"gocms/api/internal/terms"
+	"gocms/api/internal/testdb"
+)
+
+// scheduledForms are the ways an entry can be due to go live without another
+// decision.
+var scheduledForms = []string{"scheduled entry", "scheduled change", "scheduled release"}
+
+type scheduledFixture struct {
+	pool     *pgxpool.Pool
+	store    *content.Store
+	releases *releases.Store
+	terms    *terms.Store
+	// editor may publish anything; withdrawn is an editor whose publishing was
+	// withdrawn, so they may edit any entry and publish none. reviewer is a
+	// second editor, who took no part in the entry and so may decide its review.
+	editor, reviewer, withdrawn, author *auth.User
+}
+
+func newScheduledFixture(t *testing.T) scheduledFixture {
+	t.Helper()
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	f := scheduledFixture{
+		pool: pool, store: store, releases: releases.NewStore(pool, store), terms: terms.NewStore(pool, &testdb.Notifier{}),
+		editor:    &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor},
+		reviewer:  &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor},
+		withdrawn: &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor, PublishingWithdrawn: true},
+		author:    &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor},
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET can_publish = false WHERE id = $1`, f.withdrawn.ID); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f scheduledFixture) input(e content.Entry, title string) content.Input {
+	return content.Input{Type: e.Type, Slug: e.Slug, Lang: e.Lang, Title: title}
+}
+
+// entry makes an entry of the given form, in review and submitted by its
+// author, and schedules it when schedule is set.
+func (f scheduledFixture) entry(t *testing.T, form string, schedule bool) content.Entry {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := f.store.Create(ctx, content.Input{Type: "post", Slug: "due-" + uuid.NewString()[:8], Lang: "en", Title: "Reviewed"}, f.author)
+	must(err)
+	if form == "scheduled change" {
+		_, err = f.store.SetStatusAs(ctx, e.ID, "published", nil, f.editor)
+		must(err)
+		_, err = f.store.Save(ctx, e.ID, f.input(e, "Reviewed change"), f.author, content.SaveOptions{})
+		must(err)
+	}
+	_, err = f.store.SubmitForReview(ctx, e.ID, content.ReviewInput{}, f.author)
+	must(err)
+	at := time.Now().Add(time.Hour)
+	switch {
+	case form == "scheduled release":
+		r, err := f.releases.Create(ctx, "Launch", f.editor)
+		must(err)
+		_, _, err = f.releases.AddEntry(ctx, r.ID, e.ID, f.editor)
+		must(err)
+		if schedule {
+			_, err = f.releases.Schedule(ctx, r.ID, at, f.editor)
+			must(err)
+		}
+	case !schedule:
+	case form == "scheduled change":
+		_, err = f.store.ScheduleDraft(ctx, e.ID, at, f.editor)
+		must(err)
+	default:
+		_, err = f.store.SetStatusAs(ctx, e.ID, "scheduled", &at, f.editor)
+		must(err)
+	}
+	e, err = f.store.GetForEdit(ctx, e.ID)
+	must(err)
+	return e
+}
+
+func (f scheduledFixture) tag(t *testing.T) uuid.UUID {
+	t.Helper()
+	slug := "tag-" + uuid.NewString()[:8]
+	term, err := f.terms.Create(t.Context(), terms.Input{Taxonomy: "tag", Slug: slug, Lang: "en", Name: slug})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return term.ID
+}
+
+// bulk runs a bulk action on one entry and returns that entry's refusal.
+func (f scheduledFixture) bulk(t *testing.T, in content.BulkInput, e content.Entry, u *auth.User) error {
+	in.IDs = []uuid.UUID{e.ID}
+	results, err := f.store.Bulk(t.Context(), in, u)
+	if err != nil || results[0].OK {
+		return err
+	}
+	if results[0].Error == "forbidden" {
+		return content.ErrForbidden
+	}
+	return errors.New(results[0].Error)
+}
+
+
+// Whoever loses the entry while their status write waits for it is refused.
+func TestStatusIsDecidedOnTheLockedEntry(t *testing.T) {
+	f := newScheduledFixture(t)
+	for _, status := range []string{"scheduled", "published", "draft", "trash"} {
+		t.Run(status, func(t *testing.T) {
+			before := f.entry(t, "scheduled entry", true)
+			later := time.Now().Add(48 * time.Hour)
+			err := testdb.ChangeDuring(t, f.pool, func() error {
+				_, err := f.store.SetStatusAs(t.Context(), before.ID, status, &later, f.author)
+				return err
+			}, `UPDATE entries SET author_id = $2 WHERE id = $1`, before.ID, f.editor.ID)
+			if !errors.Is(err, content.ErrForbidden) {
+				t.Errorf("status %s after the reassignment = %v, want ErrForbidden", status, err)
+			}
+			after, err := f.store.Get(t.Context(), before.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Status != "scheduled" || !after.PublishAt.Equal(*before.PublishAt) {
+				t.Errorf("entry = %s at %v, want it still scheduled at %v", after.Status, after.PublishAt, before.PublishAt)
+			}
+		})
+	}
+}
+
+// requireStillDue fails unless the entry's schedule still matches its version.
+func (f scheduledFixture) requireStillDue(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	var due bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT e.status = 'scheduled'
+			OR EXISTS (SELECT 1 FROM entry_drafts d WHERE d.entry_id = e.id AND NOT d.needs_review AND d.scheduled_version = e.version)
+			OR EXISTS (SELECT 1 FROM release_entries r WHERE r.entry_id = e.id AND r.pinned_version = e.version)
+		FROM entries e WHERE e.id = $1`, id).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if !due {
+		t.Error("the schedule no longer matches the entry's version, so it would not go out")
+	}
+}
+
+func (f scheduledFixture) version(t *testing.T, id uuid.UUID) int {
+	t.Helper()
+	var v int
+	if err := f.pool.QueryRow(t.Context(), `SELECT version FROM entries WHERE id = $1`, id).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}

@@ -62,10 +62,9 @@ func (s *Store) Bulk(ctx context.Context, in BulkInput, u *auth.User) ([]BulkRes
 		if err := checkStatus(in.Status, in.PublishAt); err != nil {
 			return nil, err
 		}
-		allowed := func(before Entry) bool { return auth.CanPublishEntry(u, before.AuthorID) }
 		apply = func(id uuid.UUID) error {
 			// Bulk never overrides the approval gate.
-			_, err := s.setStatus(ctx, id, in.Status, in.PublishAt, u, allowed, false)
+			_, err := s.setStatus(ctx, id, in.Status, in.PublishAt, u, false)
 			return err
 		}
 	case BulkAddTag:

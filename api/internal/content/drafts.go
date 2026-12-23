@@ -268,11 +268,8 @@ func (s *Store) PublishDraftOverridingApproval(ctx context.Context, id uuid.UUID
 }
 
 func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User, override bool) (Entry, error) {
-	allowed := func(before Entry) bool {
-		return u == nil || auth.CanPublishEntry(u, before.AuthorID)
-	}
 	manageRedirects := u == nil || u.Has(auth.CapRedirectsManage)
-	return s.write(ctx, id, u, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, u, false, mayPublish(u), manageRedirects, func(tx pgx.Tx) (Entry, error) {
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err

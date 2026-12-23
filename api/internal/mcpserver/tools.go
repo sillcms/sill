@@ -458,13 +458,6 @@ func setEntryStatus(ctx context.Context, req *mcp.CallToolRequest, d Deps, rawID
 	if err != nil {
 		return content.Entry{}, err
 	}
-	current, err := d.Store.Get(ctx, id)
-	if err != nil {
-		return content.Entry{}, err
-	}
-	if !auth.CanPublishEntry(u, current.AuthorID) {
-		return content.Entry{}, errForbidden
-	}
 	if status != "published" {
 		return d.Store.SetStatusAs(ctx, id, status, nil, u)
 	}

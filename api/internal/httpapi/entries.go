@@ -315,14 +315,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		current, err := d.Store.Get(c.Context(), id)
-		if err != nil {
-			return err
-		}
 		u, _ := auth.UserFromContext(c)
-		if !auth.CanPublishEntry(u, current.AuthorID) {
-			return fiber.NewError(fiber.StatusForbidden, "forbidden")
-		}
 		var e content.Entry
 		switch {
 		case !body.OverrideApproval:

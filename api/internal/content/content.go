@@ -766,7 +766,8 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 // SetStatusAs publishes, schedules, unpublishes or trashes an entry. u is
 // recorded as the editor of a working draft that taking the entry off the
 // public site folds into it, and of the source change that flags its
-// translations. It does not check u's permissions. While the site requires
+// translations. It is ErrForbidden when u may not publish the entry; a nil u is
+// an internal caller. While the site requires
 // approval, publishing or scheduling an entry without an approval of its
 // current version fails with ErrApprovalRequired. Publishing an entry that is
 // already published puts nothing new live, so it needs no approval and leaves
@@ -775,7 +776,7 @@ func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, pu
 	if err := checkStatus(status, publishAt); err != nil {
 		return Entry{}, err
 	}
-	return s.setStatus(ctx, id, status, publishAt, u, nil, false)
+	return s.setStatus(ctx, id, status, publishAt, u, false)
 }
 
 // PublishOverridingApproval publishes the entry as SetStatusAs does, but
@@ -788,7 +789,7 @@ func (s *Store) PublishOverridingApproval(ctx context.Context, id uuid.UUID, u *
 	if u == nil || u.Role != auth.RoleAdministrator {
 		return Entry{}, ErrForbidden
 	}
-	return s.setStatus(ctx, id, "published", nil, u, nil, true)
+	return s.setStatus(ctx, id, "published", nil, u, true)
 }
 
 func checkStatus(status string, publishAt *time.Time) error {
@@ -804,16 +805,14 @@ func checkStatus(status string, publishAt *time.Time) error {
 	return nil
 }
 
-// setStatus is SetStatusAs after checkStatus, with allowed checked as write
-// checks it. override publishes without a current approval, as
-// PublishOverridingApproval describes.
-func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User,
-	allowed func(before Entry) bool, override bool) (Entry, error) {
+// setStatus is SetStatusAs after checkStatus. override publishes without a
+// current approval, as PublishOverridingApproval describes.
+func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User, override bool) (Entry, error) {
 	var userID *uuid.UUID
 	if u != nil {
 		userID = &u.ID
 	}
-	return s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, u, false, mayPublish(u), false, func(tx pgx.Tx) (Entry, error) {
 		// write holds the row locked, so this is the status the change starts from.
 		var was string
 		if err := tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&was); err != nil {
@@ -885,6 +884,12 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 		return ScanEntry(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+EntryCols, id))
 	})
 	return err
+}
+
+// mayPublish is the check write makes for a change that puts an entry on the
+// public site, takes it off or schedules it. A nil u is an internal caller.
+func mayPublish(u *auth.User) func(before Entry) bool {
+	return func(before Entry) bool { return u == nil || auth.CanPublishEntry(u, before.AuthorID) }
 }
 
 // write runs a change in a transaction and, when the entry was or now is
