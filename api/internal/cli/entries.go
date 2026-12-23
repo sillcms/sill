@@ -202,6 +202,7 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 func importEntries(ctx context.Context, store *content.Store, input io.Reader, dryRun bool) ([]content.ImportEntry, []string, error) {
 	reader := bufio.NewReader(input)
 	items := []content.ImportEntry{}
+	lines := map[uuid.UUID]int{}
 	for lineNumber := 1; ; lineNumber++ {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) != 0 {
@@ -209,10 +210,14 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			if len(bytes.TrimSpace(line)) == 0 {
 				err = errors.New("empty line")
 			}
+			if first, repeated := lines[item.SourceID]; err == nil && repeated && item.SourceID != uuid.Nil {
+				err = fmt.Errorf("the id is already used on line %d", first)
+			}
 			if err != nil {
 				return items, nil, fmt.Errorf("line %d: %w", lineNumber, err)
 			}
 			items = append(items, item)
+			lines[item.SourceID] = lineNumber
 		}
 		if errors.Is(readErr, io.EOF) {
 			if dryRun {

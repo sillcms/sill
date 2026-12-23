@@ -583,13 +583,22 @@ func (s *Store) SyncMediaFields(ctx context.Context) error {
 					keys = append(append(keys, f.Key), f.Was...)
 				}
 			}
-			tag, err := tx.Exec(ctx, `INSERT INTO media_field_keys (type, keys) VALUES ($1, $2)
-				ON CONFLICT (type) DO UPDATE SET keys = EXCLUDED.keys WHERE media_field_keys.keys <> EXCLUDED.keys`, t.Key, keys)
-			if err != nil {
+			var current bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media_field_keys WHERE type = $1 AND keys = $2)`, t.Key, keys).Scan(&current); err != nil {
 				return err
 			}
-			if tag.RowsAffected() == 0 {
+			if current {
 				continue
+			}
+			// A save in progress still records its uses by the old keys, and the
+			// refresh below cannot see its entry. So wait for running saves, and
+			// hold new ones until the keys are committed.
+			if _, err := tx.Exec(ctx, `LOCK TABLE entries, entry_drafts IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO media_field_keys (type, keys) VALUES ($1, $2)
+				ON CONFLICT (type) DO UPDATE SET keys = EXCLUDED.keys`, t.Key, keys); err != nil {
+				return err
 			}
 			for _, refresh := range []string{
 				`SELECT media_references_refresh_fields(id, false, type, fields) FROM entries WHERE type = $1 AND fields <> '{}'`,
