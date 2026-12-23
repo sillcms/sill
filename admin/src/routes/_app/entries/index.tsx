@@ -198,12 +198,15 @@ function EntriesPage() {
   const [picked, setSelected] = useState<string[]>([]);
   // A refetch can drop a picked entry from the list. Only rows on screen count
   // as selected, so a bulk action never reaches an entry nobody can see.
-  const selected = rows.filter((e) => picked.includes(e.id)).map((e) => e.id);
+  const pickedRows = rows.filter((e) => picked.includes(e.id));
+  const selected = pickedRows.map((e) => e.id);
+  // Forget the others, or an entry that comes back would be selected unasked.
+  if (!list.isPlaceholderData && selected.length < picked.length) setSelected(selected);
   const session = useQuery(sessionQuery);
   const canTag = session.data ? canPickTags(session.data) : false;
   const canReassign = session.data ? can(session.data, 'entries:edit_any') : false;
-  // The API refuses a bulk status change whole without one of these.
-  const canSetStatus = can(session.data, 'entries:publish_any') || can(session.data, 'entries:publish_own');
+  // In a mixed selection the API refuses the other entries one by one.
+  const canSetStatus = pickedRows.some((e) => session.data !== undefined && canPublish(e, session.data));
   useEffect(() => {
     if (!list.data || list.isPlaceholderData) return;
     const clamped = clampPage(search.page, list.data.total, perPage);

@@ -7,7 +7,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
-import type { BulkResult, Entry } from './entries';
+import { type BulkResult, type Entry, entryKeys } from './entries';
 import { Route as EntriesRoute } from './routes/_app/entries';
 import { ContentLanguage } from './shell/Shell';
 import { Toasts } from './Toasts';
@@ -121,7 +121,11 @@ async function mount() {
       </QueryClientProvider>,
     );
   });
-  return { host, unmount: () => act(async () => mounted.unmount()) };
+  return {
+    host,
+    refetch: () => act(() => client.invalidateQueries({ queryKey: entryKeys.lists() })),
+    unmount: () => act(async () => mounted.unmount()),
+  };
 }
 
 async function until(check: () => boolean, what: string) {
@@ -180,6 +184,42 @@ test('a refused entry that left the list is no longer selected', async () => {
     await click(button('Publish'));
     await until(() => server.sent.length === 2, 'the second bulk action');
     expect(server.sent[1]).toEqual(['e2']);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('an entry that left the list and came back is not selected again', async () => {
+  const server = backend('author', mine);
+  const page = await mount();
+  try {
+    await until(() => rowBox('Winter menu') !== undefined, 'the list');
+    await click(rowBox('Winter menu'));
+    await click(rowBox('Opening hours'));
+    server.rows = mine.slice(1);
+    await page.refetch();
+    await until(() => rowBox('Winter menu') === undefined, 'the list without the entry');
+    server.rows = mine;
+    await page.refetch();
+    await until(() => rowBox('Winter menu') !== undefined, 'the entry back in the list');
+    expect(bar()).toContain('1 selected');
+    await click(button('Move to trash'));
+    await until(() => server.sent.length === 1, 'the bulk action');
+    expect(server.sent).toEqual([['e2']]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('the bulk bar offers a status change only when the user may publish a selected entry', async () => {
+  backend('author', [...mine, theirs]);
+  const page = await mount();
+  try {
+    await until(() => rowBox('Summer menu') !== undefined, 'the list');
+    await click(rowBox('Summer menu'));
+    expect(bar()).toBe('1 selectedClear');
+    await click(rowBox('Winter menu'));
+    expect(bar()).toBe('2 selectedPublishMove to trashClear');
   } finally {
     await page.unmount();
   }
