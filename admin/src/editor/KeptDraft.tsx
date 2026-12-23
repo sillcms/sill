@@ -4,7 +4,7 @@ import type { Entry } from '../entries';
 import { useSessionState } from '../SessionDialogs';
 import { Button } from '../ui/Button';
 import { type CommentDrafts, commentDrafts } from './comment-drafts';
-import { browserStorage, type DraftInput, planRestore, readDraft, removeDraft, saveDraft, typedSince, withoutFields } from './draft-store';
+import { browserStorage, DRAFT_TTL_MS, type DraftInput, planRestore, readDraft, removeDraft, saveDraft, typedSince, withoutFields } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 
 export type Unsaved = { base: EntryFormValues; baseVersion: number | undefined; values: EntryFormValues | null };
@@ -70,6 +70,18 @@ export function RestoreDraftNotice({
   useEffect(() => {
     if (!kept) removeDraft(browserStorage(), userId, entry.id);
   }, [kept, userId, entry.id]);
+  useEffect(() => {
+    if (!draft) return;
+    const timer = setTimeout(
+      () => {
+        // Reading removes an expired copy, and leaves a newer one alone.
+        readDraft(browserStorage(), userId, entry.id);
+        setOpen(false);
+      },
+      draft.savedAt + DRAFT_TTL_MS + 1 - Date.now(),
+    );
+    return () => clearTimeout(timer);
+  }, [draft, userId, entry.id]);
   if (!draft || !kept || !open) return null;
 
   const close = () => {
@@ -78,6 +90,8 @@ export function RestoreDraftNotice({
   };
   const named = [...new Set([...kept.conflicts, ...asked])];
   const restore = (replace: boolean) => {
+    // A computer that slept past the deadline has not run the timer yet.
+    if (Date.now() - draft.savedAt > DRAFT_TTL_MS) return close();
     const typed = typedSince(opened, current(form, entry), kept.replaceNewer);
     if (kept.comments && commentDrafts.typedOver(entry.id, kept.comments)) typed.push(COMMENTS);
     if (typed.some((label) => !named.includes(label))) return setAsked(typed);

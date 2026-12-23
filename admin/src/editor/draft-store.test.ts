@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff, planRestore, pruneDrafts, readDraft, removeDraft, saveDraft } from './draft-store';
+import { changedFields, clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff, planRestore, pruneDrafts, readDraft, removeDraft, saveDraft } from './draft-store';
 import { BlockedStorage, FullStorage } from '../storage-fakes';
 import type { Profile } from '../api';
 import type { EntryFormValues } from './form';
@@ -135,6 +135,35 @@ test('a draft made at the revision still saved has no conflicts', () => {
   const plan = planRestore(values, draftOf({ baseVersion: 4 }), 4);
   expect(plan?.conflicts).toEqual([]);
   expect(plan?.keepNewer).toEqual({ title: 'My title' });
+});
+
+test('a stored draft with a missing or wrong field is not offered, and pruning drops it', () => {
+  const s = storage();
+  const good = { savedAt: now, base: values, values: edited };
+  const { slug: _slug, ...noSlug } = edited;
+  const bad: unknown[] = [
+    { ...good, values: noSlug },
+    { ...good, base: { ...values, seo: {} } },
+    { ...good, values: { ...edited, body: ['text'] } },
+    { ...good, comments: {} },
+  ];
+  for (const draft of bad) {
+    s.setItem('sill.draft.u1.e1', JSON.stringify(draft));
+    expect(readDraft(s, 'u1', 'e1', now)).toBeNull();
+    pruneDrafts(s, u1, now);
+    expect(s.length).toBe(0);
+  }
+  // Rules the form checks at save do not apply: an emptied title is still an edit.
+  s.setItem('sill.draft.u1.e1', JSON.stringify({ ...good, values: { ...edited, title: '' } }));
+  expect(readDraft(s, 'u1', 'e1', now)?.values.title).toBe('');
+});
+
+test('a translation status is a change only when it differs, an emptied one included', () => {
+  const done: EntryFormValues = { ...values, translation_status: 'done' };
+  expect(draftDiff(done, done)).toEqual([]);
+  expect(draftDiff(done, values)).toEqual(['Translation status changed']);
+  expect(changedFields(done, done)).toEqual([]);
+  expect(changedFields(values, done)).toEqual(['translation_status']);
 });
 
 test("viewing as another user keeps the administrator's own drafts", () => {

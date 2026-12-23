@@ -1,12 +1,12 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useForm } from 'react-hook-form';
 import type { Entry } from '../entries';
 import { type CommentDrafts, commentDrafts } from './comment-drafts';
-import { clearAllDrafts, type DraftInput, saveDraft } from './draft-store';
+import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, readDraft, saveDraft } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 import { applyRestore, RestoreDraftNotice } from './KeptDraft';
 
@@ -34,12 +34,13 @@ afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
   clearAllDrafts(localStorage);
   commentDrafts.clearAll();
+  setSystemTime();
 });
 
-async function mount(extra: Partial<DraftInput> = {}) {
+async function mount(extra: Partial<DraftInput> = {}, savedAt = Date.now()) {
   // Kept at version 1: only the title changed.
   const base = formValues(entry);
-  saveDraft(localStorage, 'u1', 'e1', { base, baseVersion: 1, values: { ...base, title: 'My title' }, ...extra });
+  saveDraft(localStorage, 'u1', 'e1', { base, baseVersion: 1, values: { ...base, title: 'My title' }, ...extra }, savedAt);
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -152,4 +153,26 @@ test('a reply typed while the notice was open is kept, with the other kept repli
   expect(m.comments()).toBeNull();
   await press(m, 'Restore, keep the newer Comment text');
   expect(m.comments()).toEqual({ replies: { t1: 'Typed since', t2: 'Kept two' } });
+});
+
+test('kept comment text alone is handed back', async () => {
+  const m = await mount({ values: formValues(entry), comments: { replies: { t1: 'Kept one' } } });
+  await press(m, 'Restore');
+  expect(m.comments()).toEqual({ replies: { t1: 'Kept one' } });
+});
+
+test('Restore pressed after the draft passed its day restores nothing', async () => {
+  const m = await mount();
+  setSystemTime(Date.now() + DRAFT_TTL_MS + 1000);
+  await press(m, 'Restore');
+  expect(m.values().title).toBe('Winter menu');
+  expect(m.host.textContent).toBe('');
+});
+
+test('an open notice goes away when its draft passes a day', async () => {
+  const m = await mount({}, Date.now() - DRAFT_TTL_MS + 150);
+  expect(m.button('Restore')).toBeDefined();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 250)));
+  expect(m.host.textContent).toBe('');
+  expect(readDraft(localStorage, 'u1', 'e1')).toBeNull();
 });

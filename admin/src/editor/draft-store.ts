@@ -1,4 +1,6 @@
+import { z } from 'zod';
 import type { Profile } from '../api';
+import type { PTObject } from '../pt/convert';
 import type { CommentDrafts } from './comment-drafts';
 import type { EntryFormValues } from './form';
 
@@ -125,13 +127,41 @@ export function clearAllDrafts(storage: Storage | null) {
   }
 }
 
-function isForm(v: unknown): v is EntryFormValues {
-  return !!v && typeof v === 'object' && typeof Reflect.get(v, 'title') === 'string';
-}
+const aiChoice = z.enum(['follow', 'allow', 'block']);
+// The shape of EntryFormSchema without its rules: a kept title may be empty or
+// too long, and is still worth offering.
+const FormShape: z.ZodType<EntryFormValues> = z.object({
+  title: z.string(),
+  slug: z.string(),
+  body: z.array(z.custom<PTObject>((v) => typeof v === 'object' && v !== null && typeof Reflect.get(v, '_type') === 'string')),
+  seo: z.object({
+    title: z.string(),
+    description: z.string(),
+    canonical: z.string(),
+    robots: z.string(),
+    og_image: z.string(),
+    ai_usage: z.object({ search: aiChoice, ai_input: aiChoice, ai_train: aiChoice }),
+  }),
+  translation_status: z.enum(['', 'in_progress', 'needs_review', 'done']),
+  cover_media_id: z.string().nullable(),
+});
+const DraftShape = z.object({
+  savedAt: z.number(),
+  baseVersion: z.number().optional(),
+  base: FormShape,
+  values: FormShape,
+  comments: z
+    .object({
+      thread: z
+        .object({ anchor: z.object({ block_id: z.string(), quote: z.string(), start: z.number(), end: z.number() }), body: z.string() })
+        .optional(),
+      replies: z.record(z.string(), z.string()),
+    })
+    .optional(),
+});
 
 function isDraft(v: unknown): v is StoredDraft {
-  if (!v || typeof v !== 'object') return false;
-  return typeof Reflect.get(v, 'savedAt') === 'number' && isForm(Reflect.get(v, 'values')) && isForm(Reflect.get(v, 'base'));
+  return DraftShape.safeParse(v).success;
 }
 
 const clip = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
@@ -150,7 +180,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 // The fields the editor changed since base.
 export function changedFields(base: EntryFormValues, values: EntryFormValues): Field[] {
-  return FIELDS.filter((f) => (f === 'translation_status' ? !!values[f] : !same(base[f], values[f])));
+  return FIELDS.filter((f) => !same(base[f], values[f]));
 }
 
 // One line per changed part, short enough to read before choosing.
@@ -161,7 +191,7 @@ export function draftDiff(saved: EntryFormValues, draft: EntryFormValues): strin
   if (!same(saved.body, draft.body)) lines.push('Body text changed');
   if (!same(saved.seo, draft.seo)) lines.push('Search and sharing settings changed');
   if (saved.cover_media_id !== draft.cover_media_id) lines.push('Cover image changed');
-  if (draft.translation_status) lines.push('Translation status changed');
+  if (saved.translation_status !== draft.translation_status) lines.push('Translation status changed');
   return lines;
 }
 

@@ -1,6 +1,3 @@
-// Session timing shared by every tab of this browser through localStorage, so
-// the expiry warning shows in all of them and closes in all of them.
-
 export const WARN_MS = 5 * 60_000;
 const KEY = 'sill.session';
 

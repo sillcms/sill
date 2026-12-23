@@ -285,7 +285,8 @@ export function EntryEditor({
         // The sent values become the saved state; text typed during the request
         // stays dirty and goes with the next save.
         reset(values, { keepValues: true });
-        baseRef.current = values;
+        // A stored status is no longer an edit: the form holds only a picked one.
+        baseRef.current = { ...values, translation_status: '' };
         // A sent status is now stored; left in the form it would go out with
         // every later save.
         if (values.translation_status && getValues('translation_status') === values.translation_status) {

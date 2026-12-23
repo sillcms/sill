@@ -32,7 +32,7 @@ function AppShell() {
   );
   return (
     <Shell user={user}>
-      {/* A new key after signing in again remounts the page with fresh data. */}
+      {/* Remounting is what makes an open editor offer the edits it kept. */}
       <Outlet key={signIns} />
       <SessionWatch />
     </Shell>

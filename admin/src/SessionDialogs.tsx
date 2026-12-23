@@ -29,9 +29,6 @@ async function afterSignIn(queryClient: ReturnType<typeof useQueryClient>, route
   if (sessionState.signedIn()) await router.invalidate();
 }
 
-// Watches the session every second in every tab: warns five minutes before it
-// ends, opens the sign-in dialog once it has, and follows a sign-in or
-// sign-out in another tab.
 export function SessionWatch() {
   const queryClient = useQueryClient();
   const router = useRouter();
