@@ -33,14 +33,14 @@ func TestGlobalsListIsPaged(t *testing.T) {
 		t.Fatalf("insert globals: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO globals (key, label, type, public, "values")
-		VALUES ('zzpage_hidden', 'zz page 0 hidden', 'text', false, '{}'::jsonb)`); err != nil {
+		VALUES ('zzpage_0hidden', 'zz page hidden', 'text', false, '{}'::jsonb)`); err != nil {
 		t.Fatalf("insert hidden global: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM globals WHERE key LIKE 'zzpage\_%'`) })
 	var hiddenPosition, publicRows int
 	if err := pool.QueryRow(ctx, `WITH ordered AS (
-		SELECT key, (row_number() OVER (ORDER BY lower(label), key))::int AS position FROM globals
-	) SELECT position FROM ordered WHERE key = 'zzpage_hidden'`).Scan(&hiddenPosition); err != nil {
+		SELECT key, (row_number() OVER (ORDER BY key))::int AS position FROM globals
+	) SELECT position FROM ordered WHERE key = 'zzpage_0hidden'`).Scan(&hiddenPosition); err != nil {
 		t.Fatalf("locate hidden fixture: %v", err)
 	}
 	if hiddenPosition > 100 {
@@ -65,6 +65,7 @@ func TestGlobalsListIsPaged(t *testing.T) {
 	if len(page) != 100 {
 		t.Fatalf("clamped list length at offset zero = %d, want the maximum 100", len(page))
 	}
+	adminPage := page
 
 	// The hidden row sorts inside the first 100 rows; filtering it after LIMIT
 	// would leave an editor's page short and shift the rows OFFSET counts.
@@ -73,7 +74,7 @@ func TestGlobalsListIsPaged(t *testing.T) {
 		t.Fatalf("editor list status = %d body %s, want 200", status, raw)
 	}
 	page = decodeData[[]globals.Global](t, raw)
-	if len(page) != 100 || strings.Contains(string(raw), "zzpage_hidden") {
+	if len(page) != 100 || strings.Contains(string(raw), "zzpage_0hidden") {
 		t.Fatalf("editor first page length = %d body %s, want 100 public rows without the hidden one", len(page), raw)
 	}
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=100&offset=100", editor, nil)
@@ -86,8 +87,27 @@ func TestGlobalsListIsPaged(t *testing.T) {
 	}
 
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=1&offset=1", admin, nil)
-	if status != fiber.StatusOK || len(decodeData[[]globals.Global](t, raw)) != 1 {
-		t.Fatalf("limit 1 offset 1 status = %d body %s, want one row", status, raw)
+	if status != fiber.StatusOK {
+		t.Fatalf("limit 1 offset 1 status = %d body %s, want 200", status, raw)
+	}
+	if one := decodeData[[]globals.Global](t, raw); len(one) != 1 || one[0].ID != adminPage[1].ID {
+		t.Fatalf("limit 1 offset 1 = %s, want only the second global %s", raw, adminPage[1].Key)
+	}
+
+	// Paging after a key keeps its place when that global and an earlier one
+	// are deleted between two pages; an offset would skip two rows here.
+	if _, err := pool.Exec(ctx, `DELETE FROM globals WHERE id = ANY($1)`, []uuid.UUID{adminPage[97].ID, adminPage[98].ID}); err != nil {
+		t.Fatalf("delete between pages: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=1&after="+adminPage[98].Key, admin, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("after a deleted key status = %d body %s, want 200", status, raw)
+	}
+	if one := decodeData[[]globals.Global](t, raw); len(one) != 1 || one[0].ID != adminPage[99].ID {
+		t.Fatalf("after a deleted key = %s, want only the next global %s", raw, adminPage[99].Key)
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?after=%00", admin, nil); status != fiber.StatusUnprocessableEntity {
+		t.Fatalf("after with a NUL byte status = %d body %s, want 422", status, raw)
 	}
 }
 

@@ -2377,7 +2377,7 @@ export interface paths {
         };
         /**
          * List globals
-         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals. The list is paged: limit defaults to 50 and is clamped to 100.
+         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals. The list is in key order and paged: limit defaults to 50 and is clamped to 100. To read it all, pass the last key received as after until a page comes back short; unlike an offset, this skips no global when one is deleted in between.
          */
         get: operations["listGlobals"];
         put?: never;
@@ -11961,6 +11961,8 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Return only globals whose key sorts after this one; empty starts at the first */
+                after?: string;
             };
             header?: never;
             path?: never;
@@ -11981,6 +11983,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

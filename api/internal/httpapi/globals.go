@@ -18,7 +18,7 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, err := d.Globals.List(c.Context(), limit, offset, seesHiddenGlobals(c))
+		list, err := d.Globals.List(c.Context(), c.Query("after"), limit, offset, seesHiddenGlobals(c))
 		if err != nil {
 			return err
 		}

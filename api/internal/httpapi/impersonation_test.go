@@ -212,7 +212,7 @@ func TestAccountWritesRefusedWhileImpersonating(t *testing.T) {
 		t.Fatalf("start = %d, want 201", r.StatusCode)
 	}
 
-	prefixes := []string{"/api/v1/admin/session", "/api/v1/admin/security", "/api/v1/admin/tokens", "/api/v1/admin/oauth/grants"}
+	prefixes := []string{"/api/v1/admin/session", "/api/v1/admin/sessions", "/api/v1/admin/security", "/api/v1/admin/tokens", "/api/v1/admin/oauth/grants"}
 	sensitive := func(path string) bool {
 		for _, prefix := range prefixes {
 			if path == prefix || strings.HasPrefix(path, prefix+"/") {

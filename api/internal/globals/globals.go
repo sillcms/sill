@@ -122,15 +122,21 @@ func scan(row pgx.Row) (Global, error) {
 	return g, err
 }
 
-// List returns globals ordered by label. Hidden rows are included only when
+// List returns the globals whose key sorts after the given one, in key order;
+// an empty after starts at the first. Keys never change, so a caller that
+// passes the last key it got misses no row when others are deleted or
+// relabeled between its calls. Hidden rows are included only when
 // includeHidden is true, so limit and offset count the rows the caller may
 // receive.
-func (s *Store) List(ctx context.Context, limit, offset int, includeHidden bool) ([]Global, error) {
+func (s *Store) List(ctx context.Context, after string, limit, offset int, includeHidden bool) ([]Global, error) {
+	if after != "" && !keyPattern.MatchString(after) {
+		return nil, ValidationError{Msg: "after must be a global's key", Field: "after"}
+	}
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+cols+` FROM globals WHERE $3::boolean OR public ORDER BY lower(label), key LIMIT $1 OFFSET $2`,
-		min(limit, 100), max(offset, 0), includeHidden)
+	rows, err := s.pool.Query(ctx, `SELECT `+cols+` FROM globals WHERE ($3::boolean OR public) AND key > $4 ORDER BY key LIMIT $1 OFFSET $2`,
+		min(limit, 100), max(offset, 0), includeHidden, after)
 	if err != nil {
 		return nil, err
 	}

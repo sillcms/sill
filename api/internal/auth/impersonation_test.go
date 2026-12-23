@@ -199,6 +199,16 @@ func TestStartImpersonationRechecksTheSession(t *testing.T) {
 		}
 	})
 
+	t.Run("second factor pending", func(t *testing.T) {
+		admin, sess, editor := setup(t)
+		if _, err := pool.Exec(ctx, `UPDATE admin_sessions SET second_factor_state = 'pending_verification' WHERE id = $1`, sess.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.StartImpersonation(ctx, &admin, sess.ID, editor.ID, "check"); !errors.Is(err, auth.ErrInvalidToken) {
+			t.Fatalf("err = %v, want ErrInvalidToken", err)
+		}
+	})
+
 	t.Run("administrator deactivated", func(t *testing.T) {
 		admin, sess, editor := setup(t)
 		if _, err := pool.Exec(ctx, `UPDATE users SET deactivated_at = now() WHERE id = $1`, admin.ID); err != nil {

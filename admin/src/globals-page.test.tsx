@@ -1,13 +1,13 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { type Profile, sessionQuery } from './api';
 import { type AdminLanguage, languagesQuery } from './languages';
 import { Route as GlobalsRoute } from './routes/_app/settings/globals';
-import { fetchGlobals, type Global, pickerValue, globalsQuery, textToValue, valueToText } from './globals';
+import { type Global, pickerValue, globalsQuery, textToValue, valueToText } from './globals';
 
 function profile(role: Profile['role']): Profile {
   return {
@@ -73,15 +73,62 @@ test('the picker value falls back to the default language only when the entry la
   expect(pickerValue(global('phone', { values: { fr: '555 0100' } }), entry, fallback)).toBeNull();
 });
 
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const numbered = (count: number) => Array.from({ length: count }, (_, index) => global(`g${String(index).padStart(3, '0')}`));
+
+// Runs the globals query against answer and returns the keys it lists and how
+// many requests it took. The cap turns an endless loop into a failure.
+async function listedKeys(answer: (query: URLSearchParams) => Global[]): Promise<{ keys: string[]; requests: number }> {
+  let requests = 0;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      requests += 1;
+      if (requests > 5) throw new Error('the globals query keeps asking for pages');
+      return Response.json({ data: answer(new URL(String(input), 'http://admin.test').searchParams) });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const list = await new QueryClient({ defaultOptions: { queries: { retry: false } } }).fetchQuery(globalsQuery);
+  return { keys: list.map((g) => g.key), requests };
+}
+
+// The paging of GET /globals: rows in key order after `after`, then `offset`.
+function pageOf(rows: Global[], query: URLSearchParams): Global[] {
+  const offset = Number(query.get('offset') ?? 0);
+  return rows.filter((row) => row.key > (query.get('after') ?? '')).slice(offset, offset + Number(query.get('limit')));
+}
+
 test('the globals query reads every page instead of losing fields after the first hundred', async () => {
-  const rows = Array.from({ length: 101 }, (_, index) => global(`g${index}`));
-  const offsets: number[] = [];
-  const fetched = await fetchGlobals(async (offset) => {
-    offsets.push(offset);
-    return rows.slice(offset, offset + 100);
+  const rows = numbered(101);
+  const listed = await listedKeys((query) => pageOf(rows, query));
+  expect(listed).toEqual({ keys: rows.map((g) => g.key), requests: 2 });
+});
+
+test('a global deleted between two pages does not hide another one', async () => {
+  const rows = numbered(101);
+  const { keys } = await listedKeys((query) => {
+    const page = pageOf(rows, query);
+    if (rows.length === 101) rows.shift();
+    return page;
   });
-  expect(offsets).toEqual([0, 100]);
-  expect(fetched.map((g) => g.key)).toEqual(rows.map((g) => g.key));
+  expect(keys).toContain('g100');
+});
+
+test('the globals query ends against a server that ignores paging', async () => {
+  for (const count of [100, 150]) {
+    const rows = numbered(count);
+    const listed = await listedKeys(() => rows);
+    expect(listed).toEqual({ keys: rows.map((g) => g.key), requests: 2 });
+  }
+});
+
+test('the globals query lists by label, whatever order the pages come in', async () => {
+  const { keys } = await listedKeys(() => [global('a_key', { label: 'Phone' }), global('b_key', { label: 'address' })]);
+  expect(keys).toEqual(['b_key', 'a_key']);
 });
 
 test('the administrator sees each global with its default-language value', async () => {

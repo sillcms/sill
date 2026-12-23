@@ -22,23 +22,29 @@ export const globalKeys = {
   usage: (id: string) => ['globals', 'usage', id] as const,
 };
 
-// The API pages globals at 100 at most and sends no total, so the list reads
-// pages until a short one instead of silently dropping later fields.
-export const GLOBAL_PAGE = 100;
+const GLOBAL_PAGE = 100;
 
-export async function fetchGlobals(fetchPage: (offset: number) => Promise<Global[]>): Promise<Global[]> {
+// The API pages globals at 100 at most and sends no total. Reading on after the
+// last key instead of at an offset skips no row when one is deleted between two
+// pages. A server that does not know `after` sends the same rows again, so a
+// page with nothing new ends the list too.
+async function fetchGlobals(signal: AbortSignal): Promise<Global[]> {
   const byId = new Map<string, Global>();
-  for (let offset = 0; ; offset += GLOBAL_PAGE) {
-    const page = await fetchPage(offset);
+  for (let after = ''; ; ) {
+    const seen = byId.size;
+    const { data: page } = await api<{ data: Global[] }>(`/globals?limit=${GLOBAL_PAGE}&after=${after}`, { signal });
     for (const global of page) byId.set(global.id, global);
-    if (page.length < GLOBAL_PAGE) return [...byId.values()];
+    const last = page.at(-1);
+    if (!last || page.length < GLOBAL_PAGE || byId.size === seen) break;
+    after = last.key;
   }
+  return [...byId.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
 }
 
 // Readable by any editor, so the text editor's "Global value" picker can list them.
 export const globalsQuery = queryOptions({
   queryKey: globalKeys.list(),
-  queryFn: async ({ signal }) => fetchGlobals((offset) => api<{ data: Global[] }>(`/globals?limit=${GLOBAL_PAGE}&offset=${offset}`, { signal }).then((r) => r.data)),
+  queryFn: ({ signal }) => fetchGlobals(signal),
   staleTime: 60_000,
 });
 
