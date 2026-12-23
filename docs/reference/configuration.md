@@ -13,7 +13,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | Variable | Default | Meaning |
 |---|---|---|
 | `APP_ENV` | `production` | Application environment: `production` or `development`; production requires `SESSION_ENCRYPTION_KEY` |
-| `DATABASE_URL` | required | PostgreSQL connection string |
+| `DATABASE_URL` | required | PostgreSQL connection string. It also carries the pool size and session timeouts; see [Database connections](#database-connections) |
 | `TEST_DATABASE_URL` | none | Test database; tests skip cleanly without it |
 | `LISTEN_ADDR` | `:8795` | Admin JSON API listener |
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
@@ -110,3 +110,21 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 The public front door forwards `/oauth/*` and `/.well-known/oauth-*` to `CMS_API_URL` so the OAuth endpoints advertised under `SITE_URL` are reachable. If a deployment puts another reverse proxy in front of the processes instead, it must preserve these paths, cookies, authorization headers, request bodies, and repeated `Set-Cookie` response headers when routing them to the API listener.
 
 The renderer reads `SITE_URL`, `SITE_NAME`, `SITE_DESCRIPTION`, `SITE_LOGO_URL`, `SITE_NOINDEX`, `SITE_THEME`, `SITE_TWITTER` and `SITE_AI_*` both in server mode (the `web` service) and in static builds (run by the `api` service, which passes only an allow-list of exact names to the build). `docker-compose.yml` sets them once in `x-site-env` and gives that block to both services, so both modes render the same site.
+
+## Database connections
+
+Add these as query parameters to `DATABASE_URL`, for example `postgres://user:password@host:5432/cms?pool_max_conns=10&lock_timeout=5s`. The server and the `sill` CLI read them.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `pool_max_conns` | `20` | Most connections one process keeps open. Purge and event listeners, a running static build and a running backup each hold one for as long as they last, so a small pool leaves fewer for requests |
+| `pool_max_conn_idle_time` | `5m` | How long an unused connection stays open |
+| `pool_max_conn_lifetime_jitter` | `10m` | Random time added to a connection's one-hour lifetime, so the pool does not reconnect all at once |
+| `lock_timeout` | `10s` | A statement that waits longer than this for a lock fails |
+| `idle_in_transaction_session_timeout` | `60s` | PostgreSQL ends a session that leaves a transaction open without running a statement for this long |
+
+A timeout set on the database role, on the database or in `postgresql.conf` also replaces Sill's default. There is no general statement timeout; only search queries have one.
+
+The server applies migrations when it starts, with a 5-second `lock_timeout` unless you set your own. When several servers start together, one applies them while the others wait up to 5 minutes. A migration that can't get a table lock in time is rolled back, so queries waiting behind it can run, and is tried again. After 5 attempts the server exits with the error. A long-running query or an open transaction on the table is the usual cause; end it and start the server again.
+
+Connect directly to PostgreSQL, or through a pooler in session mode. A pooler in transaction mode, such as PgBouncer with `pool_mode=transaction`, does not work: cache purges use `LISTEN`, and migrations, static builds and backups hold session advisory locks. Setting `default_query_exec_mode=exec` does not change that.
