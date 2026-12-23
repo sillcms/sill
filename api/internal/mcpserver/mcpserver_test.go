@@ -297,6 +297,23 @@ func TestMissingAndBadTokensGetUnauthorizedBeforeMCP(t *testing.T) {
 	}
 }
 
+func TestEntryToolsRefuseABodyOverTheByteLimit(t *testing.T) {
+	server := newMCPTestServer(t)
+	token, _ := createToken(t, server.auth, auth.RoleAdministrator)
+	session := server.connect(t, token)
+	created := toolData[content.Entry](t, callTool(t, session, "create_entry", entryArguments(uniqueSlug("mcp-size"), "Small")))
+
+	args := entryArguments(uniqueSlug("mcp-size"), "Large")
+	args["body"] = []map[string]any{{"_type": "block", "children": []any{}, "pad": strings.Repeat("x", content.MaxBodyBytes)}}
+	if res := callTool(t, session, "create_entry", args); !res.IsError || !strings.Contains(toolText(t, res), "2 MiB") {
+		t.Fatalf("create_entry over the limit: isError %v, want an error naming 2 MiB", res.IsError)
+	}
+	args["id"] = created.ID.String()
+	if res := callTool(t, session, "update_entry", args); !res.IsError || !strings.Contains(toolText(t, res), "2 MiB") {
+		t.Fatalf("update_entry over the limit: isError %v, want an error naming 2 MiB", res.IsError)
+	}
+}
+
 func TestBodiesUpToTheAdminLimitAreAccepted(t *testing.T) {
 	server := newMCPTestServer(t)
 	token, _ := createToken(t, server.auth, auth.RoleAdministrator)

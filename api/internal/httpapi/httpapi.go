@@ -118,14 +118,6 @@ type Deps struct {
 	ReadinessLocal bool
 }
 
-// minUploadRate is the slowest upload, in bytes per second, that still fits
-// in the read deadline.
-const minUploadRate = 32 << 10
-
-func readTimeout(bodyLimit int) time.Duration {
-	return max(60*time.Second, time.Duration(bodyLimit/minUploadRate)*time.Second)
-}
-
 func New(d Deps) *fiber.App {
 	if d.Events == nil {
 		d.Events = adminevents.NewHub()
@@ -133,29 +125,20 @@ func New(d Deps) *fiber.App {
 	if d.LivePreviews == nil {
 		d.LivePreviews = livepreview.NewStore()
 	}
-	bodyLimit := 4 << 20
-	if d.MediaMaxBytes > 0 {
-		bodyLimit = int(d.MediaMaxBytes + 64<<10)
-	}
-	if wxrLimit := int(importMaxBytes(d) + 64<<10); wxrLimit > bodyLimit {
-		// WXR uploads share the one body limit with media, so the larger
-		// of the two caps it.
-		bodyLimit = wxrLimit
-	}
 	app := fiber.New(fiber.Config{
-		Immutable:    true, // fasthttp reuses buffers; keep strings valid after the handler
-		BodyLimit:    bodyLimit,
-		ErrorHandler: errorHandler,
-		// The read deadline covers the whole body, so it grows with the upload limit.
-		ReadTimeout:  readTimeout(bodyLimit),
-		WriteTimeout: 2 * time.Minute,
-		IdleTimeout:  60 * time.Second,
+		Immutable: true, // fasthttp reuses buffers; keep strings valid after the handler
+		BodyLimit: MaxRequestBody,
+		// Handlers start before the body is read, so an upload can be refused
+		// first; admitBody reads every other body.
+		StreamRequestBody: true,
+		ErrorHandler:      errorHandler,
+		ReadTimeout:       requestReadTimeout,
+		WriteTimeout:      2 * time.Minute,
+		IdleTimeout:       60 * time.Second,
 	})
 	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
-	if d.Backups != nil {
-		app.Use(restoreFence(d.Backups))
-	}
+	app.Use(admitBody(d))
 
 	if d.LogRequests {
 		app.Use(logging.RequestLogger())
@@ -175,7 +158,7 @@ func New(d Deps) *fiber.App {
 		Media:        d.Media,
 		Menus:        d.Menus,
 		Terms:        d.Terms,
-		MaxBodyBytes: int64(bodyLimit),
+		MaxBodyBytes: MaxRequestBody,
 	})))
 
 	app.Get("/api/v1/openapi.json", func(c fiber.Ctx) error {

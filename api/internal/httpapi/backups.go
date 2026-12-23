@@ -12,9 +12,13 @@ import (
 
 // restoreFence refuses every write while a restore runs, whatever the
 // caller signed in with; the restore would discard it. A write it admits
-// holds the restore back until the request ends.
+// holds the restore back until the request ends. Without a backup store it
+// lets everything through.
 func restoreFence(b *backups.Store) fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if b == nil {
+			return c.Next()
+		}
 		switch c.Method() {
 		case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
 			return c.Next()
