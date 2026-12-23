@@ -358,7 +358,7 @@ export interface paths {
         get: operations["getEntry"];
         /**
          * Update an entry
-         * @description Saves the entry if it is still at the version given in If-Match. The caller must be able to edit the entry, and to publish it while it is scheduled, since a scheduled entry goes live without another check. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status.
+         * @description Saves the entry if it is still at the version given in If-Match. The caller must be able to edit the entry, and also to publish it while it goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it). A save that changes nothing but translation_status needs only the right to edit. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status.
          */
         put: operations["updateEntry"];
         post?: never;
@@ -420,7 +420,7 @@ export interface paths {
         put?: never;
         /**
          * Mark a translation as up to date with its source
-         * @description Clears source_changed and keeps translation_status. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. An entry in the default language is a source, not a translation: 422. Does not take If-Match.
+         * @description Clears source_changed and keeps translation_status, the approval and any schedule. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. An entry in the default language is a source, not a translation: 422. Does not take If-Match.
          */
         post: operations["markTranslationUpToDate"];
         delete?: never;
@@ -514,7 +514,7 @@ export interface paths {
         put?: never;
         /**
          * Run one action on up to 100 entries
-         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403. Both refuse a scheduled entry the caller may not publish.
+         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403. Both refuse an entry that goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it) and that the caller may not publish.
          */
         post: operations["bulkEntries"];
         delete?: never;
@@ -554,7 +554,7 @@ export interface paths {
         put?: never;
         /**
          * Publish, schedule or unpublish an entry
-         * @description Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one.
+         * @description Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise.
          */
         post: operations["setEntryStatus"];
         delete?: never;
@@ -573,7 +573,7 @@ export interface paths {
         get?: never;
         /**
          * Set an entry's editor, reviewer and due date
-         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). Setting, changing or clearing the reviewer of an entry with an open review round (in review, changes requested or approved) returns it to draft, drops the decision and records who did it on the review.
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). While the entry goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it), a change that ends its review round also needs the right to publish it (403 otherwise). Setting, changing or clearing the reviewer of an entry with an open review round (in review, changes requested or approved) returns it to draft, drops the decision and records who did it on the review.
          */
         put: operations["assignEntry"];
         post?: never;
@@ -595,7 +595,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a user from an entry's editor and reviewer roles
-         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry. Removing the reviewer of an entry with an open review round returns it to draft, drops the decision and records who did it on the review.
+         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry, and to publish it when the removal ends the review round of an entry that goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it) (403 otherwise). Removing the reviewer of an entry with an open review round returns it to draft, drops the decision and records who did it on the review.
          */
         delete: operations["unassignEntry"];
         options?: never;
@@ -614,12 +614,12 @@ export interface paths {
         put?: never;
         /**
          * Send an entry for review
-         * @description Opens a review round on the entry, or on a published entry's working draft, replacing any earlier one. Needs permission to edit the entry. A given reviewer_id becomes the assignment's reviewer and must be a user who may edit the entry (422 on reviewer_id otherwise, and nothing changes).
+         * @description Opens a review round on the entry, or on a published entry's working draft, replacing any earlier one. Needs the same permission as saving the entry. A given reviewer_id becomes the assignment's reviewer and must be a user who may edit the entry (422 on reviewer_id otherwise, and nothing changes).
          */
         post: operations["submitEntryForReview"];
         /**
          * Withdraw an entry from review
-         * @description Returns the entry to draft. Only the user who submitted the round, while they can still reach the entry, or a user with entries:edit_any may (403 otherwise). 409 when no round is open.
+         * @description Returns the entry to draft. Only the user who submitted the round, while they can still reach the entry, or a user with entries:edit_any may (403 otherwise). While the entry goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it), they must also be able to publish it. 409 when no round is open.
          */
         delete: operations["withdrawEntryReview"];
         options?: never;
@@ -638,7 +638,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an entry in review
-         * @description Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read (version and terms_version on GET /entries/{id}); both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
+         * @description Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read (version and terms_version on GET /entries/{id}); both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). While the entry goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it), the reviewer must also be able to publish it (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
          */
         post: operations["approveEntryReview"];
         delete?: never;
@@ -2537,7 +2537,7 @@ export interface paths {
         put?: never;
         /**
          * Merge a term into another
-         * @description Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.
+         * @description Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Entries that are scheduled are moved too, and the change to their terms ends their approval. Both terms must use the same taxonomy and language.
          */
         post: operations["mergeTerm"];
         delete?: never;
@@ -2828,7 +2828,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user's role, publishing permission or both in one save
-         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft. A scoped or OAuth token gets 403.
+         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. When the user can no longer publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -2884,7 +2884,7 @@ export interface paths {
         put?: never;
         /**
          * Deactivate a user
-         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay; scheduled entries go back to draft. The last active administrator cannot be deactivated (422).
+         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay. What they wrote or scheduled stops: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422).
          */
         post: operations["deactivateUser"];
         delete?: never;
@@ -3390,7 +3390,7 @@ export interface paths {
         post?: never;
         /**
          * Discard an entry's working draft
-         * @description Deletes the working draft and bumps the version; the live entry is unchanged. Needs edit rights on the entry. 404 when the entry has no working draft.
+         * @description Deletes the working draft and bumps the version; the live entry is unchanged. Needs the same permission as saving the entry. 404 when the entry has no working draft.
          */
         delete: operations["discardEntryDraft"];
         options?: never;
