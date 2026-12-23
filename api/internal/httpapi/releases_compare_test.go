@@ -286,6 +286,47 @@ func TestReleaseLinkShowsOnlyWhatItsCreatorMayStillPreview(t *testing.T) {
 	}
 }
 
+func TestReleaseLinkStaysWithinTheScopesOfItsToken(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
+	_, otherUser := releaseUser(t, pool, auth.RoleAuthor)
+	suffix := uuid.NewString()[:8]
+	scoped := issue(t, auth.NewStore(pool), editorUser.ID, auth.NewToken{Name: "own only", Scopes: []string{
+		string(auth.CapEntriesRead), string(auth.CapEntriesEditOwn), string(auth.CapEntriesPublishOwn),
+	}})
+
+	own := createReleaseEntry(t, pool, editorUser, "post", "token-own-"+suffix, "Own draft")
+	foreign := createReleaseEntry(t, pool, otherUser, "post", "token-foreign-"+suffix, "Foreign draft")
+	release := releaseByPOST(t, app, editor.token, "Scoped release")
+	addToRelease(t, app, editor.token, release.ID, own.ID, http.StatusOK)
+	byToken := createReleaseLink(t, app, scoped, release.ID)
+	byEditor := createReleaseLink(t, app, editor.token, release.ID)
+	addToRelease(t, app, editor.token, release.ID, foreign.ID, http.StatusOK)
+
+	opened := func(link releaseLinkResponse) map[uuid.UUID]bool {
+		t.Helper()
+		return openedEntryIDs(t, mustStatus(t, http.StatusOK)(openReleaseLink(t, app, link.Token)))
+	}
+	if ids := opened(byToken); len(ids) != 1 || !ids[own.ID] {
+		t.Fatalf("scoped token's link shows %v, want only %s, which its scopes reach", ids, own.ID)
+	}
+	if ids := opened(byEditor); len(ids) != 2 {
+		t.Fatalf("editor's own link shows %v, want both entries", ids)
+	}
+
+	if status, raw := opsJSON(t, app, http.MethodDelete, releaseEntryURL(release.ID, own.ID, ""), editor.token, nil); status != http.StatusNoContent {
+		t.Fatalf("remove the own entry = %d %s", status, raw)
+	}
+	list := decodeData[[]previews.Link](t, mustStatus(t, http.StatusOK)(opsJSON(t, app, http.MethodGet,
+		"/api/v1/admin/releases/"+release.ID.String()+"/preview-links", editor.token, nil)))
+	if len(list) != 2 || list[0].Status != "active" || list[1].ID != byToken.ID || list[1].Status != "suspended" {
+		t.Fatalf("list = %+v, want the scoped token's link suspended and the editor's active", list)
+	}
+	if status, raw := openReleaseLink(t, app, byToken.Token); status != http.StatusNotFound {
+		t.Fatalf("open the suspended link = %d %s, want 404", status, raw)
+	}
+}
+
 func TestReleaseLinksCanBeListedAndTurnedOff(t *testing.T) {
 	app, pool, _ := releaseApp(t)
 	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
@@ -312,6 +353,12 @@ func TestReleaseLinksCanBeListedAndTurnedOff(t *testing.T) {
 		if l.ID == entryLink.ID {
 			t.Fatalf("the entry's link is in the release's list")
 		}
+	}
+
+	// An author, who is not the release's owner, sees only the link they made.
+	list = decodeData[[]previews.Link](t, mustStatus(t, http.StatusOK)(opsJSON(t, app, http.MethodGet, base, author.token, nil)))
+	if len(list) != 1 || list[0].ID != byAuthor.ID {
+		t.Fatalf("author's list = %+v, want only their own link", list)
 	}
 
 	// An author, who is not the release's owner, cannot turn off another's link.

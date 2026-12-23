@@ -15,6 +15,18 @@ type releaseInput struct {
 	Name string `json:"name"`
 }
 
+// manageableLinks returns whose links on the release the caller may list and
+// turn off: nil for everyone's, else the caller's own. ErrNotFound means there
+// is no such release.
+func manageableLinks(c fiber.Ctx, d Deps, releaseID uuid.UUID) (*uuid.UUID, error) {
+	u, _ := auth.UserFromContext(c)
+	manager, err := d.Releases.CanManageLinks(c.Context(), releaseID, u)
+	if err != nil || manager {
+		return nil, err
+	}
+	return &u.ID, nil
+}
+
 func registerReleaseRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/releases", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
@@ -177,7 +189,7 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err := d.Releases.CheckPreview(c.Context(), id, u); err != nil {
 			return err
 		}
-		link, token, err := d.Previews.CreateForRelease(c.Context(), id, u.ID, in.ExpiresAt)
+		link, token, err := d.Previews.CreateForRelease(c.Context(), id, u, in.ExpiresAt)
 		if err != nil {
 			return err
 		}
@@ -189,8 +201,8 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		u, _ := auth.UserFromContext(c)
-		if _, err := d.Releases.Get(c.Context(), id, u); err != nil {
+		only, err := manageableLinks(c, d, id)
+		if err != nil {
 			return err
 		}
 		limit, err := listLimit(c)
@@ -201,7 +213,7 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, err := d.Previews.ListForRelease(c.Context(), id, limit, opens)
+		list, err := d.Previews.ListForRelease(c.Context(), id, limit, only, opens)
 		if err != nil {
 			return err
 		}
@@ -216,15 +228,9 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		u, _ := auth.UserFromContext(c)
-		manager, err := d.Releases.CanManageLinks(c.Context(), id, u)
+		only, err := manageableLinks(c, d, id)
 		if err != nil {
 			return err
-		}
-		// Anyone else may turn off only the links they made.
-		var only *uuid.UUID
-		if !manager {
-			only = &u.ID
 		}
 		link, err := d.Previews.RevokeForRelease(c.Context(), id, linkID, only)
 		if err != nil {

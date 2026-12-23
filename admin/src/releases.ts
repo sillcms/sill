@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { can, type HasEditOwn, mayEditOwn } from './capabilities';
+import type { PreviewLink } from './preview';
 
 export type Release = components['schemas']['Release'];
 export type ReleaseEntry = components['schemas']['ReleaseEntry'];
@@ -30,6 +31,7 @@ export const releaseKeys = {
   list: (status: ReleaseFilter) => [...releaseKeys.lists(), { status }] as const,
   detail: (id: string) => [...releaseKeys.all, 'detail', id] as const,
   compare: (id: string, entryId: string) => [...releaseKeys.detail(id), 'compare', entryId] as const,
+  previewLinks: (id: string) => [...releaseKeys.detail(id), 'preview-links'] as const,
   forEntry: (entryId: string) => [...releaseKeys.all, 'entry', entryId] as const,
 };
 
@@ -78,6 +80,12 @@ export const compareQuery = (id: string, entryId: string) =>
       (await api<{ data: ReleaseComparison }>(`/releases/${id}/entries/${entryId}/compare`, { signal })).data,
   });
 
+export const releasePreviewLinksQuery = (id: string) =>
+  queryOptions({
+    queryKey: releaseKeys.previewLinks(id),
+    queryFn: async ({ signal }) => (await api<{ data: PreviewLink[] }>(`/releases/${id}/preview-links?limit=100`, { signal })).data,
+  });
+
 // The open and scheduled releases holding one entry: at most one.
 export const entryReleasesQuery = (entryId: string) =>
   queryOptions({
@@ -103,6 +111,8 @@ export const addToRelease = async (id: string, entryId: string) => {
 export const removeFromRelease = (id: string, entryId: string) => api<void>(`/releases/${id}/entries/${entryId}`, json('DELETE'));
 export const chooseVersion = async (id: string, entryId: string, use: 'latest' | 'pinned') =>
   (await api<{ data: Release }>(`/releases/${id}/entries/${entryId}`, json('PUT', { use }))).data;
+export const revokeReleasePreviewLink = (id: string, linkId: string) =>
+  api<{ data: PreviewLink }>(`/releases/${id}/preview-links/${linkId}`, json('DELETE'));
 // seen is the updated_at of the release the user is looking at: the API refuses
 // one that changed since.
 export const scheduleRelease = async (id: string, publishAt: string, seen: string) =>
@@ -150,7 +160,7 @@ export function mayChooseVersion(who: HasEditOwn, release: Pick<Release, 'status
   return mayChangeEntries(who, release) && mayEditOwn(who, stage);
 }
 
-// Renaming and deleting: the owner, or a user who may edit any entry.
+// Renaming, deleting, and seeing everyone's preview links: the owner, or a user who may edit any entry.
 export function mayManage(who: Who, release: Pick<Release, 'owner_id'>): boolean {
   return release.owner_id === who.id || can(who, 'entries:edit_any');
 }

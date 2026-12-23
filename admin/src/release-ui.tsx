@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { useId, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -7,7 +7,9 @@ import { sessionQuery } from './api';
 import { scheduleTimeZone } from './calendar';
 import { applyServerErrors } from './form-errors';
 import { siteQuery } from './nav';
-import { type ReleaseStatus, STATUS_WORDS } from './releases';
+import { can } from './capabilities';
+import { PreviewLinkList } from './preview-link-list';
+import { mayManage, type Release, releasePreviewLinksQuery, type ReleaseStatus, revokeReleasePreviewLink, STATUS_WORDS } from './releases';
 import { Badge, type BadgeTone } from './ui/Badge';
 import { Button } from './ui/Button';
 import { Field, FormAlert, Input } from './ui/Field';
@@ -95,6 +97,30 @@ export function ReleaseNameDialog({
 
 export function StatusBadge({ status }: { status: ReleaseStatus }) {
   return <Badge tone={TONES[status]}>{STATUS_WORDS[status]}</Badge>;
+}
+
+// Mirrors the API: the owner, or a user who may edit any entry, gets every
+// link; anyone else the links they made.
+export function ReleasePreviewLinksDialog({ release, onClose }: { release: Release; onClose: () => void }) {
+  const { data: me } = useSuspenseQuery(sessionQuery);
+  const links = useQuery(releasePreviewLinksQuery(release.id));
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="Preview links"
+      description={`Anyone with a link that is on can see the entries in ${release.name}, without signing in.${mayManage(me, release) ? '' : ' Only links you made are listed.'}`}
+      footer={<DialogClose><Button>Done</Button></DialogClose>}
+    >
+      <PreviewLinkList
+        links={links}
+        {...(can(me, 'entries:edit_own') && { revoke: (link) => revokeReleasePreviewLink(release.id, link.id) })}
+        empty="No preview links."
+        suspended="the person who made it can no longer share any entry in this release"
+        revokeEffect="Anyone using it sees an error instead of the release."
+      />
+    </Dialog>
+  );
 }
 
 // The zone releases are scheduled in, as for entries: the site's, the
