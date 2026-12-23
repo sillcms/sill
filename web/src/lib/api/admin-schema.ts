@@ -1738,7 +1738,7 @@ export interface paths {
         };
         /**
          * Check the public files agents read
-         * @description Requests a fixed list of public files (robots.txt, llms.txt, AGENTS.md, the API catalog and the sitemap index) from the configured SITE_URL and reports each one. on means the site answered 200; not_reachable means another status (a redirect is not followed and counts as another status) or no connection; error means the check failed another way, such as a timeout. Every value is unknown when SITE_URL is empty. Takes no input.
+         * @description Requests a fixed list of public files (robots.txt, llms.txt, AGENTS.md, the API catalog and the sitemap index) from the configured SITE_URL and reports each one. on means the site answered 200; not_reachable means another status (a redirect is not followed and counts as another status) or no connection; error means the check failed another way, such as a timeout. Every value is unknown when SITE_URL is empty. The answer is kept for 10 seconds and shared by every caller of the API process. Takes no input.
          */
         get: operations["getAgentReachability"];
         put?: never;

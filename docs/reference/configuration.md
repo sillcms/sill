@@ -18,7 +18,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `LISTEN_ADDR` | `:8795` | Admin JSON API listener |
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
 | `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
-| `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL |
+| `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL. It must have no query or fragment: the server refuses to start with one. Treat it as trusted: see [What the server fetches from `SITE_URL`](#what-the-server-fetches-from-site_url) |
 | `SITE_RENDER_MODE` | `live` | Public rendering mode, `live` or `static`, until an administrator saves the `render_mode` site setting |
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
 | `PUBLIC_SEARCH_RATE` | `60` | Public search requests the API accepts per client per minute (client keyed like `PUBLIC_API_RATE`); `0` means unlimited here (unlike `PUBLIC_API_RATE`, where `0` disables the API). Counted per API instance |
@@ -106,6 +106,10 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_TWITTER` | none | Optional X (Twitter) handle for the site, with or without `@`, rendered as `twitter:site` |
 
 `SITE_URL` is read once when each process starts. `/.well-known/ard.json` and `/.well-known/agent.json` use it for absolute URLs and are publicly cacheable for one hour, so changing `SITE_URL` requires a restart, and shared caches can keep the old origin for up to one hour.
+
+### What the server fetches from `SITE_URL`
+
+`SITE_URL` is operator configuration, and the API trusts it. For Settings → Agents, the API process itself requests fixed public files and published pages under `SITE_URL` (`GET /api/v1/admin/agents/reachability` and `/agents/preview`). It does not check where the address points, so a private or loopback `SITE_URL` is fetched too. Only set it to an address the API may reach. Nothing in a request to these routes can name another address.
 
 The public front door forwards `/oauth/*` and `/.well-known/oauth-*` to `CMS_API_URL` so the OAuth endpoints advertised under `SITE_URL` are reachable. If a deployment puts another reverse proxy in front of the processes instead, it must preserve these paths, cookies, authorization headers, request bodies, and repeated `Set-Cookie` response headers when routing them to the API listener.
 

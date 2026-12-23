@@ -474,9 +474,6 @@ func Load() (Config, error) {
 				if os.Getenv("SITE_URL") == "" {
 					return c, errors.New("SITE_URL is required when CDN_PURGE_MODE=urls")
 				}
-				if strings.ContainsAny(c.SiteURL, "?#") {
-					return c, errors.New("SITE_URL must have no query or fragment when CDN_PURGE_MODE=urls")
-				}
 			default:
 				return c, errors.New("CDN_PURGE_MODE must be tags or urls")
 			}
@@ -537,6 +534,10 @@ func Load() (Config, error) {
 	siteURL, err := url.Parse(c.SiteURL)
 	if err != nil || siteURL.Host == "" || (siteURL.Scheme != "http" && siteURL.Scheme != "https") {
 		return c, errors.New("SITE_URL must be an absolute http(s) URL")
+	}
+	// Page addresses are SITE_URL with a path appended, which would land in the query or fragment.
+	if strings.ContainsAny(c.SiteURL, "?#") {
+		return c, errors.New("SITE_URL must have no query or fragment")
 	}
 	if c.MCPPublicURL != "" {
 		mcpURL, err := url.Parse(c.MCPPublicURL)

@@ -28,6 +28,10 @@ const (
 	reachUnknown      = "unknown"
 	reachFanOut       = 3
 	reachBodyLimit    = 4 << 10
+	// reachCacheTTL bounds the requests repeated checks can send to the site.
+	// It is short because an administrator reloads the page to see what a
+	// saved setting did.
+	reachCacheTTL = 10 * time.Second
 )
 
 // reachClient is shared so checks reuse connections. No redirect is followed:
@@ -44,9 +48,43 @@ type agentReach struct {
 	Paths   map[string]string `json:"paths"`
 }
 
+// reachCache keeps one answer for reachCacheTTL. Callers that arrive while a
+// check runs wait for it instead of starting their own.
+type reachCache struct {
+	check func(context.Context) agentReach
+	now   func() time.Time
+	// turn holds one token; the check runs, and last and at are used, only by its holder.
+	turn chan struct{}
+	last agentReach
+	at   time.Time
+}
+
+func newReachCache(check func(context.Context) agentReach) *reachCache {
+	return &reachCache{check: check, now: time.Now, turn: make(chan struct{}, 1)}
+}
+
+func (r *reachCache) get(ctx context.Context) (agentReach, error) {
+	select {
+	case r.turn <- struct{}{}:
+		defer func() { <-r.turn }()
+	case <-ctx.Done():
+		return agentReach{}, ctx.Err()
+	}
+	if r.at.IsZero() || r.now().Sub(r.at) >= reachCacheTTL {
+		r.last = r.check(ctx)
+		r.at = r.now()
+	}
+	return r.last, nil
+}
+
 func registerAgentRoutes(adm fiber.Router, d Deps) {
+	reach := newReachCache(func(ctx context.Context) agentReach { return agentReachability(ctx, d.SiteURL) })
 	adm.Get("/agents/reachability", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
-		return sendData(c, fiber.StatusOK, agentReachability(c.Context(), d.SiteURL))
+		res, err := reach.get(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, res)
 	})
 	adm.Get("/agents/preview", auth.Require(auth.CapSettingsManage), agentPreviewHandler(d))
 }
