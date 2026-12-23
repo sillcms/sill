@@ -126,25 +126,11 @@ test('only a reconnect reconciles missed updates', () => {
   detach();
 });
 
-test('a reconnect after a rotate event does not reconcile', () => {
+test('a reconnect after a planned rotate reconciles what was sent in the gap', () => {
   const { source, detach, keys } = setup();
   source.emit('connected');
   source.emit('rotate');
-  source.emit('error');
-  source.emit('connected');
   expect(keys()).toEqual([]);
-  // The next close has no rotate, so its reconnect reconciles.
-  source.emit('error');
-  source.emit('connected');
-  expect(keys()).toEqual(reconcileKeys);
-  detach();
-});
-
-test('a failed reconnect after a rotate still reconciles', () => {
-  const { source, detach, keys } = setup();
-  source.emit('connected');
-  source.emit('rotate');
-  source.emit('error');
   source.emit('error');
   source.emit('connected');
   expect(keys()).toEqual(reconcileKeys);

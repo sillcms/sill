@@ -168,7 +168,7 @@ const KindTagsOnly = "tags_only"
 
 // KindRepurge, as the Kind of the Change a write passes, records a marker
 // that no run counts or names. A run that drains only markers repeats the
-// purge of a change an earlier run took, so the worker records it as
+// purge of a change that has a history row already, so the worker records it as
 // KindCachePurge, which history lists only when it fails. It is separate from
 // KindTagsOnly so a purge that has no earlier run to repeat, such as a cache
 // clear, still runs as a retryable publish: KindTagsOnly leaves a marker too,
@@ -635,14 +635,16 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	if job.Args.Retry != nil {
 		return w.startRetryRun(ctx, job.Args.Retry, jobID, buildsStatic)
 	}
+	var interrupted []int64
 	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		if err := lockPendingTx(ctx, tx); err != nil {
 			return err
 		}
-		recovered, err := recoverInterruptedTx(ctx, tx, jobID)
+		recovered, ids, err := recoverInterruptedTx(ctx, tx, jobID)
 		if err != nil {
 			return err
 		}
+		interrupted = ids
 		drainedTags, err := drainPendingTagsTx(ctx, tx)
 		if err != nil {
 			return err
@@ -697,6 +699,9 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start deploy run: %w", err)
 	}
+	for _, id := range interrupted {
+		notifyDeploy(ctx, w.pool, id, "failed")
+	}
 	if r.actorID != nil {
 		if err := creditRunActor(ctx, w.pool, r.id, *r.actorID); err != nil {
 			return startedRun{}, fmt.Errorf("credit deploy actor: %w", err)
@@ -714,6 +719,7 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
 	}
+	var interrupted []int64
 	err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		// The caller is written with the row, after locking the user the way
 		// creditRunActor does, so no stop can leave the row without it. The user
@@ -733,8 +739,12 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 			}
 		}
 		if jobID != nil {
-			if _, err := tx.Exec(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL
-				WHERE job_id = $2 AND status = 'running'`, interruptedReason, *jobID); err != nil {
+			rows, err := tx.Query(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL
+				WHERE job_id = $2 AND status = 'running' RETURNING id`, interruptedReason, *jobID)
+			if err != nil {
+				return err
+			}
+			if interrupted, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
 				return err
 			}
 		}
@@ -744,6 +754,9 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 	})
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
+	}
+	for _, id := range interrupted {
+		notifyDeploy(ctx, w.pool, id, "failed")
 	}
 	if w.retryStartedHook != nil {
 		if err := w.retryStartedHook(ctx, r.id); err != nil {
@@ -785,13 +798,13 @@ func creditRunActor(ctx context.Context, pool *pgxpool.Pool, runID int64, actor 
 }
 
 // recoverInterruptedTx marks every interrupted run failed and returns the work
-// its payload held. A run counts as interrupted when its River job is no longer
+// their payloads held and their ids. A run counts as interrupted when its River job is no longer
 // running, or when it belongs to this job's earlier attempt.
 //
 // The failed row keeps its attribution. A worker that stopped after startRun
 // committed but before creditRunActor left actor_id null, so it is credited
 // from the payload's actor while that user still exists.
-func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPayload, error) {
+func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPayload, []int64, error) {
 	rows, err := tx.Query(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL,
 			actor_id = COALESCE(deploys.actor_id, (SELECT u.id FROM users u
 				WHERE u.id = NULLIF(old.payload->>'actor_id', '')::uuid FOR KEY SHARE OF u))
@@ -801,19 +814,22 @@ func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPa
 				SELECT 1 FROM river_job j WHERE j.id = deploys.job_id AND j.state = 'running'))
 			FOR UPDATE) old
 		WHERE deploys.id = old.id
-		RETURNING old.payload`, interruptedReason, jobID)
+		RETURNING old.id, old.payload`, interruptedReason, jobID)
 	if err != nil {
-		return nil, fmt.Errorf("recover interrupted deploys: %w", err)
+		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}
+	var ids []int64
 	payloads, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (runPayload, error) {
+		var id int64
 		var payload runPayload
-		err := row.Scan(&payload)
+		err := row.Scan(&id, &payload)
+		ids = append(ids, id)
 		return payload, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("recover interrupted deploys: %w", err)
+		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}
-	return payloads, nil
+	return payloads, ids, nil
 }
 
 // drainPendingTagsTx takes every pending tag. lockPendingTx holds the table
@@ -911,6 +927,9 @@ func describeRun(reason string, changes []pendingChange, tags []payloadTag) Chan
 		}
 	}
 	if len(counted) == 0 && len(changes) != 0 && !tagsOnly && reason != "manual" {
+		if len(tags) != 0 && payloadTagsOnly(true, tags) {
+			return Change{Kind: KindCachePurge, Summary: "Purged single addresses"}
+		}
 		return Change{Kind: KindCachePurge, Summary: "Purged cached pages again"}
 	}
 	changes = counted
