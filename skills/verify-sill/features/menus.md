@@ -1,7 +1,7 @@
 ---
 id: menus
 sources: [admin/src/routes/_app/menus/**, admin/src/menus.ts, api/internal/menus/**, api/internal/httpapi/menus.go]
-last-verified: 374fa0e3 2026-12-11
+last-verified: fb0f0921 2026-12-23
 ---
 # Menus
 
@@ -30,7 +30,7 @@ Preconditions:
 - **Create.** `vs drive click --role button --name "New menu"`, `vs drive fill --role textbox --name Name --value Footer`, `vs drive fill --role textbox --name Location --value footer`, `vs drive click --role button --name Create`. The editor opens with heading `Menu: footer` and `No items yet.`
 - **Add an item.** `vs drive fill --role searchbox --name "Add a page or post (en)" --value about`, `vs drive press --key Enter`, `vs drive click --role button --name Add`, `vs drive click --role button --name "Save menu"`. The `Items` list has `Label` `About`, and `Saved at <time>.` shows. Cross-check: `vs drive api GET /api/public/v1/menus/footer/en` lists one item with `"href":"/about/"`.
 - **Copy to Arabic.** `vs drive open /menus`, `vs drive click --role button --name "Actions for Footer (en)"`, `vs drive click --role menuitem --name "Copy to language…"`, `vs drive fill --role combobox --name Language --value ar`, `vs drive click --role button --name Copy`. The Arabic menu's editor opens. Cross-check: `vs drive api GET /api/public/v1/menus/footer/ar` has the same item.
-- **Delete (restores the baseline).** `vs drive open /menus`, `vs drive click --role button --name "Actions for Footer (ar)"`, `vs drive click --role menuitem --name "Delete…"`, `vs drive click --role button --name Delete`; repeat with `"Actions for Footer (en)"`. Then `vs drive expect --role button --name "Actions for Footer (en)" --absent`.
+- **Delete (restores the baseline).** `vs drive open /menus`, `vs drive click --role button --name "Actions for Footer (ar)"`, `vs drive click --role menuitem --name "Delete…"`, `vs drive click --role button --name Delete`; repeat with `"Actions for Footer (en)"`. Then `vs drive expect --role button --name "Actions for Footer (ar)" --absent` and `vs drive expect --role button --name "Actions for Footer (en)" --absent`.
 - **Proof.** `vs drive snapshot --path menus/editor.aria.yml` after Add an item; `vs drive shot --path menus/list.png` after Copy.
 
 ## Gotchas

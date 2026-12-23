@@ -9,7 +9,7 @@ description: >-
   invalidation, write error toasts, optimistic edits, react-hook-form and zod forms, Problem errors in
   forms, stale-save conflicts, autosave, unsaved-changes guards, bulk actions and paging. Do NOT use
   for public Astro site work (building-cms-site), Go API work (go-expert), or rendered browser
-  verification without code changes (browser-verification).
+  verification without code changes (browser-verification, or verify-sill for a mapped admin screen).
 ---
 
 # TanStack admin
