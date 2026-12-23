@@ -151,8 +151,7 @@ export function sectionIdIsStable(block: PTBlock): boolean {
 
 // Anchors are document-global while sections are edited one at a time. A
 // stored duplicate keeps the first target; the rest fall back to no anchor.
-export function uniqueSectionAnchors(blocks: PTBlock[]): PTBlock[] {
-  const taken = new Set(siteElementIds);
+export function uniqueSectionAnchors(blocks: PTBlock[], taken = new Set(siteElementIds)): PTBlock[] {
   let changed = false;
   const out = blocks.map((block) => {
     if (!isKnownSection(block._type) || sectionHidden(block) || sectionEmpty(block)) return block;
@@ -171,9 +170,12 @@ export function uniqueSectionAnchors(blocks: PTBlock[]): PTBlock[] {
   return changed ? out : blocks;
 }
 
-/** blocks with section keys of their own, for entries drawn together in one document. */
-export function withEntrySectionKeys(blocks: PTBlock[], entry: number): PTBlock[] {
-  return blocks.map((block, index) => (isSection(block) ? { ...block, _key: `${entry}-${text(block._key) || index + 1}` } : block));
+/** The bodies of entries drawn together in one document, without a section key or anchor two of them share. */
+export function bodiesInOneDocument(bodies: PTBlock[][]): PTBlock[][] {
+  const taken = new Set(siteElementIds);
+  return bodies.map((body, entry) =>
+    uniqueSectionAnchors(body, taken).map((block, index) => (isSection(block) ? { ...block, _key: `${entry + 1}-${text(block._key) || index + 1}` } : block)),
+  );
 }
 
 export function isObj(value: unknown): value is Obj {

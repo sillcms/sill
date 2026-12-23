@@ -171,9 +171,19 @@ function codeBlock(block: PTBlock): string {
   return `${fence}${language}\n${code.replace(/\n+$/u, "")}\n${fence}`;
 }
 
-function imageBlock(block: PTBlock): string {
+// Mirrors ValidImageSrc in api/internal/content/blocks.go. The public API makes
+// stored paths absolute, so the site's own origin is accepted before the path.
+// The path is checked as written, because parsing would resolve its "..".
+function validImageSrc(src: string, site?: string | URL): boolean {
+  const base = /^https?:\/\/[^/\\@?#\s]+/i.exec(src)?.[0] ?? "";
+  if (base && !(site && URL.canParse(base) && new URL(base).origin === new URL(site).origin)) return false;
+  const path = src.slice(base.length);
+  return path.startsWith("/media/") && !/[?#%\\]/.test(path) && !path.split("/").some((segment) => segment === "." || segment === "..");
+}
+
+function imageBlock(block: PTBlock, site?: string | URL): string {
   const url = typeof block.src === "string" ? block.src : "";
-  if (!url || safeHref(url) === "#") return "";
+  if (!validImageSrc(url, site)) return "";
   const alt = escapeText((block.alt ?? "").replace(lineBreak, " "));
   return `![${alt}](${destination(url)})`;
 }
@@ -209,16 +219,8 @@ function comparisonMarkdown(block: PTBlock): string {
   return lines.join("\n");
 }
 
-// Mirrors validImageSrc in api/internal/content/blocks.go. The public API makes
-// stored paths absolute, so the site's own origin is accepted before the path.
-function validSectionImageSrc(src: string, site?: string | URL): boolean {
-  const origin = site ? new URL(site).origin : "";
-  const path = origin && src.startsWith(`${origin}/`) ? src.slice(origin.length) : src;
-  return path.startsWith("/media/") && !/[?#%\\]/.test(path) && !path.split("/").some((segment) => segment === "." || segment === "..");
-}
-
 function sectionImage(value: unknown, site?: string | URL): string {
-  return isObj(value) && typeof value.src === "string" && validSectionImageSrc(value.src, site) ? imageBlock({ ...value, _type: "image" }) : "";
+  return isObj(value) ? imageBlock({ ...value, _type: "image" }, site) : "";
 }
 
 function badgeSuffix(item: { badge?: unknown }): string {
@@ -245,7 +247,7 @@ function sectionMarkdown(block: PTBlock, site?: string | URL): string {
       break;
     case "sectionColumns":
       heading(block.heading);
-      for (const column of objects(block.columns)) parts.push(portableTextMarkdown(columnBlocks(column)).trimEnd());
+      for (const column of objects(block.columns)) parts.push(portableTextMarkdown(columnBlocks(column), site).trimEnd());
       break;
     case "sectionCards":
       heading(block.heading);
@@ -341,7 +343,7 @@ export function portableTextMarkdown(blocks: PTBlock[], site?: string | URL): st
     } else if (block._type === "code" || block._type === "codeBlock") {
       parts.push(codeBlock(block));
     } else if (block._type === "image") {
-      parts.push(imageBlock(block));
+      parts.push(imageBlock(block, site));
     } else if (isSection(block) && !sectionHidden(block) && !sectionEmpty(block)) {
       parts.push(sectionMarkdown(block, site));
     }

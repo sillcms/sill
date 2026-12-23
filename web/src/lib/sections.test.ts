@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks, withEntrySectionKeys } from "./sections";
+import { bodiesInOneDocument, buttons, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -44,7 +44,13 @@ test("a section that draws nothing does not claim an anchor", () => {
 
 test("sections of entries shown together get keys of their own", () => {
   const body: PTBlock[] = [text("a"), { _type: "sectionHero", _key: "hero", heading: "H" }, { _type: "sectionCta", heading: "C" }];
-  expect(withEntrySectionKeys(body, 2).map((block) => block._key)).toEqual([undefined, "2-hero", "2-3"]);
+  expect(bodiesInOneDocument([[], body])[1]?.map((block) => block._key)).toEqual([undefined, "2-hero", "2-3"]);
+});
+
+test("an anchor two entries shown together use stays with the first", () => {
+  const cta = (anchorId: string): PTBlock => ({ _type: "sectionCta", heading: anchorId, settings: { anchorId } });
+  const bodies = bodiesInOneDocument([[cta("prices")], [cta("prices"), cta("team")]]);
+  expect(bodies.map((body) => body.map((block) => sectionId(block, "1").id))).toEqual([["prices"], ["section-2-1", "team"]]);
 });
 
 test("hidden sections leave the visible blocks", () => {

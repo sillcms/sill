@@ -176,6 +176,10 @@ code knows its theme.
 - **Not declared** (the theme dropped it, or the site switched themes): the default look, with no error. The API
   still accepts the stored key, and the admin shows it as **Not in this theme** until an editor picks another.
 
+A page is purged when an image it shows changes or is deleted only if the image is in a field the default rendering
+draws: `image` on a hero or a card, `photo` on a quote, a logo's `src`, or an image block in a column. A component that draws an image from any other
+field gets no cache tag for it, so the page keeps the old image until it expires or is purged for another reason.
+
 ### Marks for the live preview
 
 In the editor's live preview (a preview token that starts with `lp_`), each `<section>` gets

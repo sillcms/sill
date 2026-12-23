@@ -4,7 +4,7 @@ import { experimental_AstroContainer } from "astro/container";
 import type { AstroComponentFactory } from "astro/runtime/server/index.js";
 import { createServer, type ViteDevServer } from "vite";
 import type { PTBlock } from "../lib/cms";
-import { withEntrySectionKeys, type SectionStyle, type SectionStyles } from "../lib/sections";
+import { bodiesInOneDocument, type SectionStyle, type SectionStyles } from "../lib/sections";
 import type { Theme } from "../themes";
 import { astroDevServerReady } from "../../test/astro-dev-server";
 
@@ -61,7 +61,7 @@ test("entries shown in one document share no section ids", async () => {
     { _type: "sectionInstall", heading: "Run it", commands: [{ label: "Docker", command: "docker compose up" }] },
     { _type: "sectionComparison", heading: "Compare", columns: [{ heading: "Sill" }], rows: [{ label: "Free", cells: [{ value: "yes" }] }] },
   ];
-  const pages = await Promise.all([1, 2].map((entry) => container.renderToString(portableText, { props: { blocks: withEntrySectionKeys(body, entry) } })));
+  const pages = await Promise.all(bodiesInOneDocument([body, body]).map((blocks) => container.renderToString(portableText, { props: { blocks } })));
   const ids = [...pages.join("").matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
   expect(ids.length).toBeGreaterThan(6);
   expect(new Set(ids).size).toBe(ids.length);
