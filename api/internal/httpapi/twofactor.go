@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -12,7 +11,6 @@ import (
 )
 
 func registerTwoFactorRoutes(app *fiber.App, d Deps) {
-	perUser := auth.NewRateLimiter(10, 15*time.Minute)
 	base := "/api/v1/admin/security/two-factor"
 
 	app.Get(base, func(c fiber.Ctx) error {
@@ -44,7 +42,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if in.Password == "" {
 			return auth.ValidationError{Msg: "password is required", Field: "password"}
 		}
-		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
+		if err := allowReauthentication(c, d, u.ID); err != nil {
 			return err
 		}
 		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
@@ -54,7 +52,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if !ok {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
 		}
-		perUser.Reset(u.ID.String())
+		d.Reauth.Reset(u.ID.String())
 		enrollment, err := d.Auth.StartTwoFactorEnrollment(c.Context(), u.ID)
 		if err != nil {
 			return err
@@ -76,7 +74,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := allow(c, rateLimit(perUser, u.ID.String())); err != nil {
+		if err := allow(c, rateLimit(d.Reauth, u.ID.String())); err != nil {
 			return err
 		}
 		if err := d.Auth.CompleteTwoFactorEnrollment(c.Context(), u.ID, in.Code); errors.Is(err, auth.ErrInvalidTwoFactorCode) {
@@ -84,7 +82,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		} else if err != nil {
 			return err
 		}
-		perUser.Reset(u.ID.String())
+		d.Reauth.Reset(u.ID.String())
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	app.Post(base+"/recovery-codes", func(c fiber.Ctx) error {
@@ -95,7 +93,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if cookieAuth && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		if err := requireTwoFactorProof(c, d, u.ID, perUser); err != nil {
+		if err := requireTwoFactorProof(c, d, u.ID); err != nil {
 			return err
 		}
 		codes, err := d.Auth.RegenerateRecoveryCodes(c.Context(), u.ID)
@@ -112,7 +110,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if cookieAuth && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		if err := requireTwoFactorProof(c, d, u.ID, perUser); err != nil {
+		if err := requireTwoFactorProof(c, d, u.ID); err != nil {
 			return err
 		}
 		if err := d.Auth.DisableTwoFactor(c.Context(), u.ID); err != nil {
@@ -122,8 +120,8 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 	})
 }
 
-func allowReauthentication(c fiber.Ctx, d Deps, perUser *auth.RateLimiter, userID uuid.UUID) error {
-	if err := allow(c, rateLimit(perUser, userID.String())); err != nil {
+func allowReauthentication(c fiber.Ctx, d Deps, userID uuid.UUID) error {
+	if err := allow(c, rateLimit(d.Reauth, userID.String())); err != nil {
 		return err
 	}
 	failures, err := d.Auth.CountFailedTwoFactorAttempts(c.Context(), userID, twoFactorAttemptWindow)
@@ -146,7 +144,7 @@ func loginMetadata(c fiber.Ctx, d Deps) auth.LoginMetadata {
 	}
 }
 
-func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID, perUser *auth.RateLimiter) error {
+func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID) error {
 	type proofInput struct {
 		Password string `json:"password"`
 		Code     string `json:"code"`
@@ -159,9 +157,9 @@ func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID, perUser *auth.
 		return auth.ValidationError{Msg: "provide exactly one of password or code", Field: "password"}
 	}
 	if in.Password != "" {
-		return verifyCurrentPassword(c, d, perUser, userID, in.Password)
+		return verifyCurrentPassword(c, d, userID, in.Password)
 	}
-	if err := allowReauthentication(c, d, perUser, userID); err != nil {
+	if err := allowReauthentication(c, d, userID); err != nil {
 		return err
 	}
 	meta := loginMetadata(c, d)
@@ -170,7 +168,7 @@ func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID, perUser *auth.
 	} else if err != nil {
 		return err
 	}
-	perUser.Reset(userID.String())
+	d.Reauth.Reset(userID.String())
 	return nil
 }
 

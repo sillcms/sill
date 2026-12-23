@@ -1,6 +1,7 @@
 package sitecache
 
 import (
+	"bytes"
 	"math"
 	"net"
 	"net/http"
@@ -312,7 +313,9 @@ func publicAPIClientIP(c fiber.Ctx, trusted []*net.IPNet) string {
 	if remoteIP == nil || !trustedProxyIP(remoteIP, trusted) {
 		return remote
 	}
-	header := c.Get(fiber.HeaderXForwardedFor)
+	// Repeated lines are one list in the order they came: a proxy may add its
+	// hop as a new last line.
+	header := string(bytes.Join(c.Request().Header.PeekAll(fiber.HeaderXForwardedFor), []byte(",")))
 	if header == "" {
 		return remote
 	}

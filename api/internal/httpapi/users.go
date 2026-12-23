@@ -11,7 +11,6 @@ import (
 )
 
 func registerUserRoutes(adm fiber.Router, d Deps) {
-	twoFactorResetReauth := auth.NewRateLimiter(10, 15*time.Minute)
 	type roleInput struct {
 		Role string `json:"role"`
 	}
@@ -162,7 +161,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 			if in.Password == "" {
 				return auth.ValidationError{Msg: "password is required", Field: "password"}
 			}
-			if err := verifyCurrentPassword(c, d, twoFactorResetReauth, id, in.Password); err != nil {
+			if err := verifyCurrentPassword(c, d, id, in.Password); err != nil {
 				return err
 			}
 		}

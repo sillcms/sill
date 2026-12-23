@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -140,5 +143,71 @@ func TestAdministratorResettingOwnUnreadableTwoFactorProvesPassword(t *testing.T
 	}
 	if left != 0 {
 		t.Fatalf("two-step rows left = %d, want 0", left)
+	}
+}
+
+// Every route that checks the current password counts against one limit, so
+// guesses sent at once over several routes get no more tries than one route.
+func TestPasswordChecksShareOneLimit(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		d.PasskeysEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	administrator, _, cookie := passwordUser(t, app, pool, auth.RoleAdministrator)
+	const wrong = "wrong password"
+	routes := []struct{ method, path, body string }{
+		{http.MethodPut, "/api/v1/admin/session/password", `{"current_password":"` + wrong + `","new_password":"another long passphrase"}`},
+		{http.MethodDelete, "/api/v1/admin/session/account", `{"current_password":"` + wrong + `"}`},
+		{http.MethodPost, "/api/v1/admin/security/two-factor", `{"password":"` + wrong + `"}`},
+		{http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{"password":"` + wrong + `"}`},
+		{http.MethodDelete, "/api/v1/admin/users/" + administrator.String() + "/two-factor", `{"password":"` + wrong + `"}`},
+	}
+	const guesses = 40
+	statuses := make([]int, guesses)
+	errs := make([]error, guesses)
+	begin := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range guesses {
+		r := routes[i%len(routes)]
+		req := httptest.NewRequest(r.method, r.path, strings.NewReader(r.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: cookie})
+		wg.Go(func() {
+			<-begin
+			resp, err := app.Test(req, fiber.TestConfig{Timeout: 30 * time.Second})
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			statuses[i] = resp.StatusCode
+			_ = resp.Body.Close()
+		})
+	}
+	close(begin)
+	wg.Wait()
+	refused := 0
+	for i, status := range statuses {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		switch status {
+		case fiber.StatusUnauthorized:
+		case fiber.StatusTooManyRequests:
+			refused++
+		default:
+			t.Fatalf("guess %d on %s = %d, want 401 or 429", i, routes[i%len(routes)].path, status)
+		}
+	}
+	var checked int
+	if err := pool.QueryRow(t.Context(),
+		`SELECT count(*) FROM login_history WHERE user_id = $1 AND method = 'reauth_password'`, administrator).Scan(&checked); err != nil {
+		t.Fatal(err)
+	}
+	if checked > 10 || checked+refused != guesses {
+		t.Fatalf("checked %d and refused %d of %d parallel guesses, want at most 10 checked", checked, refused, guesses)
 	}
 }

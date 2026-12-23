@@ -282,6 +282,9 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if err := requireTypist(c); err != nil {
+			return err
+		}
 		in, err := bindEntryInput(c)
 		if err != nil {
 			return err

@@ -313,7 +313,6 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		d.LivePreviews.ForgetSession(u.ID, id)
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	perUserPassword := auth.NewRateLimiter(10, 15*time.Minute)
 	adm.Put("/session/password", func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {
@@ -328,7 +327,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := verifyCurrentPassword(c, d, perUserPassword, u.ID, in.CurrentPassword); err != nil {
+		if err := verifyCurrentPassword(c, d, u.ID, in.CurrentPassword); err != nil {
 			return err
 		}
 		err = d.Auth.ChangePassword(c.Context(), u.ID, sess.ID, in.CurrentPassword, in.NewPassword)

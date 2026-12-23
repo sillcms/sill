@@ -169,8 +169,10 @@ function AcceptInviteForm({
     defaultValues: { name: '', password: '', language: browserLanguage() },
   });
   const [deadEnd, setDeadEnd] = useState<InviteDeadEnd | null>(null);
+  // gcTime 0 and reset() keep the password out of the mutation cache.
   const accept = useMutation({
     mutationFn: (values: AcceptForm) => acceptInvite({ token, ...values }),
+    gcTime: 0,
     meta: { errorToast: false },
     onSuccess: () => {
       showToast('Your account is ready. Sign in with your email and new password.');
@@ -180,6 +182,9 @@ function AcceptInviteForm({
       const end = inviteDeadEnd(err);
       if (end) setDeadEnd(end);
       else applyServerErrors(err, setError, acceptFields);
+    },
+    onSettled: () => {
+      accept.reset();
     },
   });
 

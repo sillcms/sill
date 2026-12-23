@@ -8,7 +8,7 @@ import { ApiError, errorText, type Profile } from './api';
 import { can } from './capabilities';
 import { canPickTags, entryStage } from './editor/view';
 import { type Entry, entryKeys, entryQuery } from './entries';
-import { saveEntry, StaleVersionError } from './entry-save';
+import { saveEntry, StaleVersionError, typistOf } from './entry-save';
 import { applyServerErrors } from './form-errors';
 import { shellKeys, siteQuery } from './nav';
 import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEditValues, quickEditValues, sameIds } from './quick-edit';
@@ -189,10 +189,11 @@ function QuickEditForm({
   // their text, so saves send the version the form opened with: a stale form
   // keeps answering 409 instead of overwriting the newer entry.
   const [openedVersion] = useState(entry.version);
+  const [typist] = useState(() => profile && typistOf(profile));
 
   const save = useMutation({
     mutationFn: async (values: QuickEditValues) => {
-      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: openedVersion, autosave: false });
+      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: openedVersion, autosave: false, typist });
       if (!sameIds(chosenTagIds, loadedTagIds)) await replaceEntryTerms(entry.id, 'tag', chosenTagIds);
       return saved;
     },
