@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { errorText, type Profile, sessionQuery } from '../../../api';
 import { type BulkRefusal, bulkRefusalText } from '../../../bulk';
 import { can } from '../../../capabilities';
-import { canPickTags, reviewBadge } from '../../../editor/view';
+import { canPickTags, canPublish, reviewBadge } from '../../../editor/view';
 import {
   bulkEntries,
   type BulkInput,
@@ -515,6 +515,7 @@ function EntriesPage() {
                     <RowMenu
                       entry={entry}
                       canQuickEdit={canQuickEdit(entry, session.data)}
+                      canSetStatus={session.data !== undefined && canPublish(entry, session.data)}
                       busy={statusChange.isPending || duplicate.isPending}
                       onQuickEdit={() => setQuickEdit(entry)}
                       onStatus={(status) => statusChange.mutate({ id: entry.id, status })}
@@ -1075,6 +1076,7 @@ function UpdatedBy({ entry }: { entry: Entry }) {
 function RowMenu({
   entry,
   canQuickEdit,
+  canSetStatus,
   busy,
   onQuickEdit,
   onStatus,
@@ -1082,6 +1084,8 @@ function RowMenu({
 }: {
   entry: Entry;
   canQuickEdit: boolean;
+  // Trashing and restoring are status changes, which need the publish right.
+  canSetStatus: boolean;
   busy: boolean;
   onQuickEdit: () => void;
   onStatus: (status: Exclude<EntryStatus, 'scheduled'>) => void;
@@ -1102,15 +1106,19 @@ function RowMenu({
       <MenuItem disabled={busy} onClick={onDuplicate}>
         Duplicate
       </MenuItem>
-      <MenuSeparator />
-      {entry.status === 'trash' ? (
-        <MenuItem disabled={busy} onClick={() => onStatus('draft')}>
-          Restore as draft
-        </MenuItem>
-      ) : (
-        <MenuItem danger disabled={busy} onClick={() => onStatus('trash')}>
-          Move to trash
-        </MenuItem>
+      {canSetStatus && (
+        <>
+          <MenuSeparator />
+          {entry.status === 'trash' ? (
+            <MenuItem disabled={busy} onClick={() => onStatus('draft')}>
+              Restore as draft
+            </MenuItem>
+          ) : (
+            <MenuItem danger disabled={busy} onClick={() => onStatus('trash')}>
+              Move to trash
+            </MenuItem>
+          )}
+        </>
       )}
     </Menu>
   );
@@ -1174,6 +1182,7 @@ function EntryCards({
             <RowMenu
               entry={entry}
               canQuickEdit={canQuickEdit(entry, profile)}
+              canSetStatus={profile !== undefined && canPublish(entry, profile)}
               busy={busy}
               onQuickEdit={() => onQuickEdit(entry)}
               onStatus={(status) => onStatus(entry, status)}

@@ -766,7 +766,7 @@ export function EntryEditor({
           </MenuItem>
         </>
       )}
-      {entry.status !== 'trash' && (
+      {publisher && entry.status !== 'trash' && (
         <>
           <MenuSeparator />
           <MenuItem icon={<Trash2 size={16} />} danger onClick={() => publish.mutate({ status: 'trash' })} disabled={publish.isPending}>

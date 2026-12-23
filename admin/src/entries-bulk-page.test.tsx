@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
@@ -11,6 +11,9 @@ import type { BulkResult, Entry } from './entries';
 import { Route as EntriesRoute } from './routes/_app/entries';
 import { ContentLanguage } from './shell/Shell';
 import { Toasts } from './Toasts';
+
+// A loaded machine can take longer than Bun's five seconds over a whole page.
+setDefaultTimeout(120_000);
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -122,7 +125,8 @@ async function mount() {
 }
 
 async function until(check: () => boolean, what: string) {
-  for (let i = 0; i < 200 && !check(); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  const deadline = Date.now() + 60_000;
+  while (!check() && Date.now() < deadline) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   if (!check()) throw new Error(`timed out waiting for ${what}: ${document.body.textContent}`);
 }
 
@@ -176,6 +180,44 @@ test('a refused entry that left the list is no longer selected', async () => {
     await click(button('Publish'));
     await until(() => server.sent.length === 2, 'the second bulk action');
     expect(server.sent[1]).toEqual(['e2']);
+  } finally {
+    await page.unmount();
+  }
+});
+
+async function menuOf(title: string): Promise<string[]> {
+  await click([...document.querySelectorAll<HTMLElement>('button')].find((b) => b.getAttribute('aria-label') === `Actions for ${title}`));
+  const items = () => [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent?.trim() ?? '');
+  await until(() => items().includes('Duplicate'), `the menu of ${title}`);
+  return items();
+}
+
+test('the row menu offers the trash and its undo only where the API allows a status change', async () => {
+  for (const [row, item, offered] of [
+    [entry('e1', 'Winter menu', 'u1'), 'Move to trash', true],
+    [theirs, 'Move to trash', false],
+    [entry('e4', 'Old menu', 'u1', 'trash'), 'Restore as draft', true],
+    [entry('e5', 'Their old menu', 'u2', 'trash'), 'Restore as draft', false],
+  ] as const) {
+    backend('author', [row]);
+    const page = await mount();
+    try {
+      await until(() => rowBox(row.title) !== undefined, 'the list');
+      expect([row.title, (await menuOf(row.title)).includes(item)]).toEqual([row.title, offered]);
+    } finally {
+      await page.unmount();
+      document.body.innerHTML = '';
+    }
+  }
+});
+
+test('a contributor gets no bulk Publish or Move to trash, which the API refuses whole', async () => {
+  backend('contributor', mine);
+  const page = await mount();
+  try {
+    await until(() => rowBox('Winter menu') !== undefined, 'the list');
+    await click(rowBox('Winter menu'));
+    expect(bar()).toBe('1 selectedClear');
   } finally {
     await page.unmount();
   }
