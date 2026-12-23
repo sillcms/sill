@@ -193,7 +193,7 @@ func (s *Store) importForScan(ctx context.Context, scanID uuid.UUID) (Run, error
 // the execution job in the same transaction that creates the run. Starting a
 // scan that already has an import returns that import run, so the endpoint
 // cannot start two copies of the same objects.
-func (s *Store) StartImport(ctx context.Context, userID, scanID uuid.UUID) (Run, error) {
+func (s *Store) StartImport(ctx context.Context, userID, scanID uuid.UUID, createAccounts bool) (Run, error) {
 	scan, err := s.Get(ctx, scanID)
 	if err != nil {
 		return Run{}, err
@@ -227,10 +227,10 @@ func (s *Store) StartImport(ctx context.Context, userID, scanID uuid.UUID) (Run,
 	}
 	run, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Run, error) {
 		r, err := scanRun(tx.QueryRow(ctx, `INSERT INTO wordpress_import_runs
-			(id, mode, scan_run_id, source, source_ref, filename, storage_key, sha256, size_bytes, created_by)
-			VALUES ($1, 'import', $2, 'wxr', $3, $4, $5, $6, $7, $8)
+			(id, mode, scan_run_id, source, source_ref, filename, storage_key, sha256, size_bytes, created_by, create_accounts)
+			VALUES ($1, 'import', $2, 'wxr', $3, $4, $5, $6, $7, $8, $9)
 			RETURNING `+cols+`, NULL, NULL, NULL, NULL`,
-			id, scanID, scan.SourceRef, scan.Filename, key, scan.SHA256, scan.SizeBytes, createdBy))
+			id, scanID, scan.SourceRef, scan.Filename, key, scan.SHA256, scan.SizeBytes, createdBy, createAccounts))
 		if err != nil {
 			return Run{}, err
 		}

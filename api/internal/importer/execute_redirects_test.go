@@ -124,7 +124,7 @@ func startPermalinkImport(t *testing.T, s *Store, pool *pgxpool.Pool, driver sto
 	if err := runScanJob(t, pool, driver, scan); err != nil {
 		t.Fatalf("scan job: %v", err)
 	}
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}

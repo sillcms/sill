@@ -54,3 +54,22 @@ func TestLoadOIDCRequiresAdminURLInProduction(t *testing.T) {
 		t.Fatalf("Load in production without ADMIN_URL err = %v", err)
 	}
 }
+
+func TestLoadOIDCRefusesPlainHTTPOutsideLoopback(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ADMIN_URL", "https://admin.example.test")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+	t.Setenv("OIDC_CLIENT_SECRET", "shh")
+	t.Setenv("OIDC_PROVIDER_NAME", "Example SSO")
+	t.Setenv("OIDC_ISSUER_URL", "http://login.example.test")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("Load with a plain HTTP issuer outside loopback err = %v, want a loopback refusal", err)
+	}
+
+	for _, issuer := range []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
+		t.Setenv("OIDC_ISSUER_URL", issuer)
+		if _, err := Load(); err != nil {
+			t.Fatalf("Load with loopback issuer %s err = %v, want nil", issuer, err)
+		}
+	}
+}
