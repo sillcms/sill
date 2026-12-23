@@ -79,7 +79,7 @@ cms.example.com {
 }
 ```
 
-Keep the original `Host` header and the proxy's `X-Forwarded-For` header. The proxy may add its address to the header it received or send its own as a further `X-Forwarded-For` line; Sill reads all lines in order. Then set `TRUSTED_PROXIES` in `.env` to the proxy's stable client address as a CIDR. When Caddy runs on the same Docker host and proxies to `127.0.0.1:8080`, the container sees the compose network gateway, for example `172.18.0.1`, not the host's public address. After starting the stack, print that gateway with:
+Keep the original `Host` header and the proxy's `X-Forwarded-For` header. The proxy may append the address of the peer that connected to it to the header it received, or send that address as a further `X-Forwarded-For` line; Sill reads all lines in order. Then set `TRUSTED_PROXIES` in `.env` to the proxy's stable client address as a CIDR. When Caddy runs on the same Docker host and proxies to `127.0.0.1:8080`, the container sees the compose network gateway, for example `172.18.0.1`, not the host's public address. After starting the stack, print that gateway with:
 
 ```sh
 docker inspect "$(docker compose --profile app ps -q api)" --format '{{range .NetworkSettings.Networks}}{{printf "%s\n" .Gateway}}{{end}}'

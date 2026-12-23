@@ -75,7 +75,7 @@ async function mount(Component: RouteComponent) {
       </QueryClientProvider>,
     ),
   );
-  return client;
+  return { client, router };
 }
 
 const text = () => document.body.textContent ?? '';
@@ -123,23 +123,25 @@ function answer(path: string, method: string, success: () => Response) {
 }
 
 const done = () => new Response(null, { status: 204 });
-const forms: { name: string; component: () => RouteComponent; hash?: string; open?: string; submit: string; path: string; method: string; success: () => Response; finished: string }[] = [
+const forms: { name: string; component: () => RouteComponent; hash?: string; open?: string; submit: string; path: string; method: string; success: () => Response; finished: (path: string) => boolean }[] = [
   {
     name: 'reset password', component: () => page(ResetPasswordRoute.options.component), hash: '#token=t1',
-    submit: 'Save password', path: '/password-reset', method: 'POST', success: done, finished: 'Password saved',
+    submit: 'Save password', path: '/password-reset', method: 'POST', success: done, finished: () => text().includes('Password saved'),
   },
   {
     name: 'accept an invite', component: () => page(AcceptInviteRoute.options.component), hash: '#token=t1',
-    submit: 'Create account', path: '/invite/accept', method: 'POST', success: done, finished: '',
+    submit: 'Create account', path: '/invite/accept', method: 'POST',
+    success: () => Response.json({ data: {} }, { status: 201 }), finished: (path) => path === '/login',
   },
   {
     name: 'delete the account', component: () => DeleteAccountSection, open: 'Delete my account…',
-    submit: 'Delete account', path: '/session/account', method: 'DELETE', success: done, finished: '',
+    submit: 'Delete account', path: '/session/account', method: 'DELETE', success: done, finished: (path) => path === '/login',
   },
   {
     name: 'change the email', component: () => page(AccountRoute.options.component), open: 'Change email',
     submit: 'Send confirmation', path: '/session/email-change', method: 'POST',
-    success: () => Response.json({ data: { new_email: 'new@example.com', expires_at: '2027-01-01T00:00:00Z' } }, { status: 202 }), finished: '',
+    success: () => Response.json({ data: { new_email: 'new@example.com', expires_at: '2027-01-01T00:00:00Z' } }, { status: 202 }),
+    finished: () => text().includes('A confirmation link was sent to'),
   },
 ];
 
@@ -148,7 +150,7 @@ describe('a sent password leaves the mutation cache', () => {
     test(form.name, async () => {
       const sent = answer(form.path, form.method, form.success);
       if (form.hash) window.history.replaceState(null, '', `/${form.hash}`);
-      const client = await mount(form.component());
+      const { client, router } = await mount(form.component());
       if (form.open) await press(form.open);
       const submit = () => [...document.querySelectorAll('button')].some((b) => b.textContent === form.submit);
       await until(submit, 'the form');
@@ -165,7 +167,7 @@ describe('a sent password leaves the mutation cache', () => {
       await press(form.submit);
       await until(() => sent.length === 2, 'the accepted request');
       await until(() => client.getMutationCache().getAll().length === 0, 'the accepted password to go');
-      await until(() => text().includes(form.finished), 'the result');
+      await until(() => form.finished(router.state.location.pathname), 'the result');
     });
   }
 
@@ -177,7 +179,7 @@ describe('a sent password leaves the mutation cache', () => {
           : new Promise<Response>(() => {}),
       { preconnect: realFetch.preconnect },
     );
-    const client = await mount(SessionWatch);
+    const { client } = await mount(SessionWatch);
     await act(async () => sessionState.end());
     await fill('#session-email', 'a@example.com');
     await fill('#session-password', PASSWORD);

@@ -119,9 +119,9 @@ type EntryTerms = { data: Term[]; version: string };
 
 // PUT replaces every term on the entry, categories included, so the caller
 // sends the whole set. The server refuses it with 409 when the terms are no
-// longer at `version`.
-export function setEntryTerms(entryId: string, termIds: readonly string[], version: string, fetcher?: Fetcher) {
-  const init = { method: 'PUT', body: JSON.stringify({ term_ids: termIds, version }) };
+// longer at `version`. `typist` is sent as X-CMS-User, as in saveEntry.
+export function setEntryTerms(entryId: string, termIds: readonly string[], version: string, fetcher?: Fetcher, typist?: string) {
+  const init = { method: 'PUT', body: JSON.stringify({ term_ids: termIds, version }), headers: { ...(typist && { 'X-CMS-User': typist }) } };
   return api<EntryTerms>(`/entries/${entryId}/terms`, init, fetcher).then(
     (r) => r.data,
     (err: unknown) => {
@@ -142,15 +142,16 @@ async function editEntryTerms(
   entryId: string,
   edit: (current: readonly Term[]) => string[] | undefined,
   fetcher?: Fetcher,
+  typist?: string,
 ): Promise<Term[]> {
   for (let attempt = 0; ; attempt++) {
     const current = await fetchEntryTerms(entryId, fetcher);
     const next = edit(current.data);
     if (next === undefined) return current.data;
     try {
-      return await setEntryTerms(entryId, next, current.version, fetcher);
+      return await setEntryTerms(entryId, next, current.version, fetcher, typist);
     } catch (err) {
-      if (attempt > 0 || !(err instanceof ApiError) || err.status !== 409) throw err;
+      if (attempt > 0 || !(err instanceof ApiError) || err.status !== 409 || err.problem.code === 'user_changed') throw err;
     }
   }
 }
@@ -162,6 +163,7 @@ export function replaceEntryTerms(
   taxonomy: Taxonomy,
   ids: readonly string[],
   fetcher?: Fetcher,
+  typist?: string,
 ): Promise<Term[]> {
   return editEntryTerms(
     entryId,
@@ -171,6 +173,7 @@ export function replaceEntryTerms(
       return withTaxonomy(current, taxonomy, ids);
     },
     fetcher,
+    typist,
   );
 }
 

@@ -150,3 +150,49 @@ test('an author found by search stays shown after the picker closes', async () =
     await act(async () => mounted.unmount());
   }
 });
+
+test('quick edit names its typist on the terms save, and says the entry was saved when that is refused', async () => {
+  const tag = { id: 't1', taxonomy: 'tag', name: 'Old' };
+  const typedBy: [string, string | null][] = [];
+  const ifMatch: (string | null)[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'PUT') {
+        const headers = new Headers(init.headers);
+        const terms = url.endsWith('/terms');
+        typedBy.push([terms ? 'terms' : 'entry', headers.get('X-CMS-User')]);
+        if (terms) return Response.json({ detail: 'Typed by someone else.', code: 'user_changed' }, { status: 409 });
+        ifMatch.push(headers.get('If-Match'));
+        return Response.json({ data: { ...entry, version: 3 } });
+      }
+      if (url.endsWith('/entries/e1/terms')) return Response.json({ data: [tag], version: 'v1' });
+      if (url.endsWith('/entries/e1')) return Response.json({ data: entry });
+      if (url.includes('/terms?')) return Response.json({ data: [tag], total: 1 });
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { mounted } = await renderDrawer();
+  try {
+    const form = () => document.querySelector<HTMLFormElement>('#quick-edit');
+    const remove = () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove Old"]');
+    await settle(() => form() !== null && remove() !== null);
+    await act(async () => remove()?.click());
+    await act(async () => form()?.requestSubmit());
+    await settle(() => document.querySelector('[role="alert"]') !== null);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      'The entry was saved, but its tags were not. Typed by someone else.',
+    );
+    expect(typedBy).toEqual([
+      ['entry', 'u1'],
+      ['terms', 'u1'],
+    ]);
+    // Saving again is on top of what this form just saved, not a stale copy.
+    await act(async () => form()?.requestSubmit());
+    await settle(() => ifMatch.length === 2);
+    expect(ifMatch).toEqual(['"2"', '"3"']);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});

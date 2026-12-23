@@ -578,8 +578,10 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, 
 	email := id.email
 	issuers := id.issuers()
 	var linkID, userID uuid.UUID
+	// Both Google spellings can be linked, to different accounts, so the one
+	// the token is spelled with wins.
 	err := tx.QueryRow(ctx, `SELECT id, user_id FROM user_identities WHERE issuer = ANY($1) AND subject = $2
-		ORDER BY array_position($1, issuer) LIMIT 1`, issuers, id.subject).Scan(&linkID, &userID)
+		ORDER BY issuer <> $3 LIMIT 1`, issuers, id.subject, id.issuer).Scan(&linkID, &userID)
 	if err == nil {
 		var active bool
 		if err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL FROM users WHERE id = $1 FOR SHARE`, userID).Scan(&active); err != nil {

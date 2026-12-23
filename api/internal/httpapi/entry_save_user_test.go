@@ -102,6 +102,28 @@ func TestEntrySaveIsRefusedForAnotherUser(t *testing.T) {
 	accepted("typed and sent by the editor", editorCookie, editor.ID.String())
 	accepted("no user named", editorCookie, "")
 
+	// The quick edit writes an entry's terms in a second request.
+	saveTerms := func(typedBy string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/entries/"+e.ID.String()+"/terms", strings.NewReader(`{"term_ids":[]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.Header.Set("X-CMS-User", typedBy)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminCookie})
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+	if status := saveTerms(editor.ID.String()); status != http.StatusConflict {
+		t.Fatalf("terms typed by the editor, sent as the administrator = %d, want 409", status)
+	}
+	if status := saveTerms(admin.ID.String()); status != http.StatusOK {
+		t.Fatalf("terms typed and sent by the administrator = %d, want 200", status)
+	}
+
 	// Text typed while viewing as the editor is the administrator's, not the editor's.
 	r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/users/"+editor.ID.String()+"/impersonate", adminCookie, true, `{"reason":"look"}`)
 	if r.StatusCode != http.StatusCreated {

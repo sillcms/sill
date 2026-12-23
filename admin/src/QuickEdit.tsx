@@ -22,6 +22,16 @@ import { Combobox } from './ui/Combobox';
 import { Field, FormAlert, Input, Textarea } from './ui/Field';
 import { Dialog, DialogClose, Popover } from './ui/Overlay';
 
+// The entry and its tags are two writes, and the second can fail on its own.
+class TagsNotSavedError extends Error {
+  readonly version: number | undefined;
+
+  constructor(version: number | undefined, cause: unknown) {
+    super(`The entry was saved, but its tags were not. ${errorText(cause)}`);
+    this.version = version;
+  }
+}
+
 export function QuickEditDrawer({
   entry,
   open,
@@ -187,14 +197,21 @@ function QuickEditForm({
   const [createdTags, setCreatedTags] = useState<Pick<Term, 'id' | 'taxonomy' | 'name'>[]>([]);
   // The detail query refetches after a failed save while these inputs keep
   // their text, so saves send the version the form opened with: a stale form
-  // keeps answering 409 instead of overwriting the newer entry.
-  const [openedVersion] = useState(entry.version);
+  // keeps answering 409 instead of overwriting the newer entry. Only this
+  // form's own save moves it.
+  const [baseVersion, setBaseVersion] = useState<number | undefined>(entry.version);
   const [typist] = useState(() => profile && typistOf(profile));
 
   const save = useMutation({
     mutationFn: async (values: QuickEditValues) => {
-      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: openedVersion, autosave: false, typist });
-      if (!sameIds(chosenTagIds, loadedTagIds)) await replaceEntryTerms(entry.id, 'tag', chosenTagIds);
+      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: baseVersion, autosave: false, typist });
+      if (!sameIds(chosenTagIds, loadedTagIds)) {
+        try {
+          await replaceEntryTerms(entry.id, 'tag', chosenTagIds, undefined, typist);
+        } catch (err) {
+          throw new TagsNotSavedError(saved.version, err);
+        }
+      }
       return saved;
     },
     onSuccess: (saved) => {
@@ -208,7 +225,10 @@ function QuickEditForm({
     },
     meta: { errorToast: false },
     onError: (err) => {
-      if (err instanceof StaleVersionError) {
+      if (err instanceof TagsNotSavedError) {
+        setBaseVersion(err.version);
+        setError('root.server', { message: err.message });
+      } else if (err instanceof StaleVersionError) {
         setError('root.server', { message: `${err.message} Reload the entry and try again.` });
       } else if (err instanceof ApiError) {
         applyServerErrors(err, setError, ['title', 'slug', 'excerpt', 'author_id']);

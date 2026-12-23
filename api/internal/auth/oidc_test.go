@@ -684,6 +684,35 @@ func TestOIDCGoogleIssuerSpellingsAreOneAccount(t *testing.T) {
 			}
 		})
 	}
+	// Before new links had one spelling, a sign-in after an email change could
+	// link the second spelling to another account.
+	for _, tc := range []struct{ name, token, want string }{
+		{"both linked, token long", googleIssuer, "ada@corp.example"},
+		{"both linked, token short", googleIssuerHost, "grace@corp.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, pool := oidcTestStore(t, p, OIDCPolicy{InviteOnly: true})
+			for _, link := range []struct{ email, issuer string }{
+				{"ada@corp.example", googleIssuer},
+				{"grace@corp.example", googleIssuerHost},
+			} {
+				u, err := store.CreateUser(t.Context(), link.email, "Linked", RoleEditor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+					VALUES (gen_random_uuid(), $1, $2, 'subject-1', $3)`, u.ID, link.issuer, link.email); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := oidcIdentity{issuer: tc.token, subject: "subject-1", email: "ada.new@corp.example",
+				claims: oidcClaims{EmailVerified: true, Name: "Ada", HostedDomain: "corp.example"}}
+			res, err := store.signInWithOIDC(t.Context(), store.oidc, id, nil, nil, LoginMetadata{})
+			if err != nil || res.User.Email != tc.want {
+				t.Fatalf("signed in as %q (err %v), want %q", res.User.Email, err, tc.want)
+			}
+		})
+	}
 	t.Run("new links use the long form", func(t *testing.T) {
 		store, pool := oidcTestStore(t, p, OIDCPolicy{})
 		id := oidcIdentity{issuer: googleIssuerHost, subject: "subject-1", email: "ada@gmail.com",

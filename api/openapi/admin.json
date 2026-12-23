@@ -2496,6 +2496,15 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "X-CMS-User",
+            "in": "header",
+            "required": false,
+            "description": "Who typed the changes, as on PUT /entries/{id}. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2563,7 +2572,14 @@
             "$ref": "#/components/responses/ValidationError"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The terms changed since version was read (code conflict), or X-CMS-User names someone other than the caller (code user_changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

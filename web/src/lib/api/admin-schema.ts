@@ -8516,7 +8516,10 @@ export interface operations {
     setEntryTerms: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Who typed the changes, as on PUT /entries/{id}. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -8549,7 +8552,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description The terms changed since version was read (code conflict), or X-CMS-User names someone other than the caller (code user_changed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
