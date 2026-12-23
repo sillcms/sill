@@ -3,8 +3,9 @@ name: browser-verification
 description: >-
   Exercise the CMS's public site or admin app in a real browser, inspect rendered and accessible
   state, verify interactions and capture screenshots. Use for rendered, user-facing verification and
-  evidence. Do NOT use for black-box editor journeys run by a separate tester
-  (ux-acceptance-coordinator) or as a substitute for a deterministic regression test (triaging-bugs).
+  evidence. Do NOT use for a mapped admin screen or the front door's cache and redirects when a
+  verify-sill recipe covers it (verify-sill). Do NOT use for black-box editor journeys run by a separate
+  tester (ux-acceptance-coordinator) or as a substitute for a deterministic regression test (triaging-bugs).
 ---
 
 # Verify in a browser

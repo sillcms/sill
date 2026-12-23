@@ -16,7 +16,7 @@ WEB_DIR=/srv/cms/web
 CMS_API_URL=http://127.0.0.1:8795
 ```
 
-The default `STATIC_BUILD_CMD` is `bun run build`. Change it when the host needs a different build entrypoint. The publisher runs the command in `WEB_DIR` with `OUTPUT=static`, the public API settings, and a per-build `ASTRO_OUT_DIR`. The build also reads `SITE_URL`, `SITE_NOINDEX`, `SITE_THEME` and the `SITE_AI_*` settings from the API's environment, so set them on the API as you would on the renderer; database URLs and deploy hook settings are not passed to it.
+The default `STATIC_BUILD_CMD` is `bun run build`. Change it when the host needs a different build entrypoint. The publisher runs the command in `WEB_DIR` with `OUTPUT=static`, the public API settings, and a per-build `ASTRO_OUT_DIR`. `ASTRO_BUILD_REPORT` is the path of a small JSON file, `{"page":"/blog/hello/"}`, that the build keeps naming the page it is rendering; deploy history reads the failed page from it. A custom build that does not write it only leaves that field empty. The build also reads `SITE_URL`, `SITE_NOINDEX`, `SITE_THEME` and the `SITE_AI_*` settings from the API's environment, so set them on the API as you would on the renderer; database URLs and deploy hook settings are not passed to it.
 
 With several API replicas, `STATIC_OUTPUT_DIR` must be storage that every replica mounts: one replica runs each build, and the others serve it from the shared folder. One build runs at a time across replicas. On separate local disks, run static mode as a single instance. When no `current` build exists, the server queues one as soon as its API listener is ready.
 
@@ -102,3 +102,5 @@ On a Hetzner VM or container host, use the compose `app` profile or the two imag
 TLS terminator (for example Caddy or nginx) in front of `8080`, keep `8795`, `4321` and `5442` on the
 private interface/firewall, persist the PostgreSQL volume, and back up PostgreSQL. Because purges use
 PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load balancer without Redis.
+Rate limits and the key that exempts the site's own searches are kept per replica, so with replicas
+read [Rate limits](../reference/api.md#rate-limits) first.

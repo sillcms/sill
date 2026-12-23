@@ -3,6 +3,7 @@ package testdb
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -39,6 +40,26 @@ func Open(t *testing.T) *pgxpool.Pool {
 	}
 	Reset(t, pool)
 	return pool
+}
+
+// OpenWithParam opens another pool to pool's database with one connection
+// parameter changed. The new pool shares the migrated data pool already has;
+// it does not migrate or reset the database again.
+func OpenWithParam(t *testing.T, pool *pgxpool.Pool, name, value string) *pgxpool.Pool {
+	t.Helper()
+	u, err := url.Parse(pool.Config().ConnString())
+	if err != nil {
+		t.Fatal("parse test database URL")
+	}
+	q := u.Query()
+	q.Set(name, value)
+	u.RawQuery = q.Encode()
+	changed, err := db.Open(t.Context(), u.String())
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(changed.Close)
+	return changed
 }
 
 // missingURLFails reports whether a missing TEST_DATABASE_URL is an error for

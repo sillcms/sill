@@ -33,6 +33,9 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	}
 	mime := storage.Sniff(data)
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
+		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
+			return Item{}, err
+		}
 		var key, current, oldVersion string
 		var owner *uuid.UUID
 		err := tx.QueryRow(ctx, `SELECT storage_key,mime,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &current, &oldVersion, &owner)

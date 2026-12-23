@@ -29,6 +29,45 @@
     { "base": "/blog/", "page": 1, "path": "/blog/" },
     { "base": "/de/tag/go/", "page": 3, "path": "/de/tag/go/page/3/" }
   ],
+  "archives": {
+    "terms": [
+      { "taxonomy": "category", "slug": "news", "lang": "en" },
+      { "taxonomy": "tag", "slug": "go", "lang": "de" }
+    ],
+    "posts": [
+      { "count": 11, "langs": ["en"], "terms": ["news"] },
+      { "count": 4, "langs": ["en", "de"], "terms": [] },
+      { "count": 1, "langs": ["de"], "terms": ["go"] }
+    ],
+    "cases": [
+      { "path": "/blog/", "answer": "list" },
+      { "path": "/blog", "answer": "list" },
+      { "path": "/blog/page/2/", "answer": "list" },
+      { "path": "/blog/page/2", "answer": "list" },
+      { "path": "/blog/page/1/", "answer": "first-page" },
+      { "path": "/blog/page/3/", "answer": "missing" },
+      { "path": "/blog/page/0/", "answer": "missing" },
+      { "path": "/blog/page/02/", "answer": "missing" },
+      { "path": "/blog/page/2/3/", "answer": "missing" },
+      { "path": "/de/blog/", "answer": "list" },
+      { "path": "/de/blog/page/1/", "answer": "first-page" },
+      { "path": "/de/blog/page/2/", "answer": "list", "without_fallback": "missing" },
+      { "path": "/de/blog/page/3/", "answer": "missing" },
+      { "path": "/pt/br/blog/", "answer": "list" },
+      { "path": "/pt/br/blog/page/1/", "answer": "first-page" },
+      { "path": "/pt/br/blog/page/2/", "answer": "list", "without_fallback": "missing" },
+      { "path": "/category/news/", "answer": "list" },
+      { "path": "/category/news", "answer": "list" },
+      { "path": "/category/news/page/1/", "answer": "first-page" },
+      { "path": "/category/news/page/2/", "answer": "list" },
+      { "path": "/category/news/page/3/", "answer": "missing" },
+      { "path": "/category/unknown/", "answer": "missing" },
+      { "path": "/de/category/news/", "answer": "missing" },
+      { "path": "/de/tag/go/", "answer": "list" },
+      { "path": "/de/tag/go/page/1/", "answer": "first-page" },
+      { "path": "/de/tag/go/page/2/", "answer": "missing" }
+    ]
+  },
   "feeds": [{ "lang": "de", "path": "/rss-de.xml" }],
   "mirrors": [
     { "path": "/", "mirror": "/index.md" },

@@ -27,6 +27,7 @@ GET /api/v1/admin/session/oidc 1
 GET /api/v1/admin/session/oidc/start 1
 GET /api/v1/admin/session/oidc/callback 1
 GET /api/v1/admin/events 4
+GET /api/v1/admin/session/expiry 2
 GET /api/v1/admin 2
 GET /api/v1/admin/session 1
 GET /api/v1/admin/sessions 2
@@ -70,7 +71,7 @@ GET /api/v1/admin/terms/:id 2
 GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
 GET /api/v1/admin/agents/reachability 2
-GET /api/v1/admin/agents/preview 2
+GET /api/v1/admin/agents/preview 3
 GET /api/v1/admin/signed-bots 2
 GET /api/v1/admin/agent-readiness 2
 GET /api/v1/admin/cache 2
@@ -83,7 +84,7 @@ GET /api/v1/admin/integrations/analytics 2
 GET /api/v1/admin/integrations/analytics/status 2
 GET /api/v1/admin/analytics/summary 2
 GET /api/v1/admin/analytics/top-pages 2
-GET /api/v1/admin/seo-check 2
+GET /api/v1/admin/seo-check 3
 GET /api/v1/admin/backups 2
 GET /api/v1/admin/backups/status 2
 GET /api/v1/admin/backups/drills 2
@@ -302,6 +303,7 @@ DELETE /api/v1/admin/releases/:id 2
 DELETE /api/v1/admin/releases/:id/entries/:entryId 2
 DELETE /api/v1/admin/releases/:id/preview-links/:linkId 2
 DELETE /api/v1/admin/entries/:id/review 2
+DELETE /api/v1/admin/users/:id/two-factor 3
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2
 DELETE /api/v1/admin/invites/:id 2

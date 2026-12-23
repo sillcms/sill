@@ -23,10 +23,13 @@ const (
 )
 
 var (
-	ErrInvalidTwoFactorCode   = errors.New("invalid two-step verification code")
-	ErrTwoFactorNotEnabled    = db.NotFound("two-step verification is not enabled")
-	ErrTwoFactorAlreadyOn     = db.Conflict("two-step verification is already enabled")
-	ErrTwoFactorKeyChanged    = db.Conflict("two-step verification key changed")
+	ErrInvalidTwoFactorCode = errors.New("invalid two-step verification code")
+	ErrTwoFactorNotEnabled  = db.NotFound("two-step verification is not enabled")
+	ErrTwoFactorAlreadyOn   = db.Conflict("two-step verification is already enabled")
+	ErrTwoFactorKeyChanged  = db.Conflict("two-step verification key changed")
+	// ErrTwoFactorReadable means an administrator asked to reset two-step
+	// verification that the server can still check.
+	ErrTwoFactorReadable      = db.Conflict("two-step verification still works for this user")
 	errTwoFactorUnavailable   = errors.New("two-step verification is unavailable")
 	ErrTwoFactorRequired      = errors.New("two-step verification is required")
 	ErrTwoFactorSetupRequired = errors.New("two-step verification setup is required")
@@ -200,7 +203,8 @@ func (s *Store) checkTOTPCode(rec *totpRecord, code string) (int64, error) {
 // ResealLegacyTwoFactorSecrets moves every secret only the legacy unlabelled
 // key opens to the current key, without needing a code. It reports how many
 // rows it re-sealed and how many neither key opens; those keep failing with
-// ErrTwoFactorKeyChanged until the user enrolls again. Rows changed
+// ErrTwoFactorKeyChanged until an administrator resets them
+// (ResetUnreadableTwoFactor). Rows changed
 // concurrently are skipped by the compare-and-set, so it is safe to run on
 // every replica at startup.
 func (s *Store) ResealLegacyTwoFactorSecrets(ctx context.Context) (resealed, unreadable int, err error) {
@@ -341,6 +345,45 @@ func (s *Store) DisableTwoFactor(ctx context.Context, userID uuid.UUID) error {
 	if required {
 		return ValidationError{Msg: "two-step verification is required for your role"}
 	}
+	res, err := s.pool.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1`, userID)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrTwoFactorNotEnabled
+	}
+	return nil
+}
+
+// ResetUnreadableTwoFactor removes a user's enrollment when no configured key
+// opens its secret, so they can sign in with their password and enroll again,
+// also when policy requires their role. It returns ErrTwoFactorNotEnabled
+// without an enrollment and ErrTwoFactorReadable when the secret still opens,
+// so it cannot strip protection that works.
+func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID uuid.UUID) error {
+	rec, err := s.totpRecord(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if rec == nil || !rec.enabled || s.totpCipher == nil {
+		return ErrTwoFactorNotEnabled
+	}
+	if s.totpCipher.opens(rec.secretCiphertext) {
+		return ErrTwoFactorReadable
+	}
+	res, err := s.pool.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1 AND secret_ciphertext = $2`, userID, rec.secretCiphertext)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrTwoFactorNotEnabled
+	}
+	return nil
+}
+
+// RemoveTwoFactor removes a user's enrollment without any check. It is for the
+// command line, where the operator already controls the database.
+func (s *Store) RemoveTwoFactor(ctx context.Context, userID uuid.UUID) error {
 	res, err := s.pool.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1`, userID)
 	if err != nil {
 		return err

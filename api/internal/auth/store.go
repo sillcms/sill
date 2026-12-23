@@ -338,14 +338,22 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	tok.ExpiresSoon = expiresSoon(tok.ExpiresAt, time.Now())
 	u.ReadOnly = tok.Access != AccessReadWrite
 	u.Agent = tokenAgent(tok)
-	if tok.Scopes != nil {
-		// A name no role has grants nothing in Has, so it needs no check here.
-		u.Scopes = make(map[Capability]bool, len(tok.Scopes))
-		for _, name := range tok.Scopes {
-			u.Scopes[Capability(name)] = true
-		}
-	}
+	u.Scopes = StoredScopes(tok.Scopes)
 	return &u, &tok, nil
+}
+
+// StoredScopes is the User.Scopes for scope names read from the database: nil,
+// which narrows nothing, for nil names. A name no role has grants nothing in
+// User.Has, so names are not checked.
+func StoredScopes(names []string) map[Capability]bool {
+	if names == nil {
+		return nil
+	}
+	scopes := make(map[Capability]bool, len(names))
+	for _, name := range names {
+		scopes[Capability(name)] = true
+	}
+	return scopes
 }
 
 func tokenAgent(tok Token) string {

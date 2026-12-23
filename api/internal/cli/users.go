@@ -52,6 +52,40 @@ func resetLink(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// resetTwoFactor is the way back in for an administrator who lost their
+// authenticator and recovery codes and has no other administrator to ask.
+func resetTwoFactor(args []string, stdout, stderr io.Writer) error {
+	flags := newFlagSet("sill user reset-two-factor", "usage: sill user reset-two-factor <email>", stderr)
+	if err := parseFlags(flags, args); err != nil {
+		return err
+	}
+	if flags.NArg() != 1 {
+		flags.Usage()
+		return errUsage
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := openPool(ctx)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	users := auth.NewStore(pool)
+	u, err := users.UserByEmail(ctx, flags.Arg(0))
+	if err != nil {
+		return fmt.Errorf("find user: %w", err)
+	}
+	if err := users.RemoveTwoFactor(ctx, u.ID); err != nil {
+		return fmt.Errorf("reset two-step verification: %w", err)
+	}
+	if err := writef(stdout, "user_id: %s\nemail: %s\ntwo_step_verification: removed\n", u.ID, u.Email); err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+	return nil
+}
+
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

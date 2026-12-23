@@ -44,6 +44,7 @@ import { shellKeys, siteQuery } from '../nav';
 import { preferencesQuery, preferenceWriter } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
+import { useSessionState } from '../SessionDialogs';
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
 import { showToast } from '../toast';
@@ -54,9 +55,11 @@ import { Dialog } from '../ui/Overlay';
 import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
 import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
+import { commentDrafts } from './comment-drafts';
 import { Details } from './Details';
 import { type EditorView, readView, writeView } from './editor-view';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
+import { applyRestore, RestoreDraftNotice, savedForm, useKeepDraftOnSessionEnd } from './KeptDraft';
 import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
@@ -236,6 +239,9 @@ export function EntryEditor({
     return () => sub.unsubscribe();
   }, [watch]);
 
+  // The body editor reads its content once, so a restored body remounts it.
+  const [restoredBody, setRestoredBody] = useState<{ body: EntryFormValues['body']; count: number } | null>(null);
+
   // The slug follows the title while the entry has never been published and
   // nobody has typed a slug of their own: a published slug is a live URL.
   const [slugFollows, setSlugFollows] = useState(
@@ -243,6 +249,8 @@ export function EntryEditor({
   );
 
   const [saving, setSaving] = useState(false);
+  // The saved form the edits started from, kept for a draft kept at sign-out.
+  const baseRef = useRef(savedForm(entry));
   // The saver lives as long as the editor and outlives it by one flush, so it
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
@@ -278,6 +286,8 @@ export function EntryEditor({
         // The sent values become the saved state; text typed during the request
         // stays dirty and goes with the next save.
         reset(values, { keepValues: true });
+        // A stored status is no longer an edit: the form holds only a picked one.
+        baseRef.current = { ...values, translation_status: saved.translation_status };
         // A sent status is now stored; left in the form it would go out with
         // every later save.
         if (values.translation_status && getValues('translation_status') === values.translation_status) {
@@ -317,7 +327,20 @@ export function EntryEditor({
     void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
   }
 
-  const autosave = useAutosave(versioned && !conflict, isDirty, saving, changes, () => void saver.save(true));
+  // Off while signed out; the same user signing in again starts it.
+  const { ended } = useSessionState();
+  const autosave = useAutosave(versioned && !conflict && !ended, isDirty, saving, changes, () => void saver.save(true));
+
+  useEffect(() => () => commentDrafts.clear(entry.id), [entry.id]);
+  useKeepDraftOnSessionEnd(
+    session.data?.id,
+    entry.id,
+    () => ({ base: baseRef.current, baseVersion: saver.version, values: form.formState.isDirty ? getValues() : null }),
+    () => {
+      autosave.cancel();
+      saver.stop();
+    },
+  );
 
   function toggleFocusMode(enabled?: boolean) {
     const next = enabled ?? !focusMode;
@@ -626,6 +649,7 @@ export function EntryEditor({
     if (!commentDraft) return;
     const thread = await openThread(entry.id, commentDraft, body);
     setCommentDraft(null);
+    commentDrafts.clearThread(entry.id);
     setActiveThread(thread.id);
     setAnnouncement(`Comment posted on “${thread.anchor.quote}”.`);
     void queryClient.invalidateQueries({ queryKey: entryKeys.threads(entry.id) });
@@ -906,6 +930,22 @@ export function EntryEditor({
                 </button>
               </div>
             )}
+            {session.data && (
+              <RestoreDraftNotice
+                userId={session.data.id}
+                entry={entry}
+                form={form}
+                onRestore={(changes, comments) => {
+                  applyRestore(form, changes);
+                  const { body } = changes;
+                  if (body) setRestoredBody((prev) => ({ body, count: (prev?.count ?? 0) + 1 }));
+                  if (comments) {
+                    commentDrafts.restore(entry.id, comments);
+                    if (comments.thread) setCommentDraft(comments.thread.anchor);
+                  }
+                }}
+              />
+            )}
             {entry.review_state === 'changes_requested' && entry.review_note && (
               <section className="ed-review-note" aria-labelledby="review-note-title">
                 <h2 id="review-note-title">Changes requested{entry.reviewer_name ? ` by ${entry.reviewer_name}` : ''}</h2>
@@ -967,8 +1007,9 @@ export function EntryEditor({
               </p>
             )}
             <BodyEditor
+              key={restoredBody?.count ?? 0}
               ref={bodyEditorRef}
-              initial={entry.body as EntryFormValues['body']}
+              initial={restoredBody?.body ?? (entry.body as EntryFormValues['body'])}
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
               onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}
@@ -1164,9 +1205,13 @@ export function EntryEditor({
       <SharePreviewDialog entryId={entry.id} open={sharing} onOpenChange={setSharing} />
       <AddToReleaseDialog entryId={entry.id} title={entry.title} mayPublish={publisher} open={releasing} onOpenChange={setReleasing} />
       <NewCommentDialog
-        quote={commentDraft?.quote ?? null}
+        entryId={entry.id}
+        anchor={commentDraft}
         onOpenChange={(open) => {
-          if (!open) setCommentDraft(null);
+          if (!open) {
+            setCommentDraft(null);
+            commentDrafts.clearThread(entry.id);
+          }
         }}
         onPost={postComment}
       />

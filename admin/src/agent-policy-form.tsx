@@ -120,6 +120,15 @@ export function AgentPolicyForm({ settings, children }: { settings: SiteSettings
           </div>
         </div>
       )}
+      {base.agent_settings_unreadable && (
+        <div className="pg-alert" role="alert">
+          <p>
+            The stored agent settings can't be read. Until they are saved again, the site says no to search, AI answers
+            and AI training. The values below are the defaults, not what was stored. Check them, then save to replace the
+            stored settings.
+          </p>
+        </div>
+      )}
       <Card title="What AI may do with your content" description="Published as Content-Signal in robots.txt and on every page.">
         <div className="ag-switches">
           {policySwitches.map((sw) => {
@@ -205,7 +214,7 @@ export function AgentPolicyForm({ settings, children }: { settings: SiteSettings
       </Card>
       {children}
       <div className="pg-row ag-save">
-        <Button type="submit" variant="primary" disabled={save.isPending || !isDirty}>
+        <Button type="submit" variant="primary" disabled={save.isPending || (!isDirty && !base.agent_settings_unreadable)}>
           <Save size={16} aria-hidden /><span>{save.isPending ? 'Saving…' : 'Save agent settings'}</span>
         </Button>
         <span aria-live="polite" className="pg-note">

@@ -1,0 +1,70 @@
+/// <reference types="bun" />
+import { expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { type Profile, sessionQuery } from './api';
+import { Route as SecurityRoute } from './routes/_app/security';
+import { type OIDCSettings, ssoPolicyQuery } from './sso';
+import { capabilitiesFor } from './test-capabilities';
+
+const NOTE = 'These rules let nobody start signing in with Google on their own.';
+
+async function renderPage(policy: Partial<OIDCSettings>): Promise<string> {
+  const client = new QueryClient();
+  const me: Profile = {
+    id: 'admin',
+    email: 'ada@example.test',
+    name: 'Ada',
+    role: 'administrator',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    display_name: '',
+    time_zone: '',
+    theme: 'system',
+    avatar_media_id: null,
+    avatar_url: null,
+    email_managed_by: null,
+    password_change_due: false,
+    password_age_days: null,
+    can_publish: true,
+    capabilities: capabilitiesFor('administrator'),
+    edits_own_published: true,
+  };
+  client.setQueryData(sessionQuery.queryKey, me);
+  client.setQueryData(ssoPolicyQuery.queryKey, {
+    provider: 'Google',
+    allowed_domains: [],
+    default_role: 'contributor',
+    invite_only: true,
+    link_verified_email: false,
+    updated_at: '2026-01-01T00:00:00Z',
+    ...policy,
+  });
+  const component = SecurityRoute.options.component;
+  if (!component) throw new Error('the security route has no component');
+  const root = createRootRoute();
+  const page = createRoute({ getParentRoute: () => root, path: '/security', component });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ['/security'] }),
+    isServer: true,
+    origin: 'http://admin.test',
+  });
+  await router.load();
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+test('the default rules say that nobody can start using single sign-on', async () => {
+  expect(await renderPage({})).toContain(NOTE);
+});
+
+test('the note goes once the rules let someone in, or while no provider is set', async () => {
+  expect(await renderPage({ invite_only: false })).not.toContain(NOTE);
+  expect(await renderPage({ link_verified_email: true })).not.toContain(NOTE);
+  expect(await renderPage({ provider: '' })).not.toContain('These rules let nobody');
+});

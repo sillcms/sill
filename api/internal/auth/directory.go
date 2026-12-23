@@ -28,6 +28,9 @@ type DirectoryUser struct {
 	// LastActiveAt is the later of the newest session activity and the newest
 	// successful sign-in, so signing out does not erase it.
 	LastActiveAt *time.Time `json:"last_active_at"`
+	// TwoFactorUnreadable means no configured key opens the user's two-step
+	// verification secret, so their codes fail until it is reset.
+	TwoFactorUnreadable bool `json:"two_factor_unreadable"`
 }
 
 // Person is the part of a user that anyone signed in to the admin may see,
@@ -74,22 +77,25 @@ func (f UserFilter) validate() (pattern string, err error) {
 const directoryCols = `u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish, u.deactivated_at,
 	GREATEST(
 		(SELECT max(s.last_seen_at) FROM admin_sessions s WHERE s.user_id = u.id),
-		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success))`
+		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success)),
+	(SELECT t.secret_ciphertext FROM user_totp t WHERE t.user_id = u.id AND t.enabled)`
 
 const directoryWhere = `($1 = '' OR u.name ILIKE $1 OR u.email ILIKE $1)
 	AND ($2 = '' OR u.role = $2)
 	AND ($3 = '' OR ($3 = 'active') = (u.deactivated_at IS NULL))`
 
-func scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
+func (s *Store) scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
 	var d DirectoryUser
 	var role string
+	var sealed *string
 	err := row.Scan(&d.ID, &d.Email, &d.Name, &role, &d.CreatedAt, &d.UpdatedAt, &d.PublishingWithdrawn,
-		&d.DeactivatedAt, &d.LastActiveAt)
+		&d.DeactivatedAt, &d.LastActiveAt, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DirectoryUser{}, ErrNotFound
 	}
 	d.Role = Role(role)
 	d.CanPublish = d.Has(CapEntriesPublishOwn)
+	d.TwoFactorUnreadable = sealed != nil && s.totpCipher != nil && !s.totpCipher.opens(*sealed)
 	return d, err
 }
 
@@ -110,7 +116,7 @@ func (s *Store) ListDirectory(ctx context.Context, f UserFilter) ([]DirectoryUse
 	if err != nil {
 		return nil, 0, err
 	}
-	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DirectoryUser, error) { return scanDirectoryUser(row) })
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DirectoryUser, error) { return s.scanDirectoryUser(row) })
 	if err != nil {
 		return nil, 0, err
 	}
@@ -159,7 +165,7 @@ func (s *Store) UpdateUser(ctx context.Context, id uuid.UUID, in UserChange) (Di
 		if _, err := updateUserTx(ctx, tx, id, in); err != nil {
 			return DirectoryUser{}, err
 		}
-		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
 	})
 }
 
@@ -276,7 +282,7 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err := work.stopTx(ctx, tx, was, nil); err != nil {
 			return DirectoryUser{}, err
 		}
-		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
 	})
 }
 
@@ -288,7 +294,7 @@ func (s *Store) ReactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			WHERE id = $1 AND deactivated_at IS NOT NULL`, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
 	})
 }
 
