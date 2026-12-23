@@ -22,10 +22,23 @@ export const globalKeys = {
   usage: (id: string) => ['globals', 'usage', id] as const,
 };
 
+// The API pages globals at 100 at most and sends no total, so the list reads
+// pages until a short one instead of silently dropping later fields.
+export const GLOBAL_PAGE = 100;
+
+export async function fetchGlobals(fetchPage: (offset: number) => Promise<Global[]>): Promise<Global[]> {
+  const byId = new Map<string, Global>();
+  for (let offset = 0; ; offset += GLOBAL_PAGE) {
+    const page = await fetchPage(offset);
+    for (const global of page) byId.set(global.id, global);
+    if (page.length < GLOBAL_PAGE) return [...byId.values()];
+  }
+}
+
 // Readable by any editor, so the text editor's "Global value" picker can list them.
 export const globalsQuery = queryOptions({
   queryKey: globalKeys.list(),
-  queryFn: async ({ signal }) => (await api<{ data: Global[] }>('/globals', { signal })).data,
+  queryFn: async ({ signal }) => fetchGlobals((offset) => api<{ data: Global[] }>(`/globals?limit=${GLOBAL_PAGE}&offset=${offset}`, { signal }).then((r) => r.data)),
   staleTime: 60_000,
 });
 
@@ -47,13 +60,16 @@ export function pickableGlobals(list: readonly Global[]): Global[] {
   return list.filter((global) => global.public && global.type !== 'image');
 }
 
-// The value the picker shows for a global: the first language with one.
-export function pickerSummary(global: Global): string {
-  for (const value of Object.values(global.values)) {
-    const text = valueSummary(value);
-    if (text) return text;
+export type GlobalValueLanguage = { code: string; direction?: 'ltr' | 'rtl' | undefined };
+export type GlobalPickerValue = { text: string; lang: string; direction?: 'ltr' | 'rtl' | undefined };
+
+export function pickerValue(global: Global, language: GlobalValueLanguage, defaultLanguage: GlobalValueLanguage | undefined): GlobalPickerValue | null {
+  const choices = [language, defaultLanguage].filter((choice): choice is GlobalValueLanguage => choice !== undefined);
+  for (const choice of [...new Map(choices.map((item) => [item.code, item])).values()]) {
+    const text = valueSummary(global.values[choice.code]);
+    if (text) return { text, lang: choice.code, direction: choice.direction };
   }
-  return '';
+  return null;
 }
 
 export function createGlobal(input: GlobalInput) {
@@ -71,7 +87,6 @@ export function deleteGlobal(id: string) {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isLink = (value: unknown): value is GlobalLink => isRecord(value) && typeof value.label === 'string' && typeof value.href === 'string';
 
-// A one-line summary of a stored value for the list and the picker.
 export function valueSummary(value: unknown): string {
   if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim();
   if (isLink(value)) return `${value.label} (${value.href})`;

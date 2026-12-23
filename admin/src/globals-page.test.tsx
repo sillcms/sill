@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { type Profile, sessionQuery } from './api';
 import { type AdminLanguage, languagesQuery } from './languages';
 import { Route as GlobalsRoute } from './routes/_app/settings/globals';
-import { type Global, globalsQuery, textToValue, valueToText } from './globals';
+import { fetchGlobals, type Global, pickerValue, globalsQuery, textToValue, valueToText } from './globals';
 
 function profile(role: Profile['role']): Profile {
   return {
@@ -61,6 +61,28 @@ async function renderPage(role: Profile['role'], globals: Global[] = [], languag
     </QueryClientProvider>,
   );
 }
+
+
+
+test('the picker value falls back to the default language only when the entry language has none', () => {
+  const entry = { code: 'he', direction: 'rtl' as const };
+  const fallback = { code: 'en', direction: 'ltr' as const };
+  const phone = global('phone', { values: { en: '555 0100', he: '03 555 0100' } });
+  expect(pickerValue(phone, entry, fallback)).toEqual({ text: '03 555 0100', lang: 'he', direction: 'rtl' });
+  expect(pickerValue(global('phone', { values: { en: '555 0100' } }), entry, fallback)).toEqual({ text: '555 0100', lang: 'en', direction: 'ltr' });
+  expect(pickerValue(global('phone', { values: { fr: '555 0100' } }), entry, fallback)).toBeNull();
+});
+
+test('the globals query reads every page instead of losing fields after the first hundred', async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => global(`g${index}`));
+  const offsets: number[] = [];
+  const fetched = await fetchGlobals(async (offset) => {
+    offsets.push(offset);
+    return rows.slice(offset, offset + 100);
+  });
+  expect(offsets).toEqual([0, 100]);
+  expect(fetched.map((g) => g.key)).toEqual(rows.map((g) => g.key));
+});
 
 test('the administrator sees each global with its default-language value', async () => {
   const html = await renderPage(

@@ -16,7 +16,11 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 	read := auth.RequireAny(auth.CapSettingsManage, auth.CapEntriesEditOwn, auth.CapEntriesEditAny)
 	manage := auth.Require(auth.CapSettingsManage)
 	adm.Get("/globals", read, func(c fiber.Ctx) error {
-		list, err := d.Globals.List(c.Context())
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Globals.List(c.Context(), limit, offset)
 		if err != nil {
 			return err
 		}

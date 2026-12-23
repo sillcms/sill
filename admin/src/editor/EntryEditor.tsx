@@ -974,6 +974,8 @@ export function EntryEditor({
             <BodyEditor
               ref={bodyEditorRef}
               initial={entry.body as EntryFormValues['body']}
+              language={{ code: entry.lang, direction: site.data?.languages.find((language) => language.code === entry.lang)?.direction }}
+              defaultLanguage={site.data?.languages[0]}
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
               onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}

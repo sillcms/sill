@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -13,6 +14,42 @@ import (
 	"gocms/api/internal/globals"
 	"gocms/api/internal/testdb"
 )
+
+func TestGlobalsListIsPaged(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := t.Context()
+	authStore := auth.NewStore(pool)
+	admin, _, err := authStore.IssueToken(ctx, testdb.User(t, pool, "administrator"), auth.Credential{}, auth.NewToken{Name: "globals"})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO globals (key, label, type, public, "values")
+		SELECT 'zzpage_' || substr(md5(n::text), 1, 20), 'zz page ' || n, 'text', true, '{}'::jsonb
+		FROM generate_series(1, 105) n`); err != nil {
+		t.Fatalf("insert globals: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM globals WHERE key LIKE 'zzpage\_%'`) })
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", admin, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("default list status = %d body %s, want 200", status, raw)
+	}
+	if got := len(decodeData[[]globals.Global](t, raw)); got != 50 {
+		t.Fatalf("default list length = %d, want 50", got)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=500&offset=100", admin, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("clamped list status = %d body %s, want 200", status, raw)
+	}
+	page := decodeData[[]globals.Global](t, raw)
+	if len(page) != 10 {
+		t.Fatalf("clamped list length at offset 100 = %d, want the 10 rows after the first 100", len(page))
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=1&offset=1", admin, nil)
+	if status != fiber.StatusOK || len(decodeData[[]globals.Global](t, raw)) != 1 {
+		t.Fatalf("limit 1 offset 1 status = %d body %s, want one row", status, raw)
+	}
+}
 
 func TestGlobalsAPI(t *testing.T) {
 	app, pool := testApp(t)
@@ -33,8 +70,10 @@ func TestGlobalsAPI(t *testing.T) {
 
 	key := "phone_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
 	body := map[string]any{"key": key, "label": "Phone", "type": "text", "values": map[string]any{"en": "555 0100"}}
-	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", editor, body); status != fiber.StatusForbidden {
-		t.Fatalf("editor create status = %d body %s, want 403", status, raw)
+	for name, tok := range map[string]string{"editor": editor, "author": author, "media-only token": mediaOnly} {
+		if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", tok, body); status != fiber.StatusForbidden {
+			t.Fatalf("%s create status = %d body %s, want 403", name, status, raw)
+		}
 	}
 	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", admin, body)
 	if status != fiber.StatusCreated {

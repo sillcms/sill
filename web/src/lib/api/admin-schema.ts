@@ -2360,7 +2360,7 @@ export interface paths {
         };
         /**
          * List globals
-         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals.
+         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals. The list is paged: limit defaults to 50 and is clamped to 100.
          */
         get: operations["listGlobals"];
         put?: never;
@@ -11907,7 +11907,11 @@ export interface operations {
     };
     listGlobals: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
