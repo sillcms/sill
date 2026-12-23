@@ -1,8 +1,10 @@
 package auth_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/testdb"
 )
 
@@ -95,5 +98,54 @@ func TestRefusedDeactivationKeepsTheLastAdministratorsAccess(t *testing.T) {
 	}
 	if n := tokens(t, pool, id); n != 1 {
 		t.Fatalf("tokens after the refusal = %d, want 1", n)
+	}
+}
+
+// Two administrators deactivated at the same time: the one who is refused keeps
+// their access.
+func TestConcurrentDeactivationsLeaveAnAdministratorWithAccess(t *testing.T) {
+	pool := testdb.Open(t)
+	testdb.Reset(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'editor' WHERE role = 'administrator'`); err != nil {
+		t.Fatal(err)
+	}
+	store, first := userWithToken(t, pool, "administrator")
+	_, second := userWithToken(t, pool, "administrator")
+	ids := []uuid.UUID{first, second}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	deactivate := func(id uuid.UUID) func() error {
+		return func() error { _, err := store.DeactivateUser(t.Context(), id); return err }
+	}
+	errs := testdb.Queue(t, pool, lockUser, ids[0], deactivate(ids[0]), deactivate(ids[1]))
+	refused := 0
+	for i, id := range ids {
+		err, want := errs[i], 0
+		if _, ok := errors.AsType[auth.ValidationError](err); ok {
+			refused++
+			want = 1
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if n := tokens(t, pool, id); n != want {
+			t.Errorf("deactivate = %v with %d tokens left, want %d", err, n, want)
+		}
+	}
+	if refused != 1 {
+		t.Errorf("refused deactivations = %d, want 1", refused)
+	}
+}
+
+func TestDeactivationGivesUpOnALockedAdministrator(t *testing.T) {
+	pool := testdb.Open(t)
+	testdb.User(t, pool, "administrator")
+	store, id := userWithToken(t, pool, "administrator")
+	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, id)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := store.DeactivateUser(ctx, id); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("deactivate a locked administrator = %v, want a conflict", err)
+	}
+	if n := tokens(t, pool, id); n != 1 {
+		t.Fatalf("tokens after giving up = %d, want 1", n)
 	}
 }

@@ -42,8 +42,7 @@ func animatedGIF(t *testing.T) []byte {
 func TestGIFKeepsOnlyTheAnimation(t *testing.T) {
 	plain := animatedGIF(t)
 	end := len(plain) - 1
-	extra := slices.Concat(gifBlock(0xfe, hiddenText), gifBlock(0xff, "XMP DataXMP", hiddenText),
-		gifBlock(0xf9, "\x00\x00\x00\x00"), gifBlock(0x01, "123456789012", hiddenText))
+	extra := slices.Concat(gifBlock(0xfe, hiddenText), gifBlock(0xff, "XMP DataXMP", hiddenText))
 	loop := bytes.Index(plain, []byte("NETSCAPE2.0")) + 11 + 4
 	for name, input := range map[string][]byte{
 		"extra blocks at the end":      slices.Concat(plain[:end], extra, plain[end:]),
@@ -64,6 +63,7 @@ func TestGIFKeepsOnlyTheAnimation(t *testing.T) {
 	}
 	for name, input := range map[string][]byte{
 		"cut in a frame":       plain[:end-3],
+		"text without a place": slices.Concat(plain[:end], gifBlock(0x01, hiddenText), plain[end:]),
 		"unknown block":        slices.Concat(plain[:end], []byte{0x42}, plain[end:]),
 		"extension cut short":  slices.Concat(plain[:end], []byte{0x21}),
 		"descriptor cut short": slices.Concat(plain[:end], []byte{0x2c, 0, 0}),
@@ -73,6 +73,21 @@ func TestGIFKeepsOnlyTheAnimation(t *testing.T) {
 				t.Errorf("error = %v, want a ValidationError", err)
 			}
 		})
+	}
+}
+
+// Plain text is drawn on the picture, with the timing of the block before it.
+func TestGIFKeepsTextDrawnOnThePicture(t *testing.T) {
+	plain := animatedGIF(t)
+	end := len(plain) - 1
+	control, text := gifBlock(0xf9, "\x00\x07\x00\x00"), gifBlock(0x01, "123456789012", "shown text")
+	input := slices.Concat(plain[:end], control, gifBlock(0xfe, hiddenText), text, plain[end:])
+	out, _, _, err := sanitizeUpload(input, "image/gif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := slices.Concat(plain[:end], control, text, plain[end:]); !bytes.Equal(out, want) {
+		t.Errorf("sanitized GIF has %d bytes, want the %d with the text and its timing", len(out), len(want))
 	}
 }
 
@@ -170,6 +185,10 @@ func TestAVIFHoldsOnlyAStillImage(t *testing.T) {
 		})
 	}
 
+	if _, _, _, err := sanitizeUpload(avifWithProperties(size, size), "image/avif"); err != nil {
+		t.Errorf("two undamaged sizes: %v", err)
+	}
+
 	// Free space keeps its size, since the file addresses its data by position.
 	free := isoBox("free", []byte(hiddenText))
 	padded := slices.Concat(avifWithMetaBoxes(image, free), free)
@@ -188,7 +207,8 @@ func TestAVIFHoldsOnlyAStillImage(t *testing.T) {
 
 func avifWithProperties(properties ...[]byte) []byte {
 	return slices.Concat(isoBox("ftyp", []byte("avif\x00\x00\x00\x00avifmif1")),
-		isoBox("meta", []byte{0, 0, 0, 0}, isoBox("iprp", isoBox("ipco", properties...))))
+		isoBox("meta", []byte{0, 0, 0, 0}, isoBox("iinf", []byte{0, 0, 0, 0, 0, 1}, avifInfoEntry(1, "av01", "")),
+			isoBox("iprp", isoBox("ipco", properties...))))
 }
 
 func TestAVIFOfManyBoxesTakesLittleMemory(t *testing.T) {

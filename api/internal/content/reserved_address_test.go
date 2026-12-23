@@ -1,19 +1,21 @@
 package content_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 )
 
-// movedLater makes a published entry whose scheduled change, or release, gives
-// it the returned slug. stop calls that off.
-func (f scheduledFixture) movedLater(t *testing.T, form string) (e content.Entry, slug string, stop func()) {
+// moving makes a published entry with a change that gives it the returned slug.
+// schedule schedules that change, or a release that holds it; stop calls it off.
+func (f scheduledFixture) moving(t *testing.T, form string) (e content.Entry, slug string, schedule func() error, stop func()) {
 	t.Helper()
 	ctx := t.Context()
 	must := func(err error) {
@@ -33,17 +35,139 @@ func (f scheduledFixture) movedLater(t *testing.T, form string) (e content.Entry
 	must(err)
 	at := time.Now().Add(time.Hour)
 	if form == "scheduled change" {
-		_, err = f.store.ScheduleDraft(ctx, e.ID, at, f.editor)
-		must(err)
-		return e, slug, func() { t.Helper(); _, err := f.store.DiscardDraft(ctx, e.ID, f.version(t, e.ID), f.editor); must(err) }
+		schedule = func() error { _, err := f.store.ScheduleDraft(ctx, e.ID, at, f.editor); return err }
+		return e, slug, schedule, func() { t.Helper(); _, err := f.store.DiscardDraft(ctx, e.ID, f.version(t, e.ID), f.editor); must(err) }
 	}
 	r, err := f.releases.Create(ctx, "Move", f.editor)
 	must(err)
 	_, _, err = f.releases.AddEntry(ctx, r.ID, e.ID, f.editor)
 	must(err)
-	_, err = f.releases.Schedule(ctx, r.ID, at, nil, f.editor)
-	must(err)
-	return e, slug, func() { t.Helper(); _, err := f.releases.Unschedule(ctx, r.ID, f.editor); must(err) }
+	schedule = func() error { _, err := f.releases.Schedule(ctx, r.ID, at, nil, f.editor); return err }
+	return e, slug, schedule, func() { t.Helper(); _, err := f.releases.Unschedule(ctx, r.ID, f.editor); must(err) }
+}
+
+// movedLater is moving with the change scheduled.
+func (f scheduledFixture) movedLater(t *testing.T, form string) (e content.Entry, slug string, stop func()) {
+	t.Helper()
+	e, slug, schedule, stop := f.moving(t, form)
+	if err := schedule(); err != nil {
+		t.Fatal(err)
+	}
+	return e, slug, stop
+}
+
+// hold runs sql in a transaction that stays open until the returned func.
+func (f scheduledFixture) hold(t *testing.T, sql string, args ...any) (tx pgx.Tx, release func()) {
+	t.Helper()
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+	return tx, func() {
+		t.Helper()
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// start runs op and returns once it waits for a lock or has ended.
+func (f scheduledFixture) start(t *testing.T, op func() error) <-chan error {
+	t.Helper()
+	var before, waiting int
+	count := func(n *int) {
+		t.Helper()
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count(&before)
+	done := make(chan error, 1)
+	go func() { done <- op() }()
+	for deadline := time.Now().Add(5 * time.Second); len(done) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if count(&waiting); waiting > before {
+			break
+		}
+	}
+	return done
+}
+
+// A create that has checked an address but not committed, and a schedule that
+// moves another entry there, cannot both succeed.
+func TestCreateAndScheduleCannotTakeOneAddress(t *testing.T) {
+	for _, form := range []string{"scheduled change", "scheduled release"} {
+		for _, key := range []string{"slug", "translation language"} {
+			t.Run(form+" of the "+key, func(t *testing.T) {
+				f := newScheduledFixture(t)
+				e, slug, schedule, _ := f.moving(t, form)
+				in := content.Input{Type: "post", Slug: slug, Lang: "en", Title: "Takes it"}
+				if key == "translation language" {
+					if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('he', 'he') ON CONFLICT (code) DO NOTHING`); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET lang = 'he' WHERE entry_id = $1`, e.ID); err != nil {
+						t.Fatal(err)
+					}
+					in = content.Input{Type: "post", Slug: "other-" + uuid.NewString()[:8], Lang: "he", Title: "Translation", TranslationGroup: &e.TranslationGroup}
+				}
+				// The new row names its author, so it waits for them after the check.
+				_, release := f.hold(t, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, f.reviewer.ID)
+				created := f.start(t, func() error { _, err := f.store.Create(t.Context(), in, f.reviewer); return err })
+				scheduled := f.start(t, schedule)
+				release()
+				if err := <-created; err != nil {
+					t.Errorf("create, which came first = %v", err)
+				}
+				if err := <-scheduled; !errors.Is(err, db.ErrConflict) {
+					t.Errorf("schedule a move to the address being created = %v, want a conflict", err)
+				}
+			})
+		}
+	}
+}
+
+func TestCreateWaitsForAScheduleOfItsAddress(t *testing.T) {
+	f := newScheduledFixture(t)
+	e, slug, _, _ := f.moving(t, "scheduled change")
+	tx, commit := f.hold(t, `UPDATE entry_drafts SET publish_at = now() + interval '1 hour' WHERE entry_id = $1`, e.ID)
+	if err := content.ReserveAddressesTx(t.Context(), tx, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	created := f.start(t, func() error {
+		_, err := f.store.Create(t.Context(), content.Input{Type: "post", Slug: slug, Lang: "en", Title: "Takes it"}, f.author)
+		return err
+	})
+	commit()
+	if err := <-created; !errors.Is(err, content.ErrAddressReserved) {
+		t.Errorf("create at the address being scheduled = %v, want ErrAddressReserved", err)
+	}
+}
+
+// Two changes that move to one address were both saved before either was scheduled.
+func TestOnlyOneScheduleTakesAnAddress(t *testing.T) {
+	for _, form := range []string{"scheduled change", "scheduled release"} {
+		t.Run(form, func(t *testing.T) {
+			f := newScheduledFixture(t)
+			_, slug, first, _ := f.moving(t, "scheduled change")
+			second, _, schedule, _ := f.moving(t, form)
+			for _, sql := range []string{`UPDATE entry_drafts SET slug = $2 WHERE entry_id = $1`, `UPDATE release_entries SET slug = $2 WHERE entry_id = $1`} {
+				if _, err := f.pool.Exec(t.Context(), sql, second.ID, slug); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := first(); err != nil {
+				t.Fatal(err)
+			}
+			if err := schedule(); !errors.Is(err, content.ErrAddressReserved) {
+				t.Errorf("schedule a second move to the address = %v, want ErrAddressReserved", err)
+			}
+		})
+	}
 }
 
 // A scheduled change keeps the address it moves to, so another entry cannot

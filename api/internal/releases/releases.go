@@ -363,6 +363,11 @@ func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *a
 		if err != nil {
 			return err
 		}
+		if status == "scheduled" {
+			if err := content.ReserveAddressesTx(ctx, tx, entryID); err != nil {
+				return err
+			}
+		}
 		_, err = tx.Exec(ctx, `UPDATE releases SET updated_at = now() WHERE id = $1`, releaseID)
 		return err
 	})

@@ -267,8 +267,9 @@ func pngKeptChunk(kind string) bool {
 }
 
 // stripGIF keeps the screen, the frames with their timing and the loop count.
-// Comments, plain text and other application blocks, such as XMP, are dropped,
-// as is whatever follows the end of the image.
+// Text drawn over the frames is part of the picture. Comments and other
+// application blocks, such as XMP, are dropped, as is whatever follows the end
+// of the image.
 func stripGIF(data []byte) ([]byte, error) {
 	const header = 13
 	if len(data) < header {
@@ -316,6 +317,11 @@ func stripGIF(data []byte) ([]byte, error) {
 				}
 				control = block
 			case label == 0x01:
+				// Twelve bytes of position and colors, then the text.
+				if block[2] != 12 {
+					return nil, errInvalidImage
+				}
+				out = append(append(out, control...), block...)
 				control = nil
 			case label == 0xff && gifLoopBlock(block):
 				out = append(append(out, block[:18]...), 0)

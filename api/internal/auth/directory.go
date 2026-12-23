@@ -231,16 +231,26 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	return u, nil
 }
 
+// deactivateLockTimeout bounds how long DeactivateUser waits for each lock.
+const deactivateLockTimeout = 5 * time.Second
+
+// errUserBusy reports a deactivation that gave up waiting for a lock.
+var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again")
+
 // DeactivateUser stops a user from signing in and ends every session, API
-// token and OAuth grant they hold and any pending email change, in one
-// transaction. Their entries, media
+// token and OAuth grant they hold and any pending email change. It is a
+// conflict, with the user still active, when another write keeps their account
+// or scheduled work locked. Their entries, media
 // and other work stay; what they scheduled, or wrote and could publish, no longer
 // goes live by itself, as when a user loses publishing. The last active administrator cannot be deactivated.
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
 	if err := s.endAccess(ctx, id); err != nil {
 		return DirectoryUser{}, err
 	}
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
+	u, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
+		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, deactivateLockTimeout.String()); err != nil {
+			return DirectoryUser{}, err
+		}
 		work, err := lockScheduledWorkTx(ctx, tx, id, false)
 		if err != nil {
 			return DirectoryUser{}, err
@@ -281,16 +291,19 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		}
 		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
 	})
+	if db.IsLockTimeout(err) {
+		return DirectoryUser{}, errUserBusy
+	}
+	return u, err
 }
 
 // endAccess ends the sessions and tokens of a user about to be deactivated, in a
 // transaction of its own that waits for no user lock. Requests that keep the
 // user's row locked then stop, so the deactivation that follows gets its turn. It
-// leaves the last active administrator alone, whom DeactivateUser refuses.
+// leaves administrators alone: which of them may go is decided under the lock of
+// keepAnAdministrator, and their access ends in the transaction that holds it.
 func (s *Store) endAccess(ctx context.Context, id uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `WITH leaving AS (SELECT id FROM users u WHERE id = $1
-			AND (role <> 'administrator' OR EXISTS (SELECT 1 FROM users o
-				WHERE o.role = 'administrator' AND o.deactivated_at IS NULL AND o.id <> u.id))),
+	_, err := s.pool.Exec(ctx, `WITH leaving AS (SELECT id FROM users WHERE id = $1 AND role <> 'administrator'),
 		api AS (DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM leaving)),
 		access AS (DELETE FROM oauth_access_tokens WHERE user_id IN (SELECT id FROM leaving)),
 		refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id IN (SELECT id FROM leaving))

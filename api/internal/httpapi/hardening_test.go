@@ -40,7 +40,7 @@ func TestPublishRefusesAReleaseThatChangedSinceItWasRead(t *testing.T) {
 }
 
 func TestScopedTokensCannotChangeSignInSettings(t *testing.T) {
-	app, pool := newApp(t)
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.TwoFactorEnabled = true })
 	admin := opsUser(t, pool, "administrator")
 	scoped := scopedToken(t, pool, admin.id, auth.CapSettingsManage)
 	for _, policy := range []string{"session-policy", "two-factor-policy", "password-policy", "oidc-policy"} {
@@ -56,8 +56,8 @@ func TestScopedTokensCannotChangeSignInSettings(t *testing.T) {
 		if status, raw := opsJSON(t, app, http.MethodPut, path, scoped, current.Data); status != http.StatusForbidden {
 			t.Errorf("change %s with a scoped token = %d %s, want 403", policy, status, raw)
 		}
-		if status, raw := opsJSON(t, app, http.MethodPut, path, admin.token, current.Data); status == http.StatusForbidden {
-			t.Errorf("change %s with a full token = %d %s, want it allowed", policy, status, raw)
+		if status, raw := opsJSON(t, app, http.MethodPut, path, admin.token, current.Data); status != http.StatusOK {
+			t.Errorf("change %s with a full token = %d %s, want 200", policy, status, raw)
 		}
 	}
 }
