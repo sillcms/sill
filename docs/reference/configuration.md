@@ -18,7 +18,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `LISTEN_ADDR` | `:8795` | Admin JSON API listener |
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
 | `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
-| `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL |
+| `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL. It must have no query or fragment: the server refuses to start with one. Treat it as trusted: see [What the server fetches from `SITE_URL`](#what-the-server-fetches-from-site_url) |
 | `SITE_RENDER_MODE` | `live` | Public rendering mode, `live` or `static`, until an administrator saves the `render_mode` site setting |
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
 | `PUBLIC_SEARCH_RATE` | `60` | Public search requests the API accepts per client per minute (client keyed like `PUBLIC_API_RATE`); `0` means unlimited here (unlike `PUBLIC_API_RATE`, where `0` disables the API). Counted per API instance |
@@ -110,3 +110,11 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 The public front door forwards `/oauth/*` and `/.well-known/oauth-*` to `CMS_API_URL` so the OAuth endpoints advertised under `SITE_URL` are reachable. If a deployment puts another reverse proxy in front of the processes instead, it must preserve these paths, cookies, authorization headers, request bodies, and repeated `Set-Cookie` response headers when routing them to the API listener.
 
 The renderer reads `SITE_URL`, `SITE_NAME`, `SITE_DESCRIPTION`, `SITE_LOGO_URL`, `SITE_NOINDEX`, `SITE_THEME`, `SITE_TWITTER` and `SITE_AI_*` both in server mode (the `web` service) and in static builds (run by the `api` service, which passes only an allow-list of exact names to the build). `docker-compose.yml` sets them once in `x-site-env` and gives that block to both services, so both modes render the same site.
+
+### What the server fetches from `SITE_URL`
+
+`SITE_URL` is operator configuration, and the API trusts it. For Settings → Agents, the API process itself requests fixed public files and published pages under `SITE_URL` (`GET /api/v1/admin/agents/reachability` and `/agents/preview`). It does not check where the address points, so a private or loopback `SITE_URL` is fetched too. Only set it to an address the API may reach. Nothing in a request to these routes can name another address.
+
+If `SITE_URL` carries credentials (`https://user:password@staging.example.com`), these requests send them as HTTP Basic authentication, so the checks and previews work on a password-protected site. The routes never return or log the credentials. These requests also use the API process's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables.
+
+The readiness check (`POST /api/v1/admin/agent-readiness/run`) is stricter: with `APP_ENV=production` it refuses a `SITE_URL` that is or resolves to a private address, and one with credentials. With `APP_ENV=development` it fetches any private `SITE_URL`, so use `development` only on your own computer.

@@ -150,7 +150,12 @@ func parseBase(siteURL string) (*url.URL, error) {
 	}
 	// An empty RawPath means the path's escaping is Go's default, which leaves
 	// "/" and "." unescaped, so cleaning the escaped form keeps its segments.
+	// A RawPath that differs from that form only in the case of its hex digits
+	// means the same path.
 	unsupported := AddressError("SITE_URL path must not contain escaped slashes, dots or other escapes that change it")
+	if u.RawPath != "" && upperEscapes(u.RawPath) == (&url.URL{Path: u.Path}).EscapedPath() {
+		u.RawPath = ""
+	}
 	if u.RawPath != "" {
 		return nil, unsupported
 	}
@@ -163,6 +168,18 @@ func parseBase(siteURL string) (*url.URL, error) {
 		clean, unescaped = "", ""
 	}
 	return &url.URL{Scheme: u.Scheme, Host: u.Host, Path: unescaped, RawPath: clean}, nil
+}
+
+// upperEscapes writes the hex digits of every percent escape in upper case.
+func upperEscapes(p string) string {
+	b := []byte(p)
+	for i := 0; i+2 < len(b); i++ {
+		if b[i] == '%' {
+			copy(b[i+1:i+3], bytes.ToUpper(b[i+1:i+3]))
+			i += 2
+		}
+	}
+	return string(b)
 }
 
 // Validate refuses a site address that is not an http(s) URL with a host, and,
@@ -204,8 +221,8 @@ func (r *Runner) validateHost(ctx context.Context, u *url.URL) error {
 
 // Run checks the site, stores the result and returns it. The whole run,
 // address validation included, shares one deadline. admit, when not nil, runs
-// after the address is accepted and before the first request; an error from it
-// stops the run, so a caller can spend a cooldown only on a run that starts.
+// once SITE_URL is a usable base URL and before the host is looked up; an error
+// from it stops the run, so a cooldown it spends also bounds the lookups.
 func (r *Runner) Run(ctx context.Context, siteURL string, admit func() error) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
@@ -213,13 +230,13 @@ func (r *Runner) Run(ctx context.Context, siteURL string, admit func() error) (R
 	if err != nil {
 		return Result{}, err
 	}
-	if err := r.validateHost(ctx, u); err != nil {
-		return Result{}, err
-	}
 	if admit != nil {
 		if err := admit(); err != nil {
 			return Result{}, err
 		}
+	}
+	if err := r.validateHost(ctx, u); err != nil {
+		return Result{}, err
 	}
 	base := u.String()
 	site := r.fetchAll(ctx, base)

@@ -17,8 +17,8 @@ const readinessCooldown = time.Minute
 func registerAgentReadinessRoutes(adm fiber.Router, d Deps) {
 	runner := agentreadiness.NewRunner(d.ReadinessLocal)
 	// One site, so one shared cooldown rather than one per caller. It is spent
-	// inside Run, once the address is accepted, so a refused address or a
-	// failed request does not use the minute.
+	// inside Run before the host is looked up, so repeated calls cannot repeat
+	// the lookup; an address that is no usable base URL (409) does not use it.
 	cooldown := auth.NewRateLimiter(1, readinessCooldown)
 
 	adm.Post("/agent-readiness/run", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {

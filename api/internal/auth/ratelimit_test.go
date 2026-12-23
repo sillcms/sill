@@ -72,3 +72,39 @@ func TestRateLimiterSweepsAtMostOncePerWindow(t *testing.T) {
 		t.Fatal("limiter swept again within the same window")
 	}
 }
+
+func TestRateLimiterFullOfExpiredKeysMakesRoomForNewOnes(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	l := NewRateLimiter(1, 15*time.Minute)
+	l.Now = func() time.Time { return now }
+	l.maxKeys = 50
+	l.Decide("first") // sweeps, so the next regular sweep is 15 minutes away
+	now = now.Add(time.Minute)
+	for i := range 60 {
+		l.Decide("flood" + strconv.Itoa(i))
+	}
+	now = now.Add(14*time.Minute + time.Second)
+	l.Decide("sweep") // the regular sweep: the flood has not expired yet
+	now = now.Add(time.Minute)
+	if d := l.Decide("visitor"); !d.Allowed || len(l.buckets) > 3 {
+		t.Fatalf("a minute after the flood expired: allowed %v with %d buckets held, want the expired ones swept", d.Allowed, len(l.buckets))
+	}
+}
+
+func TestRateLimiterFullOfLiveKeysSweepsAtMostEveryTenSeconds(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	l := NewRateLimiter(1, 15*time.Minute)
+	l.Now = func() time.Time { return now }
+	l.maxKeys = 5
+	sweeps, last := 0, l.lastSweep
+	for i := range 300 {
+		now = now.Add(100 * time.Millisecond)
+		l.Decide("flood" + strconv.Itoa(i))
+		if !l.lastSweep.Equal(last) {
+			sweeps, last = sweeps+1, l.lastSweep
+		}
+	}
+	if sweeps > 4 {
+		t.Fatalf("%d sweeps in 30 seconds of flood, want at most 4", sweeps)
+	}
+}

@@ -246,7 +246,7 @@ func main() {
 	})
 
 	signedBots := botauth.NewSeenStore(pool)
-	go signedBots.Run(ctx, 15*time.Second, func(err error) {
+	stopSignedBots := signedBots.Start(15*time.Second, func(err error) {
 		slog.Warn("signed bot flush", "event", "botauth.seen_flush_failed", "err", err)
 	})
 
@@ -427,6 +427,7 @@ func main() {
 		AnalyticsAPIKeySet: cfg.AnalyticsAPIKey != "",
 		Analytics:          analyticsStore,
 		ReadinessLocal:     cfg.Environment != "production",
+		SignedBots:         signedBots,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
@@ -461,7 +462,7 @@ func main() {
 			adminEventsHub.Close()
 			return nil
 		}
-		stopThenForget(shutdown, stopHeartbeat, closeAdminEvents, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop)
+		stopThenForget(shutdown, stopHeartbeat, closeAdminEvents, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop, stopSignedBots)
 	}()
 
 	go func() {

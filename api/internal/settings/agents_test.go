@@ -159,3 +159,15 @@ func TestAgentSettingsOmittedIsKeptAndNullRejectionPreservesStore(t *testing.T) 
 		t.Fatalf("after omitting agent_settings = %+v, %v; want the stored values kept", got.AgentSettings, err)
 	}
 }
+
+func TestDecodeAgentSettings(t *testing.T) {
+	for _, stored := range []string{`null`, `{"ai_policy":"yes"}`, `[]`, `"x"`} {
+		if a, err := decodeAgentSettings([]byte(stored)); err == nil {
+			t.Errorf("decodeAgentSettings(%s) = %+v, want an error", stored, a)
+		}
+	}
+	a, err := decodeAgentSettings([]byte(`{"ai_policy":{"ai_train":false}}`))
+	if err != nil || a.AIPolicy.AITrain == nil || *a.AIPolicy.AITrain || a.AICrawlers == nil {
+		t.Errorf("a valid value = %+v, %v", a, err)
+	}
+}

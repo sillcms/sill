@@ -10,6 +10,7 @@ import (
 const (
 	MaxUnsavedBots = maxUnsavedBots
 	MaxSeenRows    = maxSeenRows
+	MaxHostBots    = maxHostBots
 	RetryWindow    = retryWindow
 )
 

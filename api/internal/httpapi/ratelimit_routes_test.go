@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -415,5 +416,47 @@ func TestFrontDoorSendsNoSiteKeyOnOrdinaryRenders(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != "" || got[1] != "" {
 		t.Fatalf("renderer got site keys %q on ordinary pages, want none", got)
+	}
+}
+
+func TestAgentPreviewIsLimitedPerUser(t *testing.T) {
+	var fetched atomic.Int64
+	app, pool, _ := newPreviewApp(t, func(http.ResponseWriter, *http.Request) { fetched.Add(1) })
+	other, _, err := auth.NewStore(pool).CreateToken(t.Context(), testdb.User(t, pool, "administrator"), "second", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/admin/agents/preview?kind=llms"
+	for i := range 30 {
+		if status, raw := request(t, app, http.MethodGet, path, adminToken, ""); status != http.StatusOK {
+			t.Fatalf("preview %d = %d %s, want 200", i+1, status, raw)
+		}
+	}
+	if status, raw := request(t, app, http.MethodGet, path, adminToken, ""); status != http.StatusTooManyRequests {
+		t.Fatalf("31st preview = %d %s, want 429", status, raw)
+	}
+	if got := fetched.Load(); got != 30 {
+		t.Errorf("site requests = %d, want 30: a refused preview reached the site", got)
+	}
+	if status, raw := request(t, app, http.MethodGet, path, other, ""); status != http.StatusOK {
+		t.Errorf("another administrator = %d %s, want 200", status, raw)
+	}
+}
+
+func TestSeoCheckIsLimitedPerUser(t *testing.T) {
+	app, pool := newApp(t)
+	_, editor := shellUser(t, pool, "editor")
+	const path = "/api/v1/admin/seo-check"
+	for i := range 30 {
+		if status, raw := request(t, app, http.MethodGet, path, editor, ""); status != http.StatusOK {
+			t.Fatalf("check %d = %d %s, want 200", i+1, status, raw)
+		}
+	}
+	// A filter or page is the same full scan, so it counts too.
+	if status, raw := request(t, app, http.MethodGet, path+"?limit=1&offset=30", editor, ""); status != http.StatusTooManyRequests {
+		t.Fatalf("31st check = %d %s, want 429", status, raw)
+	}
+	if status, raw := request(t, app, http.MethodGet, path, adminToken, ""); status != http.StatusOK {
+		t.Errorf("another user = %d %s, want 200", status, raw)
 	}
 }

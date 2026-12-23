@@ -1721,7 +1721,7 @@ export interface paths {
         };
         /**
          * List verified bots seen on the public site
-         * @description Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps at most 10,000 bots, the oldest last_seen going first. Needs settings:manage.
+         * @description Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots: and at most 16 of one directory host: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps the 16 most recent bots of a directory host and at most 10,000 in all; bots seen once go first, then the oldest last_seen. agent and key_id are text the bot chose, not an identity. Needs settings:manage.
          */
         get: operations["listSignedBots"];
         put?: never;
@@ -1741,7 +1741,7 @@ export interface paths {
         };
         /**
          * Check the public files agents read
-         * @description Requests a fixed list of public files (robots.txt, llms.txt, AGENTS.md, the API catalog and the sitemap index) from the configured SITE_URL and reports each one. on means the site answered 200; not_reachable means another status (a redirect is not followed and counts as another status) or no connection; error means the check failed another way, such as a timeout. Every value is unknown when SITE_URL is empty. Takes no input.
+         * @description Requests a fixed list of public files (robots.txt, llms.txt, AGENTS.md, the API catalog and the sitemap index) from the configured SITE_URL and reports each one. on means the site answered 200; not_reachable means another status (a redirect is not followed and counts as another status) or no connection; error means the check failed another way, such as a timeout. Every value is unknown when SITE_URL is empty. The answer is kept for 10 seconds and shared by every caller of the API process. Takes no input.
          */
         get: operations["getAgentReachability"];
         put?: never;
@@ -1761,7 +1761,7 @@ export interface paths {
         };
         /**
          * Fetch a page's JSON-LD, Markdown copy or llms.txt from the public site
-         * @description Requests one public file from the configured SITE_URL and returns what the site answered, for the Agents screen's previews. The address is built only from SITE_URL and the entry's published public path (kind=jsonld or markdown) or /llms.txt (kind=llms); no other query parameter is accepted. A redirect is not followed and the request times out after 3 seconds. Any status the site sends, such as 404 for a switched-off Markdown copy, is returned as data. The body is capped at 256 KB; truncated says when it was cut.
+         * @description Requests one public file from the configured SITE_URL and returns what the site answered, for the Agents screen's previews. The address is built only from SITE_URL and the entry's published public path (kind=jsonld or markdown) or /llms.txt (kind=llms); no other query parameter is accepted. A redirect is not followed and the request times out after 3 seconds. Any status the site sends, such as 404 for a switched-off Markdown copy, is returned as data. The body is capped at 256 KB; truncated says when it was cut. Credentials in SITE_URL are sent with the request and never returned. One user may ask for 30 previews a minute on each API process.
          */
         get: operations["getAgentPreview"];
         put?: never;
@@ -1783,7 +1783,7 @@ export interface paths {
         put?: never;
         /**
          * Run the agent-readiness checks against the public site
-         * @description Fetches fixed public paths (robots.txt, llms.txt, AGENTS.md, a few pages and others) from the configured SITE_URL and scores 15 checks that need only HTTP. A redirect to another host is not followed. In production a SITE_URL that is or resolves to a private, loopback or link-local address is refused with 422. One run is allowed per minute for the whole site; a second answers 429 with Retry-After, and a refused address does not use the minute. A SITE_URL that is empty, not http(s), or carries credentials, a query or a fragment is refused with 409. The result is kept in memory until the API restarts. scripts/agent-readiness.sh stays the full scan; its ard-catalog check is not ported.
+         * @description Fetches fixed public paths (robots.txt, llms.txt, AGENTS.md, a few pages and others) from the configured SITE_URL and scores 15 checks that need only HTTP. A redirect to another host is not followed. In production a SITE_URL that is or resolves to a private, loopback or link-local address is refused with 422. One run is allowed per minute for the whole site; a second answers 429 with Retry-After, and an address refused with 422 uses the minute too. A SITE_URL that is empty, not http(s), or carries credentials, a query or a fragment is refused with 409, which does not use it. The result and the minute are kept in the memory of one API process until it restarts, so one process is assumed. scripts/agent-readiness.sh stays the full scan; its ard-catalog check is not ported.
          */
         post: operations["runAgentReadiness"];
         delete?: never;
@@ -2202,7 +2202,7 @@ export interface paths {
         };
         /**
          * Site check: SEO and AI-answer flags
-         * @description Published entries whose served page hurts search or AI answers, newest first, each with its flag codes. Drafts, scheduled, private and trashed entries never appear. The flags follow what the renderer serves: SEO title and description after type templates, the excerpt and the language's default description; the share image after the cover and the site default; sitemap and llms.txt membership. seo_title_long and seo_description_long mean longer than 60 and 160 characters. image_alt_missing lists the media ids of body images with no alt text. total counts the flagged entries matching every filter; checked and summary cover all published entries matching lang and type. limit defaults to 50 and is clamped to 100. Needs entries:read.
+         * @description Published entries whose served page hurts search or AI answers, newest first, each with its flag codes. Drafts, scheduled, private and trashed entries never appear. The flags follow what the renderer serves: SEO title and description after type templates, the excerpt and the language's default description; the share image after the cover and the site default; sitemap and llms.txt membership. seo_title_long and seo_description_long mean longer than 60 and 160 characters. image_alt_missing lists the media ids of body images with no alt text. ai_usage_wider_than_site marks an entry whose seo.ai_usage allows a use the site's AI policy reserves. total counts the flagged entries matching every filter; checked and summary cover all published entries matching lang and type. limit defaults to 50 and is clamped to 100. One user may run 30 checks a minute on each API process. Needs entries:read.
          */
         get: operations["getSeoCheck"];
         put?: never;
@@ -4243,7 +4243,7 @@ export interface components {
         };
         SeoCheckFlag: {
             /** @enum {string} */
-            code: "seo_title_missing" | "seo_title_long" | "seo_description_missing" | "seo_description_long" | "excerpt_missing" | "image_alt_missing" | "share_image_missing" | "not_in_sitemap" | "not_in_llms_txt" | "noindex_linked_from_menu";
+            code: "seo_title_missing" | "seo_title_long" | "seo_description_missing" | "seo_description_long" | "excerpt_missing" | "image_alt_missing" | "share_image_missing" | "not_in_sitemap" | "not_in_llms_txt" | "noindex_linked_from_menu" | "ai_usage_wider_than_site";
             /** @description Media items behind image_alt_missing; absent for other codes */
             media_ids?: string[];
         };
@@ -6119,6 +6119,8 @@ export interface components {
         };
         SiteSettings: {
             agent_settings: components["schemas"]["AgentSettings"];
+            /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then empty, while the site reserves every AI use. Saving agent_settings replaces the stored value. */
+            agent_settings_unreadable?: boolean;
             ai_policy_default: components["schemas"]["AIPolicyDefault"];
             /**
              * Format: uuid
@@ -6218,6 +6220,8 @@ export interface components {
         };
         PublicSiteSettings: {
             agent_settings?: components["schemas"]["AgentSettings"];
+            /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then left out, which does not mean that nothing is stored. */
+            agent_settings_unreadable?: boolean;
             /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
             analytics: components["schemas"]["PublicAnalytics"] | null;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
@@ -10744,6 +10748,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -11573,7 +11578,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only entries with this flag */
-                flag?: "seo_title_missing" | "seo_title_long" | "seo_description_missing" | "seo_description_long" | "excerpt_missing" | "image_alt_missing" | "share_image_missing" | "not_in_sitemap" | "not_in_llms_txt" | "noindex_linked_from_menu";
+                flag?: "seo_title_missing" | "seo_title_long" | "seo_description_missing" | "seo_description_long" | "excerpt_missing" | "image_alt_missing" | "share_image_missing" | "not_in_sitemap" | "not_in_llms_txt" | "noindex_linked_from_menu" | "ai_usage_wider_than_site";
                 /** @description Only entries in this language */
                 lang?: string;
                 /** @description Only entries of this type */
@@ -11612,6 +11617,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

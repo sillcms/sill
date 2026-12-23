@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -1211,23 +1212,62 @@ func (in *Input) validate() error {
 			return err
 		}
 	}
-	// encoding/json readers match struct fields case-insensitively, so a
-	// differently cased spelling of a known key is still that key to them.
-	for _, key := range []string{"title", "description", "robots", "canonical", "og_image"} {
+	for _, key := range seoTextKeys {
 		for seoKey, v := range seo {
 			if !strings.EqualFold(seoKey, key) {
 				continue
 			}
-			str, ok := v.(string)
-			if !ok {
-				return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
-			}
-			if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
-				return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+			if err := checkSEOText(key, v); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
+}
+
+// seoTextKeys are the known text fields of a seo object. encoding/json readers
+// match struct fields case-insensitively, so a differently cased spelling of a
+// known key is still that key to them: compare with strings.EqualFold.
+var seoTextKeys = []string{"title", "description", "robots", "canonical", "og_image"}
+
+func checkSEOText(key string, v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
+	}
+	if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
+		return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+	}
+	return nil
+}
+
+// CheckedSEO returns a stored seo object without the text fields a save would
+// refuse today, for a reader of entries stored before that check. An object
+// that passes comes back unchanged, and anything but an object as {}. The
+// fields that stay keep their stored value, large numbers included.
+func CheckedSEO(stored json.RawMessage) json.RawMessage {
+	var seo map[string]json.RawMessage
+	if err := json.Unmarshal(stored, &seo); err != nil {
+		return json.RawMessage(`{}`)
+	}
+	before := len(seo)
+	for _, key := range seoTextKeys {
+		maps.DeleteFunc(seo, func(seoKey string, raw json.RawMessage) bool {
+			if !strings.EqualFold(seoKey, key) {
+				return false
+			}
+			var v any
+			return json.Unmarshal(raw, &v) != nil || checkSEOText(key, v) != nil
+		})
+	}
+	if len(seo) == before {
+		return stored
+	}
+	out, err := json.Marshal(seo)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return out
 }
 
 // AIUsageError is a malformed seo.ai_usage. It answers 400, as a malformed
