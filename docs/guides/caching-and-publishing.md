@@ -186,6 +186,16 @@ it; new configurations can omit it.
 Failures retry with backoff, drained tags are restored for the retry, every run is logged in
 `deploys`, and the job runs again when new tags arrive while it is working.
 
+### Who a run is credited to
+
+The **Who** column of the Publishing history and the **Started by** row of the Live site card name the
+user whose change started the run, or `System` when there is none. A run that publishes several changes
+names the user who made the newest one.
+
+When an administrator made that change while [viewing the admin as another
+user](admin.md#view-the-admin-as-another-user), both show
+`<user> (by <administrator>, viewing as)`. Deploy hook runs show only the user.
+
 ### Manual cache clear
 
 An administrator (`settings:manage`) can clear every cached public page from **Settings > Cache** in
