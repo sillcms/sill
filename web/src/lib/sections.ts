@@ -230,7 +230,6 @@ export function plainText(blocks: PTBlock[]): string {
 
 export type InstallCommand = { label: string; command: string };
 
-/** The commands of an install section that hold a one-line command. */
 export function installCommands(block: PTBlock): InstallCommand[] {
   return objects(block.commands).flatMap((item) => {
     const command = text(item.command);
