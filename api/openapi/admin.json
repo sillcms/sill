@@ -1295,7 +1295,7 @@
             }
           }
         },
-        "description": "Saves the entry if it is still at the version given in If-Match. The caller must be able to edit the entry, and also to publish it while it goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it). A save that changes nothing but translation_status needs only the right to edit. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status."
+        "description": "Saves the entry if it is still at the version given in If-Match. The caller must be able to edit the entry, and also to publish it while it goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it). A save that changes nothing but translation_status needs only the right to edit and keeps the approval and any schedule. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status."
       },
       "delete": {
         "operationId": "deleteEntry",
@@ -10723,7 +10723,7 @@
       "patch": {
         "operationId": "updateUser",
         "summary": "Change a user's role, publishing permission or both in one save",
-        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. When the user can no longer publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.",
+        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10965,7 +10965,7 @@
       "post": {
         "operationId": "deactivateUser",
         "summary": "Deactivate a user",
-        "description": "Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay. What they wrote or scheduled stops: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422).",
+        "description": "Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422).",
         "tags": [
           "users"
         ],
