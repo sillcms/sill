@@ -34,6 +34,14 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 		manageScopes = append(manageScopes, string(c))
 	}
 	_, manageAndText := deployRetryToken(t, authStore, auth.RoleAdministrator, manageScopes)
+	// One token per capability the text takes, holding all the others. The list is
+	// written out, so a capability dropped from runTextCaps fails here.
+	textScopes := []string{"entries:read", "entries:edit_any", "terms:manage", "menus:manage", "redirects:manage", "media:upload", "media:manage_any"}
+	lacksOne := map[string]string{}
+	for _, c := range textScopes {
+		scopes := slices.DeleteFunc(append([]string{"deploys:manage"}, textScopes...), func(scope string) bool { return scope == c })
+		_, lacksOne[c] = deployRetryToken(t, authStore, auth.RoleAdministrator, scopes)
+	}
 	_, noDeploys := deployRetryToken(t, authStore, auth.RoleEditor, []string{string(auth.CapEntriesEditAny)})
 	_, author := deployRetryToken(t, authStore, auth.RoleAuthor, nil)
 
@@ -133,6 +141,12 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 				}
 			}
 		})
+	}
+
+	for c, token := range lacksOne {
+		if _, raw := apiRequest(t, app, http.MethodGet, list, token, nil); strings.Contains(strings.ToLower(string(raw)), entry) {
+			t.Errorf("a token without %s reads what the runs name", c)
+		}
 	}
 
 	_, raw := apiRequest(t, app, http.MethodGet, list, manageOnly, nil)

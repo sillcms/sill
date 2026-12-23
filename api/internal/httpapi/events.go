@@ -155,12 +155,25 @@ func sameOriginEventStream(adminOrigin string) fiber.Handler {
 			return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
 		}
 		if origin := c.Get(fiber.HeaderOrigin); secFetchSite == "" && origin != "" &&
-			!strings.EqualFold(origin, c.Scheme()+"://"+c.Host()) &&
-			(adminOrigin == "" || !strings.EqualFold(origin, adminOrigin)) {
+			!sameOrigin(origin, c.Scheme()+"://"+c.Host()) &&
+			(adminOrigin == "" || !sameOrigin(origin, adminOrigin)) {
 			return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
 		}
 		return c.Next()
 	}
+}
+
+// sameOrigin compares two origins as a browser does: one without a port has its
+// scheme's default port.
+func sameOrigin(a, b string) bool {
+	normal := func(origin string) string {
+		origin = strings.ToLower(origin)
+		if strings.HasPrefix(origin, "https://") {
+			return strings.TrimSuffix(origin, ":443")
+		}
+		return strings.TrimSuffix(origin, ":80")
+	}
+	return normal(a) == normal(b)
 }
 
 func acceptsEventStream(accept string) bool {

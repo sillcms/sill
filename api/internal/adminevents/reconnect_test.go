@@ -67,10 +67,15 @@ func TestListenerReconnectClosesOpenStreamsAndStopsListening(t *testing.T) {
 
 	cancel()
 	<-done
-	for _, conn := range pool.AcquireAllIdle(context.Background()) {
+	idle := pool.AcquireAllIdle(context.Background())
+	defer func() {
+		for _, conn := range idle {
+			conn.Release()
+		}
+	}()
+	for _, conn := range idle {
 		var channels int
 		err := conn.QueryRow(context.Background(), `SELECT count(*) FROM pg_listening_channels()`).Scan(&channels)
-		conn.Release()
 		if err != nil {
 			t.Fatalf("read listening channels: %v", err)
 		}

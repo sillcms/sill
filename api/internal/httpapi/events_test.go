@@ -379,7 +379,7 @@ func TestEventStreamClosesWhenTheSessionCheckKeepsFailing(t *testing.T) {
 
 func TestEventStreamOriginFallback(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) {
-		d.Auth.AdminURL = "https://admin.example.test/panel"
+		d.Auth.AdminURL = "https://admin.example.test:443/panel"
 	})
 	_, _, session := passwordUser(t, app, pool, auth.RoleAdministrator)
 	for _, tc := range []struct {
@@ -389,6 +389,8 @@ func TestEventStreamOriginFallback(t *testing.T) {
 		{"same origin as the request", "internal:8080", "http://internal:8080", false},
 		{"another scheme on the request's host", "internal:8080", "https://internal:8080", true},
 		{"the admin's origin behind a proxy that rewrites Host", "internal:8080", "https://admin.example.test", false},
+		{"the request's host with its default port", "admin.internal:80", "http://admin.internal", false},
+		{"another port on the admin's host", "internal:8080", "https://admin.example.test:8443", true},
 		{"the admin's host over http", "internal:8080", "http://admin.example.test", true},
 		{"another host", "internal:8080", "https://evil.example", true},
 		{"an opaque origin", "internal:8080", "null", true},
