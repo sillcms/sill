@@ -36,8 +36,8 @@ func TestWorkerPublishesEntryChangedForScheduledEntry(t *testing.T) {
 	}
 
 	if _, err := pool.Exec(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, publish_at, author_id)
-		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $3)`,
+		(id, type, slug, lang, translation_group, status, title, publish_at, author_id, scheduled_by)
+		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $3, $3)`,
 		dueID, uuid.New(), authorID); err != nil {
 		t.Fatalf("insert scheduled entry: %v", err)
 	}

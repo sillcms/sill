@@ -208,7 +208,7 @@ func (s *Store) publishScheduled(ctx context.Context, id uuid.UUID) error {
 		if len(pins) == 0 {
 			return markFailedTx(ctx, tx, id, "the release has no entries", nil)
 		}
-		u, err := activeUserTx(ctx, tx, scheduledBy)
+		u, err := auth.ActiveUserTx(ctx, tx, scheduledBy)
 		if err != nil {
 			return err
 		}
@@ -277,25 +277,4 @@ func markFailedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, reason string, e
 		}
 	}
 	return nil
-}
-
-// activeUserTx loads the user with the rights they have now, or nil when the
-// user is gone or deactivated. FOR SHARE holds a deactivation or role change
-// until the run commits.
-func activeUserTx(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (*auth.User, error) {
-	if id == nil {
-		return nil, nil
-	}
-	var u auth.User
-	var role string
-	err := tx.QueryRow(ctx, `SELECT id, email, name, role, NOT can_publish FROM users
-		WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, *id).Scan(&u.ID, &u.Email, &u.Name, &role, &u.PublishingWithdrawn)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	u.Role = auth.Role(role)
-	return &u, nil
 }

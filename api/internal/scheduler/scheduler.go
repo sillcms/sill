@@ -14,6 +14,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/adminevents"
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
@@ -83,22 +84,16 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
 		}
-		// While the site requires approval, a due entry without an approval
-		// of its current version and terms stays scheduled until it has one.
-		rows, err := tx.Query(ctx, `WITH due AS (
-			SELECT id FROM entries WHERE status = 'scheduled' AND publish_at <= now()
-				AND (NOT coalesce((SELECT require_approval FROM site_settings), false)
-					OR EXISTS (SELECT 1 FROM entry_reviews r WHERE r.entry_id = entries.id AND r.state = 'approved'
-						AND r.approved_version = entries.version
-						AND r.approved_terms_version IS NOT DISTINCT FROM entries.terms_version))
-			ORDER BY publish_at FOR UPDATE SKIP LOCKED
-		)
-		UPDATE entries e SET status = 'published', published_at = e.publish_at, published_by = e.scheduled_by, version = e.version + 1, updated_at = now()
-		FROM due WHERE e.id = due.id
+		due, err := lockDueEntriesTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `UPDATE entries e SET status = 'published', published_at = e.publish_at, published_by = e.scheduled_by, version = e.version + 1, updated_at = now()
+		WHERE e.id = ANY($1)
 		RETURNING e.id, e.type, e.slug, e.lang, e.translation_group, e.title,
 			e.author_id, e.version, e.terms_version,
 			EXISTS (SELECT 1 FROM menu_items m WHERE m.entry_id = e.id),
-			ARRAY(SELECT 'term:' || t.term_id::text FROM entry_terms t WHERE t.entry_id = e.id ORDER BY t.term_id)`)
+			ARRAY(SELECT 'term:' || t.term_id::text FROM entry_terms t WHERE t.entry_id = e.id ORDER BY t.term_id)`, due)
 		if err != nil {
 			return err
 		}
@@ -161,6 +156,44 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// lockDueEntriesTx locks the entries that are due and returns those whose
+// scheduling user may still publish them. The others go back to draft, where a
+// user losing the right to publish puts them.
+func lockDueEntriesTx(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+	type dueEntry struct {
+		ID, AuthorID, ScheduledBy *uuid.UUID
+	}
+	// While the site requires approval, a due entry without an approval
+	// of its current version and terms stays scheduled until it has one.
+	rows, err := tx.Query(ctx, `SELECT id, author_id, scheduled_by FROM entries
+		WHERE status = 'scheduled' AND publish_at <= now()
+			AND (NOT coalesce((SELECT require_approval FROM site_settings), false)
+				OR EXISTS (SELECT 1 FROM entry_reviews r WHERE r.entry_id = entries.id AND r.state = 'approved'
+					AND r.approved_version = entries.version
+					AND r.approved_terms_version IS NOT DISTINCT FROM entries.terms_version))
+		ORDER BY publish_at FOR UPDATE SKIP LOCKED`)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[dueEntry])
+	if err != nil {
+		return nil, err
+	}
+	var allowed, refused []uuid.UUID
+	for _, e := range entries {
+		u, err := auth.ActiveUserTx(ctx, tx, e.ScheduledBy)
+		if err != nil {
+			return nil, err
+		}
+		if auth.CanPublishEntry(u, e.AuthorID) {
+			allowed = append(allowed, *e.ID)
+		} else {
+			refused = append(refused, *e.ID)
+		}
+	}
+	return allowed, auth.UnscheduleEntriesTx(ctx, tx, refused)
 }
 
 func (w *Worker) applyDueDrafts(ctx context.Context) error {

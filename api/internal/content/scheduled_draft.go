@@ -220,23 +220,11 @@ func copyInt(v *int) *int {
 // scheduledUserTx loads the user who scheduled entryID's draft, with the agent
 // they scheduled it through, or nil when that user is gone or deactivated.
 func scheduledUserTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, id *uuid.UUID) (*auth.User, error) {
-	if id == nil {
-		return nil, nil
-	}
-	var u auth.User
-	var role string
-	err := tx.QueryRow(ctx, `SELECT u.id, u.role, NOT u.can_publish, d.scheduled_by_agent
-		FROM users u, entry_drafts d
-		WHERE u.id = $1 AND u.deactivated_at IS NULL AND d.entry_id = $2`, *id, entryID).
-		Scan(&u.ID, &role, &u.PublishingWithdrawn, &u.Agent)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+	u, err := auth.ActiveUserTx(ctx, tx, id)
+	if u == nil || err != nil {
 		return nil, err
 	}
-	u.Role = auth.Role(role)
-	return &u, nil
+	return u, tx.QueryRow(ctx, `SELECT scheduled_by_agent FROM entry_drafts WHERE entry_id = $1`, entryID).Scan(&u.Agent)
 }
 
 func permanentApplyReason(err error) (string, bool) {

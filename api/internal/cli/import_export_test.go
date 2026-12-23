@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -117,5 +118,22 @@ func TestEntriesImportQueuesWebhooksForPublishedEntries(t *testing.T) {
 	}
 	if len(events) != 1 || events[0] != content.EventPublished {
 		t.Errorf("queued webhook events = %q, want one %q for the published entry", events, content.EventPublished)
+	}
+}
+
+func TestEntriesImportNamesSchedulesWithoutAUser(t *testing.T) {
+	testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	file := filepath.Join(t.TempDir(), "entries.jsonl")
+	line := `{"type":"post","slug":"later","lang":"en","title":"Later","body":[],"seo":{},"status":"scheduled","publish_at":"2099-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(file, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"entries", "import", file}, &stdout, &stderr); code != 0 {
+		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "1 scheduled entries were imported without a user") {
+		t.Errorf("stderr = %q, want the schedule named", stderr.String())
 	}
 }
