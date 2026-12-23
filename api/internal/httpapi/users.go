@@ -136,6 +136,16 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusAccepted)
 	})
+	adm.Delete("/users/:id/two-factor", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		if err := d.Auth.ResetUnreadableTwoFactor(c.Context(), id); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
 	adm.Delete("/users/:id", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {

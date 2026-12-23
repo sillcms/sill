@@ -11042,6 +11042,44 @@
         }
       }
     },
+    "/api/v1/admin/users/{id}/two-factor": {
+      "delete": {
+        "operationId": "resetUserTwoFactor",
+        "summary": "Reset a user's two-step verification that no server key opens",
+        "description": "Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Two-step verification was reset"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/users/{id}/password-reset": {
       "post": {
         "operationId": "sendUserPasswordReset",
@@ -13030,7 +13068,7 @@
       "get": {
         "operationId": "finishOIDCSignIn",
         "summary": "The provider's redirect back: verifies the sign-in and starts a session",
-        "description": "Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable.",
+        "description": "Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable, invite_email_mismatch, invite_unavailable. cancelled means the provider answered access_denied; any other provider error is failed. Past the per-IP limit every callback except access_denied is rate_limited instead.",
         "tags": [
           "session"
         ],
@@ -19964,12 +20002,17 @@
                 ],
                 "format": "date-time",
                 "description": "Latest admin session activity or successful sign-in"
+              },
+              "two_factor_unreadable": {
+                "type": "boolean",
+                "description": "No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it"
               }
             },
             "required": [
               "can_publish",
               "deactivated_at",
-              "last_active_at"
+              "last_active_at",
+              "two_factor_unreadable"
             ]
           }
         ]
@@ -21941,7 +21984,7 @@
           },
           "link_verified_email": {
             "type": "boolean",
-            "description": "A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes."
+            "description": "A verified provider email may sign in to an existing account with that email, except an administrator's. Turn on only for a provider that owns the domain's mailboxes."
           }
         }
       },
@@ -21983,7 +22026,7 @@
           },
           "link_verified_email": {
             "type": "boolean",
-            "description": "A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes."
+            "description": "A verified provider email may sign in to an existing account with that email, except an administrator's. Turn on only for a provider that owns the domain's mailboxes."
           },
           "updated_at": {
             "type": "string",
