@@ -100,6 +100,10 @@ func TestRecoverUndoesTheFenceOfACrashedRestore(t *testing.T) {
 	// The worker's session dies with its server.
 	closeSession(conn)
 	release()
+	// PostgreSQL drops the lock a moment after the connection closes.
+	if _, err := pool.Exec(t.Context(), `SELECT pg_advisory_xact_lock($1)`, opsLockKey); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
