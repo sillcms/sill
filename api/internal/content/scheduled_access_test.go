@@ -17,7 +17,7 @@ import (
 
 // scheduledForms are the ways an entry can be due to go live without another
 // decision.
-var scheduledForms = []string{"scheduled entry", "scheduled change"}
+var scheduledForms = []string{"scheduled entry", "scheduled change", "scheduled release"}
 
 type scheduledFixture struct {
 	pool     *pgxpool.Pool
@@ -172,6 +172,25 @@ func TestWritesOnScheduledWorkNeedThePublishRight(t *testing.T) {
 	}
 }
 
+func TestDiscardingScheduledWorkNeedsThePublishRight(t *testing.T) {
+	f := newScheduledFixture(t)
+	ctx := t.Context()
+	e := f.entry(t, "scheduled change", false)
+	r, err := f.releases.Create(ctx, "Launch", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.releases.AddEntry(ctx, r.ID, e.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.releases.Schedule(ctx, r.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.DiscardDraft(ctx, e.ID, e.Version, f.withdrawn); !errors.Is(err, content.ErrForbidden) {
+		t.Errorf("discard a draft in a scheduled release = %v, want ErrForbidden", err)
+	}
+}
+
 // Whoever loses the entry while their status write waits for it is refused.
 func TestStatusIsDecidedOnTheLockedEntry(t *testing.T) {
 	f := newScheduledFixture(t)
@@ -194,6 +213,51 @@ func TestStatusIsDecidedOnTheLockedEntry(t *testing.T) {
 				t.Errorf("entry = %s at %v, want it still scheduled at %v", after.Status, after.PublishAt, before.PublishAt)
 			}
 		})
+	}
+}
+
+// A release that is scheduled while a save waits for the entry is seen by it.
+func TestSaveDuringReleaseSchedulingIsRefused(t *testing.T) {
+	f := newScheduledFixture(t)
+	e := f.entry(t, "scheduled release", false)
+	ctx := t.Context()
+	var releaseID uuid.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT release_id FROM release_entries WHERE entry_id = $1`, e.ID).Scan(&releaseID); err != nil {
+		t.Fatal(err)
+	}
+	// The scheduling stops at the entry while this transaction holds it, and
+	// the save queues behind the scheduling.
+	hold, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback(ctx) }()
+	if _, err := hold.Exec(ctx, `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	scheduled := make(chan error, 1)
+	go func() {
+		_, err := f.releases.Schedule(ctx, releaseID, time.Now().Add(time.Hour), f.editor)
+		scheduled <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if len(scheduled) > 0 {
+		t.Fatalf("scheduling did not wait for the entry: %v", <-scheduled)
+	}
+	saved := make(chan error, 1)
+	go func() {
+		_, err := f.store.Save(ctx, e.ID, f.input(e, "Swapped"), f.withdrawn, content.SaveOptions{})
+		saved <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-scheduled; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-saved; !errors.Is(err, content.ErrForbidden) {
+		t.Errorf("save during the scheduling = %v, want ErrForbidden", err)
 	}
 }
 

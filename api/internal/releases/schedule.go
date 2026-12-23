@@ -102,8 +102,8 @@ func (s *Store) Unschedule(ctx context.Context, id uuid.UUID, u *auth.User) (Rel
 	return s.Get(ctx, id, u)
 }
 
-// lockForPublisherTx locks the release and returns its status once u may
-// publish every entry in it. An empty release cannot be scheduled.
+// lockForPublisherTx locks the release and its entries and returns its status
+// once u may publish every one. An empty release cannot be scheduled.
 func (s *Store) lockForPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) (string, error) {
 	var status string
 	err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status)
@@ -111,6 +111,12 @@ func (s *Store) lockForPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID,
 		return "", ErrNotFound
 	}
 	if err != nil {
+		return "", err
+	}
+	// Holding the entries makes a save that is under way finish first, and a
+	// later one see the release's new status.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM release_entries WHERE release_id = $1)
+		ORDER BY id FOR UPDATE`, id); err != nil {
 		return "", err
 	}
 	authors, err := entryAuthors(ctx, tx, id)

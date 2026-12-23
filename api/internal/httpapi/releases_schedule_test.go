@@ -352,7 +352,7 @@ func TestScheduledReleaseVersionIsChosenOnlyByWhoMayPublishTheEntry(t *testing.T
 			chooseVersion(t, f.app, contributor.token, f.release.ID, draft.ID, use, http.StatusOK)
 
 			f.schedule(t, f.editor.token, time.Now().Add(time.Hour), http.StatusOK)
-			saveTitle(t, content.NewStore(f.pool, &testdb.Notifier{}), draft, "Swapped title", contributorUser)
+			saveTitle(t, content.NewStore(f.pool, &testdb.Notifier{}), draft, "Swapped title", f.user)
 			chooseVersion(t, f.app, contributor.token, f.release.ID, draft.ID, use, http.StatusForbidden)
 			f.makeDue(t)
 			f.run(t)

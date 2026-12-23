@@ -10,9 +10,11 @@ import (
 )
 
 // goesLiveLaterSQL reports whether the entries row aliased e goes live later
-// without another decision: the entry is scheduled, or its working draft is.
+// without another decision: the entry is scheduled, its working draft is, or a
+// scheduled release holds it.
 const goesLiveLaterSQL = `(e.status = 'scheduled'
-	OR EXISTS (SELECT 1 FROM entry_drafts sd WHERE sd.entry_id = e.id AND sd.publish_at IS NOT NULL))`
+	OR EXISTS (SELECT 1 FROM entry_drafts sd WHERE sd.entry_id = e.id AND sd.publish_at IS NOT NULL)
+	OR EXISTS (SELECT 1 FROM release_entries sr WHERE sr.entry_id = e.id AND sr.release_status = 'scheduled'))`
 
 // CheckSaveTx is ErrForbidden unless u may change what the entry publishes, by
 // auth.CanSaveEntry. A nil u is an internal caller. Callers hold the entry row
