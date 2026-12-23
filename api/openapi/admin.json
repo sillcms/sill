@@ -6435,7 +6435,7 @@
       "get": {
         "operationId": "listSignedBots",
         "summary": "List verified bots seen on the public site",
-        "description": "Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots: and at most 16 of one directory host: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps the 16 most recent bots of a directory host and at most 10,000 in all; bots seen once go first, then the oldest last_seen. agent and key_id are text the bot chose, not an identity. Needs settings:manage.",
+        "description": "Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots, and at most 16 of one directory host: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps the 16 most recent bots of a directory host and at most 10,000 in all; bots seen once go first, then the oldest last_seen. agent and key_id are text the bot chose, not an identity. Needs settings:manage.",
         "tags": ["settings"],
         "parameters": [
           {
@@ -11046,7 +11046,7 @@
       "delete": {
         "operationId": "resetUserTwoFactor",
         "summary": "Reset a user's two-step verification that no server key opens",
-        "description": "Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403.",
+        "description": "Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403. A caller resetting their own enrollment must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.",
         "tags": [
           "users"
         ],
@@ -11055,6 +11055,7 @@
             "$ref": "#/components/parameters/Id"
           }
         ],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; required when the caller resets their own enrollment"}}}}}},
         "responses": {
           "204": {
             "description": "Two-step verification was reset"
@@ -11073,6 +11074,12 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
