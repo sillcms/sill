@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -68,6 +69,40 @@ func TestOIDCDiscoveryStaysOnSecureAddresses(t *testing.T) {
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("discover = %v, want an error about %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestOIDCKeepsTheClientsRedirectPolicy(t *testing.T) {
+	const issuer, document = "https://idp.example.test", "https://idp.example.test/.well-known/openid-configuration"
+	const elsewhere, plain = "https://login.example.test/doc", "http://idp.example.test/doc"
+	secure := discoveryDocument(t, issuer, issuer+"/authorize", issuer+"/token", issuer+"/keys")
+	errOtherHost := errors.New("redirect to another host")
+	client := &http.Client{CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+		if r.URL.Host != "idp.example.test" {
+			return errOtherHost
+		}
+		return nil
+	}}
+	for _, tc := range []struct{ name, target, wantErr string }{
+		{"refused by the client", elsewhere, errOtherHost.Error()},
+		{"allowed by the client without https", plain, "without https"},
+		{"allowed by the client", issuer + "/doc", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client.Transport = fakeIdP{document: tc.target, tc.target: secure}
+			s := NewStore(nil)
+			if err := s.ConfigureOIDC(OIDCConfig{Name: "Test IdP", IssuerURL: issuer, ClientID: "client", ClientSecret: "secret",
+				CallbackURL: "https://admin.example.test/callback", AdminURL: "https://admin.example.test", HTTPClient: client}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.oidc.discover(t.Context())
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("discover: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Fatalf("discover = %v, want an error about %q", err, tc.wantErr)
 			}
 		})

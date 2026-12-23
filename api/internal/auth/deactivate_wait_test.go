@@ -135,6 +135,29 @@ func TestConcurrentDeactivationsLeaveAnAdministratorWithAccess(t *testing.T) {
 	}
 }
 
+// A promotion that waits for the user's own requests comes first: the user is an
+// administrator by the time the deactivation is refused, and keeps their access.
+func TestDeactivationWaitsForAPromotion(t *testing.T) {
+	pool := testdb.Open(t)
+	testdb.Reset(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'editor' WHERE role = 'administrator'`); err != nil {
+		t.Fatal(err)
+	}
+	store, id := userWithToken(t, pool, "author")
+	errs := testdb.Queue(t, pool, lockUser, id,
+		func() error { _, err := store.UpdateUserRole(t.Context(), id, auth.RoleAdministrator); return err },
+		func() error { _, err := store.DeactivateUser(t.Context(), id); return err })
+	if errs[0] != nil {
+		t.Fatalf("promote: %v", errs[0])
+	}
+	if _, ok := errors.AsType[auth.ValidationError](errs[1]); !ok {
+		t.Errorf("deactivate the only administrator = %v, want a refusal", errs[1])
+	}
+	if n := tokens(t, pool, id); n != 1 {
+		t.Errorf("tokens of the administrator after the refusal = %d, want 1", n)
+	}
+}
+
 func TestDeactivationGivesUpOnALockedAdministrator(t *testing.T) {
 	pool := testdb.Open(t)
 	testdb.User(t, pool, "administrator")

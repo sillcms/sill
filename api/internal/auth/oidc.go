@@ -87,7 +87,8 @@ type OIDCConfig struct {
 	// ReturnOrigins are further origins an absolute return URL may use.
 	ReturnOrigins []string
 	// HTTPClient makes the discovery, key and token requests. Nil uses a
-	// client with a 10 second timeout. Redirects follow checkOIDCRedirect.
+	// client with a 10 second timeout. Its CheckRedirect still decides on
+	// redirects, except that checkOIDCRedirect refuses those without https.
 	HTTPClient *http.Client
 }
 
@@ -118,7 +119,7 @@ func (s *Store) ConfigureOIDC(cfg OIDCConfig) error {
 		cfg.HTTPClient = &http.Client{Timeout: oidcHTTPTimeout}
 	}
 	client := *cfg.HTTPClient
-	client.CheckRedirect = checkOIDCRedirect
+	client.CheckRedirect = checkOIDCRedirect(client.CheckRedirect)
 	cfg.HTTPClient = &client
 	cfg.AdminURL = strings.TrimSuffix(cfg.AdminURL, "/")
 	key := sha256.Sum256([]byte("sill/oidc-state/v1\x00" + cfg.ClientSecret))
@@ -178,15 +179,21 @@ func (o *oidcSignIn) discover(ctx context.Context) (*oidc.Provider, error) {
 }
 
 // checkOIDCRedirect refuses a provider redirect to an address without https,
-// except on loopback, and more redirects than net/http follows by default.
-func checkOIDCRedirect(req *http.Request, via []*http.Request) error {
-	if !config.SecureTransport(req.URL) {
-		return errors.New("the provider redirects to an address without https")
+// except on loopback, and leaves the rest to next. A nil next follows as many
+// redirects as net/http does by default.
+func checkOIDCRedirect(next func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if !config.SecureTransport(req.URL) {
+			return errors.New("the provider redirects to an address without https")
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
 	}
-	if len(via) >= 10 {
-		return errors.New("stopped after 10 redirects")
-	}
-	return nil
 }
 
 // checkOIDCEndpoints refuses a provider whose discovery document names an

@@ -193,7 +193,7 @@ func TestAVIFHoldsOnlyAStillImage(t *testing.T) {
 		"unknown item":                avifWithMetaBoxes(isoBox("iinf", []byte{0, 0, 0, 0, 0, 1}, avifInfoEntry(1, "note", ""))),
 		"box after an item name":      avifWithMetaBoxes(isoBox("iinf", []byte{0, 0, 0, 0, 0, 1}, named)),
 		"second property container":   avifWithMetaBoxes(image, isoBox("iprp", isoBox("ipco", size))),
-		"property that is a text":     bytes.Replace(plain, isoBox("ipco", isoBox("ispe", []byte{0, 0, 0, 0, 0, 0, 3, 32, 0, 0, 2, 88})), isoBox("ipco", note), 1),
+		"property that is a text":     avifWithProperties(size, note),
 		"damaged property box":        avifWithProperties([]byte{0, 0, 1, 0, 'i', 's', 'p', 'e'}),
 		"second damaged size":         avifWithProperties(size, []byte{0, 0, 0, 4, 'i', 's', 'p', 'e'}, size),
 		"size too large after others": avifWithProperties(size, isoBox("ispe", []byte{0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0})),

@@ -50,6 +50,11 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, data []byte, mime str
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
 			return Item{}, err
 		}
+		// Refused here, a user without the right holds no lock that a save waits
+		// for. The locked row is checked again below.
+		if err := checkManageTx(ctx, tx, id, user); err != nil {
+			return Item{}, err
+		}
 		// The entries that already use the file cannot be scheduled while the
 		// check below runs. They come before the file, in the order db.InTx gives.
 		locked, err := entryIDs(ctx, tx, coveredEntries+` FOR NO KEY UPDATE`, id)

@@ -213,6 +213,39 @@ func TestScheduledMoveReservesItsAddress(t *testing.T) {
 	}
 }
 
+// Taking an entry off the site moves it to its working draft's address, which
+// another entry's schedule may have reserved after the draft was saved.
+func TestUnpublishDoesNotTakeAReservedAddress(t *testing.T) {
+	for _, form := range []string{"scheduled change", "scheduled release"} {
+		t.Run(form, func(t *testing.T) {
+			f := newScheduledFixture(t)
+			ctx := t.Context()
+			_, slug, schedule, stop := f.moving(t, form)
+			e, _, _, _ := f.moving(t, "scheduled change")
+			in := f.input(e, "Moves")
+			in.Slug = slug
+			if _, err := f.store.Save(ctx, e.ID, in, f.editor, content.SaveOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := schedule(); err != nil {
+				t.Fatal(err)
+			}
+			for _, status := range []string{"draft", "private", "trash"} {
+				if _, err := f.store.SetStatusAs(ctx, e.ID, status, nil, f.editor); !errors.Is(err, content.ErrAddressReserved) {
+					t.Errorf("status %s for an entry whose draft has the reserved address = %v, want ErrAddressReserved", status, err)
+				}
+			}
+			if got, err := f.store.Get(ctx, e.ID); err != nil || got.Status != "published" || got.Slug != e.Slug {
+				t.Errorf("entry after the refusals = %s at %q (%v), want published at %q", got.Status, got.Slug, err, e.Slug)
+			}
+			stop()
+			if got, err := f.store.SetStatusAs(ctx, e.ID, "draft", nil, f.editor); err != nil || got.Slug != slug {
+				t.Errorf("unpublish after the schedule was called off = %q (%v), want %q", got.Slug, err, slug)
+			}
+		})
+	}
+}
+
 // A release reserves the address its pin publishes, not one a later working
 // draft moves the entry to.
 func TestScheduledReleaseReservesThePinnedAddress(t *testing.T) {

@@ -1,6 +1,7 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -49,6 +50,11 @@ func (f coverFixture) exec(t *testing.T, sql string, args ...any) {
 // deleteWhile runs a delete while another transaction holds the row lock names.
 func (f coverFixture) deleteWhile(t *testing.T, u *auth.User, lock string, id uuid.UUID) error {
 	t.Helper()
+	return f.while(t, lock, id, func(ctx context.Context) error { return f.store.Delete(ctx, f.file, u) })
+}
+
+func (f coverFixture) while(t *testing.T, lock string, id uuid.UUID, op func(context.Context) error) error {
+	t.Helper()
 	tx, err := f.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +65,7 @@ func (f coverFixture) deleteWhile(t *testing.T, u *auth.User, lock string, id uu
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	return f.store.Delete(ctx, f.file, u)
+	return op(ctx)
 }
 
 func (f coverFixture) requireUnchanged(t *testing.T) {
@@ -80,6 +86,17 @@ func TestDeleteRefusesBeforeItWaitsForAnEntry(t *testing.T) {
 		t.Errorf("delete by a user who may not manage the file = %v, want ErrForbidden", err)
 	}
 	f.requireUnchanged(t)
+}
+
+func TestReplaceRefusesBeforeItWaitsForAnEntry(t *testing.T) {
+	f := newCoverFixture(t)
+	err := f.while(t, `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, f.entry, func(ctx context.Context) error {
+		_, err := f.store.Replace(ctx, f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.other)
+		return err
+	})
+	if !errors.Is(err, ErrForbidden) {
+		t.Errorf("replace by a user who may not manage the file = %v, want ErrForbidden", err)
+	}
 }
 
 func TestDeleteGivesUpOnAFileInUse(t *testing.T) {

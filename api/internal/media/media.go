@@ -466,16 +466,8 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		}
 		// Refused here, a user without the right holds no lock that a save waits
 		// for. The deleted row is checked again below.
-		var ownerID *uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT uploaded_by FROM media WHERE id = $1`, id).Scan(&ownerID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
+		if err := checkManageTx(ctx, tx, id, user); err != nil {
 			return err
-		}
-		if !canManage(user, ownerID) {
-			return ErrForbidden
 		}
 		// The delete clears the cover of these entries, so they come first, in
 		// the order db.InTx gives.
@@ -527,6 +519,22 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		_, err = s.jobs.InsertTx(ctx, tx, PurgeDeletedArgs{ID: id, Key: key, Version: version}, nil)
 		return err
 	})
+}
+
+// checkManageTx is ErrForbidden unless user may manage the file. It takes no lock.
+func checkManageTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User) error {
+	var ownerID *uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT uploaded_by FROM media WHERE id = $1`, id).Scan(&ownerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !canManage(user, ownerID) {
+		return ErrForbidden
+	}
+	return nil
 }
 
 // checkScheduledCoverTx refuses a change to a file that is the cover of work due
