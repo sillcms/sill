@@ -143,9 +143,16 @@ func (s *Store) Create(ctx context.Context, name string, u *auth.User) (Release,
 }
 
 // List returns releases newest first, with entry and readiness counts limited
-// to entries u may see, plus the number of releases in each status. A nil u is
-// an internal caller and sees every entry.
-func (s *Store) List(ctx context.Context, limit, offset int, u *auth.User) ([]Release, map[string]int64, error) {
+// to entries u may see, plus the number of releases in each status. A non-empty
+// only keeps the releases in those statuses and leaves the counts alone; an
+// unknown status is a ValidationError. A nil u is an internal caller and sees
+// every entry.
+func (s *Store) List(ctx context.Context, only []string, limit, offset int, u *auth.User) ([]Release, map[string]int64, error) {
+	for _, status := range only {
+		if !slices.Contains(statuses, status) {
+			return nil, nil, ValidationError{Msg: "status must be " + strings.Join(statuses, ", ") + ", or several of them separated by commas", Field: "status"}
+		}
+	}
 	if limit <= 0 {
 		limit = 50
 	}
@@ -160,7 +167,8 @@ func (s *Store) List(ctx context.Context, limit, offset int, u *auth.User) ([]Re
 			LEFT JOIN entry_drafts d ON d.entry_id = e.id
 			WHERE re.release_id = r.id AND ($3::uuid IS NULL OR e.author_id = $3) AND `+readyEntrySQL+`)
 		FROM releases r LEFT JOIN users u ON u.id = r.owner_id
-		ORDER BY r.created_at DESC, r.id LIMIT $1 OFFSET $2`, limit, offset, visibleAuthor)
+		WHERE coalesce(cardinality($4::text[]), 0) = 0 OR r.status = ANY($4)
+		ORDER BY r.created_at DESC, r.id LIMIT $1 OFFSET $2`, limit, offset, visibleAuthor, only)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -314,7 +314,7 @@ export interface paths {
         put?: never;
         /**
          * Run a past deploy again
-         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
+         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
          */
         post: operations["retryDeploy"];
         delete?: never;
@@ -1554,6 +1554,23 @@ export interface paths {
         post?: never;
         /** Delete the signed-in user's own account after checking the password (401 when wrong, rate limited like other reauthentication); refused for the last administrator. Needs the browser session cookie; API and OAuth tokens get 403 */
         delete: operations["leaveSite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/expiry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When the browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. Asking does not count as activity, so the admin can poll it to warn before an idle session ends. Only for the session cookie; tokens get 404 */
+        get: operations["getSessionExpiry"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3292,7 +3309,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for a whole release
-         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened and within the scopes of the token that made the link, if any: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
          */
         post: operations["createReleasePreviewLink"];
         delete?: never;
@@ -3310,7 +3327,7 @@ export interface paths {
         };
         /**
          * List a release's preview share links, newest first
-         * @description Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.
+         * @description Needs entries:read. The release's owner, or a user who may edit any entry, sees all of its links; anyone else only the links they made. Tokens are not returned; they are shown only when a link is created.
          */
         get: operations["listReleasePreviewLinks"];
         put?: never;
@@ -5763,6 +5780,11 @@ export interface components {
             password_change_due: boolean;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
+            /**
+             * Format: date-time
+             * @description When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH.
+             */
+            session_expires_at?: string;
             /** @description Set while an administrator views the admin as this user through the calling session. */
             impersonation?: components["schemas"]["Impersonation"] | null;
         };
@@ -10354,6 +10376,34 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getSessionExpiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: date-time */
+                            expires_at: string;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getEmailChange: {
         parameters: {
             query?: never;
@@ -13784,6 +13834,8 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Lists only releases in these statuses, separated by commas; an unknown one is a 422. counts still covers every release */
+                status?: ("open" | "scheduled" | "publishing" | "published" | "failed")[];
             };
             header?: never;
             path?: never;
@@ -13806,6 +13858,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -14108,6 +14161,7 @@ export interface operations {
             query?: {
                 /** @description Default 50, at most 100 */
                 limit?: number;
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path: {

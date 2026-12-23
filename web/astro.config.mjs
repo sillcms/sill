@@ -1,10 +1,14 @@
 import { defineConfig } from "astro/config";
 import node from "@astrojs/node";
 import { fileURLToPath } from "node:url";
+import { buildReport } from "./src/lib/build-report.ts";
 import { pruneBuildFallbacks } from "./src/lib/redirect-fallbacks.ts";
 
 const output = process.env.OUTPUT === "static" ? "static" : "server";
 const outDir = process.env.ASTRO_OUT_DIR ?? "./dist";
+// The CMS sets this for the static builds it runs, to read which page a failed
+// one stopped on. A server build with a custom prerenderer does not build.
+const reportPath = output === "static" ? process.env.ASTRO_BUILD_REPORT : undefined;
 const siteURL = new URL(process.env.SITE_URL || "http://localhost:4321");
 // Where the renderer reads uploaded media from: the front door, which serves /media/.
 const mediaURL = new URL(process.env.CMS_MEDIA_URL || siteURL);
@@ -67,7 +71,7 @@ export default defineConfig({
   build: {
     inlineStylesheets: "never",
   },
-  integrations: [policyFiles()],
+  integrations: [policyFiles(), ...(reportPath ? [buildReport(reportPath)] : [])],
   // Resizing is only allowed for the media host baked in here, so pages must use the same one.
   vite: {
     build: {

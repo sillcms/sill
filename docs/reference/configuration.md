@@ -13,7 +13,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | Variable | Default | Meaning |
 |---|---|---|
 | `APP_ENV` | `production` | Application environment: `production` or `development`; production requires `SESSION_ENCRYPTION_KEY` |
-| `DATABASE_URL` | required | PostgreSQL connection string |
+| `DATABASE_URL` | required | PostgreSQL connection string. It also carries the pool size and session timeouts; see [Database connections](#database-connections) |
 | `TEST_DATABASE_URL` | none | Test database; tests skip cleanly without it |
 | `LISTEN_ADDR` | `:8795` | Admin JSON API listener |
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
@@ -37,7 +37,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `CDN_PURGE_AUTH` | empty | Secret header value for the purge request, such as `Bearer <token>`; empty sends no auth header |
 | `CDN_PURGE_FIELD` | `tags` | JSON key holding the tag list in the purge request body |
 | `CDN_TAG_HEADER` | `Cache-Tag` | Response header the front door puts page tags in while `cdn` is configured; must be an HTTP header name other than `Cache-Control`. `Surrogate-Key` is space-separated, others comma-separated |
-| `DEPLOY_HOOKS` | empty | Comma-separated deploy hooks as `name=absolute http(s) URL`. Names start with a letter or digit and then allow letters, digits, `.`, `_` and `-`. Each hook can be turned off or made manual-only through the admin API; its URL never enters the database or an API response |
+| `DEPLOY_HOOKS` | empty | Comma-separated deploy hooks as `name=absolute http(s) URL`. Names start with a letter or digit and then allow letters, digits, `.`, `_` and `-`. Each hook can be turned off or made manual-only through the admin API; its URL never enters the database. The admin API returns a masked URL: the scheme, host and every path segment but the last stay readable, and so do the last 4 characters of a last segment longer than 4. Credentials, the query string and the fragment are left out. Put the secret of a hook you control in the last path segment or the query string |
 | `DEPLOY_HOOK_URL` | empty | Legacy single deploy hook URL, listed and managed as the hook named `default`; `DEPLOY_HOOKS` or this variable is required when `webhook` is enabled. Do not also name a `DEPLOY_HOOKS` entry `default` |
 | `DEPLOY_HOOK_SECRET` | empty | Optional HMAC secret for deploy hook signatures; required when `PUBLISHERS` includes `webhook` for compatibility with the original single-hook driver |
 | `ANALYTICS_API_KEY` | empty | Optional analytics provider API key. It stays in server configuration and is never stored in the database or returned by the API; the analytics status exposes only whether it is set |
@@ -118,3 +118,21 @@ The renderer reads `SITE_URL`, `SITE_NAME`, `SITE_DESCRIPTION`, `SITE_LOGO_URL`,
 If `SITE_URL` carries credentials (`https://user:password@staging.example.com`), these requests send them as HTTP Basic authentication, so the checks and previews work on a password-protected site. The routes never return or log the credentials. These requests also use the API process's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables.
 
 The readiness check (`POST /api/v1/admin/agent-readiness/run`) is stricter: with `APP_ENV=production` it refuses a `SITE_URL` that is or resolves to a private address, and one with credentials. With `APP_ENV=development` it fetches any private `SITE_URL`, so use `development` only on your own computer.
+
+## Database connections
+
+Add these as query parameters to `DATABASE_URL`, for example `postgres://user:password@host:5432/cms?pool_max_conns=10&lock_timeout=5s`. The server and the `sill` CLI read them.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `pool_max_conns` | `20` | Most connections one process keeps open. Purge and event listeners, a running static build and a running backup each hold one for as long as they last, so a small pool leaves fewer for requests |
+| `pool_max_conn_idle_time` | `5m` | How long an unused connection stays open |
+| `pool_max_conn_lifetime_jitter` | `10m` | Random time added to a connection's one-hour lifetime, so the pool does not reconnect all at once |
+| `lock_timeout` | `10s` | A statement that waits longer than this for a lock fails |
+| `idle_in_transaction_session_timeout` | `60s` | PostgreSQL ends a session that leaves a transaction open without running a statement for this long |
+
+A timeout set on the database role, on the database or in `postgresql.conf` also replaces Sill's default. There is no general statement timeout; only search queries have one.
+
+The server applies migrations when it starts, with a 5-second `lock_timeout` unless you set your own. When several servers start together, one applies them while the others wait up to 5 minutes. A migration that can't get a table lock in time is rolled back, so queries waiting behind it can run, and is tried again. After 5 attempts the server exits with the error. A long-running query or an open transaction on the table is the usual cause; end it and start the server again.
+
+Connect directly to PostgreSQL, or through a pooler in session mode. A pooler in transaction mode, such as PgBouncer with `pool_mode=transaction`, does not work: cache purges use `LISTEN`, and migrations, static builds and backups hold session advisory locks. Setting `default_query_exec_mode=exec` does not change that.

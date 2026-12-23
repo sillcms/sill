@@ -793,7 +793,7 @@
       "post": {
         "operationId": "retryDeploy",
         "summary": "Run a past deploy again",
-        "description": "Accepts a new run of the same kind, credited to the caller with the summary \"Retried run N (<original summary>)\". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.",
+        "description": "Accepts a new run of the same kind, credited to the caller with the summary \"Retried run N (<original summary>)\". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.",
         "tags": [
           "deploys"
         ],
@@ -5870,6 +5870,58 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/expiry": {
+      "get": {
+        "operationId": "getSessionExpiry",
+        "summary": "When the browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. Asking does not count as activity, so the admin can poll it to warn before an idle session ends. Only for the session cookie; tokens get 404",
+        "tags": [
+          "session"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "expires_at"
+                      ],
+                      "properties": {
+                        "expires_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -11957,6 +12009,26 @@
           },
           {
             "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Lists only releases in these statuses, separated by commas; an unknown one is a 422. counts still covers every release",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "scheduled",
+                  "publishing",
+                  "published",
+                  "failed"
+                ]
+              }
+            }
           }
         ],
         "responses": {
@@ -11993,6 +12065,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -12459,7 +12534,7 @@
       "post": {
         "operationId": "createReleasePreviewLink",
         "summary": "Create a preview share link for a whole release",
-        "description": "The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.",
+        "description": "The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened and within the scopes of the token that made the link, if any: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.",
         "tags": [
           "releases"
         ],
@@ -12534,7 +12609,7 @@
     "get": {
       "operationId": "listReleasePreviewLinks",
       "summary": "List a release's preview share links, newest first",
-      "description": "Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.",
+      "description": "Needs entries:read. The release's owner, or a user who may edit any entry, sees all of its links; anyone else only the links they made. Tokens are not returned; they are shown only when a link is created.",
       "tags": [
         "releases"
       ],
@@ -12550,6 +12625,9 @@
           "schema": {
             "type": "integer"
           }
+        },
+        {
+          "$ref": "#/components/parameters/Offset"
         }
       ],
       "responses": {
@@ -20222,6 +20300,11 @@
                   "null"
                 ],
                 "description": "Whole days since the password was set; null unless password_change_due is true"
+              },
+              "session_expires_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH."
               },
               "impersonation": {
                 "oneOf": [
