@@ -49,6 +49,6 @@ Administrators can choose **Share with everyone** when they save a view. Everyon
 | Open a shared view | Yes | Yes |
 | Save, overwrite, rename and delete shared views | No | Yes |
 
-Nobody, administrators included, sees another user's personal views. A user can have at most 50 personal views, and the site at most 100 shared views.
+The admin never lists another user's personal views, not even for administrators. An administrator who [views the admin as that user](admin.md#view-the-admin-as-another-user) does see them. A user can have at most 50 personal views, and the site at most 100 shared views.
 
 The routes and the capabilities they need are in the [API reference](../reference/api.md).

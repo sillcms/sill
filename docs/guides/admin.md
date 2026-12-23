@@ -43,7 +43,7 @@ An administrator can see the admin with another user's permissions, for example 
 
 1. Open **Users** and, on the **People** tab, open the user's row menu and choose **View as…**. The action is there only for active users who are not administrators.
 2. Enter a reason of at most 500 characters. The banner and the log show it.
-3. Choose **View as <name>**. Home opens with the user's permissions.
+3. Choose **View as \<name\>**. Home opens with the user's permissions.
 
 Only the current browser session changes. The user is not signed out, and their login history and **Last active** time do not change. Anything you save or publish while viewing as them is real and is recorded under their name; publishing runs [name you as well](caching-and-publishing.md#who-a-run-is-credited-to).
 
