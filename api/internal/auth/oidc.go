@@ -33,7 +33,8 @@ const (
 
 	oidcHTTPTimeout = 10 * time.Second
 
-	googleIssuer = "https://accounts.google.com"
+	googleIssuer     = "https://accounts.google.com"
+	googleIssuerHost = "accounts.google.com"
 )
 
 var (
@@ -455,7 +456,8 @@ func oidcDomainAllowed(allowed []string, id oidcIdentity) bool {
 		return false
 	}
 	hosted, _ := id.claims.HostedDomain.(string)
-	return id.issuer != googleIssuer || domain == "gmail.com" || domain == "googlemail.com" || hosted != ""
+	google := id.issuer == googleIssuer || id.issuer == googleIssuerHost
+	return !google || domain == "gmail.com" || domain == "googlemail.com" || hosted != ""
 }
 
 // signInWithOIDC signs id in. With an inviteID the sign-in accepts that
