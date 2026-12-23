@@ -439,3 +439,53 @@ func TestReleaseListClampAndCounts(t *testing.T) {
 		t.Fatalf("counts = %+v, want 105 open and 0 published", out.Counts)
 	}
 }
+
+func TestReleaseListFiltersByStatusOnTheServer(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, _ := releaseUser(t, pool, auth.RoleEditor)
+	insert := func(status, createdAt string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := pool.Exec(t.Context(), `INSERT INTO releases (id, name, owner_id, status, publish_at, created_at)
+			VALUES ($1, $2, $3, $2, CASE WHEN $2 = 'scheduled' THEN now() + interval '1 day' END, $4::timestamptz)`,
+			id, status, editor.id, createdAt); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	open := insert("open", "2026-01-01")
+	scheduled := insert("scheduled", "2026-01-02")
+	for range 101 {
+		insert("published", "2026-02-01")
+	}
+
+	type page struct {
+		Data   []releases.Release `json:"data"`
+		Counts map[string]int64   `json:"counts"`
+	}
+	list := func(query string) page {
+		t.Helper()
+		var out page
+		if err := json.Unmarshal(mustStatus(t, http.StatusOK)(opsJSON(t, app, http.MethodGet, "/api/v1/admin/releases?"+query, editor.token, nil)), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Counts["open"] != 1 || out.Counts["scheduled"] != 1 || out.Counts["published"] != 101 || out.Counts["failed"] != 0 {
+			t.Fatalf("counts for %s = %v, want every release counted", query, out.Counts)
+		}
+		return out
+	}
+	if got := list("status=open").Data; len(got) != 1 || got[0].ID != open {
+		t.Fatalf("status=open returned %d releases, want only the one older than the newest 100", len(got))
+	}
+	if got := list("status=open,scheduled").Data; len(got) != 2 || got[0].ID != scheduled || got[1].ID != open {
+		t.Fatalf("status=open,scheduled returned %d releases, want both, newest first", len(got))
+	}
+	if got := list("status=published&limit=500&offset=100").Data; len(got) != 1 {
+		t.Fatalf("second page of published = %d releases, want 1", len(got))
+	}
+	for _, query := range []string{"status=nope", "status=open,", "status=open,nope"} {
+		if status, raw := opsJSON(t, app, http.MethodGet, "/api/v1/admin/releases?"+query, editor.token, nil); status != http.StatusUnprocessableEntity {
+			t.Errorf("%s = %d %s, want 422", query, status, raw)
+		}
+	}
+}

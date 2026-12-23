@@ -164,7 +164,21 @@ test('your own row offers only the two-step reset, which says what the next sign
   });
   client.setQueryData(pendingInvitesQuery.queryKey, { data: [], counts: { people: 2, invites: 0 } });
   client.setQueryData(impersonationsQuery(1).queryKey, []);
-  globalThis.fetch = Object.assign(async () => new Promise<Response>(() => {}), { preconnect: realFetch.preconnect });
+  const calls: { url: string; method: string; body: string }[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = init && typeof init.body === 'string' ? init.body : '';
+      if (method === 'DELETE' && url.endsWith('/api/v1/admin/users/u1/two-factor')) {
+        calls.push({ url, method, body });
+        if (calls.length === 1) return new Response(JSON.stringify({ detail: 'invalid password' }), { status: 401 });
+        return new Response(null, { status: 204 });
+      }
+      return new Promise<Response>(() => {});
+    },
+    { preconnect: realFetch.preconnect },
+  );
   const component = UsersRoute.options.component;
   if (!component) throw new Error('the users route has no component');
   const root = createRootRoute();
@@ -184,6 +198,8 @@ test('your own row offers only the two-step reset, which says what the next sign
     await act(async () => target.click());
   };
   const actions = () => [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
+  const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text);
+  const menuItem = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === text);
   try {
     await act(async () => {
       mounted.render(
@@ -198,8 +214,11 @@ test('your own row offers only the two-step reset, which says what the next sign
     await settle(() => actions().length > 0, "another person's menu");
     expect(actions()).toContain('Deactivate…');
     expect(actions()).toContain('Delete user…');
-    await click('button[aria-label="Actions for Bea"]');
-    await settle(() => actions().length === 0, 'the menu to close');
+    await act(async () => menuItem('Reset two-step verification…')?.click());
+    await settle(() => document.querySelector('[role="alertdialog"]') !== null, "another person's reset confirmation");
+    expect(document.querySelector('[role="alertdialog"] input[type="password"]')).toBeNull();
+    await act(async () => button('Cancel')?.click());
+    await settle(() => document.querySelector('[role="alertdialog"]') === null, "another person's reset confirmation to close");
 
     await click('button[aria-label="Actions for Admin"]');
     await settle(() => actions().length > 0, 'your own menu');
@@ -208,8 +227,32 @@ test('your own row offers only the two-step reset, which says what the next sign
     await click('[role="menuitem"]');
     await settle(() => document.querySelector('[role="alertdialog"]') !== null, 'the confirmation');
     const confirmation = document.querySelector('[role="alertdialog"]')?.textContent;
-    expect(confirmation).toContain('their next sign-in needs only their password');
-    expect(confirmation).toContain('If their role requires two-step verification, they must set it up again before they get in.');
+    expect(confirmation).toContain('your next sign-in needs only your password');
+    expect(confirmation).toContain('If your role requires two-step verification, you must set it up again before you get in.');
+    const password = document.querySelector<HTMLInputElement>('[role="alertdialog"] input[type="password"]');
+    expect(password).not.toBeNull();
+    if (!password) throw new Error('the reset confirmation asks for no password');
+    const type = (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(password, text);
+        password.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await type('wrong horse');
+    await act(async () => button('Reset')?.click());
+    await settle(() => calls.length > 0, 'the reset request');
+    await settle(
+      () => document.querySelector('[role="alertdialog"]')?.textContent?.includes('Wrong password') ?? false,
+      'the wrong-password error',
+    );
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await type('correct horse');
+    await act(async () => button('Reset')?.click());
+    await settle(() => calls.length > 1, 'the retried reset request');
+    expect(calls).toEqual([
+      { url: '/api/v1/admin/users/u1/two-factor', method: 'DELETE', body: '{"password":"wrong horse"}' },
+      { url: '/api/v1/admin/users/u1/two-factor', method: 'DELETE', body: '{"password":"correct horse"}' },
+    ]);
+    await settle(() => document.querySelector('[role="alertdialog"]') === null, 'the confirmation to close');
   } finally {
     await act(async () => mounted.unmount());
     host.remove();
