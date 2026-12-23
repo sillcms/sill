@@ -158,22 +158,22 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 	})
 }
 
-// lockDueEntriesTx locks the entries that are due and returns those whose
-// scheduling user may still publish them. The others go back to draft, where a
-// user losing the right to publish puts them.
+// lockDueEntriesTx locks the entries that are due and returns those to publish.
+// An entry whose scheduling user may not publish it goes back to draft, where a
+// user losing that right puts it, whether or not it is approved. The others wait
+// while the site requires approval and their current version and terms have none.
 func lockDueEntriesTx(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 	type dueEntry struct {
 		ID, AuthorID, ScheduledBy *uuid.UUID
+		Approved                  bool
 	}
-	// While the site requires approval, a due entry without an approval
-	// of its current version and terms stays scheduled until it has one.
-	rows, err := tx.Query(ctx, `SELECT id, author_id, scheduled_by FROM entries
-		WHERE status = 'scheduled' AND publish_at <= now()
-			AND (NOT coalesce((SELECT require_approval FROM site_settings), false)
+	rows, err := tx.Query(ctx, `SELECT id, author_id, scheduled_by,
+			NOT coalesce((SELECT require_approval FROM site_settings), false)
 				OR EXISTS (SELECT 1 FROM entry_reviews r WHERE r.entry_id = entries.id AND r.state = 'approved'
 					AND r.approved_version = entries.version
-					AND r.approved_terms_version IS NOT DISTINCT FROM entries.terms_version))
-		ORDER BY publish_at FOR UPDATE SKIP LOCKED`)
+					AND r.approved_terms_version IS NOT DISTINCT FROM entries.terms_version)
+		FROM entries WHERE status = 'scheduled' AND publish_at <= now()
+		ORDER BY id FOR UPDATE SKIP LOCKED`)
 	if err != nil {
 		return nil, err
 	}
@@ -187,10 +187,11 @@ func lockDueEntriesTx(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 		if err != nil {
 			return nil, err
 		}
-		if auth.CanPublishEntry(u, e.AuthorID) {
-			allowed = append(allowed, *e.ID)
-		} else {
+		switch {
+		case !auth.CanPublishEntry(u, e.AuthorID):
 			refused = append(refused, *e.ID)
+		case e.Approved:
+			allowed = append(allowed, *e.ID)
 		}
 	}
 	return allowed, auth.UnscheduleEntriesTx(ctx, tx, refused)

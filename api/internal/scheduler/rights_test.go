@@ -1,6 +1,7 @@
 package scheduler_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -61,6 +62,50 @@ func TestDueEntryNeedsASchedulerWhoMayStillPublishIt(t *testing.T) {
 			}
 			if public := len(notify.Calls()) != 0; public != (tc.want == "published") {
 				t.Errorf("public change announced = %v", public)
+			}
+		})
+	}
+}
+
+// An entry nobody can publish does not wait for an approval that would not help
+// it. One with a scheduler who may publish it does.
+func TestDueEntryWithoutApprovalWaitsOnlyForAValidScheduler(t *testing.T) {
+	for _, tc := range []struct {
+		name, change, want string
+		version            int
+	}{
+		{"an editor", "", "scheduled", 1},
+		{"nobody on record", `UPDATE entries SET scheduled_by = NULL WHERE scheduled_by = $1`, "draft", 2},
+		{"an editor whose publishing was withdrawn", `UPDATE users SET can_publish = false WHERE id = $1`, "draft", 2},
+		{"a deactivated editor", `UPDATE users SET deactivated_at = now() WHERE id = $1`, "draft", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			ctx := t.Context()
+			by, id := testdb.User(t, pool, "editor"), uuid.New()
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := pool.Exec(ctx, sql, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`INSERT INTO site_settings (id, require_approval) VALUES (true, true) ON CONFLICT (id) DO UPDATE SET require_approval = true`)
+			t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `UPDATE site_settings SET require_approval = false`) })
+			exec(`INSERT INTO entries (id, type, slug, lang, translation_group, status, title, publish_at, scheduled_by)
+				VALUES ($1, 'post', 'due', 'en', $1, 'scheduled', 'Due', now() - interval '1 minute', $2)`, id, by)
+			if tc.change != "" {
+				exec(tc.change, by)
+			}
+			if err := scheduler.NewWorker(pool, &testdb.Notifier{}).Work(ctx, &river.Job[scheduler.PublishDueArgs]{}); err != nil {
+				t.Fatal(err)
+			}
+			var status string
+			var version int
+			if err := pool.QueryRow(ctx, `SELECT status, version FROM entries WHERE id = $1`, id).Scan(&status, &version); err != nil {
+				t.Fatal(err)
+			}
+			if status != tc.want || version != tc.version {
+				t.Errorf("status = %q at version %d, want %q at %d", status, version, tc.want, tc.version)
 			}
 		})
 	}
