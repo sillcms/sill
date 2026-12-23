@@ -325,3 +325,74 @@ func TestActiveSessionUserFollowsTheSession(t *testing.T) {
 		})
 	}
 }
+
+func TestExtendSession(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	token, _, err := login(store, ctx, u.Email, testPassword)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	_, sess, err := store.ResolveSession(ctx, token)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if _, err := store.PutSessionPolicy(ctx, 360, 3600); err != nil {
+		t.Fatalf("policy: %v", err)
+	}
+	// Seen 30 seconds ago: ResolveSession would not move last_seen_at yet.
+	expire(t, ctx, pool, `UPDATE admin_sessions SET last_seen_at = now() - interval '30 seconds'`)
+	before := time.Now()
+	ends, err := store.ExtendSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("extend: %v", err)
+	}
+	if want := before.Add(6 * time.Minute); ends.Before(want.Add(-2*time.Second)) || ends.After(want.Add(2*time.Second)) {
+		t.Fatalf("ends = %v, want about %v", ends, want)
+	}
+
+	// Near its absolute lifetime, the session ends then, not after the idle time.
+	expire(t, ctx, pool, `UPDATE admin_sessions SET created_at = now() - interval '58 minutes'`)
+	ends, err = store.ExtendSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("extend near absolute: %v", err)
+	}
+	if left := time.Until(ends); left > 2*time.Minute+2*time.Second || left < 2*time.Minute-2*time.Second {
+		t.Fatalf("time left = %v, want about 2m", left)
+	}
+
+	expire(t, ctx, pool, `UPDATE admin_sessions SET last_seen_at = now() - interval '7 minutes'`)
+	if _, err := store.ExtendSession(ctx, sess.ID); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("idle session err = %v, want ErrInvalidToken", err)
+	}
+}
+
+func TestSessionEndsAtDoesNotCountAsActivity(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	token, _, err := login(store, ctx, u.Email, testPassword)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	_, sess, err := store.ResolveSession(ctx, token)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if _, err := store.PutSessionPolicy(ctx, 360, 3600); err != nil {
+		t.Fatalf("policy: %v", err)
+	}
+	expire(t, ctx, pool, `UPDATE admin_sessions SET last_seen_at = now() - interval '2 minutes'`)
+	ends, err := store.SessionEndsAt(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("ends at: %v", err)
+	}
+	if left := time.Until(ends); left > 4*time.Minute+2*time.Second || left < 4*time.Minute-2*time.Second {
+		t.Fatalf("time left = %v, want about 4m", left)
+	}
+	again, err := store.SessionEndsAt(ctx, sess.ID)
+	if err != nil || !again.Equal(ends) {
+		t.Fatalf("second read = %v, %v; want %v", again, err, ends)
+	}
+}

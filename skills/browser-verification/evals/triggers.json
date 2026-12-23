@@ -1,0 +1,17 @@
+{
+  "skill": "browser-verification",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Open the public homepage in a real browser at desktop and mobile widths, inspect the rendered navigation and capture screenshots." },
+    { "kind": "should-trigger", "prompt": "Check the public 404 page in dark mode: does the themed header render without console errors?" },
+    { "kind": "should-trigger", "prompt": "Click through the public site's search results and watch the network responses for failures." },
+    { "kind": "should-trigger", "prompt": "Verify the unmapped Integrations settings screen renders its empty state and capture a screenshot." },
+    { "kind": "should-trigger", "prompt": "Inspect the rendered public article cards with long titles and missing images." },
+    { "kind": "should-ignore", "prompt": "Use the admin's Publishing screen to clear /about, then prove the front door cache misses and hits again.", "instead": "verify-sill" },
+    { "kind": "should-ignore", "prompt": "Turn the menu deletion bug you just reproduced into the narrowest automated regression test.", "instead": "triaging-bugs" },
+    { "kind": "should-ignore", "prompt": "Run the black-box first-publish editor journey as an independent tester.", "instead": "ux-acceptance-coordinator" },
+    { "kind": "should-ignore", "prompt": "Write the pull request description for the public footer spacing fix.", "instead": "writing-prs" },
+    { "kind": "edge", "trigger": true, "prompt": "The public footer spacing looks wrong after a CSS change; inspect it in a browser at 390 px.", "why": "an exploratory rendering check of the public theme is exactly browser verification" },
+    { "kind": "edge", "trigger": false, "prompt": "Walk the redirects acceptance checks in the admin and keep evidence.", "why": "the redirects screen has a verify-sill recipe, so the mapped recipe takes the check" },
+    { "kind": "edge", "trigger": true, "prompt": "The admin login page has no verify-sill recipe; check whether its error message is visible after a failed sign-in.", "why": "rendered verification of an admin screen outside the feature map still belongs here" }
+  ]
+}

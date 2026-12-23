@@ -11,6 +11,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/idempotency"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/settings"
 )
@@ -124,7 +125,10 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		switch run.Kind {
 		case deploy.KindPublish, deploy.KindRepublish:
 			err = pgx.BeginFunc(c.Context(), d.Pool, func(tx pgx.Tx) error {
-				return d.Deploys.RetryTx(c.Context(), tx, deploy.Change{Kind: run.Kind, ActorID: &u.ID, Summary: summary})
+				if err := d.Deploys.RetryTx(c.Context(), tx, run.ID, deploy.Change{Kind: run.Kind, ActorID: &u.ID, Summary: summary}); err != nil {
+					return err
+				}
+				return acceptedTx(c, tx)
 			})
 		case deploy.KindCacheClear:
 			_, err = d.Settings.ClearCache(c.Context(), u.ID, summary)
@@ -155,11 +159,14 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 	}, idempotentCreate(d), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		err := pgx.BeginFunc(c.Context(), d.Pool, func(tx pgx.Tx) error {
-			return d.Deploys.TriggerTx(c.Context(), tx, deploy.Change{
+			if err := d.Deploys.TriggerTx(c.Context(), tx, deploy.Change{
 				Kind:    deploy.KindRepublish,
 				ActorID: &u.ID,
 				Summary: "Republished the site",
-			})
+			}); err != nil {
+				return err
+			}
+			return acceptedTx(c, tx)
 		})
 		if err != nil {
 			return err
@@ -167,6 +174,16 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		logging.FromContext(c.Context()).InfoContext(c.Context(), "deploy started", "event", "deploy.triggered", "actor_id", u.ID)
 		return c.SendStatus(fiber.StatusAccepted)
 	})
+}
+
+// acceptedTx answers 202 and stores that answer for the request's
+// Idempotency-Key in the transaction that queued the run, so a repeated
+// request never queues a second one.
+func acceptedTx(c fiber.Ctx, tx pgx.Tx) error {
+	if err := c.SendStatus(fiber.StatusAccepted); err != nil {
+		return err
+	}
+	return idempotency.CompleteTx(c, tx)
 }
 
 type retryRunKey struct{}

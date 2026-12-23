@@ -793,7 +793,7 @@
       "post": {
         "operationId": "retryDeploy",
         "summary": "Run a past deploy again",
-        "description": "Accepts a new run of the same kind, credited to the caller with the summary \"Retried run N (<original summary>)\". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.",
+        "description": "Accepts a new run of the same kind, credited to the caller with the summary \"Retried run N (<original summary>)\". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.",
         "tags": [
           "deploys"
         ],
@@ -5870,6 +5870,58 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/expiry": {
+      "get": {
+        "operationId": "getSessionExpiry",
+        "summary": "When the browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. Asking does not count as activity, so the admin can poll it to warn before an idle session ends. Only for the session cookie; tokens get 404",
+        "tags": [
+          "session"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "expires_at"
+                      ],
+                      "properties": {
+                        "expires_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -20140,6 +20192,11 @@
                   "null"
                 ],
                 "description": "Whole days since the password was set; null unless password_change_due is true"
+              },
+              "session_expires_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH."
               },
               "impersonation": {
                 "oneOf": [

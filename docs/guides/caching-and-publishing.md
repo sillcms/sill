@@ -175,7 +175,11 @@ When the debounce settles, the worker atomically drains all pending tags and run
 Deploy hooks are configured separately as `DEPLOY_HOOKS=name=url,...`; the legacy single
 `DEPLOY_HOOK_URL` is the hook named `default`. An enabled hook whose admin setting is `publish`
 runs in that publish. Each run is its own retrying job, POSTs the same JSON body (`event`,
-`reason`, `changed_at` and `tags`) and appears in deploy history as kind `hook`. `webhook` remains
+`reason`, `changed_at` and `tags`) and appears in deploy history as kind `hook`. Hooks have a job queue
+of their own, so a slow hook does not hold up cache purges. When another driver fails and the publish
+runs again, a hook that already has a delivery for the same changes is not called a second time,
+unless that delivery ended as `failed`. A hook turned off after its run was queued is not called; its
+run ends as `failed` with that reason. `webhook` remains
 accepted in `PUBLISHERS` so existing configurations start, but hook delivery no longer depends on
 it; new configurations can omit it.
 
@@ -216,8 +220,11 @@ Publishing history, with the addresses and who cleared them. The row says the cl
 of only address purges then fails, a second row, **Purged single addresses**, shows the failure. When the
 purge shares a batch with a publish, the publish row shows the failure instead. A trailing slash is ignored, so `/about` also clears
 `/about/`, and a page's markdown copy is filed under both its addresses, so purging `/blog/hello` or
-`/blog/hello.md` clears it. A batch of only address tags does not purge the public API or, in
-static mode, the whole CDN, and it runs no static build or deploy hook. When the CDN purges by tag,
+`/blog/hello.md` clears it. A batch of only address tags does not purge the public API or, in static
+mode, the whole CDN, and it runs no static build or deploy hook. This still holds when a server restarts
+or its Redis or database connection recovers, unless the purge generation table has reached its
+1,000-row bound with only address purges left; recovery then uses the oldest remaining purge as the
+public API boundary, so an API response cached before it can be dropped. When the CDN purges by tag,
 the batch also drops the `every-publish` fallback tag: a response whose full tag list did not fit
 the tag header cannot be purged by address. Editors can
 also republish the site with `POST /api/v1/admin/deploys`; clearing everything stays with

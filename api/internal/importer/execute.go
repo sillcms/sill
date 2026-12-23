@@ -1010,7 +1010,7 @@ func publicSitePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *i
 	for _, language := range refs.languages {
 		home := redirects.HomePath(language.Code, refs.languages)
 		blog := redirects.BlogPath(language.Code, refs.languages)
-		if path == home || strings.TrimSuffix(path, "/") == home+"search" || path == blog || path == strings.TrimSuffix(blog, "/") || path == redirects.FirstPageAliasPath(blog) {
+		if path == home || strings.TrimSuffix(path, "/") == home+"search" {
 			return true, nil
 		}
 		served, err := blogArchivePageServedTx(ctx, tx, path, blog, language.Code, defaultLang)
@@ -1032,12 +1032,8 @@ func publicSitePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *i
 	return exists, err
 }
 
-func laterArchivePageLive(page int, published int64) bool {
-	return page > 1 && int64(page) <= (published+redirects.ArchivePageSize-1)/redirects.ArchivePageSize
-}
-
 func blogArchivePageServedTx(ctx context.Context, tx pgx.Tx, path, base, lang, defaultLang string) (bool, error) {
-	page, ok := redirects.PagedPathPage(base, path)
+	page, ok := redirects.ArchivePage(base, path)
 	if !ok {
 		return false, nil
 	}
@@ -1052,7 +1048,7 @@ func blogArchivePageServedTx(ctx context.Context, tx pgx.Tx, path, base, lang, d
 	if err != nil {
 		return false, err
 	}
-	return laterArchivePageLive(page, published), nil
+	return redirects.ArchivePageExists(page, published), nil
 }
 
 type publicArchiveTerm struct {
@@ -1077,10 +1073,7 @@ func termArchivePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *
 	}
 	for _, term := range terms {
 		base := redirects.TermPath(term.ref, refs.languages)
-		if path == base || path == redirects.FirstPageAliasPath(base) {
-			return true, nil
-		}
-		page, ok := redirects.PagedPathPage(base, path)
+		page, ok := redirects.ArchivePage(base, path)
 		if !ok {
 			continue
 		}
@@ -1091,7 +1084,7 @@ func termArchivePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *
 			WHERE et.term_id = $1`, term.id, term.ref.Lang).Scan(&published); err != nil {
 			return false, err
 		}
-		if laterArchivePageLive(page, published) {
+		if redirects.ArchivePageExists(page, published) {
 			return true, nil
 		}
 	}
