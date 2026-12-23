@@ -81,6 +81,7 @@ import {
   canSharePreview,
   canSchedule,
   entryStage,
+  mayEdit,
   nextAnnouncement,
   notSavedText,
   reviewActions,
@@ -131,6 +132,8 @@ export function EntryEditor({
   // The one rule behind every control that changes the entry: where the API
   // would refuse the write, the editor is read-only.
   const readOnly = !(session.data && canEditBody(entry, session.data));
+  // Whoever may edit the entry is locked out only by its schedule.
+  const editor = session.data ? mayEdit(entry, session.data) : false;
   const livePreviewAllowed = session.data ? canLivePreview(entry, session.data) : false;
   const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
   const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
@@ -905,7 +908,7 @@ export function EntryEditor({
                 <p>{entry.review_note}</p>
               </section>
             )}
-            {readOnly && entry.status === 'scheduled' && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
+            {readOnly && editor && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
             <ScheduledChange
               entry={entry}
               timeZone={timeZone}

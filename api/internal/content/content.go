@@ -112,9 +112,10 @@ type Entry struct {
 	// TermsVersion counts changes to the entry's terms. It is set only on admin
 	// reads of one entry, for a reviewer to send as expected_terms_version.
 	TermsVersion *int `json:"terms_version,omitempty"`
-	// ReviewSubmittedBy, CanDecideReview and CanWithdrawReview are set only by
-	// WithReview, for the admin entry detail. ReviewSubmittedBy is set while a
-	// review round is open.
+	// CanSave, ReviewSubmittedBy, CanDecideReview and CanWithdrawReview are set
+	// only by WithReview, for the admin entry detail. ReviewSubmittedBy is set
+	// while a review round is open.
+	CanSave           *bool      `json:"can_save,omitempty"`
 	ReviewSubmittedBy *uuid.UUID `json:"review_submitted_by,omitempty"`
 	CanDecideReview   *bool      `json:"can_decide_review,omitempty"`
 	CanWithdrawReview *bool      `json:"can_withdraw_review,omitempty"`

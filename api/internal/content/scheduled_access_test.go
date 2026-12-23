@@ -146,6 +146,26 @@ func TestWritesOnScheduledWorkNeedThePublishRight(t *testing.T) {
 		{"bulk author", func(t *testing.T, e content.Entry, u *auth.User) error {
 			return f.bulk(t, content.BulkInput{Action: content.BulkSetAuthor, AuthorID: &u.ID}, e, u)
 		}},
+		{"approve", func(t *testing.T, e content.Entry, u *auth.User) error {
+			_, err := f.store.ApproveReview(t.Context(), e.ID, e.Version, new(int), u)
+			return err
+		}},
+		{"request changes", func(t *testing.T, e content.Entry, u *auth.User) error {
+			_, err := f.store.RequestChanges(t.Context(), e.ID, "please fix", u)
+			return err
+		}},
+		{"submit for review", func(t *testing.T, e content.Entry, u *auth.User) error {
+			_, err := f.store.SubmitForReview(t.Context(), e.ID, content.ReviewInput{}, u)
+			return err
+		}},
+		{"withdraw review", func(t *testing.T, e content.Entry, u *auth.User) error {
+			_, err := f.store.WithdrawReview(t.Context(), e.ID, u)
+			return err
+		}},
+		{"assign a reviewer", func(t *testing.T, e content.Entry, u *auth.User) error {
+			_, err := f.store.Assign(t.Context(), e.ID, content.AssignmentInput{ReviewerID: &u.ID}, u)
+			return err
+		}},
 	}
 	for _, form := range scheduledForms {
 		for _, w := range writes {
@@ -168,6 +188,28 @@ func TestWritesOnScheduledWorkNeedThePublishRight(t *testing.T) {
 					t.Errorf("while nothing is scheduled = %v, want no error", err)
 				}
 			})
+		}
+	}
+}
+
+// The admin offers a review action, and the editor, only where the write above
+// would be accepted.
+func TestEntryDetailFlagsFollowTheSchedule(t *testing.T) {
+	f := newScheduledFixture(t)
+	for _, form := range scheduledForms {
+		for _, tc := range []struct {
+			schedule bool
+			u        *auth.User
+			want     bool
+		}{{true, f.withdrawn, false}, {true, f.reviewer, true}, {false, f.withdrawn, true}} {
+			e, err := f.store.WithReview(t.Context(), f.entry(t, form, tc.schedule), tc.u, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if *e.CanSave != tc.want || *e.CanDecideReview != tc.want || *e.CanWithdrawReview != tc.want {
+				t.Errorf("%s, scheduled %v: can save/decide/withdraw = %v/%v/%v, want %v", form, tc.schedule,
+					*e.CanSave, *e.CanDecideReview, *e.CanWithdrawReview, tc.want)
+			}
 		}
 	}
 }

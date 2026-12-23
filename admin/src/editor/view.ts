@@ -107,15 +107,16 @@ export function canAddToRelease(entry: Pick<Entry, 'author_id' | 'status'>, user
   return mayEdit(entry, user);
 }
 
-function mayEdit(entry: Pick<Entry, 'author_id' | 'status'>, user: Who): boolean {
+export function mayEdit(entry: Pick<Entry, 'author_id' | 'status'>, user: Who): boolean {
   return can(user, 'entries:edit_any') || (entry.author_id === user.id && mayEditOwn(user, entry.status));
 }
 
 // Mirrors the entry update route's check: edit_any, or the author while they
-// may still edit it, and for a scheduled entry the right to publish it. Without
-// it the body and its sections are read-only.
-export function canEditBody(entry: Pick<Entry, 'author_id' | 'status'>, user: Who): boolean {
-  return mayEdit(entry, user) && (entry.status !== 'scheduled' || canPublish(entry, user));
+// may still edit it, and for a scheduled entry the right to publish it. The
+// detail's can_save also knows about scheduled releases. Without it the body
+// and its sections are read-only.
+export function canEditBody(entry: Pick<Entry, 'author_id' | 'status' | 'can_save'>, user: Who): boolean {
+  return entry.can_save !== false && mayEdit(entry, user) && (entry.status !== 'scheduled' || canPublish(entry, user));
 }
 
 // Mirrors PUT /entries/{id}/live-preview: entries:read and the right to edit
@@ -194,6 +195,7 @@ export function fileName(url: string): string {
 
 // The review fields only the entry detail read carries.
 const REVIEW_FIELDS = [
+  'can_save',
   'review_state',
   'review_note',
   'reviewer_id',

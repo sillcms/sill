@@ -4696,6 +4696,8 @@ export interface components {
              * @description Admin entry detail only, present while a review round is open: the user who sent the entry for review.
              */
             review_submitted_by?: string;
+            /** @description Admin entry detail only: whether the signed-in user may save the entry now. It follows the check PUT /api/v1/admin/entries/{id} runs, so it is false for an entry that goes live later (it is scheduled, its working draft is, or a scheduled release holds it) when the user may not publish it. Such a user may still change translation_status alone. */
+            can_save?: boolean;
             /** @description Admin entry detail only: whether the signed-in user may approve the entry now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live, and false for an API or OAuth token because approve needs a browser session, even though that token may still request changes; approving also needs expected_version and expected_terms_version to match the entry. */
             can_decide_review?: boolean;
             /** @description Admin entry detail only: whether the signed-in user may withdraw the open review round now. It follows the check DELETE /api/v1/admin/entries/{id}/review runs. */
