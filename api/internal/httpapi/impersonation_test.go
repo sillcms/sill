@@ -212,6 +212,15 @@ func TestAccountWritesRefusedWhileImpersonating(t *testing.T) {
 		t.Fatalf("start = %d, want 201", r.StatusCode)
 	}
 
+	// Deny by default: a future write is refused before routing even while
+	// no route exists at its path yet, whether or not it sits under a path
+	// already known as part of the account surface.
+	for _, path := range []string{"/api/v1/admin/me/future-write", "/api/v1/admin/future-account-write"} {
+		if r := cookieRequest(t, app, http.MethodPatch, path, adminCookie, true, `{}`); r.StatusCode != http.StatusForbidden {
+			t.Fatalf("future write %s while viewing as = %d, want 403", path, r.StatusCode)
+		}
+	}
+
 	prefixes := []string{"/api/v1/admin/session", "/api/v1/admin/sessions", "/api/v1/admin/security", "/api/v1/admin/tokens", "/api/v1/admin/oauth/grants"}
 	sensitive := func(path string) bool {
 		for _, prefix := range prefixes {
