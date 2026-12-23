@@ -50,3 +50,6 @@ func Constraint(err error) string {
 func IsUniqueViolation(err error) bool     { return SQLState(err) == "23505" }
 func IsForeignKeyViolation(err error) bool { return SQLState(err) == "23503" }
 func IsCheckViolation(err error) bool      { return SQLState(err) == "23514" }
+
+// IsLockTimeout reports a statement that lock_timeout ended while it waited.
+func IsLockTimeout(err error) bool { return SQLState(err) == "55P03" }

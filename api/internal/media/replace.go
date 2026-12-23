@@ -45,6 +45,9 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		if !canManage(user, owner) {
 			return Item{}, ErrForbidden
 		}
+		if err := checkScheduledCoverTx(ctx, tx, id, user); err != nil {
+			return Item{}, err
+		}
 		if _, ok := allowed[mime]; !ok || mime != current {
 			return Item{}, ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", current), Field: "file"}
 		}
