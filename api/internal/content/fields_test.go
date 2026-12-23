@@ -514,6 +514,37 @@ func TestPublicSearchFollowsTheModel(t *testing.T) {
 	}
 }
 
+func TestPublicSearchFillsTheLimitPastOutdatedHits(t *testing.T) {
+	f := newFieldsFixture(t)
+	before, after := f.declaring(t, model.Text("venue").Searchable()), f.declaring(t)
+	for _, slug := range []string{"outdated-1", "outdated-2", "outdated-3", "outdated-4"} {
+		in := event(slug, "en", `{"venue":"Zanzibar"}`)
+		in.Title = "Gathering"
+		before.publish(t, before.create(t, in))
+	}
+	for _, slug := range []string{"second", "first"} {
+		in := event(slug, "en", "")
+		in.Body = json.RawMessage(`[{"_type":"block","children":[{"_type":"span","text":"Gathering"}]}]`)
+		after.publish(t, after.create(t, in))
+	}
+	for _, tc := range []struct {
+		limit int
+		want  string
+	}{{1, "first"}, {2, "first second"}, {3, "first second"}, {10, "first second"}} {
+		hits, err := after.SearchPublished(t.Context(), "en", "Gathering", tc.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var slugs []string
+		for _, hit := range hits {
+			slugs = append(slugs, hit.Slug)
+		}
+		if got := strings.Join(slugs, " "); got != tc.want {
+			t.Errorf("public search with limit %d = %q, want %q", tc.limit, got, tc.want)
+		}
+	}
+}
+
 // PostgreSQL stores 1e3 as 1000; the search check must not take that for text
 // of another model.
 func TestPublicSearchFindsNumbers(t *testing.T) {

@@ -141,8 +141,9 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
   and copied to the other languages. When that entry is live, the copy is made when its draft is published. The change is
   refused when it would take a translation's fields over the 256 KiB limit.
-- **Numbers** are stored as they were sent. One with more digits than JSON clients read exactly, such as
-  `9007199254740993`, is refused. Up to 15 digits always fit; use a text field for longer ones.
+- **Numbers** are stored as they were sent. One whose value would change when a JSON client reads it as a 64-bit float,
+  such as `9007199254740993` or `1e-400`, is refused. Up to 15 digits written without an exponent always fit; use a text
+  field for longer ones.
 - **`Unique()`** counts working drafts and trashed entries as well. Duplicating an entry leaves unique fields empty, so an
   entry whose type has a field that is both unique and required cannot be duplicated.
 - **`Searchable()`** adds text, numbers and option labels to entry search. An admin-only field is found by the admin search

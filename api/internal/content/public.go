@@ -12,12 +12,12 @@ import (
 	"gocms/api/internal/db"
 )
 
-// ErrSearchTimeout means a search ran past searchStatementTimeout.
+// ErrSearchTimeout means a search ran past searchTimeout.
 var ErrSearchTimeout = errors.New("search timed out")
 
-// searchStatementTimeout bounds one public search, which anyone can trigger
+// searchTimeout bounds one search, which on the public site anyone can trigger
 // with a query shaped to be expensive.
-const searchStatementTimeout = "500ms"
+const searchTimeout = 500 * time.Millisecond
 
 // PublishedCursor is the position after one published entry in newest-first order.
 type PublishedCursor struct {
@@ -102,49 +102,65 @@ func (s *Store) SearchPublished(ctx context.Context, lang, query string, limit i
 
 func (s *Store) searchPublished(ctx context.Context, lang, query string, limit int) ([]SearchHit, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]SearchHit, error) {
-		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, searchStatementTimeout); err != nil {
-			return nil, err
-		}
-		// The headline re-parses the body, so it runs only on the limited rows.
-		// A hit with field text comes with its fields, for the check below.
-		rows, err := tx.Query(ctx, `WITH q AS (
+		out := []SearchHit{}
+		seen := []uuid.UUID{}
+		deadline := time.Now().Add(searchTimeout)
+		// Only outdated hits, dropped below, make a second page necessary. Pages
+		// double, so a site full of them is ranked a few times, not once per hit.
+		for page := limit; len(out) < limit; page *= 2 {
+			// statement_timeout counts each statement on its own, and 0 turns it off.
+			left := time.Until(deadline).Round(time.Millisecond)
+			if left <= 0 {
+				return nil, ErrSearchTimeout
+			}
+			if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, left.String()); err != nil {
+				return nil, err
+			}
+			// The headline re-parses the body, so it runs only on the limited rows.
+			// A hit with field text comes with its fields, for the check below.
+			rows, err := tx.Query(ctx, `WITH q AS (
 				SELECT entry_search_config($1) AS cfg, websearch_to_tsquery(entry_search_config($1), $2) AS query
 			), hits AS (
 				SELECT e.type, e.slug, e.title, e.body, e.fields, e.fields_text, e.published_at, e.id, ts_rank(e.search, q.query) AS rank
 				FROM entries e, q
 				WHERE e.status = 'published' AND e.lang = $1 AND e.search @@ q.query
 				  AND strpos(lower(coalesce(e.seo->>'robots', '')), 'noindex') = 0
+				  AND e.id <> ALL($4::uuid[])
 				ORDER BY rank DESC, e.published_at DESC, e.id
 				LIMIT $3
 			)
-			SELECT h.type, h.slug, h.title,
+			SELECT h.id, h.type, h.slug, h.title,
 				ts_headline(q.cfg, entry_plain_text(h.body)
 					|| CASE WHEN h.fields_text <> '' THEN ' ' || h.fields_text ELSE '' END, q.query,
 					'StartSel="",StopSel="",MaxWords=35,MinWords=15,MaxFragments=1'),
 				h.rank, h.published_at, h.fields_text, CASE WHEN h.fields_text <> '' THEN h.fields END
 			FROM hits h, q
-			ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, limit)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		out := []SearchHit{}
-		for rows.Next() {
+			ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, page, seen)
+			if err != nil {
+				return nil, err
+			}
+			var id uuid.UUID
 			var h SearchHit
 			var text string
 			var fields json.RawMessage
-			if err := rows.Scan(&h.Type, &h.Slug, &h.Title, &h.Excerpt, &h.Rank, &h.PublishedAt, &text, &fields); err != nil {
+			tag, err := pgx.ForEachRow(rows, []any{&id, &h.Type, &h.Slug, &h.Title, &h.Excerpt, &h.Rank, &h.PublishedAt, &text, &fields}, func() error {
+				seen = append(seen, id)
+				// Text saved under another content model may hold a field that is
+				// admin-only or gone. RefreshSearchText brings the entry back.
+				if public, _ := s.fieldsText(h.Type, fields); public != text && text != "" {
+					return nil
+				}
+				if len(out) < limit {
+					out = append(out, h)
+				}
+				return nil
+			})
+			if err != nil {
 				return nil, err
 			}
-			// Text saved under another content model may hold a field that is
-			// admin-only or gone. RefreshSearchText brings the entry back.
-			if public, _ := s.fieldsText(h.Type, fields); public != text && text != "" {
-				continue
+			if tag.RowsAffected() < int64(page) {
+				break
 			}
-			out = append(out, h)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
 		}
 		return out, nil
 	})

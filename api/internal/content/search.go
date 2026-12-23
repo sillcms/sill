@@ -103,7 +103,7 @@ const adminSearch = `(CASE WHEN e.fields_admin_text = '' THEN e.search
 
 func (s *Store) searchEntries(ctx context.Context, lang, query string, authorID *uuid.UUID, limit int) ([]EntryHit, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]EntryHit, error) {
-		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, searchStatementTimeout); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, searchTimeout.String()); err != nil {
 			return nil, err
 		}
 		// The headline re-parses the body, so it runs only on the limited rows.
