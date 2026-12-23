@@ -1254,6 +1254,52 @@ func TestExecuteWorkerRetriesFailedMediaInLaterImport(t *testing.T) {
 	}
 }
 
+func TestExecuteWorkerProcessesSkippedAuthorsInLaterImport(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	author := func(id int, login, email string) string {
+		return fmt.Sprintf(`<wp:author><wp:author_id>%d</wp:author_id><wp:author_login>%s</wp:author_login>
+			<wp:author_email>%s</wp:author_email></wp:author>`, id, login, email)
+	}
+	wxr := wxrTestDocument(author(1, "writer", "writer@example.com"), author(2, "nomail", ""))
+	for _, tc := range []struct {
+		name           string
+		createAccounts bool
+		wantCreated    int
+		wantReasons    map[string]string
+	}{
+		{"accounts not allowed", false, 0, map[string]string{"writer": "skipped", "nomail": "skipped"}},
+		{"not allowed again", false, 0, map[string]string{"writer": "skipped", "nomail": "skipped"}},
+		{"allowed", true, 1, map[string]string{"writer": "reset the password", "nomail": "no usable email"}},
+		{"allowed again", true, 0, map[string]string{"nomail": "no usable email"}},
+	} {
+		scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+		run, err := s.StartImport(t.Context(), userID, scan.ID, tc.createAccounts)
+		if err != nil {
+			t.Fatalf("%s: StartImport: %v", tc.name, err)
+		}
+		if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+			t.Fatalf("%s: execute job: %v", tc.name, err)
+		}
+		got, err := s.Get(t.Context(), run.ID)
+		if err != nil || got.ImportReport == nil {
+			t.Fatalf("%s: run = %+v, err %v, want an import report", tc.name, got, err)
+		}
+		report := got.ImportReport
+		if report.UsersCreated != tc.wantCreated {
+			t.Errorf("%s: users created = %d, want %d", tc.name, report.UsersCreated, tc.wantCreated)
+		}
+		if len(report.AccountFollowUp) != len(tc.wantReasons) {
+			t.Errorf("%s: follow-up = %+v, want %v", tc.name, report.AccountFollowUp, tc.wantReasons)
+		}
+		for _, f := range report.AccountFollowUp {
+			if want := tc.wantReasons[f.Login]; want == "" || !strings.Contains(f.Reason, want) {
+				t.Errorf("%s: follow-up for %s = %q, want it to mention %q", tc.name, f.Login, f.Reason, want)
+			}
+		}
+	}
+}
+
 func TestExecuteWorkerDoesNotDownloadCompletedMediaAgain(t *testing.T) {
 	s, pool, driver := newStore(t)
 	userID := testdb.User(t, pool, "administrator")

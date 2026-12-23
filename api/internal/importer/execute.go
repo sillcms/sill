@@ -1338,7 +1338,7 @@ func resolveImportImage(refs *importReferences, ref gutenberg.ImageRef) (gutenbe
 func (w *ExecuteWorker) processAuthor(ctx context.Context, tx pgx.Tx, runID uuid.UUID, sourceRef string,
 	a *importAuthor, state *executeState, refs *importReferences) error {
 	obj := ObjectIdentity{Kind: "author", SourceID: a.sourceID}
-	targetID, targetType, err := importTargetTx(ctx, tx, sourceRef, obj.Kind, obj.SourceID)
+	targetID, _, err := importTargetTx(ctx, tx, sourceRef, obj.Kind, obj.SourceID)
 	if err != nil {
 		return err
 	}
@@ -1346,9 +1346,8 @@ func (w *ExecuteWorker) processAuthor(ctx context.Context, tx pgx.Tx, runID uuid
 		refs.authorTargets[a.sourceID] = *targetID
 		return nil
 	}
-	if targetType == "skipped" {
-		return nil
-	}
+	// An author an earlier import skipped is processed again: this run may be
+	// allowed to create the account, and its report must list the author if not.
 	followup := func(reason string) {
 		state.report.AccountFollowUp = append(state.report.AccountFollowUp, AccountFollowUp{
 			SourceID: a.sourceID, Login: a.login, Email: a.email, Reason: reason,
