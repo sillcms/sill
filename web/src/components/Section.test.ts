@@ -116,11 +116,13 @@ test("an FAQ shows an intro, buttons and a badge beside its question", async () 
 });
 
 test("a column's list items carry their kind, and a caveat says so to screen readers", async () => {
+  const unknownKind: PTBlock = JSON.parse('{"_type":"block","listItem":"bullet","itemKind":"star","children":[{"_type":"span","text":"Star"}]}');
   const item = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", listItem: "bullet", children: [{ _type: "span", text: value }], ...extra });
-  const html = await render({ _type: "sectionColumns", columns: [{ blocks: [item("Runs", { itemKind: "check" }), item("Slow", { itemKind: "caveat" }), item("Plain")] }, { blocks: [] }] });
+  const html = await render({ _type: "sectionColumns", columns: [{ blocks: [item("Runs", { itemKind: "check" }), item("Slow", { itemKind: "caveat" }), item("Plain"), unknownKind] }, { blocks: [] }] });
   expect(html).toContain('<li class="cms-item-check">Runs</li>');
   expect(html).toContain('<li class="cms-item-caveat"><span class="cms-visually-hidden">Caveat: </span>Slow</li>');
   expect(html).toContain("<li>Plain</li>");
+  expect(html).toContain("<li>Star</li>");
 });
 
 async function withStyles<T>(styles: SectionStyles, run: () => Promise<T>): Promise<T> {

@@ -236,63 +236,13 @@ func blockError(path, blockType string, p *blockProblem) ValidationError {
 // MaxListLevel is the deepest list nesting a text block may ask for.
 const MaxListLevel = 8
 
-// itemKinds are the kinds a list item may be marked as, so a theme can show
-// the right icon.
-var itemKinds = []string{"check", "caveat"}
-
-// dropKeptItemKinds takes out of blocks each unknown itemKind that a stored
-// body holds, at most as often as that body holds it: bodies saved before item
-// kinds were checked may hold any value, and must still save.
-func dropKeptItemKinds(blocks []map[string]any, stored []json.RawMessage) {
-	kept := map[string]int{}
-	for _, body := range stored {
-		var old []map[string]any
-		if json.Unmarshal(body, &old) != nil {
-			continue
-		}
-		counts := map[string]int{}
-		eachUnknownItemKind(old, func(_ map[string]any, kind string) { counts[kind]++ })
-		for kind, n := range counts {
-			kept[kind] = max(kept[kind], n)
-		}
-	}
-	eachUnknownItemKind(blocks, func(b map[string]any, kind string) {
-		if kept[kind] > 0 {
-			kept[kind]--
-			delete(b, "itemKind")
-		}
-	})
-}
-
-// eachUnknownItemKind calls f with every text block under v whose itemKind is
-// not one of itemKinds, and that value as JSON.
-func eachUnknownItemKind(v any, f func(block map[string]any, kind string)) {
-	switch v := v.(type) {
-	case []map[string]any:
-		for _, item := range v {
-			eachUnknownItemKind(item, f)
-		}
-	case []any:
-		for _, item := range v {
-			eachUnknownItemKind(item, f)
-		}
-	case map[string]any:
-		if v["_type"] == "block" && optionalChoice(v, "itemKind", itemKinds, "") != nil {
-			if kind, err := json.Marshal(v["itemKind"]); err == nil {
-				f(v, string(kind))
-			}
-		}
-		for _, item := range v {
-			eachUnknownItemKind(item, f)
-		}
-	}
-}
-
 // textBlockV1 covers paragraphs, headings, quotes and list items, which share
 // one block type in Portable Text. Style and listItem are checked only for
 // their JSON type: both renderers show values they do not know (such as style
 // "constructor") as plain text, and bodies holding them were saved before
-// these schemas existed. Level 0 and below render as level 1 for the same
+// these schemas existed. An itemKind is not checked at all: a body may hold any
+// value from before the field had a meaning, and both renderers show every
+// value but check and caveat as a plain item. Level 0 and below render as level 1 for the same
 // reason, but a level is a whole number no deeper than MaxListLevel, since a
 // renderer opens one list per level.
 func textBlockV1(b map[string]any) *blockProblem {
@@ -301,9 +251,6 @@ func textBlockV1(b map[string]any) *blockProblem {
 	}
 	if !optionalString(b, "listItem") {
 		return &blockProblem{".listItem", "listItem must be a string"}
-	}
-	if p := optionalChoice(b, "itemKind", itemKinds, ".itemKind"); p != nil {
-		return p
 	}
 	if raw, present := b["level"]; present {
 		n, ok := raw.(float64)

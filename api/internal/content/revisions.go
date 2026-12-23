@@ -142,5 +142,5 @@ func (s *Store) RestoreRevision(ctx context.Context, entryID, revisionID uuid.UU
 	}
 	group := current.TranslationGroup
 	return s.Update(ctx, entryID, Input{Type: current.Type, Slug: r.Slug, Lang: current.Lang,
-		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO, kept: []json.RawMessage{r.Body}}, editor)
+		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO}, editor)
 }

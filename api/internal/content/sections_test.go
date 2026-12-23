@@ -83,7 +83,7 @@ func TestSectionSchemas(t *testing.T) {
 		{"card link label too long", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","linkLabel":"` + strings.Repeat("x", MaxCardLinkLabel+1) + `"}]}`, "body[0].cards[1].linkLabel", false},
 		{"card badge too long", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","badge":"` + strings.Repeat("x", MaxSectionBadge+1) + `"}]}`, "body[0].cards[1].badge", false},
 		{"column item kinds", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"block","listItem":"bullet","itemKind":"check"},{"_type":"block","listItem":"bullet","itemKind":"caveat"}]}]}`, "", true},
-		{"column unknown item kind", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"block","listItem":"bullet","itemKind":"star"}]}]}`, "body[0].columns[1].blocks[0].itemKind", false},
+		{"column unknown item kind", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"block","listItem":"bullet","itemKind":"star"},{"_type":"block","itemKind":7}]}]}`, "", true},
 		{"cards unknown version", `{"_type":"sectionCards","schemaVersion":99,"cards":[` + cards(2) + `]}`, "", true},
 
 		{"cta", `{"_type":"sectionCta","heading":"Join","text":"t","button":` + btn + `,"style":"accent"}`, "", true},

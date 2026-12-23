@@ -2,7 +2,6 @@ package content
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -263,7 +262,7 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 	}
 	excerpt := src.Excerpt
 	in := Input{Type: src.Type, Lang: src.Lang, Title: copyTitle(src.Title), Body: src.Body, SEO: src.SEO,
-		CoverMediaID: OptionalID{Set: true, ID: src.CoverMediaID}, Excerpt: &excerpt, kept: []json.RawMessage{src.Body}}
+		CoverMediaID: OptionalID{Set: true, ID: src.CoverMediaID}, Excerpt: &excerpt}
 	// A concurrent create can take the chosen slug before the insert; pick
 	// again a few times before passing the conflict on.
 	for attempt := 1; ; attempt++ {

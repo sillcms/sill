@@ -220,9 +220,6 @@ type Input struct {
 	// RevisionNote says what this save changed. A save without one clears the
 	// note the previous save left; an autosave keeps it.
 	RevisionNote *string `json:"revision_note,omitempty"`
-	// kept are saved bodies whose unknown item kinds Body may repeat; see
-	// dropKeptItemKinds.
-	kept []json.RawMessage
 }
 
 // OptionalID is a JSON uuid field that tells an omitted value from null: Set
@@ -586,12 +583,6 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 
 // create is Create with after, when set, run in the insert's transaction.
 func (s *Store) create(ctx context.Context, in Input, author *auth.User, after func(tx pgx.Tx, e Entry) error) (Entry, error) {
-	// A new translation starts as a copy of a body the group already holds.
-	if in.TranslationGroup != nil {
-		if err := s.keepStored(ctx, &in, "translation_group", *in.TranslationGroup); err != nil {
-			return Entry{}, err
-		}
-	}
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
@@ -692,9 +683,6 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 }
 
 func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
-	if err := s.keepStored(ctx, &in, "id", id); err != nil {
-		return Entry{}, err
-	}
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
@@ -1166,24 +1154,6 @@ func checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// keepStored records in in the bodies, published and working draft, of the
-// entries whose column is value, for validate to compare with. column is a
-// constant of the caller.
-func (s *Store) keepStored(ctx context.Context, in *Input, column string, value uuid.UUID) error {
-	// Only a body that names the field can need them.
-	if !bytes.Contains(in.Body, []byte(`"itemKind"`)) {
-		return nil
-	}
-	rows, err := s.pool.Query(ctx, `SELECT body FROM entries WHERE `+column+` = $1
-		UNION ALL SELECT d.body FROM entry_drafts d JOIN entries e ON e.id = d.entry_id WHERE e.`+column+` = $1`, value)
-	if err != nil {
-		return err
-	}
-	bodies, err := pgx.CollectRows(rows, pgx.RowTo[json.RawMessage])
-	in.kept = append(in.kept, bodies...)
-	return err
-}
-
 // Validate checks the input and fills empty Body and SEO with their defaults.
 func (in *Input) Validate() error {
 	return in.validate()
@@ -1222,7 +1192,6 @@ func (in *Input) validate() error {
 	if err := json.Unmarshal(in.Body, &blocks); err != nil {
 		return ValidationError{Msg: "body must be an array of Portable Text blocks", Field: "body"}
 	}
-	dropKeptItemKinds(blocks, in.kept)
 	if err := validateBody(blocks); err != nil {
 		return err
 	}

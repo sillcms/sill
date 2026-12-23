@@ -168,17 +168,18 @@ test("sections read as Markdown in order, without the hidden one", () => {
 });
 
 test("intro, buttons, link labels, badges and item kinds read in the page's order in Markdown", () => {
+  const unknownKind: PTBlock = JSON.parse('{"_type":"block","listItem":"bullet","itemKind":"star","children":[{"_type":"span","text":"Star"}]}');
   const start = [{ text: "Start", href: "/start/" }];
   const body: PTBlock[] = [
     { _type: "sectionCards", heading: "Plans", intro: "Pick one.", buttons: start, cards: [{ title: "Fast", badge: " New ", text: "Very", href: "/fast/", linkLabel: "See speed" }, { title: "Safe", href: "/safe/" }, { title: "No link", linkLabel: "Unused" }] },
     { _type: "sectionFaq", heading: "Help", intro: "Ask us.", buttons: start, items: [{ question: "Why?", badge: "Default", answer: [text("Because.")] }] },
-    { _type: "sectionColumns", columns: [{ blocks: [text("Runs", { listItem: "bullet", itemKind: "check" }), text("Slow", { listItem: "bullet", itemKind: "caveat" }), text("Plain", { listItem: "bullet" })] }] },
+    { _type: "sectionColumns", columns: [{ blocks: [text("Runs", { listItem: "bullet", itemKind: "check" }), text("Slow", { listItem: "bullet", itemKind: "caveat" }), text("Plain", { listItem: "bullet" }), unknownKind] }] },
   ];
   expect(portableTextMarkdown(body)).toBe(
     [
       "## Plans", "Pick one.", "### Fast (New)", "Very", "[See speed](/fast/)", "### [Safe](/safe/)", "### No link", "[Start](/start/)",
       "## Help", "Ask us.", "### Why? (Default)", "Because.", "[Start](/start/)",
-      "- ✓ Runs\n- Caveat: Slow\n- Plain",
+      "- ✓ Runs\n- Caveat: Slow\n- Plain\n- Star",
     ].join("\n\n") + "\n",
   );
 });
