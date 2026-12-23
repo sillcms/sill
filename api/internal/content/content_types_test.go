@@ -35,7 +35,7 @@ func (f fieldsFixture) insertPublished(t *testing.T, typ, slug string) {
 
 func TestPublicListsHoldDeclaredTypesOnly(t *testing.T) {
 	f := newFieldsFixture(t)
-	f.Store = f.Store.WithModel(siteModel(t))
+	f.Store = f.WithModel(siteModel(t))
 	for _, typ := range []string{"post", "event", "speaker", "retired-type"} {
 		f.insertPublished(t, typ, typ+"-entry")
 	}
@@ -66,7 +66,7 @@ func TestSitemapEntryPagesFollowTheModel(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM languages WHERE active`).Scan(&languages); err != nil {
 		t.Fatal(err)
 	}
-	f.Store = f.Store.WithModel(siteModel(t))
+	f.Store = f.WithModel(siteModel(t))
 	for _, typ := range []string{"post", "page", "event", "speaker", "retired-type"} {
 		f.insertPublished(t, typ, typ+"-entry")
 	}
@@ -92,7 +92,7 @@ func TestSitemapEntryPagesFollowTheModel(t *testing.T) {
 
 func TestImportRefusesAContentListAddress(t *testing.T) {
 	f := newFieldsFixture(t)
-	f.Store = f.Store.WithModel(siteModel(t))
+	f.Store = f.WithModel(siteModel(t))
 	in := validInput("events", "en")
 	in.Type = "page"
 	_, err := f.ImportEntries(t.Context(), []content.ImportEntry{{Input: in, Status: "published"}})
