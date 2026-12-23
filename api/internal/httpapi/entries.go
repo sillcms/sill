@@ -286,14 +286,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		current, err := d.Store.Get(c.Context(), id)
-		if err != nil {
-			return err
-		}
 		u, _ := auth.UserFromContext(c)
-		if !auth.CanSaveEntry(u, current.AuthorID, current.Status) {
-			return fiber.NewError(fiber.StatusForbidden, "forbidden")
-		}
 		opts := content.SaveOptions{IfVersion: version, Autosave: c.Query("autosave") == "1"}
 		e, err := d.Store.Save(c.Context(), id, in, u, opts)
 		if err != nil {
@@ -315,14 +308,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		current, err := d.Store.Get(c.Context(), id)
-		if err != nil {
-			return err
-		}
 		u, _ := auth.UserFromContext(c)
-		if !auth.CanPublishEntry(u, current.AuthorID) {
-			return fiber.NewError(fiber.StatusForbidden, "forbidden")
-		}
 		var e content.Entry
 		switch {
 		case !body.OverrideApproval:

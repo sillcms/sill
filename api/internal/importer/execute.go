@@ -126,7 +126,7 @@ type importReferences struct {
 	entryTargets     map[string]uuid.UUID
 	mediaTargets     map[string]importMediaTarget
 	mediaSourceByURL map[string]string
-	uploadedBy       *uuid.UUID
+	startedBy        *uuid.UUID
 }
 
 type executeState struct {
@@ -179,7 +179,7 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	units, refs := prepareImportUnits(doc, lang)
 	refs.languages = langs
 	refs.createAccounts = createAccounts
-	refs.uploadedBy = createdBy
+	refs.startedBy = createdBy
 	if createdBy != nil {
 		// The import's writes name the user who started it in the deploy history.
 		ctx = deploy.WithActor(ctx, *createdBy)
@@ -1211,7 +1211,7 @@ func (w *ExecuteWorker) prepareMediaUnit(ctx context.Context, sourceRef string, 
 	if failure != "" {
 		return &mediaUnitResult{action: mediaUnitFailed, failure: failure}, nil
 	}
-	created, err := w.media.CreateWithID(ctx, mediaID, attachmentFilename(item), item.meta["_wp_attachment_image_alt"], item.excerpt, nil, bytes.NewReader(data), w.mediaMaxBytes, refs.uploadedBy)
+	created, err := w.media.CreateWithID(ctx, mediaID, attachmentFilename(item), item.meta["_wp_attachment_image_alt"], item.excerpt, nil, bytes.NewReader(data), w.mediaMaxBytes, refs.startedBy)
 	if err != nil && db.IsUniqueViolation(err) {
 		if existing, getErr := w.media.Get(ctx, mediaID); getErr == nil {
 			return &mediaUnitResult{action: mediaUnitExisting, target: importTargetFromMedia(existing)}, nil
@@ -1526,6 +1526,7 @@ func (w *ExecuteWorker) processEntry(ctx context.Context, tx pgx.Tx, runID uuid.
 		PublishedAt: publishedAt,
 		CreatedAt:   createdAt,
 		UpdatedAt:   updatedAt,
+		ScheduledBy: refs.startedBy,
 	}})
 	if err != nil {
 		if rbErr := sp.Rollback(ctx); rbErr != nil {

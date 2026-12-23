@@ -152,6 +152,7 @@ test('a scheduled entry is edited only by who may publish it', () => {
   expect(canEditBody(draft, { id: 'u1', ...withoutPublishing('author') })).toBe(true);
   expect(canEditBody(scheduled, { id: 'u1', ...holder('author') })).toBe(true);
   expect(canEditBody(scheduled, { id: 'u2', ...holder('editor') })).toBe(true);
+  expect(canEditBody({ ...draft, can_save: false }, { id: 'u1', ...withoutPublishing('author') })).toBe(false);
 });
 
 describe('primaryAction', () => {

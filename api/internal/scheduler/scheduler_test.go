@@ -24,9 +24,9 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	dueGroup, futureGroup := uuid.New(), uuid.New()
 	authorID := testdb.User(t, pool, "author")
 	_, err := pool.Exec(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, publish_at, author_id)
-		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $5),
-		       ($3, 'post', 'future', 'en', $4, 'scheduled', 'Future', now() + interval '1 hour', $5)`,
+		(id, type, slug, lang, translation_group, status, title, publish_at, author_id, scheduled_by)
+		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $5, $5),
+		       ($3, 'post', 'future', 'en', $4, 'scheduled', 'Future', now() + interval '1 hour', $5, $5)`,
 		dueID, dueGroup, futureID, futureGroup, authorID)
 	if err != nil {
 		t.Fatalf("insert scheduled entries: %v", err)
@@ -93,8 +93,8 @@ func TestWorkerWaitsWhileScheduledPublishingIsOff(t *testing.T) {
 	id := uuid.New()
 	authorID := testdb.User(t, pool, "author")
 	if _, err := pool.Exec(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, publish_at, author_id)
-		VALUES ($1, 'post', 'paused', 'en', $2, 'scheduled', 'Paused', now() - interval '1 minute', $3)`,
+		(id, type, slug, lang, translation_group, status, title, publish_at, author_id, scheduled_by)
+		VALUES ($1, 'post', 'paused', 'en', $2, 'scheduled', 'Paused', now() - interval '1 minute', $3, $3)`,
 		id, uuid.New(), authorID); err != nil {
 		t.Fatalf("insert scheduled entry: %v", err)
 	}
@@ -156,8 +156,8 @@ func TestWorkerPurgesMenuAndTermPages(t *testing.T) {
 	entryID, termID, menuID := uuid.New(), uuid.New(), uuid.New()
 	authorID := testdb.User(t, pool, "editor")
 	if _, err := pool.Exec(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, publish_at, author_id)
-		VALUES ($1, 'post', 'menu-term-`+entryID.String()[:8]+`', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $3)`,
+		(id, type, slug, lang, translation_group, status, title, publish_at, author_id, scheduled_by)
+		VALUES ($1, 'post', 'menu-term-`+entryID.String()[:8]+`', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $3, $3)`,
 		entryID, uuid.New(), authorID); err != nil {
 		t.Fatalf("insert entry: %v", err)
 	}
@@ -515,9 +515,9 @@ func TestDuePublishWaitsForLanguageMove(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, publish_at)
-		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute')`,
-		uuid.New(), uuid.New()); err != nil {
+		(id, type, slug, lang, translation_group, status, title, publish_at, scheduled_by)
+		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $3)`,
+		uuid.New(), uuid.New(), testdb.User(t, pool, "editor")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -543,8 +543,8 @@ func TestScheduledPublishNamesTheEntryWithoutAnActor(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	authorID := testdb.User(t, pool, "author")
-	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, publish_at, author_id)
-		VALUES ($1, 'post', 'named', 'en', $2, 'scheduled', 'Named Post', now() - interval '1 minute', $3)`,
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, publish_at, author_id, scheduled_by)
+		VALUES ($1, 'post', 'named', 'en', $2, 'scheduled', 'Named Post', now() - interval '1 minute', $3, $3)`,
 		uuid.New(), uuid.New(), authorID); err != nil {
 		t.Fatalf("insert scheduled entry: %v", err)
 	}

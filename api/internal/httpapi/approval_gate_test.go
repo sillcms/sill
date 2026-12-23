@@ -315,7 +315,7 @@ func TestApprovalGateScheduledDraft(t *testing.T) {
 	}
 }
 
-// A due scheduled entry without a current approval stays scheduled.
+// A due entry its scheduler may publish stays scheduled without a current approval.
 func TestApprovalGateScheduledEntry(t *testing.T) {
 	f := newGateFixture(t)
 	f.requireApproval(t, true)
@@ -324,8 +324,8 @@ func TestApprovalGateScheduledEntry(t *testing.T) {
 	if status, raw := f.setStatus(t, approved.ID, f.editor, map[string]any{"status": "scheduled", "publish_at": time.Now().Add(time.Hour)}); status != http.StatusOK {
 		t.Fatalf("schedule approved: %d %s", status, raw)
 	}
-	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET status = 'scheduled', publish_at = now() - interval '1 minute'
-		WHERE id = ANY($1)`, []uuid.UUID{approved.ID, unapproved.ID}); err != nil {
+	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET status = 'scheduled', publish_at = now() - interval '1 minute',
+		scheduled_by = $2 WHERE id = ANY($1)`, []uuid.UUID{approved.ID, unapproved.ID}, f.editorID); err != nil {
 		t.Fatal(err)
 	}
 	runScheduler(t, f)

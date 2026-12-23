@@ -169,8 +169,21 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	if in.Role != nil && !in.Role.Valid() {
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
+	work, err := lockScheduledWorkTx(ctx, tx, id, false)
+	if err != nil {
+		return User{}, err
+	}
+	if in.Role != nil && *in.Role != RoleAdministrator {
+		if err := keepAnAdministrator(ctx, tx, id); err != nil {
+			return User{}, err
+		}
+	}
+	was, err := lockUserTx(ctx, tx, id)
+	if err != nil {
+		return User{}, err
+	}
 	var previous Role
-	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	} else if err != nil {
 		return User{}, err
@@ -187,11 +200,6 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 			return User{}, ValidationError{Msg: "administrators can always publish", Field: "can_publish"}
 		}
 	}
-	if in.Role != nil && role != RoleAdministrator {
-		if err := keepAnAdministrator(ctx, tx, id); err != nil {
-			return User{}, err
-		}
-	}
 	u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_publish = COALESCE($3, can_publish), updated_at = now()
 		WHERE id = $1 RETURNING `+userCols, id, string(role), in.CanPublish))
 	if err != nil {
@@ -202,10 +210,8 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 			return User{}, err
 		}
 	}
-	if !u.Has(CapEntriesPublishOwn) {
-		if err := unscheduleEntries(ctx, tx, id); err != nil {
-			return User{}, err
-		}
+	if err := work.stopTx(ctx, tx, was, &u); err != nil {
+		return User{}, err
 	}
 	if previous == RoleAdministrator && role != RoleAdministrator {
 		// Only administrators send invites, so a link must not outlive the role.
@@ -228,20 +234,26 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 // DeactivateUser stops a user from signing in and ends every session, API
 // token and OAuth grant they hold and any pending email change, in one
 // transaction. Their entries, media
-// and other work stay; scheduled entries go back to draft, as they do when a
-// user loses publishing. The last active administrator cannot be deactivated.
+// and other work stay; what they scheduled, or wrote and could publish, no longer
+// goes live by itself, as when a user loses publishing. The last active administrator cannot be deactivated.
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
-		// Administrators are locked before the target row, so two
-		// deactivations take their locks in the same order.
+		work, err := lockScheduledWorkTx(ctx, tx, id, false)
+		if err != nil {
+			return DirectoryUser{}, err
+		}
 		if err := keepAnAdministrator(ctx, tx, id); err != nil {
 			return DirectoryUser{}, err
 		}
 		// FOR UPDATE conflicts with the share lock a sign-in takes before it
 		// inserts a session (insertLoginSession), so no session can appear after
 		// the deletes below.
+		was, err := lockUserTx(ctx, tx, id)
+		if err != nil {
+			return DirectoryUser{}, err
+		}
 		var exists bool
-		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&exists)
+		err = tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1`, id).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return DirectoryUser{}, ErrNotFound
 		}
@@ -261,7 +273,7 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			WHERE id = $1`, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		if err := unscheduleEntries(ctx, tx, id); err != nil {
+		if err := work.stopTx(ctx, tx, was, nil); err != nil {
 			return DirectoryUser{}, err
 		}
 		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))

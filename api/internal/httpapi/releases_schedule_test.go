@@ -63,8 +63,15 @@ func setScheduledPublishing(t *testing.T, pool *pgxpool.Pool, on bool) {
 
 func (f scheduleFixture) schedule(t *testing.T, token string, at time.Time, want int) []byte {
 	t.Helper()
+	return f.scheduleSeen(t, token, at, nil, want)
+}
+
+// scheduleSeen schedules the release as someone who last read it at seen, or
+// who does not say.
+func (f scheduleFixture) scheduleSeen(t *testing.T, token string, at time.Time, seen *time.Time, want int) []byte {
+	t.Helper()
 	status, raw := opsJSON(t, f.app, http.MethodPost, "/api/v1/admin/releases/"+f.release.ID.String()+"/schedule", token,
-		map[string]any{"publish_at": at})
+		map[string]any{"publish_at": at, "expected_updated_at": seen})
 	if status != want {
 		t.Fatalf("schedule = %d %s, want %d", status, raw, want)
 	}
@@ -157,6 +164,29 @@ func TestScheduleInThePastIs422(t *testing.T) {
 	if got := getRelease(t, f.app, f.editor.token, f.release.ID); got.Status != "open" {
 		t.Fatalf("release status = %q, want open", got.Status)
 	}
+}
+
+// Scheduling decides on the entries and versions the person saw.
+func TestScheduleRefusesAReleaseThatChangedSinceItWasRead(t *testing.T) {
+	f := newScheduleFixture(t)
+	at := time.Now().Add(time.Hour)
+	seen := getRelease(t, f.app, f.editor.token, f.release.ID)
+
+	in := content.Input{Type: "post", Slug: f.first.Slug, Lang: "en", Title: "Changed", Body: []byte(`[]`), SEO: []byte(`{}`)}
+	if _, err := content.NewStore(f.pool, &testdb.Notifier{}).Save(t.Context(), f.first.ID, in, f.user, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := opsJSON(t, f.app, http.MethodPut, "/api/v1/admin/releases/"+f.release.ID.String()+"/entries/"+f.first.ID.String(),
+		f.editor.token, map[string]any{"use": "latest"})
+	if status != http.StatusOK {
+		t.Fatalf("use the latest version = %d %s", status, raw)
+	}
+	f.scheduleSeen(t, f.editor.token, at, &seen.UpdatedAt, http.StatusConflict)
+	got := getRelease(t, f.app, f.editor.token, f.release.ID)
+	if got.Status != "open" {
+		t.Fatalf("release status = %q, want open", got.Status)
+	}
+	f.scheduleSeen(t, f.editor.token, at, &got.UpdatedAt, http.StatusOK)
 }
 
 func TestUnscheduledReleaseIsNotPublished(t *testing.T) {
@@ -352,7 +382,7 @@ func TestScheduledReleaseVersionIsChosenOnlyByWhoMayPublishTheEntry(t *testing.T
 			chooseVersion(t, f.app, contributor.token, f.release.ID, draft.ID, use, http.StatusOK)
 
 			f.schedule(t, f.editor.token, time.Now().Add(time.Hour), http.StatusOK)
-			saveTitle(t, content.NewStore(f.pool, &testdb.Notifier{}), draft, "Swapped title", contributorUser)
+			saveTitle(t, content.NewStore(f.pool, &testdb.Notifier{}), draft, "Swapped title", f.user)
 			chooseVersion(t, f.app, contributor.token, f.release.ID, draft.ID, use, http.StatusForbidden)
 			f.makeDue(t)
 			f.run(t)

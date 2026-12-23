@@ -81,6 +81,7 @@ import {
   canSharePreview,
   canSchedule,
   entryStage,
+  mayEdit,
   nextAnnouncement,
   notSavedText,
   reviewActions,
@@ -131,6 +132,8 @@ export function EntryEditor({
   // The one rule behind every control that changes the entry: where the API
   // would refuse the write, the editor is read-only.
   const readOnly = !(session.data && canEditBody(entry, session.data));
+  // Whoever may edit the entry is locked out only by its schedule.
+  const editor = session.data ? mayEdit(entry, session.data) : false;
   const livePreviewAllowed = session.data ? canLivePreview(entry, session.data) : false;
   const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
   const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
@@ -243,11 +246,11 @@ export function EntryEditor({
   // The saver lives as long as the editor and outlives it by one flush, so it
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
-  const readOnlyRef = useRef(readOnly);
+  const lockRef = useRef({ readOnly, editor });
   useEffect(() => {
     entryRef.current = entry;
-    readOnlyRef.current = readOnly;
-  }, [entry, readOnly]);
+    lockRef.current = { readOnly, editor };
+  }, [entry, readOnly, editor]);
   // The saver holds the version this editor last wrote or loaded. A background
   // refetch of the entry must not move it, or a save would overwrite someone
   // else's change.
@@ -257,8 +260,12 @@ export function EntryEditor({
       version: entry.version,
       // Autosave, Ctrl+S and the save before another action all come here.
       read: (autosave) => {
-        if (readOnlyRef.current) return null;
         const values = getValues();
+        if (lockRef.current.readOnly) {
+          if (!lockRef.current.editor || !values.translation_status) return null;
+          // Only the translation status goes through, so the rest is sent as stored.
+          return { input: { ...toInput(entryRef.current, values), seo: entryRef.current.seo }, sent: values };
+        }
         if (autosave && !EntryFormSchema.safeParse(values).success) return null;
         return { input: toInput(entryRef.current, values), sent: values };
       },
@@ -905,7 +912,7 @@ export function EntryEditor({
                 <p>{entry.review_note}</p>
               </section>
             )}
-            {readOnly && entry.status === 'scheduled' && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
+            {readOnly && editor && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
             <ScheduledChange
               entry={entry}
               timeZone={timeZone}
@@ -1079,6 +1086,7 @@ export function EntryEditor({
         <SidePanel
           entry={entry}
           readOnly={readOnly}
+          statusReadOnly={!editor}
           pickedCover={pickedCover}
           tab={tab}
           onTab={setTab}

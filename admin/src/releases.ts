@@ -95,8 +95,10 @@ export const addToRelease = async (id: string, entryId: string) => {
 export const removeFromRelease = (id: string, entryId: string) => api<void>(`/releases/${id}/entries/${entryId}`, json('DELETE'));
 export const chooseVersion = async (id: string, entryId: string, use: 'latest' | 'pinned') =>
   (await api<{ data: Release }>(`/releases/${id}/entries/${entryId}`, json('PUT', { use }))).data;
-export const scheduleRelease = async (id: string, publishAt: string) =>
-  (await api<{ data: Release }>(`/releases/${id}/schedule`, json('POST', { publish_at: publishAt }))).data;
+// seen is the updated_at of the release the user is looking at: the API refuses
+// one that changed since.
+export const scheduleRelease = async (id: string, publishAt: string, seen: string) =>
+  (await api<{ data: Release }>(`/releases/${id}/schedule`, json('POST', { publish_at: publishAt, expected_updated_at: seen }))).data;
 export const unscheduleRelease = async (id: string) => (await api<{ data: Release }>(`/releases/${id}/unschedule`, json('POST'))).data;
 export const publishRelease = (id: string, skipFailed = false) =>
   api<{ data: Release; skipped?: ReleaseSkipped[] }>(`/releases/${id}/publish`, json('POST', { skip_failed: skipFailed }));

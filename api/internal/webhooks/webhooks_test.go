@@ -467,8 +467,8 @@ func TestScheduledPublishQueuesDeliveries(t *testing.T) {
 	ctx := t.Context()
 	endpoint := createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", content.EventPublished)
 	id := uuid.New()
-	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, status, publish_at)
-		VALUES ($1, 'page', 'about', 'en', $1, 'About', 'scheduled', now() - interval '1 minute')`, id); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, status, publish_at, scheduled_by)
+		VALUES ($1, 'page', 'about', 'en', $1, 'About', 'scheduled', now() - interval '1 minute', $2)`, id, testdb.User(t, pool, "editor")); err != nil {
 		t.Fatal(err)
 	}
 	notifier := NewNotifier(insertOnlyClient(t, pool), "https://site.example.test")

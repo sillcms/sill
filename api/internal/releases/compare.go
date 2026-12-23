@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -282,13 +283,34 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 		if err != nil {
 			return nil, err
 		}
-		if e.Status == "trash" || !auth.CanPreviewEntry(creator, e.AuthorID, e.Status) {
+		if !auth.PreviewLinkOpens(creator, e.AuthorID, e.Status) {
 			continue
 		}
 		e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt = p.title, p.slug, p.body, p.seo, p.cover, p.excerpt
 		entries = append(entries, e)
 	}
 	return entries, nil
+}
+
+// PreviewLinkOpens returns whether a link to the release shows anything when
+// creator made it: at least one entry PreviewEntries would return.
+func (s *Store) PreviewLinkOpens(ctx context.Context, releaseID uuid.UUID) (func(creator *auth.User) bool, error) {
+	type member struct {
+		AuthorID *uuid.UUID
+		Status   string
+	}
+	rows, err := s.pool.Query(ctx, `SELECT e.author_id, e.status FROM release_entries re
+		JOIN entries e ON e.id = re.entry_id WHERE re.release_id = $1`, releaseID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowToStructByPos[member])
+	if err != nil {
+		return nil, err
+	}
+	return func(creator *auth.User) bool {
+		return slices.ContainsFunc(members, func(m member) bool { return auth.PreviewLinkOpens(creator, m.AuthorID, m.Status) })
+	}, nil
 }
 
 // CanManageLinks reports whether u may turn off any preview link of the
