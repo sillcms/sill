@@ -1207,6 +1207,15 @@
             }
           },
           {
+            "name": "X-CMS-User",
+            "in": "header",
+            "required": false,
+            "description": "Who typed the changes: a user id, followed by / and the administrator's id when typed while viewing as that user. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "autosave",
             "in": "query",
             "required": false,
@@ -1263,7 +1272,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The slug is taken (code conflict), or the entry changed since it was loaded (code stale_version, with current_version)",
+            "description": "The slug is taken (code conflict), the entry changed since it was loaded (code stale_version, with current_version), or X-CMS-User names someone other than the caller (code user_changed)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2488,6 +2497,15 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "X-CMS-User",
+            "in": "header",
+            "required": false,
+            "description": "Who typed the changes, as on PUT /entries/{id}. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2555,7 +2573,14 @@
             "$ref": "#/components/responses/ValidationError"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The terms changed since version was read (code conflict), or X-CMS-User names someone other than the caller (code user_changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -21063,6 +21088,7 @@
               "bad_request",
               "internal",
               "stale_version",
+              "user_changed",
               "precondition_required",
               "gone",
               "approval_required"
@@ -22429,7 +22455,7 @@
             "oneOf": [{"$ref": "#/components/schemas/EntryView"}, {"type": "null"}],
             "description": "The default view itself, whichever page it sits on"
           },
-          "can_save": {"type": "boolean", "description": "The caller may write personal views (preferences:manage_own)"},
+          "can_save": {"type": "boolean", "description": "The caller may write personal views (preferences:manage_own). False while an administrator views the admin as another user."},
           "can_share": {"type": "boolean", "description": "The caller may also write shared views (settings:manage)"},
           "default_view_id": {
             "type": [

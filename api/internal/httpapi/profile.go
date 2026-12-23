@@ -47,7 +47,6 @@ func registerEmailChangeConfirmRoute(app *fiber.App, d Deps) {
 func registerProfileRoutes(adm fiber.Router, d Deps) {
 	// Shared by request and resend: each sends mail to an address the caller chose.
 	perUserMail := auth.NewRateLimiter(5, time.Hour)
-	perUserReauth := auth.NewRateLimiter(10, 15*time.Minute)
 
 	adm.Patch("/session", func(c fiber.Ctx) error {
 		u, err := profileUser(c)
@@ -105,7 +104,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := verifyCurrentPassword(c, d, perUserReauth, u.ID, in.CurrentPassword); err != nil {
+		if err := verifyCurrentPassword(c, d, u.ID, in.CurrentPassword); err != nil {
 			return err
 		}
 		if err := d.Auth.DeleteUser(c.Context(), u.ID); err != nil {
@@ -143,7 +142,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		if err := d.Auth.EmailChangeAvailable(c.Context(), u.ID); err != nil {
 			return emailDeliveryError(err)
 		}
-		if err := verifyCurrentPassword(c, d, perUserReauth, u.ID, in.CurrentPassword); err != nil {
+		if err := verifyCurrentPassword(c, d, u.ID, in.CurrentPassword); err != nil {
 			return err
 		}
 		change, err := d.Auth.RequestEmailChange(c.Context(), u.ID, requestCredential(c), in.NewEmail)
@@ -181,11 +180,11 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 // verifyCurrentPassword is the reauthentication the two-step and passkey
 // routes use: a per-user limit, the cutoff on failed proofs across replicas,
 // and a reauth_password entry in the login history for each wrong password.
-func verifyCurrentPassword(c fiber.Ctx, d Deps, perUser *auth.RateLimiter, userID uuid.UUID, password string) error {
+func verifyCurrentPassword(c fiber.Ctx, d Deps, userID uuid.UUID, password string) error {
 	if password == "" {
 		return auth.ValidationError{Msg: "current_password is required", Field: "current_password"}
 	}
-	if err := allowReauthentication(c, d, perUser, userID); err != nil {
+	if err := allowReauthentication(c, d, userID); err != nil {
 		return err
 	}
 	ok, err := d.Auth.VerifyPassword(c.Context(), userID, password, loginMetadata(c, d))
@@ -195,7 +194,7 @@ func verifyCurrentPassword(c fiber.Ctx, d Deps, perUser *auth.RateLimiter, userI
 	if !ok {
 		return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
 	}
-	perUser.Reset(userID.String())
+	d.Reauth.Reset(userID.String())
 	return nil
 }
 

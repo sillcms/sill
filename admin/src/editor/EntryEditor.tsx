@@ -35,7 +35,7 @@ import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
 import { scheduleTimeZone } from '../calendar';
 import { cancelScheduledDraft, discardDraft, type Entry, type EntryInput, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
-import { SAVE_REFUSED, StaleVersionError, supportsVersions } from '../entry-save';
+import { SAVE_REFUSED, StaleVersionError, supportsVersions, typistOf } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
@@ -267,6 +267,7 @@ export function EntryEditor({
     createEntrySaver<EntryFormValues>({
       id: entry.id,
       version: entry.version,
+      typist: session.data && typistOf(session.data),
       // Autosave, Ctrl+S and the save before another action all come here.
       read: (autosave) => {
         const values = getValues();

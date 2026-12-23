@@ -119,6 +119,7 @@ function UsersPage() {
     setProofPassword('');
     setProofError(undefined);
   };
+  // gcTime 0 and reset() keep the password out of the mutation cache.
   const userAction = useMutation({
     mutationFn: async ({ kind, user, password }: { kind: UserActionKind; user: DirectoryUser; password?: string }) => {
       if (kind === 'deactivate') await deactivateUser(user.id);
@@ -127,6 +128,7 @@ function UsersPage() {
       else if (kind === 'reset-two-factor') await resetTwoFactor(user.id, password);
       else await deleteUser(user.id);
     },
+    gcTime: 0,
     onSuccess: (_r, { kind, user }) => {
       showToast(
         kind === 'deactivate' ? `${user.name} can no longer sign in.`
@@ -141,6 +143,7 @@ function UsersPage() {
       if (action.kind === 'reset-two-factor' && action.user.id === me.id) setProofError(securityErrorText(err));
     },
     onSettled: (_result, err, action) => {
+      userAction.reset();
       if (err && action.kind === 'reset-two-factor' && action.user.id === me.id) return;
       closeConfirm();
     },
