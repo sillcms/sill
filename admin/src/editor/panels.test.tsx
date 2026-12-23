@@ -54,7 +54,7 @@ function Harness() {
   const form = useForm<EntryFormValues>({ defaultValues: formValues(entry) });
   return (
     <FormProvider {...form}>
-      <SeoPanel entry={entry} defaultTitle={entry.title} />
+      <SeoPanel entry={entry} readOnly={false} defaultTitle={entry.title} />
     </FormProvider>
   );
 }

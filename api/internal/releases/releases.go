@@ -304,10 +304,19 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 	})
 }
 
+// mayChangeMember reports whether u may add, re-pin or remove an entry by
+// authorID in a release with this status. A scheduled release publishes with
+// the rights of whoever scheduled it, so changing what it holds needs the
+// right to publish the entry, as scheduling it did.
+func mayChangeMember(u *auth.User, status string, authorID *uuid.UUID) bool {
+	return status != "scheduled" || auth.CanPublishEntry(u, authorID)
+}
+
 // AddEntry pins entryID's current editable content in the release: the working
 // draft of a live entry, or the entry itself before it is live. It reports
 // whether this call added the entry. An entry already in the release keeps its
-// pin; Use re-pins it.
+// pin; Use re-pins it. u must be able to edit the entry, and to publish it when
+// the release is scheduled.
 func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *auth.User) (Release, bool, error) {
 	var created bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -326,7 +335,7 @@ func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *a
 		if err != nil {
 			return err
 		}
-		if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+		if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) || !mayChangeMember(u, status, entry.AuthorID) {
 			return content.ErrForbidden
 		}
 		var termsVersion int
@@ -408,7 +417,8 @@ func scanListedRelease(row pgx.Row) (Release, error) {
 }
 
 // RemoveEntry removes one entry from an open or scheduled release without
-// changing the entry itself.
+// changing the entry itself. Removing it from a scheduled release needs the
+// right to publish it.
 func (s *Store) RemoveEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *auth.User) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
@@ -433,6 +443,9 @@ func (s *Store) RemoveEntry(ctx context.Context, releaseID, entryID uuid.UUID, u
 			return err
 		}
 		if !canManageRelease(u, ownerID) && !auth.CanEditEntry(u, authorID, entryStatus) {
+			return content.ErrForbidden
+		}
+		if !mayChangeMember(u, status, authorID) {
 			return content.ErrForbidden
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM release_entries WHERE release_id = $1 AND entry_id = $2`, releaseID, entryID)

@@ -13,6 +13,7 @@ import {
   chooseVersion,
   compareQuery,
   deleteRelease,
+  mayChangeEntries,
   mayChooseVersion,
   mayManage,
   mayRemove,
@@ -205,7 +206,7 @@ function ReleasePage() {
               <Button size="sm" onClick={() => setComparing(entry)}>
                 Compare
               </Button>
-              {mayChooseVersion(me, entry.stage) && (
+              {mayChooseVersion(me, release, entry.stage) && (
                 <>
                   <Button size="sm" variant="primary" disabled={choose.isPending} onClick={() => choose.mutate({ entry, use: 'latest' })}>
                     Use the latest version
@@ -224,7 +225,7 @@ function ReleasePage() {
         <Card
           title="Entries"
           className="rl-entries pg-stack"
-          {...(live && can(me, 'entries:edit_own') && { actions: <Button size="sm" onClick={() => setAdding(true)}>Add entries</Button> })}
+          {...(live && mayChangeEntries(me, release) && { actions: <Button size="sm" onClick={() => setAdding(true)}>Add entries</Button> })}
         >
           {entries.length === 0 ? (
             <EmptyState title="No entries yet">

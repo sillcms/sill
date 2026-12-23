@@ -26,6 +26,16 @@ function checkBodySize(body: EntryInput['body']) {
   throw new ApiError(422, message, 'body', [{ field: 'body', message }]);
 }
 
+export const SAVE_REFUSED =
+  "You don't have permission to change this entry. A scheduled entry can be changed only by someone who can publish it.";
+
+// A refused write says only "forbidden"; this puts it in words an editor can
+// act on. Every other error passes through.
+export function explainRefusal(err: unknown): unknown {
+  if (!(err instanceof ApiError) || err.status !== 403 || err.message !== 'forbidden') return err;
+  return new ApiError(err.status, SAVE_REFUSED, err.field, err.errors, err.problem, err.retryAfter);
+}
+
 export type SaveOptions = { version: number | undefined; autosave: boolean };
 
 export function supportsVersions(entry: Entry): boolean {
@@ -48,6 +58,6 @@ export async function saveEntry(id: string, input: EntryInput, { version, autosa
       const current = err.problem.current_version;
       throw new StaleVersionError(typeof current === 'number' ? current : undefined);
     }
-    throw err;
+    throw explainRefusal(err);
   }
 }

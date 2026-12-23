@@ -51,7 +51,7 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": list, "total": total, "counts": counts})
 	})
-	adm.Post("/invites", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+	adm.Post("/invites", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
 		type inviteInput struct {
 			Email         string `json:"email"`
 			Role          string `json:"role"`
@@ -71,7 +71,7 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusCreated, inviteResponse{Invite: inv, Link: link})
 	})
-	adm.Post("/invites/:id/resend", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+	adm.Post("/invites/:id/resend", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -80,13 +80,14 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		inv, err := d.Auth.ResendInvite(c.Context(), id, days)
+		u, _ := auth.UserFromContext(c)
+		inv, err := d.Auth.ResendInvite(c.Context(), u.ID, id, days)
 		if err != nil {
 			return deliveryUnavailable(err)
 		}
 		return sendData(c, fiber.StatusOK, inviteResponse{Invite: inv})
 	})
-	adm.Post("/invites/:id/link", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+	adm.Post("/invites/:id/link", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -95,7 +96,8 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		inv, link, err := d.Auth.NewInviteLink(c.Context(), id, days)
+		u, _ := auth.UserFromContext(c)
+		inv, link, err := d.Auth.NewInviteLink(c.Context(), u.ID, id, days)
 		if err != nil {
 			return err
 		}

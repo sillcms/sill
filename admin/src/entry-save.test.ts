@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ApiError } from './api';
 import type { EntryInput } from './entries';
-import { MAX_BODY_BYTES, saveEntry, StaleVersionError } from './entry-save';
+import { MAX_BODY_BYTES, SAVE_REFUSED, saveEntry, StaleVersionError } from './entry-save';
 import { mustAt } from './test-utils';
 
 type Call = { url: string; method?: string | undefined; headers: Record<string, string>; body: unknown };
@@ -38,6 +38,15 @@ describe('saveEntry', () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ field: 'body', message: expect.stringContaining('at most 2 MiB') });
     expect(calls).toHaveLength(0);
+  });
+
+  test('a refused save, autosave included, says what the editor may not do', async () => {
+    fakeFetch(403, { status: 403, detail: 'forbidden', code: 'forbidden' });
+    for (const autosave of [true, false]) {
+      const err = await saveEntry('e1', input, { version: 7, autosave }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({ status: 403, message: SAVE_REFUSED });
+    }
   });
 
   test('a versioned autosave sends If-Match and ?autosave=1', async () => {

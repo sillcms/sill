@@ -146,7 +146,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		if err := verifyCurrentPassword(c, d, perUserReauth, u.ID, in.CurrentPassword); err != nil {
 			return err
 		}
-		change, err := d.Auth.RequestEmailChange(c.Context(), u.ID, in.NewEmail)
+		change, err := d.Auth.RequestEmailChange(c.Context(), u.ID, requestCredential(c), in.NewEmail)
 		if err != nil {
 			return emailDeliveryError(err)
 		}
