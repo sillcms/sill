@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
+	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +17,10 @@ import (
 	"gocms/api/internal/logging"
 )
 
-var wordpressTablePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+var (
+	wordpressTablePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+	wordpressNumericSlugPattern = regexp.MustCompile(`^[0-9]+$`)
+)
 
 var (
 	errWordPressDatabaseConnect = errors.New("could not connect to the WordPress database")
@@ -23,6 +28,38 @@ var (
 	errWordPressDatabaseSchema  = errors.New("the database does not have the WordPress tables for this table prefix")
 	errWordPressDatabaseSize    = errors.New("the WordPress database is too large or complex to scan")
 )
+
+// wordpressExportedPosts selects the posts export_wp writes: every type except
+// the core ones registered with can_export off, and no auto-drafts. A plugin
+// that turns can_export off for its own type leaves no trace in the database,
+// so its posts are read.
+const wordpressExportedPosts = `post_type NOT IN ('revision', 'customize_changeset', 'oembed_cache', 'user_request')
+	AND post_status <> 'auto-draft'`
+
+// wordpressReadBudget is the text a snapshot may still hold in memory. Every
+// read spends from it row by row, so an oversized database stops the read
+// instead of filling memory until the artifact can be measured.
+type wordpressReadBudget int64
+
+// wordpressRowCost stands for what a row takes besides its text, so millions
+// of nearly empty rows run out as well.
+const wordpressRowCost = 32
+
+// wordpressLongTextLimit cuts a longtext value on the server, in characters. A
+// value that reaches it is over the whole budget, so a cut value never enters
+// a snapshot.
+const wordpressLongTextLimit = MaxWXRBytes + 1
+
+func (b *wordpressReadBudget) spend(values ...string) error {
+	*b -= wordpressRowCost
+	for _, value := range values {
+		*b -= wordpressReadBudget(len(value))
+	}
+	if *b < 0 {
+		return errWordPressDatabaseSize
+	}
+	return nil
+}
 
 type wordpressTables struct {
 	options           string
@@ -101,6 +138,7 @@ type wordpressPostmetaRow struct {
 
 type wordpressRelationshipRow struct {
 	objectID int64
+	termID   int64
 	taxonomy string
 	name     string
 	slug     string
@@ -115,6 +153,8 @@ type wordpressLinkSettings struct {
 	home               string
 	siteURL            string
 	permalinkStructure string
+	defaultCategory    string
+	uploadPath         string
 	uploadURLPath      string
 	showOnFront        string
 	pageOnFront        int64
@@ -170,17 +210,19 @@ func SnapshotWordPressDatabase(ctx context.Context, dsn logging.Secret, tablePre
 	if cfg.WriteTimeout == 0 {
 		cfg.WriteTimeout = time.Minute
 	}
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	// The DSN form has no logger, so sql.Open would log to stderr.
+	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return DatabaseSnapshot{}, errWordPressDatabaseConnect
 	}
+	db := sql.OpenDB(connector)
 	defer func() { _ = db.Close() }()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return DatabaseSnapshot{}, wordpressDatabaseError(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, "START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT"); err != nil {
+	if err := beginWordPressSnapshot(ctx, conn); err != nil {
 		return DatabaseSnapshot{}, wordpressDatabaseError(err)
 	}
 	committed := false
@@ -190,31 +232,32 @@ func SnapshotWordPressDatabase(ctx context.Context, dsn logging.Secret, tablePre
 		}
 	}()
 
-	options, err := readWordPressOptions(ctx, conn, tables)
+	budget := wordpressReadBudget(MaxWXRBytes)
+	options, err := readWordPressOptions(ctx, conn, tables, &budget)
 	if err != nil {
 		return DatabaseSnapshot{}, err
 	}
-	users, err := readWordPressUsers(ctx, conn, tables)
+	users, err := readWordPressUsers(ctx, conn, tables, &budget)
 	if err != nil {
 		return DatabaseSnapshot{}, err
 	}
-	terms, err := readWordPressTerms(ctx, conn, tables)
+	terms, err := readWordPressTerms(ctx, conn, tables, &budget)
 	if err != nil {
 		return DatabaseSnapshot{}, err
 	}
-	posts, err := readWordPressPosts(ctx, conn, tables)
+	posts, err := readWordPressPosts(ctx, conn, tables, &budget)
 	if err != nil {
 		return DatabaseSnapshot{}, err
 	}
-	meta, err := readWordPressPostmeta(ctx, conn, tables)
+	meta, err := readWordPressPostmeta(ctx, conn, tables, &budget)
 	if err != nil {
 		return DatabaseSnapshot{}, err
 	}
-	relationships, err := readWordPressRelationships(ctx, conn, tables)
+	relationships, err := readWordPressRelationships(ctx, conn, tables, &budget)
 	if err != nil {
 		return DatabaseSnapshot{}, err
 	}
-	comments, err := readWordPressComments(ctx, conn, tables)
+	comments, err := readWordPressComments(ctx, conn, tables, &budget)
 	if err != nil {
 		return DatabaseSnapshot{}, err
 	}
@@ -228,10 +271,21 @@ func SnapshotWordPressDatabase(ctx context.Context, dsn logging.Secret, tablePre
 	return buildWordPressDatabaseSnapshot(options, users, terms, posts, meta, relationships, comments), nil
 }
 
-func readWordPressOptions(ctx context.Context, conn *sql.Conn, tables wordpressTables) (map[string]string, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT option_name, option_value FROM `+tables.options+`
-		WHERE option_name IN (?, ?, ?, ?, ?, ?, ?, ?)`,
-		"siteurl", "home", "permalink_structure", "upload_url_path", "show_on_front", "page_on_front", "category_base", "tag_base")
+// beginWordPressSnapshot starts the transaction all reads share. MySQL ignores
+// WITH CONSISTENT SNAPSHOT under any isolation level but REPEATABLE READ, and
+// the server's default can be another one.
+func beginWordPressSnapshot(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
+		return err
+	}
+	_, err := conn.ExecContext(ctx, "START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT")
+	return err
+}
+
+func readWordPressOptions(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) (map[string]string, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT option_name, LEFT(option_value, ?) FROM `+tables.options+`
+		WHERE option_name IN (?, ?, ?, ?, ?, ?, ?, ?)`, wordpressLongTextLimit,
+		"siteurl", "home", "permalink_structure", "default_category", "upload_path", "upload_url_path", "show_on_front", "page_on_front")
 	if err != nil {
 		return nil, wordpressRowsError(err)
 	}
@@ -242,14 +296,19 @@ func readWordPressOptions(ctx context.Context, conn *sql.Conn, tables wordpressT
 		if err := rows.Scan(&name, &value); err != nil {
 			return nil, wordpressRowsError(err)
 		}
+		if err := budget.spend(name, value); err != nil {
+			return nil, err
+		}
 		out[name] = value
 	}
 	return out, wordpressRowsError(rows.Err())
 }
 
-func readWordPressUsers(ctx context.Context, conn *sql.Conn, tables wordpressTables) ([]wordpressUserRow, error) {
+func readWordPressUsers(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) ([]wordpressUserRow, error) {
 	rows, err := conn.QueryContext(ctx, `SELECT ID, user_login, user_email, display_name, user_nicename
-		FROM `+tables.users+` ORDER BY ID`)
+		FROM `+tables.users+`
+		WHERE ID IN (SELECT post_author FROM `+tables.posts+` WHERE `+wordpressExportedPosts+`)
+		ORDER BY ID`)
 	if err != nil {
 		return nil, wordpressRowsError(err)
 	}
@@ -260,16 +319,19 @@ func readWordPressUsers(ctx context.Context, conn *sql.Conn, tables wordpressTab
 		if err := rows.Scan(&row.id, &row.login, &row.email, &row.displayName, &row.nicename); err != nil {
 			return nil, wordpressRowsError(err)
 		}
+		if err := budget.spend(row.login, row.email, row.displayName, row.nicename); err != nil {
+			return nil, err
+		}
 		out = append(out, row)
 	}
 	return out, wordpressRowsError(rows.Err())
 }
 
-func readWordPressTerms(ctx context.Context, conn *sql.Conn, tables wordpressTables) ([]wordpressTermRow, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT t.term_id, t.name, t.slug, tt.taxonomy, tt.description, tt.parent
+func readWordPressTerms(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) ([]wordpressTermRow, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT t.term_id, t.name, t.slug, tt.taxonomy, LEFT(tt.description, ?), tt.parent
 		FROM `+tables.terms+` t
 		JOIN `+tables.termTaxonomy+` tt ON tt.term_id = t.term_id
-		ORDER BY t.term_id, tt.term_taxonomy_id`)
+		ORDER BY t.term_id, tt.term_taxonomy_id`, wordpressLongTextLimit)
 	if err != nil {
 		return nil, wordpressRowsError(err)
 	}
@@ -280,18 +342,21 @@ func readWordPressTerms(ctx context.Context, conn *sql.Conn, tables wordpressTab
 		if err := rows.Scan(&row.id, &row.name, &row.slug, &row.taxonomy, &row.description, &row.parent); err != nil {
 			return nil, wordpressRowsError(err)
 		}
+		if err := budget.spend(row.name, row.slug, row.taxonomy, row.description); err != nil {
+			return nil, err
+		}
 		out = append(out, row)
 	}
 	return out, wordpressRowsError(rows.Err())
 }
 
-func readWordPressPosts(ctx context.Context, conn *sql.Conn, tables wordpressTables) ([]wordpressPostRow, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT ID, post_author, post_date, post_date_gmt, post_content,
+func readWordPressPosts(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) ([]wordpressPostRow, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT ID, post_author, post_date, post_date_gmt, LEFT(post_content, ?),
 			post_title, post_excerpt, post_status, post_password, post_name, post_parent, guid,
 			menu_order, post_type, post_modified, post_modified_gmt, post_mime_type
 		FROM `+tables.posts+`
-		WHERE post_type <> ?
-		ORDER BY ID`, "revision")
+		WHERE `+wordpressExportedPosts+`
+		ORDER BY ID`, wordpressLongTextLimit)
 	if err != nil {
 		return nil, wordpressRowsError(err)
 	}
@@ -304,6 +369,10 @@ func readWordPressPosts(ctx context.Context, conn *sql.Conn, tables wordpressTab
 			&row.menuOrder, &row.postType, &row.modified, &row.modifiedGMT, &row.mimeType); err != nil {
 			return nil, wordpressRowsError(err)
 		}
+		if err := budget.spend(row.content, row.title, row.excerpt, row.status, row.password, row.name,
+			row.guid, row.postType, row.mimeType); err != nil {
+			return nil, err
+		}
 		out = append(out, row)
 		if len(out) > maxWXRItems {
 			return nil, errWordPressDatabaseSize
@@ -312,12 +381,12 @@ func readWordPressPosts(ctx context.Context, conn *sql.Conn, tables wordpressTab
 	return out, wordpressRowsError(rows.Err())
 }
 
-func readWordPressPostmeta(ctx context.Context, conn *sql.Conn, tables wordpressTables) ([]wordpressPostmetaRow, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT pm.post_id, pm.meta_key, pm.meta_value
+func readWordPressPostmeta(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) ([]wordpressPostmetaRow, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT pm.post_id, pm.meta_key, LEFT(pm.meta_value, ?)
 		FROM `+tables.postmeta+` pm
 		JOIN `+tables.posts+` p ON p.ID = pm.post_id
-		WHERE p.post_type <> ?
-		ORDER BY pm.post_id, pm.meta_id`, "revision")
+		WHERE pm.meta_key <> '' AND `+wordpressExportedPosts+`
+		ORDER BY pm.post_id, pm.meta_id`, wordpressLongTextLimit)
 	if err != nil {
 		return nil, wordpressRowsError(err)
 	}
@@ -330,16 +399,16 @@ func readWordPressPostmeta(ctx context.Context, conn *sql.Conn, tables wordpress
 			return nil, wordpressRowsError(err)
 		}
 		row.value = value.String
-		out = append(out, row)
-		if len(out) > maxWXRElements {
-			return nil, errWordPressDatabaseSize
+		if err := budget.spend(row.key, row.value); err != nil {
+			return nil, err
 		}
+		out = append(out, row)
 	}
 	return out, wordpressRowsError(rows.Err())
 }
 
-func readWordPressRelationships(ctx context.Context, conn *sql.Conn, tables wordpressTables) ([]wordpressRelationshipRow, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT tr.object_id, tt.taxonomy, t.name, t.slug
+func readWordPressRelationships(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) ([]wordpressRelationshipRow, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT tr.object_id, t.term_id, tt.taxonomy, t.name, t.slug
 		FROM `+tables.termRelationships+` tr
 		JOIN `+tables.termTaxonomy+` tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
 		JOIN `+tables.terms+` t ON t.term_id = tt.term_id
@@ -351,17 +420,22 @@ func readWordPressRelationships(ctx context.Context, conn *sql.Conn, tables word
 	out := []wordpressRelationshipRow{}
 	for rows.Next() {
 		var row wordpressRelationshipRow
-		if err := rows.Scan(&row.objectID, &row.taxonomy, &row.name, &row.slug); err != nil {
+		if err := rows.Scan(&row.objectID, &row.termID, &row.taxonomy, &row.name, &row.slug); err != nil {
 			return nil, wordpressRowsError(err)
+		}
+		if err := budget.spend(row.taxonomy, row.name, row.slug); err != nil {
+			return nil, err
 		}
 		out = append(out, row)
 	}
 	return out, wordpressRowsError(rows.Err())
 }
 
-func readWordPressComments(ctx context.Context, conn *sql.Conn, tables wordpressTables) ([]wordpressCommentRow, error) {
+func readWordPressComments(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) ([]wordpressCommentRow, error) {
 	rows, err := conn.QueryContext(ctx, `SELECT comment_ID, comment_post_ID
-		FROM `+tables.comments+` ORDER BY comment_ID`)
+		FROM `+tables.comments+`
+		WHERE comment_approved <> ?
+		ORDER BY comment_ID`, "spam")
 	if err != nil {
 		return nil, wordpressRowsError(err)
 	}
@@ -372,10 +446,10 @@ func readWordPressComments(ctx context.Context, conn *sql.Conn, tables wordpress
 		if err := rows.Scan(&row.id, &row.postID); err != nil {
 			return nil, wordpressRowsError(err)
 		}
-		out = append(out, row)
-		if len(out) > maxWXRElements {
-			return nil, errWordPressDatabaseSize
+		if err := budget.spend(); err != nil {
+			return nil, err
 		}
+		out = append(out, row)
 	}
 	return out, wordpressRowsError(rows.Err())
 }
@@ -393,6 +467,7 @@ func buildWordPressDatabaseSnapshot(options map[string]string, users []wordpress
 		home:               strings.TrimSpace(options["home"]),
 		siteURL:            strings.TrimSpace(options["siteurl"]),
 		permalinkStructure: strings.TrimSpace(options["permalink_structure"]),
+		uploadPath:         strings.TrimSpace(options["upload_path"]),
 		uploadURLPath:      strings.TrimSpace(options["upload_url_path"]),
 		showOnFront:        strings.TrimSpace(options["show_on_front"]),
 	}
@@ -404,7 +479,9 @@ func buildWordPressDatabaseSnapshot(options map[string]string, users []wordpress
 		settings.siteURL = settings.home
 	}
 
-	snapshot := DatabaseSnapshot{SiteURL: settings.siteURL}
+	// export_wp names a site by its home address, so both sources key the same
+	// objects.
+	snapshot := DatabaseSnapshot{SiteURL: settings.home}
 	usersByID := map[int64]wordpressUserRow{}
 	for _, user := range users {
 		usersByID[user.id] = user
@@ -418,7 +495,11 @@ func buildWordPressDatabaseSnapshot(options map[string]string, users []wordpress
 	}
 
 	slugByTermID := map[int64]string{}
+	categories := map[int64]wordpressTermRow{}
 	for _, term := range terms {
+		if term.taxonomy == "category" {
+			categories[term.id] = term
+		}
 		if _, ok := slugByTermID[term.id]; !ok {
 			slugByTermID[term.id] = term.slug
 		}
@@ -437,6 +518,9 @@ func buildWordPressDatabaseSnapshot(options map[string]string, users []wordpress
 			"term_parent":      parent,
 		}})
 	}
+
+	defaultCategoryID, _ := strconv.ParseInt(strings.TrimSpace(options["default_category"]), 10, 64)
+	settings.defaultCategory = categories[defaultCategoryID].slug
 
 	indexByPostID := map[int64]int{}
 	rowByPostID := map[int64]wordpressPostRow{}
@@ -479,10 +563,16 @@ func buildWordPressDatabaseSnapshot(options map[string]string, users []wordpress
 			snapshot.document.items[index].meta[meta.key] = meta.value
 		}
 	}
+	categoryByPostID := map[int64]int64{}
 	for _, relationship := range relationships {
 		index, ok := indexByPostID[relationship.objectID]
 		if !ok {
 			continue
+		}
+		if relationship.taxonomy == "category" {
+			if id, ok := categoryByPostID[relationship.objectID]; !ok || relationship.termID < id {
+				categoryByPostID[relationship.objectID] = relationship.termID
+			}
 		}
 		snapshot.document.items[index].terms = append(snapshot.document.items[index].terms, wxrTermRef{
 			Domain:   relationship.taxonomy,
@@ -500,9 +590,15 @@ func buildWordPressDatabaseSnapshot(options map[string]string, users []wordpress
 		})
 	}
 
+	categoryPaths := map[int64]string{}
+	if strings.Contains(settings.permalinkStructure, "%category%") {
+		for postID, categoryID := range categoryByPostID {
+			categoryPaths[postID] = wordpressCategoryPath(categories, categoryID)
+		}
+	}
 	for i, post := range posts {
 		item := &snapshot.document.items[i]
-		item.fields["link"] = wordpressPostLink(settings, post, rowByPostID, usersByID, item.terms)
+		item.fields["link"] = wordpressPostLink(settings, post, rowByPostID, usersByID, categoryPaths)
 		if post.postType == "attachment" {
 			item.fields["attachment_url"] = wordpressAttachmentFileURL(settings, post.guid, item.meta["_wp_attached_file"])
 		}
@@ -534,30 +630,68 @@ func wordpressPlainPostLink(base, postType string, id int64) string {
 	return wordpressPublicURL(base, "/?p="+strconv.FormatInt(id, 10))
 }
 
+// wordpressCategoryPath returns what %category% stands for in a permalink: the
+// category's slug after those of its parents.
+func wordpressCategoryPath(categories map[int64]wordpressTermRow, id int64) string {
+	parts := []string{}
+	seen := map[int64]bool{}
+	for !seen[id] && len(parts) < maxCategoryAncestry {
+		category, ok := categories[id]
+		if !ok {
+			break
+		}
+		seen[id] = true
+		parts = append(parts, category.slug)
+		id = category.parent
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, "/")
+}
+
+// wordpressPostLink returns the address get_permalink gives for a published
+// post, page or attachment. A custom type's address is a guess, because its
+// rewrite rules live in code and not in the database.
 func wordpressPostLink(settings wordpressLinkSettings, post wordpressPostRow,
-	posts map[int64]wordpressPostRow, users map[int64]wordpressUserRow, refs []wxrTermRef) string {
+	posts map[int64]wordpressPostRow, users map[int64]wordpressUserRow, categoryPaths map[int64]string) string {
 	base := wordpressBaseURL(settings)
-	pretty := settings.permalinkStructure != ""
+	structure := settings.permalinkStructure
+	plain := wordpressPlainPostLink(base, post.postType, post.id)
+	slash := ""
+	if strings.HasSuffix(structure, "/") {
+		slash = "/"
+	}
 	if post.postType == "attachment" {
-		if !pretty {
-			return wordpressPlainPostLink(base, post.postType, post.id)
+		if structure == "" {
+			return plain
+		}
+		if post.parent == 0 {
+			return wordpressPublicURL(base, "/"+post.name+slash)
 		}
 		parent, ok := posts[post.parent]
-		if ok && (parent.postType == "post" || parent.postType == "page") {
-			parentLink := wordpressPostLink(settings, parent, posts, users, nil)
-			if u, err := url.Parse(parentLink); err == nil && u.RawQuery == "" {
-				return strings.TrimRight(parentLink, "/") + "/" + post.name + "/"
-			}
+		if !ok || parent.postType == "attachment" {
+			return plain
 		}
-		return wordpressPublicURL(base, "/"+post.name+"/")
+		// The front page's files stay under its own slug.
+		settings.pageOnFront = 0
+		parentLink := wordpressPostLink(settings, parent, posts, users, categoryPaths)
+		if strings.Contains(parentLink, "?") {
+			return plain
+		}
+		name := post.name
+		if strings.Contains(structure, "%category%") || wordpressNumericSlugPattern.MatchString(name) {
+			name = "attachment/" + name
+		}
+		return strings.TrimRight(parentLink, "/") + "/" + name + slash
+	}
+	if post.postType == "page" && settings.showOnFront == "page" && settings.pageOnFront == post.id {
+		return wordpressPublicURL(base, "/")
+	}
+	// nav_menu_item is not public, so WordPress itself falls back to the
+	// plain address.
+	if structure == "" || post.postType == "nav_menu_item" || (post.status != "publish" && post.status != "private") {
+		return plain
 	}
 	if post.postType == "page" {
-		if !pretty || (post.status != "publish" && post.status != "private" && post.status != "future") {
-			return wordpressPlainPostLink(base, post.postType, post.id)
-		}
-		if settings.showOnFront == "page" && settings.pageOnFront == post.id {
-			return wordpressPublicURL(base, "/")
-		}
 		parts := []string{post.name}
 		seen := map[int64]bool{post.id: true}
 		parentID := post.parent
@@ -573,20 +707,15 @@ func wordpressPostLink(settings wordpressLinkSettings, post wordpressPostRow,
 			parts = append([]string{parent.name}, parts...)
 			parentID = parent.parent
 		}
-		return wordpressPublicURL(base, "/"+strings.Join(parts, "/")+"/")
+		root := "/"
+		if strings.HasPrefix(structure, "/index.php/") {
+			root = "/index.php/"
+		}
+		return wordpressPublicURL(base, root+strings.Join(parts, "/")+slash)
 	}
 	if post.postType != "post" {
-		// nav_menu_item is not public, so WordPress itself falls back to the
-		// plain address; a public custom type gets its rewrite-shape guess.
-		if post.postType == "nav_menu_item" {
-			return wordpressPlainPostLink(base, post.postType, post.id)
-		}
-		return wordpressPublicURL(base, "/"+post.postType+"/"+post.name+"/")
+		return wordpressPublicURL(base, "/"+post.postType+"/"+post.name+slash)
 	}
-	if !pretty || (post.status != "publish" && post.status != "private" && post.status != "future") {
-		return wordpressPlainPostLink(base, post.postType, post.id)
-	}
-	structure := settings.permalinkStructure
 	author := ""
 	if user, ok := users[post.author]; ok {
 		author = user.nicename
@@ -597,12 +726,9 @@ func wordpressPostLink(settings wordpressLinkSettings, post wordpressPostRow,
 	if author == "" {
 		author = strconv.FormatInt(post.author, 10)
 	}
-	category := "uncategorized"
-	for _, ref := range refs {
-		if ref.Domain == "category" && ref.Nicename != "" {
-			category = ref.Nicename
-			break
-		}
+	category := categoryPaths[post.id]
+	if category == "" {
+		category = settings.defaultCategory
 	}
 	replacer := strings.NewReplacer(
 		"%year%", post.date.Format("2006"),
@@ -619,6 +745,9 @@ func wordpressPostLink(settings wordpressLinkSettings, post wordpressPostRow,
 	return wordpressPublicURL(base, replacer.Replace(structure))
 }
 
+// wordpressAttachmentFileURL returns the address wp_get_attachment_url gives
+// for a file. A site that moves its uploads in wp-config.php (WP_CONTENT_URL,
+// UPLOADS) keeps no record of that in the database.
 func wordpressAttachmentFileURL(settings wordpressLinkSettings, guid, attachedFile string) string {
 	attachedFile = strings.TrimSpace(attachedFile)
 	if attachedFile == "" {
@@ -627,18 +756,19 @@ func wordpressAttachmentFileURL(settings wordpressLinkSettings, guid, attachedFi
 	if u, err := url.Parse(attachedFile); err == nil && u.IsAbs() {
 		return attachedFile
 	}
-	base := strings.TrimRight(settings.home, "/")
-	if strings.HasPrefix(attachedFile, "/") {
-		if u, err := url.Parse(base); err == nil && u.Scheme != "" && u.Host != "" {
-			return u.Scheme + "://" + u.Host + attachedFile
-		}
-		return attachedFile
+	// Uploads from before WordPress 2.7 are stored with their server path.
+	if _, file, ok := strings.Cut(attachedFile, "wp-content/uploads/"); ok {
+		attachedFile = file
 	}
 	uploads := strings.TrimRight(settings.uploadURLPath, "/")
 	if uploads == "" {
-		uploads = base + "/wp-content/uploads"
+		folder := settings.uploadPath
+		if folder == "" || path.IsAbs(folder) {
+			folder = "wp-content/uploads"
+		}
+		uploads = strings.TrimRight(settings.siteURL, "/") + "/" + folder
 	} else if strings.HasPrefix(uploads, "/") {
-		if u, err := url.Parse(base); err == nil && u.Scheme != "" && u.Host != "" {
+		if u, err := url.Parse(settings.home); err == nil && u.Scheme != "" && u.Host != "" {
 			uploads = u.Scheme + "://" + u.Host + uploads
 		}
 	}

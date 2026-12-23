@@ -1,9 +1,15 @@
 package importer
 
 import (
+	"fmt"
+	"log"
+	"net"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 
+	mysql "github.com/go-sql-driver/mysql"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -54,6 +60,159 @@ func TestSnapshotWordPressDatabaseErrorsCarryNoSecretMaterial(t *testing.T) {
 		if strings.Contains(msg, leak) {
 			t.Errorf("error %q leaks %q", msg, leak)
 		}
+	}
+}
+
+type recordingMySQLLogger struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *recordingMySQLLogger) Print(v ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprint(v...))
+}
+
+func TestSnapshotWordPressDatabaseKeepsTheDriverQuiet(t *testing.T) {
+	// A server that hangs up during the handshake is something the driver
+	// reports to its logger, which writes to stderr unless the reader's own
+	// configuration reaches the connection.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	logger := &recordingMySQLLogger{}
+	if err := mysql.SetLogger(logger); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mysql.SetLogger(log.New(os.Stderr, "[mysql] ", log.Ldate|log.Ltime)) })
+
+	dsn := logging.Secret("user:pass@tcp(" + listener.Addr().String() + ")/wordpress")
+	if _, err := SnapshotWordPressDatabase(t.Context(), dsn, "wp_"); err == nil {
+		t.Fatal("snapshot from a server that hangs up must fail")
+	}
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	if len(logger.lines) != 0 {
+		t.Fatalf("driver logged %q, want nothing", logger.lines)
+	}
+}
+
+func TestWordPressPostLinksMatchGetPermalink(t *testing.T) {
+	terms := []wordpressTermRow{
+		{id: 1, slug: "general", taxonomy: "category"},
+		{id: 11, slug: "news", taxonomy: "category"},
+		{id: 12, slug: "updates", taxonomy: "category", parent: 11},
+		{id: 13, slug: "alpha", taxonomy: "category"},
+		{id: 5, slug: "first-tag", taxonomy: "post_tag"},
+	}
+	posts := []wordpressPostRow{
+		{id: 101, name: "article", postType: "post", status: "publish"},
+		{id: 102, name: "loose", postType: "post", status: "publish"},
+		{id: 103, name: "planned", postType: "post", status: "future"},
+		{id: 201, name: "home", postType: "page", status: "publish"},
+		{id: 202, name: "team", postType: "page", status: "publish", parent: 201},
+		{id: 301, name: "photo", postType: "attachment", status: "inherit", parent: 101},
+		{id: 302, name: "banner", postType: "attachment", status: "inherit", parent: 201},
+		{id: 303, name: "2024", postType: "attachment", status: "inherit", parent: 202},
+		{id: 304, name: "logo", postType: "attachment", status: "inherit"},
+		{id: 305, name: "sketch", postType: "attachment", status: "inherit", parent: 103},
+		{id: 306, name: "orphan", postType: "attachment", status: "inherit", parent: 999},
+	}
+	// The relationship rows come in the editor's order: WordPress picks the
+	// lowest category id, not the first row and not the first name.
+	relationships := []wordpressRelationshipRow{
+		{objectID: 101, termID: 13, taxonomy: "category", name: "Alpha", slug: "alpha"},
+		{objectID: 101, termID: 5, taxonomy: "post_tag", name: "First tag", slug: "first-tag"},
+		{objectID: 101, termID: 12, taxonomy: "category", name: "Updates", slug: "updates"},
+	}
+	for _, tt := range []struct {
+		structure string
+		want      map[string]string
+	}{
+		{"/%category%/%postname%/", map[string]string{
+			"101": "/news/updates/article/",
+			"102": "/general/loose/",
+			"103": "/?p=103",
+			"201": "/",
+			"202": "/home/team/",
+			"301": "/news/updates/article/attachment/photo/",
+			"302": "/home/attachment/banner/",
+			"303": "/home/team/attachment/2024/",
+			"304": "/logo/",
+			"305": "/?attachment_id=305",
+			"306": "/?attachment_id=306",
+		}},
+		{"/blog/%postname%", map[string]string{
+			"101": "/blog/article",
+			"202": "/home/team",
+			"301": "/blog/article/photo",
+			"302": "/home/banner",
+			"303": "/home/team/attachment/2024",
+			"304": "/logo",
+		}},
+		{"/index.php/%postname%/", map[string]string{
+			"101": "/index.php/article/",
+			"202": "/index.php/home/team/",
+			"304": "/logo/",
+		}},
+		{"", map[string]string{
+			"101": "/?p=101",
+			"201": "/",
+			"202": "/?page_id=202",
+			"301": "/?attachment_id=301",
+		}},
+	} {
+		t.Run(tt.structure, func(t *testing.T) {
+			options := map[string]string{
+				"home": "https://example.com", "siteurl": "https://example.com/wp", "permalink_structure": tt.structure,
+				"default_category": "1", "show_on_front": "page", "page_on_front": "201",
+			}
+			snapshot := buildWordPressDatabaseSnapshot(options, nil, terms, posts, nil, relationships, nil)
+			for _, item := range snapshot.document.items {
+				id := item.fields["post_id"]
+				if want, ok := tt.want[id]; ok && item.fields["link"] != "https://example.com"+want {
+					t.Errorf("post %s link = %q, want %q", id, item.fields["link"], "https://example.com"+want)
+				}
+			}
+		})
+	}
+}
+
+func TestWordPressAttachmentFileURLMatchesUploadSettings(t *testing.T) {
+	for _, tt := range []struct {
+		name, uploadPath, uploadURLPath, file, want string
+	}{
+		{"default", "", "", "2024/01/a.png", "https://example.com/wp/wp-content/uploads/2024/01/a.png"},
+		{"folder inside the installation", "files", "", "2024/01/a.png", "https://example.com/wp/files/2024/01/a.png"},
+		{"server path", "/srv/uploads", "", "2024/01/a.png", "https://example.com/wp/wp-content/uploads/2024/01/a.png"},
+		{"own address", "files", "https://cdn.example.com/u/", "2024/01/a.png", "https://cdn.example.com/u/2024/01/a.png"},
+		{"file stored with its server path", "", "", "/var/www/wp-content/uploads/2008/01/a.png", "https://example.com/wp/wp-content/uploads/2008/01/a.png"},
+		{"no stored file", "", "", "", "https://example.com/guid.png"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			options := map[string]string{
+				"home": "https://example.com", "siteurl": "https://example.com/wp",
+				"upload_path": tt.uploadPath, "upload_url_path": tt.uploadURLPath,
+			}
+			posts := []wordpressPostRow{{id: 301, postType: "attachment", guid: "https://example.com/guid.png"}}
+			meta := []wordpressPostmetaRow{{postID: 301, key: "_wp_attached_file", value: tt.file}}
+			snapshot := buildWordPressDatabaseSnapshot(options, nil, nil, posts, meta, nil, nil)
+			if got := snapshot.document.items[0].fields["attachment_url"]; got != tt.want {
+				t.Errorf("attachment url = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

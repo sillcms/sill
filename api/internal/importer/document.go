@@ -52,30 +52,24 @@ func encodeDatabaseSnapshot(snapshot DatabaseSnapshot) ([]byte, error) {
 	stored := storedDatabaseSnapshot{
 		Version: databaseSnapshotVersion,
 		SiteURL: snapshot.SiteURL,
-		Authors: make([]map[string]string, 0, len(snapshot.document.authors)),
+		Authors: snapshot.document.authors,
 		Terms:   make([]storedTermDefinition, 0, len(snapshot.document.terms)),
 		Items:   make([]storedItem, 0, len(snapshot.document.items)),
 	}
-	for _, author := range snapshot.document.authors {
-		stored.Authors = append(stored.Authors, maps.Clone(author))
-	}
 	for _, def := range snapshot.document.terms {
-		stored.Terms = append(stored.Terms, storedTermDefinition{Legacy: def.legacy, Flat: maps.Clone(def.flat)})
+		stored.Terms = append(stored.Terms, storedTermDefinition{Legacy: def.legacy, Flat: def.flat})
 	}
 	for _, item := range snapshot.document.items {
 		out := storedItem{
-			Fields:   maps.Clone(item.fields),
+			Fields:   item.fields,
 			Content:  item.content,
 			Excerpt:  item.excerpt,
-			Meta:     maps.Clone(item.meta),
+			Meta:     item.meta,
 			Terms:    make([]storedTermRef, 0, len(item.terms)),
-			Comments: make([]map[string]string, 0, len(item.comments)),
+			Comments: item.comments,
 		}
 		for _, ref := range item.terms {
 			out.Terms = append(out.Terms, storedTermRef(ref))
-		}
-		for _, comment := range item.comments {
-			out.Comments = append(out.Comments, maps.Clone(comment))
 		}
 		stored.Items = append(stored.Items, out)
 	}

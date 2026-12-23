@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/importer"
 	"gocms/api/internal/storage"
+	"gocms/api/internal/testdb"
 )
 
 func TestWordPressScanRequiresDatabaseURLBeforeAnyWork(t *testing.T) {
@@ -53,18 +54,32 @@ func TestWordPressImportArgumentValidation(t *testing.T) {
 }
 
 func TestWordPressCommandsNeverPrintTheDSN(t *testing.T) {
-	// The scan command fails fast on a malformed DSN. Whatever it prints must
-	// not echo the secret material the operator passed in the environment.
-	dsn := "secretuser:secretpass@tcp(192.0.2.1:3306)/secretdb"
-	t.Setenv("WORDPRESS_DATABASE_URL", dsn)
-	var stdout, stderr bytes.Buffer
-	// An extra argument exits before touching the database at all; either way
-	// nothing may print the DSN or its parts.
-	_ = Run([]string{"wordpress", "scan", "extra"}, &stdout, &stderr)
-	for _, leak := range []string{"secretuser", "secretpass", "secretdb", "192.0.2.1"} {
-		if strings.Contains(stdout.String()+stderr.String(), leak) {
-			t.Errorf("output leaks %q: stdout %q stderr %q", leak, stdout.String(), stderr.String())
-		}
+	testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	t.Setenv("EXPORT_DIR", t.TempDir())
+	for _, tt := range []struct {
+		name, dsn, want string
+	}{
+		// Nothing listens on port 1, so the connection itself fails.
+		{"unreachable", "secretuser:secretpass@tcp(127.0.0.1:1)/secretdb", "could not read the WordPress database"},
+		{"malformed", "secretuser:secretpass@tcp(127.0.0.1:1)secretdb", "not a valid MySQL DSN"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("WORDPRESS_DATABASE_URL", tt.dsn)
+			var stdout, stderr bytes.Buffer
+			if code := Run([]string{"wordpress", "scan"}, &stdout, &stderr); code != 1 {
+				t.Errorf("exit = %d, want 1", code)
+			}
+			// Without this the command could have stopped before it used the DSN.
+			if !strings.Contains(stderr.String(), tt.want) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.want)
+			}
+			for _, leak := range []string{"secretuser", "secretpass", "secretdb", "127.0.0.1"} {
+				if strings.Contains(stdout.String()+stderr.String(), leak) {
+					t.Errorf("output leaks %q: stdout %q stderr %q", leak, stdout.String(), stderr.String())
+				}
+			}
+		})
 	}
 }
 

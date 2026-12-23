@@ -3,12 +3,14 @@ package importer
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -85,6 +87,15 @@ func parityAuthors() []parityAuthor {
 	return []parityAuthor{
 		{id: 1, login: "admin", email: "admin@example.com", display: "Admin User", nicename: "admin"},
 		{id: 2, login: "editorjane", email: "jane@example.com", display: "Jane Editor", nicename: "editorjane"},
+	}
+}
+
+// parityUnexportedAuthors are accounts export_wp leaves out: one that never
+// wrote anything, and one that only opened the editor.
+func parityUnexportedAuthors() []parityAuthor {
+	return []parityAuthor{
+		{id: 3, login: "subscriber", email: "subscriber@example.com", display: "Sub Scriber", nicename: "subscriber"},
+		{id: 4, login: "opened", email: "opened@example.com", display: "Opened Editor", nicename: "opened"},
 	}
 }
 
@@ -194,7 +205,18 @@ func parityPosts() []parityPost {
 			name: "101-revision-v1", typ: "revision", parent: 101, link: "http://wp.example.com/?p=601",
 			guid: "http://wp.example.com/?p=601", content: "<p>A revision body.</p>",
 		},
+		{
+			id: 602, author: 4, date: "2024-01-08 10:40:00", title: "Auto Draft", status: "auto-draft",
+			typ: "post", guid: "http://wp.example.com/?p=602",
+		},
 	}
+}
+
+// parityExported reports whether export_wp writes the post: it leaves out
+// revisions and auto-drafts, which stay in the database fixture to prove the
+// reader leaves them out too.
+func parityExported(p parityPost) bool {
+	return p.typ != "revision" && p.status != "auto-draft"
 }
 
 // parityWXR renders the fixture site as the export file WordPress would
@@ -241,9 +263,7 @@ func parityWXR() string {
 		}
 	}
 	for _, p := range parityPosts() {
-		if p.typ == "revision" {
-			// WordPress never exports revisions; the row stays in the
-			// database fixture to prove the reader excludes it there too.
+		if !parityExported(p) {
 			continue
 		}
 		creator := ""
@@ -378,7 +398,7 @@ func parityMySQLInserts() []struct {
 	} {
 		add(`INSERT INTO wp_options (option_name, option_value, autoload) VALUES (?, ?, 'yes')`, opt[0], opt[1])
 	}
-	for _, a := range parityAuthors() {
+	for _, a := range append(parityAuthors(), parityUnexportedAuthors()...) {
 		add(`INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, user_registered, display_name)
 			VALUES (?, ?, '', ?, ?, '2024-01-01 00:00:00', ?)`,
 			a.id, a.login, a.nicename, a.email, a.display)
@@ -415,6 +435,11 @@ func parityMySQLInserts() []struct {
 				VALUES (?, ?, 'Visitor', '2024-01-09 09:00:00', 'A comment.', '1')`, id, p.id)
 		}
 	}
+	// Rows a real site has and export_wp's file does not carry into an import:
+	// a meta row without a key, and a comment marked as spam.
+	add(`INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES (99001, 101, NULL, 'orphan')`)
+	add(`INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_date, comment_content, comment_approved)
+		VALUES (1003, 101, 'Spammer', '2024-01-09 09:05:00', 'Buy now.', 'spam')`)
 	return out
 }
 
@@ -479,6 +504,133 @@ func TestSnapshotWordPressDatabaseAsReadOnlyUser(t *testing.T) {
 		t.Fatal("snapshot with an unknown prefix must fail")
 	} else if strings.Contains(err.Error(), "wp_readonly") || strings.Contains(err.Error(), "readonly-test") {
 		t.Fatalf("error leaks credential material: %v", err)
+	}
+}
+
+func parityMySQLAdmin(t *testing.T, adminDSN string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("mysql", adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func mustExecMySQL(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.ExecContext(t.Context(), query, args...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+func TestWordPressSnapshotTransaction(t *testing.T) {
+	adminDSN := wordpressMySQLDSN(t)
+	setupParityMySQL(t, adminDSN)
+	admin := parityMySQLAdmin(t, adminDSN)
+	conn, err := admin.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(t.Context(), "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED"); err != nil {
+		t.Fatal(err)
+	}
+	if err := beginWordPressSnapshot(t.Context(), conn); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(t.Context()), "ROLLBACK") }()
+
+	// The connection's user may write, so only the transaction can refuse. It
+	// is another row than the edit below, which would wait for this one's lock.
+	_, err = conn.ExecContext(t.Context(), `UPDATE wp_posts SET post_title = 'Changed' WHERE ID = 102`)
+	var mysqlErr *mysql.MySQLError
+	if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1792 {
+		t.Errorf("write inside the snapshot: err = %v, want MySQL error 1792 (read-only transaction)", err)
+	}
+
+	mustExecMySQL(t, admin, `UPDATE wp_posts SET post_title = 'Edited meanwhile' WHERE ID = 101`)
+	var title string
+	if err := conn.QueryRowContext(t.Context(), `SELECT post_title FROM wp_posts WHERE ID = 101`).Scan(&title); err != nil {
+		t.Fatal(err)
+	}
+	if title != "Hello World" {
+		t.Errorf("title inside the snapshot = %q, want the one from before the edit", title)
+	}
+}
+
+func TestSnapshotWordPressDatabaseReadsAddressSettings(t *testing.T) {
+	adminDSN := wordpressMySQLDSN(t)
+	readOnly := setupParityMySQL(t, adminDSN)
+	admin := parityMySQLAdmin(t, adminDSN)
+	mustExecMySQL(t, admin, `UPDATE wp_options SET option_value = 'http://wp.example.com/core' WHERE option_name = 'siteurl'`)
+	mustExecMySQL(t, admin, `UPDATE wp_options SET option_value = '/%category%/%postname%/' WHERE option_name = 'permalink_structure'`)
+	mustExecMySQL(t, admin, `INSERT INTO wp_options (option_name, option_value) VALUES ('default_category', '11'), ('upload_path', 'files')`)
+
+	snapshot, err := SnapshotWordPressDatabase(t.Context(), readOnly, "wp_")
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snapshot.SiteURL != "http://wp.example.com" {
+		t.Errorf("site url = %q, want the home address the export file carries", snapshot.SiteURL)
+	}
+	got := map[string]string{}
+	for _, item := range snapshot.document.items {
+		got[item.fields["post_id"]+" link"] = item.fields["link"]
+		got[item.fields["post_id"]+" file"] = item.fields["attachment_url"]
+	}
+	for key, want := range map[string]string{
+		"102 link": "http://wp.example.com/news/updates/dated-post/",
+		"104 link": "http://wp.example.com/news/protected-post/",
+		"301 file": "http://wp.example.com/core/files/2024/01/logo.png",
+	} {
+		if got[key] != want {
+			t.Errorf("post %s = %q, want %q", key, got[key], want)
+		}
+	}
+}
+
+func TestSnapshotWordPressDatabaseStopsAtTheSizeLimit(t *testing.T) {
+	adminDSN := wordpressMySQLDSN(t)
+	const mib = 1 << 20
+	for _, tt := range []struct {
+		name string
+		rows int
+		size int
+	}{
+		{"many posts", 200, mib},
+		{"one value", 1, 200 * mib},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			readOnly := setupParityMySQL(t, adminDSN)
+			admin := parityMySQLAdmin(t, adminDSN)
+			var packet int64
+			if err := admin.QueryRowContext(t.Context(), `SELECT @@GLOBAL.max_allowed_packet`).Scan(&packet); err != nil {
+				t.Fatal(err)
+			}
+			mustExecMySQL(t, admin, `SET GLOBAL max_allowed_packet = ?`, 512*mib)
+			t.Cleanup(func() {
+				_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), `SET GLOBAL max_allowed_packet = ?`, packet)
+			})
+			big := parityMySQLAdmin(t, adminDSN)
+			for i := range tt.rows {
+				mustExecMySQL(t, big, `INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_modified, post_modified_gmt)
+					VALUES (?, 1, now(), now(), REPEAT('x', ?), '', '', now(), now())`, 1000+i, tt.size)
+			}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := SnapshotWordPressDatabase(t.Context(), readOnly, "wp_")
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, errWordPressDatabaseSize) {
+				t.Fatalf("err = %v, want %v", err, errWordPressDatabaseSize)
+			}
+			// Every allocation counts here, freed or not: the driver's buffers and
+			// strings take about four times the 64 MiB limit, and a value read
+			// whole takes over a gibibyte.
+			if got := (after.TotalAlloc - before.TotalAlloc) / mib; got > 512 {
+				t.Errorf("the refused read allocated %d MiB, want at most 512", got)
+			}
+		})
 	}
 }
 
@@ -693,13 +845,16 @@ func TestWordPressDatabaseImportMatchesWXRImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewStore(pool, testdb.Jobs(t, pool), driver)
-	fetcher, _ := parityMediaFetcher(t)
+	fetcher, hits := parityMediaFetcher(t)
 
 	wxrScan, err := s.CreateWXRScan(t.Context(), uuid.Nil, "site-export.xml", strings.NewReader(parityWXR()), MaxWXRBytes)
 	if err != nil {
 		t.Fatalf("CreateWXRScan: %v", err)
 	}
 	wxrOutcome := importParityRun(t, s, pool, driver, fetcher, wxrScan)
+	if hits.Swap(0) == 0 {
+		t.Error("the WXR import never requested the fixture image")
+	}
 
 	// The database run starts over from empty tables, the way a real migration
 	// would: nothing the WXR pass wrote may leak into the comparison.
@@ -714,6 +869,9 @@ func TestWordPressDatabaseImportMatchesWXRImport(t *testing.T) {
 		t.Fatalf("CreateDatabaseScan: %v", err)
 	}
 	dbOutcome := importParityRun(t, s, pool, driver, fetcher, dbScan)
+	if hits.Load() == 0 {
+		t.Error("the database import never requested the fixture image")
+	}
 
 	for _, check := range []struct {
 		name string
@@ -731,7 +889,7 @@ func TestWordPressDatabaseImportMatchesWXRImport(t *testing.T) {
 		if !slices.Equal(check.a, check.b) {
 			t.Errorf("%s differ:\nwxr:      %v\ndatabase: %v", check.name, check.a, check.b)
 		}
-		if len(check.a) == 0 && check.name != "media" {
+		if len(check.a) == 0 {
 			t.Errorf("%s is empty in both outcomes, so the comparison proves nothing", check.name)
 		}
 	}
