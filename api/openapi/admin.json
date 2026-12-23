@@ -8122,7 +8122,7 @@
       "get": {
         "operationId": "getSeoCheck",
         "summary": "Site check: SEO and AI-answer flags",
-        "description": "Published entries whose served page hurts search or AI answers, newest first, each with its flag codes. Drafts, scheduled, private and trashed entries never appear. The flags follow what the renderer serves: SEO title and description after type templates, the excerpt and the language's default description; the share image after the cover and the site default; sitemap and llms.txt membership. seo_title_long and seo_description_long mean longer than 60 and 160 characters. image_alt_missing lists the media ids of body images with no alt text. total counts the flagged entries matching every filter; checked and summary cover all published entries matching lang and type. limit defaults to 50 and is clamped to 100. One user may run 30 checks a minute on each API process. Needs entries:read.",
+        "description": "Published entries whose served page hurts search or AI answers, newest first, each with its flag codes. Drafts, scheduled, private and trashed entries never appear. The flags follow what the renderer serves: SEO title and description after type templates, the excerpt and the language's default description; the share image after the cover and the site default; sitemap and llms.txt membership. seo_title_long and seo_description_long mean longer than 60 and 160 characters. image_alt_missing lists the media ids of body images with no alt text. ai_usage_wider_than_site marks an entry whose seo.ai_usage allows a use the site's AI policy reserves. total counts the flagged entries matching every filter; checked and summary cover all published entries matching lang and type. limit defaults to 50 and is clamped to 100. One user may run 30 checks a minute on each API process. Needs entries:read.",
         "tags": [
           "entries"
         ],
@@ -8143,7 +8143,8 @@
                 "share_image_missing",
                 "not_in_sitemap",
                 "not_in_llms_txt",
-                "noindex_linked_from_menu"
+                "noindex_linked_from_menu",
+                "ai_usage_wider_than_site"
               ]
             }
           },
@@ -15689,7 +15690,8 @@
               "share_image_missing",
               "not_in_sitemap",
               "not_in_llms_txt",
-              "noindex_linked_from_menu"
+              "noindex_linked_from_menu",
+              "ai_usage_wider_than_site"
             ]
           },
           "media_ids": {

@@ -40,12 +40,14 @@ const (
 	NotInSitemap          = "not_in_sitemap"
 	NotInLLMsTxt          = "not_in_llms_txt"
 	NoindexLinkedFromMenu = "noindex_linked_from_menu"
+	AIUsageWiderThanSite  = "ai_usage_wider_than_site"
 )
 
 // Codes lists every flag code.
 var Codes = []string{
 	SEOTitleMissing, SEOTitleLong, SEODescriptionMissing, SEODescriptionLong, ExcerptMissing,
 	ImageAltMissing, ShareImageMissing, NotInSitemap, NotInLLMsTxt, NoindexLinkedFromMenu,
+	AIUsageWiderThanSite,
 }
 
 // Search results cut titles at about 60 characters and descriptions at about
@@ -119,6 +121,8 @@ type Seo struct {
 	Canonical   string `json:"canonical"`
 	Robots      string `json:"robots"`
 	OGImage     string `json:"og_image"`
+	// AIUsage overrides the site's AI usage policy for this entry's page.
+	AIUsage settings.AIPolicy `json:"ai_usage"`
 }
 
 // image is one body image: a top-level image block or a gallery item.
@@ -172,6 +176,7 @@ func (s *Store) Check(ctx context.Context, f Filter) (Report, error) {
 		return Report{}, err
 	}
 	inLLMs := llmsMembers(rows, langs, site)
+	policy := sitePolicy(site)
 
 	out := Report{Entries: []Entry{}, Checked: len(rows), Summary: make(map[string]int, len(Codes))}
 	for _, code := range Codes {
@@ -179,6 +184,9 @@ func (s *Store) Check(ctx context.Context, f Filter) (Report, error) {
 	}
 	for _, r := range rows {
 		flags := flagsFor(r, site, s.siteName, langs, media, linked[r.id], inLLMs[r.id])
+		if widerThanSite(r.seo.AIUsage, policy) {
+			flags = append(flags, Flag{Code: AIUsageWiderThanSite})
+		}
 		for _, fl := range flags {
 			out.Summary[fl.Code]++
 		}
@@ -439,6 +447,35 @@ func hasMirror(r row, langs []redirects.Language, site settings.Public) bool {
 		return true
 	}
 	return redirects.MarkdownMirrorPath(redirects.EntryPath(redirects.EntryRef{Type: r.typ, Slug: r.slug, Lang: r.lang}, langs)) != ""
+}
+
+// sitePolicy mirrors resolveAIPolicy in web/src/lib/aipolicy.ts: a stored
+// switch wins over the environment. While the stored settings are unreadable
+// training counts as reserved, as rememberSettings in web/src/lib/cms.ts has it.
+func sitePolicy(site settings.Public) settings.AIPolicyDefault {
+	fallback := site.AIPolicyDefault
+	if site.AgentSettingsUnreadable {
+		fallback.AITrain = false
+	}
+	if site.AgentSettings == nil {
+		return fallback
+	}
+	stored := site.AgentSettings.AIPolicy
+	pick := func(v *bool, def bool) bool {
+		if v != nil {
+			return *v
+		}
+		return def
+	}
+	return settings.AIPolicyDefault{
+		Search: pick(stored.Search, fallback.Search), AIInput: pick(stored.AIInput, fallback.AIInput), AITrain: pick(stored.AITrain, fallback.AITrain),
+	}
+}
+
+// widerThanSite reports whether the entry allows a use the site reserves.
+func widerThanSite(entry settings.AIPolicy, site settings.AIPolicyDefault) bool {
+	wider := func(v *bool, allowed bool) bool { return v != nil && *v && !allowed }
+	return wider(entry.Search, site.Search) || wider(entry.AIInput, site.AIInput) || wider(entry.AITrain, site.AITrain)
 }
 
 // surfaceOn mirrors agentswitches.ts: a switch left unset is on.

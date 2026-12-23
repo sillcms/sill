@@ -189,6 +189,9 @@ type Public struct {
 	// AgentSettingsUnreadable tells the renderer that settings are stored but
 	// do not decode, so it must not take AgentSettings as unset.
 	AgentSettingsUnreadable bool `json:"agent_settings_unreadable,omitempty"`
+	// AIPolicyDefault is what a policy switch follows while AgentSettings
+	// leaves it unset. The renderer reads its own SITE_AI_* variables.
+	AIPolicyDefault AIPolicyDefault `json:"-"`
 }
 
 type PublicLanguage struct {
@@ -748,6 +751,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		}
 	}
 	out.RenderMode = s.renderMode(renderMode)
+	out.AIPolicyDefault = s.AIPolicyDefault
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
 	if shareKey != nil {

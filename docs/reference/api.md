@@ -515,6 +515,7 @@ To keep a `scheduled` release on time, choose the version of the entry again wit
 | `not_in_sitemap` | The entry is noindex (its own robots value, or its type's noindex default) |
 | `not_in_llms_txt` | `llms.txt` is switched off, the entry is not a page or one of its language's 50 newest posts, or Markdown copies are on and the entry has none (a page with slug `index` in a language without a URL prefix) |
 | `noindex_linked_from_menu` | The entry is noindex and a menu item links to it |
+| `ai_usage_wider_than_site` | The entry's `seo.ai_usage` sets `search`, `ai_input` or `ai_train` to `true` while the site's policy (the stored switch, or its `SITE_AI_*` variable) says no. The page follows the entry's value |
 
 Title templates use the language's site name, or `SITE_NAME` when the language has none. Unset, the API counts with `Sill`, the same default `web` uses. If you set a custom `SITE_NAME`, set the same value on both the `api` and `web` services, or the check counts title lengths against a different name than the pages serve.
 

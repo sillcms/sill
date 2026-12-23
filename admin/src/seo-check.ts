@@ -20,6 +20,7 @@ export const seoCheckLabels: Record<SeoCheckCode, string> = {
   not_in_sitemap: 'Hidden from search engines',
   not_in_llms_txt: 'Not in llms.txt',
   noindex_linked_from_menu: 'Hidden page linked from a menu',
+  ai_usage_wider_than_site: 'Allows AI use the site reserves',
 };
 
 export const seoCheckCodes = [
@@ -33,6 +34,7 @@ export const seoCheckCodes = [
   'not_in_sitemap',
   'not_in_llms_txt',
   'noindex_linked_from_menu',
+  'ai_usage_wider_than_site',
 ] as const satisfies readonly SeoCheckCode[];
 
 export type SeoCheckFilter = { flag: SeoCheckCode | undefined; page: number };
