@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	publicAPIBasePath = "/api/public/v1"
-	publicAPILink     = `</api/public/v1/openapi.json>; rel="service-desc"`
+	publicAPIBasePath = publicapi.Prefix
+	publicAPILink     = `<` + publicapi.Prefix + `/openapi.json>; rel="service-desc"`
 )
 
 type publicTranslation struct {
