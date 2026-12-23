@@ -37,6 +37,8 @@ import (
 	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/model"
+	"gocms/api/internal/model/types"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -62,6 +64,7 @@ func main() {
 	if err != nil {
 		fatal("config", err)
 	}
+	contentModel := mustContentModel(types.All())
 	if err := cfg.CheckExportDir(exports.KeyPrefix); err != nil {
 		fatal("export directory", err)
 	}
@@ -385,6 +388,7 @@ func main() {
 	app := httpapi.New(httpapi.Deps{
 		Pool:               pool,
 		Store:              contentStore,
+		ContentModel:       contentModel,
 		Releases:           releases.NewStore(pool, contentStore),
 		Redirects:          redirectStore,
 		Auth:               authStore,
@@ -469,6 +473,15 @@ func main() {
 	if err := app.Listen(cfg.ListenAddr); err != nil {
 		slog.Error("server stopped", "event", "server.stopped", "err", err)
 	}
+}
+
+// mustContentModel stops the server when a declared type or field is wrong.
+func mustContentModel(declared []model.Type) *model.Model {
+	m, err := model.New(declared...)
+	if err != nil {
+		fatal("content model", err)
+	}
+	return m
 }
 
 var shutdownLogs = func(context.Context) error { return nil }

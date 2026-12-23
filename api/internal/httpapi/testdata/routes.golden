@@ -39,6 +39,7 @@ GET /api/v1/admin/security/oidc-policy 2
 GET /api/v1/admin/session/email-change 2
 GET /api/v1/admin/me/preferences 2
 GET /api/v1/admin/section-styles 2
+GET /api/v1/admin/content-model 2
 GET /api/v1/admin/entry-views 2
 GET /api/v1/admin/entry-views/columns 2
 GET /api/v1/admin/entry-views/:id 2
