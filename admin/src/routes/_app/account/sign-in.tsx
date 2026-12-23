@@ -42,7 +42,7 @@ function SignInPage() {
   const twoFactor = useQuery(twoFactorStatusQuery);
   const [passwordOpen, setPasswordOpen] = useState(false);
   // The status is 404 when the server has two-step verification turned off.
-  const statusFailed = twoFactor.isError && !twoFactor.data && !(twoFactor.error instanceof ApiError && twoFactor.error.status === 404);
+  const statusFailed = twoFactor.isError && !(twoFactor.error instanceof ApiError && twoFactor.error.status === 404);
 
   return (
     <AccountSecurityPage profile={profile} title="Password and sign-in" sub={`How ${profile.display_name || profile.name} proves it is you.`}>

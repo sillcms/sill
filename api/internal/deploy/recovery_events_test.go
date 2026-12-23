@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +35,8 @@ func TestRecoveryReportsTheInterruptedRunFailed(t *testing.T) {
 			hub := adminevents.NewHub()
 			sub := hub.Subscribe(uuid.New(), func(adminevents.Event) bool { return true })
 			listening, done := make(chan struct{}), make(chan struct{})
-			l := &adminevents.Listener{Pool: pool, Hub: hub, OnListen: func() { close(listening) }}
+			var listeningOnce sync.Once
+			l := &adminevents.Listener{Pool: pool, Hub: hub, OnListen: func() { listeningOnce.Do(func() { close(listening) }) }}
 			go func() { defer close(done); _ = l.Run(ctx) }()
 			t.Cleanup(func() { cancel(); <-done })
 			<-listening

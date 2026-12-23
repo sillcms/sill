@@ -2,6 +2,7 @@ package content_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,7 +24,8 @@ func listenAdminEvents(t *testing.T, pool *pgxpool.Pool) <-chan adminevents.Even
 	seen := make(chan adminevents.Event, 32)
 	hub.Subscribe(uuid.New(), func(ev adminevents.Event) bool { seen <- ev; return false })
 	listening, done := make(chan struct{}), make(chan struct{})
-	l := &adminevents.Listener{Pool: pool, Hub: hub, OnListen: func() { close(listening) }}
+	var listeningOnce sync.Once
+	l := &adminevents.Listener{Pool: pool, Hub: hub, OnListen: func() { listeningOnce.Do(func() { close(listening) }) }}
 	go func() { defer close(done); _ = l.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
 	select {

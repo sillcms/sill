@@ -212,8 +212,9 @@ An editor can clear single addresses instead, with `POST /api/v1/admin/cache/pur
 `{"paths": ["/about", "/blog/hello"]}` (up to 50). The front door files every cached page under a
 `path:<address>` tag as well as its content tags, so the purge records those tags and reaches every
 instance and the CDN the same way an edit does. Each call is its own **Cache purge** row in the
-Publishing history, with the addresses and who cleared them. The row says the clear was recorded; if the
-purge then fails, a second row, **Purged single addresses**, shows the failure. A trailing slash is ignored, so `/about` also clears
+Publishing history, with the addresses and who cleared them. The row says the clear was recorded; if a batch
+of only address purges then fails, a second row, **Purged single addresses**, shows the failure. When the
+purge shares a batch with a publish, the publish row shows the failure instead. A trailing slash is ignored, so `/about` also clears
 `/about/`, and a page's markdown copy is filed under both its addresses, so purging `/blog/hello` or
 `/blog/hello.md` clears it. A batch of only address tags does not purge the public API or, in
 static mode, the whole CDN, and it runs no static build or deploy hook. When the CDN purges by tag,
