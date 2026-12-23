@@ -19,7 +19,7 @@ func cleanAVIF(data []byte) ([]byte, error) {
 	if err := c.boxes(out, "", true); err != nil {
 		return nil, err
 	}
-	if !c.seen["meta"] || !c.sized {
+	if !c.seen["iinf"] || !c.sized {
 		return nil, errInvalidAVIF
 	}
 	return out, nil

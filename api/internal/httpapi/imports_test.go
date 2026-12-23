@@ -482,7 +482,7 @@ func TestImportFromBeforeAccountDecisionCreatesNoAccountsOnRetry(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 
-	status, body = request(t, app, http.MethodPost, "/api/v1/admin/imports/wordpress/runs/"+run.ID.String()+"/retry", token, "")
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/imports/wordpress/runs/"+run.ID.String()+"/retry", adminToken, "")
 	if status != http.StatusAccepted {
 		t.Fatalf("retry status = %d body %s, want 202", status, body)
 	}

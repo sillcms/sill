@@ -26,7 +26,8 @@ func avifWithSize(width, height uint32) []byte {
 	ispe := binary.BigEndian.AppendUint32(append([]byte{}, fullBoxHeader...), width)
 	ispe = binary.BigEndian.AppendUint32(ispe, height)
 	ftyp := isoBox("ftyp", []byte("avif\x00\x00\x00\x00avifmif1"))
-	meta := isoBox("meta", fullBoxHeader, isoBox("hdlr", fullBoxHeader, make([]byte, 20)), isoBox("iprp", isoBox("ipco", isoBox("ispe", ispe))))
+	meta := isoBox("meta", fullBoxHeader, isoBox("hdlr", fullBoxHeader, make([]byte, 20)),
+		isoBox("iinf", []byte{0, 0, 0, 0, 0, 1}, avifInfoEntry(1, "av01", "")), isoBox("iprp", isoBox("ipco", isoBox("ispe", ispe))))
 	return append(append(ftyp, meta...), isoBox("mdat", []byte{1, 2, 3})...)
 }
 
@@ -128,6 +129,8 @@ func TestAVIFItemTableMustBeWhole(t *testing.T) {
 	toEnd := append([]byte{0, 0, 0, 0}, image[4:]...)
 
 	for name, box := range map[string][]byte{
+		"no table":                       nil,
+		"two tables":                     append(iinf16(1, image), iinf16(1, image)...),
 		"16-bit count above entries":     iinf16(2, image),
 		"32-bit count above entries":     iinf32(2, image),
 		"16-bit count below entries":     iinf16(1, image, hidden),
