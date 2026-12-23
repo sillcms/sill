@@ -16,7 +16,8 @@ export function closeForSamePageFragment(link: Pick<HTMLAnchorElement, "href"> |
   if (!link || !dialog.open) return false;
   const target = new URL(link.href, currentHref);
   const current = new URL(currentHref);
-  if (!target.hash || target.origin !== current.origin || target.pathname !== current.pathname || target.search !== current.search) return false;
+  // hash is empty for a bare "#", which goes to the top of the page.
+  if (!target.href.includes("#") || target.origin !== current.origin || target.pathname !== current.pathname || target.search !== current.search) return false;
   dialog.close();
   return true;
 }

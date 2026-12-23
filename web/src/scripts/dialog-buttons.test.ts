@@ -74,7 +74,7 @@ test("dialog open and close events update the opener's expanded state", () => {
 });
 
 test("a same-page fragment navigation closes the dialog, and other navigation does not", () => {
-  for (const href of ["/#contact", "#contact"]) {
+  for (const href of ["/#contact", "#contact", "/#", "#"]) {
     const fragment = fakeDialog(true);
     expect(closeForSamePageFragment({ href }, fragment.dialog, "https://example.test/")).toBe(true);
     expect(fragment.calls).toEqual(["close"]);
