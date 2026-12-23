@@ -33,4 +33,11 @@ func TestModelMatchesItsLock(t *testing.T) {
 	if !bytes.Equal(raw, current) {
 		t.Error("model.lock.json does not match the declared types: run `go run ./cmd/sill model check` in api, then `go run ./cmd/sill model lock`, and commit the lock")
 	}
+	accessors, err := os.ReadFile("../../../../web/src/lib/declared-fields.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(accessors, m.FieldAccessors()) {
+		t.Error("web/src/lib/declared-fields.ts does not match the declared types: run `go run ./cmd/sill model lock` in api and commit it")
+	}
 }

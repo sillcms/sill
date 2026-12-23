@@ -78,10 +78,13 @@ func (n *Notifier) EntryEventTx(ctx context.Context, tx pgx.Tx, event string, e 
 	if err != nil {
 		return err
 	}
-	path := redirects.EntryPath(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs)
+	url := redirects.EntryPath(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs)
+	if url != "" { // Empty for a type without pages.
+		url = n.siteURL + url
+	}
 	payload, err := json.Marshal(Payload{
 		Event: event, EntryID: e.ID, Type: e.Type, Lang: e.Lang, Slug: e.Slug,
-		URL: n.siteURL + path, Timestamp: time.Now().UTC(),
+		URL: url, Timestamp: time.Now().UTC(),
 	})
 	if err != nil {
 		return err

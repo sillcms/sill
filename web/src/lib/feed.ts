@@ -9,10 +9,14 @@ export function feedPath(lang: string): string {
   return `/rss-${lang}.xml`;
 }
 
+// The types a feed lists: every one with pages but the page type itself.
+export function feedTypes(model: ContentModel = builtinContentModel): string[] {
+  return model.types.filter((type) => type.key !== "page" && type.url_pattern !== "").map((type) => type.key);
+}
+
 // Publishing, unpublishing or retitling a feed entry purges its type list.
 export function feedCacheTags(lang: string, model?: ContentModel): string[] {
-  const types = (model ?? builtinContentModel).types.filter((type) => type.key !== "page").map((type) => type.key);
-  return [...types.map((type) => `list:${type}:${lang}`), `lang:${lang}`, "site"];
+  return [...feedTypes(model).map((type) => `list:${type}:${lang}`), `lang:${lang}`, "site"];
 }
 
 function rfc822(value: string): string {
@@ -31,7 +35,7 @@ export type FeedChannel = { title: string; description: string };
 export function rssXml(entries: Entry[], langs: Language[], site: string | URL, lang: string, channel: FeedChannel, settings?: SiteSettings, model?: ContentModel): string {
   const posts = feedPosts(entries.filter((entry) => entryPath(entry, langs, settings, model) !== ""), lang);
   const self = new URL(feedPath(lang), site).href;
-  const link = new URL(blogPath(lang, langs), site).href;
+  const link = new URL(blogPath(lang, langs, model), site).href;
   const lastBuild = posts.map((post) => post.updated_at).sort().at(-1);
   const items = posts
     .map((post) => {

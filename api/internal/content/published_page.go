@@ -8,12 +8,12 @@ import "context"
 // default language's entries it lacks, as ListPublishedKeyset lists them.
 func (s *Store) PublishedCounts(ctx context.Context, typ string, fb Fallback) (map[string]int64, error) {
 	query, args := `SELECT lang, count(*) FROM entries
-		WHERE status = 'published' AND ($1 = '' OR type = $1)
-		GROUP BY lang`, []any{typ}
+		WHERE status = 'published' AND (type = $1 OR ($1 = '' AND type = ANY($2::text[])))
+		GROUP BY lang`, []any{typ, s.model.TypeKeys()}
 	if fb.Lang != "" && len(fb.Types) > 0 {
 		query = `SELECT l.code, count(*) FROM languages l
-			JOIN entries e ON e.status = 'published' AND ($1 = '' OR e.type = $1)
-			AND (e.lang = l.code OR (l.code <> $2 AND e.lang = $2 AND e.type = ANY($3::text[]) AND NOT EXISTS (
+			JOIN entries e ON e.status = 'published' AND (e.type = $1 OR ($1 = '' AND e.type = ANY($2::text[])))
+			AND (e.lang = l.code OR (l.code <> $3 AND e.lang = $3 AND e.type = ANY($4::text[]) AND NOT EXISTS (
 				SELECT 1 FROM entries t
 				WHERE t.translation_group = e.translation_group AND t.lang = l.code AND t.status = 'published')))
 			GROUP BY l.code`

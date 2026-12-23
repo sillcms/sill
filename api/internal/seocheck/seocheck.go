@@ -56,8 +56,8 @@ var Codes = []string{
 const (
 	maxTitleRunes       = 60
 	maxDescriptionRunes = 160
-	// llms.txt lists the newest 50 posts of each language (llmsText).
-	llmsPostsPerLanguage = 50
+	// llms.txt lists the newest 50 entries of each type but pages in each language (llmsText).
+	llmsEntriesPerType = 50
 )
 
 type ValidationError struct{ Msg, Field string }
@@ -233,11 +233,11 @@ func (s *Store) published(ctx context.Context, f Filter) ([]row, error) {
 			SELECT id, type, slug, lang, title, excerpt, seo, cover_media_id, body, author_id, published_at,
 				row_number() OVER (PARTITION BY lang, type ORDER BY published_at DESC NULLS LAST, id DESC) AS place
 			FROM entries
-			WHERE status = 'published' AND ($1 = '' OR lang = $1) AND ($2 = '' OR type = $2)
+			WHERE status = 'published' AND ($1 = '' OR lang = $1) AND ($2 = '' OR type = $2) AND type = ANY($4::text[])
 				AND lang IN (SELECT code FROM languages WHERE active)
 		) e
 		WHERE $3::uuid IS NULL OR e.author_id = $3
-		ORDER BY e.published_at DESC NULLS LAST, e.id DESC`, f.Lang, f.Type, f.AuthorID)
+		ORDER BY e.published_at DESC NULLS LAST, e.id DESC`, f.Lang, f.Type, f.AuthorID, content.DeclaredModel().PageTypeKeys())
 	if err != nil {
 		return nil, fmt.Errorf("load published entries: %w", err)
 	}
@@ -414,8 +414,8 @@ func libraryAlt(m mediaFile, lang string, defaultLang bool) string {
 }
 
 // llmsMembers mirrors llmsText: with the file switched on, it lists every
-// page and the newest 50 posts of each language (by place, so over every
-// author), each by a link that must exist (with Markdown copies on, the
+// page and the newest 50 entries of each other type in each language (by
+// place, so over every author), each by a link that must exist (with Markdown copies on, the
 // entry's Markdown copy).
 func llmsMembers(entries []row, langs []redirects.Language, site settings.Public) map[uuid.UUID]bool {
 	out := map[uuid.UUID]bool{}
@@ -424,13 +424,7 @@ func llmsMembers(entries []row, langs []redirects.Language, site settings.Public
 	}
 	mirrors := surfaceOn(site, func(s settings.AgentSurfaces) *bool { return s.MarkdownCopies })
 	for _, r := range entries {
-		switch r.typ {
-		case "post":
-			if r.place > llmsPostsPerLanguage {
-				continue
-			}
-		case "page":
-		default:
+		if r.typ != "page" && r.place > llmsEntriesPerType {
 			continue
 		}
 		if mirrors && !hasMirror(r, langs, site) {

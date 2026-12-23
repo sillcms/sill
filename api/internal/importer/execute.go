@@ -969,7 +969,7 @@ func (w *ExecuteWorker) redirectDestinationServedTx(ctx context.Context, tx pgx.
 		if m.destination == redirects.BlogPath(refs.lang, refs.languages) {
 			return true, "", nil
 		}
-		served, err := entryPathServedTx(ctx, tx, m.destination)
+		served, err := entryPathServedTx(ctx, tx, m.destination, refs)
 		if err != nil {
 			return false, "", err
 		}
@@ -982,17 +982,17 @@ func (w *ExecuteWorker) redirectDestinationServedTx(ctx context.Context, tx pgx.
 	}
 }
 
-func entryPathServedTx(ctx context.Context, tx pgx.Tx, path string) (bool, error) {
+// entryPathServedTx reports whether path is exactly the address of a published
+// entry. EntryRefAtPath also takes a path without its trailing slash, which
+// the site only redirects.
+func entryPathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *importReferences) (bool, error) {
+	ref, ok := redirects.EntryRefAtPath(path, refs.languages)
+	if !ok || redirects.EntryPath(ref, refs.languages) != path {
+		return false, nil
+	}
 	var exists bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM entries e
-		JOIN languages l ON l.code = e.lang AND l.active
-		WHERE e.status = 'published' AND (
-			(e.type = 'post' AND $1 = CASE WHEN l.is_default OR l.url_prefix = '' THEN '/' ELSE '/' || l.url_prefix || '/' END || 'blog/' || e.slug || '/') OR
-			(e.type = 'page' AND e.slug = 'home' AND $1 = CASE WHEN l.is_default OR l.url_prefix = '' THEN '/' ELSE '/' || l.url_prefix || '/' END) OR
-			(e.type = 'page' AND e.slug <> 'home' AND $1 = CASE WHEN l.is_default OR l.url_prefix = '' THEN '/' ELSE '/' || l.url_prefix || '/' END || e.slug || '/')
-		)
-	)`, path).Scan(&exists)
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries
+		WHERE status = 'published' AND type = $1 AND lang = $2 AND slug = $3)`, ref.Type, ref.Lang, ref.Slug).Scan(&exists)
 	return exists, err
 }
 
@@ -1009,16 +1009,17 @@ func publicSitePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *i
 	}
 	for _, language := range refs.languages {
 		home := redirects.HomePath(language.Code, refs.languages)
-		blog := redirects.BlogPath(language.Code, refs.languages)
 		if path == home || strings.TrimSuffix(path, "/") == home+"search" {
 			return true, nil
 		}
-		served, err := blogArchivePageServedTx(ctx, tx, path, blog, language.Code, defaultLang)
-		if err != nil || served {
-			return served, err
+		for _, typ := range content.DeclaredModel().TypeKeys() {
+			served, err := typeArchivePageServedTx(ctx, tx, path, typ, language.Code, defaultLang, refs)
+			if err != nil || served {
+				return served, err
+			}
 		}
 	}
-	exists, err := entryPathServedTx(ctx, tx, path)
+	exists, err := entryPathServedTx(ctx, tx, path, refs)
 	if err != nil || exists {
 		return exists, err
 	}
@@ -1032,19 +1033,24 @@ func publicSitePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *i
 	return exists, err
 }
 
-func blogArchivePageServedTx(ctx context.Context, tx pgx.Tx, path, base, lang, defaultLang string) (bool, error) {
+func typeArchivePageServedTx(ctx context.Context, tx pgx.Tx, path, typ, lang, defaultLang string, refs *importReferences) (bool, error) {
+	base := redirects.EntryListPath(typ, lang, refs.languages)
+	if base == "" {
+		return false, nil
+	}
 	page, ok := redirects.ArchivePage(base, path)
 	if !ok {
 		return false, nil
 	}
 	var published int64
 	err := tx.QueryRow(ctx, `SELECT count(*) FROM entries e
-		WHERE e.status = 'published' AND e.type = 'post' AND (
+		WHERE e.status = 'published' AND e.type = $3 AND (
 			e.lang = $1 OR ($1 <> $2 AND e.lang = $2
-				AND EXISTS (SELECT 1 FROM site_settings s WHERE s.post_language_fallback = 'default')
+				AND EXISTS (SELECT 1 FROM site_settings s
+					WHERE CASE $3 WHEN 'post' THEN s.post_language_fallback WHEN 'page' THEN s.page_language_fallback END = 'default')
 				AND NOT EXISTS (SELECT 1 FROM entries t
 					WHERE t.translation_group = e.translation_group AND t.lang = $1 AND t.status = 'published'))
-		)`, lang, defaultLang).Scan(&published)
+		)`, lang, defaultLang, typ).Scan(&published)
 	if err != nil {
 		return false, err
 	}

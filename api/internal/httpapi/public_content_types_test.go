@@ -86,7 +86,28 @@ func TestPublicAPICustomTypeFieldsFilterAndURL(t *testing.T) {
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("type=recipe status = %d body %s, want 422", status, raw)
 	}
+}
 
+func TestPublicAPITypeWithoutPages(t *testing.T) {
+	app, _ := newApp(t, withEvents(t))
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken,
+		`{"type":"talk","slug":"keynote","lang":"en","title":"Keynote","fields":{"venue":"Annex"}}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create talk = %d %s, want 201", status, raw)
+	}
+	publishForPublicAPI(t, app, tokenData[content.Entry](t, raw))
+
+	status, raw = request(t, app, http.MethodGet, "/api/public/v1/entries/talk/en/keynote", "", "")
+	if status != http.StatusOK {
+		t.Fatalf("talk = %d %s, want 200", status, raw)
+	}
+	if url := publicPayload(t, raw)["data"].(map[string]any)["url"]; url != "" {
+		t.Errorf("url of a type without pages = %q, want none", url)
+	}
+	status, raw = request(t, app, http.MethodGet, "/api/public/v1/search?lang=en&q=Keynote", "", "")
+	if status != http.StatusOK || strings.Contains(string(raw), "keynote") {
+		t.Errorf("search = %d %s, want no entry without a page to open", status, raw)
+	}
 }
 
 func TestPublicAPIHidesUnpublishedCustomTypeEntriesEverywhere(t *testing.T) {

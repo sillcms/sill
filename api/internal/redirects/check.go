@@ -178,7 +178,7 @@ func entryAtPath(ctx context.Context, q pgx.Tx, path string) (*TargetEntry, erro
 	if err != nil {
 		return nil, err
 	}
-	ref, ok := entryRefForPath(path, langs)
+	ref, ok := EntryRefAtPath(path, langs)
 	if !ok {
 		return nil, nil
 	}
@@ -195,9 +195,10 @@ func entryAtPath(ctx context.Context, q pgx.Tx, path string) (*TargetEntry, erro
 	return &e, nil
 }
 
-// entryRefForPath is the inverse of EntryPath. A path without its trailing
+// EntryRefAtPath is the inverse of EntryPath; the boolean is false for a path
+// no declared type's entry can have. A path without its trailing
 // slash still names the entry, because the site adds the slash with a redirect.
-func entryRefForPath(path string, langs []Language) (EntryRef, bool) {
+func EntryRefAtPath(path string, langs []Language) (EntryRef, bool) {
 	m := declaredPathModel()
 	if !strings.HasSuffix(path, "/") {
 		path += "/"

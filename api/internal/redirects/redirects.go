@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	pathpkg "path"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -135,25 +136,19 @@ func EntryPath(e EntryRef, langs []Language) string {
 	return EntryPathForModel(e, langs, declaredPathModel())
 }
 
-// EntryPathForModel is EntryPath for a model a test or store was given.
+// EntryPathForModel is EntryPath for a model a test or store was given. An entry
+// of a type that is not declared, or has no URL pattern, has no address: "".
 func EntryPathForModel(e EntryRef, langs []Language, m *model.Model) string {
 	prefix := languagePrefix(e.Lang, langs)
 	if e.Type == "page" && e.Slug == "home" {
 		return "/" + prefix
 	}
-	pattern := "/{slug}"
-	if e.Type == "post" {
-		pattern = "/blog/{slug}"
-	}
-	if m != nil {
-		if t, ok := m.Type(e.Type); ok {
-			pattern = t.URLPattern
-		}
-	}
-	if pattern == "" {
+	t, _ := m.Type(e.Type)
+	path := t.EntryPath(e.Slug)
+	if path == "" {
 		return ""
 	}
-	return "/" + prefix + strings.TrimPrefix(strings.ReplaceAll(pattern, "{slug}", e.Slug), "/") + "/"
+	return "/" + prefix + strings.TrimPrefix(path, "/")
 }
 
 // EntryListPath is the address of a type's list page in one language, or ""
@@ -164,19 +159,23 @@ func EntryListPath(typ, lang string, langs []Language) string {
 
 // EntryListPathForModel is EntryListPath for a model a test or store was given.
 func EntryListPathForModel(typ, lang string, langs []Language, m *model.Model) string {
-	base := ""
-	if typ == "post" {
-		base = "/blog/"
-	}
-	if m != nil {
-		if t, ok := m.Type(typ); ok {
-			base = t.ListPath()
-		}
-	}
+	t, _ := m.Type(typ)
+	base := t.ListPath()
 	if base == "" {
 		return ""
 	}
 	return "/" + languagePrefix(lang, langs) + strings.TrimPrefix(base, "/")
+}
+
+// entryListPaths are the list pages of every declared type in one language.
+func entryListPaths(lang string, langs []Language, m *model.Model) []string {
+	paths := []string{}
+	for _, t := range m.Manifest().Types {
+		if path := EntryListPathForModel(t.Key, lang, langs, m); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 type Store struct {
@@ -486,17 +485,7 @@ func EntryPathReservedForModel(e EntryRef, langs []Language, m *model.Model) boo
 	}
 	path := EntryPathForModel(e, langs, m)
 	for _, lang := range langs {
-		home := EntryPathForModel(EntryRef{Type: "page", Slug: "home", Lang: lang.Code}, langs, m)
-		if path == home {
-			return true
-		}
-		if m != nil {
-			for _, t := range m.Manifest().Types {
-				if list := EntryListPathForModel(t.Key, lang.Code, langs, m); list != "" && path == list {
-					return true
-				}
-			}
-		} else if path == home+"blog/" {
+		if path == homePath(lang.Code, langs) || slices.Contains(entryListPaths(lang.Code, langs, m), path) {
 			return true
 		}
 	}
@@ -523,7 +512,8 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 
 	from := EntryPathForModel(before, langs, m)
 	to := EntryPathForModel(after, langs, m)
-	if from == to {
+	// An entry whose type has no pages has no address to send anyone to.
+	if from == to || to == "" {
 		return nil
 	}
 	var owner *uuid.UUID
@@ -545,7 +535,7 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 		WHERE target = $1 AND ($4 OR entry_id = $3)`, from, to, entryID, manageRedirects); err != nil {
 		return err
 	}
-	if EntryPathReservedForModel(before, langs, m) {
+	if from == "" || EntryPathReservedForModel(before, langs, m) {
 		return nil
 	}
 	// A row owned by anything else at the old path shadowed the entry, so the

@@ -113,6 +113,20 @@ test("llms.txt lists every page but only the newest fifty posts per language", (
   expect(output).not.toContain("- [Post 4](https://example.test/blog/post-4.md)");
 });
 
+test("llms.txt gives each type its own fifty entries", () => {
+  const many = (type: string) => Array.from({ length: 51 }, (_, index) => makeEntry({
+    type,
+    slug: `${type}-${index}`,
+    title: `${type} ${index}`,
+    published_at: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
+  }));
+  const output = llmsText([...many("post"), ...many("event")], langs.slice(0, 1), site, "Example Site", "Summary", undefined, modelWithEvent());
+  for (const type of ["post", "event"]) {
+    expect(output).toContain(`- [${type} 1](`);
+    expect(output).not.toContain(`- [${type} 0](`);
+  }
+});
+
 test("llms-full.txt contains entry markdown in language order separated by markdown rules", () => {
   const output = llmsFullText([germanPost, hello, home], langs, site);
   const english = output.indexOf(`title: "Hello"`);
@@ -158,13 +172,13 @@ test("sitemap.md is a markdown index of mirror URLs per language", () => {
 test("llms indexes include a declared custom type at its own URL pattern", () => {
   const model = modelWithEvent([textField("venue", "Venue")]);
   const event = { ...makeEntry({ type: "event", slug: "launch", title: "Launch" }), fields: { venue: "Vitus" } };
-  const list = llmsText([home, event], [langs[0]!], site, "Example Site", "", undefined, model);
+  const list = llmsText([home, event], langs.slice(0, 1), site, "Example Site", "", undefined, model);
   expect(list).toContain("- [Launch](https://example.test/events/launch.md)");
-  const full = llmsFullText([event], [langs[0]!], site, llmsFullByteLimit, undefined, model);
+  const full = llmsFullText([event], langs.slice(0, 1), site, llmsFullByteLimit, undefined, model);
   expect(full).toContain('canonical: "https://example.test/events/launch/"');
   expect(full).toContain("- **Venue:** Vitus");
-  expect(sitemapMarkdown([event], [langs[0]!], site, undefined, model)).toContain("https://example.test/events/launch.md");
-  expect(llmsCacheTags([langs[0]!], model)).toContain("list:event:en");
+  expect(sitemapMarkdown([event], langs.slice(0, 1), site, undefined, model)).toContain("https://example.test/events/launch.md");
+  expect(llmsCacheTags(langs.slice(0, 1), model)).toContain("list:event:en");
 });
 
 test("cache tags cover the site and both entry lists in every language", () => {

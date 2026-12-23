@@ -112,6 +112,9 @@ func previewPath(ctx context.Context, pool *pgxpool.Pool, kind, entry, lang stri
 		return "", fiber.NewError(fiber.StatusUnprocessableEntity, "entry's language is not active")
 	}
 	path := redirects.EntryPath(ref, langs)
+	if path == "" {
+		return "", fiber.NewError(fiber.StatusUnprocessableEntity, "entry has no page: its content type has no URL pattern")
+	}
 	if kind == previewMarkdown {
 		path = redirects.MarkdownMirrorPath(path)
 		if path == "" {

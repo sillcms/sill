@@ -606,6 +606,9 @@ func publicItems(items []Item, entries map[uuid.UUID]entryState, langs []redirec
 				continue
 			}
 			item.Href = entryHref(entry, langs)
+			if item.Href == "" { // Its type has no pages.
+				continue
+			}
 		case KindURL:
 			item.Href = *item.URL
 		}

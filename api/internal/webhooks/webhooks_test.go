@@ -29,6 +29,7 @@ import (
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/testdb"
 )
@@ -294,6 +295,27 @@ func hmacHex(secret string, parts ...string) string {
 		mac.Write([]byte(p))
 	}
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestDeliveryHasNoURLForATypeWithoutPages(t *testing.T) {
+	pool := testdb.Open(t)
+	createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", content.EventPublished)
+	m, err := model.New(model.Type{Key: "speaker", Label: "Speakers", Singular: "speaker", Plural: "speakers", Icon: "mic", ListColumns: []string{"title"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := content.NewStore(pool, noopPublic{}).WithEntryEvents(NewNotifier(insertOnlyClient(t, pool), "https://site.example.test/")).WithModel(m)
+	entry, err := entries.Create(t.Context(), content.Input{Type: "speaker", Slug: "ada", Lang: "en", Title: "Ada"},
+		&auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entries.SetStatus(t.Context(), entry.ID, "published"); err != nil {
+		t.Fatal(err)
+	}
+	if got := deliveries(t, pool); len(got) != 1 || got[0].Payload["url"] != "" {
+		t.Errorf("deliveries = %+v, want one with an empty url", got)
+	}
 }
 
 func TestDeliverySignsLikeTheDeployHook(t *testing.T) {

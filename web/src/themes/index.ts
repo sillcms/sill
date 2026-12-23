@@ -19,6 +19,8 @@ export type ListProps = {
   posts: Entry[];
   langs: Language[];
   model: ContentModel;
+  // The type a type's own list shows; a term archive mixes types and has none.
+  typeDef?: ContentType | undefined;
   settings: SiteSettings;
   lang: string;
   eyebrow?: string;

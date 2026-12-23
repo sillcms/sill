@@ -25,7 +25,7 @@ import (
 func fieldsModel(t *testing.T) *model.Model {
 	t.Helper()
 	declare := func(key string, fields ...model.Field) model.Type {
-		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", Search: true, ListColumns: []string{"title"}, Fields: fields}
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", Search: true, URLPattern: "/" + key + "s/{slug}", ListColumns: []string{"title"}, Fields: fields}
 	}
 	m, err := model.New(
 		declare("post"),
@@ -457,7 +457,7 @@ func TestForReaderHidesAdminOnlyFields(t *testing.T) {
 func (f fieldsFixture) declaring(t *testing.T, fields ...model.Field) fieldsFixture {
 	t.Helper()
 	declare := func(key string, fields ...model.Field) model.Type {
-		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", Search: true, ListColumns: []string{"title"}, Fields: fields}
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", Search: true, URLPattern: "/" + key + "s/{slug}", ListColumns: []string{"title"}, Fields: fields}
 	}
 	m, err := model.New(declare("event", fields...), declare("person"))
 	if err != nil {
@@ -562,7 +562,7 @@ func TestPublicSearchHonoursTheTypeSearchToggle(t *testing.T) {
 	notify := &testdb.Notifier{}
 	declare := func(search bool) model.Type {
 		return model.Type{
-			Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar", Search: search,
+			Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar", Search: search, URLPattern: "/events/{slug}",
 			ListColumns: []string{"title"}, Fields: []model.Field{model.Text("venue").Searchable()},
 		}
 	}
@@ -590,7 +590,6 @@ func TestPublicSearchHonoursTheTypeSearchToggle(t *testing.T) {
 
 // PostgreSQL stores 1e3 as 1000; the search check must not take that for text
 // of another model.
-
 func TestPublicSearchFindsNumbers(t *testing.T) {
 	f := newFieldsFixture(t).declaring(t, model.Number("seats").Searchable())
 	f.publish(t, f.create(t, event("seats", "en", `{"seats":1e3}`)))

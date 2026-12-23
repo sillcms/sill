@@ -506,6 +506,35 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 	}
 }
 
+// modelTag names the content model the site was last published under. No page
+// carries the tag; its row in purge_generations is the record.
+const modelTag = "model:"
+
+// PublishModelChange publishes the whole site when the content model differs
+// from the one it was last published under. Pages and public API answers cached
+// before, or built into a static site, can hold a field that is admin-only now
+// or an address no type has any more.
+func (s *Store) PublishModelChange(ctx context.Context) error {
+	tag := modelTag + s.model.Manifest().ModelHash
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var current, published bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag = $1),
+			EXISTS (SELECT 1 FROM purge_generations)`, tag).Scan(&current, &published); err != nil || current {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE starts_with(tag, $1)`, modelTag); err != nil {
+			return err
+		}
+		if !published { // A new site has nothing cached.
+			_, err := tx.Exec(ctx, `INSERT INTO purge_generations (tag, generation)
+				SELECT $1, generation FROM purge_generation_state ON CONFLICT (tag) DO NOTHING`, tag)
+			return err
+		}
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site", tag},
+			deploy.Change{Kind: deploy.KindPublish, Summary: "Published the site after a content model change"})
+	})
+}
+
 // fieldsText is the searchable text of stored custom fields.
 func (s *Store) fieldsText(typ string, stored json.RawMessage) (public, adminOnly string) {
 	t, _ := s.model.Type(typ)

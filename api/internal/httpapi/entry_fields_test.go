@@ -34,7 +34,7 @@ func withEvents(t *testing.T) func(*httpapi.Deps) {
 			},
 		},
 		model.Type{
-			Key: "talk", Label: "Talks", Singular: "talk", Plural: "talks", Icon: "mic", ListColumns: []string{"title"},
+			Key: "talk", Label: "Talks", Singular: "talk", Plural: "talks", Icon: "mic", Search: true, ListColumns: []string{"title"},
 			Fields: []model.Field{model.Text("venue"), model.Text("cost_center")},
 		},
 	)

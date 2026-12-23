@@ -2,6 +2,8 @@
 // of Astro APIs so Bun tests can exercise it directly.
 import type { ContentField, ContentType, Entry } from "./cms";
 
+export type FieldSource = Pick<Entry, "fields">;
+
 export type DisplayField = { key: string; label: string; text: string };
 
 type KindValueMap = {
@@ -29,19 +31,19 @@ function declaredField(typeDef: ContentType | undefined, key: string, kind: Cont
   return field && !field.admin_only ? field : undefined;
 }
 
-// Typed accessor for a theme: the kind argument is checked against the
-// manifest entry and decides the returned value's TypeScript type.
-export function fieldValue(entry: Pick<Entry, "fields">, typeDef: ContentType | undefined, key: string, kind: "number"): number | undefined;
-export function fieldValue(entry: Pick<Entry, "fields">, typeDef: ContentType | undefined, key: string, kind: "boolean"): boolean | undefined;
-export function fieldValue(entry: Pick<Entry, "fields">, typeDef: ContentType | undefined, key: string, kind: "multiselect"): string[] | undefined;
-export function fieldValue(entry: Pick<Entry, "fields">, typeDef: ContentType | undefined, key: string, kind: "reference"): string | string[] | undefined;
+// Reads one value, typed by the kind argument, which must match the manifest.
+// Themes use declaredFields (declared-fields.ts), generated on top of this.
+export function fieldValue(entry: FieldSource, typeDef: ContentType | undefined, key: string, kind: "number"): number | undefined;
+export function fieldValue(entry: FieldSource, typeDef: ContentType | undefined, key: string, kind: "boolean"): boolean | undefined;
+export function fieldValue(entry: FieldSource, typeDef: ContentType | undefined, key: string, kind: "multiselect"): string[] | undefined;
+export function fieldValue(entry: FieldSource, typeDef: ContentType | undefined, key: string, kind: "reference"): string | string[] | undefined;
 export function fieldValue(
-  entry: Pick<Entry, "fields">,
+  entry: FieldSource,
   typeDef: ContentType | undefined,
   key: string,
   kind: "text" | "textarea" | "date" | "datetime" | "select" | "url" | "email" | "media",
 ): string | undefined;
-export function fieldValue(entry: Pick<Entry, "fields">, typeDef: ContentType | undefined, key: string, kind: ContentField["kind"]): unknown {
+export function fieldValue(entry: FieldSource, typeDef: ContentType | undefined, key: string, kind: ContentField["kind"]): unknown {
   const field = declaredField(typeDef, key, kind);
   const value = field ? entry.fields?.[key] : undefined;
   if (!field) return undefined;
@@ -54,9 +56,18 @@ export function fieldValue(entry: Pick<Entry, "fields">, typeDef: ContentType | 
 
 function scalarText(value: string | number | boolean, field: ContentField, lang: string): string {
   if (field.kind === "boolean") return value === true ? "Yes" : "No";
-  if (field.kind === "date" && typeof value === "string") return new Intl.DateTimeFormat(lang, { dateStyle: "long" }).format(new Date(`${value}T00:00:00Z`));
-  if (field.kind === "datetime" && typeof value === "string") return new Intl.DateTimeFormat(lang, { dateStyle: "long", timeStyle: "short" }).format(new Date(value));
-  return String(value);
+  if (field.kind === "date") return dateText(value, `${value}T00:00:00Z`, new Intl.DateTimeFormat(lang, { dateStyle: "long", timeZone: "UTC" }));
+  if (field.kind === "datetime") return dateText(value, String(value), new Intl.DateTimeFormat(lang, dateTimeStyle));
+  return field.options?.find((option) => option.value === value)?.label ?? String(value);
+}
+
+// Every visitor gets the same cached page, so a time is shown in UTC and says so.
+const dateTimeStyle = { year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" } as const;
+
+// A value stored before the field was a date may not be one.
+function dateText(value: string | number | boolean, iso: string, format: Intl.DateTimeFormat): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? String(value) : format.format(date);
 }
 
 export function displayValue(value: unknown, field: ContentField, lang: string): string {
@@ -74,10 +85,11 @@ export function displayValue(value: unknown, field: ContentField, lang: string):
 
 // The fields the default rendering lists, in declaration order. Admin-only
 // fields are excluded here as well as by the public API, so a theme that uses
-// this helper cannot accidentally print one.
-export function displayFields(entry: Pick<Entry, "fields">, typeDef: ContentType | undefined, lang: string): DisplayField[] {
+// this helper cannot accidentally print one. A media or reference value is an
+// id, which tells a visitor nothing.
+export function displayFields(entry: FieldSource, typeDef: ContentType | undefined, lang: string): DisplayField[] {
   return (typeDef?.fields ?? [])
-    .filter((field) => !field.admin_only)
+    .filter((field) => !field.admin_only && field.kind !== "media" && field.kind !== "reference")
     .map((field) => ({ key: field.key, label: field.label, text: displayValue(entry.fields?.[field.key], field, lang) }))
     .filter((field) => field.text !== "");
 }

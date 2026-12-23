@@ -26,6 +26,8 @@ const posts = coverIDs.map((coverID, index) => ({
   translations: [],
   terms: [{ taxonomy: "category", slug: "news", lang: "en", name: "News" }],
 }));
+// An entry with the term whose type the model does not declare, so it has no page.
+const pageless = { ...posts[0], id: "00000000-0000-4000-8000-000000000009", type: "retired-type", slug: "ada", title: "Ada without a page", cover: null };
 const home = { ...posts[0], id: "00000000-0000-4000-8000-000000000001", type: "page", slug: "home", title: "Fixture home", cover: null, terms: [] };
 
 function json(res: import("node:http").ServerResponse, data: unknown, status = 200) {
@@ -43,7 +45,7 @@ function mockCMS(): Server {
       const type = url.searchParams.get("type") ?? "";
       return json(res, { data: [home, ...posts].filter((candidate) => !type || candidate.type === type), next_cursor: null, counts: { en: posts.length } });
     }
-    if (path === `${apiPrefix}/terms/category/en/news/entries`) return json(res, { data: posts, next_cursor: null, term, translations: [] });
+    if (path === `${apiPrefix}/terms/category/en/news/entries`) return json(res, { data: [pageless, ...posts], next_cursor: null, term, translations: [] });
     if (path === `${apiPrefix}/terms`) return json(res, { data: [term], next_cursor: null });
     if (path === `${apiPrefix}/redirects`) return json(res, { data: [] });
     return json(res, { error: "not found" }, 404);
@@ -96,11 +98,13 @@ test("the blog list and a term archive carry a media tag for every cover they sh
     stdio: ["ignore", "pipe", "pipe"],
   });
   const tags: Record<string, string[]> = {};
+  const pages: Record<string, string> = {};
   try {
     await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     for (const path of ["/blog/", "/category/news/"]) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`);
       expect(response.status).toBe(200);
+      pages[path] = await response.text();
       tags[path] = (response.headers.get("X-Cache-Tags") ?? "").split(",").map((tag) => tag.trim());
     }
   } finally {
@@ -109,4 +113,6 @@ test("the blog list and a term archive carry a media tag for every cover they sh
   for (const path of ["/blog/", "/category/news/"]) {
     for (const coverID of coverIDs) expect(tags[path]).toContain(`media:${coverID}`);
   }
+  expect(pages["/category/news/"]).toContain("Post 1");
+  expect(pages["/category/news/"]).not.toContain("Ada without a page");
 }, 240_000);

@@ -44,8 +44,8 @@ const untranslatedIn = `NOT EXISTS (SELECT 1 FROM entries t
 	WHERE t.translation_group = entries.translation_group AND t.lang = $1 AND t.status = 'published')`
 
 // ListPublishedKeyset returns one page of published entries in one language,
-// newest first, and whether another page follows it. Empty typ includes posts
-// and pages; a nil cursor starts at the newest entry. With fb, the page also
+// newest first, and whether another page follows it. Empty typ includes every
+// declared type; a nil cursor starts at the newest entry. With fb, the page also
 // holds the default language's entries that lang lacks.
 func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit int, cursor *PublishedCursor, fb Fallback) ([]Entry, bool, error) {
 	if limit <= 0 {
@@ -60,13 +60,13 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
-	langFilter, args := `lang = $1`, []any{lang, typ, publishedAt, id, limit + 1}
+	langFilter, args := `lang = $1`, []any{lang, typ, publishedAt, id, limit + 1, s.model.TypeKeys()}
 	if fb.appliesTo(lang) {
-		langFilter = `(lang = $1 OR (lang = $6 AND type = ANY($7::text[]) AND ` + untranslatedIn + `))`
+		langFilter = `(lang = $1 OR (lang = $7 AND type = ANY($8::text[]) AND ` + untranslatedIn + `))`
 		args = append(args, fb.Lang, fb.Types)
 	}
 	entries, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE status = 'published' AND `+langFilter+` AND ($2 = '' OR type = $2)
+		WHERE status = 'published' AND `+langFilter+` AND (type = $2 OR ($2 = '' AND type = ANY($6::text[])))
 		AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
 		ORDER BY published_at DESC, id DESC
 		LIMIT $5`, args...))

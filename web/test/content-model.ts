@@ -57,6 +57,15 @@ export function textField(key: string, label = key): ContentField {
   return { key, kind: "text", label, required: false, translatable: true, searchable: false, unique: false, admin_only: false };
 }
 
+// modelWithEvent plus talks, which have entries but no pages.
+export function modelWithTalk(fields: ContentField[] = []): ContentModel {
+  const base = modelWithEvent(fields);
+  const talks = base.types
+    .filter((type) => type.key === "event")
+    .map((type) => ({ ...type, key: "talk", label: "Talks", singular: "talk", plural: "talks", url_pattern: "", fields: [] }));
+  return { ...base, types: [...base.types, ...talks] };
+}
+
 // A type declared without URLPattern has entries in the API but no pages of its own.
 export function pagelessTypeModel(): ContentModel {
   const base = modelWithEvent();

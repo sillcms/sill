@@ -103,24 +103,38 @@ func (m *Model) PublicManifest() Manifest {
 	out := Manifest{ModelHash: m.manifest.ModelHash, Types: make([]TypeDef, 0, len(m.manifest.Types))}
 	for _, t := range m.manifest.Types {
 		copyType := t
-		copyType.ListColumns = append([]string{}, t.ListColumns...)
+		copyType.ListColumns = make([]string, 0, len(t.ListColumns))
+		for _, column := range t.ListColumns {
+			if f, ok := t.field(column); !ok || !f.AdminOnly {
+				copyType.ListColumns = append(copyType.ListColumns, column)
+			}
+		}
 		copyType.Fields = make([]FieldDef, 0, len(t.Fields))
 		for _, f := range t.Fields {
-			if f.AdminOnly {
-				continue
+			if !f.AdminOnly {
+				copyType.Fields = append(copyType.Fields, f)
 			}
-			copyType.Fields = append(copyType.Fields, f)
 		}
 		out.Types = append(out.Types, copyType)
 	}
 	return out
 }
 
-// SearchTypeKeys lists the types whose entries public search may return.
+// PageTypeKeys lists the types whose entries have a page on the public site.
+func (m *Model) PageTypeKeys() []string {
+	return m.keysOf(func(t TypeDef) bool { return t.URLPattern != "" })
+}
+
+// SearchTypeKeys lists the types whose entries public search may return. A
+// result links to a page, so a type without pages is not among them.
 func (m *Model) SearchTypeKeys() []string {
+	return m.keysOf(func(t TypeDef) bool { return t.Search && t.URLPattern != "" })
+}
+
+func (m *Model) keysOf(keep func(TypeDef) bool) []string {
 	keys := make([]string, 0, len(m.manifest.Types))
 	for _, t := range m.manifest.Types {
-		if t.Search {
+		if keep(t) {
 			keys = append(keys, t.Key)
 		}
 	}

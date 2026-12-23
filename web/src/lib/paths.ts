@@ -18,10 +18,9 @@ export function contentType(model: ContentModel | undefined, key: string): Conte
   return (model ?? builtinContentModel).types.find((type) => type.key === key);
 }
 
+// Empty for a type without pages and for one the model does not declare.
 function entryPathPattern(model: ContentModel | undefined, key: string): string {
-  const declared = contentType(model, key)?.url_pattern;
-  if (declared !== undefined) return declared;
-  return key === "post" ? "/blog/{slug}" : "/{slug}";
+  return contentType(model, key)?.url_pattern ?? "";
 }
 
 function listPathPattern(model: ContentModel | undefined, key: string): string {

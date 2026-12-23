@@ -224,6 +224,27 @@ func TestPutGetReplaceAndDelete(t *testing.T) {
 	}
 }
 
+func TestPublicMenuLeavesOutEntriesWithoutAPage(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	page := insertEntry(t, pool, "page", "about", "en", "published")
+	// No declared type has the key, as after a type was removed from the model.
+	pageless := insertEntry(t, pool, "retired-type", "ada", "en", "published")
+	if _, err := store.Put(t.Context(), "header", "en", Input{Name: "Header", Items: []Item{
+		{Label: "Ada", EntryID: entryPtr(pageless)},
+		{Label: "About", EntryID: entryPtr(page)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	public, err := store.Public(t.Context(), "header", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(public.Items) != 1 || public.Items[0].Href != "/about/" {
+		t.Errorf("public items = %+v, want only the page: the other entry has no address", public.Items)
+	}
+}
+
 func TestPublicTreeHidesUnpublishedEntriesAndResolvesHrefs(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}

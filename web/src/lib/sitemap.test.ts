@@ -101,7 +101,7 @@ test("languageSitemapXml includes a declared type's entries and list at its URL 
   expect(xml).toContain("<loc>https://example.test/events/</loc>");
   expect(xml).toContain("<loc>https://example.test/events/launch/</loc>");
   expect(xml).toContain("<lastmod>2026-02-01T00:00:00Z</lastmod>");
-  expect(languageSitemapCacheTags([event], [langs[0]!], "en", [], model)).toContain("list:event:en");
+  expect(languageSitemapCacheTags([event], langs.slice(0, 1), "en", [], model)).toContain("list:event:en");
 });
 
 test("sitemapIndexXml escapes sitemap locations", () => {

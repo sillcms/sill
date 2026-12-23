@@ -30,12 +30,10 @@ if (preview.state === "forbidden") Astro.response.status = 403;
 const theme = getTheme();
 const ThemeLayout = theme.Layout;
 const entry = preview.state === "ok" ? await withGlobals(preview.entry, Astro.locals) : undefined;
-const EntryTemplate = ((entry && themeTemplate(theme.meta.key, entryTemplateContext(entry))?.component) ?? theme.Entry) as ThemeComponent<EntryProps>;
+const templateFor = (item: EntryProps["entry"]) => themeTemplate(theme.meta.key, entryTemplateContext(item))?.component ?? theme.Entry;
+const EntryTemplate = entry ? templateFor(entry) : theme.Entry;
 const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
 const releaseEntries = preview.state === "ok" ? await Promise.all((preview.releaseEntries ?? []).map((item) => withGlobals(item, Astro.locals))) : [];
-const templateFor = (item: EntryProps["entry"]) =>
-  themeTemplate(theme.meta.key, entryTemplateContext(item))
-    ?.component ?? theme.Entry;
 const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code ?? "en";
 ---
 {entry && releaseEntries.length > 1 ? (

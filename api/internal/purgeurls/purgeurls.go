@@ -176,14 +176,10 @@ func expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 		x.add(siteFiles...)
 	}
 	feedLangs := []string{}
-	termLangs := []string{}
 	for _, typ := range x.model.Manifest().Types {
 		for _, code := range listLangs[typ.Key] {
 			if typ.Key != "page" && !slices.Contains(feedLangs, code) {
 				feedLangs = append(feedLangs, code)
-			}
-			if !slices.Contains(termLangs, code) {
-				termLangs = append(termLangs, code)
 			}
 			x.typeArchive(typ.Key, code)
 			// Languages that show the default language's entries list them too.
@@ -197,7 +193,7 @@ func expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	for _, code := range feedLangs {
 		x.add(redirects.FeedPath(code))
 	}
-	if err := x.terms(ctx, nil, termLangs); err != nil {
+	if err := x.terms(ctx, nil, listLangs["post"]); err != nil {
 		return nil, err
 	}
 	if err := x.entries(ctx, nil, nil, nil, fullLangs); err != nil {

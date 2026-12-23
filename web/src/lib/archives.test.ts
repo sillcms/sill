@@ -1,6 +1,7 @@
 // The Go side of this contract is TestArchiveCollisionsMatchWebCases in
 // api/internal/importer/archive_contract_test.go.
 import { expect, test } from "bun:test";
+import { modelWithTalk } from "../../test/content-model";
 import cases from "../../test/site-paths.json";
 import { firstPageLines } from "../pages/_redirects";
 import { staticTermPages, staticTypeArchivePages, type ListedTerm } from "./archives";
@@ -63,4 +64,11 @@ test("every archive kind and taxonomy has a listed case", () => {
   for (const taxonomy of Object.keys(taxonomies)) {
     expect(resolved.some((r) => r.kind === "term" && r.taxonomy === taxonomy), `no case for ${taxonomy}: ${advice}`).toBe(true);
   }
+});
+
+test("a static build writes list pages for every type that has pages, and none for a type without", () => {
+  const listed = (type: string, count: number): ListedEntry[] => Array.from({ length: count }, (_, i) => ({ type, lang: "en", translation_group: `${type}-${i}` }));
+  const english = langs.filter((lang) => lang.code === "en");
+  const pages = staticTypeArchivePages([...listed("event", 11), ...listed("talk", 11)], english, undefined, modelWithTalk());
+  expect(pages.map(({ path }) => path)).toEqual(["/blog/", "/events/", "/events/page/2/"]);
 });

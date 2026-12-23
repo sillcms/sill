@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { modelWithEvent, pagelessTypeModel } from "../../test/content-model";
 import type { Entry, Language } from "./cms";
-import { feedCacheTags, feedPosts, rssXml } from "./feed";
+import { feedCacheTags, feedPosts, feedTypes, rssXml } from "./feed";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -111,4 +111,10 @@ test("rssXml leaves out entries of a type without pages of its own", () => {
   expect(xml).not.toContain("meetup");
   expect(xml).not.toContain("<item>");
   expect(xml).not.toContain("<link>https://example.test/</link>");
+});
+
+test("a feed reads every type with pages but the page type", () => {
+  expect(feedTypes()).toEqual(["post"]);
+  expect(feedTypes(modelWithEvent())).toEqual(["post", "event"]);
+  expect(feedTypes(pagelessTypeModel())).toEqual(["post"]);
 });

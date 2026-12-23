@@ -102,12 +102,11 @@ export function llmsText(
 
   for (const lang of langs) {
     lines.push("", `## ${escapeMarkdownInline(languageName(lang.code))}`, "");
-    const pages = entries.filter((entry) => entry.lang === lang.code && entry.type === "page");
-    const posts = entries
-      .filter((entry) => entry.lang === lang.code && entry.type !== "page")
-      .sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""))
-      .slice(0, 50);
-    for (const entry of [...pages, ...posts]) {
+    const ofType = (key: string) => entries.filter((entry) => entry.lang === lang.code && entry.type === key);
+    const newest = (model ?? builtinContentModel).types
+      .filter((type) => type.key !== "page")
+      .flatMap((type) => ofType(type.key).sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? "")).slice(0, 50));
+    for (const entry of [...ofType("page"), ...newest]) {
       const line = entryMirrorLine(entry, langs, site, settings, model);
       if (line) lines.push(line);
     }

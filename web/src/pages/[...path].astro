@@ -127,6 +127,8 @@ if (resolution.kind === "search") {
     ? (staticProps.archive ?? null)
     : await termArchive(wanted.taxonomy, wanted.lang, wanted.slug, PAGE_SIZE, pageOffset(wanted.page));
   if (!archive || !pageExists(wanted.page, archive.term.count ?? 0)) missing = true;
+  // An entry of a type without pages can carry a term, but has nowhere to link to.
+  if (archive) archive = { ...archive, entries: archive.entries.filter((item) => entryPath(item, langs, settings, model) !== "") };
 } else if (resolution.kind === "redirect") {
   return Astro.redirect(resolution.location, 301);
 }
@@ -202,6 +204,8 @@ const listUrl = listBase ? absolute(pagedPath(listBase, listPage)) : "";
 const pageSuffix = listPage > 1 ? ` (page ${listPage})` : "";
 const archiveType = resolution.kind === "archive" ? model.types.find((type) => type.key === resolution.type) : undefined;
 const archiveLabel = resolution.kind === "archive" ? (resolution.type === "post" ? "Blog" : archiveType?.label ?? resolution.type) : "";
+// Posts keep each theme's own words for an empty blog.
+const archiveEmpty = archiveType && archiveType.key !== "post" ? { empty: `No ${archiveType.plural} have been published yet.` } : {};
 const typeArchiveAlternates = resolution.kind === "archive" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
 const archiveRobotsContent = archive ? archiveRobots(archive.term, settings.seo_templates, archive.entries.length === 0) : "";
 const archiveLinks = archive ? archiveAlternates(archive, langs, listPage, settings.seo_templates) : [];
@@ -261,13 +265,13 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
   </ThemeLayout>
 ) : resolution.kind === "archive" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
-    <title slot="head">{archiveType?.label ?? "Blog"}{pageSuffix}</title>
+    <title slot="head">{archiveLabel}{pageSuffix}</title>
     {archiveDescription && <meta slot="head" name="description" content={archiveDescription} />}
     <link slot="head" rel="canonical" href={listUrl} />
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}
     {typeArchiveAlternates.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
-    <TypeArchiveTemplate posts={posts} langs={langs} settings={settings} model={model} lang={resolution.lang} eyebrow={archiveLabel} title={archiveLabel} prev={listNav.prev} next={listNav.next} />
+    <TypeArchiveTemplate posts={posts} langs={langs} settings={settings} model={model} lang={resolution.lang} eyebrow={archiveLabel} title={archiveLabel} {...archiveEmpty} typeDef={archiveType} prev={listNav.prev} next={listNav.next} />
   </ThemeLayout>
 ) : (
   <NotFoundTemplate langs={langs} settings={settings} />

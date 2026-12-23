@@ -160,8 +160,8 @@ func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.
 			return Entry{}, nil, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
 	}
-	if redirects.EntryPathReserved(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs) {
-		return Entry{}, nil, ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
+	if redirects.EntryPathReservedForModel(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs, s.model) {
+		return Entry{}, nil, ValidationError{Msg: "slug would take over a content list or a language home page", Field: "slug"}
 	}
 	in.fill(Entry{})
 	var dropped []string

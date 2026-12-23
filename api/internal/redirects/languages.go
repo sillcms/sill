@@ -3,13 +3,27 @@ package redirects
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/model"
 )
+
+// ContentTypePrefix reports whether prefix is the first path segment of a
+// declared type's pages, such as "events" for /events/{slug}.
+func ContentTypePrefix(prefix string) bool {
+	return contentTypePrefix(prefix, declaredPathModel())
+}
+
+func contentTypePrefix(prefix string, m *model.Model) bool {
+	return slices.ContainsFunc(m.Manifest().Types, func(t model.TypeDef) bool {
+		return strings.HasPrefix(t.ListPath(), "/"+prefix+"/")
+	})
+}
 
 // ArchivePageSize must match PAGE_SIZE in web/src/lib/pagination.ts.
 const ArchivePageSize = 10
@@ -24,7 +38,7 @@ func LockAddressesTx(ctx context.Context, tx pgx.Tx) error {
 }
 
 // addressMove is one public address a language change moves, owned by the
-// entry or term served there, or by neither for a language home or blog index.
+// entry or term served there, or by neither for a language home or list page.
 type addressMove struct {
 	from, to        string
 	entryID, termID *uuid.UUID
@@ -94,16 +108,20 @@ func archiveMoves(from, to string, published int64, termID *uuid.UUID) []address
 // RecordLanguageMoveTx updates redirects for a change from the active
 // languages before to those after. A language that starts serving a home no
 // language served before drops redirects that would shadow it: at its home and
-// blog pages, and every entry or term redirect under its prefix. Every language
+// list pages, and every entry or term redirect under its prefix. Every language
 // active on both sides whose URL prefix differs gets permanent redirects from
-// its old home, blog pages, published entries and term archive pages to their
+// its old home, list pages, published entries and term archive pages to their
 // new addresses, the markdown mirrors of the home and entries included. An old address the change hands to another language is left
-// to that language, and so are the old home and blog pages when another
+// to that language, and so are the old home and list pages when another
 // language now serves that home. Redirects at every address content moves to
 // are removed, an address handed from one language to another included, and
 // redirects pointing at a moved address follow it. A move that would still
 // leave a redirect loop through a moved address fails with a ValidationError.
 func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Language) error {
+	return recordLanguageMoveTx(ctx, tx, before, after, declaredPathModel())
+}
+
+func recordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Language, m *model.Model) error {
 	b := &pgx.Batch{}
 	oldHomes := map[string]bool{}
 	for _, l := range before {
@@ -114,10 +132,10 @@ func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 		home := homePath(l.Code, after)
 		newHomes[home] = l.Code
 		if !oldHomes[home] {
-			b.Queue(`DELETE FROM redirects WHERE source_path = $1 OR source_path = $2 OR source_path = $1 || 'blog/'
-				OR left(source_path, length($1) + 10) = $1 || 'blog/page/'
+			b.Queue(`DELETE FROM redirects WHERE source_path = $1 OR source_path = $2 OR source_path = ANY($3::text[])
+				OR EXISTS (SELECT 1 FROM unnest($3::text[]) AS list(path) WHERE starts_with(source_path, list.path || 'page/'))
 				OR (left(source_path, length($1)) = $1 AND (entry_id IS NOT NULL OR term_id IS NOT NULL))`,
-				home, MarkdownMirrorPath(home))
+				home, MarkdownMirrorPath(home), entryListPaths(l.Code, after, m))
 		}
 	}
 
@@ -132,7 +150,7 @@ func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 	var moves []addressMove
 	if len(changed) > 0 {
 		var err error
-		if moves, err = languageMoves(ctx, tx, changed, before, after, newHomes); err != nil {
+		if moves, err = languageMoves(ctx, tx, changed, before, after, newHomes, m); err != nil {
 			return err
 		}
 		patterns, err := patternTableTx(ctx, tx)
@@ -180,17 +198,17 @@ func checkMovesLoopFree(ctx context.Context, tx pgx.Tx, moves []addressMove) err
 	return nil
 }
 
-func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, after []Language, newHomes map[string]string) ([]addressMove, error) {
-	posts := map[string]int64{}
-	rows, err := tx.Query(ctx, `SELECT lang, count(*)::bigint FROM entries
-		WHERE status = 'published' AND type = 'post' AND lang = ANY($1) GROUP BY lang`, changed)
+func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, after []Language, newHomes map[string]string, m *model.Model) ([]addressMove, error) {
+	published := map[[2]string]int64{}
+	rows, err := tx.Query(ctx, `SELECT type, lang, count(*)::bigint FROM entries
+		WHERE status = 'published' AND lang = ANY($1) GROUP BY type, lang`, changed)
 	if err != nil {
 		return nil, err
 	}
-	var lang string
+	var typ, lang string
 	var count int64
-	if _, err := pgx.ForEachRow(rows, []any{&lang, &count}, func() error {
-		posts[lang] = count
+	if _, err := pgx.ForEachRow(rows, []any{&typ, &lang, &count}, func() error {
+		published[[2]string{typ, lang}] = count
 		return nil
 	}); err != nil {
 		return nil, err
@@ -202,7 +220,11 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 			continue
 		}
 		moves = append(moves, withMirror(addressMove{from: from, to: to})...)
-		moves = append(moves, archiveMoves(from+"blog/", to+"blog/", posts[code], nil)...)
+		for _, t := range m.Manifest().Types {
+			if list := EntryListPathForModel(t.Key, code, before, m); list != "" {
+				moves = append(moves, archiveMoves(list, EntryListPathForModel(t.Key, code, after, m), published[[2]string{t.Key, code}], nil)...)
+			}
+		}
 	}
 
 	rows, err = tx.Query(ctx, `SELECT id, type, slug, lang FROM entries
@@ -213,9 +235,9 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 	var id uuid.UUID
 	var e EntryRef
 	if _, err := pgx.ForEachRow(rows, []any{&id, &e.Type, &e.Slug, &e.Lang}, func() error {
-		if !EntryPathReserved(e, before) {
+		if from := EntryPathForModel(e, before, m); from != "" && !EntryPathReservedForModel(e, before, m) {
 			entryID := id
-			moves = append(moves, withMirror(addressMove{from: EntryPath(e, before), to: EntryPath(e, after), entryID: &entryID})...)
+			moves = append(moves, withMirror(addressMove{from: from, to: EntryPathForModel(e, after, m), entryID: &entryID})...)
 		}
 		return nil
 	}); err != nil {
