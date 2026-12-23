@@ -100,6 +100,11 @@ type PublishEvent struct {
 	// batch that did not come from a named change.
 	ActorID *uuid.UUID
 	Summary string
+	// jobID is the River job that runs the batch and lastChange the id of the
+	// newest pending change in it, so a publisher can tell a retried batch from
+	// a new one. jobID is zero outside a job.
+	jobID      int64
+	lastChange int64
 	// static is the render mode the worker read once for this run, so the
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
@@ -420,6 +425,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	event := PublishEvent{
 		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
 		ActorID: run.actorID, Summary: run.summary, static: mode, report: report,
+	}
+	if job.JobRow != nil {
+		event.jobID = job.ID
+	}
+	if n := len(run.changes); n != 0 {
+		event.lastChange = run.changes[n-1].id
 	}
 	notifyDeploy(ctx, w.pool, run.id, "running")
 

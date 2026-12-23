@@ -14,6 +14,7 @@ const (
 	ReasonBuildFailed   = "The site build failed."
 	ReasonBuildTimedOut = "The site build took longer than the build timeout."
 	ReasonHookFailed    = "The deploy hook failed."
+	ReasonHookDisabled  = "The deploy hook was turned off before it ran."
 	ReasonCDNFailed     = "The CDN purge failed."
 	ReasonOther         = "The deploy failed; the server log has the details."
 )

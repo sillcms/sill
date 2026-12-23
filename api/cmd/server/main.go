@@ -158,6 +158,7 @@ func main() {
 			// Email jobs use the default queue.
 			river.QueueDefault: {MaxWorkers: 2},
 			"deploy":           {MaxWorkers: 1},
+			deploy.HookQueue:   {MaxWorkers: 1},
 			scheduler.Queue:    {MaxWorkers: 1},
 			"webhooks":         {MaxWorkers: 4},
 			exports.Queue:      {MaxWorkers: 1},

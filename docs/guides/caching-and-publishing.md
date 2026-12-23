@@ -175,7 +175,11 @@ When the debounce settles, the worker atomically drains all pending tags and run
 Deploy hooks are configured separately as `DEPLOY_HOOKS=name=url,...`; the legacy single
 `DEPLOY_HOOK_URL` is the hook named `default`. An enabled hook whose admin setting is `publish`
 runs in that publish. Each run is its own retrying job, POSTs the same JSON body (`event`,
-`reason`, `changed_at` and `tags`) and appears in deploy history as kind `hook`. `webhook` remains
+`reason`, `changed_at` and `tags`) and appears in deploy history as kind `hook`. Hooks have a job queue
+of their own, so a slow hook does not hold up cache purges. When another driver fails and the publish
+runs again, a hook that already has a delivery for the same changes is not called a second time,
+unless that delivery failed for good. A hook turned off after its run was queued is not called; its
+run ends as `failed` with that reason. `webhook` remains
 accepted in `PUBLISHERS` so existing configurations start, but hook delivery no longer depends on
 it; new configurations can omit it.
 

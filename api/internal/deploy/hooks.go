@@ -163,25 +163,28 @@ func (s *HookStore) Run(ctx context.Context, name string, actorID *uuid.UUID) er
 	if !s.configured(name) {
 		return ErrHookNotFound
 	}
-	settings, err := s.readSettings(ctx, []string{name})
-	if err != nil {
-		return err
-	}
-	state := hookSettings{enabled: true, runs: HookRunsPublish}
-	if row, ok := settings[name]; ok {
-		state = row
-	}
-	if !state.enabled {
-		return ErrHookDisabled
-	}
-	return s.enqueue(ctx, hookEnqueue{
-		name: name, reason: "manual", changedAt: time.Now(),
-		actorID: actorID, summary: "Ran the " + name + " deploy hook",
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The share lock waits for a change to the setting that has not
+		// committed yet, so a run is never queued for a hook being turned off.
+		enabled := true
+		err := tx.QueryRow(ctx, `SELECT enabled FROM deploy_hook_settings WHERE name = $1 FOR SHARE`, name).Scan(&enabled)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read deploy hook %s setting: %w", name, err)
+		}
+		if !enabled {
+			return ErrHookDisabled
+		}
+		return s.insertRunAndJob(ctx, tx, hookEnqueue{
+			name: name, reason: "manual", changedAt: time.Now(),
+			actorID: actorID, summary: "Ran the " + name + " deploy hook",
+		})
 	})
 }
 
 // Publish queues every enabled publish hook for one content publish. Hook
-// rows and jobs commit together.
+// rows and jobs commit together. When another publisher failed and River runs
+// the publish again, a hook that already has a delivery of the same batch is
+// skipped: that delivery retries as a job of its own.
 func (s *HookStore) Publish(ctx context.Context, event PublishEvent) error {
 	if event.PathsOnly() || len(s.order) == 0 {
 		return nil
@@ -205,15 +208,45 @@ func (s *HookStore) Publish(ctx context.Context, event PublishEvent) error {
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, name := range names {
+			queued, err := hookBatchQueued(ctx, tx, name, event)
+			if err != nil {
+				return err
+			}
+			if queued {
+				continue
+			}
 			if err := s.insertRunAndJob(ctx, tx, hookEnqueue{
 				name: name, reason: event.Reason, tags: event.Tags, changedAt: event.ChangedAt,
 				actorID: event.ActorID, summary: event.Summary,
+				publishJob: event.jobID, lastChange: event.lastChange,
 			}); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// hookBatchQueued reports whether an earlier attempt of event's publish job
+// queued a delivery that already covers everything the batch holds. A delivery
+// that failed for good does not count, so a publish that runs again calls the
+// hook again.
+func hookBatchQueued(ctx context.Context, tx pgx.Tx, name string, event PublishEvent) (bool, error) {
+	if event.jobID == 0 {
+		return false, nil
+	}
+	var queued bool
+	// A batch without tags has no change time of its own, only the attempt's.
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job
+		WHERE kind = $1 AND state <> 'discarded' AND args->>'name' = $2
+		AND (args->>'publish_job')::bigint = $3
+		AND COALESCE((args->>'last_change')::bigint, 0) >= $4
+		AND ($5 OR (args->>'changed_at')::timestamptz >= $6))`,
+		HookArgs{}.Kind(), name, event.jobID, event.lastChange, len(event.Tags) == 0, event.ChangedAt).Scan(&queued)
+	if err != nil {
+		return false, fmt.Errorf("check queued deploy hook %s: %w", name, err)
+	}
+	return queued, nil
 }
 
 func (s *HookStore) configured(name string) bool {
@@ -278,15 +311,9 @@ type hookEnqueue struct {
 	// history row.
 	actorID *uuid.UUID
 	summary string
-}
-
-func (s *HookStore) enqueue(ctx context.Context, in hookEnqueue) error {
-	if s.client == nil {
-		return errors.New("deploy hook queue is not configured")
-	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.insertRunAndJob(ctx, tx, in)
-	})
+	// publishJob and lastChange identify the batch of an automatic delivery.
+	publishJob int64
+	lastChange int64
 }
 
 func (s *HookStore) insertRunAndJob(ctx context.Context, tx pgx.Tx, in hookEnqueue) error {
@@ -306,6 +333,7 @@ func (s *HookStore) insertRunAndJob(ctx context.Context, tx pgx.Tx, in hookEnque
 	}
 	_, err = s.client.InsertTx(ctx, tx, HookArgs{
 		RunID: runID, Name: in.name, Reason: in.reason, Tags: uniqueTags(in.tags), ChangedAt: changedAt,
+		PublishJob: in.publishJob, LastChange: in.lastChange,
 	}, nil)
 	if err != nil {
 		return fmt.Errorf("queue deploy hook %s run: %w", in.name, err)
@@ -321,12 +349,21 @@ type HookArgs struct {
 	Reason    string    `json:"reason"`
 	Tags      []string  `json:"tags,omitempty"`
 	ChangedAt time.Time `json:"changed_at"`
+	// PublishJob is the static_deploy job that queued the delivery and
+	// LastChange the newest pending change in its batch; both are zero for a
+	// manual run.
+	PublishJob int64 `json:"publish_job,omitempty"`
+	LastChange int64 `json:"last_change,omitempty"`
 }
+
+// HookQueue is the River queue of hook deliveries. It is separate from the
+// deploy queue, so a slow hook never holds up a cache purge.
+const HookQueue = "deploy_hooks"
 
 func (HookArgs) Kind() string { return "deploy_hook" }
 
 func (HookArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: "deploy", MaxAttempts: 3}
+	return river.InsertOpts{Queue: HookQueue, MaxAttempts: 3}
 }
 
 // HookWorker POSTs one configured hook. Its client has no address restrictions
@@ -366,26 +403,36 @@ func (w *HookWorker) NextRetry(job *river.Job[HookArgs]) time.Time {
 }
 
 func (w *HookWorker) Work(ctx context.Context, job *river.Job[HookArgs]) error {
+	// Outcomes are written on a context that survives job cancellation, so a
+	// shutdown right after the POST still records what happened.
+	done := context.WithoutCancel(ctx)
+	// fail closes the row on the last attempt; before it, the retry goes on
+	// with the same row.
+	fail := func(cause error, httpStatus *int) error {
+		if job.Attempt < job.MaxAttempts {
+			return cause
+		}
+		finishErr := w.finishWithin(done, job.Args.RunID, "failed", ReasonHookFailed, httpStatus)
+		slog.ErrorContext(ctx, "deploy hook failed", "event", "deploy.hook_failed", "deploy_id", job.Args.RunID, "hook", job.Args.Name, "err", cause)
+		return errors.Join(cause, finishErr)
+	}
 	tag, err := w.pool.Exec(ctx, `UPDATE deploys SET started_at = CASE WHEN $2 THEN now() ELSE started_at END, hook_http_status = NULL WHERE id = $1`, job.Args.RunID, job.Attempt == 1)
 	if err != nil {
-		return fmt.Errorf("start deploy hook run %d: %w", job.Args.RunID, err)
+		return fail(fmt.Errorf("start deploy hook run %d: %w", job.Args.RunID, err), nil)
 	}
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	// Outcomes are written on a context that survives job cancellation, so a
-	// shutdown right after the POST still records what happened.
-	done := context.WithoutCancel(ctx)
 	hook, ok := w.hooks[job.Args.Name]
 	if !ok {
-		return w.finishWithin(done, job.Args.RunID, "failed", nil)
+		return w.finishWithin(done, job.Args.RunID, "failed", ReasonHookFailed, nil)
 	}
 	enabled, err := w.enabled(ctx, job.Args.Name)
 	if err != nil {
-		return err
+		return fail(err, nil)
 	}
 	if !enabled {
-		return w.finishWithin(done, job.Args.RunID, "failed", nil)
+		return w.finishWithin(done, job.Args.RunID, "failed", ReasonHookDisabled, nil)
 	}
 
 	statusCode, sendErr := w.send(ctx, hook, job.Args)
@@ -393,19 +440,14 @@ func (w *HookWorker) Work(ctx context.Context, job *river.Job[HookArgs]) error {
 	if statusCode != 0 {
 		status = &statusCode
 	}
-	if sendErr == nil {
-		if err := w.finishWithin(done, job.Args.RunID, "succeeded", status); err != nil {
-			return err
-		}
-		slog.InfoContext(ctx, "deploy hook succeeded", "event", "deploy.hook_succeeded", "deploy_id", job.Args.RunID, "hook", job.Args.Name)
-		return nil
+	if sendErr != nil {
+		return fail(sendErr, status)
 	}
-	if job.Attempt < job.MaxAttempts {
-		return sendErr
+	if err := w.finishWithin(done, job.Args.RunID, "succeeded", "", status); err != nil {
+		return err
 	}
-	finishErr := w.finishWithin(done, job.Args.RunID, "failed", status)
-	slog.ErrorContext(ctx, "deploy hook failed", "event", "deploy.hook_failed", "deploy_id", job.Args.RunID, "hook", job.Args.Name, "err", sendErr)
-	return errors.Join(sendErr, finishErr)
+	slog.InfoContext(ctx, "deploy hook succeeded", "event", "deploy.hook_succeeded", "deploy_id", job.Args.RunID, "hook", job.Args.Name)
+	return nil
 }
 
 // enabled reports whether the hook is still switched on. A hook with no
@@ -423,19 +465,15 @@ func (w *HookWorker) enabled(ctx context.Context, name string) (bool, error) {
 }
 
 // finishWithin records an outcome under its own deadline.
-func (w *HookWorker) finishWithin(ctx context.Context, runID int64, statusText string, httpStatus *int) error {
+func (w *HookWorker) finishWithin(ctx context.Context, runID int64, statusText, reason string, httpStatus *int) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return w.finish(ctx, runID, statusText, httpStatus)
+	return w.finish(ctx, runID, statusText, reason, httpStatus)
 }
 
-func (w *HookWorker) finish(ctx context.Context, runID int64, statusText string, httpStatus *int) error {
-	detail, reason := "", ""
-	if statusText == "failed" {
-		detail, reason = ReasonHookFailed, ReasonHookFailed
-	}
-	_, err := w.pool.Exec(ctx, `UPDATE deploys SET status = $2, detail = $3, finished_at = now(), failure_reason = $4, hook_http_status = $5 WHERE id = $1`,
-		runID, statusText, detail, reason, httpStatus)
+func (w *HookWorker) finish(ctx context.Context, runID int64, statusText, reason string, httpStatus *int) error {
+	_, err := w.pool.Exec(ctx, `UPDATE deploys SET status = $2, detail = $3, finished_at = now(), failure_reason = $3, hook_http_status = $4 WHERE id = $1`,
+		runID, statusText, reason, httpStatus)
 	if err != nil {
 		return fmt.Errorf("finish deploy hook run %d: %w", runID, err)
 	}
