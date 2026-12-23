@@ -241,6 +241,23 @@ func TestBulkTranslate(t *testing.T) {
 	requireValidationError(t, err)
 }
 
+// A term stored before the seo limit is not copied to more languages.
+func TestBulkTranslateRefusesATermOverTheSEOLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	addLanguage(t, pool, "de")
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	source := createTerm(t, store, validInput(uniqueSlug("large"), "en"))
+	if _, err := pool.Exec(ctx, `UPDATE terms SET seo = jsonb_build_object('x', repeat('a', $2)) WHERE id = $1`, source.ID, content.MaxSEOBytes); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.BulkTranslate(ctx, []uuid.UUID{source.ID}, "de")
+	var invalid terms.ValidationError
+	if !errors.As(err, &invalid) || invalid.Field != "seo" {
+		t.Fatalf("bulk translate = %v, want the seo size refusal", err)
+	}
+}
+
 func TestBulkTranslateReparentsExistingTranslations(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()

@@ -273,6 +273,9 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 			if exists {
 				continue
 			}
+			if err := checkSEOSize(src.SEO); err != nil {
+				return nil, err
+			}
 			id, err := db.NewID()
 			if err != nil {
 				return nil, err
