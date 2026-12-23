@@ -326,7 +326,7 @@ func imageBlockV1(b map[string]any) *blockProblem {
 // imageProblem checks an image object, either an image block or a gallery item.
 func imageProblem(img map[string]any, at string) *blockProblem {
 	src, ok := img["src"].(string)
-	if !ok || !validImageSrc(src) {
+	if !ok || !ValidImageSrc(src) {
 		return &blockProblem{at + ".src", "image src must be a /media/ path"}
 	}
 	alt, ok := img["alt"].(string)
@@ -472,8 +472,10 @@ func buttonBlockV1(b map[string]any) *blockProblem {
 	return nil
 }
 
-// The renderer only resizes images from the media origin, so other hosts would not render.
-func validImageSrc(src string) bool {
+// ValidImageSrc reports whether src may be an image's address: a path under
+// /media/. The renderer only resizes images from the media origin, so other
+// hosts would not render.
+func ValidImageSrc(src string) bool {
 	if !strings.HasPrefix(src, "/media/") || strings.ContainsAny(src, "?#%\\") {
 		return false
 	}

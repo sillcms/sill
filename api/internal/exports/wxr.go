@@ -335,6 +335,50 @@ type ptImage struct {
 	Decorative bool    `json:"decorative"`
 }
 
+// ptKeys are the keys ptBlock and the values inside it read.
+var ptKeys = map[string]bool{
+	"_type": true, "_key": true, "style": true, "listItem": true, "children": true, "marks": true,
+	"markDefs": true, "images": true, "src": true, "alt": true, "caption": true, "width": true,
+	"height": true, "decorative": true, "url": true, "title": true, "text": true, "href": true,
+	"code": true, "headerRow": true, "rows": true, "cells": true,
+}
+
+// decodeBlocks decodes a body keeping only the exact keys in ptKeys.
+// encoding/json alone also matches a key in any letter case, which the body
+// rules do not check.
+func decodeBlocks(raw json.RawMessage) ([]ptBlock, error) {
+	var stored any
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return nil, err
+	}
+	exact, err := json.Marshal(exactKeys(stored))
+	if err != nil {
+		return nil, err
+	}
+	var blocks []ptBlock
+	err = json.Unmarshal(exact, &blocks)
+	return blocks, err
+}
+
+// exactKeys deletes, at every depth of v, the object keys not in ptKeys.
+func exactKeys(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if ptKeys[key] {
+				v[key] = exactKeys(value)
+			} else {
+				delete(v, key)
+			}
+		}
+	case []any:
+		for i := range v {
+			v[i] = exactKeys(v[i])
+		}
+	}
+	return v
+}
+
 var (
 	ptDecorators = map[string]string{"strong": "strong", "em": "em", "code": "code", "underline": "u"}
 	ptStyles     = map[string]string{"normal": "p", "h2": "h2", "h3": "h3", "h4": "h4", "blockquote": "blockquote"}
@@ -344,8 +388,8 @@ var (
 // does, plus the block types the site draws with its own components. Image
 // sources become absolute so an importer can fetch them from site.
 func bodyHTML(raw json.RawMessage, site string) string {
-	var blocks []ptBlock
-	if err := json.Unmarshal(raw, &blocks); err != nil {
+	blocks, err := decodeBlocks(raw)
+	if err != nil {
 		return ""
 	}
 	var b strings.Builder
@@ -463,11 +507,11 @@ func figureHTML(b *strings.Builder, images []ptImage, caption, site string) {
 }
 
 func imageHTML(b *strings.Builder, img ptImage, site string) {
-	src := img.Src
-	if strings.HasPrefix(src, "/media/") {
-		src = site + src
+	// A body stored before the body rules may hold any address.
+	if !content.ValidImageSrc(img.Src) {
+		return
 	}
-	b.WriteString(`<img src="` + html.EscapeString(src) + `" alt="` + html.EscapeString(img.Alt) +
+	b.WriteString(`<img src="` + html.EscapeString(site+img.Src) + `" alt="` + html.EscapeString(img.Alt) +
 		`" width="` + strconv.FormatFloat(img.Width, 'f', -1, 64) + `" height="` + strconv.FormatFloat(img.Height, 'f', -1, 64) + `">`)
 }
 

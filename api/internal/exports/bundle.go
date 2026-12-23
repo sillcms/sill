@@ -190,8 +190,7 @@ func mediaKeys(e content.Entry, site string) []string {
 			keys = append(keys, key)
 		}
 	}
-	var blocks []ptBlock
-	if err := json.Unmarshal(e.Body, &blocks); err == nil {
+	if blocks, err := decodeBlocks(e.Body); err == nil {
 		for _, bl := range blocks {
 			switch bl.Type {
 			case "image":

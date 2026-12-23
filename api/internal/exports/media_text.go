@@ -73,8 +73,8 @@ func (w *Worker) defaultLanguages(ctx context.Context) (map[string]bool, error) 
 }
 
 func bodyImageKeys(raw json.RawMessage, site string) []string {
-	var blocks []ptBlock
-	if err := json.Unmarshal(raw, &blocks); err != nil {
+	blocks, err := decodeBlocks(raw)
+	if err != nil {
 		return nil
 	}
 	var keys []string
