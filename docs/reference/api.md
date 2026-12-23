@@ -66,7 +66,7 @@ Send uploads unencoded: one with a `Content-Encoding` header, even an empty one,
 
 An upload is authorized before its body is read, so a caller who may not upload gets the 401 or 403 at once. When most of a refused body is still unsent, the server closes the connection after its answer. A request must arrive within 60 seconds; an allowed upload gets longer, enough for a full-size file at 32 KiB a second.
 
-An entry or term stored before these limits existed still loads, and a published entry stays published. Saving it needs a smaller `body` and `seo`.
+An entry or term that was stored over a limit before the limit existed still loads, and a published entry stays published. Only its next save needs the smaller `body` or `seo`.
 
 ## Rate limits
 
