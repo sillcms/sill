@@ -1,6 +1,9 @@
 package media
 
-import "encoding/binary"
+import (
+	"bytes"
+	"encoding/binary"
+)
 
 // checkAVIF reads every image spatial extent (ispe) property of an AVIF file.
 // Decoders size their buffers from these, and a grid image or auxiliary image
@@ -50,12 +53,17 @@ func checkAVIF(data []byte) error {
 // avifHasMetadata reports whether an item information box declares embedded
 // metadata. Exif is a typed item; XMP and other out-of-band data are MIME
 // items, so every MIME item is refused rather than trying to judge its bytes.
+// A damaged box is malformed, because the entries after it cannot be read.
 func avifHasMetadata(children []byte) (has bool, malformed bool) {
-	for kind, payload := range isoBoxes(children) {
-		if kind != "iinf" {
+	boxes, ok := wholeISOBoxes(children)
+	if !ok {
+		return false, true
+	}
+	for _, box := range boxes {
+		if box.kind != "iinf" {
 			continue
 		}
-		has, malformed = iinfHasMetadata(payload)
+		has, malformed = iinfHasMetadata(box.payload)
 		if has || malformed {
 			return has, malformed
 		}
@@ -63,32 +71,38 @@ func avifHasMetadata(children []byte) (has bool, malformed bool) {
 	return false, false
 }
 
-func iinfHasMetadata(data []byte) (bool, bool) {
-	if len(data) < 6 {
+func iinfHasMetadata(data []byte) (has bool, malformed bool) {
+	if len(data) < 4 {
 		return false, true
 	}
-	pos := 4
-	if data[0] == 0 {
-		pos += 2
-	} else {
-		pos += 4
-	}
-	if len(data) < pos {
+	version, data := data[0], data[4:]
+	var count uint32
+	switch {
+	case version == 0 && len(data) >= 2:
+		count, data = uint32(binary.BigEndian.Uint16(data)), data[2:]
+	case version == 1 && len(data) >= 4:
+		count, data = binary.BigEndian.Uint32(data), data[4:]
+	default:
 		return false, true
 	}
-	for kind, payload := range isoBoxes(data[pos:]) {
-		if kind != "infe" {
-			continue
-		}
-		has, malformed := infeHasMetadata(payload)
-		if has || malformed {
-			return has, malformed
-		}
+	entries, ok := wholeISOBoxes(data)
+	if !ok || uint64(len(entries)) != uint64(count) {
+		return false, true
 	}
-	return false, false
+	for _, entry := range entries {
+		if entry.kind != "infe" {
+			return false, true
+		}
+		entryHas, entryMalformed := infeHasMetadata(entry.payload)
+		if entryMalformed {
+			return false, true
+		}
+		has = has || entryHas
+	}
+	return has, false
 }
 
-func infeHasMetadata(data []byte) (bool, bool) {
+func infeHasMetadata(data []byte) (has bool, malformed bool) {
 	if len(data) < 4 {
 		return false, true
 	}
@@ -106,7 +120,37 @@ func infeHasMetadata(data []byte) (bool, bool) {
 		return false, true
 	}
 	itemType := string(data[pos : pos+4])
+	// The item name follows the type, then a content type for a MIME item or a
+	// URI type for a URI item. Each ends in a zero byte.
+	texts := 1
+	if itemType == "mime" || itemType == "uri " {
+		texts = 2
+	}
+	if bytes.Count(data[pos+4:], []byte{0}) < texts {
+		return false, true
+	}
 	return itemType == "Exif" || itemType == "mime", false
+}
+
+type isoBoxData struct {
+	kind    string
+	payload []byte
+}
+
+// wholeISOBoxes returns the boxes nested in data, or false when data is not
+// made up entirely of whole boxes. A size of 0 (to the end of the file) is
+// only valid for a top-level box, so it is refused too.
+func wholeISOBoxes(data []byte) ([]isoBoxData, bool) {
+	var boxes []isoBoxData
+	for len(data) > 0 {
+		kind, payload, rest, ok := nextISOBox(data)
+		if !ok || binary.BigEndian.Uint32(data) == 0 {
+			return nil, false
+		}
+		boxes = append(boxes, isoBoxData{kind, payload})
+		data = rest
+	}
+	return boxes, true
 }
 
 func isoChild(data []byte, want string) ([]byte, bool) {
@@ -122,27 +166,36 @@ func isoChild(data []byte, want string) ([]byte, bool) {
 // at the first malformed box.
 func isoBoxes(data []byte) func(func(string, []byte) bool) {
 	return func(yield func(string, []byte) bool) {
-		for len(data) >= 8 {
-			size := uint64(binary.BigEndian.Uint32(data[0:4]))
-			kind := string(data[4:8])
-			header := uint64(8)
-			switch size {
-			case 0:
-				size = uint64(len(data))
-			case 1:
-				if len(data) < 16 {
-					return
-				}
-				size = binary.BigEndian.Uint64(data[8:16])
-				header = 16
-			}
-			if size < header || size > uint64(len(data)) {
+		for {
+			kind, payload, rest, ok := nextISOBox(data)
+			if !ok || !yield(kind, payload) {
 				return
 			}
-			if !yield(kind, data[header:size]) {
-				return
-			}
-			data = data[size:]
+			data = rest
 		}
 	}
+}
+
+// nextISOBox splits the first ISO BMFF box off data. It returns false when
+// data does not start with a whole box.
+func nextISOBox(data []byte) (kind string, payload, rest []byte, ok bool) {
+	if len(data) < 8 {
+		return "", nil, nil, false
+	}
+	size := uint64(binary.BigEndian.Uint32(data[0:4]))
+	header := uint64(8)
+	switch size {
+	case 0:
+		size = uint64(len(data))
+	case 1:
+		if len(data) < 16 {
+			return "", nil, nil, false
+		}
+		size = binary.BigEndian.Uint64(data[8:16])
+		header = 16
+	}
+	if size < header || size > uint64(len(data)) {
+		return "", nil, nil, false
+	}
+	return string(data[4:8]), data[header:size], data[size:], true
 }
