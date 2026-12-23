@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -256,6 +257,8 @@ func TestWaitingBackupFinishesARestoreInterruptedMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	release := sync.OnceFunc(restore.release)
+	defer release()
 	interruptedRestore(t, s, pool)
 	done := make(chan struct{})
 	go func() {
@@ -275,7 +278,7 @@ func TestWaitingBackupFinishesARestoreInterruptedMeanwhile(t *testing.T) {
 			t.Fatal("the backup never waited for the lock")
 		}
 	}
-	restore.release()
+	release()
 	<-done
 	if fenced, err := s.Fenced(t.Context()); err != nil || fenced {
 		t.Errorf("fenced = %v, err %v; the backup ran while the site was still stopped", fenced, err)

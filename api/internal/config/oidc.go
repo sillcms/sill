@@ -41,7 +41,7 @@ func loadOIDC(adminURL string) (OIDC, error) {
 	if !absoluteHTTPURL(o.IssuerURL) {
 		return o, errors.New("OIDC_ISSUER_URL must be an absolute http(s) URL")
 	}
-	if u, _ := url.Parse(o.IssuerURL); u.Scheme == "http" && !loopbackHost(u.Hostname()) {
+	if u, _ := url.Parse(o.IssuerURL); !SecureTransport(u) {
 		return o, errors.New("OIDC_ISSUER_URL must use https unless the host is loopback")
 	}
 	if o.ClientID == "" || o.ClientSecret == "" {
@@ -81,6 +81,12 @@ func loadOIDC(adminURL string) (OIDC, error) {
 func absoluteHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil
+}
+
+// SecureTransport reports whether requests to u cannot be read on the network:
+// it uses https, or http to this machine.
+func SecureTransport(u *url.URL) bool {
+	return u.Scheme == "https" || u.Scheme == "http" && loopbackHost(u.Hostname())
 }
 
 func loopbackHost(host string) bool {

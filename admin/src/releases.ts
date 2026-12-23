@@ -124,8 +124,11 @@ export const revokeReleasePreviewLink = (id: string, linkId: string) =>
 export const scheduleRelease = async (id: string, publishAt: string, seen: string) =>
   (await api<{ data: Release }>(`/releases/${id}/schedule`, json('POST', { publish_at: publishAt, expected_updated_at: seen }))).data;
 export const unscheduleRelease = async (id: string) => (await api<{ data: Release }>(`/releases/${id}/unschedule`, json('POST'))).data;
-export const publishRelease = (id: string, skipFailed = false) =>
-  api<{ data: Release; skipped?: ReleaseSkipped[] }>(`/releases/${id}/publish`, json('POST', { skip_failed: skipFailed }));
+export const publishRelease = (id: string, skipFailed: boolean, seen: string) =>
+  api<{ data: Release; skipped?: ReleaseSkipped[] }>(
+    `/releases/${id}/publish`,
+    json('POST', { skip_failed: skipFailed, expected_updated_at: seen }),
+  );
 
 export function inTab(release: Pick<Release, 'status'>, tab: ReleaseFilter): boolean {
   return FILTER_STATUSES[tab].includes(release.status);

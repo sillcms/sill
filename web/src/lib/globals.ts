@@ -54,16 +54,12 @@ type MarkDef = NonNullable<PTBlock["markDefs"]>[number];
 const isGlobalRef = (value: unknown): value is { _type: "global"; _key?: string; key: string } =>
   isRecord(value) && value._type === "global" && typeof value.key === "string";
 
-// Whether any text block, at any depth (sections hold blocks too), inserts a global.
 export function usesGlobals(value: unknown): boolean {
   if (isGlobalRef(value)) return true;
   if (Array.isArray(value)) return value.some(usesGlobals);
   return isRecord(value) && Object.values(value).some(usesGlobals);
 }
 
-// The text an inserted global shows in a sentence: a string as it is, a link
-// by its label, a list of links by their labels. An image or a missing value
-// shows nothing.
 function inlineText(value: unknown): string {
   if (typeof value === "string") return value;
   if (isLink(value)) return value.label;

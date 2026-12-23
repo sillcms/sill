@@ -225,7 +225,7 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 // wait for each other, so two of them cannot both see a second admin. Call it
 // before locking the user, so that all of them take the rows in id order.
 func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) error {
-	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR NO KEY UPDATE`)
 	if err != nil {
 		return err
 	}
