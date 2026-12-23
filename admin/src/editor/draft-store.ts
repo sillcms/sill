@@ -5,7 +5,9 @@ import type { CommentDrafts } from './comment-drafts';
 import type { EntryFormValues } from './form';
 
 // Unsaved entry edits kept in this browser when the session ends under the
-// editor, one per user and entry, so they survive signing in again.
+// editor, for a page that is reloaded or closed before signing in again. One
+// per user, entry and open editor, so two tabs on one entry never overwrite
+// each other's text.
 const PREFIX = 'sill.draft.';
 export const DRAFT_TTL_MS = 24 * 3600_000;
 
@@ -29,49 +31,65 @@ export function browserStorage(): Storage | null {
   }
 }
 
-const draftKey = (userId: string, entryId: string) => `${PREFIX}${userId}.${entryId}`;
+const PAGE_LOAD = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+let editors = 0;
+// Names the copies of one open editor.
+export const newCopyId = () => `${PAGE_LOAD}-${++editors}`;
+const entryPrefix = (userId: string, entryId: string) => `${PREFIX}${userId}.${entryId}.`;
+export const draftKey = (userId: string, entryId: string, copyId: string) => entryPrefix(userId, entryId) + copyId;
 
-// A copy for this tab's lifetime, used when storage is full or blocked: the
-// sign-in remounts the editor, and the page's own memory survives that.
-const memory = new Map<string, StoredDraft>();
-
-// True when browser storage took the draft; false when only this tab holds it.
-export function saveDraft(storage: Storage | null, userId: string, entryId: string, draft: DraftInput, now = Date.now()): boolean {
-  const key = draftKey(userId, entryId);
-  const stored: StoredDraft = { ...draft, savedAt: now };
-  memory.set(key, stored);
-  if (!storage) return false;
+// The page load whose copies this tab kept last. A reload gets a new
+// PAGE_LOAD; session storage is the tab's own and survives it.
+const TAB_KEY = 'sill.draft-tab';
+function lastPageLoad(): string | null {
   try {
-    storage.setItem(key, JSON.stringify(stored));
-    return true;
+    return globalThis.sessionStorage.getItem(TAB_KEY);
   } catch {
-    return false;
-  }
-}
-
-export function readDraft(storage: Storage | null, userId: string, entryId: string, now = Date.now()): StoredDraft | null {
-  const key = draftKey(userId, entryId);
-  let found: StoredDraft | null = null;
-  try {
-    const raw: unknown = JSON.parse(storage?.getItem(key) ?? 'null');
-    if (isDraft(raw)) found = raw;
-  } catch {
-    // Unreadable or blocked: fall back to the copy in memory.
-  }
-  // A write that failed leaves an older copy in storage: the newer one wins.
-  const held = memory.get(key);
-  if (held && (!found || held.savedAt >= found.savedAt)) found = held;
-  if (!found) return null;
-  if (now - found.savedAt > DRAFT_TTL_MS) {
-    removeDraft(storage, userId, entryId);
     return null;
   }
-  return found;
 }
 
-export function removeDraft(storage: Storage | null, userId: string, entryId: string) {
-  const key = draftKey(userId, entryId);
-  memory.delete(key);
+function draftKeys(storage: Storage): string[] {
+  const keys: string[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (key?.startsWith(PREFIX)) keys.push(key);
+  }
+  return keys;
+}
+
+export function saveDraft(storage: Storage | null, userId: string, entryId: string, copyId: string, draft: DraftInput, now = Date.now()) {
+  const stored: StoredDraft = { ...draft, savedAt: now };
+  try {
+    storage?.setItem(draftKey(userId, entryId, copyId), JSON.stringify(stored));
+    globalThis.sessionStorage.setItem(TAB_KEY, copyId.split('-')[0] ?? '');
+  } catch {
+    // Storage full or blocked: the text is still on the page.
+  }
+}
+
+// own: kept by this tab, not by another one.
+export type KeptCopy = { key: string; own: boolean; draft: StoredDraft };
+
+// Every copy of the entry this user can still restore: this tab's own first,
+// then the newest.
+export function readDrafts(storage: Storage | null, userId: string, entryId: string, now = Date.now()): KeptCopy[] {
+  const prefix = entryPrefix(userId, entryId);
+  const mine = `${prefix}${lastPageLoad()}-`;
+  const copies: KeptCopy[] = [];
+  try {
+    for (const key of storage ? draftKeys(storage) : []) {
+      if (!key.startsWith(prefix)) continue;
+      const draft = parseDraft(storage?.getItem(key), now);
+      if (draft) copies.push({ key, own: key.startsWith(mine), draft });
+    }
+  } catch {
+    // Blocked storage holds no drafts.
+  }
+  return copies.sort((a, b) => Number(b.own) - Number(a.own) || b.draft.savedAt - a.draft.savedAt);
+}
+
+export function removeDraft(storage: Storage | null, key: string) {
   try {
     storage?.removeItem(key);
   } catch {
@@ -83,27 +101,10 @@ export function removeDraft(storage: Storage | null, userId: string, entryId: st
 // is signed in here: the browser may be shared. An administrator viewing as
 // someone else is not that user signing in, and finds their own drafts on exit.
 export function pruneDrafts(storage: Storage | null, user: Pick<Profile, 'id' | 'impersonation'>, now = Date.now()) {
-  if (user.impersonation) return;
-  const userId = user.id;
-  for (const key of [...memory.keys()]) if (!key.startsWith(`${PREFIX}${userId}.`)) memory.delete(key);
-  if (!storage) return;
+  if (user.impersonation || !storage) return;
   try {
-    const keys: string[] = [];
-    for (let i = 0; i < storage.length; i++) {
-      const key = storage.key(i);
-      if (key?.startsWith(PREFIX)) keys.push(key);
-    }
-    for (const key of keys) {
-      if (!key.startsWith(`${PREFIX}${userId}.`)) {
-        storage.removeItem(key);
-        continue;
-      }
-      try {
-        const raw: unknown = JSON.parse(storage.getItem(key) ?? 'null');
-        if (!isDraft(raw) || now - raw.savedAt > DRAFT_TTL_MS) storage.removeItem(key);
-      } catch {
-        storage.removeItem(key);
-      }
+    for (const key of draftKeys(storage)) {
+      if (!key.startsWith(`${PREFIX}${user.id}.`) || !parseDraft(storage.getItem(key), now)) storage.removeItem(key);
     }
   } catch {
     // Blocked storage: nothing to prune.
@@ -113,15 +114,9 @@ export function pruneDrafts(storage: Storage | null, user: Pick<Profile, 'id' | 
 // Sign-out, here or in another tab, ends the kept drafts of everyone: the
 // next person at this browser must not be offered them.
 export function clearAllDrafts(storage: Storage | null) {
-  memory.clear();
   if (!storage) return;
   try {
-    const keys: string[] = [];
-    for (let i = 0; i < storage.length; i++) {
-      const key = storage.key(i);
-      if (key?.startsWith(PREFIX)) keys.push(key);
-    }
-    for (const key of keys) storage.removeItem(key);
+    for (const key of draftKeys(storage)) storage.removeItem(key);
   } catch {
     // Blocked storage holds no drafts.
   }
@@ -159,6 +154,16 @@ const DraftShape = z.object({
     })
     .optional(),
 });
+
+// Null for a copy that is broken or older than a day.
+function parseDraft(raw: string | null | undefined, now: number): StoredDraft | null {
+  try {
+    const v: unknown = JSON.parse(raw ?? 'null');
+    return isDraft(v) && now - v.savedAt <= DRAFT_TTL_MS ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 function isDraft(v: unknown): v is StoredDraft {
   return DraftShape.safeParse(v).success;

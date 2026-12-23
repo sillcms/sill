@@ -1,4 +1,5 @@
 export const WARN_MS = 5 * 60_000;
+const LAST_WARN_MS = 60_000;
 const KEY = 'sill.session';
 
 // expiresAt: when the server said the session ends, as of checkedAt.
@@ -6,9 +7,23 @@ const KEY = 'sill.session';
 // as activity, so the expiry above may be out of date.
 // endedAt: when a tab found the session over or signed out.
 // signedOutAt: when someone chose to sign out, which also ends it.
-export type SharedSession = { expiresAt: number; checkedAt: number; activityAt: number; endedAt: number; signedOutAt: number };
+// userId: whose session it is, so a tab that slept through a sign-out and a
+// sign-in sees that the browser is now someone else's.
+// warnAt: how long before the expiry to warn; Stay lowers it when it could not
+// buy more than that, or the warning would never close.
+// fixed: Stay did not move the expiry, so nothing will.
+export type SharedSession = {
+  expiresAt: number;
+  checkedAt: number;
+  activityAt: number;
+  endedAt: number;
+  signedOutAt: number;
+  userId: string;
+  warnAt: number;
+  fixed: boolean;
+};
 
-const empty: SharedSession = { expiresAt: 0, checkedAt: 0, activityAt: 0, endedAt: 0, signedOutAt: 0 };
+const empty: SharedSession = { expiresAt: 0, checkedAt: 0, activityAt: 0, endedAt: 0, signedOutAt: 0, userId: '', warnAt: WARN_MS, fixed: false };
 
 // This tab's own copy. Storage may be blocked or full; the tab then still
 // times its own session from what it saw, and merges in what other tabs wrote.
@@ -22,8 +37,7 @@ export function resetOwnSession() {
 function merge(a: SharedSession, b: SharedSession): SharedSession {
   const newer = a.checkedAt >= b.checkedAt ? a : b;
   return {
-    expiresAt: newer.expiresAt,
-    checkedAt: newer.checkedAt,
+    ...newer,
     activityAt: Math.max(a.activityAt, b.activityAt),
     endedAt: Math.max(a.endedAt, b.endedAt),
     signedOutAt: Math.max(a.signedOutAt, b.signedOutAt),
@@ -46,11 +60,21 @@ function readStored(storage: Storage | null): SharedSession {
   try {
     const raw: unknown = JSON.parse(storage?.getItem(KEY) ?? 'null');
     if (!raw || typeof raw !== 'object') return { ...empty };
-    const num = (k: keyof SharedSession) => {
+    const num = (k: keyof SharedSession, missing = 0) => {
       const v: unknown = Reflect.get(raw, k);
-      return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+      return typeof v === 'number' && Number.isFinite(v) ? v : missing;
     };
-    return { expiresAt: num('expiresAt'), checkedAt: num('checkedAt'), activityAt: num('activityAt'), endedAt: num('endedAt'), signedOutAt: num('signedOutAt') };
+    const userId: unknown = Reflect.get(raw, 'userId');
+    return {
+      expiresAt: num('expiresAt'),
+      checkedAt: num('checkedAt'),
+      activityAt: num('activityAt'),
+      endedAt: num('endedAt'),
+      signedOutAt: num('signedOutAt'),
+      userId: typeof userId === 'string' ? userId : '',
+      warnAt: num('warnAt', WARN_MS),
+      fixed: Reflect.get(raw, 'fixed') === true,
+    };
   } catch {
     return { ...empty };
   }
@@ -65,9 +89,27 @@ function update(change: Partial<SharedSession>, storage: Storage | null = store(
   }
 }
 
-export function recordExpiry(expiresAt: string, now = Date.now(), storage = store()) {
+export function recordExpiry(expiresAt: string, now = Date.now(), storage = store(), userId?: string) {
   const at = Date.parse(expiresAt);
-  if (Number.isFinite(at)) update({ expiresAt: at, checkedAt: now }, storage);
+  if (!Number.isFinite(at)) return;
+  const before = readShared(storage);
+  // Another session, or more time than the warning needs: warn as usual again.
+  const usual = before.endedAt > before.checkedAt || at - now > WARN_MS;
+  update({ expiresAt: at, checkedAt: now, ...(userId && { userId }), ...(usual && { warnAt: WARN_MS, fixed: false }) }, storage);
+}
+
+// Called when Stay was answered, with the state from before it. When less than
+// the warning period is left all the same, the warning closes and comes back
+// once near the end. Returns that end, or null when Stay bought the usual time.
+export function noteStayed(before: SharedSession, now = Date.now(), storage = store()): { endsAt: number; fixed: boolean } | null {
+  const { expiresAt } = readShared(storage);
+  const left = expiresAt - now;
+  if (left > WARN_MS) return null;
+  const fixed = expiresAt === before.expiresAt;
+  let warnAt = LAST_WARN_MS;
+  if (left <= LAST_WARN_MS) warnAt = fixed ? 0 : left / 2;
+  update({ warnAt, fixed }, storage);
+  return { endsAt: expiresAt, fixed };
 }
 
 export function noteActivity(now = Date.now(), storage = store()) {
@@ -95,7 +137,7 @@ export type Phase =
 export function phase(s: SharedSession, now: number): Phase {
   if (s.endedAt > s.checkedAt) return { kind: 'ended' };
   if (s.expiresAt === 0) return { kind: 'unknown' };
-  if (now < s.expiresAt - WARN_MS) return { kind: 'active' };
+  if (now < s.expiresAt - s.warnAt) return { kind: 'active' };
   if (s.activityAt > s.checkedAt || now >= s.expiresAt) return { kind: 'recheck' };
   return { kind: 'warn', remainingMs: s.expiresAt - now };
 }
@@ -145,26 +187,29 @@ export function announcement(remainingMs: number): string {
   return '';
 }
 
-// Whether this tab is signed out, and how many times it signed in again since
-// it loaded; the shell remounts its page on each, so screens load fresh data.
-// signedOut: the session ended because someone signed out, so nothing of this
-// tab's unsaved text is kept.
-type State = { ended: boolean; signedOut: boolean; signIns: number };
-let state: State = { ended: false, signedOut: false, signIns: 0 };
+// Whether this tab is signed out. page counts the users this tab has shown:
+// the shell remounts its page when it moves, so nothing one user typed is left
+// for the next. signedOut: the session ended because someone signed out, so
+// the browser keeps nothing of this tab's unsaved text.
+type State = { ended: boolean; signedOut: boolean; page: number };
+let state: State = { ended: false, signedOut: false, page: 0 };
 const listeners = new Set<() => void>();
+function set(next: State) {
+  state = next;
+  for (const l of listeners) l();
+}
 
 export const sessionState = {
   get: (): State => state,
   subscribe(listener: () => void) {
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    return () => void listeners.delete(listener);
   },
   end(signedOut = false) {
     if (state.ended) return;
-    state = { ...state, ended: true, signedOut };
     if (signedOut) noteSignedOut();
     else noteEnded();
-    for (const l of listeners) l();
+    set({ ...state, ended: true, signedOut });
   },
   // Acts once on a sign-out the shared state records: clears the kept drafts
   // and marks this tab signed out, also when a 401 already ended it as an
@@ -173,19 +218,18 @@ export const sessionState = {
     if (shared.signedOutAt <= shared.checkedAt) return false;
     if (state.signedOut) return true;
     clearDrafts();
-    if (!state.ended) {
-      sessionState.end(true);
-      return true;
-    }
-    state = { ...state, signedOut: true };
-    for (const l of listeners) l();
+    if (state.ended) set({ ...state, signedOut: true });
+    else sessionState.end(true);
     return true;
   },
-  // False when this tab was not signed out, so two callers finish one sign-in once.
-  signedIn(): boolean {
-    if (!state.ended) return false;
-    state = { ended: false, signedOut: false, signIns: state.signIns + 1 };
-    for (const l of listeners) l();
-    return true;
+  // The same user is signed in again: the page goes on where it was.
+  signedIn() {
+    if (state.ended) set({ ...state, ended: false, signedOut: false });
+  },
+  // Someone else is signed in now. A page that never saw the session end
+  // first gets to keep its text for the user who typed it.
+  userChanged(signedOut: boolean) {
+    if (!state.ended) set({ ...state, ended: true, signedOut });
+    set({ ended: false, signedOut: false, page: state.page + 1 });
   },
 };

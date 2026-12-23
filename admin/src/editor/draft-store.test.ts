@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { changedFields, clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff, planRestore, pruneDrafts, readDraft, removeDraft, saveDraft } from './draft-store';
+import { changedFields, clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff, draftKey, planRestore, pruneDrafts, readDrafts, removeDraft, saveDraft as saveCopy } from './draft-store';
 import { BlockedStorage, FullStorage } from '../storage-fakes';
 import type { Profile } from '../api';
 import type { EntryFormValues } from './form';
@@ -16,10 +16,12 @@ const values: EntryFormValues = {
 const u1 = { id: 'u1', impersonation: null };
 const now = Date.parse('2026-12-20T10:00:00Z');
 
+const saveDraft = (s: Storage | null, user: string, entry: string, draft: DraftInput, at: number, copy = 'p1-1') => saveCopy(s, user, entry, copy, draft, at);
+const readDraft = (s: Storage | null, user: string, entry: string, at: number) => readDrafts(s, user, entry, at)[0]?.draft ?? null;
 const kept = (v: EntryFormValues = values, base: EntryFormValues = values): DraftInput => ({ base, values: v });
 
 function storage(): Storage {
-  clearAllDrafts(null);
+  sessionStorage.clear();
   localStorage.clear();
   return localStorage;
 }
@@ -30,7 +32,7 @@ test('a kept draft is read back for the same user and entry only', () => {
   expect(readDraft(s, 'u1', 'e1', now)?.values.title).toBe('Unsaved title');
   expect(readDraft(s, 'u2', 'e1', now)).toBeNull();
   expect(readDraft(s, 'u1', 'e2', now)).toBeNull();
-  removeDraft(s, 'u1', 'e1');
+  removeDraft(s, draftKey('u1', 'e1', 'p1-1'));
   expect(readDraft(s, 'u1', 'e1', now)).toBeNull();
 });
 
@@ -38,6 +40,7 @@ test('a draft older than a day is dropped', () => {
   const s = storage();
   saveDraft(s, 'u1', 'e1', kept(), now);
   expect(readDraft(s, 'u1', 'e1', now + DRAFT_TTL_MS + 1)).toBeNull();
+  pruneDrafts(s, u1, now + DRAFT_TTL_MS + 1);
   expect(s.length).toBe(0);
 });
 
@@ -89,46 +92,34 @@ test('comment text alone is worth restoring, and an unchanged draft is not', () 
   expect(planRestore(values, { savedAt: now, ...kept(), comments })?.lines).toEqual(['Comment text']);
 });
 
-test('a full or blocked storage leaves the draft readable from memory', () => {
-  const full = new FullStorage();
-  expect(saveDraft(full, 'u1', 'e1', kept(edited), now)).toBe(false);
-  expect(readDraft(full, 'u1', 'e1', now)?.values.title).toBe('My title');
-  expect(readDraft(null, 'u1', 'e1', now)?.values.title).toBe('My title');
-  removeDraft(full, 'u1', 'e1');
-  expect(readDraft(full, 'u1', 'e1', now)).toBeNull();
-});
-
-test('a newer draft whose write failed wins over an older stored copy', () => {
+test('two tabs on one entry keep a copy each, and a tab reads its own first', () => {
   const s = storage();
-  saveDraft(s, 'u1', 'e1', kept({ ...values, title: 'Older' }), now);
-  const full = Object.assign(new FullStorage(), { getItem: (k: string) => s.getItem(k) });
-  expect(saveDraft(full, 'u1', 'e1', kept({ ...values, title: 'Newer' }), now + 1000)).toBe(false);
-  expect(readDraft(full, 'u1', 'e1', now + 1000)?.values.title).toBe('Newer');
-  expect(readDraft(s, 'u1', 'e1', now + 1000)?.values.title).toBe('Newer');
+  saveDraft(s, 'u1', 'e1', kept({ ...values, title: 'Tab one' }), now, 'one-1');
+  const tabOne = sessionStorage.getItem('sill.draft-tab');
+  saveDraft(s, 'u1', 'e1', kept({ ...values, title: 'Tab two' }), now + 1000, 'two-1');
+  const titles = () => readDrafts(s, 'u1', 'e1', now + 2000).map((c) => [c.draft.values.title, c.own]);
+  expect(titles()).toEqual([['Tab two', true], ['Tab one', false]]);
+  sessionStorage.setItem('sill.draft-tab', tabOne ?? '');
+  expect(titles()).toEqual([['Tab one', true], ['Tab two', false]]);
 });
 
 test('blocked storage does not throw while pruning or clearing', () => {
   const blocked = new BlockedStorage();
   expect(() => pruneDrafts(blocked, u1, now)).not.toThrow();
   expect(() => clearAllDrafts(blocked)).not.toThrow();
+  expect(() => saveDraft(new FullStorage(), 'u1', 'e1', kept(edited), now)).not.toThrow();
+  expect(readDrafts(blocked, 'u1', 'e1', now)).toEqual([]);
 });
 
-test('sign-out removes every kept draft, memory and storage', () => {
+test('sign-out removes every kept draft', () => {
   const s = storage();
   saveDraft(s, 'u1', 'e1', kept(edited), now);
   saveDraft(s, 'u2', 'e2', kept(edited), now);
   s.setItem('sill.editor.panel', 'open');
   clearAllDrafts(s);
   expect(readDraft(s, 'u1', 'e1', now)).toBeNull();
-  expect(readDraft(null, 'u2', 'e2', now)).toBeNull();
+  expect(readDraft(s, 'u2', 'e2', now)).toBeNull();
   expect(s.getItem('sill.editor.panel')).toBe('open');
-});
-
-test('a draft saved without storage is readable in this tab and writes nothing to the browser', () => {
-  const s = storage();
-  expect(saveDraft(null, 'u1', 'e1', kept(edited), now)).toBe(false);
-  expect(s.length).toBe(0);
-  expect(readDraft(s, 'u1', 'e1', now)?.values.title).toBe('My title');
 });
 
 test('a draft made at the revision still saved has no conflicts', () => {
@@ -148,13 +139,13 @@ test('a stored draft with a missing or wrong field is not offered, and pruning d
     { ...good, comments: {} },
   ];
   for (const draft of bad) {
-    s.setItem('sill.draft.u1.e1', JSON.stringify(draft));
+    s.setItem(draftKey('u1', 'e1', 'p1-1'), JSON.stringify(draft));
     expect(readDraft(s, 'u1', 'e1', now)).toBeNull();
     pruneDrafts(s, u1, now);
     expect(s.length).toBe(0);
   }
   // Rules the form checks at save do not apply: an emptied title is still an edit.
-  s.setItem('sill.draft.u1.e1', JSON.stringify({ ...good, values: { ...edited, title: '' } }));
+  s.setItem(draftKey('u1', 'e1', 'p1-1'), JSON.stringify({ ...good, values: { ...edited, title: '' } }));
   expect(readDraft(s, 'u1', 'e1', now)?.values.title).toBe('');
 });
 

@@ -95,7 +95,7 @@ export const sessionQuery = queryOptions({
   queryKey: ['session'],
   queryFn: async () => {
     const { data } = await api<{ data: Profile }>('/session');
-    if (data.session_expires_at) recordExpiry(data.session_expires_at);
+    if (data.session_expires_at) recordExpiry(data.session_expires_at, undefined, undefined, data.id);
     return data;
   },
   retry: false,

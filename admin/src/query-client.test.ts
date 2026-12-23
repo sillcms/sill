@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { focusManager, type MutationOptions, type QueryClient, QueryObserver } from '@tanstack/react-query';
+import { focusManager, type MutationOptions, notifyManager, type QueryClient, QueryObserver } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { ApiError, api, type Profile, sessionQuery } from './api';
 import { endExpiredSession } from './auth';
@@ -207,6 +207,21 @@ test('a session that ends keeps the page and the cached session, and each focus 
   expect(router.state.location.pathname).toBe('/entries');
   expect(queryClient.getQueryData(sessionQuery.queryKey)).toEqual(user);
   expect(sessionState.get().ended).toBe(true);
+});
+
+test('a 401 while refetching leaves the answer on screen, so a form does not turn into an error message', async () => {
+  fakeSignedOut();
+  const queryClient = createQueryClient();
+  queryClient.setQueryData(sessionQuery.queryKey, user);
+  const screen = new QueryObserver(queryClient, { queryKey: ['menu'], queryFn: () => api('/menu'), initialData: 'saved', retry: false, staleTime: Number.POSITIVE_INFINITY });
+  const seen: string[] = [];
+  // As useQuery subscribes: notified in a later task, then reads the current result.
+  const off = screen.subscribe(notifyManager.batchCalls(() => void seen.push(screen.getCurrentResult().status)));
+  await screen.refetch();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  off();
+  expect(screen.getCurrentResult().data).toBe('saved');
+  expect(new Set(seen)).toEqual(new Set(['success']));
 });
 
 async function fail(error: Error, meta?: MutationOptions['meta']) {

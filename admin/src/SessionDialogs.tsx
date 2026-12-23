@@ -1,15 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type Query, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
+import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, checkSessionExpiry, errorText, login, logout, sessionQuery } from './api';
 import { leaveAfterSignOut } from './auth';
 import { AuthError, PasswordInput } from './auth-ui';
-import { loginSearch } from './return-path';
-import { announcement, CheckBackoff, countdown, phase, readShared, sessionState, warningRemaining } from './session-expiry';
-import { browserStorage, clearAllDrafts } from './editor/draft-store';
+import { announcement, CheckBackoff, countdown, noteEnded, noteStayed, phase, readShared, sessionState, warningRemaining } from './session-expiry';
+import { browserStorage, clearAllDrafts, pruneDrafts } from './editor/draft-store';
+import { formatTime } from './format';
+import { showToast } from './toast';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Overlay';
 import './session.css';
@@ -18,15 +19,30 @@ export function useSessionState() {
   return useSyncExternalStore(sessionState.subscribe, sessionState.get);
 }
 
-// Removes every cached answer of the old session, reloads the route data and
-// remounts the page under the shell, so a screen shows the server's copy and
-// the editor can offer the edits it kept.
-async function afterSignIn(queryClient: ReturnType<typeof useQueryClient>, router: ReturnType<typeof useRouter>) {
-  await queryClient.fetchQuery({ ...sessionQuery, staleTime: 0 });
-  if (!sessionState.get().ended) return;
+// What this tab's page was loaded for: the user, and the last session end it
+// has seen. A difference from the shared state means the session ended and
+// another began, also when the tab slept through all of it.
+type PageSession = { userId: string | undefined; endedAt: number };
+
+// Brings the page in line with whoever is signed in now. The same user keeps
+// the page and everything typed in it, with fresh data under it; another user
+// gets a new page and none of the old answers.
+async function followSession(queryClient: ReturnType<typeof useQueryClient>, router: ReturnType<typeof useRouter>, page: RefObject<PageSession>) {
+  const user = await queryClient.fetchQuery({ ...sessionQuery, staleTime: 0 });
+  const was = page.current;
+  const { endedAt, signedOutAt } = readShared();
+  page.current = { userId: user.id, endedAt };
+  const predicate = (q: Query) => q.queryKey[0] !== sessionQuery.queryKey[0];
+  if (user.id === was.userId) {
+    sessionState.signedIn();
+    void queryClient.invalidateQueries({ predicate });
+    return;
+  }
+  sessionState.userChanged(signedOutAt > was.endedAt);
+  pruneDrafts(browserStorage(), user);
   // Reset, not remove: the shell's own observers stay on these queries.
-  void queryClient.resetQueries({ predicate: (q) => q.queryKey[0] !== sessionQuery.queryKey[0] });
-  if (sessionState.signedIn()) await router.invalidate();
+  void queryClient.resetQueries({ predicate });
+  await router.invalidate();
 }
 
 export function SessionWatch() {
@@ -34,10 +50,14 @@ export function SessionWatch() {
   const router = useRouter();
   const { ended } = useSessionState();
   const [remaining, setRemaining] = useState<number | null>(null);
+  const page = useRef<PageSession>({ userId: undefined, endedAt: 0 });
   const checking = useRef(false);
   const showing = useRef(false);
   const backoff = useRef(new CheckBackoff());
 
+  useEffect(() => {
+    page.current = { userId: queryClient.getQueryData(sessionQuery.queryKey)?.id, endedAt: readShared().endedAt };
+  }, [queryClient]);
   useEffect(() => {
     const recheck = () => {
       if (checking.current || !backoff.current.due(Date.now())) return;
@@ -56,30 +76,31 @@ export function SessionWatch() {
     const tick = () => {
       const shared = readShared();
       const p = phase(shared, Date.now());
-      // Signed out in another tab: the browser keeps no draft, and this tab's
-      // open text goes to this tab's memory only, so signing in here still
-      // offers it but closing or reloading the tab loses it.
+      // Signed out in another tab: the browser keeps no draft. This tab's text
+      // stays on its page, for the same user signing in again here.
       if (p.kind === 'ended' && sessionState.followSignOut(shared, () => clearAllDrafts(browserStorage()))) {
         showing.current = false;
         setRemaining(null);
         return;
       }
+      if (p.kind === 'ended') sessionState.end();
+      const { userId, endedAt } = page.current;
+      const another = sessionState.get().ended || shared.endedAt > endedAt || (shared.userId !== '' && shared.userId !== userId);
+      if (p.kind !== 'ended' && shared.checkedAt > 0 && another && !checking.current && backoff.current.due(Date.now())) {
+        checking.current = true;
+        void followSession(queryClient, router, page)
+          .then(() => backoff.current.succeeded())
+          .catch((err: unknown) => {
+            if (err instanceof ApiError && err.status === 401) noteEnded();
+            else backoff.current.failed(Date.now());
+          })
+          .finally(() => {
+            checking.current = false;
+          });
+      }
       if (sessionState.get().ended) {
         showing.current = false;
         setRemaining(null);
-        // Another tab signed in: the cookie is shared, so this one is too.
-        if (p.kind !== 'ended' && shared.checkedAt > 0 && !checking.current) {
-          checking.current = true;
-          void afterSignIn(queryClient, router)
-            .catch(() => {})
-            .finally(() => {
-              checking.current = false;
-            });
-        }
-        return;
-      }
-      if (p.kind === 'ended') {
-        sessionState.end();
         return;
       }
       if (p.kind === 'recheck') recheck();
@@ -92,7 +113,7 @@ export function SessionWatch() {
     return () => window.clearInterval(id);
   }, [queryClient, router]);
 
-  if (ended) return <SignInDialog onSignedIn={() => afterSignIn(queryClient, router)} />;
+  if (ended) return <SignInDialog onSignedIn={() => followSession(queryClient, router, page)} />;
   if (remaining === null) return null;
   return <ExpiryWarning remainingMs={remaining} />;
 }
@@ -100,11 +121,25 @@ export function SessionWatch() {
 function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  // Stay asks the server once; the new expiry it stores closes the dialog in
-  // every tab on their next tick.
+  const { fixed } = readShared();
+  // Stay asks the server once; what it stores closes the dialog in every tab
+  // on their next tick, also when the session cannot get more time.
   const stay = useMutation({
-    mutationFn: () => queryClient.fetchQuery({ ...sessionQuery, staleTime: 0 }),
+    mutationFn: async () => {
+      const before = readShared();
+      await queryClient.fetchQuery({ ...sessionQuery, staleTime: 0 });
+      return noteStayed(before);
+    },
     meta: { errorToast: false },
+    onSuccess: (short) => {
+      if (!short) return;
+      const until = formatTime(new Date(short.endsAt));
+      showToast(
+        short.fixed
+          ? `This session can't be extended. It ends at ${until}: save your work before then.`
+          : `You are signed in until ${until}. Save your work before then.`,
+      );
+    },
   });
   const signOut = useMutation({
     mutationFn: logout,
@@ -126,6 +161,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
       description={
         <>
           You will be signed out in <span className="session-countdown">{time}</span>
+          {fixed && ". This session can't be extended: save your work now."}
         </>
       }
       footer={
@@ -134,7 +170,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
             Sign out now
           </Button>
           <Button variant="primary" onClick={() => stay.mutate()} disabled={stay.isPending} autoFocus>
-            Stay signed in
+            {fixed ? 'Keep working' : 'Stay signed in'}
           </Button>
         </>
       }
@@ -155,10 +191,10 @@ type SignInForm = z.infer<typeof SignInSchema>;
 
 // Opens over the page when the session has ended, so the page and its unsaved
 // text stay where they are. A two-step account and single sign-on continue on
-// the sign-in page; the editor keeps its edits in the browser for that.
+// the sign-in page in a new tab: leaving this one would lose what was typed in
+// it, and the watcher sees the new session.
 function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
-  const navigate = useNavigate();
-  const href = useRouterState({ select: (s) => s.location.href });
+  const user = useQueryClient().getQueryData(sessionQuery.queryKey);
   const [twoStep, setTwoStep] = useState(false);
   const {
     register,
@@ -171,18 +207,22 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
     meta: { errorToast: false },
     onSuccess: (result) => ('user' in result ? onSignedIn() : setTwoStep(true)),
   });
-  const toLoginPage = () => void navigate({ to: '/login', search: loginSearch(href), ignoreBlocker: true });
   const serverError = signIn.error ? errorText(signIn.error) : '';
+  // Nobody can sign in as the user they were viewing as.
+  const description =
+    user && !user.impersonation
+      ? `Sign in again as ${user.email} to keep working. Your unsaved changes stay on this page.`
+      : 'Sign in again to keep working.';
 
   return (
     // The session is over: nothing but signing in closes this dialog.
-    <Dialog open onOpenChange={() => {}} role="alertdialog" size="sm" title="Your session ended" description="Sign in again to keep working. Your unsaved changes are kept in this browser.">
+    <Dialog open onOpenChange={() => {}} role="alertdialog" size="sm" title="Your session ended" description={description}>
       {twoStep ? (
         <div className="session-signin">
-          <p>This account needs a second step. Finish signing in on the sign-in page; your changes are offered again when you come back.</p>
-          <Button variant="primary" onClick={toLoginPage}>
-            Continue to the sign-in page
-          </Button>
+          <p>This account needs a second step. Finish signing in on the sign-in page, then come back to this tab.</p>
+          <Link to="/login" target="_blank" className="ui-btn ui-btn-primary">
+            Open the sign-in page in a new tab
+          </Link>
         </div>
       ) : (
         <form className="session-signin" noValidate onSubmit={handleSubmit((values) => signIn.mutate(values))}>
@@ -217,9 +257,9 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
             {errors.password && <AuthError id="session-password-error">{errors.password.message}</AuthError>}
           </div>
           <div className="session-signin-actions">
-            <Button type="button" variant="ghost" onClick={toLoginPage}>
-              Use the sign-in page
-            </Button>
+            <Link to="/login" target="_blank" className="ui-btn ui-btn-ghost">
+              Use the sign-in page in a new tab
+            </Link>
             <Button type="submit" variant="primary" disabled={signIn.isPending}>
               {signIn.isPending ? 'Signing in…' : 'Sign in'}
             </Button>

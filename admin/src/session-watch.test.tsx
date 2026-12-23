@@ -6,7 +6,9 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { noteActivity, recordExpiry, resetOwnSession, sessionState } from './session-expiry';
-import { SessionWatch } from './SessionDialogs';
+import { type Profile, sessionQuery } from './api';
+import { SessionWatch, useSessionState } from './SessionDialogs';
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 
 const t0 = Date.parse('2026-12-20T10:00:00Z');
 const minute = 60_000;
@@ -66,13 +68,26 @@ async function jump(ms: number) {
   await second();
 }
 
-async function mount() {
-  const root = createRootRoute({ component: SessionWatch });
+// Like the shell in routes/_app.tsx: the watcher beside a page keyed by the user.
+function Shell() {
+  const { page } = useSessionState();
+  return (
+    <>
+      <input key={page} aria-label="Any form" defaultValue="" />
+      <SessionWatch />
+    </>
+  );
+}
+
+async function mount(userId = 'u1') {
+  const root = createRootRoute({ component: Shell });
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
   await router.load();
   const host = document.body.appendChild(document.createElement('div'));
   const mounted = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData<Profile>(sessionQuery.queryKey, profile(userId));
+  client.setQueryData(['entries'], 'old answer');
   await act(async () =>
     mounted.render(
       <QueryClientProvider client={client}>
@@ -84,7 +99,35 @@ async function mount() {
     await act(async () => mounted.unmount());
     host.remove();
   });
+  return client;
 }
+const profile = (id: string, expiresAt?: number): Profile => ({
+  id,
+  email: `${id}@example.com`,
+  name: id,
+  role: 'editor',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  display_name: '',
+  time_zone: '',
+  theme: 'system',
+  avatar_media_id: null,
+  avatar_url: null,
+  email_managed_by: null,
+  password_change_due: false,
+  password_age_days: null,
+  can_publish: true,
+  capabilities: capabilitiesFor('editor'),
+  edits_own_published: editsOwnPublished('editor'),
+  ...(expiresAt && { session_expires_at: iso(expiresAt) }),
+});
+const field = () => {
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Any form"]');
+  if (!input) throw new Error('no form');
+  return input;
+};
+// What another tab writes to the shared state.
+const stored = (change: object) => localStorage.setItem('sill.session', JSON.stringify({ ...JSON.parse(localStorage.getItem('sill.session') ?? '{}'), ...change }));
 const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
 
 test('one dialog node stays from the first warning through a check that confirms the same expiry', async () => {
@@ -122,7 +165,6 @@ test('Stay in one tab closes the warning in another, and a sign-out opens the si
   await jump(minute);
   expect(dialog()?.textContent).toContain('Are you still there?');
   // Another tab writes only to storage.
-  const stored = (change: object) => localStorage.setItem('sill.session', JSON.stringify({ ...JSON.parse(localStorage.getItem('sill.session') ?? '{}'), ...change }));
   stored({ expiresAt: now + 6 * minute, checkedAt: now });
   await second();
   expect(dialog()).toBeNull();
@@ -140,4 +182,62 @@ test('a 401 on the check at the expiry time opens the sign-in dialog', async () 
   await jump(6 * minute);
   await second();
   expect(dialog()?.textContent).toContain('Your session ended');
+});
+
+for (const how of ['Stay signed in', 'Escape']) {
+  test(`${how} closes the warning when the session cannot get more time, which comes back once in the last minute`, async () => {
+    const end = t0 + 4 * minute;
+    recordExpiry(iso(end));
+    await mount();
+    answer = () => Response.json({ data: profile('u1', end) });
+    const stay = (name: string) =>
+      act(async () => {
+        if (how === 'Escape') document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        else [...document.querySelectorAll('button')].find((b) => b.textContent === name)?.click();
+      });
+    expect(dialog()).not.toBeNull();
+    await stay('Stay signed in');
+    await second();
+    expect(dialog()).toBeNull();
+    await jump(3 * minute);
+    expect(dialog()?.textContent).toContain("can't be extended");
+    await stay('Keep working');
+    await second(30);
+    expect(dialog()).toBeNull();
+  });
+}
+
+test('a tab that slept through a sign-out and the sign-in of someone else starts over for them', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  const mine = field();
+  answer = () => Response.json({ data: profile('u2', t0 + 90 * minute) });
+  // Every mark of the sign-out is older than the newest check.
+  now = t0 + 30 * minute;
+  stored({ endedAt: now - 2000, signedOutAt: now - 2000, checkedAt: now - 1000, expiresAt: t0 + 90 * minute, userId: 'u2' });
+  await second();
+  await second();
+  expect(field()).not.toBe(mine);
+  expect(client.getQueryData(sessionQuery.queryKey)?.id).toBe('u2');
+  expect(client.getQueryData<string>(['entries'])).toBeUndefined();
+});
+
+test('the same user signing in again keeps the form as typed and marks the data under it old', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  const mine = field();
+  mine.value = 'typed';
+  await act(async () => sessionState.end());
+  expect(dialog()?.textContent).toContain('Sign in again as u1@example.com');
+  now += 5000;
+  setSystemTime(now);
+  answer = () => Response.json({ data: profile('u1', now + 60 * minute) });
+  // Signed in on the sign-in page in another tab.
+  stored({ checkedAt: now, expiresAt: now + 60 * minute, userId: 'u1' });
+  await second();
+  await second();
+  expect(dialog()).toBeNull();
+  expect(field()).toBe(mine);
+  expect(field().value).toBe('typed');
+  expect(client.getQueryState(['entries'])?.isInvalidated).toBe(true);
 });

@@ -1,32 +1,39 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import type { Entry } from '../entries';
-import { useSessionState } from '../SessionDialogs';
+import { sessionState } from '../session-expiry';
 import { Button } from '../ui/Button';
 import { type CommentDrafts, commentDrafts } from './comment-drafts';
-import { browserStorage, DRAFT_TTL_MS, type DraftInput, planRestore, readDraft, removeDraft, saveDraft, typedSince, withoutFields } from './draft-store';
+import { browserStorage, DRAFT_TTL_MS, draftKey, type KeptCopy, newCopyId, planRestore, readDrafts, removeDraft, saveDraft, typedSince, withoutFields } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 
 export type Unsaved = { base: EntryFormValues; baseVersion: number | undefined; values: EntryFormValues | null };
 
-// Keeps the editor's unsaved values and comment text in this browser once the
-// session ends, so they survive signing in again, a reload or the sign-in
-// page. When storage refuses, the copy stays in this tab's memory, which the
-// remount after signing in does not clear.
-export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: string, unsaved: () => Unsaved) {
-  const { ended, signedOut } = useSessionState();
-  const keep = useEffectEvent(() => {
+// Keeps the editor's unsaved values and comment text in this browser while the
+// session is over, so a reload or a closed tab does not lose them. The page
+// itself stays, so the copy goes once the same user is signed in again.
+// onLeave stops the editor from sending anything as the next user.
+export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: string, unsaved: () => Unsaved, onLeave: () => void) {
+  // Whoever opened the editor typed the text, also once the session query
+  // already answers for the next user.
+  const [author] = useState(userId);
+  const [page] = useState(() => sessionState.get().page);
+  const [copyId] = useState(newCopyId);
+  // Runs on the change itself, not after a render: another user's sign-in ends
+  // this page in the same step.
+  const follow = useEffectEvent(() => {
+    const now = sessionState.get();
+    if (now.page !== page) return onLeave();
+    if (!author) return;
+    if (!now.ended) return removeDraft(browserStorage(), draftKey(author, entryId, copyId));
+    if (now.signedOut) return;
     const { base, baseVersion, values } = unsaved();
     const comments = commentDrafts.snapshot(entryId);
-    if (!userId || (!values && !comments)) return;
-    const draft: DraftInput = { base, values: values ?? base, ...(baseVersion !== undefined && { baseVersion }), ...(comments && { comments }) };
-    saveDraft(signedOut ? null : browserStorage(), userId, entryId, draft);
+    if (!values && !comments) return;
+    const kept = values && { ...values, translation_status: values.translation_status || base.translation_status };
+    saveDraft(browserStorage(), author, entryId, copyId, { base, values: kept ?? base, ...(baseVersion !== undefined && { baseVersion }), ...(comments && { comments }) });
   });
-  // A sign-out seen after the session ended clears what was kept; keeping
-  // again puts this tab's text back in its memory only.
-  useEffect(() => {
-    if (ended) keep();
-  }, [ended, signedOut]);
+  useEffect(() => sessionState.subscribe(() => follow()), []);
 }
 
 // Lays a restore's changed fields over the form as it is now, so edits made
@@ -44,65 +51,69 @@ const current = (form: Pick<UseFormReturn<EntryFormValues>, 'getValues'>, entry:
   return { ...values, translation_status: values.translation_status || entry.translation_status };
 };
 
-// Offers the values kept by useKeepDraftOnSessionEnd when the editor opens
-// again, with a short list of what the editor changed. A field that someone
-// else saved in the meantime is named up front. A field typed in here while the
-// notice is open is named once a restore is pressed, because naming it at the
-// first key would push the field away under the typing. Replacing either takes
-// its own button.
-export function RestoreDraftNotice({
-  userId,
-  entry,
-  form,
-  onRestore,
-}: {
+// The entry as the form holds it once saved, with the status the form leaves out.
+export const savedForm = (entry: Entry): EntryFormValues => ({ ...formValues(entry), translation_status: entry.translation_status });
+
+type NoticeProps = {
   userId: string;
   entry: Entry;
   form: Pick<UseFormReturn<EntryFormValues>, 'getValues'>;
   onRestore: (changes: Partial<EntryFormValues>, comments: CommentDrafts | null) => void;
-}) {
-  const [draft] = useState(() => readDraft(browserStorage(), userId, entry.id));
-  const [opened] = useState(() => current(form, entry));
-  const kept = useMemo(() => (draft ? planRestore(formValues(entry), draft, entry.version) : null), [draft, entry]);
-  const [open, setOpen] = useState(kept !== null);
-  const [asked, setAsked] = useState<string[]>([]);
-  // Nothing worth offering: the kept copy has no use.
-  useEffect(() => {
-    if (!kept) removeDraft(browserStorage(), userId, entry.id);
-  }, [kept, userId, entry.id]);
-  useEffect(() => {
-    if (!draft) return;
-    const timer = setTimeout(
-      () => {
-        // Reading removes an expired copy, and leaves a newer one alone.
-        readDraft(browserStorage(), userId, entry.id);
-        setOpen(false);
-      },
-      draft.savedAt + DRAFT_TTL_MS + 1 - Date.now(),
-    );
-    return () => clearTimeout(timer);
-  }, [draft, userId, entry.id]);
-  if (!draft || !kept || !open) return null;
+};
 
-  const close = () => {
-    removeDraft(browserStorage(), userId, entry.id);
-    setOpen(false);
+// Offers the copies kept by useKeepDraftOnSessionEnd when the editor opens
+// again, one after the other: this tab's own, then those of other tabs.
+export function RestoreDraftNotice({ userId, ...props }: NoticeProps) {
+  const [copies] = useState(() => readDrafts(browserStorage(), userId, props.entry.id));
+  const [done, setDone] = useState(0);
+  const copy = copies[done];
+  return copy ? <KeptCopyNotice key={copy.key} {...props} copy={copy} onDone={() => setDone(done + 1)} /> : null;
+}
+
+// One kept copy, with a short list of what the editor changed. A field that
+// someone else saved in the meantime, or that differs in the form already, is
+// named up front. A field typed in here while the notice is open is named once
+// a restore is pressed, because naming it at the first key would push the
+// field away under the typing. Replacing either takes its own button.
+function KeptCopyNotice({ copy, entry, form, onRestore, onDone }: Omit<NoticeProps, 'userId'> & { copy: KeptCopy; onDone: () => void }) {
+  const { draft, key, own } = copy;
+  const [opened] = useState(() => current(form, entry));
+  const kept = useMemo(() => planRestore(savedForm(entry), draft, entry.version), [draft, entry]);
+  const typedOver = (since: EntryFormValues) => {
+    if (!kept) return [];
+    const typed = typedSince(since, current(form, entry), kept.replaceNewer);
+    if (kept.comments && commentDrafts.typedOver(entry.id, kept.comments)) typed.push(COMMENTS);
+    return typed;
   };
+  // A copy restored just before this one is in the form, not saved yet.
+  const [asked, setAsked] = useState(() => typedOver(savedForm(entry)));
+  const close = () => {
+    removeDraft(browserStorage(), key);
+    onDone();
+  };
+  const expired = useEffectEvent(close);
+  // Nothing worth offering, or too old: the kept copy has no use.
+  useEffect(() => {
+    if (!kept) return expired();
+    const timer = setTimeout(() => expired(), draft.savedAt + DRAFT_TTL_MS + 1 - Date.now());
+    return () => clearTimeout(timer);
+  }, [draft, kept]);
+  if (!kept) return null;
+
   const named = [...new Set([...kept.conflicts, ...asked])];
   const restore = (replace: boolean) => {
     // A computer that slept past the deadline has not run the timer yet.
     if (Date.now() - draft.savedAt > DRAFT_TTL_MS) return close();
-    const typed = typedSince(opened, current(form, entry), kept.replaceNewer);
-    if (kept.comments && commentDrafts.typedOver(entry.id, kept.comments)) typed.push(COMMENTS);
-    if (typed.some((label) => !named.includes(label))) return setAsked(typed);
+    const typed = typedOver(opened);
+    if (typed.some((label) => !named.includes(label))) return setAsked([...asked, ...typed]);
     if (replace) onRestore(kept.replaceNewer, kept.comments);
-    else onRestore(withoutFields(kept.keepNewer, typed), kept.comments && commentDrafts.keepTyped(entry.id, kept.comments));
+    else onRestore(withoutFields(kept.keepNewer, named), kept.comments && commentDrafts.keepTyped(entry.id, kept.comments));
     close();
   };
   return (
     <section className="ed-kept" aria-labelledby="kept-title">
       <h2 id="kept-title">Restore your unsaved changes</h2>
-      <p>Your session ended before these edits were saved:</p>
+      <p>{own ? 'Your session ended before these edits were saved:' : 'Your session ended before these edits in another tab were saved:'}</p>
       <ul>
         {kept.lines.map((line) => (
           <li key={line}>{line}</li>

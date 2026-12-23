@@ -1,8 +1,8 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import { FullStorage } from './storage-fakes';
-import { announcement, CheckBackoff, countdown, noteActivity, noteEnded, noteSignedOut, phase, readShared, recordExpiry, resetOwnSession, RETRY_MAX_MS, sessionState, WARN_MS, warningRemaining } from './session-expiry';
-import { clearAllDrafts, readDraft, saveDraft } from './editor/draft-store';
+import { announcement, CheckBackoff, countdown, noteActivity, noteEnded, noteSignedOut, noteStayed, phase, readShared, recordExpiry, resetOwnSession, RETRY_MAX_MS, sessionState, WARN_MS, warningRemaining } from './session-expiry';
+import { clearAllDrafts, readDrafts, saveDraft } from './editor/draft-store';
 import type { EntryFormValues } from './editor/form';
 
 const form: EntryFormValues = {
@@ -140,7 +140,7 @@ test('a sign-out seen after a 401 already ended this tab still clears the drafts
   sessionState.end();
   expect(sessionState.get().signedOut).toBe(false);
   // The editor keeps its unsaved text in the browser for an ordinary expiry.
-  saveDraft(s, 'u1', 'e1', { base: form, values: { ...form, title: 'Unsaved' } }, t0 + minute);
+  saveDraft(s, 'u1', 'e1', 'p1-1', { base: form, values: { ...form, title: 'Unsaved' } }, t0 + minute);
   let clears = 0;
   const clear = () => {
     clears++;
@@ -148,9 +148,39 @@ test('a sign-out seen after a 401 already ended this tab still clears the drafts
   };
   expect(sessionState.followSignOut(readShared(s), clear)).toBe(true);
   expect(sessionState.get()).toMatchObject({ ended: true, signedOut: true });
-  expect(readDraft(s, 'u1', 'e1', t0 + minute)).toBeNull();
+  expect(readDrafts(s, 'u1', 'e1', t0 + minute)).toEqual([]);
   // Once acted on, later ticks leave memory alone.
   expect(sessionState.followSignOut(readShared(s), clear)).toBe(true);
   expect(clears).toBe(1);
   sessionState.signedIn();
+});
+
+test('Stay on a session that cannot get more time warns once more in the last minute, then not again', () => {
+  const s = fresh();
+  const end = new Date(t0 + 4 * minute).toISOString();
+  recordExpiry(end, t0, s);
+  expect(phase(readShared(s), t0).kind).toBe('warn');
+  let before = readShared(s);
+  recordExpiry(end, t0 + 1000, s);
+  expect(noteStayed(before, t0 + 1000, s)).toEqual({ endsAt: t0 + 4 * minute, fixed: true });
+  expect(phase(readShared(s), t0 + 2 * minute).kind).toBe('active');
+  expect(phase(readShared(s), t0 + 3 * minute).kind).toBe('warn');
+  before = readShared(s);
+  recordExpiry(end, t0 + 3 * minute, s);
+  noteStayed(before, t0 + 3 * minute, s);
+  expect(phase(readShared(s), t0 + 4 * minute - 1).kind).toBe('active');
+  // The next session warns as usual.
+  noteEnded(t0 + 4 * minute, s);
+  recordExpiry(new Date(t0 + 9 * minute).toISOString(), t0 + 5 * minute, s);
+  expect(phase(readShared(s), t0 + 5 * minute).kind).toBe('warn');
+});
+
+test('an idle time shorter than the warning period warns near its end once Stay was chosen', () => {
+  const s = fresh();
+  recordExpiry(new Date(t0 + 3 * minute).toISOString(), t0, s);
+  const before = readShared(s);
+  recordExpiry(new Date(t0 + 4 * minute).toISOString(), t0 + minute, s);
+  expect(noteStayed(before, t0 + minute, s)).toEqual({ endsAt: t0 + 4 * minute, fixed: false });
+  expect(phase(readShared(s), t0 + 2 * minute).kind).toBe('active');
+  expect(phase(readShared(s), t0 + 3 * minute).kind).toBe('warn');
 });

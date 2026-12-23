@@ -44,6 +44,7 @@ import { shellKeys, siteQuery } from '../nav';
 import { preferencesQuery, preferenceWriter } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
+import { useSessionState } from '../SessionDialogs';
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
 import { showToast } from '../toast';
@@ -58,7 +59,7 @@ import { commentDrafts } from './comment-drafts';
 import { Details } from './Details';
 import { type EditorView, readView, writeView } from './editor-view';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
-import { applyRestore, RestoreDraftNotice, useKeepDraftOnSessionEnd } from './KeptDraft';
+import { applyRestore, RestoreDraftNotice, savedForm, useKeepDraftOnSessionEnd } from './KeptDraft';
 import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
@@ -239,7 +240,7 @@ export function EntryEditor({
   }, [watch]);
 
   // The body editor reads its content once, so a restored body remounts it.
-  const [restoredBody, setRestoredBody] = useState<EntryFormValues['body'] | null>(null);
+  const [restoredBody, setRestoredBody] = useState<{ body: EntryFormValues['body']; count: number } | null>(null);
 
   // The slug follows the title while the entry has never been published and
   // nobody has typed a slug of their own: a published slug is a live URL.
@@ -249,7 +250,7 @@ export function EntryEditor({
 
   const [saving, setSaving] = useState(false);
   // The saved form the edits started from, kept for a draft kept at sign-out.
-  const baseRef = useRef(formValues(entry));
+  const baseRef = useRef(savedForm(entry));
   // The saver lives as long as the editor and outlives it by one flush, so it
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
@@ -286,7 +287,7 @@ export function EntryEditor({
         // stays dirty and goes with the next save.
         reset(values, { keepValues: true });
         // A stored status is no longer an edit: the form holds only a picked one.
-        baseRef.current = { ...values, translation_status: '' };
+        baseRef.current = { ...values, translation_status: saved.translation_status };
         // A sent status is now stored; left in the form it would go out with
         // every later save.
         if (values.translation_status && getValues('translation_status') === values.translation_status) {
@@ -326,17 +327,20 @@ export function EntryEditor({
     void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
   }
 
-  const autosave = useAutosave(versioned && !conflict, isDirty, saving, changes, () => void saver.save(true));
+  // Off while signed out; the same user signing in again starts it.
+  const { ended } = useSessionState();
+  const autosave = useAutosave(versioned && !conflict && !ended, isDirty, saving, changes, () => void saver.save(true));
 
-  // Once the edits are kept in the browser, nothing saves them from this
-  // editor: after signing in, the page remounts and offers them, and a late
-  // save here would make that copy look stale.
   useEffect(() => () => commentDrafts.clear(entry.id), [entry.id]);
-  useKeepDraftOnSessionEnd(session.data?.id, entry.id, () => {
-    autosave.cancel();
-    saver.stop();
-    return { base: baseRef.current, baseVersion: saver.version, values: form.formState.isDirty ? getValues() : null };
-  });
+  useKeepDraftOnSessionEnd(
+    session.data?.id,
+    entry.id,
+    () => ({ base: baseRef.current, baseVersion: saver.version, values: form.formState.isDirty ? getValues() : null }),
+    () => {
+      autosave.cancel();
+      saver.stop();
+    },
+  );
 
   function toggleFocusMode(enabled?: boolean) {
     const next = enabled ?? !focusMode;
@@ -933,7 +937,8 @@ export function EntryEditor({
                 form={form}
                 onRestore={(changes, comments) => {
                   applyRestore(form, changes);
-                  if (changes.body) setRestoredBody(changes.body);
+                  const { body } = changes;
+                  if (body) setRestoredBody((prev) => ({ body, count: (prev?.count ?? 0) + 1 }));
                   if (comments) {
                     commentDrafts.restore(entry.id, comments);
                     if (comments.thread) setCommentDraft(comments.thread.anchor);
@@ -1002,9 +1007,9 @@ export function EntryEditor({
               </p>
             )}
             <BodyEditor
-              key={restoredBody ? 'restored' : 'saved'}
+              key={restoredBody?.count ?? 0}
               ref={bodyEditorRef}
-              initial={restoredBody ?? (entry.body as EntryFormValues['body'])}
+              initial={restoredBody?.body ?? (entry.body as EntryFormValues['body'])}
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
               onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}

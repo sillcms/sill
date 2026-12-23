@@ -16,7 +16,7 @@ export const Route = createFileRoute('/_app')({
 
 function AppShell() {
   const { data: user } = useSuspenseQuery(sessionQuery);
-  const { signIns } = useSessionState();
+  const { page } = useSessionState();
   useEffect(() => pruneDrafts(browserStorage(), user), [user]);
   // A reminder only: closing the toast or choosing Later hides it until the
   // browser session ends; signing out closes it without that. There is no change-password or profile screen yet,
@@ -32,8 +32,7 @@ function AppShell() {
   );
   return (
     <Shell user={user}>
-      {/* Remounting is what makes an open editor offer the edits it kept. */}
-      <Outlet key={signIns} />
+      <Outlet key={page} />
       <SessionWatch />
     </Shell>
   );

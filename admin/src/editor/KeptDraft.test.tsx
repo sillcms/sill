@@ -6,11 +6,11 @@ import { createRoot } from 'react-dom/client';
 import { useForm } from 'react-hook-form';
 import type { Entry } from '../entries';
 import { type CommentDrafts, commentDrafts } from './comment-drafts';
-import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, readDraft, saveDraft } from './draft-store';
+import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, readDrafts, saveDraft } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
-import { applyRestore, RestoreDraftNotice } from './KeptDraft';
+import { applyRestore, RestoreDraftNotice, savedForm } from './KeptDraft';
 
-const entry: Entry = {
+const saved: Entry = {
   id: 'e1',
   type: 'post',
   slug: 'winter-menu',
@@ -27,6 +27,7 @@ const entry: Entry = {
   source_changed: false,
   excerpt: '',
 };
+const entry = saved;
 const block = (key: string) => ({ _type: 'block', _key: key, style: 'normal', markDefs: [], children: [] });
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -37,10 +38,10 @@ afterEach(async () => {
   setSystemTime();
 });
 
-async function mount(extra: Partial<DraftInput> = {}, savedAt = Date.now()) {
+async function mount(extra: Partial<DraftInput> = {}, savedAt = Date.now(), entry = saved) {
   // Kept at version 1: only the title changed.
-  const base = formValues(entry);
-  saveDraft(localStorage, 'u1', 'e1', { base, baseVersion: 1, values: { ...base, title: 'My title' }, ...extra }, savedAt);
+  const base = savedForm(saved);
+  saveDraft(localStorage, 'u1', 'e1', 'p1-1', { base, baseVersion: 1, values: { ...base, title: 'My title' }, ...extra }, savedAt);
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -108,7 +109,7 @@ const press = (m: Awaited<ReturnType<typeof mount>>, name: string) =>
   });
 
 test('Restore asks before replacing a title typed while the notice was open, and keeps it when declined', async () => {
-  const m = await mount({ values: { ...formValues(entry), title: 'My title', slug: 'my-slug' } });
+  const m = await mount({ values: { ...savedForm(entry), title: 'My title', slug: 'my-slug' } });
   await m.edit({ title: 'Typed since' });
   await press(m, 'Restore');
   expect(m.values().title).toBe('Typed since');
@@ -127,7 +128,7 @@ test('a title typed while the notice was open is replaced once that is chosen', 
 });
 
 test('a field typed after the question is asked about too', async () => {
-  const m = await mount({ values: { ...formValues(entry), title: 'My title', slug: 'my-slug' } });
+  const m = await mount({ values: { ...savedForm(entry), title: 'My title', slug: 'my-slug' } });
   await m.edit({ title: 'Typed since' });
   await press(m, 'Restore');
   await m.edit({ slug: 'typed-slug' });
@@ -138,16 +139,16 @@ test('a field typed after the question is asked about too', async () => {
 });
 
 test('a translation status picked and saved while the notice was open is asked about', async () => {
-  const m = await mount({ values: { ...formValues(entry), translation_status: 'in_progress' } });
+  const m = await mount({ values: { ...savedForm(entry), translation_status: 'in_progress' } });
   // The save stores the status and empties the field.
   await m.setEntry({ ...entry, version: 2, translation_status: 'needs_review' });
-  await press(m, 'Restore');
-  expect(m.values().translation_status).toBe('');
   expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Translation status');
+  await press(m, 'Restore, keep the newer Translation status');
+  expect(m.values().translation_status).toBe('');
 });
 
 test('a reply typed while the notice was open is kept, with the other kept replies restored', async () => {
-  const m = await mount({ values: formValues(entry), comments: { replies: { t1: 'Kept one', t2: 'Kept two' } } });
+  const m = await mount({ values: savedForm(entry), comments: { replies: { t1: 'Kept one', t2: 'Kept two' } } });
   commentDrafts.setReply('e1', 't1', 'Typed since');
   await press(m, 'Restore');
   expect(m.comments()).toBeNull();
@@ -156,7 +157,7 @@ test('a reply typed while the notice was open is kept, with the other kept repli
 });
 
 test('kept comment text alone is handed back', async () => {
-  const m = await mount({ values: formValues(entry), comments: { replies: { t1: 'Kept one' } } });
+  const m = await mount({ values: savedForm(entry), comments: { replies: { t1: 'Kept one' } } });
   await press(m, 'Restore');
   expect(m.comments()).toEqual({ replies: { t1: 'Kept one' } });
 });
@@ -174,5 +175,28 @@ test('an open notice goes away when its draft passes a day', async () => {
   expect(m.button('Restore')).toBeDefined();
   await act(async () => new Promise((resolve) => setTimeout(resolve, 250)));
   expect(m.host.textContent).toBe('');
-  expect(readDraft(localStorage, 'u1', 'e1')).toBeNull();
+  expect(readDrafts(localStorage, 'u1', 'e1')).toEqual([]);
+});
+
+test('a translation status someone saved before the editor opened again is asked about', async () => {
+  // Kept at version 1 with the status done; someone has set needs_review since.
+  const m = await mount({ values: { ...savedForm(entry), translation_status: 'in_progress' } }, Date.now(), { ...entry, version: 2, translation_status: 'needs_review' });
+  expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Translation status');
+  await press(m, 'Restore, keep the newer Translation status');
+  expect(m.values().translation_status).toBe('');
+});
+
+test('the copy of another tab is offered after the own one, and does not replace it unasked', async () => {
+  const base = savedForm(entry);
+  saveDraft(localStorage, 'u1', 'e1', 'p2-1', { base, baseVersion: 1, values: { ...base, title: 'Other tab', slug: 'other-slug' } });
+  const m = await mount();
+  expect(m.host.textContent).toContain('“My title”');
+  await press(m, 'Restore');
+  expect(m.values().title).toBe('My title');
+  expect(m.host.textContent).toContain('in another tab');
+  expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('newer changes to Title');
+  await press(m, 'Restore, keep the newer Title');
+  expect(m.values()).toMatchObject({ title: 'My title', slug: 'other-slug' });
+  expect(m.host.textContent).toBe('');
+  expect(readDrafts(localStorage, 'u1', 'e1')).toEqual([]);
 });
