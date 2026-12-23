@@ -8,7 +8,6 @@ import {
   installEditorKeys,
   latestValueWriter,
   moveFocusForFocusMode,
-  withEditorFocusMode,
   wordCount,
 } from './focus-mode';
 
@@ -105,19 +104,6 @@ test('entering focus mode leaves an active editor field alone and otherwise focu
   body.focus();
   moveFocusForFocusMode(true, title, toggle);
   expect(document.activeElement).toBe(body);
-});
-
-test('saving the focus mode preference keeps the other admin preferences', () => {
-  const previous = {
-    admin_locale: 'he',
-    home_sections: [{ id: 'drafts', visible: false }],
-    editor_focus_mode: false,
-  };
-  expect(withEditorFocusMode(previous, true)).toEqual({
-    admin_locale: 'he',
-    home_sections: [{ id: 'drafts', visible: false }],
-    editor_focus_mode: true,
-  });
 });
 
 test('word count includes title and rich body text but not structural values', () => {

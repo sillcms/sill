@@ -94,6 +94,7 @@ func TestImpersonationFlow(t *testing.T) {
 		{http.MethodPost, start, `{"reason":"nested"}`},
 		{http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{}`},
 		{http.MethodPut, "/api/v1/admin/me/preferences", `{}`},
+		{http.MethodPatch, "/api/v1/admin/me/preferences", `{}`},
 		{http.MethodPut, "/api/v1/admin/me/notification-preferences", `{}`},
 		{http.MethodPatch, "/api/v1/admin/notifications", `{}`},
 	}

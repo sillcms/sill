@@ -41,7 +41,7 @@ import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
-import { preferencesQuery, preferenceWriter } from '../preferences';
+import { focusModeWriter, preferencesQuery } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { PageSlot } from '../shell/Shell';
@@ -57,7 +57,7 @@ import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
 import { type EditorView, readView, writeView } from './editor-view';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
-import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
+import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
@@ -324,10 +324,9 @@ export function EntryEditor({
     if (next === focusMode) return;
     setFocusMode(next);
     setFocusCommentsOpen(false);
-    const current = queryClient.getQueryData(preferencesQuery.queryKey) ?? preferences.data;
     // Toggles can come faster than the server answers, from this editor or one
     // the user just left; the shared writer keeps the last toggle as stored.
-    preferenceWriter(queryClient, session.data?.id ?? '')(withEditorFocusMode(current, next));
+    focusModeWriter(queryClient, session.data?.id ?? '')(next);
   }
 
   useEffect(() => {

@@ -328,6 +328,7 @@ PATCH /api/public/v1 1
 PATCH /api/v1/admin/security/passkeys/:id 1
 PATCH /api/v1/admin 2
 PATCH /api/v1/admin/session 1
+PATCH /api/v1/admin/me/preferences 2
 PATCH /api/v1/admin/notifications 2
 PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2

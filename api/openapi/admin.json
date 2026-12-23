@@ -14141,7 +14141,57 @@
       "put": {
         "operationId": "putMyPreferences",
         "summary": "Replace the signed-in user's admin preferences",
-        "description": "Replaces every preference; an omitted field is reset. An unknown key is rejected.",
+        "description": "Replaces every preference; an omitted field is reset. Use PATCH to change one field. An unknown key is rejected.",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/UserPreferences"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchMyPreferences",
+        "summary": "Change some of the signed-in user's admin preferences",
+        "description": "Changes only the fields sent and answers with every preference, so a write cannot undo another client's change to a different field. An unknown key is rejected.",
         "tags": [
           "session"
         ],

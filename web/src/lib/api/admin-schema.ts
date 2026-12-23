@@ -3796,14 +3796,18 @@ export interface paths {
         get: operations["getMyPreferences"];
         /**
          * Replace the signed-in user's admin preferences
-         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         * @description Replaces every preference; an omitted field is reset. Use PATCH to change one field. An unknown key is rejected.
          */
         put: operations["putMyPreferences"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change some of the signed-in user's admin preferences
+         * @description Changes only the fields sent and answers with every preference, so a write cannot undo another client's change to a different field. An unknown key is rejected.
+         */
+        patch: operations["patchMyPreferences"];
         trace?: never;
     };
     "/api/v1/admin/login-history": {
@@ -14950,6 +14954,36 @@ export interface operations {
         };
     };
     putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    patchMyPreferences: {
         parameters: {
             query?: never;
             header?: never;
