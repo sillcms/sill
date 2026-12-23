@@ -26,7 +26,7 @@ To reopen a view, choose it under **My views** or **Shared views**. Its id is in
 
 ## Change a view
 
-Changing the search, a filter, the sort or **Rows per page** while a view is open adds `(edited)` to its name on the button. The stored view does not change until you choose **Overwrite “<name>” with these**, which stores the current filters, sort and columns.
+Changing the search, a filter, the sort or **Rows per page** while a view is open adds `(edited)` to its name on the button. The stored view does not change until you choose **Overwrite “\<name\>” with these**, which stores the current filters, sort and columns.
 
 A view saved in the admin always stores columns, so column changes made while it is open are temporary and are not saved to your account. They do not add `(edited)`. **Overwrite** keeps them in the view.
 

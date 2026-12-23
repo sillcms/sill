@@ -45,7 +45,7 @@ An administrator can see the admin with another user's permissions, for example 
 2. Enter a reason of at most 500 characters. The banner and the log show it.
 3. Choose **View as \<name\>**. Home opens with the user's permissions.
 
-Only the current browser session changes. The user is not signed out, and their login history and **Last active** time do not change. Anything you save or publish while viewing as them is real and is recorded under their name; publishing runs [name you as well](caching-and-publishing.md#who-a-run-is-credited-to).
+Only the current browser session changes. The user is not signed out, and their login history and **Last active** time do not change. Anything you save or publish while viewing as them is real and is recorded under their name; publishing runs [name you as well](caching-and-publishing.md#who-a-run-is-credited-to), except deploy hook runs, which show only the user.
 
 Every admin screen shows a banner reading `Viewing as <name> (<reason>).` with an **Exit** button. **Exit** returns the session to your own account without signing in again. The session also returns to your account after 30 minutes, or when the user is deactivated, deleted or made an administrator. Signing out ends both the view and your own session.
 
