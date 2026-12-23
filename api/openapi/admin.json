@@ -8762,9 +8762,25 @@
       "get": {
         "operationId": "listGlobals",
         "summary": "List globals",
-        "description": "Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals.",
+        "description": "Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals. The list is in key order and paged: limit defaults to 50 and is clamped to 100. To read it all, pass the last key received as after until a page comes back short; unlike an offset, this skips no global when one is deleted in between.",
         "tags": [
           "globals"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return only globals whose key sorts after this one; empty starts at the first",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -8793,6 +8809,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

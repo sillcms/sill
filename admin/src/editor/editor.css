@@ -14,7 +14,7 @@
 }
 
 .ed-main {
-  flex: 999 1 560px;
+  flex: 999 1 0;
   min-width: 0;
   padding: 36px 48px 64px;
 }

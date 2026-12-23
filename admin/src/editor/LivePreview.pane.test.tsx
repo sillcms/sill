@@ -89,6 +89,7 @@ type Server = {
   sends: string[];
   // Titles the server refuses as too large.
   tooLarge: Set<string>;
+  url: string;
 };
 let server: Server;
 
@@ -98,7 +99,7 @@ function served(): string | null {
 
 // The frame: a document shows what the API served when it loaded. A good
 // document listens for reload requests; an error page has no script.
-type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean; messages: unknown[]; src: string };
+type Frame = { shown: string | null; listening: boolean; posts: number; hardReloads: number; nextLoadFails: boolean; messages: unknown[]; targets: unknown[]; src: string };
 let frame: Frame;
 let host: HTMLDivElement;
 let root: Root;
@@ -129,8 +130,9 @@ async function load(shown: string | null = served()) {
 function wireFrame() {
   const el = iframe();
   const fakeWindow = {
-    postMessage(message: unknown) {
+    postMessage(message: unknown, target?: unknown) {
       frame.posts++;
+      frame.targets.push(target);
       if (!isReload(message)) frame.messages.push(message);
       if (!frame.listening || !isReload(message)) return;
       // Messages arrive later, never during the postMessage call.
@@ -176,8 +178,8 @@ beforeEach(() => {
     clearTimeout: clear,
     clearInterval: clear,
   });
-  server = { title: null, revision: Number.NEGATIVE_INFINITY, expires: 0, hold: null, sends: [], tooLarge: new Set() };
-  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false, messages: [], src: '' };
+  server = { title: null, revision: Number.NEGATIVE_INFINITY, expires: 0, hold: null, sends: [], tooLarge: new Set(), url: 'about:blank#lp_x' };
+  frame = { shown: null, listening: false, posts: 0, hardReloads: 0, nextLoadFails: false, messages: [], targets: [], src: '' };
   globalThis.fetch = Object.assign(
     async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body: { title: string } = JSON.parse(String(init?.body));
@@ -192,7 +194,7 @@ beforeEach(() => {
         server.revision = revision;
         server.expires = now + TTL_MS;
       }
-      return Response.json({ data: { token: 'lp_x', url: 'about:blank#lp_x', expires_at: '2026-12-20T10:00:00Z' } });
+      return Response.json({ data: { token: 'lp_x', url: server.url, expires_at: '2026-12-20T10:00:00Z' } });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -292,6 +294,25 @@ test('a rejection does not displace a newer draft waiting behind it', async () =
   expect(frame.shown).toBe('v3');
 });
 
+test('an invalid form pauses the preview with the reason, and a valid form resumes it', async () => {
+  await render(() => null, 0);
+  await advance(1000);
+  expect(host.textContent).toContain('Preview paused: fix invalid fields.');
+  expect(host.textContent).not.toContain('Drawing the preview');
+
+  await render(() => draft('v1'), 1);
+  await advance(1000);
+  expect(host.textContent).not.toContain('Preview paused');
+  expect(server.sends).toEqual(['v1']);
+});
+
+test('an invalid edit says the frame shows the last valid draft', async () => {
+  await openOnV1();
+  await render(() => null, 1);
+  await advance(1000);
+  expect(host.textContent).toContain('The frame may not include your latest edits.');
+});
+
 test('an edit that lands while the frame is first loading is drawn once the frame loads', async () => {
   await render(() => draft('v1'), 0);
   wireFrame();
@@ -303,6 +324,15 @@ test('an edit that lands while the frame is first loading is drawn once the fram
   await load(fetched);
   expect(frame.shown).toBe('v2');
   expect(frame.hardReloads).toBe(0);
+});
+
+test('a reload request to a frame with its own origin is sent only to that origin', async () => {
+  server.url = 'http://site.test/preview/lp_x/';
+  await openOnV1();
+  frame.targets = [];
+  await render(() => draft('v2'), 1);
+  await advance(1000);
+  expect(frame.targets[0]).toBe('http://site.test');
 });
 
 test('a frame that loaded an error page with no listener recovers and draws later edits', async () => {

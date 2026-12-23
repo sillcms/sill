@@ -55,6 +55,8 @@ async function mount(body: PTObject[], editable = true) {
       <BodyEditor
         ref={ref}
         initial={body}
+        language={{ code: 'en', direction: 'ltr' }}
+        defaultLanguage={{ code: 'en', direction: 'ltr' }}
         onChange={(b) => changes.push(b)}
         labelledBy="l"
         marks={[]}

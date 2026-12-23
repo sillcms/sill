@@ -4,7 +4,7 @@ import { redoDepth, undoDepth } from '@tiptap/pm/history';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
-import { type Global, globalsQuery, pickableGlobals, pickerSummary } from '../globals';
+import { type Global, type GlobalValueLanguage, globalsQuery, pickableGlobals, pickerValue } from '../globals';
 import {
   activeBlockType,
   applyTextType,
@@ -66,6 +66,8 @@ const MARK_BUTTONS = [
 
 export function BodyEditor({
   initial,
+  language,
+  defaultLanguage,
   onChange,
   onOutlineChange,
   onHistoryChange,
@@ -84,6 +86,8 @@ export function BodyEditor({
   ref,
 }: {
   initial: readonly PTObject[];
+  language: GlobalValueLanguage;
+  defaultLanguage: GlobalValueLanguage | undefined;
   onChange: (body: PTObject[]) => void;
   onOutlineChange?: (headings: OutlineHeading[]) => void;
   // Whether there is a step to undo and one to redo.
@@ -483,6 +487,8 @@ export function BodyEditor({
       />
       {globalOpen && (
         <GlobalDialog
+          language={language}
+          defaultLanguage={defaultLanguage}
           onClose={() => {
             setGlobalOpen(false);
             editor.commands.focus();
@@ -515,7 +521,7 @@ export function BodyEditor({
 }
 
 // Mounted only while open, so the globals list is fetched only when needed.
-function GlobalDialog({ onClose, onPick }: { onClose: () => void; onPick: (global: Global) => void }) {
+export function GlobalDialog({ language, defaultLanguage, onClose, onPick }: { language: GlobalValueLanguage; defaultLanguage: GlobalValueLanguage | undefined; onClose: () => void; onPick: (global: Global) => void }) {
   const { data: all, isPending, isError, refetch } = useQuery(globalsQuery);
   const data = all && pickableGlobals(all);
   return (
@@ -534,14 +540,23 @@ function GlobalDialog({ onClose, onPick }: { onClose: () => void; onPick: (globa
       {data && data.length === 0 && <p className="ui-help">No globals yet. An administrator adds them in Settings, Globals.</p>}
       {data && data.length > 0 && (
         <ul className="global-pick">
-          {data.map((global) => (
-            <li key={global.id}>
-              <button type="button" className="global-pick-item" onClick={() => onPick(global)}>
-                <span>{global.label}</span>
-                <span className="ui-help">{pickerSummary(global) || 'No value yet'}</span>
-              </button>
-            </li>
-          ))}
+          {data.map((global) => {
+            const shown = pickerValue(global, language, defaultLanguage);
+            return (
+              <li key={global.id}>
+                <button type="button" className="global-pick-item" onClick={() => onPick(global)}>
+                  <span>{global.label}</span>
+                  {shown ? (
+                    <bdi className="ui-help" lang={shown.lang} dir={shown.direction ?? 'auto'}>
+                      {shown.text}
+                    </bdi>
+                  ) : (
+                    <span className="ui-help">No value yet</span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </Dialog>

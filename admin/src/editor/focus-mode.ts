@@ -1,7 +1,5 @@
 import type { UserPreferences } from '../preferences';
 
-export const FOCUS_MODE_EVENT = 'sill:focus-mode';
-
 type EditorKeyActions = {
   focusMode: () => boolean;
   toggleFocusMode: (enabled?: boolean) => void;
