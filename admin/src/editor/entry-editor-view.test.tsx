@@ -133,7 +133,7 @@ function phone(on: boolean) {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me, prefs: UserPreferences = {}) {
+async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me, prefs: UserPreferences = {}, preview = false) {
   localStorage.setItem(`sill.editor.view.${who.id}`, view);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, who);
@@ -141,7 +141,7 @@ async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who
   client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [] });
   client.setQueryData(sectionStylesQuery.queryKey, { theme: 'business', styles: {} });
   const root = createRootRoute();
-  const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} onReload={() => {}} /> });
+  const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} onReload={() => {}} startLivePreview={preview} /> });
   const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
   await router.load();
   const host = document.createElement('div');
@@ -212,6 +212,17 @@ test('focus mode saved in the preferences is active when the editor opens again'
   try {
     expect(document.querySelector('.ed[data-focus]')).not.toBeNull();
     expect(document.querySelector('.ed-focus-button')?.getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    await unmount();
+  }
+});
+
+test('the live preview layout is gated by the same permission as the pane', async () => {
+  const withoutRead: Profile = { ...me, capabilities: me.capabilities.filter((capability) => capability !== 'entries:read') };
+  const { unmount } = await mount('form', entry, withoutRead, {}, true);
+  try {
+    expect(document.querySelector('.ed-live')).toBeNull();
+    expect(q('.ed').getAttribute('data-live')).toBeNull();
   } finally {
     await unmount();
   }

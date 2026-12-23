@@ -876,7 +876,7 @@ export function EntryEditor({
         className="ed"
         data-panel={(focusMode ? focusCommentsOpen : panelOpen) ? 'open' : 'closed'}
         data-embedded={embedded || undefined}
-        data-live={(livePreview && !visual) || undefined}
+        data-live={(paneOpen && !visual) || undefined}
         data-view={visual ? 'visual' : undefined}
         data-picked={selected !== null || undefined}
         data-focus={focusMode || undefined}
