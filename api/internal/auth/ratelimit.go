@@ -35,6 +35,11 @@ type RateLimiter struct {
 // API limiter.
 const rateLimiterMaxKeys = 100_000
 
+// rateLimiterFullSweep is the least time between two sweeps of a full limiter.
+// A sweep scans every bucket under the lock, so a flood must not start one per
+// request.
+const rateLimiterFullSweep = 10 * time.Second
+
 // rateLimiterOverflowBuckets is how many shared buckets new keys spread over
 // once the limiter is full.
 const rateLimiterOverflowBuckets = 1024
@@ -65,9 +70,16 @@ func (l *RateLimiter) Decide(key string) RateLimitDecision {
 	if l.Now != nil {
 		now = l.Now()
 	}
+	b, ok := l.buckets[key]
 	// Expired buckets are swept at most once per window, so the scan cost does
-	// not depend on how many requests arrive.
-	if now.Sub(l.lastSweep) >= max(l.Window, time.Second) {
+	// not depend on how many requests arrive. A full limiter sweeps sooner for a
+	// new key: otherwise expired buckets could keep new clients in the overflow
+	// for almost another window.
+	sweepEvery := max(l.Window, time.Second)
+	if !ok && len(l.buckets) >= l.maxKeys {
+		sweepEvery = min(sweepEvery, rateLimiterFullSweep)
+	}
+	if now.Sub(l.lastSweep) >= sweepEvery {
 		for k, b := range l.buckets {
 			if !now.Before(b.reset) {
 				delete(l.buckets, k)
@@ -75,7 +87,6 @@ func (l *RateLimiter) Decide(key string) RateLimitDecision {
 		}
 		l.lastSweep = now
 	}
-	b, ok := l.buckets[key]
 	if !ok && len(l.buckets) >= l.maxKeys {
 		b = l.overflowBucket(key, now)
 	} else if !ok || !now.Before(b.reset) {

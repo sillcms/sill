@@ -339,6 +339,21 @@ func TestIncomingBotFetchBudgetIsPerForwardedClient(t *testing.T) {
 			if got := fetched("198.51.100.8"); got != tc.secondFetches {
 				t.Fatalf("second forwarded client fetched = %v, want %v", got, tc.secondFetches)
 			}
+			if !tc.secondFetches {
+				return
+			}
+			// One IPv6 client holds a whole /64, so its addresses share a budget.
+			for i := range 5 {
+				if !fetched(fmt.Sprintf("2001:db8:0:1::%d", i+1)) {
+					t.Fatalf("IPv6 client's fetch %d was refused", i+1)
+				}
+			}
+			if fetched("2001:db8:0:1::99") {
+				t.Fatal("another address of the same /64 fetched past the budget")
+			}
+			if !fetched("2001:db8:0:2::1") {
+				t.Fatal("a client in another /64 was refused")
+			}
 		})
 	}
 }

@@ -16,7 +16,7 @@ const recoveryCodeLength = 12
 
 // totpCipher seals TOTP secrets under a key derived for two-factor use only.
 // legacy is the unlabelled sha256(secret) key releases before #340 sealed
-// with. Only reseal opens it; a code check never does.
+// with. Only reseal and opens use it; a code check never does.
 // https://github.com/sillcms/sill/issues/347
 type totpCipher struct {
 	aead   cipher.AEAD
@@ -77,6 +77,15 @@ func (c *totpCipher) reseal(encrypted string) (sealed string, ok bool, err error
 		return "", false, err
 	}
 	return sealed, true, nil
+}
+
+// opens reports whether the current or the legacy key opens encrypted.
+func (c *totpCipher) opens(encrypted string) bool {
+	if _, err := openSealed(c.aead, encrypted); err == nil {
+		return true
+	}
+	_, err := openSealed(c.legacy, encrypted)
+	return err == nil
 }
 
 func openSealed(aead cipher.AEAD, encrypted string) (string, error) {

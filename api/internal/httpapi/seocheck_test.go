@@ -11,7 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/httpapi"
 	"gocms/api/internal/seocheck"
+	"gocms/api/internal/settings"
 	"gocms/api/internal/testdb"
 )
 
@@ -282,5 +284,56 @@ func TestSeoCheckRanksLLMsTxtPostsOverEveryAuthor(t *testing.T) {
 	}
 	if !hasFlag(flags, seocheck.NotInLLMsTxt) || got.Summary[seocheck.NotInLLMsTxt] != 1 {
 		t.Errorf("own post flags %v, summary %d; want not_in_llms_txt counted once", flags, got.Summary[seocheck.NotInLLMsTxt])
+	}
+}
+
+func TestSeoCheckFlagsAIUsageWiderThanTheSite(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.Settings.AIPolicyDefault = settings.AIPolicyDefault{Search: true, AIInput: true}
+	})
+	do := func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }
+	entries := map[string]uuid.UUID{}
+	for name, seo := range map[string]string{
+		"train-yes":  `{"ai_usage":{"ai_train":true}}`,
+		"train-no":   `{"ai_usage":{"ai_train":false}}`,
+		"absent":     `{}`,
+		"input-yes":  `{"ai_usage":{"ai_input":true}}`,
+		"search-yes": `{"ai_usage":{"search":true}}`,
+	} {
+		entries[name] = seoEntry(t, pool, "post", name, "published", seo, `[]`)
+	}
+	for _, step := range []struct {
+		name, stored string
+		want         []string
+	}{
+		{"environment reserves training", `{}`, []string{"train-yes"}},
+		{"stored policy allows training", `{"ai_policy":{"ai_train":true}}`, nil},
+		{"stored policy reserves input", `{"ai_policy":{"ai_train":true,"ai_input":false}}`, []string{"input-yes"}},
+		{"unreadable policy", `{"ai_policy":"yes"}`, []string{"train-yes", "input-yes", "search-yes"}},
+	} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, agent_settings) VALUES (true, $1::jsonb)
+			ON CONFLICT (id) DO UPDATE SET agent_settings = EXCLUDED.agent_settings`, step.stored); err != nil {
+			t.Fatal(err)
+		}
+		got := getSeoCheck(t, do, "?flag="+seocheck.AIUsageWiderThanSite)
+		if got.Total != len(step.want) || got.Summary[seocheck.AIUsageWiderThanSite] != len(step.want) {
+			t.Errorf("%s: total %d, summary %d, want %d", step.name, got.Total, got.Summary[seocheck.AIUsageWiderThanSite], len(step.want))
+		}
+		for name, id := range entries {
+			if _, listed := flagsOf(got, id); listed != slices.Contains(step.want, name) {
+				t.Errorf("%s: %s listed = %v", step.name, name, listed)
+			}
+		}
+	}
+}
+
+// The renderer reads og_image only in lower case and a save refuses this
+// address, so an entry stored before that check has no share image.
+func TestSeoCheckIgnoresAStoredShareImageThatASaveRefuses(t *testing.T) {
+	app, pool := newApp(t)
+	old := seoEntry(t, pool, "post", "old", "published", `{"OG_Image":"data:image/png;base64,AAAA"}`, `[]`)
+	got := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }, "")
+	if flags, _ := flagsOf(got, old); !hasFlag(flags, seocheck.ShareImageMissing) {
+		t.Fatalf("flags = %v, want %s", flags, seocheck.ShareImageMissing)
 	}
 }

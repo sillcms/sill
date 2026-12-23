@@ -327,3 +327,34 @@ func TestUserSetRoleAndUsersList(t *testing.T) {
 		}
 	}
 }
+
+func TestUserResetTwoFactor(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	users := auth.NewStore(pool)
+	if err := users.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+		t.Fatal(err)
+	}
+	u, err := users.CreateUser(t.Context(), "admin@example.test", "Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := users.StartTwoFactorEnrollment(t.Context(), u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET enabled = true`); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"user", "reset-two-factor", "admin@example.test"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("user reset-two-factor code = %d, stderr %q", code, stderr.String())
+	}
+	status, err := users.TwoFactorStatus(t.Context(), u.ID)
+	if err != nil || status.Enabled {
+		t.Fatalf("status = %+v, %v; want two-step verification off", status, err)
+	}
+	if code := Run([]string{"user", "reset-two-factor", "admin@example.test"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "not enabled") {
+		t.Errorf("second reset code = %d, stderr %q; want 1 and a not-enabled error", code, stderr.String())
+	}
+}
