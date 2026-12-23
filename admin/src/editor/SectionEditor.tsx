@@ -66,6 +66,7 @@ import {
   settingsOf,
   str,
   topIndex,
+  trimSpace,
   typeInSection,
   updateSection,
   validAnchor,
@@ -937,10 +938,6 @@ function SettingsFields({
 // ---- fields of each type ----------------------------------------------------------------
 
 type Patch = (patch: Json) => void;
-
-// Unicode White_Space, the set Go's strings.TrimSpace trims; JavaScript's own
-// trim() instead drops U+FEFF and keeps U+0085.
-const trimSpace = (text: string) => text.replace(/^[\p{White_Space}]+|[\p{White_Space}]+$/gu, '');
 
 function TextField({
   label,

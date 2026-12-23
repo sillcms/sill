@@ -51,6 +51,17 @@ test('text past the limit is cut from what was inserted, counted in characters',
   expect(at('b'.repeat(90), 'b'.repeat(91))).toBe('b'.repeat(90));
 });
 
+test('spaces around a label, badge or link label do not count; those in a comparison cell do', () => {
+  const label = ` ${'a'.repeat(79)}`;
+  const at = (was: string, next: string) => writePageText({ ...cards, label: was }, 'label', next)?.text;
+  expect(at(label, `${label}b`)).toBe(`${label}b`);
+  expect(at(`${label}b`, `${label}bc`)).toBe(`${label}b`);
+  expect(at(label, `${label}bc  `)).toBe(`${label}b`);
+  const badge = { ...cards, cards: [{ title: 'A', badge: ` ${'a'.repeat(29)}` }] };
+  expect(writePageText(badge, 'cards.0.badge', ` ${'a'.repeat(29)}b`)?.text).toBe(` ${'a'.repeat(29)}b`);
+  expect(writePageText(table, 'rows.0.cells.0.text', ` ${'a'.repeat(120)}`)?.text).toBe(` ${'a'.repeat(119)}`);
+});
+
 test('a change made on the text from before an undo is made on the restored text', () => {
   for (const [from, to, onto, text] of [
     ['AB', 'ABC', 'A', 'AC'],

@@ -257,6 +257,10 @@ export function sectionHasContent(s: Json): boolean {
   return contentOf(s) !== contentOf({ _type: type.type, ...type.starter() });
 }
 
+// Unicode White_Space, the set Go's strings.TrimSpace trims; JavaScript's own
+// trim() instead drops U+FEFF and keeps U+0085.
+export const trimSpace = (text: string): string => text.replace(/^[\p{White_Space}]+|[\p{White_Space}]+$/gu, '');
+
 // The longest label the API accepts, in characters after trimming.
 export const MAX_SECTION_LABEL = 80;
 // The API's limits on a card's link label and on a badge, in characters after trimming.
