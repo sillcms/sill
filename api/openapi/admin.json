@@ -2714,7 +2714,7 @@
         "tags": [
           "media"
         ],
-        "description": "Accepts JPEG, PNG, GIF, WebP, AVIF and PDF. JPEG, PNG and WebP metadata is stripped; an AVIF carrying EXIF, XMP or other embedded MIME metadata is refused instead. The stored filename is a lowercase slug of the uploaded name with the extension of the detected type, e.g. Winter Soup (1).JPG becomes winter-soup-1.jpg.",
+        "description": "Accepts JPEG, PNG, GIF, WebP, AVIF and PDF. An AVIF carrying EXIF, XMP or other embedded MIME metadata is refused. The stored filename is a lowercase slug of the uploaded name with the extension of the detected type, e.g. Winter Soup (1).JPG becomes winter-soup-1.jpg.",
         "requestBody": {
           "required": true,
           "content": {
