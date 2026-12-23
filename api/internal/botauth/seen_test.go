@@ -38,15 +38,12 @@ func TestSeenStoreRecordsCountsAndPrunes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	store.Record(bot, botauth.TreatmentServed)
 	if err := store.Flush(t.Context()); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	list, _ = store.List(t.Context(), 10)
-	got := map[string]bool{}
-	for _, b := range list {
-		got[b.KeyID] = true
-	}
-	if got["old"] || !got["recent"] || !got["kid-1"] {
+	// The table itself: List hides expired rows whether or not they were deleted.
+	if got := tableRows(t, pool); len(got) != 2 || !got["a.example/recent"] || !got["agent.example/kid-1"] {
 		t.Fatalf("after prune rows = %v, want the 31-day row gone and the others kept", got)
 	}
 }

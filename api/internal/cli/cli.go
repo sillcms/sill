@@ -46,6 +46,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			err = createUser(args[2:], stdout, stderr)
 		case "reset-link":
 			err = resetLink(args[2:], stdout, stderr)
+		case "reset-two-factor":
+			err = resetTwoFactor(args[2:], stdout, stderr)
 		case "set-role":
 			err = setUserRole(args[2:], stdout, stderr)
 		default:
@@ -102,6 +104,7 @@ func printMainUsage(w io.Writer) {
 Commands:
   user create --email <email> --name <name> --role <administrator|editor|author|contributor>
   user reset-link [--admin-url <url>] <email>
+  user reset-two-factor <email>
   users list
   users import <wp-users.json>
   user set-role <email> <role>

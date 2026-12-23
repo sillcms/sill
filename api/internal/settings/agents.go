@@ -3,6 +3,7 @@ package settings
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -65,6 +66,22 @@ var KnownCrawlers = []string{
 	"GPTBot", "ClaudeBot", "Google-Extended", "CCBot", "Applebot-Extended", "Bytespider", "Meta-ExternalAgent",
 	"OAI-SearchBot", "Claude-SearchBot", "PerplexityBot",
 	"ChatGPT-User", "Claude-User", "Perplexity-User",
+}
+
+// decodeAgentSettings reads a stored agent_settings value. It fails on one
+// AgentSettings cannot hold, a JSON null included.
+func decodeAgentSettings(raw []byte) (AgentSettings, error) {
+	var a *AgentSettings
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return AgentSettings{}, err
+	}
+	if a == nil {
+		return AgentSettings{}, errors.New("agent_settings is null")
+	}
+	if a.AICrawlers == nil {
+		a.AICrawlers = map[string]string{}
+	}
+	return *a, nil
 }
 
 func (a *AgentSettings) normalize() error {
