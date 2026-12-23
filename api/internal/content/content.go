@@ -1185,6 +1185,9 @@ func (in *Input) validate() error {
 	if len(in.Body) == 0 || string(in.Body) == "null" {
 		in.Body = json.RawMessage(`[]`)
 	}
+	if err := checkBodySize(in.Body); err != nil {
+		return err
+	}
 	var blocks []map[string]any
 	if err := json.Unmarshal(in.Body, &blocks); err != nil {
 		return ValidationError{Msg: "body must be an array of Portable Text blocks", Field: "body"}

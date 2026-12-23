@@ -50,6 +50,23 @@ Error responses are RFC 9457 problem details with the `application/problem+json`
 
 Every API response carries `X-Request-Id`. The server reuses the request's header value when it is an RFC 9110 token of at most 64 characters and otherwise generates a UUID. Problem responses carry the same value in `request_id`, and the log line for a 500 response includes it.
 
+## Request size limits
+
+| What | Limit | Over it |
+| --- | --- | --- |
+| Request body on every route except the uploads below | 3 MiB, also after decompression | 413 `too_large`; a compressed body that expands past the limit is a 4xx |
+| An entry's `body` on create, save, autosave, live preview, restore, duplicate and import | 2 MiB of JSON, not counting spaces between tokens and counting each number written in full (`1e6` as `1000000`) | 422 `validation` on `body`. A WordPress import lists the entry in `entry_errors` and carries on |
+| `POST /api/v1/admin/media`, `PUT /api/v1/admin/media/:id/file` | `MEDIA_MAX_MB` (10 MiB) per file | 413 `too_large` |
+| `POST /api/v1/admin/imports/wordpress/wxr` | 64 MiB per file | 413 `too_large` |
+
+The MCP entry tools apply the same `body` limit. Over it, the tool result has `isError` set and its text names the limit; it is not a problem response.
+
+Send uploads unencoded: one with a `Content-Encoding` header gets 415 `bad_request`.
+
+An upload is authorized before its body is read, so a caller who may not upload gets the 401 or 403 at once. When most of a refused body is still unsent, the server closes the connection after its answer. A request must arrive within 60 seconds; an allowed upload gets longer, enough for a full-size file at 32 KiB a second.
+
+An entry stored before the body limit existed still loads and stays published. Saving it needs a smaller body.
+
 ## Rate limits
 
 A limited route counts each request against a one-minute window and sets `RateLimit-Limit`, `RateLimit-Remaining` (requests left in the window) and `RateLimit-Reset` (seconds until it resets) on every response it passes. Past the limit it answers 429 with `Retry-After` in seconds, the same three headers (`RateLimit-Remaining` is `0`) and a problem body with code `rate_limited`.
@@ -57,10 +74,11 @@ A limited route counts each request against a one-minute window and sets `RateLi
 | Route | Counted per | Setting (default a minute) |
 | --- | --- | --- |
 | `GET /api/public/v1/search` (also served as `/.well-known/search`) | Client address | `PUBLIC_SEARCH_RATE` (60) |
+| `GET /api/public/v1/redirects`, the full redirect list the static build reads | Client address | fixed (30) |
 | `GET /api/v1/admin/search` | Signed-in user | `ADMIN_SEARCH_RATE` (120) |
 | `POST /api/v1/admin/entries`, `PUT /api/v1/admin/entries/:id` (autosaves included) | Signed-in user | `ENTRY_SAVE_RATE` (120) |
 
-`0` turns a limit off, so these three settings mean unlimited at `0`; `PUBLIC_API_RATE=0` is different and disables the public API. The editor autosaves at most every 2 seconds, so steady typing stays well under the entry limit. The client address is the connecting address unless the request comes from a `TRUSTED_PROXIES` CIDR, which makes the rightmost untrusted `X-Forwarded-For` hop count.
+`0` turns a limit off, so these three settings mean unlimited at `0`. The redirect list's limit has no setting, and its answer may be up to 5 seconds old; a static build that starts sooner than that after a change (`DEPLOY_DEBOUNCE` under `5s`) can miss the change. `PUBLIC_API_RATE=0` is different and disables the public API. The editor autosaves at most every 2 seconds, so steady typing stays well under the entry limit. The client address is the connecting address unless the request comes from a `TRUSTED_PROXIES` CIDR, which makes the rightmost untrusted `X-Forwarded-For` hop count.
 
 Behind the front door, the API sees every visitor's search from one address: the front door's own, or the renderer's for the `/search/` page. Those requests carry a site key that the front door makes at startup and shares with the API in memory; the renderer passes on the key the front door sent it. The front door already limits search per visitor (30 uncached searches a minute), so `PUBLIC_SEARCH_RATE` does not count requests with that key, and visitors never share it. Requests without the key, or with a wrong one, are direct callers and count under their connecting address. The front door drops a site key a visitor sends.
 
