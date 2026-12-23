@@ -3,7 +3,8 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
-import { type Profile, sessionQuery } from '../../../api';
+import { errorText, type Profile, sessionQuery } from '../../../api';
+import { type BulkRefusal, bulkRefusalText } from '../../../bulk';
 import { can } from '../../../capabilities';
 import { canPickTags, reviewBadge } from '../../../editor/view';
 import {
@@ -192,15 +193,17 @@ function EntriesPage() {
     placeholderData: keepPreviousData,
     enabled: languages.list !== undefined && !waitingForView,
   });
-  const [selected, setSelected] = useState<string[]>([]);
-  // The language of every entry ever selected, so the bulk bar knows the
-  // selection's language even for entries on another page.
-  const [langOf, setLangOf] = useState<Record<string, string>>({});
-  // The status each entry had when selected, for entries no longer on the page.
-  const statusOf = useRef<Record<string, EntryStatus>>({});
+  const page = list.data;
+  const rows = page?.data ?? [];
+  const [picked, setSelected] = useState<string[]>([]);
+  // A refetch can drop a picked entry from the list. Only rows on screen count
+  // as selected, so a bulk action never reaches an entry nobody can see.
+  const selected = rows.filter((e) => picked.includes(e.id)).map((e) => e.id);
   const session = useQuery(sessionQuery);
   const canTag = session.data ? canPickTags(session.data) : false;
   const canReassign = session.data ? can(session.data, 'entries:edit_any') : false;
+  // The API refuses a bulk status change whole without one of these.
+  const canSetStatus = can(session.data, 'entries:publish_any') || can(session.data, 'entries:publish_own');
   useEffect(() => {
     if (!list.data || list.isPlaceholderData) return;
     const clamped = clampPage(search.page, list.data.total, perPage);
@@ -273,63 +276,66 @@ function EntriesPage() {
     },
   });
 
-  // Runs a bulk action over the selection, 100 ids per request, and keeps the
-  // entries the server refused selected. Returns whether every entry went
-  // through.
-  async function runBulk(action: Omit<BulkInput, 'ids'>, verb: string): Promise<boolean> {
+  // Runs a bulk action over the selection, 100 ids per request, keeps the
+  // entries the server refused selected and names them with their reasons.
+  // Returns whether every entry went through.
+  async function runBulk(action: Omit<BulkInput, 'ids'>, verb: string, denied: string): Promise<boolean> {
     setBulkBusy(true);
+    const titles = new Map(rows.map((e) => [e.id, e.title]));
     const failed: string[] = [];
+    const refused: BulkRefusal[] = [];
+    const refuse = (id: string, reason: string) => {
+      failed.push(id);
+      refused.push({ title: titles.get(id) ?? '', reason });
+    };
     try {
       for (let i = 0; i < selected.length; i += BULK_MAX) {
         const ids = selected.slice(i, i + BULK_MAX);
         try {
-          const results = await bulkEntries({ ...action, ids });
-          failed.push(...results.filter((r) => !r.ok).map((r) => r.id));
-        } catch {
-          failed.push(...ids);
+          for (const r of await bulkEntries({ ...action, ids })) if (!r.ok) refuse(r.id, r.error ?? 'internal error');
+        } catch (err) {
+          for (const id of ids) refuse(id, errorText(err));
         }
       }
       setSelected(failed);
-      if (failed.length > 0) {
-        showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
-      }
-      return failed.length === 0;
+      if (refused.length > 0) showToast(bulkRefusalText(verb, denied, refused));
+      return refused.length === 0;
     } finally {
       setBulkBusy(false);
       invalidateEntryWrites(queryClient, entryKeys.all);
     }
   }
 
-  async function bulk(status: EntryStatus, verb: string) {
-    const statuses = { ...statusOf.current, ...Object.fromEntries(rows.map((e) => [e.id, e.status])) };
-    const notice = status === 'trash' && entersTrash(selected, statuses);
-    if ((await runBulk({ action: 'status', status }, verb)) && notice) showToast(TRASH_NOTICE);
+  async function bulkPublish() {
+    await runBulk({ action: 'status', status: 'published' }, 'publish', 'you can’t publish this entry');
   }
 
-  function select(entries: readonly Pick<Entry, 'id' | 'lang' | 'status'>[], on: boolean) {
+  async function bulkTrash() {
+    const notice = entersTrash(selected, Object.fromEntries(rows.map((e) => [e.id, e.status])));
+    if ((await runBulk({ action: 'status', status: 'trash' }, 'trash', 'you can’t move this entry to the trash')) && notice) {
+      showToast(TRASH_NOTICE);
+    }
+  }
+
+  function select(entries: readonly Pick<Entry, 'id'>[], on: boolean) {
     const ids = new Set(entries.map((e) => e.id));
     setSelected(on ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.has(id)));
-    if (!on) return;
-    setLangOf((prev) => ({ ...prev, ...Object.fromEntries(entries.map((e) => [e.id, e.lang])) }));
-    statusOf.current = { ...statusOf.current, ...Object.fromEntries(entries.map((e) => [e.id, e.status])) };
   }
 
   async function bulkTag(tag: AdminTerm) {
     const count = selected.length;
-    if (await runBulk({ action: 'add_tag', term_id: tag.id }, `add “${tag.name}” to`)) {
+    if (await runBulk({ action: 'add_tag', term_id: tag.id }, `add “${tag.name}” to`, 'you can’t tag this entry')) {
       showToast(`Added “${tag.name}” to ${count === 1 ? '1 entry' : `${count} entries`}.`);
     }
   }
 
   async function bulkAuthor(person: Person) {
     const count = selected.length;
-    if (await runBulk({ action: 'set_author', author_id: person.id }, 'change the author of')) {
+    if (await runBulk({ action: 'set_author', author_id: person.id }, 'change the author of', 'you can’t change this entry')) {
       showToast(`Gave ${count === 1 ? '1 entry' : `${count} entries`} to ${person.name}.`);
     }
   }
 
-  const page = list.data;
-  const rows = page?.data ?? [];
   const title = filters.type === 'page' ? 'Pages' : filters.type === 'post' ? 'Posts' : 'Entries';
   const filtered = Boolean(filters.status || filters.author || filters.tag || filters.category || filters.q);
   const currentView: ViewConfig = { ...filters, columns };
@@ -389,14 +395,18 @@ function EntriesPage() {
           <span className="ui-num">{selected.length} selected</span>
           <span className="el-grow" />
           {bulkBusy && <span aria-live="polite">Working…</span>}
-          <Button size="sm" disabled={bulkBusy} onClick={() => void bulk('published', 'publish')}>
-            Publish
-          </Button>
-          {canTag && <BulkAddTag lang={selectionLanguage(selected, langOf)} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
+          {canSetStatus && (
+            <Button size="sm" disabled={bulkBusy} onClick={() => void bulkPublish()}>
+              Publish
+            </Button>
+          )}
+          {canTag && <BulkAddTag lang={selectionLanguage(selected, Object.fromEntries(rows.map((e) => [e.id, e.lang])))} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
           {canReassign && <BulkChangeAuthor disabled={bulkBusy} onPick={(person) => void bulkAuthor(person)} />}
-          <Button size="sm" variant="danger" disabled={bulkBusy} onClick={() => void bulk('trash', 'trash')}>
-            Move to trash
-          </Button>
+          {canSetStatus && (
+            <Button size="sm" variant="danger" disabled={bulkBusy} onClick={() => void bulkTrash()}>
+              Move to trash
+            </Button>
+          )}
           <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])}>
             Clear
           </Button>
