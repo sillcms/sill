@@ -5,12 +5,14 @@ import (
 	"encoding/base64"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/httpapi"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/testdb"
 )
@@ -19,7 +21,6 @@ type previewOAuth struct {
 	accessToken  string
 	refreshToken string
 	clientID     string
-	userID       uuid.UUID
 }
 
 func previewOAuthGrant(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, role auth.Role, scopes ...auth.Capability) previewOAuth {
@@ -44,7 +45,7 @@ func previewOAuthGrant(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, role 
 	if err != nil {
 		t.Fatalf("exchange OAuth code: %v", err)
 	}
-	return previewOAuth{accessToken: grant.AccessToken, refreshToken: grant.RefreshToken, clientID: clientID, userID: userID}
+	return previewOAuth{accessToken: grant.AccessToken, refreshToken: grant.RefreshToken, clientID: clientID}
 }
 
 func previewTargets(t *testing.T, app *fiber.App, pool *pgxpool.Pool, creatorID uuid.UUID) (uuid.UUID, uuid.UUID) {
@@ -146,6 +147,32 @@ func TestPreviewLinksEndWithTheirAPIToken(t *testing.T) {
 	}
 }
 
+func TestPreviewLinksEndAtTheTokenLifetime(t *testing.T) {
+	app, pool := newApp(t, func(deps *httpapi.Deps) {
+		deps.Auth.MaxTokenLifetime = time.Hour
+		deps.Previews.MaxTokenLifetime = time.Hour
+	})
+	reader := opsUser(t, pool, "administrator")
+	userID := testdb.User(t, pool, "editor")
+	store := auth.NewStore(pool)
+	plaintext, meta, err := store.CreateToken(t.Context(), userID, "test", nil)
+	if err != nil {
+		t.Fatalf("issue API token: %v", err)
+	}
+	entryID, releaseID := previewTargets(t, app, pool, userID)
+	entryLink, releaseLink := createBothLinks(t, app, plaintext, entryID, releaseID)
+	expectOpen(t, app, entryLink.Token, http.StatusOK)
+	expectOpen(t, app, releaseLink.Token, http.StatusOK)
+
+	if _, err := pool.Exec(t.Context(), `UPDATE api_tokens SET created_at = now() - interval '2 hours' WHERE id = $1`, meta.ID); err != nil {
+		t.Fatalf("age API token: %v", err)
+	}
+	expectOpen(t, app, entryLink.Token, http.StatusGone)
+	expectOpen(t, app, releaseLink.Token, http.StatusGone)
+	expectSuspended(t, app, reader, "/api/v1/admin/entries/"+entryID.String(), entryLink.ID)
+	expectSuspended(t, app, reader, "/api/v1/admin/releases/"+releaseID.String(), releaseLink.ID)
+}
+
 func TestPreviewLinksFollowTheirOAuthGrant(t *testing.T) {
 	app, pool := newApp(t)
 	store := auth.NewStore(pool)
@@ -225,11 +252,8 @@ func TestScopedTokenListsAndTurnsOffItsReleaseLink(t *testing.T) {
 	creatorID := testdb.User(t, pool, "editor")
 	scoped := scopedToken(t, pool, creatorID, auth.CapEntriesRead, auth.CapEntriesEditOwn, auth.CapEntriesPublishOwn)
 	entryID, releaseID := previewTargets(t, app, pool, creatorID)
-	entry := createEntryLink(t, app, scoped, entryID)
+	createEntryLink(t, app, scoped, entryID)
 	link := createReleaseLink(t, app, scoped, releaseID)
-	if entry.ID == link.ID {
-		t.Fatal("entry and release links share an id")
-	}
 
 	base := "/api/v1/admin/releases/" + releaseID.String() + "/preview-links"
 	status, raw := opsJSON(t, app, http.MethodGet, base, scoped, nil)

@@ -75,11 +75,13 @@ const linkCols = `id, entry_id, release_id, created_by, created_at, expires_at, 
 	CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at <= now() THEN 'expired' ELSE 'active' END`
 
 // credentialWorks holds while the personal API token or OAuth grant recorded
-// on a link still authenticates. An OAuth access token may expire or rotate:
-// the grant is its refresh-token family.
+// on a link still authenticates. $1 is the API token maximum age in
+// microseconds, or 0 for none, as in auth.Store.ResolveToken. An OAuth access
+// token may expire or rotate: the grant is its refresh-token family.
 const credentialWorks = `(creator_api_token_id IS NULL OR EXISTS (
 		SELECT 1 FROM api_tokens t
-		WHERE t.id = creator_api_token_id AND (t.expires_at IS NULL OR t.expires_at > now())))
+		WHERE t.id = creator_api_token_id AND (t.expires_at IS NULL OR t.expires_at > now())
+			AND ($1::bigint = 0 OR t.created_at > now() - $1::bigint * interval '1 microsecond')))
 	AND (creator_oauth_family_id IS NULL OR EXISTS (
 		SELECT 1 FROM oauth_refresh_tokens r
 		WHERE r.family_id = creator_oauth_family_id AND r.used_at IS NULL AND r.expires_at > now()))`
@@ -99,6 +101,9 @@ func scanLink(row pgx.Row) (Link, error) {
 
 type Store struct {
 	pool *pgxpool.Pool
+	// MaxTokenLifetime is the oldest age a personal API token may reach and
+	// still authenticate; zero means created_at does not limit it.
+	MaxTokenLifetime time.Duration
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
@@ -180,14 +185,14 @@ func (s *Store) create(ctx context.Context, target string, targetID uuid.UUID, c
 // says whether a link made by the given user still opens.
 func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int, opens func(creator *auth.User) bool) ([]Link, error) {
 	return s.list(ctx, opens, `SELECT `+listLinkCols+` FROM preview_links
-		WHERE entry_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, entryID, limit)
+		WHERE entry_id = $2 ORDER BY created_at DESC, id DESC LIMIT $3`, s.MaxTokenLifetime.Microseconds(), entryID, limit)
 }
 
 // ListForRelease is List for the release's links, skipping offset after the
 // newest first order. A non-nil only restricts it to links that user created.
 func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit, offset int, only *uuid.UUID, opens func(creator *auth.User) bool) ([]Link, error) {
 	return s.list(ctx, opens, `SELECT `+listLinkCols+` FROM preview_links
-		WHERE release_id = $1 AND ($3::uuid IS NULL OR created_by = $3) ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $4`, releaseID, limit, only, offset)
+		WHERE release_id = $2 AND ($4::uuid IS NULL OR created_by = $4) ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $5`, s.MaxTokenLifetime.Microseconds(), releaseID, limit, only, offset)
 }
 
 func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, sql string, args ...any) ([]Link, error) {
@@ -273,10 +278,10 @@ func (s *Store) Open(ctx context.Context, token string) (Target, error) {
 	var scopes []string
 	err := s.pool.QueryRow(ctx, `WITH opened AS (
 			UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
-			WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND (`+credentialWorks+`)
+			WHERE token_hash = $2 AND revoked_at IS NULL AND expires_at > now() AND (`+credentialWorks+`)
 			RETURNING entry_id, release_id, created_by, creator_scopes)
 		SELECT o.entry_id, o.release_id, u.id, COALESCE(u.role, ''), COALESCE(NOT u.can_publish, false), o.creator_scopes
-		FROM opened o LEFT JOIN users u ON u.id = o.created_by AND u.deactivated_at IS NULL`, hash).
+		FROM opened o LEFT JOIN users u ON u.id = o.created_by AND u.deactivated_at IS NULL`, s.MaxTokenLifetime.Microseconds(), hash).
 		Scan(&t.EntryID, &t.ReleaseID, &creator, &role, &withdrawn, &scopes)
 	if err == nil && creator != nil {
 		t.Creator = &auth.User{ID: *creator, Role: auth.Role(role), PublishingWithdrawn: withdrawn, Scopes: auth.StoredScopes(scopes)}
