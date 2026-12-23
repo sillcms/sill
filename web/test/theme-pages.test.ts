@@ -1,0 +1,85 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+
+const webRoot = new URL("..", import.meta.url).pathname;
+const apiPrefix = "/api/public/v1";
+const answers: Record<string, unknown> = {
+  "/languages": { data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] },
+  "/settings": { data: { languages: { en: { site_name: "Fixture" } } } },
+  "/redirects": { data: [] },
+};
+
+let api: Server;
+let apiURL = "";
+let out = "";
+
+async function run(command: string[], env: Record<string, string>): Promise<void> {
+  const child = spawn(command[0] ?? "", command.slice(1), { cwd: webRoot, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  child.stdout.on("data", (data) => (log += data));
+  child.stderr.on("data", (data) => (log += data));
+  if ((await new Promise<number | null>((resolve) => child.on("close", resolve))) !== 0) throw new Error(`${command.join(" ")} failed\n${log}`);
+}
+
+beforeAll(async () => {
+  out = mkdtempSync(join(webRoot, ".theme-pages-"));
+  api = createServer((req, res) => {
+    const answer = answers[new URL(req.url ?? "/", "http://cms.test").pathname.replace(apiPrefix, "")];
+    res.writeHead(answer ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(answer ?? { error: "not found" }));
+  });
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+  const address = api.address();
+  if (!address || typeof address === "string") throw new Error("mock CMS did not bind");
+  apiURL = `http://127.0.0.1:${address.port}`;
+  await run(["bun", "run", "build"], {
+    OUTPUT: "server",
+    ASTRO_OUT_DIR: join(out, "server"),
+    ASTRO_CACHE_DIR: join(out, "cache"),
+    ASTRO_TELEMETRY_DISABLED: "1",
+    CMS_API_URL: apiURL,
+    CMS_MEDIA_URL: apiURL,
+    SITE_URL: "https://themes.test/",
+  });
+}, 240_000);
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => api.close(() => resolve()));
+  rmSync(out, { recursive: true, force: true });
+});
+
+async function page(theme: string, path: string): Promise<string> {
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const renderer = spawn("node", [join(out, "server", "server", "entry.mjs")], {
+    cwd: webRoot,
+    env: { ...process.env, SITE_THEME: theme, HOST: "127.0.0.1", PORT: String(port), CMS_API_URL: apiURL, SITE_URL: "https://themes.test/" },
+    stdio: "ignore",
+  });
+  try {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try {
+        return await (await fetch(`http://127.0.0.1:${port}${path}`)).text();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    throw new Error("the renderer did not start");
+  } finally {
+    renderer.kill();
+  }
+}
+
+test("every theme offers its search form as a WebMCP tool with a labelled input and a real button", async () => {
+  for (const theme of ["starter", "business", "twentytwentyfive"]) {
+    const form = (await page(theme, "/search/")).match(/<form[^>]*role="search".*?<\/form>/s)?.[0] ?? "";
+    expect(form, theme).toMatch(/^<form[^>]* method="get"[^>]* toolname="search_site"[^>]* tooldescription="[^"]+"[^>]* toolautosubmit/);
+    const input = form.match(/<input[^>]*>/)?.[0] ?? "";
+    expect(input, theme).toMatch(/ name="q".* toolparamdescription="[^"]+"/);
+    const id = input.match(/ id="([^"]+)"/)?.[1];
+    expect(form, theme).toMatch(id ? new RegExp(`<label[^>]* for="${id}"[^>]*>[^<]+</label>`) : /<label[^>]*><span>[^<]+<\/span><input/);
+    expect(form, theme).toMatch(/<button[^>]*type="submit"[^>]*>[^<]+<\/button>/);
+  }
+}, 60_000);
+
