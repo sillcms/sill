@@ -314,6 +314,15 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if metrics != nil {
 		app.Use(metrics.middleware())
 	}
+	if cfg.Noindex {
+		// The renderer reads its own SITE_NOINDEX, which can be unset, and
+		// cached and static pages do not reach it.
+		app.Use(func(c fiber.Ctx) error {
+			err := c.Next()
+			c.Set("X-Robots-Tag", "noindex, nofollow")
+			return err
+		})
+	}
 	app.Use(func(c fiber.Ctx) error {
 		bot := door.verifyBot(c)
 		err := c.Next()
@@ -411,7 +420,8 @@ func (d *frontDoor) verifyBot(c fiber.Ctx) botauth.Bot {
 		return botauth.Bot{}
 	}
 	copyRequestHeaders(req, c)
-	req.RemoteAddr = publicAPIClientIP(c, d.trustedProxies)
+	// The verifier reads this only to budget directory fetches per client.
+	req.RemoteAddr = ClientKey(c, d.trustedProxies)
 	bot, err := d.botVerifier.Verify(requestContext(c), req)
 	if err != nil {
 		return botauth.Bot{}
@@ -598,7 +608,6 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	isRobots := c.Path() == "/robots.txt"
 	if isRobots && d.noindex && (method == http.MethodGet || method == http.MethodHead) {
-		c.Set("X-Robots-Tag", "noindex, nofollow")
 		return d.serveRobots(c, noindexRobotsTxt, method == http.MethodHead)
 	}
 	if d.siteBehavior != nil {
@@ -1331,10 +1340,12 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	}
 	req.Header.Set("X-Forwarded-Host", c.Host())
 	req.Header.Set("X-Forwarded-Proto", c.Scheme())
-	// The visitor behind this door's trusted proxies, not the proxy itself, so
-	// the API's per-client limits count each visitor on their own. An address
-	// the visitor sends in X-Forwarded-For counts only for a trusted peer.
-	if ip := publicAPIClientIP(c, d.trustedProxies); ip != "" && ip != "unknown" {
+	// The visitor behind this door's trusted proxies, not the proxy itself, for
+	// the upstream's own use. The API ignores it unless this door is in
+	// TRUSTED_PROXIES, which it should not be: the site key exempts its searches
+	// instead. A copy the visitor sent never passes, even with no address to set.
+	req.Header.Del("X-Forwarded-For")
+	if ip := publicAPIClientIP(c, d.trustedProxies); net.ParseIP(ip) != nil {
 		req.Header.Set("X-Forwarded-For", ip)
 	}
 

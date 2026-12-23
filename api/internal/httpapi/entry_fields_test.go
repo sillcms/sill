@@ -25,6 +25,9 @@ func withEvents(t *testing.T) func(*httpapi.Deps) {
 			model.Date("starts_on"),
 			model.Text("cost_center").AdminOnly(),
 		},
+	}, model.Type{
+		Key: "talk", Label: "Talks", Singular: "talk", Plural: "talks", Icon: "mic", ListColumns: []string{"title"},
+		Fields: []model.Field{model.Text("venue"), model.Text("cost_center")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -66,32 +69,50 @@ func TestEntryFieldsOverHTTP(t *testing.T) {
 
 	writer := issue(t, auth.NewStore(pool), testdb.User(t, pool, "editor"),
 		auth.NewToken{Name: "writer", Scopes: []string{string(auth.CapEntriesEditAny)}})
-	req := httptest.NewRequest(http.MethodPut, path+"/"+e.ID.String(), strings.NewReader(body("meetup", `{"venue":"Barn"}`)))
-	req.Header.Set("Authorization", "Bearer "+writer)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("If-Match", `"`+strconv.Itoa(e.Version)+`"`)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatal(err)
+	version := e.Version
+	put := func(body string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, path+"/"+e.ID.String(), strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+writer)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", `"`+strconv.Itoa(version)+`"`)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode == http.StatusOK {
+			version++
+		}
+		return resp.StatusCode, string(raw)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err = io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
+	status, saved := put(body("meetup", `{"venue":"Barn"}`))
+	if status != http.StatusOK || !strings.Contains(saved, `"venue":"Barn"`) {
+		t.Fatalf("save with a write-only token = %d %s, want 200 with the new venue", status, saved)
 	}
-	status = resp.StatusCode
-	if status != http.StatusOK || !strings.Contains(string(raw), `"venue":"Barn"`) {
-		t.Fatalf("save with a write-only token = %d %s, want 200 with the new venue", status, raw)
+	if strings.Contains(saved, "cost_center") {
+		t.Errorf("a token without entries:read got an admin-only field: %s", saved)
 	}
-	if strings.Contains(string(raw), "cost_center") {
-		t.Errorf("a token without entries:read got an admin-only field: %s", raw)
+	status, saved = put(body("meetup", `{"cost_center":"C-7"}`))
+	if status != http.StatusUnprocessableEntity || !strings.Contains(saved, `"field":"fields.cost_center"`) {
+		t.Errorf("admin-only field from a token without entries:read = %d %s, want 422", status, saved)
 	}
-
 	if status, raw = request(t, app, http.MethodPost, path+"/"+e.ID.String()+"/status", adminToken, `{"status":"published"}`); status != http.StatusOK {
 		t.Fatalf("publish = %d %s", status, raw)
 	}
 	status, raw = request(t, app, http.MethodGet, "/api/public/v1/entries/event/en/meetup", "", "")
 	if status != http.StatusOK || strings.Contains(string(raw), "C-7") || strings.Contains(string(raw), `"fields"`) {
 		t.Errorf("public entry = %d %s, want 200 without custom fields", status, raw)
+	}
+
+	// The talk type shows the field to everyone.
+	version++ // Publishing moved it.
+	status, saved = put(`{"type":"talk","slug":"meetup","lang":"en","title":"Meetup"}`)
+	if status != http.StatusOK || !strings.Contains(saved, `"type":"talk"`) || strings.Contains(saved, "C-7") {
+		t.Errorf("type change by a token without entries:read = %d %s, want 200 without the admin-only value", status, saved)
 	}
 }

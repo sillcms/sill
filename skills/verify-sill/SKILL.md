@@ -3,7 +3,7 @@ name: verify-sill
 description: >-
   Start an isolated Sill stack for one checkout (its own database and ports, no image builds), drive the
   admin and the public front door with exact recipes from a feature map, and keep the evidence. Use to
-  prove a change to a mapped admin screen (home, entries, media, menus, terms, users, redirects, cache) or to
+  prove a change to a mapped admin screen (home, entries, media, menus, terms, users, redirects, publishing) or to
   the front door's cache and redirects works before a pull request, to walk those acceptance checks, to
   reproduce an admin bug on a known baseline, or to get a dev database for a worktree (`vs env`). Do NOT
   use for black-box editor journeys run by a separate tester (ux-acceptance-coordinator), for rendering
@@ -92,7 +92,7 @@ Everything goes under `$TMPDIR/sill-verify/<key>/evidence/`: `steps.log`, and th
 skills/verify-sill/scripts/vs down
 ```
 
-Stops only the processes in the stack's `run.json`: each server runs in its own process group, and `vs down` stops a group only when its leader's start time still matches the one recorded, so a reused PID is left running. Start times are compared in UTC, so a different `TZ` for `vs down` doesn't matter. A `run.json` written before start times were recorded has none: `vs down` stops none of its live servers, prints each as `vs: run.json records no start time for pid N`, keeps `run.json` and the database, and exits 1 with what to do. Check each PID with `ps -p`, stop the ones that are this stack's servers with `kill -TERM -- -<pid>`, then delete `run.json` and run `vs down` again. It then drops `cms_dev_<key>` when `owner.json` records it for this checkout, deletes the stack folder (binaries, logs, media, browser profile) and prints the evidence path. Without that record it leaves the database in place and exits 1. Copy a log you need out of the stack folder first. A failed `vs up` cleans up after itself: it stops what it started, drops its database, removes the stack folder and keeps the logs in `$TMPDIR/sill-verify/<key>/failed-up/`.
+Stops only the processes in the stack's `run.json`: each server runs in its own process group, and `vs down` stops a group only when its leader's start time still matches the one recorded, so a reused PID is left running. Start times are compared in UTC, so a different `TZ` for `vs down` doesn't matter. A `run.json` written before start times were recorded has none: `vs down` stops none of its live servers, prints each as `vs: run.json records no start time for pid N`, keeps `run.json` and the database, and exits 1 with what to do. Check each PID with `ps -p <pid> -o command=`, stop each one that is this stack's server, and its children, with `pkill -TERM -P <pid>; kill -TERM <pid>`, then delete `run.json` with the `rm` command the message prints and run `vs down` again. In the normal case `vs down` then drops `cms_dev_<key>` when `owner.json` records it for this checkout, deletes the stack folder (binaries, logs, media, browser profile) and prints the evidence path. Without that record it leaves the database in place and exits 1. Copy a log you need out of the stack folder first. A failed `vs up` cleans up after itself: it stops what it started, drops its database, removes the stack folder and keeps the logs in `$TMPDIR/sill-verify/<key>/failed-up/`.
 
 ## Helpers
 

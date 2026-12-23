@@ -55,7 +55,7 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 - [Menus](menus.md): create, add items, copy to a language, delete.
 - [Users](users.md): roles, role changes, who may see the screen.
 - [Account security](account-security.md): authenticator-app enrollment, recovery codes, passkeys.
-- [Cache](cache.md): the page cache and clearing it.
+- [Publishing](publishing.md): live publish state, history, republish, cache clearing, deploy hooks and CDN purging.
 - [Redirects](redirects.md): redirects, the front door, the 404 log.
 
 ## Not mapped yet

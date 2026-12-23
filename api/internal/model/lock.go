@@ -89,11 +89,15 @@ func (t TypeDef) renamedFrom(key string) (FieldDef, bool) {
 }
 
 func fieldBreaks(old, f FieldDef) []string {
-	if old.Kind != f.Kind {
-		return []string{fmt.Sprintf("changed from %s to %s: stored values do not fit the new kind. Add a field with another key instead", old.Kind, f.Kind)}
-	}
 	var out []string
 	report := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
+	if old.AdminOnly && !f.AdminOnly {
+		report("is no longer admin-only: its stored values become public. Add a field with another key instead")
+	}
+	if old.Kind != f.Kind {
+		report("changed from %s to %s: stored values do not fit the new kind. Add a field with another key instead", old.Kind, f.Kind)
+		return out
+	}
 	if old.Multiple != f.Multiple {
 		report("changed between one reference and a list: stored values do not fit. Add a field with another key instead")
 	}

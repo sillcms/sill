@@ -1,0 +1,17 @@
+{
+  "skill": "tanstack-admin",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Add a typed search param for the posts table's stage filter in admin/." },
+    { "kind": "should-trigger", "prompt": "Fix the admin form so server Problem errors land on their fields." },
+    { "kind": "should-trigger", "prompt": "Review this admin/ diff for query-key invalidation mistakes." },
+    { "kind": "should-trigger", "prompt": "Debug why the entries editor autosave mutation refetches every list." },
+    { "kind": "should-trigger", "prompt": "Add a new admin route for the translations screen with a loader and pending view." },
+    { "kind": "should-ignore", "prompt": "Prove the Menus screen copy-to-language flow works in the browser.", "instead": "verify-sill" },
+    { "kind": "should-ignore", "prompt": "Build a new Astro archive page for the public site.", "instead": "building-cms-site" },
+    { "kind": "should-ignore", "prompt": "Add the Go handler and capability guard for the translations API.", "instead": "go-expert" },
+    { "kind": "should-ignore", "prompt": "Take rendered screenshots of the login page; no admin code is changing.", "instead": "browser-verification" },
+    { "kind": "edge", "trigger": true, "prompt": "Implement the admin screen and then check it in a browser.", "why": "the primary work is code in admin/, with rendered verification afterward" },
+    { "kind": "edge", "trigger": false, "prompt": "Only verify the existing Media screen upload flow in a browser; no code change.", "why": "a mapped admin screen's rendered proof belongs to verify-sill, not the admin implementation skill" },
+    { "kind": "edge", "trigger": true, "prompt": "Why does TanStack Router drop my search params on this route?", "why": "a question about TanStack Router is an explicit signal even before a diff exists" }
+  ]
+}

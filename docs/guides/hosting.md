@@ -102,3 +102,5 @@ On a Hetzner VM or container host, use the compose `app` profile or the two imag
 TLS terminator (for example Caddy or nginx) in front of `8080`, keep `8795`, `4321` and `5442` on the
 private interface/firewall, persist the PostgreSQL volume, and back up PostgreSQL. Because purges use
 PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load balancer without Redis.
+Rate limits and the key that exempts the site's own searches are kept per replica, so with replicas
+read [Rate limits](../reference/api.md#rate-limits) first.

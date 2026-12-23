@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { readAIPolicy, robotsText, tdmReservation } from "../lib/aipolicy";
-import { resetLastStoredAIPolicy } from "../lib/cms";
+import { surfaceOn } from "../lib/agentswitches";
+import { resetLastStoredAIPolicy, siteSettings } from "../lib/cms";
 import { robotsResponse } from "./robots.txt";
 import { tdmrepResponse } from "./_tdmrep";
 
@@ -106,5 +107,64 @@ describe("robots.txt with a stored override", () => {
       if (previous === undefined) delete process.env.SITE_NOINDEX;
       else process.env.SITE_NOINDEX = previous;
     }
+  });
+});
+
+describe("robots.txt during a settings outage", () => {
+  test("serves the last stored file, uncached, and drops it once it is cleared", async () => {
+    const stored = "User-agent: *\nDisallow: /private/\n";
+    const reply = (robots_txt?: string) => settingsFetch(() => new Response(JSON.stringify({ data: { languages: {}, robots_txt } }), { status: 200 }));
+    const outage = () => settingsFetch(() => new Response("down", { status: 503 }));
+    reply(stored);
+    await robotsResponse(site);
+    outage();
+    const kept = await robotsResponse(site);
+    expect(await kept.text()).toBe(stored);
+    expect(kept.headers.get("Cache-Control")).toBe("no-store");
+    reply();
+    await robotsResponse(site);
+    outage();
+    expect(await (await robotsResponse(site)).text()).toContain("Content-Signal:");
+  });
+});
+
+describe("agent settings the API cannot read", () => {
+  const reply = (data: object) => settingsFetch(() => new Response(JSON.stringify({ data: { languages: {}, ...data } }), { status: 200 }));
+
+  const reservedAll = "search=no, ai-input=no, ai-train=no";
+
+  test("the site reserves every use, whatever it read before, and keeps the last switches", async () => {
+    reply({ agent_settings: { ai_policy: { search: true, ai_input: true, ai_train: true }, ai_crawlers: { GPTBot: "allow" }, surfaces: { llms_txt: false } } });
+    await robotsResponse(site);
+    reply({ agent_settings_unreadable: true });
+    const body = await (await robotsResponse(site)).text();
+    expect(body).toContain(reservedAll);
+    expect(body).toContain("User-agent: GPTBot\nDisallow: /");
+    expect(surfaceOn(await siteSettings(), "llms_txt")).toBe(false);
+  });
+
+  test("a renderer that never read any reserves every use whatever the environment says", async () => {
+    Object.assign(process.env, { SITE_AI_INPUT: "yes", SITE_AI_TRAIN: "yes" });
+    reply({ agent_settings_unreadable: true });
+    expect(await (await robotsResponse(site)).text()).toContain(reservedAll);
+    expect(await (await tdmrepResponse()).json()).toEqual([{ location: "/", "tdm-reservation": 1 }]);
+  });
+
+  test("a readable answer that arrives after a newer unreadable one is still remembered", async () => {
+    const pending: Array<(response: Response) => void> = [];
+    spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(() => new Promise<Response>((resolve) => pending.push(resolve)), { preconnect: globalThis.fetch.preconnect }),
+    );
+    const answer = (index: number, data: object) => pending[index]?.(Response.json({ data: { languages: {}, ...data } }));
+    const older = siteSettings();
+    const newer = siteSettings();
+    answer(1, { agent_settings_unreadable: true });
+    await newer;
+    answer(0, { agent_settings: { ai_policy: { search: false }, surfaces: { llms_txt: false } } });
+    await older;
+
+    reply({ agent_settings_unreadable: true });
+    expect(surfaceOn(await siteSettings(), "llms_txt")).toBe(false);
+    expect(await (await robotsResponse(site)).text()).toContain("search=no");
   });
 });

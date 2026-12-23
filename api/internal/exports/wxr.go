@@ -172,7 +172,8 @@ type seoFields struct {
 // seoMeta writes the entry's SEO fields under Yoast SEO's meta keys, which
 // most WordPress SEO plugins can import, and the whole object as _sill_seo
 // so a re-import into Sill loses nothing.
-func seoMeta(b *strings.Builder, raw json.RawMessage, site string) {
+func seoMeta(b *strings.Builder, stored json.RawMessage, site string) {
+	raw := content.CheckedSEO(stored)
 	var s seoFields
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return
