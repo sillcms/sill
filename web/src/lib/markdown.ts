@@ -1,8 +1,9 @@
 // CommonMark representation of the CMS's Portable Text bodies. The output is
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { Entry, PTBlock, PTSpan } from "./cms";
+import { caveatWord } from "./portabletext";
 import { textSpans } from "./pt-spans";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
+import { badgeOf, buttons, cardLinkLabel, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
 // or "/\t/evil" would leave the site.
@@ -144,7 +145,8 @@ function renderListNodes(nodes: ListNode[], indent: string): string[] {
     }
     group.forEach((node, itemIndex) => {
       const marker = type === "number" ? `${itemIndex + 1}.` : "-";
-      const content = inline(node.block).split("\n");
+      const kind = node.block.itemKind === "check" ? "✓ " : node.block.itemKind === "caveat" ? `${caveatWord}: ` : "";
+      const content = `${kind}${inline(node.block)}`.split("\n");
       lines.push(`${indent}${marker} ${content[0] ?? ""}`);
       const childIndent = `${indent}${" ".repeat(marker.length + 1)}`;
       for (const line of content.slice(1)) lines.push(`${childIndent}${line}`);
@@ -219,6 +221,11 @@ function sectionImage(value: unknown, site?: string | URL): string {
   return isObj(value) && typeof value.src === "string" && validSectionImageSrc(value.src, site) ? imageBlock({ ...value, _type: "image" }) : "";
 }
 
+function badgeSuffix(item: { badge?: unknown }): string {
+  const badge = badgeOf(item);
+  return badge ? ` (${escapeInlineText(badge)})` : "";
+}
+
 // A section as plain Markdown, its parts in the order the page shows them.
 function sectionMarkdown(block: PTBlock, site?: string | URL): string {
   const parts: string[] = [];
@@ -242,13 +249,18 @@ function sectionMarkdown(block: PTBlock, site?: string | URL): string {
       break;
     case "sectionCards":
       heading(block.heading);
+      paragraph(block.intro);
       for (const card of objects(block.cards)) {
         const title = text(card.title).replace(/\s+/g, " ").trim();
         if (!title) continue;
         if (isObj(card.image) && card.image.decorative !== true) parts.push(sectionImage(card.image, site));
-        parts.push(`### ${link(title, href(card.href))}`);
+        const target = href(card.href);
+        const label = cardLinkLabel(card);
+        parts.push(`### ${link(title, label ? "" : target)}${badgeSuffix(card)}`);
         paragraph(card.text);
+        if (label) parts.push(link(label, target));
       }
+      parts.push(buttonLinks(buttons(block)));
       break;
     case "sectionCta":
       heading(block.heading);
@@ -257,10 +269,12 @@ function sectionMarkdown(block: PTBlock, site?: string | URL): string {
       break;
     case "sectionFaq":
       heading(block.heading);
+      paragraph(block.intro);
       for (const item of faqItems(block)) {
-        heading(item.question, "###");
+        parts.push(`### ${escapeInlineText(item.question.replace(/\s+/g, " "))}${badgeSuffix(item)}`);
         parts.push(portableTextMarkdown(item.answer).trimEnd());
       }
+      parts.push(buttonLinks(buttons(block)));
       break;
     case "sectionQuote": {
       const quote = text(block.quote).trim();

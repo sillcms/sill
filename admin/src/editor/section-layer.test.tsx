@@ -468,6 +468,33 @@ test('Remove photo takes the photo off the stored quote', async () => {
   expect(host.textContent).toContain('No image.');
 });
 
+const fieldInput = (host: HTMLElement, path: string) => {
+  const input = host.querySelector(`[data-field="${path}"]`);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no input ${path}`);
+  return input;
+};
+
+test('a cards section edits its intro, buttons, link labels and badges', async () => {
+  const { host, sent } = await mountCard(section('sectionCards', 'c', { intro: 'Pick one.', cards: [{ title: 'A', href: '/a/' }, { title: 'B' }] }));
+  expect(host.querySelector<HTMLTextAreaElement>('[data-field="intro"]')?.value).toBe('Pick one.');
+  await type(fieldInput(host, 'cards.0.linkLabel'), 'See A');
+  await type(fieldInput(host, 'cards.1.badge'), 'New');
+  await click(button(host, 'Add button'));
+  expect(sent.at(-1)).toMatchObject({ cards: [{ title: 'A', href: '/a/', linkLabel: 'See A' }, { title: 'B', badge: 'New' }], buttons: [{ text: 'Learn more', href: '/' }] });
+  await type(fieldInput(host, 'cards.1.badge'), '');
+  expect(sent.at(-1)?.cards).toEqual([{ title: 'A', href: '/a/', linkLabel: 'See A' }, { title: 'B' }]);
+  await type(fieldInput(host, 'cards.1.badge'), 'x'.repeat(31));
+  expect(host.textContent).toContain('Badge must be at most 30 characters.');
+});
+
+test('an FAQ section edits its intro, buttons and badges', async () => {
+  const { host, sent } = await mountCard(section('sectionFaq', 'f'));
+  expect(host.querySelector('[data-field="intro"]')).not.toBeNull();
+  await type(fieldInput(host, 'items.0.badge'), 'Default');
+  await click(button(host, 'Add button'));
+  expect(sent.at(-1)).toMatchObject({ items: [{ badge: 'Default' }], buttons: [{ text: 'Learn more', href: '/' }] });
+});
+
 async function choose(host: HTMLElement, label: string, option: string) {
   const field = [...host.querySelectorAll('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === label);
   const trigger = field?.querySelector('button');

@@ -162,6 +162,22 @@ test("sections read as Markdown in order, without the hidden one", () => {
   expect(entryMarkdown(entry, "https://x.test/p/", "https://x.test/")).not.toContain("Hidden CTA");
 });
 
+test("intro, buttons, link labels, badges and item kinds read in the page's order in Markdown", () => {
+  const start = [{ text: "Start", href: "/start/" }];
+  const body: PTBlock[] = [
+    { _type: "sectionCards", heading: "Plans", intro: "Pick one.", buttons: start, cards: [{ title: "Fast", badge: " New ", text: "Very", href: "/fast/", linkLabel: "See speed" }, { title: "Safe", href: "/safe/" }, { title: "No link", linkLabel: "Unused" }] },
+    { _type: "sectionFaq", heading: "Help", intro: "Ask us.", buttons: start, items: [{ question: "Why?", badge: "Default", answer: [text("Because.")] }] },
+    { _type: "sectionColumns", columns: [{ blocks: [text("Runs", { listItem: "bullet", itemKind: "check" }), text("Slow", { listItem: "bullet", itemKind: "caveat" }), text("Plain", { listItem: "bullet" })] }] },
+  ];
+  expect(portableTextMarkdown(body)).toBe(
+    [
+      "## Plans", "Pick one.", "### Fast (New)", "Very", "[See speed](/fast/)", "### [Safe](/safe/)", "### No link", "[Start](/start/)",
+      "## Help", "Ask us.", "### Why? (Default)", "Because.", "[Start](/start/)",
+      "- ✓ Runs\n- Caveat: Slow\n- Plain",
+    ].join("\n\n") + "\n",
+  );
+});
+
 test("Twenty Twenty-Five cards without a background inherit the section's text colour", () => {
   const css = readFileSync(new URL("../themes/twentytwentyfive/sections.css", import.meta.url), "utf8");
   expect(css).toMatch(/\.cms-card\s*\{[^}]*background:\s*transparent/);

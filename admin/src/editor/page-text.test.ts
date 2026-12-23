@@ -29,6 +29,13 @@ test('a write changes only that field, and drops what the form drops when it is 
   expect(writePageText(table, 'rows.0.note', '')?.block).toEqual({ ...table, rows: [{ label: 'R', cells: table.rows[0]?.cells }] });
 });
 
+test('a badge and a link label typed on the page keep their limits and go when emptied', () => {
+  const block = { ...cards, cards: [{ title: 'A', href: '/a', badge: 'New', linkLabel: 'See' }] };
+  expect(writePageText(block, 'cards.0.badge', 'x'.repeat(40))?.text).toBe('x'.repeat(30));
+  expect(writePageText(block, 'cards.0.linkLabel', 'x'.repeat(90))?.text).toBe('x'.repeat(80));
+  expect(writePageText(block, 'cards.0.badge', '')?.block).toEqual({ ...cards, cards: [{ title: 'A', href: '/a', linkLabel: 'See' }] });
+});
+
 test('a single-line field takes no line breaks; a multi-line one keeps them', () => {
   expect(writePageText(cards, 'heading', 'a\r\nb')?.text).toBe('a b');
   expect(writePageText(cards, 'cards.0.text', 'a\r\nb')?.text).toBe('a\nb');

@@ -152,10 +152,14 @@ export function sectionText(s: Json): string[] {
       break;
     case 'sectionCards':
       add(s.heading);
+      add(s.intro);
       objects(s.cards).forEach((c) => {
+        add(c.badge);
         add(c.title);
         add(c.text);
+        add(c.linkLabel);
       });
+      objects(s.buttons).forEach((b) => add(b.text));
       break;
     case 'sectionCta':
       add(s.heading);
@@ -164,10 +168,13 @@ export function sectionText(s: Json): string[] {
       break;
     case 'sectionFaq':
       add(s.heading);
+      add(s.intro);
       objects(s.items).forEach((i) => {
         add(i.question);
+        add(i.badge);
         blocks(i.answer);
       });
+      objects(s.buttons).forEach((b) => add(b.text));
       break;
     case 'sectionQuote':
       add(s.quote);
@@ -252,6 +259,9 @@ export function sectionHasContent(s: Json): boolean {
 
 // The longest label the API accepts, in characters after trimming.
 export const MAX_SECTION_LABEL = 80;
+// The API's limits on a card's link label and on a badge, in characters after trimming.
+export const MAX_LINK_LABEL = 80;
+export const MAX_BADGE = 30;
 // The API's limit on a comparison table's text cell, in characters.
 export const MAX_CELL_TEXT = 120;
 

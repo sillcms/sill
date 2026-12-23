@@ -1835,6 +1835,10 @@ button.ed-seo-check:focus-visible {
   border-radius: var(--r-md);
 }
 
+.ed .sec-blocks .pt-editor > .pt-li {
+  margin-inline-start: calc(var(--pt-level, 1) * 1.5rem);
+}
+
 .ed .sec-blocks .pt-editor:focus {
   outline: 3px solid var(--ring);
   outline-offset: 1px;

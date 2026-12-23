@@ -89,6 +89,40 @@ test("the default rendering shows a section's label above its heading", async ()
   expect(await render({ _type: "sectionCta", heading: "Start", button: { text: "Go", href: "/go/" } })).not.toContain("cms-section-label");
 });
 
+const go = [{ text: "Go", href: "/go/" }];
+
+test("cards show an intro, badges, link labels and buttons", async () => {
+  const html = await render({
+    _type: "sectionCards", heading: "Plans", intro: "Pick one.", buttons: [...go, { text: "Bad", href: "javascript:x" }],
+    cards: [{ title: "Fast", badge: "New", href: "/fast/", linkLabel: "See speed" }, { title: "Safe", href: "/safe/" }, { title: "None", linkLabel: "Unused" }],
+  });
+  expect(html).toContain('<p class="cms-section-intro">Pick one.</p>');
+  expect(html).toContain('<span class="cms-badge">New</span>');
+  expect(html).toContain("<h3>Fast</h3>");
+  expect(html).toContain('<a class="cms-card-link" href="/fast/">See speed</a>');
+  expect(html).toContain('<h3><a href="/safe/">Safe</a></h3>');
+  expect(html).not.toContain("Unused");
+  expect(html).toContain('<a class="cms-button" href="/go/">Go</a>');
+  expect(html).not.toContain("Bad");
+});
+
+test("an FAQ shows an intro, buttons and a badge beside its question", async () => {
+  const answer = [{ _type: "block", children: [{ _type: "span", text: "Because." }] }];
+  const html = await render({ _type: "sectionFaq", intro: "Ask us.", buttons: go, items: [{ question: "Why?", badge: "Default", answer }, { question: "How?", answer }] });
+  expect(html).toContain('<p class="cms-section-intro">Ask us.</p>');
+  expect(html).toContain('<summary><span>Why?</span> <span class="cms-badge">Default</span></summary>');
+  expect(html).toContain("<summary>How?</summary>");
+  expect(html).toContain('href="/go/"');
+});
+
+test("a column's list items carry their kind, and a caveat says so to screen readers", async () => {
+  const item = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", listItem: "bullet", children: [{ _type: "span", text: value }], ...extra });
+  const html = await render({ _type: "sectionColumns", columns: [{ blocks: [item("Runs", { itemKind: "check" }), item("Slow", { itemKind: "caveat" }), item("Plain")] }, { blocks: [] }] });
+  expect(html).toContain('<li class="cms-item-check">Runs</li>');
+  expect(html).toContain('<li class="cms-item-caveat"><span class="cms-visually-hidden">Caveat: </span>Slow</li>');
+  expect(html).toContain("<li>Plain</li>");
+});
+
 async function withStyles<T>(styles: SectionStyles, run: () => Promise<T>): Promise<T> {
   const original = themes.starter;
   if (!original) throw new Error("no starter theme");
@@ -147,9 +181,9 @@ const renderLive = (block: PTBlock) =>
 const everySection: PTBlock[] = [
   { _type: "sectionHero", _key: "hero", label: "Why", heading: "A CMS", subheading: "Sub", buttons: [null, { text: "Bad", href: "javascript:x" }, { text: "Start", href: "/start/" }] },
   { _type: "sectionColumns", _key: "cols", label: "Cols", heading: "Columns", columns: [{ blocks: [] }] },
-  { _type: "sectionCards", _key: "cards", label: "Steps", heading: "Cards", cards: [null, { title: "" }, { title: "Two", text: "Second" }] },
+  { _type: "sectionCards", _key: "cards", label: "Steps", heading: "Cards", intro: "In.", buttons: [{ text: "Go", href: "/" }], cards: [null, { title: "" }, { title: "Two", text: "Second", badge: "New", href: "/", linkLabel: "See" }] },
   { _type: "sectionCta", _key: "cta", label: "Now", heading: "Start", text: "Act", button: { text: "Go", href: "/go/" } },
-  { _type: "sectionFaq", _key: "faq", label: "FAQ", heading: "Questions", items: [null, { question: "Empty?" }, { question: "Why?", answer: [{ _type: "block", children: [{ _type: "span", text: "Because." }] }] }] },
+  { _type: "sectionFaq", _key: "faq", label: "FAQ", heading: "Questions", intro: "In.", buttons: [{ text: "Go", href: "/" }], items: [null, { question: "Empty?" }, { question: "Why?", badge: "New", answer: [{ _type: "block", children: [{ _type: "span", text: "Because." }] }] }] },
   { _type: "sectionQuote", _key: "quote", label: "Said", quote: "Great", name: "Ada", role: "Engineer" },
   { _type: "sectionLogos", _key: "logos", label: "Users", heading: "Logos", logos: [] },
   { _type: "sectionInstall", _key: "install", label: "Get", heading: "Install", intro: "One step.", commands: [{ command: "make" }] },
@@ -162,9 +196,9 @@ test("a live preview marks each section by its key and type, and the fields Sect
   const drawn: Record<string, string[]> = {
     hero: ["label", "heading", "subheading", "buttons.2.text"],
     cols: ["label", "heading"],
-    cards: ["label", "heading", "cards.2.title", "cards.2.text"],
+    cards: ["label", "heading", "intro", "cards.2.badge", "cards.2.title", "cards.2.text", "cards.2.linkLabel", "buttons.0.text"],
     cta: ["label", "heading", "text", "button.text"],
-    faq: ["label", "heading", "items.2.question"],
+    faq: ["label", "heading", "intro", "items.2.question", "items.2.badge", "buttons.0.text"],
     quote: ["label", "quote", "name", "role"],
     logos: ["label", "heading"],
     install: ["label", "heading", "intro"],

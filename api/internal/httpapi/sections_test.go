@@ -90,7 +90,9 @@ func TestEntrySectionsThroughAdminAPI(t *testing.T) {
 	// a field this version does not know, come back as sent.
 	first := `[{"_type":"sectionHero","_key":"h1","label":"Why Sill","heading":"Welcome","image":{"src":"/media/hero.png","alt":"Hero","width":1200,"height":600},"collapsed":true,"settings":{"background":"dark","anchorId":"top"}},` +
 		`{"_type":"sectionQuote","_key":"q1","schemaVersion":99,"quote":"Future","attribution":{"org":"Acme"}},` +
-		`{"_type":"sectionFaq","_key":"f1","items":[{"question":"First question?","answer":[{"_type":"block","children":[{"_type":"span","text":"Yes"}]}]}]}]`
+		`{"_type":"sectionCards","_key":"c1","intro":"Intro","buttons":[{"text":"Go","href":"/go/"}],"cards":[{"title":"A","href":"/a/","linkLabel":"See A","badge":"New"},{"title":"B"}]},` +
+		`{"_type":"sectionColumns","_key":"l1","columns":[{"blocks":[{"_type":"block","listItem":"bullet","itemKind":"caveat","children":[{"_type":"span","text":"Slow"}]}]},{"blocks":[]}]},` +
+		`{"_type":"sectionFaq","_key":"f1","intro":"Intro","buttons":[],"items":[{"question":"First question?","badge":"Default","answer":[{"_type":"block","children":[{"_type":"span","text":"Yes"}]}]}]}]`
 	status, raw = save(first)
 	if status != http.StatusOK || !sameJSON(t, bodyOf(raw), []byte(first)) {
 		t.Fatalf("save sections: %d %s", status, raw)
@@ -108,6 +110,11 @@ func TestEntrySectionsThroughAdminAPI(t *testing.T) {
 		"long command":     {`[{"_type":"sectionInstall","commands":[{"command":"` + strings.Repeat("x", content.MaxInstallCommand+1) + `"}]}]`, "body[0].commands[0].command"},
 		"two-line command": {`[{"_type":"sectionInstall","commands":[{"label":"A","command":"a"},{"command":"a\nb"}]}]`, "body[0].commands[1].command"},
 		"long label":       {`[{"_type":"sectionQuote","quote":"q","label":"` + strings.Repeat("x", content.MaxSectionLabel+1) + `"}]`, "body[0].label"},
+		"intro not text":   {`[{"_type":"sectionCards","intro":1,"cards":[{"title":"A"},{"title":"B"}]}]`, "body[0].intro"},
+		"faq button link":  {`[{"_type":"sectionFaq","buttons":[{"text":"Go","href":"javascript:x"}],"items":[{"question":"q","answer":[{"_type":"block"}]}]}]`, "body[0].buttons[0].href"},
+		"long badge":       {`[{"_type":"sectionCards","cards":[{"title":"A"},{"title":"B","badge":"` + strings.Repeat("x", 31) + `"}]}]`, "body[0].cards[1].badge"},
+		"long link label":  {`[{"_type":"sectionCards","cards":[{"title":"A","linkLabel":"` + strings.Repeat("x", 81) + `"},{"title":"B"}]}]`, "body[0].cards[0].linkLabel"},
+		"item kind":        {`[{"_type":"sectionColumns","columns":[` + col + `,{"blocks":[{"_type":"block","listItem":"bullet","itemKind":"star"}]}]}]`, "body[0].columns[1].blocks[0].itemKind"},
 		"six commands":     {`[{"_type":"sectionInstall","commands":[` + strings.TrimSuffix(strings.Repeat(`{"command":"x"},`, 6), ",") + `]}]`, "body[0].commands"},
 		// #751: seven comparison columns, a 121-character cell, an unknown cell value.
 		"seven comparison columns": {`[{"_type":"sectionComparison","heading":"H","columns":[` + strings.TrimSuffix(strings.Repeat(`{"heading":"C"},`, 7), ",") + `]}]`, "body[0].columns"},

@@ -18,7 +18,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { type DragEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { activeBlockType, applyTextType, BLOCK_TYPES } from '../pt/blocks';
+import { activeBlockType, activeItemKind, applyItemKind, applyTextType, BLOCK_TYPES } from '../pt/blocks';
 import { fromEditor, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
 import { closeToast, showToast } from '../toast';
@@ -46,7 +46,9 @@ import {
   rowsForColumns,
   type Json,
   liftedText,
+  MAX_BADGE,
   MAX_CELL_TEXT,
+  MAX_LINK_LABEL,
   MAX_SECTION_LABEL,
   list,
   movedText,
@@ -983,6 +985,18 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
   const text = (key: string, label: string, opts: { long?: boolean; required?: boolean } = {}) => (
     <TextField label={label} field={key} value={block[key]} editable={editable} onChange={(v) => set({ [key]: v })} {...opts} />
   );
+  const buttonList = (
+    <ItemList
+      label="Buttons"
+      noun="button"
+      items={objects(block.buttons)}
+      max={2}
+      editable={editable}
+      onChange={(buttons) => set({ buttons })}
+      create={() => ({ text: 'Learn more', href: '/' })}
+      render={(b, update, i) => <ButtonFields field={`buttons.${i}`} value={b} editable={editable} onChange={update} />}
+    />
+  );
   switch (block._type) {
     case 'sectionHero':
       return (
@@ -990,16 +1004,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           {text('heading', 'Heading', { required: true })}
           {text('subheading', 'Subheading', { long: true })}
           <ImageField label="Image" field="image" value={block.image} editable={editable} onChange={(image) => set({ image })} />
-          <ItemList
-            label="Buttons"
-            noun="button"
-            items={objects(block.buttons)}
-            max={2}
-            editable={editable}
-            onChange={(buttons) => set({ buttons })}
-            create={() => ({ text: 'Learn more', href: '/' })}
-            render={(b, update, i) => <ButtonFields field={`buttons.${i}`} value={b} editable={editable} onChange={update} />}
-          />
+          {buttonList}
           {editable && (
             <Select
               label="Alignment"
@@ -1048,6 +1053,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
       return (
         <>
           {text('heading', 'Heading')}
+          {text('intro', 'Intro', { long: true })}
           <ItemList
             label="Cards"
             noun="card"
@@ -1063,9 +1069,21 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
                 <TextField label="Text" field={`cards.${i}.text`} long value={c.text} editable={editable} onChange={(t) => update({ ...c, text: t })} />
                 <ImageField label="Image" field={`cards.${i}.image`} value={c.image} editable={editable} onChange={(image) => update(withOptional(c, 'image', image))} />
                 <TextField label="Link" value={c.href} editable={editable} onChange={(href) => update(withOptional(c, 'href', href || undefined))} />
+                <TextField
+                  label="Link label"
+                  field={`cards.${i}.linkLabel`}
+                  value={c.linkLabel}
+                  editable={editable}
+                  max={MAX_LINK_LABEL}
+                  maxCountsTrimmed
+                  description="The words of the link. Without one, the title is the link."
+                  onChange={(linkLabel) => update(withOptional(c, 'linkLabel', linkLabel || undefined))}
+                />
+                <BadgeField field={`cards.${i}.badge`} item={c} editable={editable} onChange={update} />
               </>
             )}
           />
+          {buttonList}
         </>
       );
     case 'sectionCta': {
@@ -1090,6 +1108,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
       return (
         <>
           {text('heading', 'Heading')}
+          {text('intro', 'Intro', { long: true })}
           <ItemList
             label="Questions"
             noun="question"
@@ -1102,10 +1121,12 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             render={(item, update, i) => (
               <>
                 <TextField label="Question" field={`items.${i}.question`} required value={item.question} editable={editable} onChange={(question) => update({ ...item, question })} />
+                <BadgeField field={`items.${i}.badge`} item={item} editable={editable} onChange={update} />
                 <BlocksField label="Answer" textOnly blocks={list(item.answer)} editable={editable} onChange={(answer) => update({ ...item, answer })} />
               </>
             )}
           />
+          {buttonList}
         </>
       );
     case 'sectionQuote':
@@ -1173,6 +1194,21 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
     default:
       return null;
   }
+}
+
+function BadgeField({ field, item, editable, onChange }: { field: string; item: Json; editable: boolean; onChange: (next: Json) => void }) {
+  return (
+    <TextField
+      label="Badge"
+      field={field}
+      value={item.badge}
+      editable={editable}
+      max={MAX_BADGE}
+      maxCountsTrimmed
+      description="A short word, such as “New” or “Coming soon”."
+      onChange={(badge) => onChange(withOptional(item, 'badge', badge || undefined))}
+    />
+  );
 }
 
 const COMPARISON_VALUES = [
@@ -1437,6 +1473,12 @@ function toPM(j: JSONContent): PMNode {
 
 const TEXT_TYPES = BLOCK_TYPES.filter((t) => t.kind === 'text');
 
+const ITEM_KINDS = [
+  { value: '', label: 'Plain item' },
+  { value: 'check', label: 'Check' },
+  { value: 'caveat', label: 'Caveat' },
+];
+
 // A small editor of its own over the same block schema as the body. It keeps
 // what it last sent, so an outside change (undo in the body) replaces its
 // content while its own typing does not.
@@ -1467,6 +1509,7 @@ function BlocksField({
     },
   });
   const current = useEditorState({ editor, selector: ({ editor: e }) => (e ? (activeBlockType(e)?.id ?? '') : '') });
+  const itemKind = useEditorState({ editor, selector: ({ editor: e }) => (e ? activeItemKind(e) : null) });
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     const now = JSON.stringify(blocks);
@@ -1492,6 +1535,15 @@ function BlocksField({
             const type = TEXT_TYPES.find((t) => t.id === v);
             if (type) applyTextType(editor, type);
           }}
+        />
+      )}
+      {editable && editor && !textOnly && itemKind !== null && (
+        <Select
+          label={`${label} item kind`}
+          hideLabel
+          value={itemKind}
+          options={ITEM_KINDS}
+          onValueChange={(v) => applyItemKind(editor, v)}
         />
       )}
       <EditorContent editor={editor} />

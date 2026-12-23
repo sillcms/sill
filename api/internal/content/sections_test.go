@@ -75,6 +75,15 @@ func TestSectionSchemas(t *testing.T) {
 		{"card no title", `{"_type":"sectionCards","cards":[` + card + `,{"text":"x"}]}`, "body[0].cards[1].title", false},
 		{"card bad href", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","href":"//evil.test/"}]}`, "body[0].cards[1].href", false},
 		{"card bad image", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","image":"a.png"}]}`, "body[0].cards[1].image", false},
+		{"cards intro, buttons, badge and link label", `{"_type":"sectionCards","intro":"i","buttons":[` + btn + `,` + btn + `],"cards":[{"title":"T","href":"/a/","linkLabel":" ` + strings.Repeat("é", MaxCardLinkLabel) + ` ","badge":" ` + strings.Repeat("é", MaxSectionBadge) + ` "},` + card + `]}`, "", true},
+		{"cards intro number", `{"_type":"sectionCards","intro":1,"cards":[` + cards(2) + `]}`, "body[0].intro", false},
+		{"cards 3 buttons", `{"_type":"sectionCards","buttons":[` + repeat(btn, 3) + `],"cards":[` + cards(2) + `]}`, "body[0].buttons", false},
+		{"cards bad button", `{"_type":"sectionCards","buttons":[{"text":"x","href":"javascript:x"}],"cards":[` + cards(2) + `]}`, "body[0].buttons[0].href", false},
+		{"card link label number", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","linkLabel":1}]}`, "body[0].cards[1].linkLabel", false},
+		{"card link label too long", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","linkLabel":"` + strings.Repeat("x", MaxCardLinkLabel+1) + `"}]}`, "body[0].cards[1].linkLabel", false},
+		{"card badge too long", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","badge":"` + strings.Repeat("x", MaxSectionBadge+1) + `"}]}`, "body[0].cards[1].badge", false},
+		{"column item kinds", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"block","listItem":"bullet","itemKind":"check"},{"_type":"block","listItem":"bullet","itemKind":"caveat"}]}]}`, "", true},
+		{"column unknown item kind", `{"_type":"sectionColumns","columns":[` + column + `,{"blocks":[{"_type":"block","listItem":"bullet","itemKind":"star"}]}]}`, "body[0].columns[1].blocks[0].itemKind", false},
 		{"cards unknown version", `{"_type":"sectionCards","schemaVersion":99,"cards":[` + cards(2) + `]}`, "", true},
 
 		{"cta", `{"_type":"sectionCta","heading":"Join","text":"t","button":` + btn + `,"style":"accent"}`, "", true},
@@ -93,6 +102,10 @@ func TestSectionSchemas(t *testing.T) {
 		{"faq over item limit", `{"_type":"sectionFaq","items":[` + repeat(faqItem, MaxFaqItems+1) + `]}`, "body[0].items", false},
 		{"faq answer at block limit", `{"_type":"sectionFaq","items":[{"question":"q","answer":[` + repeat(text("a"), MaxFaqAnswerBlocks) + `]}]}`, "", true},
 		{"faq answer over block limit", `{"_type":"sectionFaq","items":[{"question":"q","answer":[` + repeat(text("a"), MaxFaqAnswerBlocks+1) + `]}]}`, "body[0].items[0].answer", false},
+		{"faq intro, buttons and badge", `{"_type":"sectionFaq","intro":"i","buttons":[` + btn + `],"items":[{"question":"q","badge":"New","answer":[` + text("a") + `]}]}`, "", true},
+		{"faq intro array", `{"_type":"sectionFaq","intro":[],"items":[` + faqItem + `]}`, "body[0].intro", false},
+		{"faq buttons object", `{"_type":"sectionFaq","buttons":{},"items":[` + faqItem + `]}`, "body[0].buttons", false},
+		{"faq badge boolean", `{"_type":"sectionFaq","items":[{"question":"q","badge":true,"answer":[` + text("a") + `]}]}`, "body[0].items[0].badge", false},
 		{"faq unknown version", `{"_type":"sectionFaq","schemaVersion":99,"items":[{"question":"q","answer":[` + text("a") + `]}]}`, "", true},
 
 		{"quote", `{"_type":"sectionQuote","quote":"Great","name":"Ann","role":"CEO","photo":` + img + `}`, "", true},
@@ -331,6 +344,21 @@ func TestParagraphProgressSeesAltTextButtonsAndIgnoresUnknownFields(t *testing.T
 				t.Errorf("paragraphProgress = %d, %d; want 1, %d", total, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCardsAndFaqSectionText(t *testing.T) {
+	for block, want := range map[string]string{
+		`{"_type":"sectionCards","heading":"H","intro":"I","cards":[{"badge":"New","title":"T","text":"x","linkLabel":"Read"},{"title":"U"}],"buttons":[{"text":"Go","href":"/"}]}`: "H I New T x Read U Go",
+		`{"_type":"sectionFaq","heading":"H","intro":"I","items":[{"question":"Q","badge":"Soon","answer":[{"children":[{"text":"A"}]}]}],"buttons":[{"text":"Go","href":"/"}]}`:    "H I Q Soon A Go",
+	} {
+		var b map[string]any
+		if err := json.Unmarshal([]byte(block), &b); err != nil {
+			t.Fatal(err)
+		}
+		if got := sectionText(b); got != want {
+			t.Errorf("sectionText = %q, want %q", got, want)
+		}
 	}
 }
 

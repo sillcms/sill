@@ -121,6 +121,16 @@ export function sectionLabel(block: PTBlock): string {
   return text(block.label).replace(/\s+/g, " ").trim();
 }
 
+/** The short word on a card or an FAQ item, such as "New", or "". */
+export function badgeOf(item: { badge?: unknown }): string {
+  return text(item.badge).replace(/\s+/g, " ").trim();
+}
+
+/** The words of a card's own link, or "" when its title is the link or it has none. */
+export function cardLinkLabel(card: Obj): string {
+  return href(card.href) ? text(card.linkLabel).replace(/\s+/g, " ").trim() : "";
+}
+
 /** The section's id: its anchor id when valid, else one made from its key or position. */
 export function sectionId(block: PTBlock, fallback: string): { id: string; anchored: boolean } {
   const anchor = settingsOf(block).anchorId;
@@ -230,13 +240,13 @@ export function installCommands(block: PTBlock): InstallCommand[] {
 
 // index is the item's place in the stored list, counted before empty items are
 // dropped, so the live preview can name the field it shows.
-export type FaqItem = { question: string; answer: PTBlock[]; index: number };
+export type FaqItem = { question: string; badge: string; answer: PTBlock[]; index: number };
 
 export function faqItems(block: PTBlock): FaqItem[] {
   return indexedObjects(block.items).flatMap(({ item, index }) => {
     const question = text(item.question).trim();
     const answer = blocksOf(item.answer).filter((b) => b._type === "block");
-    return question && answer.length ? [{ question, answer, index }] : [];
+    return question && answer.length ? [{ question, badge: badgeOf(item), answer, index }] : [];
   });
 }
 

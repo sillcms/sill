@@ -226,6 +226,10 @@ func blockError(path, blockType string, p *blockProblem) ValidationError {
 // MaxListLevel is the deepest list nesting a text block may ask for.
 const MaxListLevel = 8
 
+// itemKinds are the kinds a list item may be marked as, so a theme can show
+// the right icon.
+var itemKinds = []string{"check", "caveat"}
+
 // textBlockV1 covers paragraphs, headings, quotes and list items, which share
 // one block type in Portable Text. Style and listItem are checked only for
 // their JSON type: both renderers show values they do not know (such as style
@@ -239,6 +243,9 @@ func textBlockV1(b map[string]any) *blockProblem {
 	}
 	if !optionalString(b, "listItem") {
 		return &blockProblem{".listItem", "listItem must be a string"}
+	}
+	if p := optionalChoice(b, "itemKind", itemKinds, ".itemKind"); p != nil {
+		return p
 	}
 	if raw, present := b["level"]; present {
 		n, ok := raw.(float64)

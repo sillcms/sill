@@ -65,7 +65,7 @@ type Converter = {
 
 // ---- text blocks: paragraphs, headings, quotes and list items --------------
 
-const TEXT_MANAGED = ['_type', '_key', 'style', 'listItem', 'level', 'markDefs', 'children'] as const;
+const TEXT_MANAGED = ['_type', '_key', 'style', 'listItem', 'itemKind', 'level', 'markDefs', 'children'] as const;
 const SPAN_MANAGED = ['_type', '_key', 'text', 'marks'] as const;
 const GLOBAL_MANAGED = ['_type', '_key', 'key'] as const;
 
@@ -77,6 +77,7 @@ const isGlobalRef = (c: Json) => c._type === 'global' && typeof c.key === 'strin
 function textBlockUsable(b: PTObject): boolean {
   if (b.style !== undefined && typeof b.style !== 'string') return false;
   if (b.listItem !== undefined && typeof b.listItem !== 'string') return false;
+  if (b.itemKind !== undefined && typeof b.itemKind !== 'string') return false;
   if (b.level !== undefined && !Number.isInteger(b.level)) return false;
   if (b._key !== undefined && typeof b._key !== 'string') return false;
   if (b.markDefs !== undefined) {
@@ -144,6 +145,7 @@ const textBlock: Converter = {
         key: b._key ?? null,
         style: b.style ?? null,
         listItem: b.listItem ?? null,
+        itemKind: b.itemKind ?? null,
         level: b.level ?? null,
         markDefs: b.markDefs ?? null,
         referenced: [...new Set(children.flatMap((c) => (c.marks as string[] | undefined) ?? []))],
@@ -254,6 +256,7 @@ const textBlock: Converter = {
       _key: created ? ((a.key as string | null) ?? keySource()) : ((a.key as string | null) ?? undefined),
       style: (a.style as string | null) ?? (created ? 'normal' : undefined),
       listItem: (a.listItem as string | null) ?? undefined,
+      itemKind: typeof a.itemKind === 'string' ? a.itemKind : undefined,
       level: (a.level as number | null) ?? undefined,
       markDefs,
       children: a.hasChildren === false && children.length === 0 ? undefined : children,

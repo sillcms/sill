@@ -1,5 +1,5 @@
 import { knownField } from './liveEditProtocol';
-import { isObject, type Json, MAX_CELL_TEXT, MAX_SECTION_LABEL, objects, str } from './sections';
+import { isObject, type Json, MAX_BADGE, MAX_CELL_TEXT, MAX_LINK_LABEL, MAX_SECTION_LABEL, objects, str } from './sections';
 
 // The short text fields an editor types on the live preview's page (#786).
 // Buttons and images open a popover there instead (short-fields.ts).
@@ -10,9 +10,14 @@ const CELL = /\.cells\.\d+\.text$/;
 // The fields the form shows as a multi-line box.
 const MULTILINE = /^(subheading|text|quote|intro|cards\.\d+\.text)$/;
 // The fields the form drops from the section when they are emptied.
-const DROPPED_EMPTY = /^(label|rows\.\d+\.note)$/;
+const DROPPED_EMPTY = /^(label|rows\.\d+\.note|(cards|items)\.\d+\.badge|cards\.\d+\.linkLabel)$/;
 
-const maxOf = (field: string) => (field === 'label' ? MAX_SECTION_LABEL : CELL.test(field) ? MAX_CELL_TEXT : Infinity);
+function maxOf(field: string): number {
+  if (field === 'label') return MAX_SECTION_LABEL;
+  if (field.endsWith('.badge')) return MAX_BADGE;
+  if (field.endsWith('.linkLabel')) return MAX_LINK_LABEL;
+  return CELL.test(field) ? MAX_CELL_TEXT : Infinity;
+}
 
 function holderOf(block: Json, field: string): { holder: Json; key: string } | null {
   const path = field.split('.');

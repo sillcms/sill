@@ -18,6 +18,12 @@ Every section has an optional **Label** field above its heading: the short line 
 such as "Why Sill" or "How it works". It is saved as `label`, at most 80 characters, and is translated with the
 section.
 
+**Cards** and **FAQ** sections also take an **Intro** under the heading, up to two **Buttons** below the items, and a
+**Badge** of at most 30 characters on each card or question, such as "New" or "Coming soon". A card with a link can
+have a **Link label**, at most 80 characters: the link then shows under the card's text with those words, instead of on
+the title. In a **Columns** section, with the cursor in a list item, the item kind dropdown marks it as a **Check** or a
+**Caveat**. A new item made with Enter keeps the kind.
+
 A **Comparison table** card edits its columns and rows like cards: add, move and remove each with its own buttons.
 One column may be marked **Highlighted**. Each row has a feature name, an optional note and one cell per column set
 to Yes, No, Partial or Text; moving or removing a column moves or removes its cell in every row.
@@ -79,6 +85,13 @@ hands it to `web/src/components/Section.astro`, which writes one `<section>` per
   narrow screen never scrolls the page. A comparison without rows renders nothing.
 - A section's label renders as `<p class="cms-section-label">` just above its heading, trimmed onto one line. A
   theme reads it like any other field (`sectionLabel(block)` in `web/src/lib/sections.ts`).
+- On cards and FAQ sections the intro is `<p class="cms-section-intro">`, a badge `<span class="cms-badge">` and the
+  buttons `<p class="cms-section-actions">` after the items. A card's own link is `<a class="cms-card-link">`. A theme
+  reads `block.intro`, `buttons(block)`, `badgeOf(item)` and `cardLinkLabel(card)`, the last three from
+  `web/src/lib/sections.ts`.
+- A list item marked as a check or a caveat gets `cms-item-check` or `cms-item-caveat` on its `<li>`, and a caveat
+  starts with the word "Caveat:" for screen readers. A theme draws its icon with these classes; the stored field is
+  `itemKind` on the text block, `check` or `caveat`.
 - Column blocks render like body blocks. Imported HTML and nested sections in a column never render.
 - A section marked hidden on the site renders nothing. The public API already leaves it out, so it is not in the page,
   the Markdown copy or search.
@@ -212,7 +225,8 @@ answers 404 for a section whose `id` would come from its place in the body (no a
 ## Markdown and structured data
 
 The Markdown copy writes each visible section in order as plain Markdown: its label as a paragraph, headings for section headings and card
-titles, links for buttons, a `###` heading per FAQ question followed by its answer, a block quote with the name and
+titles, intros, badges in parentheses after the title or question, `✓` or "Caveat:" before a marked list item, links for
+buttons, a `###` heading per FAQ question followed by its answer, a block quote with the name and
 role, a list of logo names, each install command as a fenced code block under its label, and a Markdown table per
 comparison table, rows and columns in the page's order.
 

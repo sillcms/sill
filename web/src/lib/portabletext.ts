@@ -62,6 +62,15 @@ function spans(block: PTBlock): string {
     .join("");
 }
 
+/** What a caveat item says before its text, to screen readers and in the Markdown copy. */
+export const caveatWord = "Caveat";
+
+function listItemOpen(kind: unknown): string {
+  if (kind === "check") return '<li class="cms-item-check">';
+  if (kind === "caveat") return `<li class="cms-item-caveat"><span class="cms-visually-hidden">${caveatWord}: </span>`;
+  return "<li>";
+}
+
 export function toHTML(blocks: PTBlock[], onUnknown: (type: string) => void = () => {}): string {
   let out = "";
   // One open list per level, innermost last; each has an open <li> that a
@@ -92,7 +101,7 @@ export function toHTML(blocks: PTBlock[], onUnknown: (type: string) => void = ()
         lists.push(listTag);
         if (lists.length < level) out += "<li>";
       }
-      out += `<li>${spans(b)}`;
+      out += `${listItemOpen(b.itemKind)}${spans(b)}`;
       continue;
     }
     const tag = styles.get(b.style ?? "normal") ?? "p";

@@ -77,6 +77,7 @@ export type PTBlock = {
   version?: string;
   style?: string;
   listItem?: "bullet" | "number";
+  itemKind?: "check" | "caveat";
   level?: number;
   children?: (PTSpan | PTGlobalRef)[];
   markDefs?: { _key: string; _type: string; href?: string }[];

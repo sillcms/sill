@@ -499,6 +499,14 @@ textarea[aria-invalid='true'] {
   list-style-type: decimal;
 }
 
+.pt-li-bullet.pt-li-check {
+  list-style-type: "\2713\00a0";
+}
+
+.pt-li-bullet.pt-li-caveat {
+  list-style-type: "!\00a0";
+}
+
 .pt-image img {
   max-width: 100%;
   height: auto;

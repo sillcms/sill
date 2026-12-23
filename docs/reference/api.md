@@ -377,7 +377,7 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 
 | `_type` | Shape |
 |---|---|
-| `block` | Paragraph, heading, quote or list item: `style`? string, `listItem`? string, `level`? number. The renderers draw `normal`, `h2`, `h3`, `h4` and `blockquote` styles and `bullet` and `number` list items, and show any other value as plain text |
+| `block` | Paragraph, heading, quote or list item: `style`? string, `listItem`? string, `level`? number, `itemKind`? one of `check`, `caveat`, marking a list item so a theme can show the right icon. The renderers draw `normal`, `h2`, `h3`, `h4` and `blockquote` styles and `bullet` and `number` list items, and show any other value as plain text |
 | `image` | See below |
 | `video` | Video embed: `url` absolute `https` URL; `title`? and `caption`? strings |
 | `gallery` | `images`: non-empty array of image objects with the image block's fields; `caption`? string |
@@ -430,9 +430,9 @@ In the shapes below, an image object has the image block's fields without `_type
 |---|---|
 | `sectionHero` | `heading` non-blank string; `subheading`? string; `image`? image object; `buttons`? array of at most 2 buttons; `alignment`? one of `left`, `center`, `right` |
 | `sectionColumns` | `columns`: array of 2 or 3 `{"blocks":[...]}`, each an array of at most 200 of the blocks in the table above. A column cannot hold a section: a section there is a `422` at `body[i].columns[j].blocks[k]._type` |
-| `sectionCards` | `heading`? string; `cards`: array of 2 to 6 `{"title":string,"text"?:string,"image"?:image object,"href"?:string}`, `title` non-blank, `href` a site path or absolute http(s) URL |
+| `sectionCards` | `heading`? string; `intro`? string; `cards`: array of 2 to 6 `{"title":string,"text"?:string,"image"?:image object,"href"?:string,"linkLabel"?:string,"badge"?:string}`, `title` non-blank, `href` a site path or absolute http(s) URL, `linkLabel` (the words of the link) at most 80 characters and `badge` at most 30, both after trimming; `buttons`? array of at most 2 buttons |
 | `sectionCta` | `heading` non-blank string; `text`? string; `button` a button; `style`? one of `default`, `accent` |
-| `sectionFaq` | `heading`? string; `items`: array of 1 to 100 `{"question":string,"answer":[...]}`, `question` non-blank, `answer` an array of 1 to 20 `block` text blocks |
+| `sectionFaq` | `heading`? string; `intro`? string; `items`: array of 1 to 100 `{"question":string,"badge"?:string,"answer":[...]}`, `question` non-blank, `badge` at most 30 characters after trimming, `answer` an array of 1 to 20 `block` text blocks; `buttons`? array of at most 2 buttons |
 | `sectionQuote` | `quote` non-blank string; `name`? and `role`? strings; `photo`? image object |
 | `sectionLogos` | `heading`? string; `logos`: array of 1 to 100 image objects, each with an optional `href`, a site path or absolute http(s) URL |
 | `sectionInstall` | `heading`? string; `intro`? string; `commands`: array of 1 to 5 `{"label"?:string,"command":string}`, `command` non-blank, one line (no line break) and at most 300 characters. A command over that is a `422` at `body[i].commands[j].command` |
@@ -453,7 +453,8 @@ stored before the limits still loads and reads as it was. A WordPress import lis
 
 Section text (headings, subheadings, text, quotes with name and role, card titles and text, FAQ questions and
 answers, and the text blocks in columns) is searched like body text; comparison tables are not searched yet; a section with `settings.hidden` true is left
-out of search. Revisions, restore and translation progress cover sections like other blocks; translation progress
+out of search. The intro, buttons, badges and link labels of cards and FAQ sections are not searched yet, but count for
+translation progress. Revisions, restore and translation progress cover sections like other blocks; translation progress
 counts each section like a paragraph. An install section's heading, intro and commands are not searched yet; its
 heading, intro and labels count for translation progress, its commands do not.
 
