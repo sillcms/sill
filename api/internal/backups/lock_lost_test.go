@@ -223,7 +223,7 @@ func TestSessionOlderThanARestoreIsRefusedForGood(t *testing.T) {
 }
 
 // interruptedRestore records a run that left the site fenced.
-func interruptedRestore(t *testing.T, s *Store, pool *pgxpool.Pool) {
+func interruptedRestore(t *testing.T, s *Store, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'failed')`, id); err != nil {
@@ -232,6 +232,7 @@ func interruptedRestore(t *testing.T, s *Store, pool *pgxpool.Pool) {
 	if err := s.fence(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
+	return id
 }
 
 // The interrupted restore's pg_restore can still run on another server.
@@ -264,11 +265,18 @@ func TestRecoveryStopsARestoreStillRunning(t *testing.T) {
 func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	backup := backUp(t, s, pool)
-	interruptedRestore(t, s, pool)
+	late := interruptedRestore(t, s, pool)
 	if err := s.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	written := testdb.User(t, pool, "editor")
+	userExists := func() (ok bool) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, written).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
 	_, path, err := s.fetch(t.Context(), backup)
 	if err != nil {
 		t.Fatal(err)
@@ -283,19 +291,28 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.Remove(list) }()
-	if err := s.replaceDatabase(t.Context(), path, list); err == nil {
-		t.Error("the old restore replaced the database after the site opened again")
-	}
-	userExists := func() (ok bool) {
+	refused := func(when string) {
 		t.Helper()
-		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, written).Scan(&ok); err != nil {
-			t.Fatal(err)
+		if err := s.allowRestore(t.Context(), late); err == nil {
+			t.Errorf("%s: the old restore was allowed to go on", when)
 		}
-		return ok
+		if err := s.replaceDatabase(t.Context(), path, list); err == nil {
+			t.Errorf("%s: the old restore replaced the database", when)
+		}
+		if !userExists() {
+			t.Errorf("%s: a user added after recovery is gone", when)
+		}
 	}
-	if !userExists() {
-		t.Error("a user added after recovery is gone")
+	refused("after recovery")
+
+	missing := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind, status, file_key) VALUES ($1, 'manual', 'succeeded', 'gone.dump')`, missing); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := runRestore(t, s, pool, missing); err != nil {
+		t.Fatal(err)
+	}
+	refused("after another restore failed")
 
 	// A new restore still works, also from a backup made meanwhile.
 	backup = backUp(t, s, pool)
@@ -306,6 +323,8 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 	if userExists() {
 		t.Error("the new restore did not replace the database")
 	}
+	written = testdb.User(t, pool, "editor")
+	refused("after another restore succeeded")
 }
 
 // The recovering server loses the lock while it marks an abandoned run failed.

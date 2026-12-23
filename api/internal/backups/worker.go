@@ -469,9 +469,6 @@ func (s *Store) replaceDatabase(ctx context.Context, path, listPath string) erro
 func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUID, force bool) (err error) {
 	s.restoring.Store(true)
 	defer s.restoring.Store(false)
-	if _, err := lock.conn.Exec(ctx, `DROP VIEW IF EXISTS `+restoreGuard); err != nil {
-		return err
-	}
 	ctx, stopWatching := lock.watch(ctx)
 	defer stopWatching()
 	if err := s.stage(ctx, id, "checking the backup", 5); err != nil {
@@ -578,6 +575,9 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	// The marker keeps the trash purge from deleting restored trash on the
 	// backup's clock until FinishRestore below, or the purge itself, resets it.
 	if err := content.MarkRestore(ctx, s.pool); err != nil {
+		return stageError{"could not prepare the restore; nothing was restored", err}
+	}
+	if err := s.allowRestore(ctx, id); err != nil {
 		return stageError{"could not prepare the restore; nothing was restored", err}
 	}
 	if err := s.replaceDatabase(ctx, path, listPath); err != nil {
