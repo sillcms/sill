@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
 import { impersonationsQuery } from './impersonation';
 import { sessionQuery } from './api';
-import { directoryQuery, type Invite, inviteKeys, invitesQuery, pendingInvitesQuery } from './users';
+import { type DirectoryUser, directoryQuery, type Invite, inviteKeys, invitesQuery, pendingInvitesQuery } from './users';
 import { Route as UsersRoute } from './routes/_app/users';
 
 const realFetch = globalThis.fetch;
@@ -60,10 +60,10 @@ function invite(n: number, status: Invite['status'] = 'pending'): Invite {
   };
 }
 
-async function renderUsers(start: string, pendingRows: number, pendingTotal: number, emptyInviteStatus?: Invite['status']): Promise<string> {
+async function renderUsers(start: string, pendingRows: number, pendingTotal: number, emptyInviteStatus?: Invite['status'], people: DirectoryUser[] = []): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile('administrator'));
-  client.setQueryData(directoryQuery(1, { q: undefined, role: undefined, status: undefined }).queryKey, { data: [], total: 0 });
+  client.setQueryData(directoryQuery(1, { q: undefined, role: undefined, status: undefined }).queryKey, { data: people, total: people.length });
   client.setQueryData(pendingInvitesQuery.queryKey, {
     data: Array.from({ length: pendingRows }, (_, i) => invite(i)),
     counts: { people: 0, invites: pendingTotal },
@@ -123,6 +123,30 @@ test('a filtered Invites tab with no rows names that filter', async () => {
   expect(html).not.toContain('No invites yet.');
 });
 
+function person(id: string, name: string, unreadable: boolean): DirectoryUser {
+  return {
+    id,
+    email: `${name.toLowerCase()}@example.org`,
+    name,
+    role: 'editor',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    can_publish: true,
+    deactivated_at: null,
+    last_active_at: null,
+    two_factor_unreadable: unreadable,
+  };
+}
+
+test('People marks who needs a two-step reset, and gives your own row a menu only then', async () => {
+  const broken = await renderUsers('/users?tab=people&page=1', 0, 0, undefined, [person('u1', 'Admin', true), person('u2', 'Bea', false)]);
+  expect(broken.split('Two-step codes stopped working').length).toBe(2);
+  expect(broken).toContain('aria-label="Actions for Admin"');
+  const working = await renderUsers('/users?tab=people&page=1', 0, 0, undefined, [person('u1', 'Admin', false)]);
+  expect(working).not.toContain('Two-step codes stopped working');
+  expect(working).not.toContain('aria-label="Actions for Admin"');
+});
+
 async function settle(check: () => boolean, what: string) {
   for (let i = 0; i < 100; i++) {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 1)));
@@ -130,6 +154,68 @@ async function settle(check: () => boolean, what: string) {
   }
   throw new Error(`timed out waiting for ${what}`);
 }
+
+test('your own row offers only the two-step reset, which says what the next sign-in asks for', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(sessionQuery.queryKey, profile('administrator'));
+  client.setQueryData(directoryQuery(1, { q: undefined, role: undefined, status: undefined }).queryKey, {
+    data: [person('u1', 'Admin', true), person('u2', 'Bea', true)],
+    total: 2,
+  });
+  client.setQueryData(pendingInvitesQuery.queryKey, { data: [], counts: { people: 2, invites: 0 } });
+  client.setQueryData(impersonationsQuery(1).queryKey, []);
+  globalThis.fetch = Object.assign(async () => new Promise<Response>(() => {}), { preconnect: realFetch.preconnect });
+  const component = UsersRoute.options.component;
+  if (!component) throw new Error('the users route has no component');
+  const root = createRootRoute();
+  const app = createRoute({ getParentRoute: () => root, id: '_app' });
+  const page = createRoute({ getParentRoute: () => app, path: '/users', component });
+  const router = createRouter({
+    routeTree: root.addChildren([app.addChildren([page])]),
+    history: createMemoryHistory({ initialEntries: ['/users?tab=people&page=1'] }),
+    origin: 'http://admin.test',
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  const click = async (selector: string) => {
+    const target = document.querySelector<HTMLElement>(selector);
+    if (!target) throw new Error(`${selector} is not rendered`);
+    await act(async () => target.click());
+  };
+  const actions = () => [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
+  try {
+    await act(async () => {
+      mounted.render(
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => router.load());
+
+    await click('button[aria-label="Actions for Bea"]');
+    await settle(() => actions().length > 0, "another person's menu");
+    expect(actions()).toContain('Deactivate…');
+    expect(actions()).toContain('Delete user…');
+    await click('button[aria-label="Actions for Bea"]');
+    await settle(() => actions().length === 0, 'the menu to close');
+
+    await click('button[aria-label="Actions for Admin"]');
+    await settle(() => actions().length > 0, 'your own menu');
+    expect(actions()).toEqual(['Reset two-step verification…']);
+
+    await click('[role="menuitem"]');
+    await settle(() => document.querySelector('[role="alertdialog"]') !== null, 'the confirmation');
+    const confirmation = document.querySelector('[role="alertdialog"]')?.textContent;
+    expect(confirmation).toContain('their next sign-in needs only their password');
+    expect(confirmation).toContain('If their role requires two-step verification, they must set it up again before they get in.');
+  } finally {
+    await act(async () => mounted.unmount());
+    host.remove();
+    client.clear();
+  }
+});
 
 test('paging invites keeps rows only inside the same status', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

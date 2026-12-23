@@ -135,6 +135,7 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
     resetOptions: { keepDirtyValues: true },
   });
   const inviteOnly = watch('invite_only');
+  const linkVerified = watch('link_verified_email');
 
   const save = useMutation({
     mutationFn: (values: PolicyForm) =>
@@ -216,10 +217,17 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
           render={({ field }) => (
             <Switch checked={field.value} onCheckedChange={field.onChange}>
               Connect existing accounts by verified email. Turn on only when the provider owns your domain's
-              mailboxes, as Google does for a Google Workspace domain.
+              mailboxes, as Google does for a Google Workspace domain. Administrators are never connected this way.
             </Switch>
           )}
         />
+        {provider && inviteOnly && !linkVerified && (
+          <p className="pg-note">
+            These rules let nobody start signing in with {provider} on their own. It works only for accounts already
+            connected to it and for people who accept an invite with it. To let in people who already have an account,
+            turn on connecting by verified email. To let in new people, turn off invite only.
+          </p>
+        )}
         <FormAlert errors={errors} />
       </Card>
       <Dialog

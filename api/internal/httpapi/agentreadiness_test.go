@@ -120,6 +120,9 @@ func TestAgentReadinessRefusesPrivateSiteURL(t *testing.T) {
 	if strings.Contains(string(raw), siteURL) {
 		t.Fatalf("the refusal repeats the address: %s", raw)
 	}
+	if status, raw := request(t, app, http.MethodPost, "/api/v1/admin/agent-readiness/run", adminToken, ""); status != http.StatusTooManyRequests {
+		t.Fatalf("second refused run = %d %s, want 429", status, raw)
+	}
 }
 
 func TestAgentReadinessNeedsSettingsCapability(t *testing.T) {

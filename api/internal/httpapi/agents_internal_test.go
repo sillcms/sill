@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -38,6 +40,26 @@ func TestAgentReachabilityHidesAnUnparsableSiteURL(t *testing.T) {
 	for _, p := range agentPaths {
 		if got.Paths[p] != reachError {
 			t.Errorf("Paths[%s] = %q, want %q", p, got.Paths[p], reachError)
+		}
+	}
+}
+
+func TestReachCacheChecksAgainAfterItsLifetime(t *testing.T) {
+	checks := 0
+	now := time.Now()
+	cache := newReachCache(func(context.Context) agentReach {
+		checks++
+		return agentReach{BaseURL: fmt.Sprint(checks)}
+	})
+	cache.now = func() time.Time { return now }
+	for _, step := range []struct {
+		wait time.Duration
+		want string
+	}{{0, "1"}, {reachCacheTTL - time.Millisecond, "1"}, {time.Millisecond, "2"}} {
+		now = now.Add(step.wait)
+		got, err := cache.get(t.Context())
+		if err != nil || got.BaseURL != step.want {
+			t.Fatalf("after %s: check %q, %v, want %q", step.wait, got.BaseURL, err, step.want)
 		}
 	}
 }

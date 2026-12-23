@@ -171,3 +171,26 @@ test('a card switch saves with the policy and records only what changed', async 
     await unmount();
   }
 });
+
+test('unreadable stored settings are announced and can be replaced without another edit', async () => {
+  const stale = settings({
+    agent_settings: { ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} },
+    agent_settings_unreadable: true,
+  });
+  const { host, puts, unmount } = await mount(stale, async () =>
+    Response.json({ data: settings({ agent_settings: stale.agent_settings, updated_at: '2026-12-19T11:00:00Z' }) }),
+  );
+  try {
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("can't be read");
+    const save = button(host, 'Save agent settings');
+    expect(save && isOff(save)).toBe(false);
+    await act(async () => save?.click());
+    await tick();
+    expect(puts[0]?.body.agent_settings).toEqual({ ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    const after = button(host, 'Save agent settings');
+    expect(after && isOff(after)).toBe(true);
+  } finally {
+    await unmount();
+  }
+});

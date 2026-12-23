@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"gocms/api/internal/httpapi"
@@ -77,6 +78,28 @@ func TestAgentReachabilityChecksTheSite(t *testing.T) {
 	}
 	if len(methods) != 1 || methods[0] != http.MethodGet {
 		t.Errorf("llms.txt fallback methods = %v, want one GET", methods)
+	}
+}
+
+func TestAgentReachabilityReusesARecentCheck(t *testing.T) {
+	var hits atomic.Int64
+	site := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer site.Close()
+	app, _ := newApp(t, func(d *httpapi.Deps) { d.SiteURL = site.URL })
+	var first []byte
+	for i := range 3 {
+		status, raw := request(t, app, http.MethodGet, "/api/v1/admin/agents/reachability", adminToken, "")
+		if status != http.StatusOK {
+			t.Fatalf("call %d = %d %s", i, status, raw)
+		}
+		if i == 0 {
+			first = raw
+		} else if string(raw) != string(first) {
+			t.Fatalf("call %d = %s, want the first answer %s", i, raw, first)
+		}
+	}
+	if got := hits.Load(); got != 5 {
+		t.Fatalf("site requests = %d, want the 5 of one check", got)
 	}
 }
 

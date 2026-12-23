@@ -2,12 +2,14 @@ package sitecache
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 )
 
 func TestInProcessAPITransportStripsForwardingHeaders(t *testing.T) {
@@ -60,5 +62,37 @@ func TestRendererNeverReceivesSessionCookie(t *testing.T) {
 	}
 	if got := leaked.Load(); got != nil {
 		t.Fatalf("renderer received the session cookie: %v", got)
+	}
+}
+
+func TestVisitorForwardedForNeverPassesWithoutAClientAddress(t *testing.T) {
+	var got atomic.Value
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(strings.Join(r.Header.Values("X-Forwarded-For"), "|"))
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "page")
+	})
+	app, _ := newTestDoor(t, origin, OffStore{}, nil)
+	for name, tc := range map[string]struct {
+		remote net.Addr
+		want   string
+	}{
+		"known address": {remote: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 4), Port: 1}, want: "192.0.2.4"},
+		"no address":    {remote: &net.TCPAddr{}, want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := &fasthttp.RequestCtx{}
+			var req fasthttp.Request
+			req.SetRequestURI("http://example.com/about/")
+			req.Header.Set("X-Forwarded-For", "203.0.113.9")
+			ctx.Init(&req, tc.remote, nil)
+			app.Handler()(ctx)
+			if ctx.Response.StatusCode() != http.StatusOK {
+				t.Fatalf("status = %d, want 200", ctx.Response.StatusCode())
+			}
+			if got.Load() != tc.want {
+				t.Fatalf("upstream X-Forwarded-For = %q, want %q", got.Load(), tc.want)
+			}
+		})
 	}
 }
