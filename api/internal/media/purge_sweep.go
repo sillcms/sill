@@ -92,7 +92,7 @@ func (w *DeletedSweepWorker) removeOldDiscarded(ctx context.Context) error {
 	for {
 		tag, err := w.pool.Exec(ctx, `DELETE FROM river_job WHERE id IN (
 			SELECT id FROM river_job WHERE state = 'discarded' AND kind <> $1 AND finalized_at < $2
-			ORDER BY finalized_at LIMIT $3)`, PurgeDeletedArgs{}.Kind(), before, deletedSweepBatch)
+			ORDER BY finalized_at LIMIT $3 FOR UPDATE SKIP LOCKED)`, PurgeDeletedArgs{}.Kind(), before, deletedSweepBatch)
 		if err != nil {
 			return fmt.Errorf("remove old discarded jobs: %w", err)
 		}
