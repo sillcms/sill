@@ -105,7 +105,7 @@ function AccountPage() {
           <p className="ui-help">Your initials appear when no photo is set.</p>
         </section>
         <section className="account-section"><h2>Appearance</h2><p className="ui-help">Applied immediately and saved to your account.</p><Segmented label="Profile appearance" value={profile.theme} disabled={theme.isPending || isSubmitting} options={[{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }, { value: 'system', label: 'System' }]} onValueChange={(value) => { if (value === 'light' || value === 'dark' || value === 'system') theme.mutate(value); }} /></section>
-        <section className="account-section"><h2>Account</h2><div className="account-links"><Link to="/account/sign-in">Sign-in and passkeys</Link><Link to="/account/sessions">Sessions</Link><Link to="/account/login-history">Login history</Link><Link to="/tokens">Manage your API tokens</Link></div></section>
+        <section className="account-section"><h2>Account</h2><div className="account-links"><Link to="/account/sign-in">Password and sign-in</Link><Link to="/account/security">Two-step and passkeys</Link><Link to="/account/sessions">Sessions</Link><Link to="/account/login-history">Login history</Link><Link to="/tokens">Manage your API tokens</Link></div></section>
         <DeleteAccountSection />
       </aside>
     </div>

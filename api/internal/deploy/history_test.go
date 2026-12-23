@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
@@ -267,6 +268,9 @@ func TestWorkerRecordsARepurgeRunAsACachePurgeHistoryShowsOnlyOnFailure(t *testi
 		}
 	}
 	repurge := func() { t.Helper(); record(deploy.Change{Kind: deploy.KindRepurge}) }
+	// River always runs a job with its row, which marks the run as the worker's.
+	repurgeJob := staticJob("content_changed")
+	repurgeJob.JobRow = &rivertype.JobRow{ID: 1}
 	var fail bool
 	var purged [][]string
 	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(_ context.Context, e deploy.PublishEvent) error {
@@ -278,7 +282,7 @@ func TestWorkerRecordsARepurgeRunAsACachePurgeHistoryShowsOnlyOnFailure(t *testi
 	}))
 
 	repurge()
-	if err := worker.Work(t.Context(), staticJob("content_changed")); err != nil {
+	if err := worker.Work(t.Context(), repurgeJob); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
 	if len(purged) != 1 || len(purged[0]) != 1 || purged[0][0] != "media:x" {
@@ -295,7 +299,7 @@ func TestWorkerRecordsARepurgeRunAsACachePurgeHistoryShowsOnlyOnFailure(t *testi
 	// Drained with the change it follows, the marker is not counted.
 	record(deploy.Change{Kind: deploy.KindPublish, Summary: "Deleted file 'x.png'"})
 	repurge()
-	if err := worker.Work(t.Context(), staticJob("content_changed")); err != nil {
+	if err := worker.Work(t.Context(), repurgeJob); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
 	if run := lastRun(t, pool); run.Kind != deploy.KindPublish || run.Summary != "Deleted file 'x.png'" {
@@ -304,7 +308,7 @@ func TestWorkerRecordsARepurgeRunAsACachePurgeHistoryShowsOnlyOnFailure(t *testi
 
 	fail = true
 	repurge()
-	if err := worker.Work(t.Context(), staticJob("content_changed")); err == nil {
+	if err := worker.Work(t.Context(), repurgeJob); err == nil {
 		t.Fatal("Work succeeded, want the purge failure")
 	}
 	if run := lastRun(t, pool); run.Kind != deploy.KindCachePurge || run.Status != "failed" {

@@ -234,7 +234,7 @@ func TestEventStreamDeliversBroadcastsHeartbeatsAndLifetimeClose(t *testing.T) {
 	}
 
 	// EventMaxLifetime must end the stream so clients reconnect and re-auth,
-	// and the last event must be rotate so the client skips the refetch.
+	// with rotate as the last event before the planned close.
 	last := ""
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -337,4 +337,83 @@ func TestEventStreamClosesOnRevokedToken(t *testing.T) {
 		}
 	}
 	t.Fatal("stream stayed open after its token was revoked")
+}
+
+func TestEventStreamClosesWhenTheSessionCheckKeepsFailing(t *testing.T) {
+	authPool := testdb.Open(t)
+	hub := adminevents.NewHub()
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.Events = hub
+		// Long enough for the pool to close before the first check.
+		d.EventHeartbeat = 500 * time.Millisecond
+		d.Auth = auth.NewStore(authPool)
+	})
+	base := eventServer(t, app)
+	_, msgs := openEvents(t, base, eventHeader("Authorization", "Bearer "+adminToken))
+	nextSSE(t, msgs) // retry
+	nextSSE(t, msgs) // connected
+
+	authPool.Close() // every later check fails with an error, not a refusal
+	heartbeats := 0
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case m, ok := <-msgs:
+			if !ok {
+				if heartbeats == 0 {
+					t.Fatal("stream closed on the first failed check, want one tolerated")
+				}
+				return
+			}
+			if m.event == adminevents.TypeHeartbeat {
+				heartbeats++
+			}
+			if heartbeats > 1 {
+				t.Fatalf("stream stayed open through %d failed session checks, want it closed on the second", heartbeats)
+			}
+		case <-timeout:
+			t.Fatal("stream neither closed nor sent a heartbeat")
+		}
+	}
+}
+
+func TestEventStreamOriginFallback(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.Auth.AdminURL = "https://admin.example.test:443/panel"
+	})
+	_, _, session := passwordUser(t, app, pool, auth.RoleAdministrator)
+	for _, tc := range []struct {
+		name, host, origin string
+		refused            bool
+	}{
+		{"same origin as the request", "internal:8080", "http://internal:8080", false},
+		{"another scheme on the request's host", "internal:8080", "https://internal:8080", true},
+		{"the admin's origin behind a proxy that rewrites Host", "internal:8080", "https://admin.example.test", false},
+		{"the request's host with its default port", "admin.internal:80", "http://admin.internal", false},
+		{"another port on the admin's host", "internal:8080", "https://admin.example.test:8443", true},
+		{"the admin's host over http", "internal:8080", "http://admin.example.test", true},
+		{"another host", "internal:8080", "https://evil.example", true},
+		{"an opaque origin", "internal:8080", "null", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/events", nil)
+			req.Host = tc.host
+			// Past the origin check, this Accept answers 406 instead of a stream.
+			req.Header.Set("Accept", "application/json")
+			req.Header.Set("Origin", tc.origin)
+			req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			want := http.StatusNotAcceptable
+			if tc.refused {
+				want = http.StatusForbidden
+			}
+			if resp.StatusCode != want {
+				t.Fatalf("Origin %s on host %s = %d, want %d", tc.origin, tc.host, resp.StatusCode, want)
+			}
+		})
+	}
 }
