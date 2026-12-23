@@ -9,10 +9,10 @@ fields are listed in the [API reference](../reference/api.md). This page is for 
 In the entry editor, **Add section** under the body adds one of the nine types with starter content and its own
 anchor id. Each section is a card whose header bar has a drag handle, move up, move down, duplicate, collapse, settings
 and delete. With the keyboard, focus the handle, press Space to lift the section, the arrow keys to move it and Space to
-drop it; Escape puts it back, and a screen reader hears each step. Duplicate gives the copy a new anchor id. Collapse is
+drop it; Escape or leaving the handle puts it back, and a screen reader hears each step. Duplicate gives the copy a new anchor id. Collapse is
 stored with the section (`collapsed`) so it survives a reload; the site ignores it. Settings hold the style, background,
 spacing, width, anchor id and **Hide on site**. Deleting a section that holds content asks first, and the toast's Undo
-puts it back. A user who may read the entry but not edit it sees the sections without these controls.
+puts it back; a further delete replaces the toast. Going from three columns to two asks first when the third holds content. A user who may read the entry but not edit it sees the sections without these controls.
 
 Every section has an optional **Label** field above its heading: the short line a design shows above the heading,
 such as "Why Sill" or "How it works". It is saved as `label`, at most 80 characters, and is translated with the

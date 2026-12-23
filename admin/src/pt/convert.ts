@@ -251,7 +251,7 @@ const textBlock: Converter = {
       for (const def of newDefs) if (used.has(def._key as string)) markDefs.push(assemble(null, def));
     }
 
-    return assemble(a.order, {
+    const block = assemble(a.order, {
       _type: 'block',
       _key: created ? ((a.key as string | null) ?? keySource()) : ((a.key as string | null) ?? undefined),
       style: (a.style as string | null) ?? (created ? 'normal' : undefined),
@@ -261,7 +261,9 @@ const textBlock: Converter = {
       markDefs,
       children: a.hasChildren === false && children.length === 0 ? undefined : children,
       ...((a.rest as Json) ?? {}),
-    }) as PTObject;
+    });
+    // Spread so _type keeps its stored place.
+    return { ...block, _type: 'block' };
   },
 };
 

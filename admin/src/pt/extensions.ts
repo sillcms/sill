@@ -43,7 +43,8 @@ const PtText = Node.create({
     ];
   },
   renderHTML({ node, HTMLAttributes }) {
-    const { style, listItem, itemKind, level } = node.attrs as { style: string | null; listItem: string | null; itemKind: string | null; level: number | null };
+    const { style, listItem, level } = node.attrs as { style: string | null; listItem: string | null; level: number | null };
+    const itemKind: unknown = node.attrs.itemKind;
     if (listItem) {
       return [
         'div',

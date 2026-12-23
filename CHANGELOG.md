@@ -67,7 +67,9 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Settings → Agents says when the list of signed bots could not be refreshed, and keeps showing the last one.
 - `PUT /api/v1/admin/settings` names `languages.<code>.home_entry_id` when a language's home page entry is missing or belongs to another language, so the error shows on that language's Home page field. It named `home_entry_id` before.
 - A quote section shows the person's role even without a name or photo. The site ignores a section anchor that repeats another section's anchor or an id reserved by the bundled themes' layouts.
-- Text in a section's Markdown copy that starts like a quote is escaped, and the copy's section images point only to the site's own media.
+- Text in a section's Markdown copy that starts like a quote is escaped, and the copy's images, in sections and out of them, point only to the site's own media.
+- Changing or deleting an entry's own share image clears the cached copies of its page and of the lists that can draw it. With CDN purging turned off, it also clears pages whose tag list did not fit the CDN header.
+- Going from three columns to two in a **Columns** section asks first when the third holds content, and typing a label, badge or link label on the live preview no longer counts the spaces around it.
 - A page's FAQ structured data follows the **Page type (article or page)** switch in Settings → Agents.
 
 ### Security
