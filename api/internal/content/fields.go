@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
@@ -573,8 +574,18 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 
 // SyncMediaFields writes the keys of the model's media fields to the database,
 // where the trigger that records which entries use a file reads them, and
-// records the uses again for a type whose keys changed.
+// records the uses again for a type whose keys changed. A running save or
+// publish can make it give up its locks, and then it tries again.
 func (s *Store) SyncMediaFields(ctx context.Context) error {
+	for try := 1; ; try++ {
+		err := s.syncMediaFields(ctx)
+		if try == 5 || !db.IsDeadlock(err) && !db.IsLockTimeout(err) {
+			return err
+		}
+	}
+}
+
+func (s *Store) syncMediaFields(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, t := range s.model.Manifest().Types {
 			keys := []string{}

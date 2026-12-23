@@ -995,6 +995,48 @@ func TestMediaFieldSyncWaitsForOpenSaves(t *testing.T) {
 	}
 }
 
+// A publish locks the draft before the entry, and the sync locks the entries
+// first.
+func TestMediaFieldSyncTriesAgainAfterADeadlock(t *testing.T) {
+	f := newFieldsFixture(t)
+	if err := f.declaring(t, model.Text("memo")).SyncMediaFields(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	publish, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = publish.Rollback(context.Background()) }()
+	if _, err := publish.Exec(t.Context(), `LOCK TABLE entry_drafts IN ROW EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	after := f.declaring(t, model.Text("memo"), model.Media("poster"))
+	synced := make(chan error, 1)
+	go func() { synced <- after.SyncMediaFields(t.Context()) }()
+	for deadline, waiting := time.Now().Add(5*time.Second), false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the sync never waited for the drafts")
+		}
+		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'entry_drafts'::regclass AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The sync has waited longer, so PostgreSQL ends its transaction.
+	if _, err := publish.Exec(t.Context(), `LOCK TABLE entries IN ROW EXCLUSIVE MODE`); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if err := publish.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-synced; err != nil {
+		t.Fatalf("sync = %v, want it to try again", err)
+	}
+	var keys []string
+	if err := f.pool.QueryRow(t.Context(), `SELECT keys FROM media_field_keys WHERE type = 'event'`).Scan(&keys); err != nil || !slices.Contains(keys, "poster") {
+		t.Errorf("media keys = %v, err %v, want poster", keys, err)
+	}
+}
+
 func TestReferenceToTheSavedEntryUsesItsNewType(t *testing.T) {
 	f := newFieldsFixture(t)
 	person := content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"}
