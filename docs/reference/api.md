@@ -79,6 +79,7 @@ A limited route counts each request against a one-minute window and sets `RateLi
 | `GET /api/v1/admin/search` | Signed-in user | `ADMIN_SEARCH_RATE` (120) |
 | `POST /api/v1/admin/entries`, `PUT /api/v1/admin/entries/:id` (autosaves included) | Signed-in user | `ENTRY_SAVE_RATE` (120) |
 | `GET /api/v1/admin/agents/preview` | Signed-in user | fixed (30) |
+| `GET /api/v1/admin/seo-check`, each page and filter | Signed-in user | fixed (30) |
 
 `0` turns a limit off, so these three settings mean unlimited at `0`. A fixed limit has no setting. The redirect list's answer may be up to 5 seconds old; a static build that starts sooner than that after a change (`DEPLOY_DEBOUNCE` under `5s`) can miss the change. `PUBLIC_API_RATE=0` is different and disables the public API. The editor autosaves at most every 2 seconds, so steady typing stays well under the entry limit. The client address is the connecting address unless the request comes from a `TRUSTED_PROXIES` CIDR, which makes the rightmost untrusted `X-Forwarded-For` hop count.
 

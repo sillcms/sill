@@ -2199,7 +2199,7 @@ export interface paths {
         };
         /**
          * Site check: SEO and AI-answer flags
-         * @description Published entries whose served page hurts search or AI answers, newest first, each with its flag codes. Drafts, scheduled, private and trashed entries never appear. The flags follow what the renderer serves: SEO title and description after type templates, the excerpt and the language's default description; the share image after the cover and the site default; sitemap and llms.txt membership. seo_title_long and seo_description_long mean longer than 60 and 160 characters. image_alt_missing lists the media ids of body images with no alt text. total counts the flagged entries matching every filter; checked and summary cover all published entries matching lang and type. limit defaults to 50 and is clamped to 100. Needs entries:read.
+         * @description Published entries whose served page hurts search or AI answers, newest first, each with its flag codes. Drafts, scheduled, private and trashed entries never appear. The flags follow what the renderer serves: SEO title and description after type templates, the excerpt and the language's default description; the share image after the cover and the site default; sitemap and llms.txt membership. seo_title_long and seo_description_long mean longer than 60 and 160 characters. image_alt_missing lists the media ids of body images with no alt text. total counts the flagged entries matching every filter; checked and summary cover all published entries matching lang and type. limit defaults to 50 and is clamped to 100. One user may run 30 checks a minute on each API process. Needs entries:read.
          */
         get: operations["getSeoCheck"];
         put?: never;
@@ -11511,6 +11511,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

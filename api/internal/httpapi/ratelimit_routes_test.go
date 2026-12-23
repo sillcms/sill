@@ -442,3 +442,21 @@ func TestAgentPreviewIsLimitedPerUser(t *testing.T) {
 		t.Errorf("another administrator = %d %s, want 200", status, raw)
 	}
 }
+
+func TestSeoCheckIsLimitedPerUser(t *testing.T) {
+	app, pool := newApp(t)
+	_, editor := shellUser(t, pool, "editor")
+	const path = "/api/v1/admin/seo-check"
+	for i := range 30 {
+		if status, raw := request(t, app, http.MethodGet, path, editor, ""); status != http.StatusOK {
+			t.Fatalf("check %d = %d %s, want 200", i+1, status, raw)
+		}
+	}
+	// A filter or page is the same full scan, so it counts too.
+	if status, raw := request(t, app, http.MethodGet, path+"?limit=1&offset=30", editor, ""); status != http.StatusTooManyRequests {
+		t.Fatalf("31st check = %d %s, want 429", status, raw)
+	}
+	if status, raw := request(t, app, http.MethodGet, path, adminToken, ""); status != http.StatusOK {
+		t.Errorf("another user = %d %s, want 200", status, raw)
+	}
+}
