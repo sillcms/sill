@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -424,24 +423,23 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 
 // errNewCover reports an entry that got the file as its cover while Delete
 // waited for its locks.
-var errNewCover = errors.New("the file became the cover of another entry")
+var errNewCover = db.Conflict("the file just became the cover of another entry; try again")
 
 // coveredEntries selects the entries a delete of file $1 clears the cover of.
 const coveredEntries = `SELECT id FROM entries WHERE cover_media_id = $1
 	OR id IN (SELECT entry_id FROM entry_drafts WHERE cover_media_id = $1) ORDER BY id`
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
+	var err error
 	for range 5 {
-		if err := s.delete(ctx, id, user, false); !errors.Is(err, errNewCover) {
+		if err = s.delete(ctx, id, user); !errors.Is(err, errNewCover) {
 			return err
 		}
 	}
-	return s.delete(ctx, id, user, true)
+	return err
 }
 
-// delete returns errNewCover, unless anyOrder is set, when it would have to lock
-// an entry out of order.
-func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User, anyOrder bool) error {
+func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The delete clears the cover of these entries, so they come first, in
 		// the order db.InTx gives.
@@ -458,8 +456,12 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User, anyOr
 		if err != nil {
 			return err
 		}
+		inOrder := make(map[uuid.UUID]bool, len(locked))
+		for _, entry := range locked {
+			inOrder[entry] = true
+		}
 		for _, entry := range covered {
-			if !anyOrder && !slices.Contains(locked, entry) {
+			if !inOrder[entry] {
 				return errNewCover
 			}
 		}

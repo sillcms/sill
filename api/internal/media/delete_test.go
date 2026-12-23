@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -391,6 +392,18 @@ func TestDeleteLocksTheEntriesItCoversFirst(t *testing.T) {
 }
 
 func TestDeleteLocksACoverChosenWhileItWaits(t *testing.T) {
+	t.Run("starts again", func(t *testing.T) {
+		deleteDuringNewCover(t, (*Store).Delete, nil, 0)
+	})
+	t.Run("one try gives up and changes nothing", func(t *testing.T) {
+		deleteDuringNewCover(t, (*Store).delete, db.ErrConflict, 2)
+	})
+}
+
+// deleteDuringNewCover runs del while a second entry takes the file as its cover
+// and is then locked by a write that wants both entries.
+func deleteDuringNewCover(t *testing.T, del func(*Store, context.Context, uuid.UUID, *auth.User) error, want error, wantCovers int) {
+	t.Helper()
 	pool := testdb.Open(t)
 	store := NewStore(pool, &memoryDriver{objects: map[string][]byte{}}, deploy.NotifierFunc(deploy.RecordTagsTx), deleteJobs(t, pool))
 	owner := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
@@ -409,7 +422,7 @@ func TestDeleteLocksACoverChosenWhileItWaits(t *testing.T) {
 
 	const lock = `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`
 	results := testdb.Queue(t, pool, lock, second,
-		func() error { return store.Delete(t.Context(), id, owner) },
+		func() error { return del(store, t.Context(), id, owner) },
 		func() error {
 			if _, err := pool.Exec(t.Context(), setCover, first, id); err != nil {
 				return err
@@ -423,16 +436,17 @@ func TestDeleteLocksACoverChosenWhileItWaits(t *testing.T) {
 				return nil
 			})
 		})
-	for i, err := range results {
-		if err != nil {
-			t.Errorf("operation %d: %v", i+1, err)
-		}
+	if !errors.Is(results[0], want) {
+		t.Errorf("delete: %v, want %v", results[0], want)
+	}
+	if results[1] != nil {
+		t.Errorf("the write that wants both entries: %v", results[1])
 	}
 	var covers int
 	if err := pool.QueryRow(t.Context(), `SELECT count(cover_media_id) FROM entries`).Scan(&covers); err != nil {
 		t.Fatal(err)
 	}
-	if covers != 0 {
-		t.Errorf("%d entries still have the deleted cover", covers)
+	if covers != wantCovers {
+		t.Errorf("%d entries have the cover, want %d", covers, wantCovers)
 	}
 }
