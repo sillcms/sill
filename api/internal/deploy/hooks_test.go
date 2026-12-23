@@ -563,6 +563,46 @@ func TestRetriedPublishDoesNotQueueTheSameHookDeliveryAgain(t *testing.T) {
 	}
 }
 
+func TestRetriedPublishDoesNotQueueADeliveredHookAfterJobCleanup(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	configs := []deploy.HookConfig{{Name: "backup", URL: "http://127.0.0.1:1/hook"}}
+	store := deploy.NewHookStore(pool, hookJobsClient(t, pool), configs)
+	other := deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return errors.New("another publisher failed") })
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, store, other)
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return deploy.RecordPublicChangeTx(ctx, tx, []string{"entry:1"}, deploy.Change{Kind: deploy.KindPublish})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	publish := func() {
+		t.Helper()
+		job := &river.Job[deploy.StaticDeployArgs]{JobRow: &rivertype.JobRow{ID: 1001}, Args: deploy.StaticDeployArgs{Reason: "content_changed"}}
+		if err := worker.Work(ctx, job); err == nil {
+			t.Fatal("Work succeeded, want the other publisher's failure")
+		}
+	}
+
+	publish()
+	if n := deployCountOfHook(t, pool, "backup"); n != 1 {
+		t.Fatalf("hook deliveries after the first publish = %d, want 1", n)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'deploy_hook'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE deploys SET status = 'succeeded', finished_at = now() WHERE kind = 'hook' AND hook_name = 'backup'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM river_job WHERE kind = 'deploy_hook'`); err != nil {
+		t.Fatal(err)
+	}
+
+	publish()
+	if n := deployCountOfHook(t, pool, "backup"); n != 1 {
+		t.Fatalf("hook deliveries after river cleaned the successful job = %d, want 1", n)
+	}
+}
+
 func TestRetriedPublishCallsAHookThatWasOffForItsFirstDelivery(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()

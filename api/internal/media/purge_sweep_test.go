@@ -39,6 +39,12 @@ func (d *outageDriver) stored(key string) bool {
 	return ok
 }
 
+type noopPurgeWorker struct {
+	river.WorkerDefaults[PurgeDeletedArgs]
+}
+
+func (noopPurgeWorker) Work(context.Context, *river.Job[PurgeDeletedArgs]) error { return nil }
+
 func TestSweepDeletesTheObjectOfADiscardedDelete(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
@@ -117,6 +123,7 @@ func TestSweepRevivesEveryDiscardedDeleteInOneRun(t *testing.T) {
 	ctx := t.Context()
 	workers := river.NewWorkers()
 	river.AddWorker(workers, NewDeletedSweepWorker(pool))
+	river.AddWorker(workers, noopPurgeWorker{})
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
 		Queues:  map[string]river.QueueConfig{SweepDeletedArgs{}.InsertOpts().Queue: {MaxWorkers: 1}},
 		Workers: workers, Logger: slog.New(slog.DiscardHandler),
@@ -124,7 +131,6 @@ func TestSweepRevivesEveryDiscardedDeleteInOneRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("river client: %v", err)
 	}
-	// Nothing works this queue, so a revived job stays available.
 	if _, err := pool.Exec(ctx, `INSERT INTO river_job (kind, args, queue, state, attempt, max_attempts, finalized_at)
 		SELECT $1, '{}', 'unworked', 'discarded', 25, 25, now() - interval '1 hour' FROM generate_series(1, 2500)`,
 		PurgeDeletedArgs{}.Kind()); err != nil {
@@ -142,16 +148,24 @@ func TestSweepRevivesEveryDiscardedDeleteInOneRun(t *testing.T) {
 			t.Errorf("stop river: %v", err)
 		}
 	})
-	if _, err := jobs.Insert(ctx, SweepDeletedArgs{}, nil); err != nil {
+	inserted, err := jobs.Insert(ctx, SweepDeletedArgs{}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case event := <-done:
-		if event.Kind != river.EventKindJobCompleted {
-			t.Fatalf("sweep failed: %v", event.Job.Errors)
+	timeout := time.After(time.Minute)
+	for waiting := true; waiting; {
+		select {
+		case event := <-done:
+			if event.Job.ID != inserted.Job.ID {
+				continue
+			}
+			if event.Kind != river.EventKindJobCompleted {
+				t.Fatalf("sweep failed: %v", event.Job.Errors)
+			}
+			waiting = false
+		case <-timeout:
+			t.Fatal("the sweep did not finish")
 		}
-	case <-time.After(time.Minute):
-		t.Fatal("the sweep did not finish")
 	}
 	var left int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE state = 'discarded'`).Scan(&left); err != nil {
@@ -160,6 +174,14 @@ func TestSweepRevivesEveryDiscardedDeleteInOneRun(t *testing.T) {
 	if left != 0 {
 		t.Fatalf("discarded deletes after one sweep = %d, want 0", left)
 	}
+	var wrongQueue int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND queue <> $2`,
+		PurgeDeletedArgs{}.Kind(), PurgeQueue).Scan(&wrongQueue); err != nil {
+		t.Fatal(err)
+	}
+	if wrongQueue != 0 {
+		t.Fatalf("revived deletes outside %s = %d, want 0", PurgeQueue, wrongQueue)
+	}
 }
 
 func TestSweepKeepsOldDeletesAndRemovesOtherOldDiscardedJobs(t *testing.T) {
@@ -167,6 +189,7 @@ func TestSweepKeepsOldDeletesAndRemovesOtherOldDiscardedJobs(t *testing.T) {
 	ctx := t.Context()
 	workers := river.NewWorkers()
 	river.AddWorker(workers, NewDeletedSweepWorker(pool))
+	river.AddWorker(workers, noopPurgeWorker{})
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
 		Queues:  map[string]river.QueueConfig{SweepDeletedArgs{}.InsertOpts().Queue: {MaxWorkers: 1}},
 		Workers: workers, Logger: slog.New(slog.DiscardHandler),
@@ -198,16 +221,24 @@ func TestSweepKeepsOldDeletesAndRemovesOtherOldDiscardedJobs(t *testing.T) {
 			t.Errorf("stop river: %v", err)
 		}
 	})
-	if _, err := jobs.Insert(ctx, SweepDeletedArgs{}, nil); err != nil {
+	inserted, err := jobs.Insert(ctx, SweepDeletedArgs{}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case event := <-done:
-		if event.Kind != river.EventKindJobCompleted {
-			t.Fatalf("sweep failed: %v", event.Job.Errors)
+	timeout := time.After(time.Minute)
+	for waiting := true; waiting; {
+		select {
+		case event := <-done:
+			if event.Job.ID != inserted.Job.ID {
+				continue
+			}
+			if event.Kind != river.EventKindJobCompleted {
+				t.Fatalf("sweep failed: %v", event.Job.Errors)
+			}
+			waiting = false
+		case <-timeout:
+			t.Fatal("the sweep did not finish")
 		}
-	case <-time.After(time.Minute):
-		t.Fatal("the sweep did not finish")
 	}
 	rows, err := pool.Query(ctx, `SELECT kind || ' ' || state FROM river_job WHERE queue = 'unworked' ORDER BY kind`)
 	if err != nil {
@@ -217,9 +248,16 @@ func TestSweepKeepsOldDeletesAndRemovesOtherOldDiscardedJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"other_recent discarded", PurgeDeletedArgs{}.Kind() + " available"}
+	want := []string{"other_recent discarded"}
 	if !slices.Equal(got, want) {
-		t.Fatalf("jobs after the sweep = %q, want %q", got, want)
+		t.Fatalf("jobs left on the unworked queue = %q, want %q", got, want)
+	}
+	var deleteQueue string
+	if err := pool.QueryRow(ctx, `SELECT queue FROM river_job WHERE kind = $1`, PurgeDeletedArgs{}.Kind()).Scan(&deleteQueue); err != nil {
+		t.Fatal(err)
+	}
+	if deleteQueue != PurgeQueue {
+		t.Fatalf("revived delete queue = %q, want %q", deleteQueue, PurgeQueue)
 	}
 }
 

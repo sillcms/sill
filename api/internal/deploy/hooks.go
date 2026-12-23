@@ -242,15 +242,16 @@ func hookBatchQueued(ctx context.Context, tx pgx.Tx, name string, event PublishE
 	}
 	var queued bool
 	// A batch without tags has no change time of its own, only the attempt's.
-	// The CASE keeps the cast away from other kinds, whose run_id is a uuid.
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job
-		JOIN deploys ON deploys.id = CASE WHEN river_job.kind = $1 THEN (args->>'run_id')::bigint END
-		WHERE river_job.kind = $1 AND args->>'name' = $2
+	// The CASE keeps the cast away from other job kinds, whose run_id is a uuid.
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deploys
+		LEFT JOIN river_job ON river_job.kind = $7
+			AND deploys.id = CASE WHEN river_job.kind = $7 THEN (river_job.args->>'run_id')::bigint END
+		WHERE deploys.kind = $1 AND deploys.hook_name = $2
 		AND (deploys.status = 'succeeded' OR (deploys.status = 'running' AND river_job.state <> 'discarded'))
-		AND (args->>'publish_job')::bigint = $3
-		AND COALESCE((args->>'last_change')::bigint, 0) >= $4
-		AND ($5 OR (args->>'changed_at')::timestamptz >= $6))`,
-		HookArgs{}.Kind(), name, event.jobID, event.lastChange, len(event.Tags) == 0, event.ChangedAt).Scan(&queued)
+		AND (deploys.payload->>'publish_job')::bigint = $3
+		AND COALESCE((deploys.payload->>'last_change')::bigint, 0) >= $4
+		AND ($5 OR (deploys.payload->>'changed_at')::timestamptz >= $6))`,
+		KindHook, name, event.jobID, event.lastChange, len(event.Tags) == 0, event.ChangedAt, HookArgs{}.Kind()).Scan(&queued)
 	if err != nil {
 		return false, fmt.Errorf("check queued deploy hook %s: %w", name, err)
 	}
@@ -310,6 +311,14 @@ func (s *HookStore) lastRuns(ctx context.Context, names []string) (map[string]Ru
 	return out, nil
 }
 
+// hookRunPayload keeps the batch identity in the run's history row, which
+// outlives River's cleanup of a completed delivery job.
+type hookRunPayload struct {
+	PublishJob int64     `json:"publish_job"`
+	LastChange int64     `json:"last_change"`
+	ChangedAt  time.Time `json:"changed_at"`
+}
+
 type hookEnqueue struct {
 	name      string
 	reason    string
@@ -328,16 +337,20 @@ func (s *HookStore) insertRunAndJob(ctx context.Context, tx pgx.Tx, in hookEnque
 	if s.client == nil {
 		return errors.New("deploy hook queue is not configured")
 	}
-	var runID int64
-	err := tx.QueryRow(ctx, `INSERT INTO deploys (status, kind, hook_name, actor_id, summary)
-		VALUES ('running', $1, $2, (SELECT id FROM users WHERE id = $3 FOR KEY SHARE), $4) RETURNING id`,
-		KindHook, in.name, in.actorID, in.summary).Scan(&runID)
-	if err != nil {
-		return fmt.Errorf("record deploy hook %s run: %w", in.name, err)
-	}
 	changedAt := in.changedAt
 	if changedAt.IsZero() {
 		changedAt = time.Now()
+	}
+	payload, err := json.Marshal(hookRunPayload{PublishJob: in.publishJob, LastChange: in.lastChange, ChangedAt: changedAt})
+	if err != nil {
+		return fmt.Errorf("record deploy hook %s batch: %w", in.name, err)
+	}
+	var runID int64
+	err = tx.QueryRow(ctx, `INSERT INTO deploys (status, kind, hook_name, actor_id, summary, payload)
+		VALUES ('running', $1, $2, (SELECT id FROM users WHERE id = $3 FOR KEY SHARE), $4, $5) RETURNING id`,
+		KindHook, in.name, in.actorID, in.summary, payload).Scan(&runID)
+	if err != nil {
+		return fmt.Errorf("record deploy hook %s run: %w", in.name, err)
 	}
 	_, err = s.client.InsertTx(ctx, tx, HookArgs{
 		RunID: runID, Name: in.name, Reason: in.reason, Tags: uniqueTags(in.tags), ChangedAt: changedAt,

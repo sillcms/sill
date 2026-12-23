@@ -20,8 +20,8 @@ func failedPage(path string) string {
 		return ""
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxBuildReport))
-	if err != nil {
+	data, err := io.ReadAll(io.LimitReader(f, maxBuildReport+1))
+	if err != nil || len(data) > maxBuildReport {
 		return ""
 	}
 	var report struct {

@@ -796,7 +796,7 @@ func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPa
 			actor_id = COALESCE(deploys.actor_id, (SELECT u.id FROM users u
 				WHERE u.id = NULLIF(old.payload->>'actor_id', '')::uuid FOR KEY SHARE OF u))
 		FROM (SELECT id, payload FROM deploys
-			WHERE status = 'running' AND payload IS NOT NULL
+			WHERE status = 'running' AND payload IS NOT NULL AND kind <> 'hook'
 			AND (($2::bigint IS NOT NULL AND job_id = $2) OR NOT EXISTS (
 				SELECT 1 FROM river_job j WHERE j.id = deploys.job_id AND j.state = 'running'))
 			FOR UPDATE) old

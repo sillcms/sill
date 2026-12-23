@@ -115,8 +115,14 @@ func (w *DeletedSweepWorker) retryBatch(ctx context.Context, client *river.Clien
 			return 0, fmt.Errorf("list discarded media deletes: %w", err)
 		}
 		for _, id := range ids {
-			if _, err := client.JobRetryTx(ctx, tx, id); err != nil && !errors.Is(err, rivertype.ErrNotFound) {
+			if _, err := client.JobRetryTx(ctx, tx, id); err != nil {
+				if errors.Is(err, rivertype.ErrNotFound) {
+					continue
+				}
 				return 0, fmt.Errorf("retry media delete job %d: %w", id, err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE river_job SET queue = $2 WHERE id = $1`, id, PurgeQueue); err != nil {
+				return 0, fmt.Errorf("move media delete job %d to %s: %w", id, PurgeQueue, err)
 			}
 		}
 		return len(ids), nil
