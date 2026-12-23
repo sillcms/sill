@@ -18,7 +18,8 @@ type OIDCPolicy struct {
 	// InviteOnly lets only existing accounts sign in; none are created.
 	InviteOnly bool `json:"invite_only"`
 	// LinkVerifiedEmail lets a verified provider email sign in to an
-	// existing account with the same email the first time.
+	// existing account with the same email the first time. Administrators are
+	// left out.
 	LinkVerifiedEmail bool      `json:"link_verified_email"`
 	UpdatedAt         time.Time `json:"updated_at"`
 }
