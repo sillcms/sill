@@ -248,13 +248,13 @@ func TestStartImportRequiresScannedRunAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWXRScan: %v", err)
 	}
-	if _, err := s.StartImport(t.Context(), userID, scan.ID); !errors.Is(err, ErrNotScanned) {
+	if _, err := s.StartImport(t.Context(), userID, scan.ID, true); !errors.Is(err, ErrNotScanned) {
 		t.Fatalf("start before scan err = %v, want ErrNotScanned", err)
 	}
 	if err := runScanJob(t, pool, driver, scan); err != nil {
 		t.Fatalf("scan job: %v", err)
 	}
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestStartImportRequiresScannedRunAndIsIdempotent(t *testing.T) {
 	if _, err := driver.Open(t.Context(), KeyPrefix+"/"+run.ID.String()+".xml"); err != nil {
 		t.Fatalf("copied export: %v", err)
 	}
-	again, err := s.StartImport(t.Context(), userID, scan.ID)
+	again, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("second StartImport: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestExecuteWorkerImportsCoreContent(t *testing.T) {
 	s, pool, driver := newStore(t)
 	userID := testdb.User(t, pool, "administrator")
 	scan := scannedFixtureRun(t, s, pool, driver, userID)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -465,7 +465,7 @@ func TestExecuteWorkerIgnoresWXRAuthorPasswordAndRole(t *testing.T) {
 	if err := runScanJob(t, pool, driver, scan); err != nil {
 		t.Fatalf("scan job: %v", err)
 	}
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -500,7 +500,7 @@ func TestExecuteWorkerRetrySkipsImportedObjectsWithoutDuplicatingThem(t *testing
 	s, pool, driver := newStore(t)
 	userID := testdb.User(t, pool, "administrator")
 	scan := scannedFixtureRun(t, s, pool, driver, userID)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -652,7 +652,7 @@ func TestExecuteWorkerImportsNavigationMenus(t *testing.T) {
 		wxrTestMenuItem(806, "footer-menu", "Footer External", 1, 0, "custom", "", "", "https://example.org/footer", ""),
 	)
 	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -771,7 +771,7 @@ func TestExecuteWorkerResumeSkipsImportedMenus(t *testing.T) {
 		wxrTestMenuItem(801, "main-menu", "About Us", 1, 0, "post_type", "page", "201", "", ""),
 	)
 	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -876,7 +876,7 @@ func TestExecuteWorkerSkipsMenuWhenEditorMenuHasLocation(t *testing.T) {
 		wxrTestMenuItem(801, "main-menu", "Imported item", 1, 0, "custom", "", "", "https://example.com/imported", ""),
 	)
 	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -948,7 +948,7 @@ func TestExecuteWorkerSkipsSecondMenuWhenLocationsCollide(t *testing.T) {
 		wxrTestMenuItem(802, "collision menu", "Second item", 1, 0, "custom", "", "", "https://example.com/second", ""),
 	)
 	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -1048,7 +1048,7 @@ func TestExecuteWorkerImportsMediaAndConnectsContent(t *testing.T) {
 		wxrTestAttachment(301, attachmentURL, wxrMeta("_wp_attachment_image_alt", "Cat alt")),
 	)
 	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -1147,7 +1147,7 @@ func TestExecuteWorkerRecordsMediaFailuresAndContinues(t *testing.T) {
 		wxrTestPost(101, `<p>Text without images.</p>`, ""),
 	)
 	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -1215,7 +1215,7 @@ func TestExecuteWorkerRetriesFailedMediaInLaterImport(t *testing.T) {
 	wxr := wxrTestDocument(wxrTestAttachment(301, attachmentURL, ""))
 	runImport := func() Run {
 		scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-		run, err := s.StartImport(t.Context(), userID, scan.ID)
+		run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 		if err != nil {
 			t.Fatalf("StartImport: %v", err)
 		}
@@ -1267,7 +1267,7 @@ func TestExecuteWorkerDoesNotDownloadCompletedMediaAgain(t *testing.T) {
 		wxrTestPost(101, `<p>Text without images.</p>`, ""),
 	)
 	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}
@@ -1347,7 +1347,7 @@ func TestExecuteWorkerRecordsEntryOverBlockLimitAndContinues(t *testing.T) {
 		wxrTestPost(102, `<p>A normal post.</p>`, ""),
 	)
 	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
-	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	run, err := s.StartImport(t.Context(), userID, scan.ID, true)
 	if err != nil {
 		t.Fatalf("StartImport: %v", err)
 	}

@@ -62,10 +62,12 @@ func registerImportRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		var userID uuid.UUID
+		createAccounts := true
 		if u, ok := auth.UserFromContext(c); ok {
 			userID = u.ID
+			createAccounts = u.Scopes == nil
 		}
-		run, err := d.Imports.StartImport(c.Context(), userID, id)
+		run, err := d.Imports.StartImport(c.Context(), userID, id, createAccounts)
 		if err != nil {
 			return err
 		}

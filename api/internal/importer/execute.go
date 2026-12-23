@@ -118,6 +118,7 @@ type importMediaTarget struct {
 type importReferences struct {
 	lang             string
 	languages        []redirects.Language
+	createAccounts   bool
 	authorLogins     map[string]string
 	authorTargets    map[string]uuid.UUID
 	termKeys         map[string]string
@@ -135,11 +136,13 @@ type executeState struct {
 
 func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) error {
 	var storageKey, sourceRef string
+	var createAccounts bool
 	var scanRunID, createdBy *uuid.UUID
 	err := w.pool.QueryRow(ctx, `UPDATE wordpress_import_runs
 		SET status = 'running', started_at = coalesce(started_at, now()), error = ''
 		WHERE id = $1 AND mode = 'import' AND status <> 'succeeded'
-		RETURNING storage_key, source_ref, scan_run_id, created_by`, job.Args.RunID).Scan(&storageKey, &sourceRef, &scanRunID, &createdBy)
+		RETURNING storage_key, source_ref, scan_run_id, created_by, create_accounts`, job.Args.RunID).
+		Scan(&storageKey, &sourceRef, &scanRunID, &createdBy, &createAccounts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -175,6 +178,7 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	}
 	units, refs := prepareImportUnits(doc, lang)
 	refs.languages = langs
+	refs.createAccounts = createAccounts
 	refs.uploadedBy = createdBy
 	if createdBy != nil {
 		// The import's writes name the user who started it in the deploy history.
@@ -1349,6 +1353,10 @@ func (w *ExecuteWorker) processAuthor(ctx context.Context, tx pgx.Tx, runID uuid
 		state.report.AccountFollowUp = append(state.report.AccountFollowUp, AccountFollowUp{
 			SourceID: a.sourceID, Login: a.login, Email: a.email, Reason: reason,
 		})
+	}
+	if !refs.createAccounts {
+		followup("account creation was skipped for this import; create or complete the account by hand")
+		return markImportTargetTx(ctx, tx, runID, sourceRef, obj, nil, "skipped")
 	}
 	addr, mailErr := mail.ParseAddress(a.email)
 	if a.email == "" || mailErr != nil || addr.Address != a.email || len(a.email) > 320 {

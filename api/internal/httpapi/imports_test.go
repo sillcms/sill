@@ -17,9 +17,16 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/importer"
+	"gocms/api/internal/media"
+	"gocms/api/internal/menus"
+	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
+	termspkg "gocms/api/internal/terms"
+	"gocms/api/internal/testdb"
 )
 
 func newImportApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Pool, storage.Driver) {
@@ -87,6 +94,18 @@ func runImportScanJob(t *testing.T, pool *pgxpool.Pool, driver storage.Driver, r
 	return w.Work(t.Context(), &river.Job[importer.RunArgs]{
 		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: importer.MaxAttempts},
 		Args:   importer.RunArgs{RunID: run.ID},
+	})
+}
+
+func runImportExecuteJob(t *testing.T, pool *pgxpool.Pool, driver storage.Driver, run importer.Run) error {
+	t.Helper()
+	notify := &testdb.Notifier{}
+	w := importer.NewExecuteWorker(pool, driver, auth.NewStore(pool), content.NewStore(pool, notify),
+		termspkg.NewStore(pool, notify), menus.NewStore(pool, notify), media.NewStore(pool, driver, notify, nil),
+		redirects.NewStore(pool, notify), 10<<20)
+	return w.Work(t.Context(), &river.Job[importer.ExecuteArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: importer.MaxAttempts},
+		Args:   importer.ExecuteArgs{RunID: run.ID},
 	})
 }
 
@@ -256,5 +275,87 @@ func TestImportRoutesRequireTheCapability(t *testing.T) {
 	}
 	if status, _ := uploadWXR(t, app, "", "site-export.xml", wxrFixture(t)); status != http.StatusUnauthorized {
 		t.Fatalf("anonymous upload status = %d, want 401", status)
+	}
+}
+
+func TestImportStartedWithScopedTokenCreatesNoAccounts(t *testing.T) {
+	app, pool, driver := newImportApp(t)
+	adminID := testdb.User(t, pool, "administrator")
+	token := scopedToken(t, pool, adminID, auth.CapImportsManage)
+	wxr := `<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:wp="http://wordpress.org/export/1.2/">
+<channel>
+	<title>Imported Site</title>
+	<link>https://wp.example.com</link>
+	<wp:wxr_version>1.2</wp:wxr_version>
+	<wp:base_site_url>https://wp.example.com</wp:base_site_url>
+	<wp:author>
+		<wp:author_id>1</wp:author_id>
+		<wp:author_login>wxrwriter</wp:author_login>
+		<wp:author_email>wxrwriter@example.com</wp:author_email>
+		<wp:author_display_name>WXR Writer</wp:author_display_name>
+	</wp:author>
+	<item>
+		<title>Imported Post</title>
+		<link>https://wp.example.com/imported-post/</link>
+		<dc:creator>wxrwriter</dc:creator>
+		<content:encoded><![CDATA[<p>Imported body.</p>]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>101</wp:post_id>
+		<wp:post_date>2024-01-08 10:00:00</wp:post_date>
+		<wp:post_modified_gmt>2024-01-08 10:00:00</wp:post_modified_gmt>
+		<wp:post_name>imported-post</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_type>post</wp:post_type>
+	</item>
+</channel>
+</rss>`
+
+	status, body := uploadWXR(t, app, token, "site-export.xml", []byte(wxr))
+	if status != http.StatusAccepted {
+		t.Fatalf("upload status = %d body %s, want 202", status, body)
+	}
+	scan := dataOf[importer.Run](t, body)
+	if err := runImportScanJob(t, pool, driver, scan); err != nil {
+		t.Fatalf("scan job: %v", err)
+	}
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/imports/wordpress/runs/"+scan.ID.String()+"/import", token, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("start status = %d body %s, want 202", status, body)
+	}
+	run := dataOf[importer.Run](t, body)
+	var storedDecision bool
+	if err := pool.QueryRow(t.Context(), `SELECT create_accounts FROM wordpress_import_runs WHERE id = $1`, run.ID).Scan(&storedDecision); err != nil {
+		t.Fatalf("read stored account decision: %v", err)
+	}
+	if storedDecision {
+		t.Fatal("import started with a scoped token stored account creation as allowed")
+	}
+	if err := runImportExecuteJob(t, pool, driver, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+
+	var accounts int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM users WHERE email = 'wxrwriter@example.com'`).Scan(&accounts); err != nil {
+		t.Fatal(err)
+	}
+	if accounts != 0 {
+		t.Fatalf("imported author accounts = %d, want 0", accounts)
+	}
+	var authorID *string
+	if err := pool.QueryRow(t.Context(), `SELECT author_id::text FROM entries WHERE slug = 'imported-post'`).Scan(&authorID); err != nil {
+		t.Fatalf("read imported entry: %v", err)
+	}
+	if authorID != nil {
+		t.Fatalf("imported entry author = %v, want the existing authorless fallback", *authorID)
+	}
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/imports/wordpress/runs/"+run.ID.String(), token, "")
+	if status != http.StatusOK {
+		t.Fatalf("get run status = %d body %s, want 200", status, body)
+	}
+	done := dataOf[importer.Run](t, body)
+	if done.ImportReport == nil || done.ImportReport.UsersCreated != 0 || len(done.ImportReport.AccountFollowUp) != 1 ||
+		!strings.Contains(done.ImportReport.AccountFollowUp[0].Reason, "skipped") {
+		t.Fatalf("import report = %+v, want no created users and the skipped author reported", done.ImportReport)
 	}
 }
