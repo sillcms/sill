@@ -95,7 +95,7 @@ test("the blog list and a term archive carry a media tag for every cover they sh
   });
   const tags: Record<string, string[]> = {};
   try {
-    await waitForServer(`http://127.0.0.1:${port}/blog/`, renderer);
+    await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     for (const path of ["/blog/", "/category/news/"]) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`);
       expect(response.status).toBe(200);

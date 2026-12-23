@@ -247,7 +247,7 @@ test("a server build asks the image endpoint only for listed widths at quality 8
   let html = "";
   let homeHTML = "";
   try {
-    await waitForServer(`http://127.0.0.1:${port}/blog/hello/`, renderer);
+    await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     const page = await fetch(`http://127.0.0.1:${port}/blog/hello/`);
     expect(page.status).toBe(200);
     html = await page.text();
