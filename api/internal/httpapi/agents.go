@@ -32,6 +32,9 @@ const (
 	// It is short because an administrator reloads the page to see what a
 	// saved setting did.
 	reachCacheTTL = 10 * time.Second
+	// agentPreviewRate is the previews one user may fetch a minute. Each one
+	// is a request to the public site that can take 3 seconds and 256 KiB.
+	agentPreviewRate = 30
 )
 
 // reachClient is shared so checks reuse connections. No redirect is followed:
@@ -86,7 +89,8 @@ func registerAgentRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, res)
 	})
-	adm.Get("/agents/preview", auth.Require(auth.CapSettingsManage), agentPreviewHandler(d))
+	limitPreviews := limitBy(newRateLimiter(agentPreviewRate), byUser, "too many previews; try again shortly")
+	adm.Get("/agents/preview", auth.Require(auth.CapSettingsManage), limitPreviews, agentPreviewHandler(d))
 }
 
 // The admin runs on another origin than the public site, which sends no CORS

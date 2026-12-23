@@ -1758,7 +1758,7 @@ export interface paths {
         };
         /**
          * Fetch a page's JSON-LD, Markdown copy or llms.txt from the public site
-         * @description Requests one public file from the configured SITE_URL and returns what the site answered, for the Agents screen's previews. The address is built only from SITE_URL and the entry's published public path (kind=jsonld or markdown) or /llms.txt (kind=llms); no other query parameter is accepted. A redirect is not followed and the request times out after 3 seconds. Any status the site sends, such as 404 for a switched-off Markdown copy, is returned as data. The body is capped at 256 KB; truncated says when it was cut.
+         * @description Requests one public file from the configured SITE_URL and returns what the site answered, for the Agents screen's previews. The address is built only from SITE_URL and the entry's published public path (kind=jsonld or markdown) or /llms.txt (kind=llms); no other query parameter is accepted. A redirect is not followed and the request times out after 3 seconds. Any status the site sends, such as 404 for a switched-off Markdown copy, is returned as data. The body is capped at 256 KB; truncated says when it was cut. Credentials in SITE_URL are sent with the request and never returned. One user may ask for 30 previews a minute on each API process.
          */
         get: operations["getAgentPreview"];
         put?: never;
@@ -10642,6 +10642,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
