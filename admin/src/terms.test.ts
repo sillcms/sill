@@ -9,6 +9,7 @@ import {
   addEntryTerm,
   bulkDeleteTerms,
   bulkTranslateTerms,
+  changeEntryTerms,
   createEntryTerm,
   entryTermsWrite,
   entryTermsKey,
@@ -21,7 +22,6 @@ import {
   pickerOptions,
   presentIds,
   removeEntryTerm,
-  replaceEntryTerms,
   reorderTerms,
   selectionLanguage,
   seoText,
@@ -88,45 +88,68 @@ test('withTags keeps the entry categories and replaces its tags', () => {
   expect(withTags(current, [])).toEqual(['c1']);
 });
 
-test('replaceEntryTerms replaces only tags and skips an unchanged selection', async () => {
-  const current = [
-    { id: 'c1', taxonomy: 'category', lang: 'en', slug: 'c1', name: 'Category' },
-    { id: 't1', taxonomy: 'tag', lang: 'en', slug: 't1', name: 'One' },
-  ];
-  const calls: { method: string | undefined; body: unknown }[] = [];
-  const fetcher: Fetcher = async (_url, init) => {
-    calls.push({ method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined });
-    return init.method === 'PUT'
-      ? new Response(JSON.stringify({ data: current, version: 'v2' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      : new Response(JSON.stringify({ data: current, version: 'v1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+const oneTag: TermRow[] = [
+  { id: 'c1', taxonomy: 'category' },
+  { id: 't1', taxonomy: 'tag' },
+];
+const swapTags = new Map([['t1', false], ['t2', true]]);
+
+// Commits the first PUT, then loses its answer.
+function losing(api: ReturnType<typeof fakeEntryApi>, afterwards: () => void = () => {}): Fetcher {
+  let lost = false;
+  return async (url, init) => {
+    const res = await api.fetcher(url, init);
+    if (lost || init.method !== 'PUT' || !res.ok) return res;
+    lost = true;
+    afterwards();
+    throw new TypeError('network connection lost');
   };
-  await replaceEntryTerms('e1', 'tag', ['t2'], fetcher);
-  expect(calls).toEqual([
-    { method: undefined, body: undefined },
-    { method: 'PUT', body: { term_ids: ['c1', 't2'], version: 'v1' } },
-  ]);
-  calls.length = 0;
-  await replaceEntryTerms('e1', 'tag', ['t1'], fetcher);
-  expect(calls).toEqual([{ method: undefined, body: undefined }]);
+}
+
+test('changeEntryTerms keeps the terms it was not asked to change', async () => {
+  const api = fakeEntryApi([...oneTag, { id: 't9', taxonomy: 'tag' }]);
+  await changeEntryTerms('e1', swapTags, api.fetcher);
+  expect(api.stored().map((t) => t.id)).toEqual(['c1', 't9', 't2']);
+  await changeEntryTerms('e1', swapTags, api.fetcher);
+  expect(api.calls.map((c) => c.method)).toEqual(['GET', 'PUT', 'GET']);
 });
 
-test('replaceEntryTerms reads the terms again when a saving write loses its answer', async () => {
-  const api = fakeEntryApi([
-    { id: 'c1', taxonomy: 'category' },
-    { id: 't1', taxonomy: 'tag' },
-  ]);
-  let dropped = false;
-  const dropping = async (url: string, init: RequestInit) => {
-    const res = await api.fetcher(url, init);
-    if (!dropped && (init.method ?? 'GET') === 'PUT') {
-      dropped = true;
-      throw new TypeError('network connection lost');
-    }
-    return res;
-  };
-  const got = await replaceEntryTerms('e1', 'tag', ['t2'], dropping);
+test('changeEntryTerms finds a write whose answer was lost and does not repeat it', async () => {
+  const api = fakeEntryApi(oneTag);
+  const got = await changeEntryTerms('e1', swapTags, losing(api));
   expect(api.calls.map((c) => c.method)).toEqual(['GET', 'PUT', 'GET']);
   expect(got.map((t) => t.id)).toEqual(['c1', 't2']);
+});
+
+test('changeEntryTerms keeps a tag added elsewhere after its answer was lost', async () => {
+  const api = fakeEntryApi(oneTag);
+  const lost = losing(api, () => api.elsewhere([...api.stored(), { id: 't9', taxonomy: 'tag' }]));
+  await changeEntryTerms('e1', swapTags, lost);
+  expect(api.stored().map((t) => t.id)).toEqual(['c1', 't2', 't9']);
+});
+
+test('changeEntryTerms does not undo a newer change after its answer was lost', async () => {
+  const api = fakeEntryApi(oneTag);
+  const lost = losing(api, () => api.elsewhere(oneTag.slice(0, 1)));
+  const err = await changeEntryTerms('e1', swapTags, lost).catch((e: unknown) => e);
+  expect(String(err)).toContain('network connection lost');
+  expect(api.stored().map((t) => t.id)).toEqual(['c1']);
+});
+
+test('changeEntryTerms reads back a retry whose answer was lost after a conflict', async () => {
+  const api = fakeEntryApi(oneTag);
+  const lost = losing(api);
+  let raced = false;
+  const fetcher: Fetcher = async (url, init) => {
+    if (init.method === 'PUT' && !raced) {
+      raced = true;
+      api.elsewhere([...oneTag, { id: 't9', taxonomy: 'tag' }]);
+    }
+    return lost(url, init);
+  };
+  const got = await changeEntryTerms('e1', swapTags, fetcher);
+  expect(got.map((t) => t.id)).toEqual(['c1', 't9', 't2']);
+  expect(api.calls.map((c) => c.method)).toEqual(['GET', 'PUT', 'GET', 'PUT', 'GET']);
 });
 
 function recorder(status: number, body?: unknown) {

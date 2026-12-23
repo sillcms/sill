@@ -219,6 +219,44 @@ test('quick edit reads the stored tags before replacing them after a lost answer
   }
 });
 
+test('a tag taken off and put back does not remove a tag someone else added', async () => {
+  const oldTag = { id: 't1', taxonomy: 'tag', name: 'Old' };
+  const puts: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (init?.method === 'PUT') {
+        puts.push(pathname);
+        return Response.json({ data: pathname.endsWith('/terms') ? [oldTag] : { ...entry, version: 3 }, version: 'v2' });
+      }
+      if (pathname.endsWith('/entries/e1')) return Response.json({ data: entry });
+      if (pathname.endsWith('/terms')) {
+        const added = puts.length > 0 ? [{ id: 't9', taxonomy: 'tag', name: 'Added elsewhere' }] : [];
+        return Response.json({ data: [oldTag, ...added], total: 1, version: 'v1' });
+      }
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { mounted } = await renderDrawer();
+  try {
+    const remove = () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove Old"]');
+    await settle(() => remove() !== null);
+    await act(async () => remove()?.click());
+    await act(async () => document.querySelector('.ui-cbx')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    const old = () => [...document.querySelectorAll<HTMLElement>('.ui-mi')].find((row) => row.textContent === 'Old');
+    await settle(() => old() !== undefined);
+    await act(async () => old()?.click());
+    await settle(() => remove() !== null);
+    await act(async () => document.querySelector<HTMLFormElement>('#quick-edit')?.requestSubmit());
+    await settle(() => puts.length > 0);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(puts).toEqual(['/api/v1/admin/entries/e1']);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
 test('quick edit names its typist on the terms save, and says the entry was saved when that is refused', async () => {
   const tag = { id: 't1', taxonomy: 'tag', name: 'Old' };
   const typedBy: [string, string | null][] = [];

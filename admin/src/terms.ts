@@ -137,47 +137,54 @@ export function fetchEntryTerms(entryId: string, fetcher?: Fetcher) {
 // Reads the entry's terms and PUTs what `edit` makes of them; undefined
 // writes nothing. Another tab that wrote in between makes the PUT fail with
 // 409, so the terms are read again and the edit retried once. A lost or
-// server-side answer leaves the write's outcome unknown and is checked the
-// same way. Returns the entry's terms afterwards.
+// server-side answer leaves the outcome unknown: the terms are read again, and
+// the edit is repeated only while nobody else has written, so it never undoes a
+// newer change. Returns the entry's terms afterwards.
 async function editEntryTerms(
   entryId: string,
   edit: (current: readonly Term[]) => string[] | undefined,
   fetcher?: Fetcher,
   typist?: string,
 ): Promise<Term[]> {
-  for (let attempt = 0; ; attempt++) {
+  let unanswered: { version: string; err: unknown } | undefined;
+  for (let writes = 0; ; writes++) {
     const current = await fetchEntryTerms(entryId, fetcher);
     const next = edit(current.data);
     if (next === undefined) return current.data;
+    if (unanswered && (writes > 1 || current.version !== unanswered.version)) throw unanswered.err;
     try {
       return await setEntryTerms(entryId, next, current.version, fetcher, typist);
     } catch (err) {
-      const changedElsewhere = err instanceof ApiError && err.status === 409 && err.problem.code !== 'user_changed';
-      const outcomeUnknown = !(err instanceof ApiError) || err.status >= 500;
-      if (attempt > 0 || (!changedElsewhere && !outcomeUnknown)) throw err;
+      const answered = err instanceof ApiError && err.status < 500;
+      if (answered && (writes > 0 || err.status !== 409 || err.problem.code === 'user_changed')) throw err;
+      unanswered = answered ? undefined : { version: current.version, err };
     }
   }
 }
 
-// Replaces one taxonomy on an entry and keeps its terms of the other taxonomy.
-// The version conflict path is the same read-and-retry-once used by add/remove.
-export function replaceEntryTerms(
+// Adds the terms marked true to an entry, takes off those marked false and
+// keeps every other term it has.
+export function changeEntryTerms(
   entryId: string,
-  taxonomy: Taxonomy,
-  ids: readonly string[],
+  changes: ReadonlyMap<string, boolean>,
   fetcher?: Fetcher,
   typist?: string,
 ): Promise<Term[]> {
   return editEntryTerms(
     entryId,
     (current) => {
-      const currentIds = current.filter((t) => t.taxonomy === taxonomy).map((t) => t.id);
-      if (currentIds.length === ids.length && [...currentIds].sort().join('\n') === [...ids].sort().join('\n')) return undefined;
-      return withTaxonomy(current, taxonomy, ids);
+      const ids = current.map((t) => t.id);
+      const next = withChanges(ids, changes);
+      return next.length === ids.length && next.every((id) => ids.includes(id)) ? undefined : next;
     },
     fetcher,
     typist,
   );
+}
+
+export function withChanges(ids: readonly string[], changes: ReadonlyMap<string, boolean>): string[] {
+  const added = [...changes].filter(([id, on]) => on && !ids.includes(id)).map(([id]) => id);
+  return [...ids.filter((id) => changes.get(id) !== false), ...added];
 }
 
 // The term ids to send when the entry's terms of `taxonomy` become `ids`: its
