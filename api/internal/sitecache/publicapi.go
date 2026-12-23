@@ -4,7 +4,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,11 +12,12 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/logging"
+	"gocms/api/internal/publicapi"
 )
 
 const (
-	publicAPIPrefix       = "/api/public/v1"
-	publicAPISearchPath   = publicAPIPrefix + "/search"
+	publicAPIPrefix       = publicapi.Prefix
+	publicAPISearchPath   = publicapi.Prefix + "/search"
 	publicAPICacheControl = "public, max-age=60, stale-while-revalidate=300"
 	// Search results are kept only in the front door's own cache, which the
 	// publish purge empties; a browser or CDN copy would outlive a publish.
@@ -28,7 +28,7 @@ const (
 	publicAPICacheTTL      = time.Minute
 	publicAPITag           = "public-api"
 	publicAPICORSMethods   = "GET, HEAD, OPTIONS"
-	publicAPIDiscoveryLink = `</api/public/v1/openapi.json>; rel="service-desc"`
+	publicAPIDiscoveryLink = `<` + publicapi.Prefix + `/openapi.json>; rel="service-desc"`
 )
 
 type publicAPIRateDecision struct {
@@ -141,7 +141,8 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		// cache is purged on publish.
 		defer c.Set(fiber.HeaderCacheControl, publicAPISearchCacheControl)
 	}
-	if d.publicAPIOff || d.staticMode(c) || !publicAPIRouteAllowed(c.Path()) {
+	route, routeAllowed := publicapi.FrontDoorRoute(c.Path())
+	if d.publicAPIOff || d.staticMode(c) || !routeAllowed {
 		setPublicAPIHeaders(c)
 		return publicAPIProblem(c, fiber.StatusNotFound, "not_found", "not found")
 	}
@@ -163,6 +164,10 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	}
 	setPublicAPIRateHeaders(c, d.publicAPIRate, decision)
 
+	args := c.Request().URI().QueryArgs()
+	c.Request().URI().SetQueryString(route.CanonicalQuery(func(name string) (string, bool) {
+		return string(args.Peek(name)), args.Has(name)
+	}))
 	if c.Path() == publicAPISearchPath {
 		if query, ok := normalSearchQuery(c); ok {
 			// The origin gets the normalised query too, so the response always
@@ -230,18 +235,18 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 func normalSearchQuery(c fiber.Ctx) (string, bool) {
 	// Mirrors publicSearchLimit in httpapi.
 	limit := 20
-	if raw := c.Query("limit"); raw != "" {
+	if raw := c.Query(publicapi.QueryLimit); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 {
 			return "", false
 		}
 		limit = min(n, 50)
 	}
-	return url.Values{
-		"q":     {strings.ToLower(strings.Join(strings.Fields(c.Query("q")), " "))},
-		"lang":  {c.Query("lang")},
-		"limit": {strconv.Itoa(limit)},
-	}.Encode(), true
+	return publicapi.SearchRoute.EncodeQuery(map[string]string{
+		publicapi.QueryQ:     strings.ToLower(strings.Join(strings.Fields(c.Query(publicapi.QueryQ)), " ")),
+		publicapi.QueryLang:  c.Query(publicapi.QueryLang),
+		publicapi.QueryLimit: strconv.Itoa(limit),
+	}), true
 }
 
 func publicAPIRateLimited(c fiber.Ctx, rate int, decision publicAPIRateDecision) error {
@@ -296,45 +301,6 @@ func setPublicAPIRateHeaders(c fiber.Ctx, rate int, decision publicAPIRateDecisi
 	c.Set("RateLimit-Limit", strconv.Itoa(rate))
 	c.Set("RateLimit-Remaining", strconv.Itoa(decision.remaining))
 	c.Set("RateLimit-Reset", strconv.Itoa(int(math.Ceil(decision.resetAfter.Seconds()))))
-}
-
-func publicAPIRouteAllowed(path string) bool {
-	switch path {
-	case publicAPIPrefix + "/languages",
-		publicAPIPrefix + "/entries",
-		publicAPIPrefix + "/terms",
-		publicAPIPrefix + "/search",
-		publicAPIPrefix + "/settings",
-		publicAPIPrefix + "/openapi.json":
-		return true
-	}
-	if rest, ok := strings.CutPrefix(path, publicAPIPrefix+"/entries/"); ok {
-		return publicPathSegments(rest, 3)
-	}
-	if rest, ok := strings.CutPrefix(path, publicAPIPrefix+"/menus/"); ok {
-		return publicPathSegments(rest, 2)
-	}
-	if rest, ok := strings.CutPrefix(path, publicAPIPrefix+"/terms/"); ok {
-		parts := strings.Split(rest, "/")
-		if len(parts) == 3 {
-			return publicPathSegments(rest, 3)
-		}
-		return len(parts) == 4 && parts[3] == "entries" && publicPathSegments(strings.Join(parts[:3], "/"), 3)
-	}
-	return false
-}
-
-func publicPathSegments(path string, want int) bool {
-	parts := strings.Split(path, "/")
-	if len(parts) != want {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-	}
-	return true
 }
 
 func publicAPIClientIP(c fiber.Ctx, trusted []*net.IPNet) string {

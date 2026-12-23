@@ -13,6 +13,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/auth/oidctest"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/testdb"
 )
 
 func oidcApp(t *testing.T) (*fiber.App, *oidctest.Provider) {
@@ -206,5 +207,21 @@ func TestOIDCTwoFactorSignInKeepsTheReturnPath(t *testing.T) {
 	want := "https://admin.example.test/login?redirect=" + url.QueryEscape("/redirects?tab=not-found") + "&sso=two_factor"
 	if loc := signIn("code-2", "/redirects?tab=not-found"); loc != want {
 		t.Fatalf("two-step sign-in Location = %q, want %q", loc, want)
+	}
+}
+
+func TestOIDCPolicyWriteRefusesScopedTokens(t *testing.T) {
+	app, pool := newApp(t)
+	adminID := testdb.User(t, pool, "administrator")
+	scoped := scopedToken(t, pool, adminID, auth.CapSettingsManage)
+	body := `{"allowed_domains":["example.com"],"default_role":"author","invite_only":true,"link_verified_email":false}`
+
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/security/oidc-policy", scoped, body)
+	if status != fiber.StatusForbidden {
+		t.Fatalf("scoped token PUT oidc-policy = %d %s, want 403", status, raw)
+	}
+	status, raw = request(t, app, http.MethodPut, "/api/v1/admin/security/oidc-policy", adminToken, body)
+	if status != fiber.StatusOK {
+		t.Fatalf("unscoped token PUT oidc-policy = %d %s, want 200", status, raw)
 	}
 }
