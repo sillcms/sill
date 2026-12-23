@@ -15,11 +15,9 @@ ALTER TABLE entry_drafts ADD COLUMN IF NOT EXISTS fields jsonb NOT NULL DEFAULT 
 ALTER TABLE entry_revisions ADD COLUMN IF NOT EXISTS fields jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE release_entries ADD COLUMN IF NOT EXISTS fields jsonb NOT NULL DEFAULT '{}';
 
--- The entry's type when a revision or a release pin was saved. Its type can
--- change afterwards, and only the old one says which of the values are
--- admin-only.
+-- The entry's type when a revision was saved. Its type can change afterwards,
+-- and only the old one says which of the values are admin-only.
 ALTER TABLE entry_revisions ADD COLUMN IF NOT EXISTS fields_type text NOT NULL DEFAULT '';
-ALTER TABLE release_entries ADD COLUMN IF NOT EXISTS fields_type text NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS entries_fields ON entries USING gin (fields jsonb_path_ops);
 

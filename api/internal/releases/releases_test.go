@@ -125,7 +125,7 @@ func TestPublishValidationIsAtomic(t *testing.T) {
 	}
 
 	f.notify.Reset()
-	_, err = f.store.Publish(t.Context(), release.ID, f.editor)
+	_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
 	var conflict content.PublishConflictError
 	if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "Trashed") {
 		t.Fatalf("publish error = %v, want a conflict naming the trashed entry", err)
@@ -172,7 +172,7 @@ func TestApprovalIsPartOfReadiness(t *testing.T) {
 	if release.Entries[0].Ready {
 		t.Fatalf("unapproved entry = %+v, want ready false", release.Entries[0])
 	}
-	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+	if _, err := f.store.Publish(t.Context(), release.ID, nil, f.editor); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("publish error = %v, want conflict", err)
 	}
 }
@@ -362,7 +362,7 @@ func TestTermChangeAfterPinIsStale(t *testing.T) {
 	if !detail.Entries[0].ChangedSincePin {
 		t.Fatalf("entry after a term change = %+v, want changed_since_pin true", detail.Entries[0])
 	}
-	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+	if _, err := f.store.Publish(t.Context(), release.ID, nil, f.editor); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("publish with terms changed since the pin error = %v, want conflict", err)
 	}
 	after, err := f.content.Get(t.Context(), entry.ID)
@@ -438,7 +438,7 @@ func TestPublishReportsAnAddressConflictBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = f.store.Publish(t.Context(), release.ID, f.editor)
+	_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
 	var conflict content.PublishConflictError
 	if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "Live page") || !strings.Contains(err.Error(), "conflicts with existing content") {
 		t.Fatalf("publish error = %v, want a conflict naming the page", err)
@@ -516,7 +516,7 @@ func TestSkipFailedIsOnlyForAFailedRelease(t *testing.T) {
 			f.trash(t, blocked.ID)
 			f.notify.Reset()
 
-			if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+			if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, nil, f.editor); !errors.Is(err, db.ErrConflict) {
 				t.Fatalf("skip-failed publish of %s release error = %v, want conflict", name, err)
 			}
 			f.requireEntryStatus(t, ready.ID, "draft")
@@ -566,7 +566,7 @@ func TestSkipFailedChecksPermissionForEveryPinBeforeSkipping(t *testing.T) {
 	}
 	f.notify.Reset()
 
-	if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, author); !errors.Is(err, content.ErrForbidden) {
+	if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, nil, author); !errors.Is(err, content.ErrForbidden) {
 		t.Fatalf("author skip-failed publish error = %v, want forbidden", err)
 	}
 	f.requireEntryStatus(t, own.ID, "draft")
@@ -740,7 +740,7 @@ func TestReleaseCarriesCustomFields(t *testing.T) {
 	if _, err := f.store.Use(t.Context(), release.ID, entry.ID, "pinned", f.editor); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); err != nil {
+	if _, err := f.store.Publish(t.Context(), release.ID, nil, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	live, err := f.content.Get(t.Context(), entry.ID)
@@ -757,7 +757,7 @@ func TestReleasePinLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
 	declare := func(key string, fields ...model.Field) model.Type {
 		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
 	}
-	m, err := model.New(declare("event", model.Text("venue"), model.Text("tier").AdminOnly()), declare("talk", model.Text("venue"), model.Text("tier")))
+	m, err := model.New(declare("event", model.Text("venue").Searchable(), model.Text("tier").Searchable().AdminOnly()), declare("talk", model.Text("venue"), model.Text("tier")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,34 +779,41 @@ func TestReleasePinLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
 	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	check := func(what string, fields json.RawMessage) {
-		t.Helper()
-		if !strings.Contains(string(fields), "Hall") || strings.Contains(string(fields), "goldsecret") {
-			t.Errorf("%s = %s, want the pinned venue without the hidden tier", what, fields)
-		}
-	}
+	// The entry is a talk now, where everyone may see a tier.
 	c, err := f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("compared pin", c.Pinned.Fields)
+	if got := string(c.Pinned.Fields); !strings.Contains(got, "Hall") || strings.Contains(got, "goldsecret") {
+		t.Errorf("compared pin = %s, want the pinned venue without the hidden tier", got)
+	}
 	if _, err := f.store.Use(t.Context(), release.ID, entry.ID, "pinned", f.editor); err != nil {
 		t.Fatal(err)
 	}
+
+	// The preview and the published entry are the pinned event, which hides it.
 	preview, err := f.store.PreviewEntries(t.Context(), release.ID, f.editor)
 	if err != nil || len(preview) != 1 {
 		t.Fatalf("preview = %+v, %v, want the entry", preview, err)
 	}
-	check("previewed pin", preview[0].Fields)
-	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); err != nil {
+	if got := preview[0]; got.Type != "event" || !strings.Contains(string(got.Fields), "Hall") {
+		t.Errorf("previewed pin = %s %s, want the pinned event", got.Type, got.Fields)
+	}
+	if _, err := f.store.Publish(t.Context(), release.ID, nil, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	live, err := f.content.Get(t.Context(), entry.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if live.Status != "published" || live.Type != "talk" {
-		t.Errorf("released entry = %s %s, want a published talk", live.Status, live.Type)
+	if live.Status != "published" || live.Type != "event" || !strings.Contains(string(live.Fields), "Hall") {
+		t.Errorf("released entry = %s %s %s, want the pinned event, published", live.Status, live.Type, live.Fields)
 	}
-	check("released fields", live.Fields)
+	var public string
+	if err := f.pool.QueryRow(t.Context(), `SELECT fields_text FROM entries WHERE id = $1`, entry.ID).Scan(&public); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(public, "Hall") || strings.Contains(public, "goldsecret") {
+		t.Errorf("public search text = %q, want the venue without the hidden tier", public)
+	}
 }

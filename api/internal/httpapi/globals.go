@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"slices"
-
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
@@ -16,12 +14,13 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 	read := auth.RequireAny(auth.CapSettingsManage, auth.CapEntriesEditOwn, auth.CapEntriesEditAny)
 	manage := auth.Require(auth.CapSettingsManage)
 	adm.Get("/globals", read, func(c fiber.Ctx) error {
-		list, err := d.Globals.List(c.Context())
+		limit, offset, err := listPage(c)
 		if err != nil {
 			return err
 		}
-		if !seesHiddenGlobals(c) {
-			list = slices.DeleteFunc(list, func(g globals.Global) bool { return !g.Public })
+		list, err := d.Globals.List(c.Context(), c.Query("after"), limit, offset, seesHiddenGlobals(c))
+		if err != nil {
+			return err
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})

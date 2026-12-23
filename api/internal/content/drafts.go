@@ -171,6 +171,11 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		} else if ok {
 			working = overlay(before, d)
 		}
+		if movesTo(working, in) {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in); err != nil {
+				return Entry{}, err
+			}
+		}
 		in.fill(working)
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
@@ -365,7 +370,8 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 
 // foldDraftTx moves a working draft into the entry, keeping the replaced
 // content as a revision. It is used when the entry stops being public, after
-// which edits go to the entry directly.
+// which edits go to the entry directly. It is ErrAddressReserved when the draft
+// moves the entry to an address that scheduled work of another entry takes.
 func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *auth.User) (Entry, error) {
 	if err := applyDraftTermsTx(ctx, tx, e.ID); err != nil {
 		return Entry{}, err
@@ -373,6 +379,11 @@ func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *aut
 	d, ok, err := takeDraftTx(ctx, tx, e.ID)
 	if err != nil || !ok {
 		return e, err
+	}
+	if movesTo(e, d.in) {
+		if err := checkAddressFreeTx(ctx, tx, e.ID, e.TranslationGroup, d.in); err != nil {
+			return Entry{}, err
+		}
 	}
 	if err := s.saveRevisionTx(ctx, tx, e, d.in, editor); err != nil {
 		return Entry{}, err

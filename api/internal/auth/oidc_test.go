@@ -579,6 +579,7 @@ func TestOIDCHostedDomainClaimOfAnotherTypeStillSignsIn(t *testing.T) {
 // that was registered with a work address.
 func TestOIDCGoogleAllowedDomainNeedsHostedDomain(t *testing.T) {
 	const google = "https://accounts.google.com"
+	const googleHostOnly = "accounts.google.com"
 	p := oidctest.New(t)
 	for _, tc := range []struct {
 		name, issuer, email string
@@ -590,6 +591,8 @@ func TestOIDCGoogleAllowedDomainNeedsHostedDomain(t *testing.T) {
 		{"no hosted domain claim", google, "ada@corp.example", nil, []string{"corp.example"}, OIDCRefusedDomain},
 		{"hosted domain that is not a string", google, "ada@corp.example", true, []string{"corp.example"}, OIDCRefusedDomain},
 		{"workspace account", google, "ada@corp.example", "corp.example", []string{"corp.example"}, ""},
+		{"personal account on the host-only issuer", googleHostOnly, "ada@corp.example", "", []string{"corp.example"}, OIDCRefusedDomain},
+		{"workspace account on the host-only issuer", googleHostOnly, "ada@corp.example", "corp.example", []string{"corp.example"}, ""},
 		{"workspace account on a secondary domain", google, "ada@corp.example", "parent.example", []string{"corp.example"}, ""},
 		{"hosted domain allowed but email domain not", google, "ada@other.example", "corp.example", []string{"corp.example"}, OIDCRefusedDomain},
 		{"gmail address", google, "ada@gmail.com", "", []string{"gmail.com"}, ""},

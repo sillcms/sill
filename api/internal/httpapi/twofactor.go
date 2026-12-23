@@ -158,21 +158,13 @@ func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID, perUser *auth.
 	if (in.Password == "") == (in.Code == "") {
 		return auth.ValidationError{Msg: "provide exactly one of password or code", Field: "password"}
 	}
+	if in.Password != "" {
+		return verifyCurrentPassword(c, d, perUser, userID, in.Password)
+	}
 	if err := allowReauthentication(c, d, perUser, userID); err != nil {
 		return err
 	}
 	meta := loginMetadata(c, d)
-	if in.Password != "" {
-		ok, err := d.Auth.VerifyPassword(c.Context(), userID, in.Password, meta)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
-		}
-		perUser.Reset(userID.String())
-		return nil
-	}
 	if err := d.Auth.ConsumeTwoFactorCode(c.Context(), userID, in.Code, meta); errors.Is(err, auth.ErrInvalidTwoFactorCode) {
 		return fiber.NewError(fiber.StatusUnauthorized, "invalid two-step verification code")
 	} else if err != nil {

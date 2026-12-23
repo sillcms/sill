@@ -1300,6 +1300,7 @@
       "delete": {
         "operationId": "deleteEntry",
         "summary": "Delete an entry",
+        "description": "Deletes the entry for good. While it goes live later (it is scheduled, its working draft is, or a scheduled release holds it) the caller must also be able to publish it.",
         "tags": [
           "entries"
         ],
@@ -1930,7 +1931,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise."
+        "description": "Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise."
       }
     },
     "/api/v1/admin/entries/{id}/assignees": {
@@ -3308,7 +3309,7 @@
         "tags": [
           "media"
         ],
-        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace or a delete of the same file waits for this one. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
+        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when the file is the cover of an entry that goes live later and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -3369,6 +3370,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -3716,6 +3720,7 @@
       "delete": {
         "operationId": "deleteMedia",
         "summary": "Delete media",
+        "description": "Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when it is the cover of an entry that goes live later and the caller may not publish that entry.",
         "tags": [
           "media"
         ],
@@ -6487,7 +6492,7 @@
       "get": {
         "operationId": "listSignedBots",
         "summary": "List verified bots seen on the public site",
-        "description": "Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots: and at most 16 of one directory host: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps the 16 most recent bots of a directory host and at most 10,000 in all; bots seen once go first, then the oldest last_seen. agent and key_id are text the bot chose, not an identity. Needs settings:manage.",
+        "description": "Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots, and at most 16 of one directory host: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps the 16 most recent bots of a directory host and at most 10,000 in all; bots seen once go first, then the oldest last_seen. agent and key_id are text the bot chose, not an identity. Needs settings:manage.",
         "tags": ["settings"],
         "parameters": [
           {
@@ -8762,9 +8767,25 @@
       "get": {
         "operationId": "listGlobals",
         "summary": "List globals",
-        "description": "Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals.",
+        "description": "Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals. The list is in key order and paged: limit defaults to 50 and is clamped to 100. To read it all, pass the last key received as after until a page comes back short; unlike an offset, this skips no global when one is deleted in between.",
         "tags": [
           "globals"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return only globals whose key sorts after this one; empty starts at the first",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -8793,6 +8814,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -11025,7 +11049,7 @@
       "post": {
         "operationId": "deactivateUser",
         "summary": "Deactivate a user",
-        "description": "Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422).",
+        "description": "Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422) and keeps their access. When another write keeps the account, a session or token of the user, or the scheduled work locked for more than 5 seconds the call is a 409 and the user stays active; try again. An administrator then keeps their sessions and tokens; those of any other user have ended, unless one of them or a change of their role to administrator was what stayed locked.",
         "tags": [
           "users"
         ],
@@ -11049,6 +11073,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -11098,7 +11125,7 @@
       "delete": {
         "operationId": "resetUserTwoFactor",
         "summary": "Reset a user's two-step verification that no server key opens",
-        "description": "Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403.",
+        "description": "Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.",
         "tags": [
           "users"
         ],
@@ -11107,6 +11134,7 @@
             "$ref": "#/components/parameters/Id"
           }
         ],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; required when the caller resets their own enrollment"}}}}}},
         "responses": {
           "204": {
             "description": "Two-step verification was reset"
@@ -11125,6 +11153,12 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -11678,7 +11712,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason \"approval required\" without one."
+        "description": "Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. 409 when the draft moves the entry to an address, or to a language of its translation group, that another entry has or other scheduled work reserves. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason \"approval required\" without one."
       },
       "delete": {
         "operationId": "cancelEntryDraftSchedule",
@@ -12733,7 +12767,7 @@
       "post": {
         "operationId": "publishRelease",
         "summary": "Publish every entry in a release",
-        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.",
+        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.",
         "tags": [
           "releases"
         ],
@@ -12753,6 +12787,11 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Publish the entries that can go and leave the others in the release."
+                  },
+                  "expected_updated_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "The release's updated_at as last read. 409 when the release changed since, so that nobody publishes entries or versions they did not see. Leave it out to skip this check."
                   }
                 }
               }
@@ -12810,7 +12849,7 @@
       "post": {
         "operationId": "scheduleRelease",
         "summary": "Schedule a release",
-        "description": "Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. A release that changed since expected_updated_at gets 409. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. The release also fails as soon as the scheduling user loses that right, or an author of an entry in it can no longer publish. Requires entries:publish_own.",
+        "description": "Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. A release that changed since expected_updated_at gets 409, and so does one that moves an entry to an address that another entry has or other scheduled work reserves. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. The release also fails as soon as the scheduling user loses that right, or an author of an entry in it can no longer publish. Requires entries:publish_own.",
         "tags": [
           "releases"
         ],
@@ -14457,6 +14496,7 @@
       "put": {
         "operationId": "putSessionPolicy",
         "summary": "Replace session lifetime policy",
+        "description": "Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": [
           "session"
         ],
@@ -15087,6 +15127,7 @@
       "put": {
         "operationId": "putTwoFactorPolicy",
         "summary": "Replace the roles required to use two-step verification",
+        "description": "Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": ["security"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TwoFactorPolicyInput"}}}},
         "responses": {
@@ -15147,6 +15188,7 @@
       "put": {
         "operationId": "putPasswordPolicy",
         "summary": "Replace password policy",
+        "description": "Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": [
           "session"
         ],

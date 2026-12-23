@@ -102,7 +102,7 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 	var authorID *uuid.UUID
 	var pinnedFields json.RawMessage
 	var pinnedType string
-	err := s.pool.QueryRow(ctx, `SELECT e.author_id, re.title, re.excerpt, re.body, re.fields, re.fields_type,
+	err := s.pool.QueryRow(ctx, `SELECT e.author_id, re.title, re.excerpt, re.body, re.fields, re.type,
 			(e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version)
 		FROM release_entries re JOIN entries e ON e.id = re.entry_id
 		WHERE re.release_id = $1 AND re.entry_id = $2`, releaseID, entryID).
@@ -203,12 +203,17 @@ func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use strin
 				kind = "update"
 			}
 			_, err = tx.Exec(ctx, `UPDATE release_entries SET kind = $3, pinned_version = $4, pinned_terms_version = $5,
-				title = $6, slug = $7, body = $8, seo = $9, cover_media_id = $10, excerpt = $11, fields = $12, fields_type = $13
+				type = $6, lang = $7, title = $8, slug = $9, body = $10, seo = $11, cover_media_id = $12, excerpt = $13, fields = $14
 				WHERE release_id = $1 AND entry_id = $2`,
-				releaseID, entryID, kind, entry.Version, termsVersion, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, entry.StoredFields(), entry.Type)
+				releaseID, entryID, kind, entry.Version, termsVersion, entry.Type, entry.Lang, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, entry.StoredFields())
 		}
 		if err != nil {
 			return err
+		}
+		if status == "scheduled" {
+			if err := content.ReserveAddressesTx(ctx, tx, entryID); err != nil {
+				return err
+			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE releases SET updated_at = now() WHERE id = $1`, releaseID)
 		return err
@@ -262,7 +267,7 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 	if creator == nil {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.fields, re.fields_type
+	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.type, re.lang, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.fields
 		FROM release_entries re WHERE re.release_id = $1 ORDER BY re.added_at, re.entry_id`, releaseID)
 	if err != nil {
 		return nil, err
@@ -270,18 +275,19 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 	defer rows.Close()
 	type pin struct {
 		id        uuid.UUID
+		typ       string
+		lang      string
 		title     string
 		slug      string
 		body, seo json.RawMessage
 		cover     *uuid.UUID
 		excerpt   string
 		fields    json.RawMessage
-		typ       string
 	}
 	var pins []pin
 	for rows.Next() {
 		var p pin
-		if err := rows.Scan(&p.id, &p.title, &p.slug, &p.body, &p.seo, &p.cover, &p.excerpt, &p.fields, &p.typ); err != nil {
+		if err := rows.Scan(&p.id, &p.typ, &p.lang, &p.title, &p.slug, &p.body, &p.seo, &p.cover, &p.excerpt, &p.fields); err != nil {
 			return nil, err
 		}
 		pins = append(pins, p)
@@ -298,7 +304,7 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 		if !auth.PreviewLinkOpens(creator, e.AuthorID, e.Status) {
 			continue
 		}
-		e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt = p.title, p.slug, p.body, p.seo, p.cover, p.excerpt
+		e.Type, e.Lang, e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt = p.typ, p.lang, p.title, p.slug, p.body, p.seo, p.cover, p.excerpt
 		if e, err = s.content.WithStoredFields(e, p.typ, p.fields); err != nil {
 			return nil, err
 		}

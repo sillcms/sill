@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -27,17 +28,24 @@ const (
 type Route struct {
 	Path  string
 	Query []string
+	// DefaultLimit and MaxLimit bound QueryLimit on a route that reads it.
+	DefaultLimit, MaxLimit int
 }
+
+const (
+	listDefaultLimit = 50
+	listMaxLimit     = 100
+)
 
 var (
 	LanguagesRoute   = Route{Path: "/languages"}
 	RedirectsRoute   = Route{Path: "/redirects"}
 	SettingsRoute    = Route{Path: "/settings"}
-	EntriesRoute     = Route{Path: "/entries", Query: []string{QueryLang, QueryType, QueryLimit, QueryCursor, QueryResolveMedia}}
-	SearchRoute      = Route{Path: "/search", Query: []string{QueryLang, QueryLimit, QueryQ}}
+	EntriesRoute     = Route{Path: "/entries", Query: []string{QueryLang, QueryType, QueryLimit, QueryCursor, QueryResolveMedia}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
+	SearchRoute      = Route{Path: "/search", Query: []string{QueryLang, QueryLimit, QueryQ}, DefaultLimit: 20, MaxLimit: 50}
 	EntryRoute       = Route{Path: "/entries/:type/:lang/:slug"}
-	TermsRoute       = Route{Path: "/terms", Query: []string{QueryLang, QueryTaxonomy, QueryLimit, QueryCursor, QueryOffset}}
-	TermEntriesRoute = Route{Path: "/terms/:taxonomy/:lang/:slug/entries", Query: []string{QueryLimit, QueryCursor}}
+	TermsRoute       = Route{Path: "/terms", Query: []string{QueryLang, QueryTaxonomy, QueryLimit, QueryCursor, QueryOffset}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
+	TermEntriesRoute = Route{Path: "/terms/:taxonomy/:lang/:slug/entries", Query: []string{QueryLimit, QueryCursor}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
 	TermRoute        = Route{Path: "/terms/:taxonomy/:lang/:slug"}
 	MenuRoute        = Route{Path: "/menus/:location/:lang"}
 	GlobalsRoute     = Route{Path: "/globals/:lang"}
@@ -109,14 +117,42 @@ func matchRoute(pattern, path string) bool {
 	return true
 }
 
+// CanonicalQuery returns the one query string for every request that r answers
+// the same way: only the parameters r reads, in one order, with the limit that
+// applies and without empty values. A value r refuses is kept as it is.
 func (r Route) CanonicalQuery(peek func(string) (string, bool)) string {
 	values := make(map[string]string, len(r.Query))
 	for _, name := range r.Query {
-		if value, ok := peek(name); ok {
+		value, ok := peek(name)
+		switch {
+		case name == QueryLimit:
+			if limit, valid := r.Limit(value); valid {
+				value = strconv.Itoa(limit)
+			}
+			values[name] = value
+		case name == QueryOffset && ok:
+			// Refused whenever it is present.
+			values[name] = value
+		case value == "" || name == QueryResolveMedia && value == "false":
+		default:
 			values[name] = value
 		}
 	}
 	return r.EncodeQuery(values)
+}
+
+// Limit returns the number of items a limit parameter asks r for: the default
+// when raw is empty, and at most MaxLimit. It is false when raw is not a
+// positive integer.
+func (r Route) Limit(raw string) (int, bool) {
+	if raw == "" {
+		return r.DefaultLimit, true
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < 1 {
+		return 0, false
+	}
+	return min(limit, r.MaxLimit), true
 }
 
 func (r Route) EncodeQuery(values map[string]string) string {

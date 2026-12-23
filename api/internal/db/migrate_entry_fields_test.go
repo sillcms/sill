@@ -26,7 +26,7 @@ func TestMigration130KeepsExistingEntries(t *testing.T) {
 		ALTER TABLE entries DROP COLUMN search, DROP COLUMN fields, DROP COLUMN fields_text, DROP COLUMN fields_admin_text, DROP COLUMN source_fields;
 		ALTER TABLE entry_drafts DROP COLUMN fields;
 		ALTER TABLE entry_revisions DROP COLUMN fields, DROP COLUMN fields_type;
-		ALTER TABLE release_entries DROP COLUMN fields, DROP COLUMN fields_type;
+		ALTER TABLE release_entries DROP COLUMN fields;
 		ALTER TABLE entries ADD COLUMN search tsvector GENERATED ALWAYS AS (
 			setweight(to_tsvector(entry_search_config(lang), title), 'A') ||
 			setweight(to_tsvector(entry_search_config(lang), entry_plain_text(body)), 'B')) STORED;

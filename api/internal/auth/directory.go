@@ -175,6 +175,11 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	if in.Role != nil && !in.Role.Valid() {
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
+	if in.Role != nil && *in.Role == RoleAdministrator {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+promotionLockKey+`)`, id); err != nil {
+			return User{}, err
+		}
+	}
 	work, err := lockScheduledWorkTx(ctx, tx, id, false)
 	if err != nil {
 		return User{}, err
@@ -237,13 +242,44 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	return u, nil
 }
 
+// promotionLockKey is the advisory lock on becoming an administrator, for user
+// $1. DeactivateUser holds it over both of its transactions, so the user has one
+// answer to "administrator?" in both. It is taken before any row lock.
+const promotionLockKey = `hashtextextended('user_promotion:' || $1::text, 0)`
+
+// deactivateLockTimeout bounds how long DeactivateUser waits for each lock.
+const deactivateLockTimeout = 5 * time.Second
+
+// errUserBusy reports a deactivation that gave up waiting for a lock.
+var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again")
+
+func limitDeactivateWaitTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, deactivateLockTimeout.String())
+	return err
+}
+
 // DeactivateUser stops a user from signing in and ends every session, API
-// token and OAuth grant they hold and any pending email change, in one
-// transaction. Their entries, media
+// token and OAuth grant they hold and any pending email change. It is a
+// conflict, with the user still active, when another write keeps their account,
+// a session or token of theirs, or their scheduled work locked. Their entries, media
 // and other work stay; what they scheduled, or wrote and could publish, no longer
 // goes live by itself, as when a user loses publishing. The last active administrator cannot be deactivated.
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return DirectoryUser{}, err
+	}
+	// The end of the session drops the lock that endAccess leaves held.
+	defer db.CloseSession(conn)
+	if err := endAccess(ctx, conn, id); db.IsLockTimeout(err) {
+		return DirectoryUser{}, errUserBusy
+	} else if err != nil {
+		return DirectoryUser{}, err
+	}
+	u, err := db.InTx(ctx, conn, func(tx pgx.Tx) (DirectoryUser, error) {
+		if err := limitDeactivateWaitTx(ctx, tx); err != nil {
+			return DirectoryUser{}, err
+		}
 		work, err := lockScheduledWorkTx(ctx, tx, id, false)
 		if err != nil {
 			return DirectoryUser{}, err
@@ -251,7 +287,7 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err := keepAnAdministrator(ctx, tx, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		// FOR UPDATE conflicts with the share lock a sign-in takes before it
+		// The lock conflicts with the share lock a sign-in takes before it
 		// inserts a session (insertLoginSession), so no session can appear after
 		// the deletes below.
 		was, err := lockUserTx(ctx, tx, id)
@@ -283,6 +319,33 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			return DirectoryUser{}, err
 		}
 		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+	})
+	if db.IsLockTimeout(err) {
+		return DirectoryUser{}, errUserBusy
+	}
+	return u, err
+}
+
+// endAccess ends the sessions and tokens of a user about to be deactivated, in a
+// transaction of its own that waits for no user lock. Requests that keep the
+// user's row locked then stop, so the deactivation that follows gets its turn. It
+// leaves administrators alone: which of them may go is decided under the lock of
+// keepAnAdministrator, and their access ends in the transaction that holds it.
+// conn keeps the lock of promotionLockKey after endAccess returns.
+func endAccess(ctx context.Context, conn *pgxpool.Conn, id uuid.UUID) error {
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if err := limitDeactivateWaitTx(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_lock(`+promotionLockKey+`)`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `WITH leaving AS (SELECT id FROM users WHERE id = $1 AND role <> 'administrator'),
+			api AS (DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM leaving)),
+			access AS (DELETE FROM oauth_access_tokens WHERE user_id IN (SELECT id FROM leaving)),
+			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id IN (SELECT id FROM leaving))
+			DELETE FROM admin_sessions WHERE user_id IN (SELECT id FROM leaving)`, id)
+		return err
 	})
 }
 

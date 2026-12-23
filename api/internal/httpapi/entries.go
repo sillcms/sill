@@ -236,9 +236,9 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	// Creates, saves and autosaves share one count per user.
-	perUserSave := newRateLimiter(d.EntrySaveRate)
-	saveLimit := limitBy(perUserSave, byUser, "too many saves, try again in a minute")
+	// Creates, copies, saves and autosaves share one count per user, with the
+	// MCP tools that write.
+	saveLimit := limitBy(d.entrySaves, byUser, "too many saves, try again in a minute")
 	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), saveLimit, idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindEntryInput(c)
 		if err != nil {
@@ -264,7 +264,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"results": results})
 	})
-	adm.Post("/entries/:id/duplicate", auth.Require(auth.CapEntriesCreate), func(c fiber.Ctx) error {
+	adm.Post("/entries/:id/duplicate", auth.Require(auth.CapEntriesCreate), saveLimit, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
