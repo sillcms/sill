@@ -5335,8 +5335,10 @@ export interface components {
         };
         RedirectTestResult: {
             path: string;
-            /** @description The rule that wins for path */
+            /** @description The rule that wins for path. One with only_when_missing applies only while path has no page; see source_entry */
             rule: components["schemas"]["Redirect"] | null;
+            /** @description The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages */
+            source_entry: components["schemas"]["RedirectTargetEntry"] | null;
             /** @description The winning rule's target with path's parameters filled in */
             target?: string;
             chain: components["schemas"]["RedirectHop"][];
