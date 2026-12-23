@@ -247,13 +247,6 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if err != nil {
 				return content.Entry{}, err
 			}
-			current, err := d.Store.Get(ctx, id)
-			if err != nil {
-				return content.Entry{}, err
-			}
-			if !auth.CanSaveEntry(u, current.AuthorID, current.Status) {
-				return content.Entry{}, errForbidden
-			}
 			input, err := in.contentInput()
 			if err != nil {
 				return content.Entry{}, err
@@ -328,13 +321,6 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if err != nil {
 				return nil, err
 			}
-			entry, err := d.Store.Get(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if !auth.CanSaveEntry(u, entry.AuthorID, entry.Status) {
-				return nil, errForbidden
-			}
 			if in.TermIDs == nil {
 				return nil, safeError("term_ids is required")
 			}
@@ -367,7 +353,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if err != nil {
 				return content.Entry{}, err
 			}
-			if !auth.CanSaveEntry(u, entry.AuthorID, entry.Status) {
+			if !auth.CanAccessEntry(u, entry.AuthorID) {
 				return content.Entry{}, errForbidden
 			}
 			revisionID, err := parseRevisionUUID(in.RevisionID)

@@ -247,10 +247,11 @@ func CanPublishEntry(u *User, authorID *uuid.UUID) bool {
 }
 
 // CanSaveEntry reports whether the user may change what an entry publishes: its
-// fields, publish time, author or terms. A scheduled entry goes live later with
-// no further check, so changing one also needs the right to publish it.
-func CanSaveEntry(u *User, authorID *uuid.UUID, status string) bool {
-	return CanEditEntry(u, authorID, status) && (status != "scheduled" || CanPublishEntry(u, authorID))
+// fields, publish time, author or terms. scheduled says that the entry goes
+// live later without another decision, so changing it also needs the right to
+// publish it; content.CheckSaveTx reads it.
+func CanSaveEntry(u *User, authorID *uuid.UUID, status string, scheduled bool) bool {
+	return CanEditEntry(u, authorID, status) && (!scheduled || CanPublishEntry(u, authorID))
 }
 
 // CanPreviewEntry reports whether the user may share a preview of the entry with

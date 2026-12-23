@@ -13,7 +13,7 @@ func registerRevisionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := canAccessRevisionEntry(c, d, id, false); err != nil {
+		if err := canAccessRevisionEntry(c, d, id); err != nil {
 			return err
 		}
 		list, err := d.Store.ListRevisions(c.Context(), id)
@@ -27,7 +27,7 @@ func registerRevisionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := canAccessRevisionEntry(c, d, id, false); err != nil {
+		if err := canAccessRevisionEntry(c, d, id); err != nil {
 			return err
 		}
 		rev, err := uuidParam(c, "rev")
@@ -45,7 +45,7 @@ func registerRevisionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := canAccessRevisionEntry(c, d, id, true); err != nil {
+		if err := canAccessRevisionEntry(c, d, id); err != nil {
 			return err
 		}
 		rev, err := uuidParam(c, "rev")
@@ -61,17 +61,13 @@ func registerRevisionRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
-func canAccessRevisionEntry(c fiber.Ctx, d Deps, id uuid.UUID, edit bool) error {
+func canAccessRevisionEntry(c fiber.Ctx, d Deps, id uuid.UUID) error {
 	e, err := d.Store.Get(c.Context(), id)
 	if err != nil {
 		return err
 	}
 	u, _ := auth.UserFromContext(c)
-	allowed := auth.CanAccessEntry(u, e.AuthorID)
-	if edit {
-		allowed = auth.CanSaveEntry(u, e.AuthorID, e.Status)
-	}
-	if !allowed {
+	if !auth.CanAccessEntry(u, e.AuthorID) {
 		return fiber.NewError(fiber.StatusForbidden, "forbidden")
 	}
 	return nil

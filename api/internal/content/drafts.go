@@ -128,8 +128,8 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if before.Status != "published" {
 			return Entry{}, errNotLive
 		}
-		if editor != nil && !auth.CanEditEntry(editor, before.AuthorID, before.Status) {
-			return Entry{}, ErrForbidden
+		if err := CheckSaveTx(ctx, tx, id, editor); err != nil {
+			return Entry{}, err
 		}
 		if opts.IfVersion != 0 && opts.IfVersion != before.Version {
 			return Entry{}, StaleVersionError{Current: before.Version}
@@ -322,15 +322,12 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if err != nil {
 			return Entry{}, err
 		}
-		if u != nil && !auth.CanEditEntry(u, before.AuthorID, before.Status) {
-			return Entry{}, ErrForbidden
-		}
-		d, ok, err := draftTx(ctx, tx, id, "FOR UPDATE")
-		if err != nil {
+		if err := CheckSaveTx(ctx, tx, id, u); err != nil {
 			return Entry{}, err
 		}
-		if ok && d.publishAt != nil && u != nil && !auth.CanPublishEntry(u, before.AuthorID) {
-			return Entry{}, ErrForbidden
+		_, ok, err := draftTx(ctx, tx, id, "FOR UPDATE")
+		if err != nil {
+			return Entry{}, err
 		}
 		if ifVersion != before.Version {
 			return Entry{}, StaleVersionError{Current: before.Version}

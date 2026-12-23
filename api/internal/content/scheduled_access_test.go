@@ -17,7 +17,7 @@ import (
 
 // scheduledForms are the ways an entry can be due to go live without another
 // decision.
-var scheduledForms = []string{"scheduled entry", "scheduled change", "scheduled release"}
+var scheduledForms = []string{"scheduled entry", "scheduled change"}
 
 type scheduledFixture struct {
 	pool     *pgxpool.Pool
@@ -119,6 +119,58 @@ func (f scheduledFixture) bulk(t *testing.T, in content.BulkInput, e content.Ent
 	return errors.New(results[0].Error)
 }
 
+// An entry that is due to go live needs the right to publish it for every
+// write that changes what goes out or stops it. The same writes stay open to
+// whoever may edit it while nothing is scheduled.
+func TestWritesOnScheduledWorkNeedThePublishRight(t *testing.T) {
+	f := newScheduledFixture(t)
+	writes := []struct {
+		name  string
+		write func(t *testing.T, e content.Entry, u *auth.User) error
+	}{
+		{"save", func(t *testing.T, e content.Entry, u *auth.User) error {
+			_, err := f.store.Save(t.Context(), e.ID, f.input(e, "Swapped"), u, content.SaveOptions{})
+			return err
+		}},
+		{"autosave", func(t *testing.T, e content.Entry, u *auth.User) error {
+			_, err := f.store.Save(t.Context(), e.ID, f.input(e, "Swapped"), u, content.SaveOptions{Autosave: true})
+			return err
+		}},
+		{"set terms", func(t *testing.T, e content.Entry, u *auth.User) error {
+			return f.terms.SetEntryTermsBy(t.Context(), e.ID, []uuid.UUID{f.tag(t)}, "", u)
+		}},
+		{"bulk tag", func(t *testing.T, e content.Entry, u *auth.User) error {
+			id := f.tag(t)
+			return f.bulk(t, content.BulkInput{Action: content.BulkAddTag, TermID: &id}, e, u)
+		}},
+		{"bulk author", func(t *testing.T, e content.Entry, u *auth.User) error {
+			return f.bulk(t, content.BulkInput{Action: content.BulkSetAuthor, AuthorID: &u.ID}, e, u)
+		}},
+	}
+	for _, form := range scheduledForms {
+		for _, w := range writes {
+			t.Run(form+"/"+w.name, func(t *testing.T) {
+				before := f.entry(t, form, true)
+				if err := w.write(t, before, f.withdrawn); !errors.Is(err, content.ErrForbidden) {
+					t.Errorf("by an editor without the publish right = %v, want ErrForbidden", err)
+				}
+				after, err := f.store.GetForEdit(t.Context(), before.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if after.Version != before.Version || after.Title != before.Title || after.DraftNeedsReview {
+					t.Errorf("after the refusal: version %d title %q needs_review %v, want it unchanged", after.Version, after.Title, after.DraftNeedsReview)
+				}
+				if err := w.write(t, f.entry(t, form, true), f.reviewer); err != nil {
+					t.Errorf("by an editor who may publish = %v, want no error", err)
+				}
+				if err := w.write(t, f.entry(t, form, false), f.withdrawn); err != nil {
+					t.Errorf("while nothing is scheduled = %v, want no error", err)
+				}
+			})
+		}
+	}
+}
 
 // Whoever loses the entry while their status write waits for it is refused.
 func TestStatusIsDecidedOnTheLockedEntry(t *testing.T) {

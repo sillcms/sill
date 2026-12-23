@@ -374,7 +374,7 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 
 // SetEntryTermsBy is SetEntryTermsFrom for a change made by the user editor,
 // who is then counted out of deciding the entry's review. It is
-// content.ErrForbidden when editor may not edit the entry.
+// content.ErrForbidden when editor may not save the entry.
 func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editor *auth.User) error {
 	return s.setEntryTerms(ctx, entryID, termIDs, base, editor)
 }
@@ -413,8 +413,7 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 		return err
 	}
 	var entryLang, entryStatus string
-	var authorID *uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT lang, status, author_id FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&entryLang, &entryStatus, &authorID)
+	err := tx.QueryRow(ctx, `SELECT lang, status FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&entryLang, &entryStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -422,10 +421,8 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 		return err
 	}
 
-	// Callers authorise on an earlier read that a concurrent publish can make
-	// stale, so the locked row decides.
-	if editor != nil && !auth.CanSaveEntry(editor, authorID, entryStatus) {
-		return content.ErrForbidden
+	if err := content.CheckSaveTx(ctx, tx, entryID, editor); err != nil {
+		return err
 	}
 
 	inDraft, err := content.TermsInDraftTx(ctx, tx, entryID, entryStatus)

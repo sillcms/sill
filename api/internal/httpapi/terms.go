@@ -175,14 +175,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if in.TermIDs == nil {
 			return terms.ValidationError{Msg: "term_ids is required", Field: "term_ids"}
 		}
-		entry, err := d.Store.Get(c.Context(), id)
-		if err != nil {
-			return err
-		}
 		u, _ := auth.UserFromContext(c)
-		if !auth.CanSaveEntry(u, entry.AuthorID, entry.Status) {
-			return fiber.NewError(fiber.StatusForbidden, "forbidden")
-		}
 		if err := d.Terms.SetEntryTermsBy(c.Context(), id, in.TermIDs, in.Version, u); err != nil {
 			return err
 		}

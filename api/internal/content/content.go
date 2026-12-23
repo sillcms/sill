@@ -682,14 +682,14 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
-	allowed := func(before Entry) bool {
-		return editor == nil || auth.CanSaveEntry(editor, before.AuthorID, before.Status)
-	}
 	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
 		return e, err
 	}
 	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
-	return s.write(ctx, id, editor, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, editor, false, nil, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+		if err := CheckSaveTx(ctx, tx, id, editor); err != nil {
+			return Entry{}, err
+		}
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
@@ -894,8 +894,8 @@ func mayPublish(u *auth.User) func(before Entry) bool {
 
 // write runs a change in a transaction and, when the entry was or now is
 // public, records the change and queues a deploy in that same transaction.
-// allowed, when set, is checked against the locked row: callers authorise on an
-// earlier read that a concurrent publish can make stale. manageRedirects lets a
+// allowed, when set, is checked against the locked row, because what a caller
+// read earlier can be stale; a save calls CheckSaveTx in fn. manageRedirects lets a
 // move replace redirects the entry did not create. editor, nil for a change
 // without a user, is recorded on translations a source change flags.
 func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
