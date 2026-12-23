@@ -245,6 +245,65 @@ func TestBackupFinishesAnInterruptedRestoreFirst(t *testing.T) {
 	}
 }
 
+// The restore still holds its lock when the backup asks for it.
+func TestWaitingBackupFinishesARestoreInterruptedMeanwhile(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind) VALUES ($1, 'manual')`, id); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := s.lockOps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	interruptedRestore(t, s, pool)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = NewBackupWorker(s).Work(t.Context(), &river.Job[BackupArgs]{JobRow: &rivertype.JobRow{}, Args: BackupArgs{BackupID: id}})
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE l.locktype = 'advisory' AND NOT l.granted AND a.datname = current_database())`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the backup never waited for the lock")
+		}
+	}
+	restore.release()
+	<-done
+	if fenced, err := s.Fenced(t.Context()); err != nil || fenced {
+		t.Errorf("fenced = %v, err %v; the backup ran while the site was still stopped", fenced, err)
+	}
+}
+
+func TestBackupDoesNotStartBeforeTheInterruptedRestoreIsFinished(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind) VALUES ($1, 'manual')`, id); err != nil {
+		t.Fatal(err)
+	}
+	s.restoring.Store(true)
+	if err := NewBackupWorker(s).Work(t.Context(), &river.Job[BackupArgs]{JobRow: &rivertype.JobRow{}, Args: BackupArgs{BackupID: id}}); err == nil {
+		t.Error("the backup ran beside a restore that is still stopping")
+	}
+	if b, err := s.Get(t.Context(), id); err != nil || b.Status != "failed" || b.StartedAt != nil {
+		t.Errorf("backup = %+v, err %v; want failed without a start", b, err)
+	}
+	// The refused job leaves the lock free.
+	s.restoring.Store(false)
+	lock, err := s.lockOps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.release()
+}
+
 func TestRecoveryBehindThisServersOwnBackupSaysSo(t *testing.T) {
 	reportQuietLocksAtOnce(t)
 	s, pool, _ := newTestStore(t)

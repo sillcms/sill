@@ -85,15 +85,28 @@ func (l opsLock) watch(ctx context.Context) (watched context.Context, stop func(
 	}
 }
 
-// lockOps waits for the operations lock. It first finishes an interrupted
+// lockOps waits for the operations lock and then finishes an interrupted
 // restore, which would otherwise keep the site stopped for as long as the job
-// that asks for the lock runs.
+// that asks for the lock runs. The order matters: the restore can be
+// interrupted while this waits. The job does not start when that fails.
 func (s *Store) lockOps(ctx context.Context) (opsLock, error) {
-	if err := s.Recover(ctx); err != nil {
-		slog.WarnContext(ctx, "backup recovery", "event", "backups.recover_failed", "err", err)
-	}
 	conn, err := db.LockSession(ctx, s.pool, opsLockKey)
-	return opsLock{conn}, err
+	if err != nil {
+		return opsLock{}, err
+	}
+	lock := opsLock{conn}
+	cleanup, cancel := context.WithTimeout(ctx, recoverTimeout)
+	defer cancel()
+	if s.restoring.Load() {
+		err = errors.New("a restore that lost its lock is still stopping on this server")
+	} else {
+		err = s.finishAbandoned(cleanup, lock)
+	}
+	if err != nil {
+		lock.release()
+		return opsLock{}, fmt.Errorf("finish the interrupted restore: %w", err)
+	}
+	return lock, nil
 }
 
 // ErrFenced refuses a write while a restore runs.
@@ -286,6 +299,13 @@ func (s *Store) Recover(ctx context.Context) error {
 	if !locked {
 		return s.reportWaiting(ctx)
 	}
+	return s.finishAbandoned(ctx, opsLock{conn})
+}
+
+// finishAbandoned lifts the fence of every unfinished restore and marks every
+// run still marked running as failed. The caller holds lock and has not marked
+// its own run as running yet.
+func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
 	rows, err := s.pool.Query(ctx, `SELECT id FROM restore_drills WHERE `+unfinishedRestore)
 	if err != nil {
 		return err
@@ -295,7 +315,7 @@ func (s *Store) Recover(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		if err := s.liftFence(ctx, opsLock{conn}, id); err != nil {
+		if err := s.liftFence(ctx, lock, id); err != nil {
 			return err
 		}
 	}
