@@ -281,6 +281,7 @@ test('reference fields list the entries of their type by title and never show an
     await press(q('#field-host input'));
     await press(option('Ada'));
     expect(page.changed()).toEqual({ host: 'p1' });
+    expect(document.querySelector('[role="option"]')).toBeNull();
     await click(q('#field-speakers [aria-label="Remove Missing entry"]'));
     expect(page.changed()).toEqual({ host: 'p1', speakers: ['p2'] });
   } finally {
@@ -294,7 +295,7 @@ test('read-only fields show their values and cannot be changed', async () => {
     expect(q<HTMLInputElement>('#field-venue').value).toBe('Hall');
     expect(row('level').textContent).toContain('Expert');
     expect(row('topics').textContent).toContain('Go');
-    expect(q('.ed-cfs').querySelectorAll('[aria-label^="Clear"]')).toHaveLength(0);
+    expect(q('.ed-cfs').querySelectorAll('[aria-label^="Clear"], [aria-label^="Remove"]')).toHaveLength(0);
     const open = [...q('.ed-cfs').querySelectorAll<HTMLElement>('input, textarea, button, [role="switch"]')].filter(
       (el) => !el.matches(':disabled, [aria-disabled="true"], [data-disabled], [aria-hidden="true"], [tabindex="-1"]'),
     );

@@ -104,7 +104,7 @@ function DateTimeControl({ field, id, value, onChange, disabled, error }: Contro
   // A time the clock change skips or repeats stays as it was picked, and validation says so.
   const shown = /(Z|[+-]\d{2}:\d{2})$/i.test(stored) && Number.isFinite(moment) ? dateTimeInZone(new Date(moment), timeZone) : stored;
   return (
-    <div id={id} className="ed-cf-line">
+    <div id={id} className="ed-cf-line ed-cf-when">
       <DateTimePicker
         label={field.label}
         hideLabel
@@ -208,6 +208,7 @@ function ReferenceControl({ field, id, value, onChange, disabled }: ControlProps
         items={items}
         value={ids}
         onValueChange={(next) => onChange(isList(field) ? next : (next.at(-1) ?? ''))}
+        closeOnPick={!isList(field)}
         disabled={disabled}
         placeholder={disabled ? 'None' : isList(field) ? `Choose ${plural}` : `Choose a ${target?.singular ?? 'entry'}`}
         emptyText={choices.isPending ? 'Loading…' : choices.isError ? `Could not load ${plural}.` : offered.length === 0 ? `No ${plural} yet.` : 'No matches.'}

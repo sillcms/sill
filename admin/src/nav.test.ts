@@ -114,7 +114,7 @@ describe('declared content types', () => {
 
   test('its list, a new entry and an entry belong to its item', () => {
     expect(activeItem(groups, '/entries', 'event')?.label).toBe('Events');
-    expect(crumbs(groups, '/entries/new', 'event')).toEqual([{ label: 'Events', to: '/entries?type=event' }, { label: 'New' }]);
+    expect(crumbs(groups, '/entries/new', 'event')).toEqual([{ label: 'Events', to: '/entries?type=event' }, { label: 'New event' }]);
     expect(crumbs(groups, '/entries/abc', 'event', 'Meetup')).toEqual([{ label: 'Events', to: '/entries?type=event' }, { label: 'Meetup' }]);
   });
 });

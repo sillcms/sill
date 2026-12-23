@@ -24,6 +24,7 @@ export function Combobox({
   emptyText = 'No matches.',
   disabled = false,
   hideLabel = false,
+  closeOnPick = false,
 }: {
   label: string;
   items: ComboItem[];
@@ -36,9 +37,12 @@ export function Combobox({
   disabled?: boolean;
   // A form row that shows the label itself keeps this one for screen readers.
   hideLabel?: boolean;
+  // For a field that takes one value, where a pick is the end of the choice.
+  closeOnPick?: boolean;
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
   const rows: Row[] = onCreate ? withCreateRow(items, query, (item) => item.label) : items;
   const selected = items.filter((item) => value.includes(item.value));
 
@@ -46,6 +50,8 @@ export function Combobox({
     <BaseCombobox.Root<Row, true>
       items={rows}
       multiple
+      open={open}
+      onOpenChange={setOpen}
       disabled={disabled}
       value={selected}
       onValueChange={(next) => {
@@ -53,6 +59,7 @@ export function Combobox({
         if (created && onCreate) onCreate(created.create);
         else onValueChange(next.flatMap((row) => (isCreateRow(row) ? [] : [row.value])));
         setQuery('');
+        if (closeOnPick) setOpen(false);
       }}
       inputValue={query}
       onInputValueChange={setQuery}
@@ -71,9 +78,11 @@ export function Combobox({
                 chosen.map((row) => (
                   <BaseCombobox.Chip key={rowKey(row)} className="ui-chip" aria-label={rowLabel(row)}>
                     {rowLabel(row)}
-                    <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
-                      <X size={12} className="ui-icon" aria-hidden />
-                    </BaseCombobox.ChipRemove>
+                    {!disabled && (
+                      <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
+                        <X size={12} className="ui-icon" aria-hidden />
+                      </BaseCombobox.ChipRemove>
+                    )}
                   </BaseCombobox.Chip>
                 ))
               }

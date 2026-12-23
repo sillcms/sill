@@ -87,6 +87,18 @@ export function EntryCustomFields({
   );
 }
 
+export function RequiredMark() {
+  return (
+    <>
+      <span className="ed-cf-req" aria-hidden>
+        {' '}
+        *
+      </span>
+      <span className="visually-hidden"> (required)</span>
+    </>
+  );
+}
+
 export function CustomFields({
   fields,
   readOnly = false,
@@ -135,7 +147,10 @@ function Row({
       focus: () => {
         if (onReveal) flushSync(onReveal);
         const target = document.getElementById(id);
-        const control = target?.matches('input, textarea, button') ? target : target?.querySelector<HTMLElement>('input:not([aria-hidden]), textarea, button, [role="switch"]');
+        // The input comes first: in a field with chips a remove button precedes it.
+        const control = target?.matches('input, textarea, button')
+          ? target
+          : (target?.querySelector<HTMLElement>('input:not([aria-hidden])') ?? target?.querySelector<HTMLElement>('button, [role="switch"]'));
         control?.focus();
       },
     });
@@ -154,15 +169,7 @@ function Row({
           <Icon size={16} className="ed-cf-icon" aria-hidden />
           <span>
             {field.label}
-            {field.required && (
-              <>
-                <span className="ed-cf-req" aria-hidden>
-                  {' '}
-                  *
-                </span>
-                <span className="visually-hidden"> (required)</span>
-              </>
-            )}
+            {field.required && <RequiredMark />}
           </span>
         </>
       }

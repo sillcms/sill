@@ -57,6 +57,7 @@ export type NavItem = {
     | '/tools';
   // The content type a list of entries shows.
   type?: string;
+  singular?: string;
   // The Lucide name of a declared type's icon, when it is none of the above.
   lucide?: string;
   count?: number | undefined;
@@ -85,6 +86,7 @@ function typeItems(types: readonly ContentType[] | undefined, counts: ShellCount
       type: t.key,
       ...[pages, posts].find((i) => i.type === t.key),
       label: t.label,
+      singular: t.singular,
       icon: known ?? 'page',
       ...(!known && { lucide: t.icon }),
     };
@@ -200,7 +202,7 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   const label = item?.label ?? SECTION_LABELS[section] ?? section;
   if (rest.length === 0) return [{ label }];
   const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;
-  if (section === 'entries' && rest[0] === 'new') return [{ label, to }, { label: 'New' }];
+  if (section === 'entries' && rest[0] === 'new') return [{ label, to }, { label: item?.singular ? `New ${item.singular}` : 'New' }];
   if (section === 'entries' && rest[1] === 'review') {
     return [{ label, to }, { label: here || 'Edit', to: `/entries/${rest[0]}` }, { label: 'Review' }];
   }

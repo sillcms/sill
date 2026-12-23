@@ -100,6 +100,19 @@ test('a new entry asks for every missing field at once, then opens in the editor
   await page.unmount();
 });
 
+test('a rule of a field with chips puts the cursor in its input, not on a remove button', async () => {
+  const options = [
+    { value: 'go', label: 'Go' },
+    { value: 'design', label: 'Design' },
+  ];
+  const page = await mount([field('topics', 'multiselect', { options, max_items: 1, default: ['go', 'design'] })]);
+  await type('input[name="title"]', 'Meetup');
+  await create();
+  expect(errors()).toEqual(['Topics must have at most 1 item']);
+  expect(document.activeElement?.tagName).toBe('INPUT');
+  await page.unmount();
+});
+
 test('a refused value is named under its field and what was typed stays', async () => {
   refuse = { field: 'fields.venue', message: 'Venue is already used by another entry in this language' };
   const page = await mount();

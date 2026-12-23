@@ -14,7 +14,7 @@ import { Button } from '../ui/Button';
 import { Field, FormAlert, Input } from '../ui/Field';
 import { Dialog } from '../ui/Overlay';
 import { Card, Page, PageHeader } from '../ui/Page';
-import { CustomFields } from './CustomFields';
+import { CustomFields, RequiredMark } from './CustomFields';
 import { defaultFieldValues, fieldsSchema, missingFields, newFields } from './custom-fields';
 import { EntryFormSchema } from './form';
 
@@ -93,7 +93,15 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
             }
           >
             <FormAlert errors={errors} />
-            <Field label="Title" error={errors.title?.message}>
+            <Field
+              label={
+                <>
+                  Title
+                  <RequiredMark />
+                </>
+              }
+              error={errors.title?.message}
+            >
               <Input {...register('title')} aria-required />
             </Field>
             <CustomFields fields={fields} />
