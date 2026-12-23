@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -359,14 +360,14 @@ func TestTranslationStatusNamesUntranslatedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := map[string]string{}
 	for _, p := range list {
-		want := ""
-		if p.Lang == "de" {
-			want = "code"
+		if p.EntryID != nil {
+			got[p.Lang] = strings.Join(p.UntranslatedFields, ",")
 		}
-		if p.EntryID != nil && strings.Join(p.UntranslatedFields, ",") != want {
-			t.Errorf("%s untranslated fields = %v, want %q", p.Lang, p.UntranslatedFields, want)
-		}
+	}
+	if want := map[string]string{"en": "", "de": "code"}; !maps.Equal(got, want) {
+		t.Errorf("untranslated fields by language = %v, want %v", got, want)
 	}
 }
 
@@ -448,4 +449,157 @@ func TestForReaderHidesAdminOnlyFields(t *testing.T) {
 	seen := draft.ForReader(writeOnly)
 	wantFields(t, "fields for a write-only token", seen.Fields, `{"venue":"Barn","level":"low"}`)
 	wantFields(t, "live fields for a write-only token", seen.Live.Fields, `{"venue":"Hall","level":"low"}`)
+}
+
+// declaring is f with an event type of these fields, on the same database.
+func (f fieldsFixture) declaring(t *testing.T, fields ...model.Field) fieldsFixture {
+	t.Helper()
+	declare := func(key string, fields ...model.Field) model.Type {
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+	}
+	m, err := model.New(declare("event", fields...), declare("person"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Store = content.NewStore(f.pool, f.notify).WithModel(m)
+	return f
+}
+
+func (f fieldsFixture) wantPublicHits(t *testing.T, word string, want int) {
+	t.Helper()
+	hits, err := f.SearchPublished(t.Context(), "en", word, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != want {
+		t.Errorf("public search for %s = %+v, want %d hits", word, hits, want)
+	}
+	for _, hit := range hits {
+		if strings.Contains(hit.Excerpt, "Zanzibar") {
+			t.Errorf("public search for %s shows the hidden value: %q", word, hit.Excerpt)
+		}
+	}
+}
+
+func TestPublicSearchFollowsTheModel(t *testing.T) {
+	for name, tc := range map[string]struct {
+		after     []model.Field
+		adminHits int
+	}{
+		"admin-only now": {[]model.Field{model.Text("venue").Searchable().AdminOnly()}, 1},
+		"gone now":       {nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFieldsFixture(t)
+			before, after := f.declaring(t, model.Text("venue").Searchable()), f.declaring(t, tc.after...)
+			in := event("moved", "en", `{"venue":"Zanzibar"}`)
+			in.Title = "Gathering"
+			before.publish(t, before.create(t, in))
+
+			after.wantPublicHits(t, "Zanzibar", 0)
+			after.wantPublicHits(t, "Gathering", 0)
+			if err := after.RefreshSearchText(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			after.wantPublicHits(t, "Zanzibar", 0)
+			after.wantPublicHits(t, "Gathering", 1)
+			admin, err := after.SearchEntries(t.Context(), content.SearchQuery{Query: "Zanzibar", Lang: "en", Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(admin) != tc.adminHits {
+				t.Errorf("admin search for the value = %d hits, want %d", len(admin), tc.adminHits)
+			}
+		})
+	}
+}
+
+// PostgreSQL stores 1e3 as 1000; the search check must not take that for text
+// of another model.
+func TestPublicSearchFindsNumbers(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Number("seats").Searchable())
+	f.publish(t, f.create(t, event("seats", "en", `{"seats":1e3}`)))
+	f.wantPublicHits(t, "1000", 1)
+}
+
+func (f fieldsFixture) importRefused(t *testing.T, what, field, message string, inputs ...content.Input) {
+	t.Helper()
+	var items []content.ImportEntry
+	for _, in := range inputs {
+		items = append(items, content.ImportEntry{Input: in, Status: "published"})
+	}
+	_, err := f.ImportEntries(t.Context(), items)
+	wantRefused(t, what, err, field, message)
+}
+
+func TestImportChecksLinksLikeASave(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Media("poster").AllowedMIMETypes("image/*"), model.References("speakers", "person").Required())
+	person := f.create(t, content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"}).ID.String()
+	pdf := f.media(t, "application/pdf").String()
+	f.importRefused(t, "PDF in an image field", "fields.poster", "file of type image/*",
+		event("pdf", "en", `{"speakers":["`+person+`"],"poster":"`+pdf+`"}`))
+	f.importRefused(t, "required list with a missing entry", "fields.speakers", "does not have every",
+		event("partial", "en", `{"speakers":["`+person+`","`+uuid.NewString()+`"]}`))
+}
+
+func TestImportKeepsSharedFieldsEqual(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Text("code").Unique().NotTranslatable(), model.Select("level",
+		model.Option{Value: "low", Label: "Low"}, model.Option{Value: "high", Label: "High"}).Default("low").NotTranslatable())
+	f.german(t)
+	in := func(slug, lang, fields string, group uuid.UUID) content.Input {
+		in := event(slug, lang, fields)
+		in.TranslationGroup = &group
+		return in
+	}
+	source := f.create(t, event("source", "en", `{"code":"A","level":"high"}`))
+	f.create(t, event("other", "de", `{"code":"A"}`))
+	f.importRefused(t, "translation with its own shared value", "fields.code", "same in every language",
+		in("quelle", "de", `{"code":"B"}`, source.TranslationGroup))
+	f.importRefused(t, "translation with the default its source left", "fields.level", "same in every language",
+		in("quelle", "de", `{"level":"low"}`, source.TranslationGroup))
+	f.importRefused(t, "shared value another entry has", "fields.code", "already used",
+		in("quelle", "de", `{}`, source.TranslationGroup))
+
+	german := f.create(t, event("nur-deutsch", "de", `{"code":"C"}`))
+	f.importRefused(t, "source that differs from the entry already here", "fields.code", "same in every language",
+		in("english", "en", `{"code":"D"}`, german.TranslationGroup))
+	f.importRefused(t, "two languages that differ in one file", "fields.code", "same in every language",
+		in("neu", "de", `{"code":"E"}`, uuid.UUID{1}), in("new", "en", `{"code":"F"}`, uuid.UUID{1}))
+
+	if _, err := f.ImportEntries(t.Context(), []content.ImportEntry{{Input: in("english", "en", `{}`, german.TranslationGroup)}}); err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "imported source without a value", f.stored(t, "english"), `{"code":"C","level":"low"}`)
+	wantFields(t, "entry that was here first", f.stored(t, "nur-deutsch"), `{"code":"C","level":"low"}`)
+}
+
+func TestSharedFieldsKeepTranslationsUnderTheLimit(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Textarea("notes"), model.Textarea("terms").NotTranslatable())
+	f.german(t)
+	source := f.create(t, event("big", "en", `{"notes":"short"}`))
+	in := event("gross", "de", `{"notes":"`+strings.Repeat("a", 200<<10)+`"}`)
+	in.TranslationGroup = &source.TranslationGroup
+	f.create(t, in)
+	terms := `{"terms":"` + strings.Repeat("b", 100<<10) + `"}`
+	_, err := f.Save(t.Context(), source.ID, event("big", "en", terms), f.editor, content.SaveOptions{})
+	wantRefused(t, "shared value too large for the translation", err, "fields.terms", "more than 256 KiB")
+
+	// The limit counts the translation's working draft as well.
+	live := f.create(t, event("big-live", "en", `{"notes":"short"}`))
+	in = event("gross-live", "de", `{"notes":"kurz"}`)
+	in.TranslationGroup = &live.TranslationGroup
+	translation := f.publish(t, f.create(t, in))
+	in.Fields = json.RawMessage(`{"notes":"` + strings.Repeat("a", 200<<10) + `"}`)
+	f.save(t, translation.ID, in)
+	_, err = f.Save(t.Context(), live.ID, event("big-live", "en", terms), f.editor, content.SaveOptions{})
+	wantRefused(t, "shared value too large for the translation's draft", err, "fields.terms", "more than 256 KiB")
+}
+
+func TestDuplicateClearsUniqueFieldWithDefault(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Text("code").Unique().Default("A1"))
+	dup, err := f.Duplicate(t.Context(), f.create(t, event("copied", "en", "")).ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "copy's fields", dup.Fields, `{"code":null}`)
 }

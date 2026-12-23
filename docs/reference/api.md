@@ -478,11 +478,13 @@ Create, update, autosave, the MCP entry tools and `sill entries import` take `fi
 - `type` has to be a declared type. A key the type does not declare, a value the field does not take and a required field
   without a value are a `422` whose `field` is `fields.<key>`. So are a media value that is not a file in the library of an
   allowed type, a reference to an entry that does not exist or has another type, and a unique value another entry of the
-  type has in the same language, in its working draft or the trash included.
+  type has in the same language, in its working draft or the trash included. A number keeps the digits you send; one with
+  more digits than a float64 holds exactly is refused.
 - A field that is not translatable has one value for the whole translation group. Send a new value to the
   default-language entry, or to the group's oldest entry when there is none; sent to another translation it is a `422`.
   While that entry is not live, a change that would show on a live or scheduled translation needs the right to publish that
-  translation, and is refused when the site requires approval.
+  translation, and is refused when the site requires approval. It is also refused when it would take a translation or its
+  working draft over the size limit below.
 - All values together may take 256 KiB of JSON, counted like an entry's `body`; more is a `422` on `fields`.
 
 A field marked admin-only is left out of a write response when the token lacks `entries:read`.

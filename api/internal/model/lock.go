@@ -53,7 +53,7 @@ func (m *Model) Breaks(l Lock) []string {
 
 func typeBreaks(old, t TypeDef) []string {
 	var out []string
-	known := map[string]bool{}
+	known := map[string]string{}
 	for _, before := range old.Fields {
 		f, ok := t.field(before.Key)
 		if !ok {
@@ -63,13 +63,17 @@ func typeBreaks(old, t TypeDef) []string {
 			out = append(out, fmt.Sprintf("field %q was removed: its stored values are no longer shown. If it was renamed, declare Was(%q) on the new field", before.Key, before.Key))
 			continue
 		}
-		known[f.Key] = true
+		if first, taken := known[f.Key]; taken {
+			out = append(out, fmt.Sprintf("field %q takes the values of both %q and %q: an entry that has both loses one. Keep the two fields apart", f.Key, first, before.Key))
+			continue
+		}
+		known[f.Key] = before.Key
 		for _, problem := range fieldBreaks(before, f) {
 			out = append(out, fmt.Sprintf("field %q %s", f.Key, problem))
 		}
 	}
 	for _, f := range t.Fields {
-		if !known[f.Key] && f.Required && f.Default == nil {
+		if _, ok := known[f.Key]; !ok && f.Required && f.Default == nil {
 			out = append(out, fmt.Sprintf("field %q is new and required, but has no default: existing entries cannot be saved without it. Add Default or drop Required", f.Key))
 		}
 	}

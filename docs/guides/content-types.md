@@ -139,14 +139,20 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **A field that leaves the code** is no longer returned, but its stored values stay, so adding the field back brings them
   back.
 - **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
-  and copied to the other languages. When that entry is live, the copy is made when its draft is published.
+  and copied to the other languages. When that entry is live, the copy is made when its draft is published. The change is
+  refused when it would take a translation's fields over the 256 KiB limit.
+- **Numbers** are stored as they were sent. One with more digits than JSON clients read exactly, such as
+  `9007199254740993`, is refused. Up to 15 digits always fit; use a text field for longer ones.
 - **`Unique()`** counts working drafts and trashed entries as well. Duplicating an entry leaves unique fields empty, so an
   entry whose type has a field that is both unique and required cannot be duplicated.
 - **`Searchable()`** adds text, numbers and option labels to entry search. An admin-only field is found by the admin search
-  only. After you add or remove the option, an entry's search text changes when it is next saved.
+  only. When the API starts, it updates the search text of stored entries to the declared fields. Until then, public search
+  leaves out an entry whose text is out of date, so a field that is admin-only or gone now is never found or shown.
 - **A file in a media field** counts as used in the media library.
 - **Export and import** keep the values. An import points a reference at the new id of an entry in the same file. A link to
   a file or entry the site does not have is left out and reported, unless the field is required; then the import is refused.
+  Everything else is checked as in a save: a file of a type the field does not allow, a unique value that is taken, or a
+  shared value that differs between languages refuses the import. An entry already on the site keeps its shared values.
   A WordPress (WXR) export has no custom fields.
 
 ## When the model changes
@@ -169,6 +175,7 @@ go run ./cmd/sill model lock    # writes a new snapshot
 | A smaller maximum, a larger minimum, a new pattern, fewer file types, a removed option | Keep the old limit or option |
 | A field becomes unique, or stops being translatable | Check the stored values first |
 | `Was` loses a key | Keep the key |
+| `Was` puts the values of two fields into one | Keep both fields. An entry with both values would lose one |
 
 A new field that is optional or has a default, a wider limit and a new option pass. `go test ./internal/model/...`, and so
 `scripts/check.sh`, fails on the same changes and also when the snapshot is out of date. When a break is intended, run

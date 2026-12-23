@@ -191,10 +191,12 @@ type fieldsBase struct {
 	// restore takes the shared fields of a translation from its source
 	// instead of refusing other values.
 	restore bool
-	// imported leaves the shared fields to followSourcesTx and the links to
-	// importLinksTx: the source or a linked entry may come later in the import.
-	imported bool
+	// imported holds the ids an import created, the entry's own included. An
+	// entry the site had before them is the source of its translation group.
+	imported []uuid.UUID
 }
+
+func (b fieldsBase) isNew() bool { return b.id == uuid.Nil || b.imported != nil }
 
 // resolveFieldsTx works out the custom fields a save stores, from the values
 // the entry has and the ones in brings, and refuses a result the model does
@@ -214,14 +216,18 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 		return err
 	}
 	merged := t.Merge(stored, changes)
-	if len(t.Shared()) > 0 && !base.imported {
+	if len(t.Shared()) > 0 {
 		source, ok, err := sharedSourceTx(ctx, tx, base, t.Key)
 		if err != nil {
 			return err
 		}
 		if ok {
 			if !base.restore {
-				if err := checkShared(t, changes, stored, source); err != nil {
+				shown := t.Visible(stored)
+				if base.isNew() {
+					shown = nil
+				}
+				if err := checkShared(t, changes, shown, source); err != nil {
 					return err
 				}
 			}
@@ -232,10 +238,8 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	if err != nil {
 		return fieldError(err)
 	}
-	if !base.imported {
-		if err := s.checkLinksTx(ctx, tx, t, values); err != nil {
-			return err
-		}
+	if err := s.checkLinksTx(ctx, tx, t, values); err != nil {
+		return err
 	}
 	for _, f := range t.Fields {
 		if err := checkUniqueTx(ctx, tx, t.Key, f, values, in.Lang, base.id); err != nil {
@@ -258,15 +262,15 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 // is seen here or waits and then reaches the new entry.
 func sharedSourceTx(ctx context.Context, tx pgx.Tx, base fieldsBase, typ string) (model.Values, bool, error) {
 	lock := ""
-	if base.id == uuid.Nil {
+	if base.isNew() {
 		lock = " FOR SHARE"
 	}
 	var id uuid.UUID
 	var raw json.RawMessage
 	err := tx.QueryRow(ctx, `SELECT id, fields FROM entries WHERE translation_group = $1 AND type = $2
 		AND (status <> 'trash' OR id = $3)
-		ORDER BY lang = (SELECT code FROM languages WHERE is_default) DESC, created_at, id LIMIT 1`+lock,
-		base.group, typ, base.id).Scan(&id, &raw)
+		ORDER BY id = ANY($4), lang = (SELECT code FROM languages WHERE is_default) DESC, created_at, id LIMIT 1`+lock,
+		base.group, typ, base.id, base.imported).Scan(&id, &raw)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && id == base.id {
 		return nil, false, nil
 	}
@@ -279,12 +283,12 @@ func sharedSourceTx(ctx context.Context, tx pgx.Tx, base fieldsBase, typ string)
 
 // checkShared refuses a new value for a shared field on a translation. The
 // value it already shows is fine even when the source has another by now: the
-// client only sent back what it read.
-func checkShared(t model.TypeDef, changes, stored, source model.Values) error {
-	want, had := t.Visible(source), t.Visible(stored)
+// client only sent back what it read. A new entry shows none yet.
+func checkShared(t model.TypeDef, changes, shown, source model.Values) error {
+	want := t.Visible(source)
 	for _, f := range t.Shared() {
 		change, ok := changes[f.Key]
-		if ok && !sameValue(change, want[f.Key]) && !sameValue(change, had[f.Key]) {
+		if ok && !sameValue(change, want[f.Key]) && !sameValue(change, shown[f.Key]) {
 			return refuseField(f, "is the same in every language; change it on the entry this one translates")
 		}
 	}
@@ -398,6 +402,51 @@ func checkUniqueTx(ctx context.Context, tx pgx.Tx, typ string, f model.FieldDef,
 	return nil
 }
 
+// RefreshSearchText rewrites the search text of the entries whose text is not
+// what the content model makes of their fields, as after a field became
+// admin-only. Versions stay: what the entries show does not change.
+func (s *Store) RefreshSearchText(ctx context.Context) error {
+	var searchable []string
+	for _, t := range s.model.Manifest().Types {
+		if slices.ContainsFunc(t.Fields, func(f model.FieldDef) bool { return f.Searchable }) {
+			searchable = append(searchable, t.Key)
+		}
+	}
+	type row struct {
+		ID              uuid.UUID
+		Type            string
+		Fields          json.RawMessage
+		Text, AdminText string
+	}
+	for after := uuid.Nil; ; {
+		// A small page, since one entry's fields can take 256 KiB.
+		rows, err := s.pool.Query(ctx, `SELECT id, type, fields, fields_text, fields_admin_text FROM entries
+			WHERE id > $1 AND (type = ANY($2) OR fields_text <> '' OR fields_admin_text <> '') ORDER BY id LIMIT 100`, after, searchable)
+		if err != nil {
+			return err
+		}
+		page, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+		if err != nil {
+			return err
+		}
+		if len(page) == 0 {
+			return nil
+		}
+		for _, r := range page {
+			after = r.ID
+			text, adminText := s.fieldsText(r.Type, r.Fields)
+			if text == r.Text && adminText == r.AdminText {
+				continue
+			}
+			// A save since the read has written its own text.
+			if _, err := s.pool.Exec(ctx, `UPDATE entries SET fields_text = $4, fields_admin_text = $5
+				WHERE id = $1 AND type = $2 AND fields = $3`, r.ID, r.Type, r.Fields, text, adminText); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // fieldsText is the searchable text of stored custom fields.
 func (s *Store) fieldsText(typ string, stored json.RawMessage) (public, adminOnly string) {
 	t, _ := s.model.Type(typ)
@@ -498,6 +547,9 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 				return nil, refuseField(changed[0], "also shows on a translation that is live or scheduled; the site requires approval, so publish this entry first and change it there")
 			}
 		}
+		if max(StoredSize(rowFields), StoredSize(draftFields)) > MaxFieldsBytes {
+			return nil, refuseField(changed[0], fmt.Sprintf("is shared with a translation whose fields would then take more than %d KiB together", MaxFieldsBytes>>10))
+		}
 		for _, f := range changed {
 			for _, raw := range []json.RawMessage{rowFields, draftFields} {
 				v, err := model.ParseValues(raw)
@@ -590,8 +642,8 @@ func restoredFields(t model.TypeDef, stored json.RawMessage) (json.RawMessage, e
 
 // importLinksTx prepares an imported entry's links for this site. A reference
 // to an entry in the same import follows it to its new id. A file or entry this
-// site does not have is left out and named in dropped, unless the field is
-// required; the import is then refused by the checks that follow.
+// site does not have is left out and named in dropped, or refuses the import
+// when the field is required.
 func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, imported map[uuid.UUID]importedEntry) (dropped []string, err error) {
 	t, changes, err := in.checkFields(s.model)
 	if err != nil {
@@ -630,8 +682,8 @@ func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, importe
 				kept = append(kept, to.String())
 			}
 		}
-		if len(kept) < len(ids) && f.Required && len(kept) == 0 {
-			return nil, refuseField(f, "is required, but this site does not have the file or entry it names")
+		if len(kept) < len(ids) && f.Required {
+			return nil, refuseField(f, "is required, but this site does not have every file or entry it names")
 		}
 		if len(kept) < len(ids) {
 			dropped = append(dropped, f.Key)
@@ -657,38 +709,19 @@ type importedEntry struct {
 	typ string
 }
 
-// followSourcesTx gives each imported translation the shared values of its
-// group's source, which a group that was partly on the site already can have
-// different.
-func (s *Store) followSourcesTx(ctx context.Context, tx pgx.Tx, entries []Entry) error {
-	for _, e := range entries {
-		t, _ := s.model.Type(e.Type)
-		if len(t.Shared()) == 0 {
-			continue
-		}
-		source, ok, err := sharedSourceTx(ctx, tx, fieldsBase{id: e.ID, group: e.TranslationGroup}, e.Type)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		stored, err := model.ParseValues(e.fields)
-		if err != nil {
-			return err
-		}
-		raw, err := t.WithShared(stored, source).JSON()
-		if err != nil {
-			return err
-		}
-		if fieldsEqual(raw, e.fields) {
-			continue
-		}
-		text, adminText := s.fieldsText(e.Type, raw)
-		if _, err := tx.Exec(ctx, `UPDATE entries SET fields = $2, fields_text = $3, fields_admin_text = $4 WHERE id = $1`,
-			e.ID, raw, text, adminText); err != nil {
-			return err
-		}
+// finishImportTx puts the custom fields of an imported entry through the checks
+// every save makes. It runs once all of the import's entries, created, are in,
+// since the source of a translation or a linked entry may come later in the
+// file.
+func (s *Store) finishImportTx(ctx context.Context, tx pgx.Tx, e Entry, created []uuid.UUID) (Entry, error) {
+	in := Input{Type: e.Type, Lang: e.Lang, Fields: e.fields}
+	if err := s.resolveFieldsTx(ctx, tx, &in, fieldsBase{id: e.ID, group: e.TranslationGroup, imported: created}); err != nil {
+		return Entry{}, err
 	}
-	return nil
+	text, adminText := s.fieldsText(e.Type, in.fields)
+	if text == "" && adminText == "" && fieldsEqual(in.fields, e.fields) {
+		return e, nil
+	}
+	return ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET fields = $2, fields_text = $3, fields_admin_text = $4
+		WHERE id = $1 RETURNING `+EntryCols, e.ID, in.fields, text, adminText))
 }

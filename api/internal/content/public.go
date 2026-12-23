@@ -2,6 +2,7 @@ package content
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -105,10 +106,11 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 			return nil, err
 		}
 		// The headline re-parses the body, so it runs only on the limited rows.
+		// A hit with field text comes with its fields, for the check below.
 		rows, err := tx.Query(ctx, `WITH q AS (
 				SELECT entry_search_config($1) AS cfg, websearch_to_tsquery(entry_search_config($1), $2) AS query
 			), hits AS (
-				SELECT e.type, e.slug, e.title, e.body, e.fields_text, e.published_at, e.id, ts_rank(e.search, q.query) AS rank
+				SELECT e.type, e.slug, e.title, e.body, e.fields, e.fields_text, e.published_at, e.id, ts_rank(e.search, q.query) AS rank
 				FROM entries e, q
 				WHERE e.status = 'published' AND e.lang = $1 AND e.search @@ q.query
 				  AND strpos(lower(coalesce(e.seo->>'robots', '')), 'noindex') = 0
@@ -119,7 +121,7 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 				ts_headline(q.cfg, entry_plain_text(h.body)
 					|| CASE WHEN h.fields_text <> '' THEN ' ' || h.fields_text ELSE '' END, q.query,
 					'StartSel="",StopSel="",MaxWords=35,MinWords=15,MaxFragments=1'),
-				h.rank, h.published_at
+				h.rank, h.published_at, h.fields_text, CASE WHEN h.fields_text <> '' THEN h.fields END
 			FROM hits h, q
 			ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, limit)
 		if err != nil {
@@ -129,8 +131,15 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 		out := []SearchHit{}
 		for rows.Next() {
 			var h SearchHit
-			if err := rows.Scan(&h.Type, &h.Slug, &h.Title, &h.Excerpt, &h.Rank, &h.PublishedAt); err != nil {
+			var text string
+			var fields json.RawMessage
+			if err := rows.Scan(&h.Type, &h.Slug, &h.Title, &h.Excerpt, &h.Rank, &h.PublishedAt, &text, &fields); err != nil {
 				return nil, err
+			}
+			// Text saved under another content model may hold a field that is
+			// admin-only or gone. RefreshSearchText brings the entry back.
+			if public, _ := s.fieldsText(h.Type, fields); public != text && text != "" {
+				continue
 			}
 			out = append(out, h)
 		}

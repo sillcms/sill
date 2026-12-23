@@ -189,6 +189,10 @@ func main() {
 	mediaStore := media.NewStore(pool, mediaDriver, notifier, jobs)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
 	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents).WithModel(contentModel)
+	// Until this has run, public search leaves out entries with outdated text.
+	if err := contentStore.RefreshSearchText(ctx); err != nil {
+		slog.Warn("search text refresh", "event", "content.search_text_refresh_failed", "err", err)
+	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))

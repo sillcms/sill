@@ -62,6 +62,12 @@ func TestValuesOfEachKind(t *testing.T) {
 		{"textarea", Textarea("f"), `"a\nb"`, `"a\nb"`, false},
 		{"number", Number("f").Min(1).Max(5), `4.5`, `4.5`, false},
 		{"zero", Number("f"), `0`, `0`, false},
+		{"largest exact integer", Number("f"), `9007199254740992`, `9007199254740992`, false},
+		{"integer past the exact ones", Number("f"), `9007199254740993`, "F has more digits", true},
+		{"decimal with too many digits", Number("f"), `0.12345678901234567891`, "F has more digits", true},
+		{"number too small to keep", Number("f"), `1e-400`, "F has more digits", true},
+		{"number too large", Number("f"), `1e400`, "F must be a number", true},
+		{"decimal as it was sent", Number("f"), `19.90`, `19.90`, false},
 		{"number below the minimum", Number("f").Min(1), `0`, "F must be at least 1", true},
 		{"number above the maximum", Number("f").Max(5), `6`, "F must be at most 5", true},
 		{"number as text", Number("f"), `"4"`, "F must be a number", true},
@@ -145,6 +151,16 @@ func TestVisibleNeverFails(t *testing.T) {
 	}
 	if got, want := encode(t, typ.WithoutAdminOnly(seen)), `{"open":true,"seats":"many"}`; got != want {
 		t.Errorf("WithoutAdminOnly = %s, want %s", got, want)
+	}
+}
+
+// PostgreSQL writes a stored 1e3 as 1000, and the text must not depend on it.
+func TestSearchTextOfNumberIgnoresItsForm(t *testing.T) {
+	typ := typeWith(t, Number("seats").Searchable())
+	for _, sent := range []string{`1e3`, `1000`, `1000.0`} {
+		if public, _ := typ.SearchText(Values{"seats": json.RawMessage(sent)}); public != "1000" {
+			t.Errorf("SearchText of %s = %q, want 1000", sent, public)
+		}
 	}
 }
 

@@ -70,6 +70,8 @@ func TestBreaks(t *testing.T) {
 		{"required field renamed with Was", one(Text("a").Required()), one(Text("b").Required().Was("a")), ""},
 		{"renamed and changed", one(Text("a")), one(Number("b").Was("a")), `field "b" changed from text to number`},
 		{"Was dropped", one(Text("b").Was("a")), one(Text("b")), `no longer declares Was("a")`},
+		{"renamed onto another field", []Field{Text("a"), Text("b")}, one(Text("b").Was("a")), `field "b" takes the values of both "a" and "b"`},
+		{"two fields renamed to one", []Field{Text("a"), Text("b")}, one(Text("c").Was("a", "b")), `field "c" takes the values of both "a" and "b"`},
 		{"renamed again", one(Text("b").Was("a")), one(Text("c").Was("b", "a")), ""},
 		{"renamed again without the first key", one(Text("b").Was("a")), one(Text("c").Was("b")), `no longer declares Was("a")`},
 	} {

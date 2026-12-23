@@ -38,8 +38,9 @@ type ImportEntry struct {
 // not in this media library is imported without it, and dropped lists it as
 // type/lang/slug. An optional custom field that names a file or entry this site
 // does not have loses that link, and dropped lists it as type/lang/slug
-// fields.key. Each imported translation records its group's
-// source, as creating one does.
+// fields.key. Custom fields pass the checks of a save, so a translation whose
+// shared values are not its source's is refused. Each imported translation
+// records its group's source, as creating one does.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (dropped []string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
@@ -92,15 +93,18 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 		for _, what := range lost {
 			dropped = append(dropped, in.Type+"/"+in.Lang+"/"+in.Slug+what)
 		}
+	}
+	for i, e := range entries {
+		if e, err = s.finishImportTx(ctx, tx, e, ids); err != nil {
+			return nil, nil, fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, entries[i].Type, entries[i].Lang, entries[i].Slug, err)
+		}
+		entries[i] = e
 		if e.Status == "published" {
 			before := e
 			before.Status = "draft"
 			tags = append(tags, TagsForChange(before, e, false)...)
 			published = append(published, e)
 		}
-	}
-	if err := s.followSourcesTx(ctx, tx, entries); err != nil {
-		return nil, nil, fmt.Errorf("share fields between translations: %w", err)
 	}
 	// A group's source can come after its translations, so the source each
 	// imported translation starts from is recorded once all are in.
@@ -126,10 +130,11 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 	return entries, dropped, nil
 }
 
-// importEntryTx creates item with this id and names what it left out because
-// this site lacks it: "" for the cover and " fields.key" for a custom field.
-// gated is whether the site requires approval, which refuses a published
-// entry: an import cannot carry an approval.
+// importEntryTx creates item with this id, its custom fields still to pass
+// finishImportTx, and names what it left out because this site lacks it: ""
+// for the cover and " fields.key" for a custom field. gated is whether the site
+// requires approval, which refuses a published entry: an import cannot carry an
+// approval.
 func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, id uuid.UUID, item ImportEntry,
 	imported map[uuid.UUID]importedEntry, gated bool) (Entry, []string, error) {
 	in := item.Input
@@ -180,17 +185,13 @@ func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.
 	for _, key := range lost {
 		dropped = append(dropped, " fields."+key)
 	}
-	if err := s.resolveFieldsTx(ctx, tx, &in, fieldsBase{group: group, imported: true}); err != nil {
-		return Entry{}, nil, err
-	}
-	text, adminText := s.fieldsText(in.Type, in.fields)
 	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt, author_id, created_at, updated_at, scheduled_by, fields, fields_text, fields_admin_text)
+		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt, author_id, created_at, updated_at, scheduled_by, fields)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13, $14,
-			coalesce($15, now()), coalesce($16, now()), CASE WHEN $6 = 'scheduled' THEN $17::uuid END, $18, $19, $20)
+			coalesce($15, now()), coalesce($16, now()), CASE WHEN $6 = 'scheduled' THEN $17::uuid END, $18)
 		RETURNING `+EntryCols,
 		id, in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
-		in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, item.CreatedAt, item.UpdatedAt, item.ScheduledBy, in.fields, text, adminText))
+		in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, item.CreatedAt, item.UpdatedAt, item.ScheduledBy, in.Fields))
 	return e, dropped, mapErr(err)
 }

@@ -3,7 +3,9 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"math/big"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -170,12 +172,16 @@ func (f FieldDef) check(raw json.RawMessage) (json.RawMessage, error) {
 	}
 	var value any
 	var err error
+	number := false
 	problem := "must be text"
 	switch {
 	case f.Kind == KindNumber:
 		var n float64
 		problem, err = "must be a number", json.Unmarshal(raw, &n)
-		value = n
+		value, number = n, true
+		if err == nil && !keepsExactly(raw, n) {
+			return refuse("has more digits than a number field can keep exactly: use at most 15, or a text field")
+		}
 	case f.Kind == KindBoolean:
 		var b bool
 		problem, err = "must be true or false", json.Unmarshal(raw, &b)
@@ -203,11 +209,26 @@ func (f FieldDef) check(raw json.RawMessage) (json.RawMessage, error) {
 	if problem := valueProblem(f, value); problem != "" {
 		return refuse(problem)
 	}
+	if number {
+		return raw, nil
+	}
 	out, err := json.Marshal(value)
 	if err != nil {
 		return refuse("cannot be stored")
 	}
 	return out, nil
+}
+
+// keepsExactly reports whether raw is the number n stands for in JSON. Clients
+// that read numbers as float64, as JavaScript does, would send any other number
+// back changed.
+func keepsExactly(raw json.RawMessage, n float64) bool {
+	sent, ok := new(big.Rat).SetString(string(raw))
+	if !ok {
+		return false
+	}
+	read, ok := new(big.Rat).SetString(strconv.FormatFloat(n, 'g', -1, 64))
+	return ok && sent.Cmp(read) == 0
 }
 
 // canonicalIDs rewrites an id, or each id of a list, in the one form ids are
@@ -234,10 +255,8 @@ func canonicalIDs(value any) (any, error) {
 // not declare stay as they are stored, so a field that comes back to the code
 // finds its values again. The result still has to pass Resolve.
 func (t TypeDef) Merge(stored, changes Values) Values {
-	out := make(Values, len(stored)+len(changes))
-	for key, raw := range stored {
-		out[key] = raw
-	}
+	out := Values{}
+	maps.Copy(out, stored)
 	for _, f := range t.Fields {
 		raw, ok := f.stored(stored)
 		if change, changed := changes[f.Key]; changed {
@@ -345,7 +364,13 @@ func (f FieldDef) searchText(raw json.RawMessage) []string {
 	case KindBoolean, KindMedia, KindReference:
 		return nil
 	case KindNumber:
-		return []string{string(raw)}
+		// jsonb writes 1e3 as 1000, so the text comes from the value and is the
+		// same before and after storing.
+		var n float64
+		if json.Unmarshal(raw, &n) != nil {
+			return nil
+		}
+		return []string{formatNumber(n)}
 	}
 	list := textList(raw)
 	for i, value := range list {
@@ -419,7 +444,12 @@ func valueProblem(f FieldDef, value any) string {
 	return ""
 }
 
-func formatNumber(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
+func formatNumber(n float64) string {
+	if n == 0 {
+		return "0" // Not "-0".
+	}
+	return strconv.FormatFloat(n, 'f', -1, 64)
+}
 
 func listProblem(f FieldDef, list []string) string {
 	switch {

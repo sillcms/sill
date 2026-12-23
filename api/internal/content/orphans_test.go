@@ -74,3 +74,19 @@ func TestOrphanedFields(t *testing.T) {
 		t.Errorf("orphans after pruning = %+v, %v, want none, the working draft included", got, err)
 	}
 }
+
+func TestPruneClearsSearchText(t *testing.T) {
+	f := newFieldsFixture(t)
+	before := f.declaring(t, model.Text("venue").Searchable())
+	before.publish(t, before.create(t, event("pruned", "en", `{"venue":"Zanzibar"}`)))
+	if _, err := f.declaring(t).PruneOrphanedFields(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var text string
+	if err := f.pool.QueryRow(t.Context(), `SELECT fields_text FROM entries WHERE slug = 'pruned'`).Scan(&text); err != nil {
+		t.Fatal(err)
+	}
+	if text != "" {
+		t.Errorf("search text after pruning = %q, want none", text)
+	}
+}

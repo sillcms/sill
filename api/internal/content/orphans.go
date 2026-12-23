@@ -48,9 +48,13 @@ func (s *Store) orphanedFieldsTx(ctx context.Context, tx pgx.Tx) ([]OrphanedFiel
 
 // PruneOrphanedFields removes the values OrphanedFields lists from entries and
 // working drafts, and returns what it removed. Revisions keep theirs. No
-// response ever showed these values, so nothing public changes and the
-// entries' versions stay.
+// response shows these values, so nothing public changes and the entries'
+// versions stay.
 func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error) {
+	// Search text saved while a field was declared still holds its value.
+	if err := s.RefreshSearchText(ctx); err != nil {
+		return nil, err
+	}
 	var orphans []OrphanedField
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
