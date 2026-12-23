@@ -15,14 +15,15 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/publicapi"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
 	"gocms/api/openapi"
 )
 
 const (
-	publicAPIBasePath = "/api/public/v1"
-	publicAPILink     = `</api/public/v1/openapi.json>; rel="service-desc"`
+	publicAPIBasePath = publicapi.Prefix
+	publicAPILink     = `<` + publicapi.Prefix + `/openapi.json>; rel="service-desc"`
 )
 
 type publicTranslation struct {
@@ -71,16 +72,16 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		c.Set(fiber.HeaderLink, publicAPILink)
 		return c.Next()
 	})
-	get := func(path string, handler fiber.Handler, more ...fiber.Handler) {
+	get := func(route publicapi.Route, handler fiber.Handler, more ...fiber.Handler) {
 		rest := make([]any, len(more))
 		for i, h := range more {
 			rest[i] = h
 		}
-		api.Get(path, handler, rest...)
-		api.Head(path, handler, rest...)
+		api.Get(route.Path, handler, rest...)
+		api.Head(route.Path, handler, rest...)
 	}
 
-	get("/languages", func(c fiber.Ctx) error {
+	get(publicapi.LanguagesRoute, func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
 		if err != nil {
 			return err
@@ -88,7 +89,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, langs)
 	})
 	redirectList := newRedirectList(d.Redirects.List)
-	get("/redirects", limitBy(newRateLimiter(RedirectListRate), byClient(d), "too many redirect list requests, try again in a minute"), func(c fiber.Ctx) error {
+	get(publicapi.RedirectsRoute, limitBy(newRateLimiter(RedirectListRate), byClient(d), "too many redirect list requests, try again in a minute"), func(c fiber.Ctx) error {
 		body, err := redirectList.get(c.Context())
 		if err != nil {
 			return err
@@ -96,23 +97,23 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSONCharsetUTF8)
 		return c.Send(body)
 	})
-	get("/settings", func(c fiber.Ctx) error {
+	get(publicapi.SettingsRoute, func(c fiber.Ctx) error {
 		s, err := d.SiteSettings.Public(c.Context())
 		if err != nil {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, s)
 	})
-	get("/entries", func(c fiber.Ctx) error {
-		lang := c.Query("lang")
+	get(publicapi.EntriesRoute, func(c fiber.Ctx) error {
+		lang := publicapi.Query(c, publicapi.QueryLang)
 		if lang == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
 		}
-		limit, err := publicAPILimit(c)
+		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
 		if err != nil {
 			return err
 		}
-		cursor, err := publicAPICursor(c.Query("cursor"))
+		cursor, err := publicAPICursor(publicapi.Query(c, publicapi.QueryCursor))
 		if err != nil {
 			return err
 		}
@@ -123,9 +124,9 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, lang) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
-		typ := c.Query("type")
+		typ := publicapi.Query(c, publicapi.QueryType)
 		var resolve bool
-		switch c.Query("resolve_media") {
+		switch publicapi.Query(c, publicapi.QueryResolveMedia) {
 		case "", "false":
 		case "true":
 			resolve = true
@@ -158,8 +159,8 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more), "counts": counts})
 	})
-	get("/search", unlessFromSite(d, limitBy(newRateLimiter(d.PublicSearchRate), byClient(d), "too many searches, try again in a minute")), func(c fiber.Ctx) error {
-		query := strings.TrimSpace(c.Query("q"))
+	get(publicapi.SearchRoute, unlessFromSite(d, limitBy(newRateLimiter(d.PublicSearchRate), byClient(d), "too many searches, try again in a minute")), func(c fiber.Ctx) error {
+		query := strings.TrimSpace(publicapi.Query(c, publicapi.QueryQ))
 		if query == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "q is required")
 		}
@@ -174,11 +175,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !utf8.ValidString(query) || strings.ContainsRune(query, 0) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "q is not valid text")
 		}
-		lang := c.Query("lang")
+		lang := publicapi.Query(c, publicapi.QueryLang)
 		if lang == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
 		}
-		limit, err := publicSearchLimit(c)
+		limit, err := publicSearchLimit(publicapi.Query(c, publicapi.QueryLimit))
 		if err != nil {
 			return err
 		}
@@ -205,7 +206,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": data})
 	})
-	get("/entries/:type/:lang/:slug", func(c fiber.Ctx) error {
+	get(publicapi.EntryRoute, func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
 		if err != nil {
 			return err
@@ -228,11 +229,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		data := makePublicEntry(localized[0], translations, termList, langs, site)
 		return sendData(c, fiber.StatusOK, data)
 	})
-	get("/terms", func(c fiber.Ctx) error {
-		if c.Request().URI().QueryArgs().Has("offset") {
+	get(publicapi.TermsRoute, func(c fiber.Ctx) error {
+		if publicapi.HasQuery(c, publicapi.QueryOffset) {
 			return fiber.NewError(fiber.StatusBadRequest, "offset is not supported; use cursor")
 		}
-		lang := c.Query("lang")
+		lang := publicapi.Query(c, publicapi.QueryLang)
 		if lang == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
 		}
@@ -243,26 +244,26 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, lang) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
-		limit, err := publicAPILimit(c)
+		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
 		if err != nil {
 			return err
 		}
-		cursor, err := publicTermCursor(c.Query("cursor"))
+		cursor, err := publicTermCursor(publicapi.Query(c, publicapi.QueryCursor))
 		if err != nil {
 			return err
 		}
-		list, more, err := d.Terms.ListPublicKeyset(c.Context(), c.Query("taxonomy"), lang, limit, cursor)
+		list, more, err := d.Terms.ListPublicKeyset(c.Context(), publicapi.Query(c, publicapi.QueryTaxonomy), lang, limit, cursor)
 		if err != nil {
 			return err
 		}
 		return c.JSON(fiber.Map{"data": list, "next_cursor": nextTermCursor(list, more)})
 	})
-	get("/terms/:taxonomy/:lang/:slug/entries", func(c fiber.Ctx) error {
-		limit, err := publicAPILimit(c)
+	get(publicapi.TermEntriesRoute, func(c fiber.Ctx) error {
+		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
 		if err != nil {
 			return err
 		}
-		cursor, err := publicAPICursor(c.Query("cursor"))
+		cursor, err := publicAPICursor(publicapi.Query(c, publicapi.QueryCursor))
 		if err != nil {
 			return err
 		}
@@ -298,7 +299,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			"term": terms.CountedTerm{Term: term, Count: count}, "translations": translations,
 		})
 	})
-	get("/terms/:taxonomy/:lang/:slug", func(c fiber.Ctx) error {
+	get(publicapi.TermRoute, func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
 		if err != nil {
 			return err
@@ -312,7 +313,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, term)
 	})
-	get("/menus/:location/:lang", func(c fiber.Ctx) error {
+	get(publicapi.MenuRoute, func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
 		if err != nil {
 			return err
@@ -326,7 +327,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, menu)
 	})
-	get("/globals/:lang", func(c fiber.Ctx) error {
+	get(publicapi.GlobalsRoute, func(c fiber.Ctx) error {
 		values, found, err := d.Globals.Public(c.Context(), c.Params("lang"))
 		if err != nil {
 			return err
@@ -336,7 +337,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, values)
 	})
-	get("/openapi.json", func(c fiber.Ctx) error {
+	get(publicapi.OpenAPIRoute, func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")
 		return c.Send(openapi.Public)
 	})
@@ -360,8 +361,7 @@ func publicAPISiteURL(raw string) *url.URL {
 	return site
 }
 
-func publicAPILimit(c fiber.Ctx) (int, error) {
-	raw := c.Query("limit")
+func publicAPILimit(raw string) (int, error) {
 	if raw == "" {
 		return 50, nil
 	}
@@ -375,8 +375,7 @@ func publicAPILimit(c fiber.Ctx) (int, error) {
 	return limit, nil
 }
 
-func publicSearchLimit(c fiber.Ctx) (int, error) {
-	raw := c.Query("limit")
+func publicSearchLimit(raw string) (int, error) {
 	if raw == "" {
 		return 20, nil
 	}

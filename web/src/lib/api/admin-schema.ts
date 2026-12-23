@@ -790,7 +790,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a file
-         * @description Accepts JPEG, PNG, GIF, WebP, AVIF and PDF. The stored filename is a lowercase slug of the uploaded name with the extension of the detected type, e.g. Winter Soup (1).JPG becomes winter-soup-1.jpg.
+         * @description Accepts JPEG, PNG, GIF, WebP, AVIF and PDF. An AVIF carrying EXIF, XMP or other embedded MIME metadata is refused. The stored filename is a lowercase slug of the uploaded name with the extension of the detected type, e.g. Winter Soup (1).JPG becomes winter-soup-1.jpg.
          */
         post: operations["uploadMedia"];
         delete?: never;
@@ -894,7 +894,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Verify a signed upload and make it live */
+        /**
+         * Verify a signed upload and make it live
+         * @description Applies the same type, size and image validation as uploading through POST /api/v1/admin/media before making the media row live.
+         */
         post: operations["completeSignedUpload"];
         delete?: never;
         options?: never;
@@ -2319,7 +2322,7 @@ export interface paths {
         put?: never;
         /**
          * Import the content of a scanned WordPress export
-         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages, and applies the author rules below; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. When the import run is started by a browser session or an unscoped token, an author whose email already exists in Sill is linked to that account unchanged; every other author with a usable email address is created as a contributor without a usable password and listed in account_follow_up for a password reset. An author without a usable email address gets no account and is listed in account_follow_up to create or complete by hand. When it is started by a scoped personal token or an OAuth token, authors that no earlier import linked are not linked or created: their entries stay authorless and account_follow_up reports them as skipped. That decision is stored with the run, so a retry by another caller cannot widen it. An unfinished import from before Sill stored the decision creates no accounts when it is retried. A later import of the same site handles skipped authors again, under its own decision. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
          */
         post: operations["startWordPressImport"];
         delete?: never;
@@ -3972,7 +3975,10 @@ export interface paths {
         };
         /** Read the single sign-on provider and policy */
         get: operations["getOIDCPolicy"];
-        /** Replace the single sign-on policy */
+        /**
+         * Replace the single sign-on policy
+         * @description Replaces the single sign-on policy. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putOIDCPolicy"];
         post?: never;
         delete?: never;

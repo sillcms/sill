@@ -122,6 +122,24 @@ func TestPublicAPICacheCORSHeadersAndCredentialStripping(t *testing.T) {
 	}
 }
 
+func TestPublicAPIEntriesCanonicalQuerySharesOneCacheEntry(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), nil)
+
+	status, _, first := request(t, app, http.MethodGet, "/api/public/v1/entries?lang=en&limit=100&x=1", nil)
+	if status != http.StatusOK || !strings.Contains(string(first), `"upstream":1`) {
+		t.Fatalf("first response = %d %s", status, first)
+	}
+	status, _, second := request(t, app, http.MethodGet, "/api/public/v1/entries?x=2&limit=100&lang=en", nil)
+	if status != http.StatusOK || !strings.Contains(string(second), `"upstream":1`) || hits.Load() != 1 {
+		t.Fatalf("reordered response with ignored parameters = %d %s with %d upstream hits, want the first cache entry", status, second, hits.Load())
+	}
+	if !strings.Contains(string(first), `"query":"lang=en&limit=100"`) {
+		t.Fatalf("upstream query = %s, want only the endpoint's parameters in contract order", first)
+	}
+}
+
 func TestPublicAPIHeadMissFillsCache(t *testing.T) {
 	var hits atomic.Int64
 	var sawCredentials atomic.Bool
