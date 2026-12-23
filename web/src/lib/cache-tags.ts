@@ -64,10 +64,9 @@ export function shareImageCacheTags(entry: Pick<Entry, "seo"> & Partial<Pick<Ent
 
 // Term tags let renaming or deleting a term purge the entry pages showing it.
 export function entryCacheTags(
-  entry: Pick<Entry, "id" | "translation_group" | "lang"> & Partial<Pick<Entry, "body" | "cover">>,
+  entry: Pick<Entry, "id" | "translation_group" | "lang"> & Partial<Pick<Entry, "body" | "cover" | "seo">>,
   terms: Pick<Term, "id">[] = [],
 ): string[] {
-  const coverTag = entry.cover ? mediaTag(entry.cover.url) : "";
   return [
     `entry:${entry.id}`,
     `group:${entry.translation_group}`,
@@ -75,14 +74,15 @@ export function entryCacheTags(
     "site",
     ...terms.map((t) => `term:${t.id}`),
     ...mediaCacheTags(entry.body),
-    ...(coverTag ? [coverTag] : []),
+    ...coverCacheTags([entry]),
   ];
 }
 
-// List pages show each entry's cover, so a focal point or alt text edit to one
-// of those media items must purge the list.
-export function coverCacheTags(entries: Partial<Pick<Entry, "cover">>[]): string[] {
-  return [...new Set(entries.map((entry) => (entry.cover ? mediaTag(entry.cover.url) : "")).filter(Boolean))];
+// Pages show an entry's cover, and themes show its og_image where there is no
+// cover or in the cover's place, so replacing, editing or deleting either file
+// must purge the page.
+export function coverCacheTags(entries: Partial<Pick<Entry, "cover" | "seo">>[]): string[] {
+  return [...new Set(entries.flatMap((entry) => [entry.cover?.url, entry.seo?.og_image]).map((src) => mediaTag(src ?? "")).filter(Boolean))];
 }
 
 export function listCacheTags(type: string, lang: string): string[] {

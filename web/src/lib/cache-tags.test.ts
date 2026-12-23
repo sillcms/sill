@@ -75,6 +75,15 @@ test("coverCacheTags tags each listed cover so a focal point edit purges the lis
   expect(coverCacheTags([])).toEqual([]);
 });
 
+test("a share image is tagged on lists and on the entry's page, with or without a cover", () => {
+  const share = "123e4567-e89b-42d3-a456-426614174000";
+  const coverID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const cover = { id: coverID, url: `/media/2026/12/${coverID}.png`, mime: "image/png", alt: "" };
+  const seo = { og_image: `https://example.test/media/2026/12/${share}.png` };
+  expect(coverCacheTags([{ seo }, { seo, cover }, { seo: { og_image: "https://cdn.example.test/a.png" } }])).toEqual([`media:${share}`, `media:${coverID}`]);
+  expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en", seo })).toContain(`media:${share}`);
+});
+
 test("mediaCacheTags finds only the image fields page sections render", () => {
   const hero = "123e4567-e89b-42d3-a456-426614174000";
   const photo = "0f8fad5b-d9cb-469f-a165-70867728950e";

@@ -48,6 +48,7 @@ type publicEntry struct {
 	UpdatedAt        time.Time           `json:"updated_at"`
 	Translations     []publicTranslation `json:"translations"`
 	Terms            []terms.Summary     `json:"terms"`
+	OGImageVersion   string              `json:"og_image_version,omitempty"`
 }
 
 const publicSearchMaxQuery = 200
@@ -544,6 +545,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		UpdatedAt:        entry.UpdatedAt,
 		Translations:     publicTranslations,
 		Terms:            termList,
+		OGImageVersion:   entry.ShareImageVersion,
 	}
 }
 

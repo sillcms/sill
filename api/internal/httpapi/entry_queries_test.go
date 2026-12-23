@@ -30,19 +30,20 @@ func (q *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.T
 
 func (q *queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-type mediaQueryCounter struct{ n atomic.Int64 }
+type mediaTextQueryCounter struct{ n atomic.Int64 }
 
-// mediaTableRef matches a read of the media tables, not columns such as cover_media_id.
-var mediaTableRef = regexp.MustCompile(`(?i)\b(from|join)\s+media(_translations)?\b`)
+// mediaTextQuery matches the batch read resolveEntryMedia runs. The share
+// image version is a subquery inside the one entries query, not this read.
+var mediaTextQuery = regexp.MustCompile(`(?i)\bstorage_key\s*,\s*coalesce\s*\(\s*mt\.alt`)
 
-func (q *mediaQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if mediaTableRef.MatchString(data.SQL) {
+func (q *mediaTextQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if mediaTextQuery.MatchString(data.SQL) {
 		q.n.Add(1)
 	}
 	return ctx
 }
 
-func (q *mediaQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (q *mediaTextQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestPublicEntryListsDoNotResolveMediaText(t *testing.T) {
 	_, pool := testApp(t)
@@ -68,7 +69,7 @@ func TestPublicEntryListsDoNotResolveMediaText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse pool config: %v", err)
 	}
-	counter := &mediaQueryCounter{}
+	counter := &mediaTextQueryCounter{}
 	cfg.ConnConfig.Tracer = counter
 	traced, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
@@ -87,19 +88,22 @@ func TestPublicEntryListsDoNotResolveMediaText(t *testing.T) {
 		SiteURL:   "https://example.test",
 	})
 
-	paths := []string{
-		"/api/public/v1/entries?lang=" + lang,
-		"/api/public/v1/terms/tag/" + lang + "/listed-media/entries",
-	}
-	for _, path := range paths {
-		token := ""
+	for _, tc := range []struct {
+		path string
+		want int64
+	}{
+		{"/api/public/v1/entries?lang=" + lang, 0},
+		{"/api/public/v1/terms/tag/" + lang + "/listed-media/entries", 0},
+		// The positive control proves the tracer still catches the batch read.
+		{"/api/public/v1/entries?resolve_media=true&lang=" + lang, 1},
+	} {
 		counter.n.Store(0)
-		status, raw := apiRequest(t, app, http.MethodGet, path, token, nil)
+		status, raw := apiRequest(t, app, http.MethodGet, tc.path, "", nil)
 		if status != http.StatusOK {
-			t.Fatalf("%s status = %d, body %s", path, status, raw)
+			t.Fatalf("%s status = %d, body %s", tc.path, status, raw)
 		}
-		if got := counter.n.Load(); got != 0 {
-			t.Fatalf("%s media text queries = %d, want 0", path, got)
+		if got := counter.n.Load(); got != tc.want {
+			t.Fatalf("%s media text queries = %d, want %d", tc.path, got, tc.want)
 		}
 	}
 }
