@@ -31,14 +31,20 @@ func (SweepDeletedArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
+// DiscardedJobRetention turns off River's own cleanup of discarded jobs: it
+// cannot tell a delete whose file is still public from any other job. The sweep
+// removes the other kinds after discardedJobMaxAge instead.
+const DiscardedJobRetention time.Duration = -1
+
+const discardedJobMaxAge = 7 * 24 * time.Hour
+
 // deletedSweepBatch is how many jobs one transaction of a sweep revives.
 const deletedSweepBatch = 1000
 
 // DeletedSweepWorker queues discarded purge_deleted_media jobs again. River
 // discards one after its last attempt, but the file it should remove stays
-// publicly readable until the object is gone. Every sweep revives all of them,
-// well inside the seven days River keeps a discarded job, and every failed
-// attempt starts that time over, so no object delete is ever dropped.
+// publicly readable until the object is gone. Discarded deletes never expire, so
+// one that no sweep reaches for weeks is still revived by the next.
 type DeletedSweepWorker struct {
 	river.WorkerDefaults[SweepDeletedArgs]
 	pool *pgxpool.Pool
@@ -58,6 +64,10 @@ func (w *DeletedSweepWorker) Work(ctx context.Context, _ *river.Job[SweepDeleted
 	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
 	if err != nil {
 		return err
+	}
+	if _, err := w.pool.Exec(ctx, `DELETE FROM river_job WHERE state = 'discarded' AND kind <> $1 AND finalized_at < $2`,
+		PurgeDeletedArgs{}.Kind(), time.Now().Add(-discardedJobMaxAge)); err != nil {
+		return fmt.Errorf("remove old discarded jobs: %w", err)
 	}
 	// Jobs discarded after the start failed again during this sweep. Leaving
 	// them to the next one ends the run while the storage is still down.

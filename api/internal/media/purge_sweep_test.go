@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -158,5 +159,62 @@ func TestSweepRevivesEveryDiscardedDeleteInOneRun(t *testing.T) {
 	}
 	if left != 0 {
 		t.Fatalf("discarded deletes after one sweep = %d, want 0", left)
+	}
+}
+
+func TestSweepKeepsOldDeletesAndRemovesOtherOldDiscardedJobs(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	workers := river.NewWorkers()
+	river.AddWorker(workers, NewDeletedSweepWorker(pool))
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
+		Queues:  map[string]river.QueueConfig{SweepDeletedArgs{}.InsertOpts().Queue: {MaxWorkers: 1}},
+		Workers: workers, Logger: slog.New(slog.DiscardHandler),
+		DiscardedJobRetentionPeriod: DiscardedJobRetention,
+	})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO river_job (kind, args, queue, state, attempt, max_attempts, finalized_at) VALUES
+		($1, '{}', 'unworked', 'discarded', 25, 25, now() - interval '30 days'),
+		('other_old', '{}', 'unworked', 'discarded', 25, 25, now() - interval '8 days'),
+		('other_recent', '{}', 'unworked', 'discarded', 25, 25, now() - interval '6 days')`,
+		PurgeDeletedArgs{}.Kind()); err != nil {
+		t.Fatal(err)
+	}
+	done, cancel := jobs.Subscribe(river.EventKindJobCompleted, river.EventKindJobFailed)
+	defer cancel()
+	if err := jobs.Start(ctx); err != nil {
+		t.Fatalf("start river: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := jobs.Stop(stopCtx); err != nil {
+			t.Errorf("stop river: %v", err)
+		}
+	})
+	if _, err := jobs.Insert(ctx, SweepDeletedArgs{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-done:
+		if event.Kind != river.EventKindJobCompleted {
+			t.Fatalf("sweep failed: %v", event.Job.Errors)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the sweep did not finish")
+	}
+	rows, err := pool.Query(ctx, `SELECT kind || ' ' || state FROM river_job WHERE queue = 'unworked' ORDER BY kind`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"other_recent discarded", PurgeDeletedArgs{}.Kind() + " available"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("jobs after the sweep = %q, want %q", got, want)
 	}
 }

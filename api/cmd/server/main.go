@@ -169,7 +169,8 @@ func main() {
 			importer.Queue:     {MaxWorkers: 1},
 			backups.Queue:      {MaxWorkers: 1},
 		},
-		Workers: workers,
+		Workers:                     workers,
+		DiscardedJobRetentionPeriod: media.DiscardedJobRetention,
 	})
 	if err != nil {
 		fatal("river", err)
