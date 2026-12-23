@@ -152,19 +152,28 @@ func ValidateWXR(r io.Reader, maxBytes int64) (SourceInfo, error) {
 // URL falls back to its content hash.
 func sourceRefFor(info SourceInfo, sha256hex string) string {
 	for _, raw := range []string{info.SiteURL, info.ChannelLink} {
-		u, err := url.Parse(strings.TrimSpace(raw))
-		if err != nil || u.Host == "" || u.User != nil ||
-			(u.Scheme != "http" && u.Scheme != "https") {
-			continue
+		if ref := canonicalSiteURL(raw); ref != "" {
+			return ref
 		}
-		u.Scheme = strings.ToLower(u.Scheme)
-		u.Host = strings.ToLower(u.Host)
-		u.RawQuery = ""
-		u.Fragment = ""
-		u.Path = strings.TrimRight(u.Path, "/")
-		return u.String()
 	}
 	return "wxr-sha256:" + sha256hex
+}
+
+// canonicalSiteURL normalizes a site address to the key form every import
+// source agrees on, so the same WordPress site scanned from its export file
+// or its database lands on one set of object identities.
+func canonicalSiteURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil ||
+		(u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	u.RawQuery = ""
+	u.Fragment = ""
+	u.Path = strings.TrimRight(u.Path, "/")
+	return u.String()
 }
 
 func isWP(ns string) bool { return strings.HasPrefix(ns, "http://wordpress.org/export/") }
@@ -395,19 +404,19 @@ func (p *wxrParser) readChild(state *scanState, se xml.StartElement) ([]ObjectId
 		if err != nil {
 			return nil, err
 		}
-		return state.processTermDef(flat, "category", "category_nicename"), nil
+		return state.processTermDefinition(wxrTermDefinition{legacy: "category", flat: flat}), nil
 	case se.Name.Local == "tag" && isWP(se.Name.Space):
 		flat, err := p.readFlat()
 		if err != nil {
 			return nil, err
 		}
-		return state.processTermDef(flat, "post_tag", "tag_slug"), nil
+		return state.processTermDefinition(wxrTermDefinition{legacy: "tag", flat: flat}), nil
 	case se.Name.Local == "term" && isWP(se.Name.Space):
 		flat, err := p.readFlat()
 		if err != nil {
 			return nil, err
 		}
-		return state.processWXRTerm(flat), nil
+		return state.processTermDefinition(wxrTermDefinition{flat: flat}), nil
 	default:
 		// Channel metadata (title, link, base URLs, wxr_version) was already
 		// read by the validation pass; the scan only needs to consume it.
@@ -609,6 +618,20 @@ func termIdentity(taxonomy, id, slug string) []ObjectIdentity {
 		return nil
 	}
 	return []ObjectIdentity{{Kind: "term", SourceID: taxonomy + ":" + sourceID}}
+}
+
+// processTermDefinition applies one normalized term definition to the scan.
+// WXR legacy category and tag elements use different field names for the same
+// shape; every source normalizes them to wxrTermDefinition before this point.
+func (s *scanState) processTermDefinition(def wxrTermDefinition) []ObjectIdentity {
+	switch def.legacy {
+	case "category":
+		return s.processTermDef(def.flat, "category", "category_nicename")
+	case "tag":
+		return s.processTermDef(def.flat, "post_tag", "tag_slug")
+	default:
+		return s.processWXRTerm(def.flat)
+	}
 }
 
 func (s *scanState) processTermDef(flat map[string]string, taxonomy, slugField string) []ObjectIdentity {

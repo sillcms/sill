@@ -13,7 +13,7 @@ description: >-
 
 Take the migration in this order: export the source data, scan it, read the scan report, import the content, port the theme, map plugin behavior, then verify the site and its old addresses. Do not reorder the scan and import: the scan is the dry run that shows what the import can represent before it writes.
 
-This skill covers the WXR route. Direct WordPress database access is a separate unmerged importer source tracked in [#473](https://github.com/sillcms/sill/issues/473), so do not ask for or use WordPress database credentials.
+This skill covers both sources: the WXR export file, and scanning the WordPress MySQL database directly with the `sill wordpress scan` CLI command. Both feed the same scan, import, checkpoint and redirect pipeline, so every step after the scan is identical. Choose the database route when the WordPress database is reachable from the machine the CLI runs on; choose the WXR route when it is not, or when the export file already exists. Comments and custom post types are counted by either scan but not imported yet.
 
 ## Secret boundaries
 
@@ -44,7 +44,26 @@ Name the destination Sill instance before you write anything, and rehearse the w
 - When the destination already holds content, take a backup with [Backups](../../docs/guides/backups.md) before step 4.
 - Stop for the owner's go-ahead before any write to a production instance.
 
-## 1. Export the WordPress data
+## 1. Read the WordPress data
+
+### The database route
+
+When the WordPress MySQL or MariaDB database is reachable from the machine that runs the `sill` CLI (the same machine and checkout as the Sill server, because the scan artifact is written to the server's `EXPORT_DIR` and the scan job runs on the server), scan the database directly:
+
+```sh
+export WORDPRESS_DATABASE_URL='user:password@tcp(host:3306)/wordpress'
+(cd api && go run ./cmd/sill wordpress scan --table-prefix wp_)
+```
+
+- `WORDPRESS_DATABASE_URL` is a MySQL DSN in the go-sql-driver form. Pass it through the deployment's secret mechanism as an environment variable: never as a command argument, where the process list would show it, and never in a file inside the repository. The address and password never reach a log line, the scan run row or the stored snapshot.
+- Use a database user with only the `SELECT` privilege. The reader opens one read-only transaction with a consistent snapshot and never writes.
+- `--table-prefix` defaults to `wp_`; letters, numbers and underscores only.
+- The command prints the scan run's id as `RUN_ID` and waits for the server to finish the scan. The scan counts posts, pages, terms, authors, media, menus and the comments and custom post types it does not import, exactly like the WXR scan, and writes no content. Everything after the scan — reading the report, starting the import, retries — is the shared pipeline in steps 3 and 4, and `sill wordpress import <scan-run-id>` starts the import without the admin API (add `--create-accounts` for the same author account creation a browser session starts).
+- The database's `permalink_structure` option is what post and page addresses are derived from; the scan report's `permalinks.objects` rows are the mapping to check, as in the WXR route.
+
+When the database is not reachable, export the files instead:
+
+### The WXR route
 
 On the WordPress server, export one complete WXR file. Do not pass WP-CLI's `--skip_comments`, `--skip_authors` or `--skip_terms`: the scan must count comments, authors, terms and navigation even when a later slice cannot import them. WP-CLI splits files at 15 MB by default, while the scan accepts one upload of at most 64 MiB, so ask for one unlimited stream:
 
@@ -67,9 +86,9 @@ Both files are made on the WordPress server, but the scan upload and the CLI rea
 
 WXR does not contain attachment files themselves, only attachment records and URLs. It also does not contain WordPress settings, widgets, plugin configuration or password hashes.
 
-## 2. Run the scan
+## 2. Run the scan (WXR route only)
 
-Upload the WXR file as multipart field `file` to `POST /api/v1/admin/imports/wordpress/wxr`:
+With the database route the CLI has already queued and waited for the scan; continue at step 3. With the WXR route, upload the WXR file as multipart field `file` to `POST /api/v1/admin/imports/wordpress/wxr`:
 
 ```sh
 curl -sS -X POST \

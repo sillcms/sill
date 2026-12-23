@@ -1,0 +1,289 @@
+package importer
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/logging"
+	"gocms/api/internal/testdb"
+)
+
+func TestWordPressTableNamesValidation(t *testing.T) {
+	for _, prefix := range []string{"wp_", "wp2_", "a", "WP_Site_9"} {
+		if _, err := wordpressTableNames(prefix); err != nil {
+			t.Errorf("prefix %q: %v, want accepted", prefix, err)
+		}
+	}
+	for _, prefix := range []string{"", "wp-;", "wp`;DROP", "wp x", "wp.x", "x\"y", "wp*`", "é"} {
+		if _, err := wordpressTableNames(prefix); err == nil {
+			t.Errorf("prefix %q accepted, want rejected before it reaches SQL", prefix)
+		}
+	}
+}
+
+func TestSnapshotWordPressDatabaseValidatesInputBeforeConnecting(t *testing.T) {
+	dsn := logging.Secret("user:pass@tcp(127.0.0.1:1)/wordpress")
+	if _, err := SnapshotWordPressDatabase(t.Context(), dsn, "bad`prefix"); err == nil ||
+		!strings.Contains(err.Error(), "table prefix") {
+		t.Fatalf("bad prefix err = %v, want a table prefix validation error", err)
+	}
+	if _, err := SnapshotWordPressDatabase(t.Context(), "", "wp_"); err == nil ||
+		!strings.Contains(err.Error(), "WORDPRESS_DATABASE_URL") {
+		t.Fatalf("empty dsn err = %v, want a WORDPRESS_DATABASE_URL validation error", err)
+	}
+	if _, err := SnapshotWordPressDatabase(t.Context(), logging.Secret("not a dsn at all"), "wp_"); err == nil ||
+		!strings.Contains(err.Error(), "WORDPRESS_DATABASE_URL") {
+		t.Fatalf("malformed dsn err = %v, want a WORDPRESS_DATABASE_URL validation error", err)
+	}
+}
+
+func TestSnapshotWordPressDatabaseErrorsCarryNoSecretMaterial(t *testing.T) {
+	// Nothing listens on port 1, so the dial fails fast. The password, the
+	// user name and the host are all secret material: the error an operator
+	// sees must name none of them.
+	dsn := logging.Secret("secretuser:secretpass@tcp(127.0.0.1:1)/secretdb")
+	_, err := SnapshotWordPressDatabase(t.Context(), dsn, "wp_")
+	if err == nil {
+		t.Fatal("snapshot against a closed port must fail")
+	}
+	msg := err.Error()
+	for _, leak := range []string{"secretuser", "secretpass", "secretdb", "127.0.0.1"} {
+		if strings.Contains(msg, leak) {
+			t.Errorf("error %q leaks %q", msg, leak)
+		}
+	}
+}
+
+func testSnapshotDocument() DatabaseSnapshot {
+	snapshot := DatabaseSnapshot{SiteURL: "https://wp.example.com"}
+	snapshot.document.authors = append(snapshot.document.authors, map[string]string{
+		"author_id": "1", "author_login": "admin", "author_email": "admin@example.com", "author_display_name": "Admin User",
+	})
+	snapshot.document.terms = append(snapshot.document.terms, wxrTermDefinition{flat: map[string]string{
+		"term_id": "11", "term_taxonomy": "category", "term_slug": "news", "term_name": "News",
+	}})
+	item := wxrItem{
+		fields: map[string]string{
+			"post_id": "101", "post_type": "post", "status": "publish", "title": "Hello World",
+			"post_name": "hello-world", "post_date": "2024-01-08 10:00:00", "post_date_gmt": "2024-01-08 10:00:00",
+			"post_modified_gmt": "2024-01-08 10:00:00", "post_parent": "0", "menu_order": "0",
+			"link": "https://wp.example.com/2024/01/hello-world/", "creator": "admin", "post_author": "1",
+		},
+		content: "<p>A plain post body.</p>",
+		meta:    map[string]string{"_edit_last": "1"},
+		terms:   []wxrTermRef{{Domain: "category", Nicename: "news", Name: "News"}},
+	}
+	item.comments = append(item.comments, map[string]string{"comment_id": "1001"})
+	snapshot.document.items = append(snapshot.document.items, item)
+	return snapshot
+}
+
+func TestDatabaseSnapshotRoundTrip(t *testing.T) {
+	snapshot := testSnapshotDocument()
+	data, err := encodeDatabaseSnapshot(snapshot)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	if strings.Contains(string(data), "secretpass") {
+		t.Fatal("artifact must never carry connection material")
+	}
+	back, err := decodeDatabaseSnapshot(strings.NewReader(string(data)))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if back.SiteURL != snapshot.SiteURL {
+		t.Fatalf("site url = %q", back.SiteURL)
+	}
+	if len(back.document.items) != 1 || len(back.document.authors) != 1 || len(back.document.terms) != 1 {
+		t.Fatalf("document sizes = %d items %d authors %d terms", len(back.document.items), len(back.document.authors), len(back.document.terms))
+	}
+	item := back.document.items[0]
+	if item.fields["post_id"] != "101" || item.content != "<p>A plain post body.</p>" ||
+		item.meta["_edit_last"] != "1" || len(item.terms) != 1 || len(item.comments) != 1 {
+		t.Fatalf("round-tripped item = %+v", item)
+	}
+	if _, err := decodeDatabaseSnapshot(strings.NewReader(`{"version":99}`)); err == nil {
+		t.Fatal("a snapshot of another version must be rejected")
+	}
+	if _, err := decodeDatabaseSnapshot(strings.NewReader(`not json`)); err == nil {
+		t.Fatal("a corrupt snapshot must be rejected")
+	}
+}
+
+func TestScanDatabaseDocumentResumeDoesNotDoubleCount(t *testing.T) {
+	snapshot := testSnapshotDocument()
+	full := &scanState{}
+	if err := scanDatabaseDocument(t.Context(), snapshot.document, 0, full, nil); err != nil {
+		t.Fatalf("full scan: %v", err)
+	}
+	// Scan one object, stop, resume from that position: the counts must be
+	// the same as a single pass. The resume position counts document objects,
+	// and the document here is author, term, item.
+	first := &scanState{}
+	var objects []ObjectIdentity
+	positions := 0
+	err := scanDatabaseDocument(t.Context(), snapshot.document, 0, first, func(o []ObjectIdentity, pos int64) error {
+		objects = append(objects, o...)
+		positions++
+		if positions == 1 {
+			return errStopTestScan
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("scan must stop when the checkpoint writer fails")
+	}
+	resumed := &scanState{}
+	*resumed = *first
+	if err := scanDatabaseDocument(t.Context(), snapshot.document, 1, resumed, nil); err != nil {
+		t.Fatalf("resumed scan: %v", err)
+	}
+	if resumed.Items != full.Items || resumed.Posts != full.Posts || resumed.Comments != full.Comments ||
+		len(resumed.Authors) != len(full.Authors) || len(resumed.Categories) != len(full.Categories) {
+		t.Fatalf("resumed counts = %+v, want the single-pass counts %+v", resumed, full)
+	}
+}
+
+var errStopTestScan = errTestStop{}
+
+type errTestStop struct{}
+
+func (errTestStop) Error() string { return "stop test scan" }
+
+func TestCreateDatabaseScanWritesNoContent(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	before := contentTables(t, pool)
+
+	run, err := s.CreateDatabaseScan(t.Context(), userID, testSnapshotDocument())
+	if err != nil {
+		t.Fatalf("CreateDatabaseScan: %v", err)
+	}
+	if run.Status != "queued" || run.Mode != "scan" || run.Source != "database" {
+		t.Fatalf("run = %+v, want a queued database scan", run)
+	}
+	if run.SourceRef != "https://wp.example.com" {
+		t.Fatalf("source ref = %q, want the site's canonical URL", run.SourceRef)
+	}
+	if run.Filename != "wordpress-database.json" {
+		t.Fatalf("filename = %q", run.Filename)
+	}
+	if len(run.SHA256) != 64 || run.SizeBytes == 0 {
+		t.Fatalf("sha256 %q size %d", run.SHA256, run.SizeBytes)
+	}
+	if _, err := driver.Open(t.Context(), KeyPrefix+"/"+run.ID.String()+".json"); err != nil {
+		t.Fatalf("stored snapshot artifact: %v", err)
+	}
+	for table, want := range before {
+		if got := tableCount(t, pool, table); got != want {
+			t.Errorf("%s rows = %d, want unchanged %d", table, got, want)
+		}
+	}
+}
+
+func TestWorkerScansDatabaseSnapshotToSameReportShape(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	run, err := s.CreateDatabaseScan(t.Context(), userID, testSnapshotDocument())
+	if err != nil {
+		t.Fatalf("CreateDatabaseScan: %v", err)
+	}
+	if err := runScanJob(t, pool, driver, run); err != nil {
+		t.Fatalf("scan job: %v", err)
+	}
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Status != "scanned" || got.Report == nil {
+		t.Fatalf("run = %q report %v", got.Status, got.Report)
+	}
+	r := got.Report
+	if r.Posts != 1 || r.Pages != 0 || r.Comments != 1 || r.Categories != 1 || r.Authors != 1 {
+		t.Fatalf("report = %+v", r)
+	}
+	if len(r.Permalinks.Objects) == 0 {
+		t.Fatal("scan report has no permalink mappings")
+	}
+	var postMapping *PermalinkMapping
+	for i := range r.Permalinks.Objects {
+		if r.Permalinks.Objects[i].Kind == "post" {
+			postMapping = &r.Permalinks.Objects[i]
+		}
+	}
+	if postMapping == nil || postMapping.SourcePath != "/2024/01/hello-world/" {
+		t.Fatalf("post permalink mapping = %+v", postMapping)
+	}
+	// The identity rows are the ones an import hydrates from: post, author,
+	// term and the comment counted but left behind.
+	rows, err := pool.Query(t.Context(), `SELECT kind, source_id FROM wordpress_import_map ORDER BY 1, 2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seen := map[string]int{}
+	for rows.Next() {
+		var kind, sourceID string
+		if err := rows.Scan(&kind, &sourceID); err != nil {
+			t.Fatal(err)
+		}
+		seen[kind]++
+	}
+	for kind, want := range map[string]int{"post": 1, "author": 1, "term": 1, "comment": 1} {
+		if seen[kind] != want {
+			t.Errorf("%s identities = %d, want %d (all kinds %+v)", kind, seen[kind], want, seen)
+		}
+	}
+}
+
+func TestDatabaseScanRunRetryResumesWithoutDuplication(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	run, err := s.CreateDatabaseScan(t.Context(), userID, testSnapshotDocument())
+	if err != nil {
+		t.Fatalf("CreateDatabaseScan: %v", err)
+	}
+	// Seed the state an interrupted scan leaves: the first object committed
+	// with its checkpoint, the run still unfinished.
+	w := NewWorker(pool, driver)
+	w.checkpointEvery = 1
+	state := &scanState{}
+	objects := state.processAuthor(testSnapshotDocument().document.authors[0])
+	state.Elements = 1
+	if err := w.saveCheckpoint(t.Context(), run.ID, "https://wp.example.com", state, objects, 1); err != nil {
+		t.Fatalf("seed checkpoint: %v", err)
+	}
+	job := &river.Job[RunArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 2, MaxAttempts: MaxAttempts},
+		Args:   RunArgs{RunID: run.ID},
+	}
+	if err := w.Work(t.Context(), job); err != nil {
+		t.Fatalf("resumed scan job: %v", err)
+	}
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Status != "scanned" || got.Report == nil {
+		t.Fatalf("run = %q", got.Status)
+	}
+	if got.Report.Posts != 1 || got.Report.Comments != 1 {
+		t.Fatalf("resumed report = %+v, want the same counts as a fresh scan", got.Report)
+	}
+	rows, err := pool.Query(t.Context(), `SELECT kind, source_id, count(*) FROM wordpress_import_map GROUP BY 1, 2 HAVING count(*) > 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, sourceID string
+		var n int
+		if err := rows.Scan(&kind, &sourceID, &n); err != nil {
+			t.Fatal(err)
+		}
+		t.Errorf("identity %s/%s has %d rows after resume, want 1", kind, sourceID, n)
+	}
+}

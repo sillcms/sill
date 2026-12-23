@@ -135,14 +135,14 @@ type executeState struct {
 }
 
 func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) error {
-	var storageKey, sourceRef string
+	var storageKey, sourceRef, source string
 	var createAccounts bool
 	var scanRunID, createdBy *uuid.UUID
 	err := w.pool.QueryRow(ctx, `UPDATE wordpress_import_runs
 		SET status = 'running', started_at = coalesce(started_at, now()), error = ''
 		WHERE id = $1 AND mode = 'import' AND status <> 'succeeded'
-		RETURNING storage_key, source_ref, scan_run_id, created_by, create_accounts`, job.Args.RunID).
-		Scan(&storageKey, &sourceRef, &scanRunID, &createdBy, &createAccounts)
+		RETURNING storage_key, source_ref, scan_run_id, created_by, create_accounts, source`, job.Args.RunID).
+		Scan(&storageKey, &sourceRef, &scanRunID, &createdBy, &createAccounts, &source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -154,7 +154,7 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not open the uploaded file", err})
 	}
-	doc, parseErr := parseWXRImportDocument(file)
+	doc, parseErr := parseImportDocument(source, file)
 	_ = file.Close()
 	if parseErr != nil {
 		return w.fail(ctx, job, stageError{"could not parse the export file", parseErr})
@@ -365,6 +365,26 @@ func (w *ExecuteWorker) fail(ctx context.Context, job *river.Job[ExecuteArgs], e
 	}
 	notifyImport(context.WithoutCancel(ctx), w.pool, job.Args.RunID, "failed")
 	return err
+}
+
+// parseImportDocument reads the run's stored artifact into the one document
+// shape the importer consumes. A database-source artifact is the normalized
+// snapshot the CLI wrote; it carries the same fields a WXR parse produces, so
+// everything downstream of this point is one pipeline.
+func parseImportDocument(source string, r io.Reader) (wxrImportDocument, error) {
+	if source != "database" {
+		return parseWXRImportDocument(r)
+	}
+	snapshot, err := decodeDatabaseSnapshot(r)
+	if err != nil {
+		return wxrImportDocument{}, err
+	}
+	doc := snapshot.document
+	for i := range doc.items {
+		doc.items[i].meta = importMeta(doc.items[i].meta)
+		doc.items[i].comments = nil
+	}
+	return doc, nil
 }
 
 // parseWXRImportDocument keeps the object representations the import needs.
