@@ -27,9 +27,11 @@ func ActiveUserTx(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (*User, error) 
 }
 
 // lockUserTx locks the user row and returns the user with the rights they have
-// until the caller's change, or nil when they are gone or deactivated.
+// until the caller's change, or nil when they are gone or deactivated. The lock
+// waits for a sign-in or a credential being issued, which take a share lock, but
+// not for a row that only names the user, so their own saves cannot hold it up.
 func lockUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*User, error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, id); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
 		return nil, err
 	}
 	return ActiveUserTx(ctx, tx, &id)

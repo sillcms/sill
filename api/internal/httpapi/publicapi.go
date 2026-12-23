@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -110,7 +109,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if lang == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
 		}
-		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
+		limit, err := publicAPILimit(c, publicapi.EntriesRoute)
 		if err != nil {
 			return err
 		}
@@ -126,6 +125,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
 		typ := publicapi.Query(c, publicapi.QueryType)
+		if typ != "" && !content.ValidType(typ) {
+			// The empty list is the same for every unknown type, so no cache keeps
+			// a copy for each.
+			c.Set(fiber.HeaderCacheControl, "no-store")
+		}
 		var resolve bool
 		switch publicapi.Query(c, publicapi.QueryResolveMedia) {
 		case "", "false":
@@ -180,7 +184,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if lang == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
 		}
-		limit, err := publicSearchLimit(publicapi.Query(c, publicapi.QueryLimit))
+		limit, err := publicAPILimit(c, publicapi.SearchRoute)
 		if err != nil {
 			return err
 		}
@@ -245,7 +249,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, lang) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
-		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
+		limit, err := publicAPILimit(c, publicapi.TermsRoute)
 		if err != nil {
 			return err
 		}
@@ -260,7 +264,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return c.JSON(fiber.Map{"data": list, "next_cursor": nextTermCursor(list, more)})
 	})
 	get(publicapi.TermEntriesRoute, func(c fiber.Ctx) error {
-		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
+		limit, err := publicAPILimit(c, publicapi.TermEntriesRoute)
 		if err != nil {
 			return err
 		}
@@ -362,29 +366,13 @@ func publicAPISiteURL(raw string) *url.URL {
 	return site
 }
 
-func publicAPILimit(raw string) (int, error) {
-	if raw == "" {
-		return 50, nil
-	}
-	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 {
+// publicAPILimit reads the limit parameter of route.
+func publicAPILimit(c fiber.Ctx, route publicapi.Route) (int, error) {
+	limit, ok := route.Limit(publicapi.Query(c, publicapi.QueryLimit))
+	if !ok {
 		return 0, fiber.NewError(fiber.StatusUnprocessableEntity, "limit must be a positive integer")
-	}
-	if limit > 100 {
-		limit = 100
 	}
 	return limit, nil
-}
-
-func publicSearchLimit(raw string) (int, error) {
-	if raw == "" {
-		return 20, nil
-	}
-	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 {
-		return 0, fiber.NewError(fiber.StatusUnprocessableEntity, "limit must be a positive integer")
-	}
-	return min(limit, 50), nil
 }
 
 func publicAPICursor(raw string) (*content.PublishedCursor, error) {

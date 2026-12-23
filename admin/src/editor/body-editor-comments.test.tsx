@@ -24,6 +24,8 @@ test('clicking a comment mark selects its thread', async () => {
     root.render(
       <BodyEditor
         initial={[paragraph]}
+        language={{ code: 'en', direction: 'ltr' }}
+        defaultLanguage={{ code: 'en', direction: 'ltr' }}
         onChange={() => {}}
         labelledBy="l"
         marks={[{ id: 'thread-1', anchor: { block_id: 'b1', quote: 'first', start: 4, end: 9 } }]}

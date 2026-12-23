@@ -1,0 +1,14 @@
+---
+import { editable } from "../lib/editable";
+import type { SectionButton } from "../lib/sections";
+
+interface Props {
+  actions: SectionButton[];
+}
+const { actions } = Astro.props;
+---
+{actions.length > 0 && (
+  <p class="cms-section-actions">
+    {actions.map((action, index) => <a class={index === 0 ? "cms-button" : "cms-button cms-button-secondary"} href={action.href} {...editable(`buttons.${action.index}.text`)}>{action.text}</a>)}
+  </p>
+)}

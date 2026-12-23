@@ -121,6 +121,22 @@ export function sectionLabel(block: PTBlock): string {
   return text(block.label).replace(/\s+/g, " ").trim();
 }
 
+// Spaces are Unicode White_Space, as the API and the editor count them;
+// JavaScript's \s and trim() miss U+0085.
+function shortText(value: unknown): string {
+  return text(value).replace(/\p{White_Space}+/gu, " ").replace(/^ | $/g, "");
+}
+
+/** The short word on a card or an FAQ item, such as "New", or "". */
+export function badgeOf(item: { badge?: unknown }): string {
+  return shortText(item.badge);
+}
+
+/** The words of a card's own link, or "" when its title is the link or it has none. */
+export function cardLinkLabel(card: Obj): string {
+  return href(card.href) ? shortText(card.linkLabel) : "";
+}
+
 /** The section's id: its anchor id when valid, else one made from its key or position. */
 export function sectionId(block: PTBlock, fallback: string): { id: string; anchored: boolean } {
   const anchor = settingsOf(block).anchorId;
@@ -141,8 +157,7 @@ export function sectionIdIsStable(block: PTBlock): boolean {
 
 // Anchors are document-global while sections are edited one at a time. A
 // stored duplicate keeps the first target; the rest fall back to no anchor.
-export function uniqueSectionAnchors(blocks: PTBlock[]): PTBlock[] {
-  const taken = new Set(siteElementIds);
+export function uniqueSectionAnchors(blocks: PTBlock[], taken = new Set(siteElementIds)): PTBlock[] {
   let changed = false;
   const out = blocks.map((block) => {
     if (!isKnownSection(block._type) || sectionHidden(block) || sectionEmpty(block)) return block;
@@ -161,9 +176,12 @@ export function uniqueSectionAnchors(blocks: PTBlock[]): PTBlock[] {
   return changed ? out : blocks;
 }
 
-/** blocks with section keys of their own, for entries drawn together in one document. */
-export function withEntrySectionKeys(blocks: PTBlock[], entry: number): PTBlock[] {
-  return blocks.map((block, index) => (isSection(block) ? { ...block, _key: `${entry}-${text(block._key) || index + 1}` } : block));
+/** The bodies of entries drawn together in one document, without a section key or anchor two of them share. */
+export function bodiesInOneDocument(bodies: PTBlock[][]): PTBlock[][] {
+  const taken = new Set(siteElementIds);
+  return bodies.map((body, entry) =>
+    uniqueSectionAnchors(body, taken).map((block, index) => (isSection(block) ? { ...block, _key: `${entry + 1}-${text(block._key) || index + 1}` } : block)),
+  );
 }
 
 export function isObj(value: unknown): value is Obj {
@@ -218,7 +236,6 @@ export function plainText(blocks: PTBlock[]): string {
 
 export type InstallCommand = { label: string; command: string };
 
-/** The commands of an install section that hold a one-line command. */
 export function installCommands(block: PTBlock): InstallCommand[] {
   return objects(block.commands).flatMap((item) => {
     const command = text(item.command);
@@ -230,13 +247,13 @@ export function installCommands(block: PTBlock): InstallCommand[] {
 
 // index is the item's place in the stored list, counted before empty items are
 // dropped, so the live preview can name the field it shows.
-export type FaqItem = { question: string; answer: PTBlock[]; index: number };
+export type FaqItem = { question: string; badge: string; answer: PTBlock[]; index: number };
 
 export function faqItems(block: PTBlock): FaqItem[] {
   return indexedObjects(block.items).flatMap(({ item, index }) => {
     const question = text(item.question).trim();
     const answer = blocksOf(item.answer).filter((b) => b._type === "block");
-    return question && answer.length ? [{ question, answer, index }] : [];
+    return question && answer.length ? [{ question, badge: badgeOf(item), answer, index }] : [];
   });
 }
 

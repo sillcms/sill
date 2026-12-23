@@ -22,7 +22,6 @@ const PREVIEW_WIDTHS = [
 
 type Width = (typeof PREVIEW_WIDTHS)[number]['key'];
 
-// How long typing must pause before the draft goes out.
 const SEND_DELAY_MS = 1000;
 // How often the frame reloads with nothing typed, so a session that ended in
 // another tab shows the sign-in prompt instead of the last draft.
@@ -32,8 +31,6 @@ const RECHECK_MS = 15_000;
 // is open it sends again well before that, even when nothing was typed.
 const KEEPALIVE_MS = 5 * 60_000;
 
-// The pane repeats a reload request this often, up to RELOAD_TRIES times, then
-// reloads the frame itself.
 const RELOAD_RETRY_MS = 600;
 const RELOAD_TRIES = 4;
 
@@ -43,6 +40,8 @@ const NO_TYPING = '(width < 600px)';
 // A reload put off while an editor typed on the page waits this long after,
 // so the press that ended the typing can start it in another field.
 const RELOAD_AFTER_TYPING_MS = 500;
+// How long a page told to stop typing may still send text it already had.
+const STOPPED_TYPING_MS = 3000;
 
 export type PageTyping = {
   // Whether a click on a text field of the page may start typing there.
@@ -127,7 +126,6 @@ export function LivePreview({
   // can't take the shortcut itself, or for a caller who may not edit the body.
   history?: PageHistory | null;
 }) {
-  // A phone opens at the phone width; anything wider starts with the desktop layout.
   const [width, setWidth] = useState<Width>(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
   const [url, setUrl] = useState<string | null>(null);
   // The token in the frame's address. Every address the pane assigns gets a new one.
@@ -150,6 +148,7 @@ export function LivePreview({
   const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; page: string; step?: { n: number }; stopped?: true } | null>(null);
   // Whether a reload waits for the typing to end.
   const reloadOwedRef = useRef(false);
+  const stopTimerRef = useRef<number | undefined>(undefined);
   // Goes up when typing ends with a reload waiting.
   const [typingEnds, setTypingEnds] = useState(0);
   const forgetTyping = () => {
@@ -165,6 +164,7 @@ export function LivePreview({
     setToken(next);
   };
   const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
+  const [formInvalid, setFormInvalid] = useState(false);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef(1);
@@ -186,13 +186,19 @@ export function LivePreview({
   const [edit, setEdit] = useState(true);
   const editing = editable && edit;
   const selectedRef = useRef(selected);
-  const postToFrame = (message: Record<string, unknown>): boolean => {
+  const frameTarget = (): { frame: Window; origin: string } | null => {
     const url = urlRef.current;
     const frame = frameRef.current?.contentWindow;
-    if (!url || !frame || !provenRef.current) return false;
-    // A frame without an origin of its own can only be reached with "*"; the edit layer checks the sender.
+    if (!url || !frame) return null;
+    // An opaque frame has no origin postMessage can name, so only "*" reaches
+    // it; the token and source checks keep other senders out of both sides.
     const origin = frameOrigin(url, frameSandbox(url, window.location.origin));
-    frame.postMessage(message, origin === 'null' ? '*' : origin);
+    return { frame, origin: origin === 'null' ? '*' : origin };
+  };
+  const postToFrame = (message: Record<string, unknown>): boolean => {
+    const target = frameTarget();
+    if (!target || !provenRef.current) return false;
+    target.frame.postMessage(message, target.origin);
     return true;
   };
   const tellFrame = useEffectEvent(() => {
@@ -220,14 +226,22 @@ export function LivePreview({
   const endTypingIfNarrow = useEffectEvent(() => {
     const now = typingRef.current;
     if (!now || now.stopped || !window.matchMedia(NO_TYPING).matches) return;
-    if (postToFrame(setTextMessage(now.key, now.field, typing.read(now.key, now.field) ?? now.text))) now.stopped = true;
-    else endTyping();
+    if (postToFrame(setTextMessage(now.key, now.field, typing.read(now.key, now.field) ?? now.text))) {
+      now.stopped = true;
+      window.clearTimeout(stopTimerRef.current);
+      stopTimerRef.current = window.setTimeout(() => {
+        if (typingRef.current === now) endTyping();
+      }, STOPPED_TYPING_MS);
+    } else endTyping();
   });
   useEffect(() => {
     const query = window.matchMedia(NO_TYPING);
     const changed = () => endTypingIfNarrow();
     query.addEventListener('change', changed);
-    return () => query.removeEventListener('change', changed);
+    return () => {
+      query.removeEventListener('change', changed);
+      window.clearTimeout(stopTimerRef.current);
+    };
   }, []);
   const stepHistory = (step: HistoryStep) => {
     history?.step(step);
@@ -398,7 +412,10 @@ export function LivePreview({
 
   useEffect(() => {
     const reloader = createReloader({
-      post: () => frameRef.current?.contentWindow?.postMessage(reloadMessage(), '*'),
+      post: () => {
+        const target = frameTarget();
+        target?.frame.postMessage(reloadMessage(), target.origin);
+      },
       hardReload,
       retryMs: RELOAD_RETRY_MS,
       maxTries: RELOAD_TRIES,
@@ -450,8 +467,13 @@ export function LivePreview({
     lastSubmittedRef.current = input;
     senderRef.current?.submit(input);
   };
-  const sendNow = useEffectEvent(() => {
+  const readDraft = () => {
     const input = read();
+    setFormInvalid(input === null);
+    return input;
+  };
+  const sendNow = useEffectEvent(() => {
+    const input = readDraft();
     if (input) submit(input);
   });
   useEffect(() => {
@@ -469,7 +491,7 @@ export function LivePreview({
   // still in flight, so an older one never goes out after it; once the server
   // refuses that draft, it renews the last one the server accepted.
   const keepAlive = useEffectEvent(() => {
-    const input = read() ?? lastSubmittedRef.current;
+    const input = readDraft() ?? lastSubmittedRef.current;
     if (input) submit(input);
   });
   useEffect(() => {
@@ -559,7 +581,13 @@ export function LivePreview({
           ))}
         </div>
         <span className="ed-live-state" role="status">
-          {failed ? `Not updated: ${errorText(state.error)}` : state.pending ? 'Updating…' : ''}
+          {formInvalid
+            ? `Preview paused: fix invalid fields.${url ? ' The frame may not include your latest edits.' : ''}`
+            : failed
+              ? `Not updated: ${errorText(state.error)}`
+              : state.pending
+                ? 'Updating…'
+                : ''}
         </span>
         <IconButton label="Close preview" onClick={onClose}>
           <X size={16} aria-hidden />
@@ -580,7 +608,7 @@ export function LivePreview({
             />
           </div>
         ) : (
-          <p className="ed-muted ed-live-empty">{failed ? 'The preview could not be drawn.' : 'Drawing the preview…'}</p>
+          <p className="ed-muted ed-live-empty">{formInvalid ? 'Fix invalid fields to draw the preview.' : failed ? 'The preview could not be drawn.' : 'Drawing the preview…'}</p>
         )}
       </div>
     </section>

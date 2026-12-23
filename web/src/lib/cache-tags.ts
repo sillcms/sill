@@ -74,15 +74,15 @@ export function entryCacheTags(
     "site",
     ...terms.map((t) => `term:${t.id}`),
     ...mediaCacheTags(entry.body),
-    ...coverCacheTags([entry]),
+    ...entryImageCacheTags([entry]),
   ];
 }
 
-// Pages show an entry's cover, and themes show its og_image where there is no
-// cover or in the cover's place, so replacing, editing or deleting either file
-// must purge the page.
-export function coverCacheTags(entries: Partial<Pick<Entry, "cover" | "seo">>[]): string[] {
-  return [...new Set(entries.flatMap((entry) => [entry.cover?.url, entry.seo?.og_image]).map((src) => mediaTag(src ?? "")).filter(Boolean))];
+// A theme's entry and list pages can draw an entry's cover or its own share
+// image, so a change to either media item must purge them.
+export function entryImageCacheTags(entries: Partial<Pick<Entry, "cover" | "seo">>[]): string[] {
+  const srcs = entries.flatMap((entry) => [entry.cover?.url ?? "", entry.seo?.og_image ?? ""]);
+  return [...new Set(srcs.map(mediaTag).filter(Boolean))];
 }
 
 export function listCacheTags(type: string, lang: string): string[] {

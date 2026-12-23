@@ -115,6 +115,24 @@ test("renders images with alt text and skips unsafe or unknown blocks", () => {
   expect(markdown).toBe("![A \\[diagram\\]](/media/2026/01/diagram.png)\n\n![Lake](/media/2026/01/lake.png)\n");
 });
 
+test("image blocks in Markdown accept only the site's own media, in a column too", () => {
+  const image = (alt: string, src: string) => ({ _type: "image", alt, src });
+  const body = [
+    image("Own", "https://site.test/media/a.png"),
+    image("Other", "https://example.test/media/a.png"),
+    { _type: "sectionColumns", columns: [{ blocks: [image("Column", "https://site.test/media/b.png"), image("Far", "https://example.test/media/b.png")] }] },
+  ];
+  expect(portableTextMarkdown(body, "https://site.test/")).toBe("![Own](https://site.test/media/a.png)\n\n![Column](https://site.test/media/b.png)\n");
+});
+
+test("the site's own origin matches however SITE_URL writes it", () => {
+  const image = (src: string) => portableTextMarkdown([{ _type: "image", alt: "A", src }], "https://site.test");
+  for (const src of ["https://Site.Test/media/a.png", "https://site.test:443/media/a.png"]) expect(image(src)).toBe(`![A](${src})\n`);
+  for (const src of ["https://Site.Test/media/../admin/a.png", "https://site.test:8443/media/a.png", "https://site.test@example.test/media/a.png", "https://user@site.test/media/a.png"]) {
+    expect(image(src)).toBe("");
+  }
+});
+
 test("section images in Markdown accept only the site's own media", () => {
   const hero = (heading: string, src: string) => ({ _type: "sectionHero", heading, image: { src, alt: heading } });
   const body = [

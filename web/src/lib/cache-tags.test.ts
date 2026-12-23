@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cacheTagsHeader, coverCacheTags, entryCacheTags, listCacheTags, mediaCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
+import { cacheTagsHeader, entryImageCacheTags, entryCacheTags, listCacheTags, mediaCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
 
 test("shareImageCacheTags tags the default share image only on pages that show it", () => {
   const share = "/media/0f8fad5b-d9cb-469f-a165-70867728950e.png";
@@ -13,6 +13,13 @@ test("shareImageCacheTags tags the default share image only on pages that show i
 test("entryCacheTags tags the cover so changing its alt text purges the page", () => {
   const cover = { id: "c", url: "https://example.test/media/2026/12/123e4567-e89b-42d3-a456-426614174000.png", mime: "image/png", alt: "" };
   expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en", cover })).toContain("media:123e4567-e89b-42d3-a456-426614174000");
+});
+
+test("an entry's own share image tags its page and the lists that can draw it", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const seo = { og_image: `https://example.test/media/2026/12/${id}.png` };
+  expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en", seo })).toContain(`media:${id}`);
+  expect(entryImageCacheTags([{ seo }, { seo: {} }])).toEqual([`media:${id}`]);
 });
 
 test("entryCacheTags follows the front-door contract", () => {
@@ -64,15 +71,15 @@ test("termCacheTags covers the term, its translations and the post list", () => 
   ]);
 });
 
-test("coverCacheTags tags each listed cover so a focal point edit purges the list", () => {
+test("entryImageCacheTags tags each listed cover so a focal point edit purges the list", () => {
   const cover = (id: string) => ({ id, url: `https://example.test/media/2026/12/${id}.webp`, mime: "image/webp", alt: "" });
   const a = "123e4567-e89b-42d3-a456-426614174000";
   const b = "0f8fad5b-d9cb-469f-a165-70867728950e";
-  expect(coverCacheTags([{ cover: cover(a) }, {}, { cover: null }, { cover: cover(b) }, { cover: cover(a) }])).toEqual([
+  expect(entryImageCacheTags([{ cover: cover(a) }, {}, { cover: null }, { cover: cover(b) }, { cover: cover(a) }])).toEqual([
     `media:${a}`,
     `media:${b}`,
   ]);
-  expect(coverCacheTags([])).toEqual([]);
+  expect(entryImageCacheTags([])).toEqual([]);
 });
 
 test("a share image is tagged on lists and on the entry's page, with or without a cover", () => {
@@ -80,7 +87,7 @@ test("a share image is tagged on lists and on the entry's page, with or without 
   const coverID = "0f8fad5b-d9cb-469f-a165-70867728950e";
   const cover = { id: coverID, url: `/media/2026/12/${coverID}.png`, mime: "image/png", alt: "" };
   const seo = { og_image: `https://example.test/media/2026/12/${share}.png` };
-  expect(coverCacheTags([{ seo }, { seo, cover }, { seo: { og_image: "https://cdn.example.test/a.png" } }])).toEqual([`media:${share}`, `media:${coverID}`]);
+  expect(entryImageCacheTags([{ seo }, { seo, cover }, { seo: { og_image: "https://cdn.example.test/a.png" } }])).toEqual([`media:${share}`, `media:${coverID}`]);
   expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en", seo })).toContain(`media:${share}`);
 });
 

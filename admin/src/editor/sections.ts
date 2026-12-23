@@ -1,4 +1,4 @@
-// Page sections in the body editor: the eight types the API accepts (see
+// Page sections in the body editor: the types the API accepts (see
 // "Page sections" in docs/reference/api.md), their starter content, and the
 // transactions that add, move, change, duplicate and remove one. A section is
 // one ptSection node holding its stored object, so the editor's own history
@@ -20,7 +20,6 @@ export type SectionType = {
 };
 
 let keySource = () => Math.random().toString(36).slice(2, 10);
-// Tests pin generated keys.
 export function setSectionKeySource(next: () => string) {
   keySource = next;
 }
@@ -116,8 +115,6 @@ export function sectionType(type: unknown): SectionType | undefined {
 
 export const isSectionType = (type: unknown): boolean => sectionType(type) !== undefined;
 
-// ---- reading stored values without casts --------------------------------------
-
 export const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -152,10 +149,14 @@ export function sectionText(s: Json): string[] {
       break;
     case 'sectionCards':
       add(s.heading);
+      add(s.intro);
       objects(s.cards).forEach((c) => {
+        add(c.badge);
         add(c.title);
         add(c.text);
+        add(c.linkLabel);
       });
+      objects(s.buttons).forEach((b) => add(b.text));
       break;
     case 'sectionCta':
       add(s.heading);
@@ -164,10 +165,13 @@ export function sectionText(s: Json): string[] {
       break;
     case 'sectionFaq':
       add(s.heading);
+      add(s.intro);
       objects(s.items).forEach((i) => {
         add(i.question);
+        add(i.badge);
         blocks(i.answer);
       });
+      objects(s.buttons).forEach((b) => add(b.text));
       break;
     case 'sectionQuote':
       add(s.quote);
@@ -228,7 +232,6 @@ export function sectionSummary(s: Json): string {
   return first ? `${label}: ${first}` : label;
 }
 
-// Fields that are not the section's content.
 const NOT_CONTENT = new Set(['_key', 'settings', 'collapsed']);
 
 function contentOf(s: Json): string {
@@ -250,12 +253,25 @@ export function sectionHasContent(s: Json): boolean {
   return contentOf(s) !== contentOf({ _type: type.type, ...type.starter() });
 }
 
+// Unicode White_Space, the set Go's strings.TrimSpace trims; JavaScript's own
+// trim() instead drops U+FEFF and keeps U+0085. A single /\s+$/ style pattern
+// takes quadratic time on a long run of spaces inside the text.
+const SPACE = /\p{White_Space}/u;
+export function trimSpace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && SPACE.test(text.charAt(start))) start++;
+  while (end > start && SPACE.test(text.charAt(end - 1))) end--;
+  return text.slice(start, end);
+}
+
 // The longest label the API accepts, in characters after trimming.
 export const MAX_SECTION_LABEL = 80;
-// The API's limit on a comparison table's text cell, in characters.
-export const MAX_CELL_TEXT = 120;
+// The API's limits on a card's link label and on a badge, in characters after trimming.
+export const MAX_LINK_LABEL = 80;
+export const MAX_BADGE = 30;
 
-// ---- anchors --------------------------------------------------------------------
+export const MAX_CELL_TEXT = 120;
 
 const ANCHOR = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 export const validAnchor = (id: string) => ANCHOR.test(id);
@@ -282,8 +298,6 @@ export function duplicateSection(s: Json, taken: ReadonlySet<string>): Json {
   copy.settings = { ...settingsOf(copy), anchorId: uniqueAnchor(base, taken) };
   return copy;
 }
-
-// ---- the sections in a document ------------------------------------------------
 
 export type SectionAt = { pos: number; node: PMNode; block: Json };
 
@@ -423,8 +437,6 @@ export function duplicateAt(state: EditorState, pos: number): Transaction | null
   const copy = duplicateSection(node.attrs.block, anchorsIn(state.doc));
   return state.tr.insert(pos + node.nodeSize, sectionNode(state, copy));
 }
-
-// ---- screen reader text for moves ----------------------------------------------
 
 export const liftedText = (label: string, at: number, total: number) =>
   `${label} lifted, position ${at + 1} of ${total}. Arrow keys move it, Space drops it, Escape cancels.`;
