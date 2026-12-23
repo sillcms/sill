@@ -204,7 +204,8 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 	reader := bufio.NewReader(input)
 	items := []content.ImportEntry{}
 	lines := map[uuid.UUID]int{}
-	unique := map[string]int{}
+	itemLines := []int{}
+	shared := map[string]json.RawMessage{}
 	for lineNumber := 1; ; lineNumber++ {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) != 0 {
@@ -216,15 +217,22 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 				err = fmt.Errorf("the id is already used on line %d", first)
 			}
 			if err == nil {
-				err = checkUniqueInFile(unique, item.Input, lineNumber)
+				err = noteSharedUniqueInFile(shared, item.Input)
 			}
 			if err != nil {
 				return items, nil, fmt.Errorf("line %d: %w", lineNumber, err)
 			}
 			items = append(items, item)
+			itemLines = append(itemLines, lineNumber)
 			lines[item.SourceID] = lineNumber
 		}
 		if errors.Is(readErr, io.EOF) {
+			unique := map[string]int{}
+			for i, item := range items {
+				if err := checkUniqueInFile(unique, shared, item.Input, itemLines[i]); err != nil {
+					return items, nil, fmt.Errorf("line %d: %w", itemLines[i], err)
+				}
+			}
 			if dryRun {
 				return items, nil, nil
 			}
@@ -240,9 +248,36 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 	}
 }
 
-// checkUniqueInFile refuses a unique field's value that an earlier line of the
+// noteSharedUniqueInFile records the shared unique values a translation group
+// shows in the file. A valid import has one value for each, so the first one
+// is the value its entries that leave the field out inherit.
+func noteSharedUniqueInFile(shared map[string]json.RawMessage, in content.Input) error {
+	if in.TranslationGroup == nil {
+		return nil
+	}
+	t, _ := content.DeclaredModel().Type(in.Type)
+	values, err := model.ParseValues(in.Fields)
+	if err == nil {
+		values, err = t.Check(values)
+	}
+	if err != nil {
+		return err
+	}
+	for _, f := range t.Fields {
+		if !f.Unique || f.Translatable || !values.Has(f.Key) {
+			continue
+		}
+		key := strings.Join([]string{in.Type, in.TranslationGroup.String(), f.Key}, "\x00")
+		if _, ok := shared[key]; !ok {
+			shared[key] = values[f.Key]
+		}
+	}
+	return nil
+}
+
+// checkUniqueInFile refuses a unique field's value that another line of the
 // same type and language has: the import would refuse it on any site.
-func checkUniqueInFile(seen map[string]int, in content.Input, line int) error {
+func checkUniqueInFile(seen map[string]int, shared map[string]json.RawMessage, in content.Input, line int) error {
 	t, _ := content.DeclaredModel().Type(in.Type)
 	values, err := model.ParseValues(in.Fields)
 	if err != nil {
@@ -252,7 +287,16 @@ func checkUniqueInFile(seen map[string]int, in content.Input, line int) error {
 		return err
 	}
 	for _, f := range t.Fields {
-		if !f.Unique || !values.Has(f.Key) {
+		if !f.Unique {
+			continue
+		}
+		if _, sent := values[f.Key]; !sent && !f.Translatable && in.TranslationGroup != nil {
+			key := strings.Join([]string{in.Type, in.TranslationGroup.String(), f.Key}, "\x00")
+			if raw, ok := shared[key]; ok {
+				values[f.Key] = raw
+			}
+		}
+		if !values.Has(f.Key) {
 			continue
 		}
 		key := strings.Join([]string{in.Type, in.Lang, f.Key, string(values[f.Key])}, "\x00")

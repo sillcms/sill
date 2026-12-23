@@ -197,20 +197,38 @@ func TestEntriesImportTakesRequiredSharedFieldFromTheSource(t *testing.T) {
 }
 
 func TestEntriesImportDryRunRefusesARepeatedUniqueValue(t *testing.T) {
-	m := eventModel(t, model.Text("code").Unique())
+	m := eventModel(t, model.Text("code").Unique().NotTranslatable())
 	declared := content.DeclaredModel
 	content.DeclaredModel = func() *model.Model { return m }
 	t.Cleanup(func() { content.DeclaredModel = declared })
-	line := func(slug, lang string) string {
-		return `{"type":"event","slug":"` + slug + `","lang":"` + lang + `","title":"Meetup","fields":{"code":"A1"}}` + "\n"
+	line := func(slug, lang, fields string, group uuid.UUID) string {
+		return `{"type":"event","slug":"` + slug + `","lang":"` + lang + `","title":"Meetup","translation_group":"` + group.String() + `","fields":` + fields + "}\n"
 	}
-	file := filepath.Join(t.TempDir(), "entries.jsonl")
-	if err := os.WriteFile(file, []byte(line("one", "en")+line("eins", "de")+line("two", "en")), 0o600); err != nil {
-		t.Fatal(err)
+	run := func(lines string) (int, string, string) {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "entries.jsonl")
+		if err := os.WriteFile(file, []byte(lines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"entries", "import", "--dry-run", file}, &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
 	}
-	var stdout, stderr bytes.Buffer
-	code := Run([]string{"entries", "import", "--dry-run", file}, &stdout, &stderr)
-	if code != 1 || !strings.Contains(stderr.String(), "line 3: Code is already used on line 1") {
-		t.Errorf("dry run with a repeated unique value = %d, %s, want line 3 refused", code, stderr.String())
+	repeated := line("one", "en", `{"code":"A1"}`, uuid.New()) + line("eins", "de", `{"code":"A1"}`, uuid.New()) +
+		line("two", "en", `{"code":"A1"}`, uuid.New())
+	if code, _, stderr := run(repeated); code != 1 || !strings.Contains(stderr, "line 3: Code is already used on line 1") {
+		t.Errorf("dry run with a repeated unique value = %d, %s, want line 3 refused", code, stderr)
+	}
+
+	group := uuid.New()
+	source := line("source", "en", `{"code":"A1"}`, group)
+	translation := line("translation", "de", `{}`, group)
+	other := line("other", "de", `{"code":"A1"}`, uuid.New())
+	if code, _, stderr := run(source + translation + other); code != 1 || !strings.Contains(stderr, "line 3: Code is already used on line 2") {
+		t.Errorf("dry run with an inherited repeated unique value = %d, %s, want line 3 refused", code, stderr)
+	}
+	free := line("free", "de", `{"code":"B2"}`, uuid.New())
+	if code, stdout, stderr := run(translation + source + free); code != 0 || !strings.Contains(stdout, "validated 3 entries") {
+		t.Errorf("dry run with distinct unique values = %d, %s %s, want the file to pass", code, stdout, stderr)
 	}
 }
