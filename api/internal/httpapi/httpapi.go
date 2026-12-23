@@ -29,6 +29,7 @@ import (
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/model"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -116,6 +117,8 @@ type Deps struct {
 	// ReadinessLocal lets the readiness check run against a private
 	// or loopback SITE_URL, for local development.
 	ReadinessLocal bool
+	// ContentModel is the checked model from the types package.
+	ContentModel *model.Model
 }
 
 func New(d Deps) *fiber.App {
@@ -185,6 +188,7 @@ func New(d Deps) *fiber.App {
 	registerProfileRoutes(adm, d)
 	registerPreferenceRoutes(adm, d)
 	registerSectionStyleRoutes(adm, d)
+	registerContentModelRoutes(adm, d)
 	registerEntryViewRoutes(adm, d)
 	registerNotificationRoutes(adm, d)
 	registerRedirectRoutes(adm, d)

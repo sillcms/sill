@@ -1,0 +1,193 @@
+package model_test
+
+import (
+	"encoding/json"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+
+	"gocms/api/internal/content"
+	"gocms/api/internal/entryviews"
+	"gocms/api/internal/model"
+)
+
+func event(fields ...model.Field) model.Type {
+	return model.Type{
+		Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar",
+		URLPattern: "/events/{slug}", ListColumns: []string{"title"}, Fields: fields,
+	}
+}
+
+func TestManifestShowsEveryKindWithItsOptions(t *testing.T) {
+	small, large := model.Option{Value: "s", Label: "Small"}, model.Option{Value: "l", Label: "Large"}
+	typ := event(
+		model.Text("venue").Label("Place").Help("Where it happens").Required().Searchable().Unique().
+			Default("Hall").MinLength(2).MaxLength(120).Pattern("^[A-Z]"),
+		model.Textarea("notes").AdminOnly().MaxLength(500),
+		model.Number("seats").NotTranslatable().Default(0).Min(0).Max(99.5),
+		model.Boolean("sold_out").Default(false),
+		model.Date("starts_on").Default("2027-01-31"),
+		model.DateTime("doors_at").Default("2027-01-31T09:00:00Z"),
+		model.Select("size", small, large).Default("s"),
+		model.Multiselect("sizes", small, large).Default("s", "l").MinItems(1).MaxItems(2),
+		model.URL("website").Default("https://example.com"),
+		model.Email("contact").Default("info@example.com"),
+		model.Media("poster").AllowedMIMETypes("image/*", "application/pdf"),
+		model.Reference("parent", "event"),
+		model.References("related", "event").MinItems(1).MaxItems(5),
+	)
+	typ.ListColumns = []string{"title", "venue", "starts_on"}
+	typ.Drafts, typ.SEO = true, true
+	m, err := model.New(typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.MarshalIndent(m.Manifest().Types, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const flags = `"required":false,"translatable":true,"searchable":false,"unique":false,"admin_only":false`
+	const options = `"options":[{"value":"s","label":"Small"},{"value":"l","label":"Large"}]`
+	want := `[{"key":"event","label":"Events","singular":"event","plural":"events","icon":"calendar",
+		"drafts":true,"revisions":false,"preview":false,"search":false,"seo":true,
+		"url_pattern":"/events/{slug}","list_columns":["title","venue","starts_on"],"fields":[
+		{"key":"venue","kind":"text","label":"Place","help":"Where it happens","required":true,"translatable":true,"searchable":true,"unique":true,"admin_only":false,
+			"default":"Hall","min_length":2,"max_length":120,"pattern":"^[A-Z]"},
+		{"key":"notes","kind":"textarea","label":"Notes","required":false,"translatable":true,"searchable":false,"unique":false,"admin_only":true,"max_length":500},
+		{"key":"seats","kind":"number","label":"Seats","required":false,"translatable":false,"searchable":false,"unique":false,"admin_only":false,"default":0,"min":0,"max":99.5},
+		{"key":"sold_out","kind":"boolean","label":"Sold out",` + flags + `,"default":false},
+		{"key":"starts_on","kind":"date","label":"Starts on",` + flags + `,"default":"2027-01-31"},
+		{"key":"doors_at","kind":"datetime","label":"Doors at",` + flags + `,"default":"2027-01-31T09:00:00Z"},
+		{"key":"size","kind":"select","label":"Size",` + flags + `,"default":"s",` + options + `},
+		{"key":"sizes","kind":"multiselect","label":"Sizes",` + flags + `,"default":["s","l"],` + options + `,"min_items":1,"max_items":2},
+		{"key":"website","kind":"url","label":"Website",` + flags + `,"default":"https://example.com"},
+		{"key":"contact","kind":"email","label":"Contact",` + flags + `,"default":"info@example.com"},
+		{"key":"poster","kind":"media","label":"Poster",` + flags + `,"allowed_mime_types":["image/*","application/pdf"]},
+		{"key":"parent","kind":"reference","label":"Parent",` + flags + `,"target_type":"event"},
+		{"key":"related","kind":"reference","label":"Related",` + flags + `,"min_items":1,"max_items":5,"target_type":"event","multiple":true}
+		]}]`
+	if g, w := normalize(t, string(got)), normalize(t, want); g != w {
+		t.Errorf("manifest types =\n%s\nwant\n%s", g, w)
+	}
+}
+
+func normalize(t *testing.T, raw string) string {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	out, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func TestNewRefusesAWrongDeclaration(t *testing.T) {
+	yes := model.Option{Value: "yes", Label: "Yes"}
+	with := func(change func(*model.Type)) []model.Type {
+		typ := event()
+		change(&typ)
+		return []model.Type{typ}
+	}
+	field := func(f model.Field) []model.Type { return []model.Type{event(f)} }
+	tests := []struct {
+		name  string
+		types []model.Type
+		want  string
+	}{
+		{"reserved field key", field(model.Text("slug")), `type "event": field "slug": the key is reserved`},
+		{"list column as a field key", field(model.Text("author")), `type "event": field "author": the key is reserved`},
+		{"reserved type key", with(func(typ *model.Type) { typ.Key = "slug" }), `type "slug": the key is reserved`},
+		{"upper case key", field(model.Text("startsOn")), `type "event": field "startsOn": the key must be ASCII snake_case`},
+		{"key starting with a digit", field(model.Text("2nd")), `type "event": field "2nd": the key must be ASCII snake_case`},
+		{"empty key", field(model.Text("")), `type "event": field "": the key must be ASCII snake_case`},
+		{"64-character key", field(model.Text(strings.Repeat("a", 64))), "at most 63 characters"},
+		{"field declared twice", []model.Type{event(model.Text("venue"), model.Number("venue"))}, `type "event": field "venue": declared twice`},
+		{"type declared twice", []model.Type{event(), event()}, `type "event": declared twice`},
+		{"unknown target", field(model.Reference("host", "person")), `type "event": field "host": target type "person" is not declared`},
+		{"unknown target of a list", field(model.References("hosts", "person")), `type "event": field "hosts": target type "person" is not declared`},
+		{"pattern outside RE2", field(model.Text("code").Pattern(`(?=x)`)), `type "event": field "code": pattern does not compile as RE2`},
+		{"no plural", with(func(typ *model.Type) { typ.Plural = "" }), "label, singular and plural are all needed"},
+		{"icon", with(func(typ *model.Type) { typ.Icon = "CalendarDays" }), `icon "CalendarDays"`},
+		{"URL pattern without a slug", with(func(typ *model.Type) { typ.URLPattern = "/events" }), `URL pattern "/events"`},
+		{"URL pattern to another host", with(func(typ *model.Type) { typ.URLPattern = "//evil.example/{slug}" }), "URL pattern"},
+		{"shared URL pattern", append(with(func(typ *model.Type) { typ.Key = "talk" }), event()), `URL pattern "/events/{slug}" is already used by type "talk"`},
+		{"no list column", with(func(typ *model.Type) { typ.ListColumns = nil }), "at least one list column is needed"},
+		{"unknown list column", with(func(typ *model.Type) { typ.ListColumns = []string{"venue"} }), `list column "venue" is neither`},
+		{"list column twice", with(func(typ *model.Type) { typ.ListColumns = []string{"title", "title"} }), `list column "title" is listed twice`},
+		{"empty label", field(model.Text("venue").Label(" ")), "the label is empty"},
+		{"min over max", field(model.Number("seats").Min(5).Max(1)), "min 5 is greater than max 1"},
+		{"infinite max", field(model.Number("seats").Max(math.Inf(1))), "min and max must be finite numbers"},
+		{"min length over max length", field(model.Text("venue").MinLength(5).MaxLength(1)), "min length 5 is greater than max length 1"},
+		{"negative min length", field(model.Text("venue").MinLength(-1)), "min length must not be negative"},
+		{"zero max items", field(model.References("hosts", "event").MaxItems(0)), "max items must be at least 1"},
+		{"no options", field(model.Select("size")), "at least one option is needed"},
+		{"option without a label", field(model.Select("size", model.Option{Value: "s"})), "every option needs a value and a label"},
+		{"option twice", field(model.Select("size", yes, yes)), `option "yes" is listed twice`},
+		{"more items than options", field(model.Multiselect("sizes", yes).MinItems(2)), "min items 2 is more than the 1 options"},
+		{"MIME type", field(model.Media("poster").AllowedMIMETypes("png")), `allowed MIME type "png"`},
+		{"default outside the options", field(model.Select("size", yes).Default("no")), `the default "no" is not one of the options`},
+		{"default item outside the options", field(model.Multiselect("sizes", yes).Default("no")), `the default "no" is not one of the options`},
+		{"too few default items", field(model.Multiselect("sizes", yes).MinItems(1).Default()), "the default has fewer or more items"},
+		{"default over max", field(model.Number("seats").Max(3).Default(4)), "the default is outside min and max"},
+		{"default NaN", field(model.Number("seats").Default(math.NaN())), "the default must be a finite number"},
+		{"default too long", field(model.Text("venue").MaxLength(3).Default("hall")), "the default is shorter or longer"},
+		{"default against the pattern", field(model.Text("venue").Pattern("^[a-z]+$").Default("Hall")), "the default does not match the pattern"},
+		{"default date", field(model.Date("starts_on").Default("31/01/2027")), "the default must be a date"},
+		{"default time", field(model.DateTime("doors_at").Default("2027-01-31")), "the default must be a time"},
+		{"default URL", field(model.URL("website").Default("javascript:alert(1)")), "the default must be an absolute http or https URL"},
+		{"default email", field(model.Email("contact").Default("Info <info@example.com>")), "the default must be an email address"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := model.New(tt.types...)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewReportsEveryProblem(t *testing.T) {
+	_, err := model.New(event(model.Text("slug"), model.Reference("host", "person")))
+	if err == nil || !strings.Contains(err.Error(), `field "slug"`) || !strings.Contains(err.Error(), `field "host"`) {
+		t.Fatalf("error = %v, want both fields named", err)
+	}
+}
+
+func TestModelHashFollowsTheDeclaration(t *testing.T) {
+	hash := func(typ model.Type) string {
+		t.Helper()
+		m, err := model.New(typ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Manifest().ModelHash
+	}
+	before := hash(event(model.Text("venue").MaxLength(120)))
+	if again := hash(event(model.Text("venue").MaxLength(120))); again != before {
+		t.Errorf("hash of the same declaration = %s, want %s", again, before)
+	}
+	if after := hash(event(model.Text("venue").MaxLength(121))); after == before {
+		t.Error("the hash did not change with max length")
+	}
+}
+
+func TestEntryColumnNamesAreReserved(t *testing.T) {
+	names := strings.Split(content.EntryCols, ", ")
+	for _, name := range append(names, "fields") {
+		if _, err := model.New(event(model.Text(name))); err == nil || !strings.Contains(err.Error(), "the key is reserved") {
+			t.Errorf("field %q: error = %v, want it reserved", name, err)
+		}
+	}
+}
+
+func TestBuiltInColumnsMatchTheEntryList(t *testing.T) {
+	if want := append([]string{"title"}, entryviews.ColumnIDs...); !slices.Equal(model.BuiltInColumns, want) {
+		t.Errorf("BuiltInColumns = %v, want %v", model.BuiltInColumns, want)
+	}
+}
