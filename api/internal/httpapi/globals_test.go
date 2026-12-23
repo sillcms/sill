@@ -23,12 +23,32 @@ func TestGlobalsListIsPaged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
+	editor, _, err := authStore.IssueToken(ctx, testdb.User(t, pool, "editor"), auth.Credential{}, auth.NewToken{Name: "globals"})
+	if err != nil {
+		t.Fatalf("create editor token: %v", err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO globals (key, label, type, public, "values")
 		SELECT 'zzpage_' || substr(md5(n::text), 1, 20), 'zz page ' || n, 'text', true, '{}'::jsonb
 		FROM generate_series(1, 105) n`); err != nil {
 		t.Fatalf("insert globals: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO globals (key, label, type, public, "values")
+		VALUES ('zzpage_hidden', 'zz page 0 hidden', 'text', false, '{}'::jsonb)`); err != nil {
+		t.Fatalf("insert hidden global: %v", err)
+	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM globals WHERE key LIKE 'zzpage\_%'`) })
+	var hiddenPosition, publicRows int
+	if err := pool.QueryRow(ctx, `WITH ordered AS (
+		SELECT key, (row_number() OVER (ORDER BY lower(label), key))::int AS position FROM globals
+	) SELECT position FROM ordered WHERE key = 'zzpage_hidden'`).Scan(&hiddenPosition); err != nil {
+		t.Fatalf("locate hidden fixture: %v", err)
+	}
+	if hiddenPosition > 100 {
+		t.Fatalf("hidden fixture sorts at row %d, want it inside the first 100", hiddenPosition)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM globals WHERE public`).Scan(&publicRows); err != nil {
+		t.Fatalf("count public globals: %v", err)
+	}
 
 	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", admin, nil)
 	if status != fiber.StatusOK {
@@ -37,14 +57,34 @@ func TestGlobalsListIsPaged(t *testing.T) {
 	if got := len(decodeData[[]globals.Global](t, raw)); got != 50 {
 		t.Fatalf("default list length = %d, want 50", got)
 	}
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=500&offset=100", admin, nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=500", admin, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("clamped list status = %d body %s, want 200", status, raw)
 	}
 	page := decodeData[[]globals.Global](t, raw)
-	if len(page) != 10 {
-		t.Fatalf("clamped list length at offset 100 = %d, want the 10 rows after the first 100", len(page))
+	if len(page) != 100 {
+		t.Fatalf("clamped list length at offset zero = %d, want the maximum 100", len(page))
 	}
+
+	// The hidden row sorts inside the first 100 rows; filtering it after LIMIT
+	// would leave an editor's page short and shift the rows OFFSET counts.
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=100", editor, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("editor list status = %d body %s, want 200", status, raw)
+	}
+	page = decodeData[[]globals.Global](t, raw)
+	if len(page) != 100 || strings.Contains(string(raw), "zzpage_hidden") {
+		t.Fatalf("editor first page length = %d body %s, want 100 public rows without the hidden one", len(page), raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=100&offset=100", editor, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("editor second page status = %d body %s, want 200", status, raw)
+	}
+	second := decodeData[[]globals.Global](t, raw)
+	if want := min(max(publicRows-100, 0), 100); len(second) != want {
+		t.Fatalf("editor second page length = %d, want the %d public rows after the first 100", len(second), want)
+	}
+
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=1&offset=1", admin, nil)
 	if status != fiber.StatusOK || len(decodeData[[]globals.Global](t, raw)) != 1 {
 		t.Fatalf("limit 1 offset 1 status = %d body %s, want one row", status, raw)

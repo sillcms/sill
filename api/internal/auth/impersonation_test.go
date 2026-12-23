@@ -7,6 +7,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/testdb"
 )
 
 func signedInUser(t *testing.T, ctx context.Context, store *auth.Store, email string, role auth.Role) (auth.User, *auth.Session, string) {
@@ -217,4 +218,32 @@ func TestStartImpersonationRechecksTheSession(t *testing.T) {
 			t.Fatalf("err = %v, want ErrInvalidToken", err)
 		}
 	})
+
+	t.Run("administrator demotion commits during start", func(t *testing.T) {
+		admin, sess, editor := setup(t)
+		if _, err := store.CreateUser(ctx, "recheck-other-admin-"+string(rune('a'+n))+"@example.test", "Other", auth.RoleAdministrator); err != nil {
+			t.Fatalf("create another administrator: %v", err)
+		}
+		err := testdb.ChangeDuring(t, pool, func() error {
+			_, err := store.StartImpersonation(ctx, &admin, sess.ID, editor.ID, "check")
+			return err
+		}, `UPDATE users SET role = 'editor' WHERE id = $1`, admin.ID)
+		if !errors.Is(err, auth.ErrInvalidToken) {
+			t.Fatalf("err = %v, want ErrInvalidToken", err)
+		}
+	})
+}
+
+func TestStartImpersonationLocksTheAdministratorBeforeTheSession(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	admin, sess, _ := signedInUser(t, ctx, store, "lock-admin@example.test", auth.RoleAdministrator)
+	editor, err := store.CreateUser(ctx, "lock-editor@example.test", "Edna", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	testdb.LocksInOrder(t, pool, func() error {
+		_, err := store.StartImpersonation(ctx, &admin, sess.ID, editor.ID, "check")
+		return err
+	}, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.ID, `SELECT 1 FROM admin_sessions WHERE id = $1 FOR UPDATE`, sess.ID)
 }

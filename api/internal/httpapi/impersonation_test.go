@@ -230,7 +230,10 @@ func TestAccountWritesRefusedWhileImpersonating(t *testing.T) {
 		"POST /api/v1/admin/session":                true,
 		"POST /api/v1/admin/session/passkey/begin":  true,
 		"POST /api/v1/admin/session/passkey/finish": true,
-		"POST /api/v1/admin/session/two-factor":     true,
+		// POST /api/v1/admin/session/two-factor is the second step of a pending
+		// sign-in: it resolves only the pending session in the cookie and completes
+		// that user's sign-in, never the verified impersonating session.
+		"POST /api/v1/admin/session/two-factor": true,
 	}
 	checked := 0
 	for _, route := range app.GetRoutes() {

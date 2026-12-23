@@ -122,12 +122,15 @@ func scan(row pgx.Row) (Global, error) {
 	return g, err
 }
 
-func (s *Store) List(ctx context.Context, limit, offset int) ([]Global, error) {
+// List returns globals ordered by label. Hidden rows are included only when
+// includeHidden is true, so limit and offset count the rows the caller may
+// receive.
+func (s *Store) List(ctx context.Context, limit, offset int, includeHidden bool) ([]Global, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+cols+` FROM globals ORDER BY lower(label), key LIMIT $1 OFFSET $2`,
-		min(limit, 100), max(offset, 0))
+	rows, err := s.pool.Query(ctx, `SELECT `+cols+` FROM globals WHERE $3::boolean OR public ORDER BY lower(label), key LIMIT $1 OFFSET $2`,
+		min(limit, 100), max(offset, 0), includeHidden)
 	if err != nil {
 		return nil, err
 	}

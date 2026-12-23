@@ -60,11 +60,13 @@ func scanImpersonation(row pgx.Row) (Impersonation, error) {
 }
 
 // StartImpersonation switches the administrator's session to targetID. The
-// session row is locked first, so two starts on one session cannot both
-// pass, and the session and the administrator are checked again inside the
-// transaction, so an expiry, deactivation or demotion in flight is seen; the
-// target's row is held while it is checked for the same reason. Nothing is
-// written to the target's login history or sessions.
+// administrator's row is locked before the session row, matching the user
+// update path that locks a user before deleting their sessions, so the two
+// paths cannot deadlock. The lock makes a demotion or deactivation commit
+// before the role check or after the start; the session lock keeps two starts
+// on one session from both passing, and the target's row is held while it is
+// checked for the same reason. Nothing is written to the target's login
+// history or sessions.
 func (s *Store) StartImpersonation(ctx context.Context, admin *User, sessionID, targetID uuid.UUID, reason string) (Impersonation, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -85,11 +87,21 @@ func (s *Store) StartImpersonation(ctx context.Context, admin *User, sessionID, 
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Impersonation, error) {
 		var adminName string
-		err := tx.QueryRow(ctx, `SELECT coalesce(nullif(u.display_name, ''), u.name)
-			FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
-			WHERE s.id = $1 AND s.user_id = $2
-			  AND u.role = 'administrator' AND u.deactivated_at IS NULL AND`+activeSessionWhere+`
-			FOR UPDATE OF s`, sessionID, admin.ID).Scan(&adminName)
+		err := tx.QueryRow(ctx, `SELECT coalesce(nullif(display_name, ''), name)
+			FROM users
+			WHERE id = $1 AND role = 'administrator' AND deactivated_at IS NULL
+			FOR SHARE`, admin.ID).Scan(&adminName)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Impersonation{}, ErrInvalidToken
+		}
+		if err != nil {
+			return Impersonation{}, err
+		}
+		var activeSession bool
+		err = tx.QueryRow(ctx, `SELECT true
+			FROM admin_sessions s CROSS JOIN session_policy p
+			WHERE s.id = $1 AND s.user_id = $2 AND`+activeSessionWhere+`
+			FOR UPDATE OF s`, sessionID, admin.ID).Scan(&activeSession)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Impersonation{}, ErrInvalidToken
 		}
