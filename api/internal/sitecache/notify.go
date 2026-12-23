@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,7 +40,15 @@ func (p CachePublisher) Publish(ctx context.Context, event deploy.PublishEvent) 
 	if channel == "" {
 		channel = NotifyChannel
 	}
-	generation, err := deploy.LatestPurgeGeneration(ctx, p.Pool)
+	var generation uint64
+	var err error
+	if event.PathsOnly() {
+		generation, err = deploy.LatestPurgeGeneration(ctx, p.Pool)
+	} else {
+		// A republish records no content tag, so without this row a server that
+		// missed the broadcast would not know the public API was purged.
+		generation, err = deploy.RecordPurge(ctx, p.Pool, publicAPITag)
+	}
 	if err != nil {
 		return err
 	}
@@ -201,7 +211,7 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 			continue // a malformed payload is not a reason to stop invalidating content
 		}
 		if durable && message.Generation > 0 {
-			l.PurgeGate.require(message.Generation)
+			l.requirePurged(message.Tags, message.Generation)
 		}
 		// Settings reload before the purge: a page rendered between the two
 		// would otherwise be cached with the old settings.
@@ -258,13 +268,48 @@ func (l *NotifyListener) redisRecoveryNeeded() bool {
 	return counter.failureCount() != l.reconciledFailures || l.PurgeGate.minimum() == purgeGateBlocked
 }
 
+// requirePurged raises the gate for a purge of tags at generation.
+func (l *NotifyListener) requirePurged(tags []string, generation uint64) {
+	if slices.ContainsFunc(tags, purgesPublicAPI) {
+		l.PurgeGate.requirePublicAPI(generation)
+	}
+	l.PurgeGate.require(generation)
+}
+
+// purgesPublicAPI reports whether a purge of tag also purges the public API:
+// every tag does except a page address's.
+func purgesPublicAPI(tag string) bool {
+	return !strings.HasPrefix(tag, deploy.PathTagPrefix)
+}
+
+// publicAPIGeneration returns the generation at which the public API was last
+// purged. It reads every content tag's row, not only the public API's own: a
+// server of an older version records content changes without moving that row.
+// When address purges have pushed every such row out of the pruned table, the
+// oldest row left is the bound, since pruning drops the oldest rows first.
+func publicAPIGeneration(generations []deploy.PurgeGeneration) uint64 {
+	var newest, oldest uint64
+	for _, generation := range generations {
+		if purgesPublicAPI(generation.Tag) {
+			newest = max(newest, generation.Generation)
+		}
+		if oldest == 0 || generation.Generation < oldest {
+			oldest = generation.Generation
+		}
+	}
+	if newest == 0 {
+		return oldest
+	}
+	return newest
+}
+
 var errRedisChangedDuringPurge = errors.New("redis failed while purge generations were applied")
 
 // purgeDurableWithRetry applies one broadcast at its durable generation. The
 // gate is raised before the first attempt; while it is high, the front door
 // cannot serve a render that started before the publish as fresh.
 func (l *NotifyListener) purgeDurableWithRetry(ctx context.Context, applier purgeGenerationApplier, tags []string, generation uint64) error {
-	l.PurgeGate.require(generation)
+	l.requirePurged(tags, generation)
 	purges := make([]deploy.PurgeGeneration, 0, len(tags))
 	for _, tag := range tags {
 		purges = append(purges, deploy.PurgeGeneration{Tag: tag, Generation: generation})
@@ -331,22 +376,14 @@ func (l *NotifyListener) reconcileDurable(ctx context.Context, applier purgeGene
 		return err
 	}
 	var newest uint64
-	publicAPI := -1
-	for i, generation := range generations {
-		if generation.Tag == publicAPITag {
-			publicAPI = i
-		}
-		if generation.Generation > newest {
-			newest = generation.Generation
-		}
+	for _, generation := range generations {
+		newest = max(newest, generation.Generation)
 	}
-	// Every publish purges the public API, whether or not its content tags name it.
-	if newest > 0 {
-		if publicAPI >= 0 {
-			generations[publicAPI].Generation = newest
-		} else {
-			generations = append(generations, deploy.PurgeGeneration{Tag: publicAPITag, Generation: newest})
-		}
+	// The store keeps the newest generation of a tag, so the table's own public
+	// API row, when it has one, does not lower this.
+	publicAPI := publicAPIGeneration(generations)
+	if publicAPI > 0 {
+		generations = append(generations, deploy.PurgeGeneration{Tag: publicAPITag, Generation: publicAPI})
 	}
 	if err := applier.applyPurgeGenerations(ctx, generations); err != nil {
 		return fmt.Errorf("apply durable purge generations: %w", err)
@@ -354,6 +391,7 @@ func (l *NotifyListener) reconcileDurable(ctx context.Context, applier purgeGene
 	if l.failureCount() != failures {
 		return errRedisChangedDuringPurge
 	}
+	l.PurgeGate.requirePublicAPI(publicAPI)
 	if err := l.trustIfRedisStable(failures, newest); err != nil {
 		return err
 	}

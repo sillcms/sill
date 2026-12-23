@@ -354,6 +354,19 @@ func LatestPurgeGeneration(ctx context.Context, pool *pgxpool.Pool) (uint64, err
 	return uint64(generation), nil
 }
 
+// RecordPurge records tag as purged at the current durable purge generation
+// and returns that generation, without allocating a new one.
+func RecordPurge(ctx context.Context, pool *pgxpool.Pool, tag string) (uint64, error) {
+	var generation int64
+	if err := pool.QueryRow(ctx, `INSERT INTO purge_generations (tag, generation)
+		SELECT $1, generation FROM purge_generation_state WHERE id = true
+		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)
+		RETURNING generation`, tag).Scan(&generation); err != nil {
+		return 0, fmt.Errorf("record purge of %s: %w", tag, err)
+	}
+	return uint64(generation), nil
+}
+
 // Trigger queues a publish now without naming a change, for the initial static build.
 func (n *Notifier) Trigger(ctx context.Context) error {
 	_, err := n.client.Insert(ctx, StaticDeployArgs{Reason: "manual"}, nil)

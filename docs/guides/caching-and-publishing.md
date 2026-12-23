@@ -200,8 +200,8 @@ An editor can clear single addresses instead, with `POST /api/v1/admin/cache/pur
 `path:<address>` tag as well as its content tags, so the purge records those tags and reaches every
 instance and the CDN the same way an edit does. A trailing slash is ignored, so `/about` also clears
 `/about/`, and a page's markdown copy is filed under both its addresses, so purging `/blog/hello` or
-`/blog/hello.md` clears it. A batch of only address tags does not purge the public API or, in
-static mode, the whole CDN, and it runs no static build or deploy hook. When the CDN purges by tag,
+`/blog/hello.md` clears it. A batch of only address tags does not purge the public API, not even
+when a server restarts or its Redis or database connection recovers afterwards, or, in static mode, the whole CDN, and it runs no static build or deploy hook. When the CDN purges by tag,
 the batch also drops the `every-publish` fallback tag: a response whose full tag list did not fit
 the tag header cannot be purged by address. Editors can
 also republish the site with `POST /api/v1/admin/deploys`; clearing everything stays with
