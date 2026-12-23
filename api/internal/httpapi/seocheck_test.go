@@ -325,3 +325,14 @@ func TestSeoCheckFlagsAIUsageWiderThanTheSite(t *testing.T) {
 		}
 	}
 }
+
+// The renderer reads og_image only in lower case and a save refuses this
+// address, so an entry stored before that check has no share image.
+func TestSeoCheckIgnoresAStoredShareImageThatASaveRefuses(t *testing.T) {
+	app, pool := newApp(t)
+	old := seoEntry(t, pool, "post", "old", "published", `{"OG_Image":"data:image/png;base64,AAAA"}`, `[]`)
+	got := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }, "")
+	if flags, _ := flagsOf(got, old); !hasFlag(flags, seocheck.ShareImageMissing) {
+		t.Fatalf("flags = %v, want %s", flags, seocheck.ShareImageMissing)
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/content"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
 )
@@ -247,7 +248,7 @@ func (s *Store) published(ctx context.Context, f Filter) ([]row, error) {
 			return r, err
 		}
 		// A malformed stored value counts as empty, as it renders.
-		_ = json.Unmarshal(seo, &r.seo)
+		_ = json.Unmarshal(content.CheckedSEO(seo), &r.seo)
 		var top, items []image
 		_ = json.Unmarshal(blocks, &top)
 		_ = json.Unmarshal(gallery, &items)
