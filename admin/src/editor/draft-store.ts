@@ -123,12 +123,23 @@ export function clearAllDrafts(storage: Storage | null) {
 }
 
 const aiChoice = z.enum(['follow', 'allow', 'block']);
+const Typed = z.looseObject({ _type: z.string() });
+// Text blocks are checked down to their spans. A section keeps its own fields,
+// which the editor checks and shows as a raw block when they are off.
+const Block = z.union([
+  z.looseObject({
+    _type: z.literal('block'),
+    children: z.array(z.union([z.looseObject({ _type: z.literal('span'), text: z.string() }), Typed.refine((c) => c._type !== 'span')])).optional(),
+    markDefs: z.array(Typed).optional(),
+  }),
+  Typed.refine((b) => b._type !== 'block'),
+]);
 // The shape of EntryFormSchema without its rules: a kept title may be empty or
 // too long, and is still worth offering.
 const FormShape: z.ZodType<EntryFormValues> = z.object({
   title: z.string(),
   slug: z.string(),
-  body: z.array(z.custom<PTObject>((v) => typeof v === 'object' && v !== null && typeof Reflect.get(v, '_type') === 'string')),
+  body: z.array(z.custom<PTObject>((v) => Block.safeParse(v).success)),
   seo: z.object({
     title: z.string(),
     description: z.string(),

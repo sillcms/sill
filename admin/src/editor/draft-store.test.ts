@@ -136,6 +136,9 @@ test('a stored draft with a missing or wrong field is not offered, and pruning d
     { ...good, values: noSlug },
     { ...good, base: { ...values, seo: {} } },
     { ...good, values: { ...edited, body: ['text'] } },
+    { ...good, values: { ...edited, body: [{ _type: 'block', children: 'invalid' }] } },
+    { ...good, values: { ...edited, body: [{ _type: 'block', children: [{ _type: 'span' }] }] } },
+    { ...good, values: { ...edited, body: [{ _type: 'block', markDefs: [null] }] } },
     { ...good, comments: {} },
   ];
   for (const draft of bad) {
@@ -144,6 +147,13 @@ test('a stored draft with a missing or wrong field is not offered, and pruning d
     pruneDrafts(s, u1, now);
     expect(s.length).toBe(0);
   }
+  // Blocks the editor writes or keeps as they are pass.
+  const body = [
+    { _type: 'block', markDefs: [{ _type: 'link', _key: 'l', href: '/' }], children: [{ _type: 'span', text: 'a', marks: ['l'] }, { _type: 'global', key: 'phone' }] },
+    { _type: 'sectionHero', heading: 'Hello' },
+  ];
+  s.setItem(draftKey('u1', 'e1', 'p1-1'), JSON.stringify({ ...good, values: { ...edited, body } }));
+  expect(readDraft(s, 'u1', 'e1', now)?.values.body).toEqual(body);
   // Rules the form checks at save do not apply: an emptied title is still an edit.
   s.setItem(draftKey('u1', 'e1', 'p1-1'), JSON.stringify({ ...good, values: { ...edited, title: '' } }));
   expect(readDraft(s, 'u1', 'e1', now)?.values.title).toBe('');
