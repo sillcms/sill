@@ -362,7 +362,10 @@ export interface paths {
          */
         put: operations["updateEntry"];
         post?: never;
-        /** Delete an entry */
+        /**
+         * Delete an entry
+         * @description Deletes the entry for good. While it goes live later (it is scheduled, its working draft is, or a scheduled release holds it) the caller must also be able to publish it.
+         */
         delete: operations["deleteEntry"];
         options?: never;
         head?: never;
@@ -554,7 +557,7 @@ export interface paths {
         put?: never;
         /**
          * Publish, schedule or unpublish an entry
-         * @description Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise.
+         * @description Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise.
          */
         post: operations["setEntryStatus"];
         delete?: never;
@@ -915,7 +918,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a file's bytes
-         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace or a delete of the same file waits for this one. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
+         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when the file is the cover of an entry that goes live later and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
          */
         put: operations["replaceMediaFile"];
         post?: never;
@@ -980,7 +983,10 @@ export interface paths {
         get: operations["getMedia"];
         put?: never;
         post?: never;
-        /** Delete media */
+        /**
+         * Delete media
+         * @description Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when it is the cover of an entry that goes live later and the caller may not publish that entry.
+         */
         delete: operations["deleteMedia"];
         options?: never;
         head?: never;
@@ -2904,7 +2910,7 @@ export interface paths {
         put?: never;
         /**
          * Deactivate a user
-         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422).
+         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422) and keeps their access. When another write keeps the account, a session or token of the user, or the scheduled work locked for more than 5 seconds the call is a 409 and the user stays active; try again. An administrator then keeps their sessions and tokens; those of any other user have ended, unless one of them or a change of their role to administrator was what stayed locked.
          */
         post: operations["deactivateUser"];
         delete?: never;
@@ -3105,7 +3111,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule or reschedule an entry draft change
-         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason "approval required" without one.
+         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. 409 when the draft moves the entry to an address, or to a language of its translation group, that another entry has or other scheduled work reserves. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason "approval required" without one.
          */
         post: operations["scheduleEntryDraft"];
         /**
@@ -3369,7 +3375,7 @@ export interface paths {
         put?: never;
         /**
          * Publish every entry in a release
-         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.
+         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.
          */
         post: operations["publishRelease"];
         delete?: never;
@@ -3389,7 +3395,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule a release
-         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. A release that changed since expected_updated_at gets 409. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. The release also fails as soon as the scheduling user loses that right, or an author of an entry in it can no longer publish. Requires entries:publish_own.
+         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. A release that changed since expected_updated_at gets 409, and so does one that moves an entry to an address that another entry has or other scheduled work reserves. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. The release also fails as soon as the scheduling user loses that right, or an author of an entry in it can no longer publish. Requires entries:publish_own.
          */
         post: operations["scheduleRelease"];
         delete?: never;
@@ -3892,7 +3898,10 @@ export interface paths {
         };
         /** Read session lifetime policy */
         get: operations["getSessionPolicy"];
-        /** Replace session lifetime policy */
+        /**
+         * Replace session lifetime policy
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putSessionPolicy"];
         post?: never;
         delete?: never;
@@ -4053,7 +4062,10 @@ export interface paths {
         };
         /** Read the roles required to use two-step verification */
         get: operations["getTwoFactorPolicy"];
-        /** Replace the roles required to use two-step verification */
+        /**
+         * Replace the roles required to use two-step verification
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putTwoFactorPolicy"];
         post?: never;
         delete?: never;
@@ -4074,7 +4086,10 @@ export interface paths {
          * @description Administrators (settings.manage) get the full policy. Every other signed-in user gets PasswordPolicySummary, so a password form can say what will be accepted.
          */
         get: operations["getPasswordPolicy"];
-        /** Replace password policy */
+        /**
+         * Replace password policy
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putPasswordPolicy"];
         post?: never;
         delete?: never;
@@ -8949,6 +8964,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
@@ -13239,6 +13255,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -14224,6 +14241,11 @@ export interface operations {
                      * @default false
                      */
                     skip_failed?: boolean;
+                    /**
+                     * Format: date-time
+                     * @description The release's updated_at as last read. 409 when the release changed since, so that nobody publishes entries or versions they did not see. Leave it out to skip this check.
+                     */
+                    expected_updated_at?: string;
                 };
             };
         };

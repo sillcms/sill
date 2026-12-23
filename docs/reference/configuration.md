@@ -23,7 +23,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
 | `PUBLIC_SEARCH_RATE` | `60` | Public search requests the API accepts per client per minute (client keyed like `PUBLIC_API_RATE`); `0` means unlimited here (unlike `PUBLIC_API_RATE`, where `0` disables the API). Counted per API instance |
 | `ADMIN_SEARCH_RATE` | `120` | Admin search requests per signed-in user per minute; `0` means unlimited. Counted per API instance |
-| `ENTRY_SAVE_RATE` | `120` | Entry creates, saves and autosaves per signed-in user per minute (the editor autosaves at most every 2 seconds); `0` means unlimited. Counted per API instance |
+| `ENTRY_SAVE_RATE` | `120` | Entry creates, duplicates, saves and autosaves, and calls of MCP tools that write, per signed-in user per minute (the editor autosaves at most every 2 seconds); `0` means unlimited. Counted per API instance |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |
@@ -50,7 +50,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PASSKEYS_ENABLED` | `false` | Enables passkey registration, sign-in and management. It is off by default until the admin screens ship |
 | `WEBAUTHN_RP_ID` | required when passkeys are enabled | Relying-party ID passkeys are bound to: the effective domain without scheme, port or path, such as `cms.example.com` |
 | `WEBAUTHN_ORIGINS` | required when passkeys are enabled | Comma-separated absolute `http(s)` origins allowed to use passkeys, without credentials, paths, queries or fragments, such as `https://cms.example.com` |
-| `OIDC_ISSUER_URL` | empty (single sign-on off) | Issuer URL of the OpenID Connect provider admins can sign in with, such as `https://accounts.google.com`. Sill reads the provider's discovery document from it on the first sign-in, so any standard provider works. Use `https`; `http` is accepted only for `localhost` or a loopback IP, and another `http` issuer stops startup |
+| `OIDC_ISSUER_URL` | empty (single sign-on off) | Issuer URL of the OpenID Connect provider admins can sign in with, such as `https://accounts.google.com`. Sill reads the provider's discovery document from it on the first sign-in, so any standard provider works. Use `https`; `http` is accepted only for `localhost` or a loopback IP, and another `http` issuer stops startup. The sign-in, token and key addresses in the document, and every redirect the provider answers Sill with, follow the same rule; sign-in fails otherwise |
 | `OIDC_CLIENT_ID` | required with `OIDC_ISSUER_URL` | Client ID of the app registered with the provider |
 | `OIDC_CLIENT_SECRET` | required with `OIDC_ISSUER_URL` | Client secret of that app. Sign-ins started before the secret changes fail and must be started again |
 | `OIDC_PROVIDER_NAME` | `Google` for Google's issuer, otherwise required | Name on the "Sign in with" button and on accounts whose email the provider manages |

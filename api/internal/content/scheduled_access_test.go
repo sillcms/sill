@@ -164,6 +164,9 @@ func TestWritesOnScheduledWorkNeedThePublishRight(t *testing.T) {
 			_, err := f.store.WithdrawReview(t.Context(), e.ID, u)
 			return err
 		}},
+		{"delete", func(t *testing.T, e content.Entry, u *auth.User) error {
+			return f.store.Delete(t.Context(), e.ID, u)
+		}},
 		{"assign a reviewer", func(t *testing.T, e content.Entry, u *auth.User) error {
 			_, err := f.store.Assign(t.Context(), e.ID, content.AssignmentInput{ReviewerID: &u.ID}, u)
 			return err
@@ -422,6 +425,9 @@ func TestSourceChangeFlagsKeepTheTranslationsSchedule(t *testing.T) {
 			if _, err := f.pool.Exec(ctx, `UPDATE entry_drafts SET lang = 'de' WHERE entry_id = $1`, e.ID); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := f.pool.Exec(ctx, `UPDATE release_entries SET lang = 'de' WHERE entry_id = $1`, e.ID); err != nil {
+				t.Fatal(err)
+			}
 			contributor := &auth.User{ID: testdb.User(t, f.pool, "contributor"), Role: auth.RoleContributor}
 			sourceID := uuid.New()
 			if _, err := f.pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, author_id)
@@ -591,7 +597,7 @@ func TestPublishingASourceLocksItsTranslationsInOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			return func() error {
-				_, err := f.releases.Publish(t.Context(), r.ID, f.editor)
+				_, err := f.releases.Publish(t.Context(), r.ID, nil, f.editor)
 				return err
 			}
 		}},

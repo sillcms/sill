@@ -140,6 +140,20 @@ func TestPublicAPIEntriesCanonicalQuerySharesOneCacheEntry(t *testing.T) {
 	}
 }
 
+func TestPublicAPIClampedLimitsShareOneCacheEntry(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), nil)
+	for _, limit := range []string{"100", "101", "999999", "0100", "%2B100"} {
+		if status, _, body := request(t, app, http.MethodGet, "/api/public/v1/entries?lang=en&limit="+limit, nil); status != http.StatusOK {
+			t.Fatalf("limit %s = %d %s", limit, status, body)
+		}
+	}
+	if n := hits.Load(); n != 1 {
+		t.Fatalf("upstream hits = %d, want 1", n)
+	}
+}
+
 func TestPublicAPIHeadMissFillsCache(t *testing.T) {
 	var hits atomic.Int64
 	var sawCredentials atomic.Bool

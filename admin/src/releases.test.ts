@@ -1,8 +1,8 @@
 /// <reference types="bun" />
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { canAddToRelease } from './editor/view';
 import { NameSchema } from './release-ui';
-import { fetchReleases, inTab, mayChangeEntries, mayChooseVersion, mayManage, mayRemove, readiness, type Release, tabCount } from './releases';
+import { fetchReleases, inTab, mayChangeEntries, mayChooseVersion, mayManage, mayRemove, publishRelease, readiness, type Release, tabCount } from './releases';
 import { holder, withoutPublishing } from './test-capabilities';
 
 const ME = 'me';
@@ -118,4 +118,24 @@ test('readiness reads as the list shows it', () => {
   expect(readiness({ status: 'open', entry_count: 5, ready_count: 4 })).toBe('4 of 5 ready');
   expect(readiness({ status: 'scheduled', entry_count: 3, ready_count: 3 })).toBe('All 3 ready');
   expect(readiness({ status: 'published', entry_count: 3, ready_count: 2 })).toBe('3 entries');
+});
+
+describe('publishRelease', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test('sends the version the user looked at', async () => {
+    let sent: unknown;
+    globalThis.fetch = Object.assign(
+      async (_: RequestInfo | URL, init?: RequestInit) => {
+        sent = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ data: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    await publishRelease('r1', true, '2026-12-23T10:00:00Z');
+    expect(sent).toEqual({ skip_failed: true, expected_updated_at: '2026-12-23T10:00:00Z' });
+  });
 });

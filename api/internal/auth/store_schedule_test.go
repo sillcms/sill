@@ -161,8 +161,8 @@ func TestLosingTheRightToPublishStopsWhatTheUserScheduled(t *testing.T) {
 			release := func(name string, author, by uuid.UUID) (uuid.UUID, uuid.UUID) {
 				id, member := uuid.New(), insertEntry(t, ctx, pool, name, "draft", author)
 				exec(`INSERT INTO releases (id, name, status, publish_at, scheduled_by) VALUES ($1, $2, 'scheduled', now() + interval '1 day', $3)`, id, name, by)
-				exec(`INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, release_status)
-					VALUES ($1, $2, 'new', 1, 1, 'Pinned', 'pinned', '[]', '{}', 'scheduled')`, id, member)
+				exec(`INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, type, lang, title, slug, body, seo, release_status)
+					VALUES ($1, $2, 'new', 1, 1, 'post', 'en', 'Pinned', 'pinned', '[]', '{}', 'scheduled')`, id, member)
 				return id, member
 			}
 			stopped := func(kind string, id uuid.UUID) bool {

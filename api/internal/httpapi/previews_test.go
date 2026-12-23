@@ -292,8 +292,8 @@ func TestPreviewLinkEndsWithItsCreatorsAccess(t *testing.T) {
 			release := uuid.New()
 			for _, sql := range []string{
 				`INSERT INTO releases (id, name) VALUES ($1, 'Release')`,
-				`INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, release_status)
-					SELECT $1, id, 'new', version, 1, title, slug, body, seo, 'open' FROM entries WHERE id = '` + entry.String() + `'`,
+				`INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, type, lang, title, slug, body, seo, release_status)
+					SELECT $1, id, 'new', version, 1, type, lang, title, slug, body, seo, 'open' FROM entries WHERE id = '` + entry.String() + `'`,
 				`INSERT INTO preview_links (id, release_id, token_hash, created_by, expires_at)
 					SELECT gen_random_uuid(), $1::uuid, decode(md5($1::uuid::text), 'hex'), created_by, expires_at FROM preview_links WHERE entry_id = '` + entry.String() + `'`,
 			} {
