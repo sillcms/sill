@@ -49,7 +49,7 @@ export function EntryViewsMenu({
   const save = useMutation({
     mutationFn: async ({ name, shared: share }: { name: string; shared: boolean }) => {
       if (dialog === 'rename' && active) {
-        await updateEntryView(active.id, { name, config: active.config });
+        await updateEntryView(active.id, { name });
         return undefined;
       }
       return createEntryView({ name, shared: share, config: current });
@@ -131,7 +131,6 @@ export function EntryViewsMenu({
       </Menu>
       {(dialog === 'save' || dialog === 'rename') && (
         <NameDialog
-          // A fresh form each time the dialog opens.
           key={dialog}
           rename={dialog === 'rename'}
           initial={dialog === 'rename' ? (active?.name ?? '') : ''}

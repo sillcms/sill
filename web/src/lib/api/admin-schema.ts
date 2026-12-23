@@ -3748,7 +3748,7 @@ export interface paths {
         get: operations["getEntryView"];
         /**
          * Rename a saved view or replace its config
-         * @description Needs the view's owner, or settings:manage for a shared view.
+         * @description Needs the view's owner, or settings:manage for a shared view. Without config the stored one stays as it is.
          */
         put: operations["updateEntryView"];
         post?: never;
@@ -6388,6 +6388,10 @@ export interface components {
             /** @description Only read on create. */
             shared?: boolean;
             config: components["schemas"]["EntryViewConfig"];
+        };
+        EntryViewUpdate: {
+            name: string;
+            config?: components["schemas"]["EntryViewConfig"];
         };
         EntryView: {
             /** Format: uuid */
@@ -14827,7 +14831,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EntryViewInput"];
+                "application/json": components["schemas"]["EntryViewUpdate"];
             };
         };
         responses: {

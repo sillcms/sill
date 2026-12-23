@@ -108,9 +108,9 @@ function backend(
       }
       const one = state.views.find((v) => path === `/entry-views/${v.id}`);
       if (one && init?.method === 'PUT') {
-        const body = ViewBody.parse(JSON.parse(String(init.body)));
+        const body = ViewBody.partial({ config: true }).parse(JSON.parse(String(init.body)));
         state.viewWrites.push({ method: 'PUT', body });
-        Object.assign(one, { name: body.name, config: body.config });
+        Object.assign(one, body);
         return new Response(null, { status: 204 });
       }
       if (path === '/entry-views') {
@@ -444,5 +444,23 @@ test('a view saved with Published, News and its own columns reopens exactly that
   await settle(() => lastList(server)?.get('status') === 'published' && lastList(server)?.get('category') === NEWS);
   await settle(() => !headers(page.host).includes('Author'));
   expect(headers(page.host)).toEqual(['Name', 'Stage', 'Updated by', 'Revision note', 'Updated']);
+  await page.unmount();
+});
+
+test('renaming a view sends its name alone, so nothing it saved is lost', async () => {
+  const server = backend();
+  const page = await mount(`/entries?view=${LIVE}`);
+  await press(page.host, 'Live news');
+  await choose('Rename…');
+  await settle(() => document.querySelector('form.el-views-form input') !== null);
+  const name = document.querySelector<HTMLInputElement>('form.el-views-form input');
+  await act(async () => {
+    if (!name) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'Newsroom');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(document.querySelector<HTMLElement>('form.el-views-form button[type="submit"]'));
+  await settle(() => server.viewWrites.length === 1);
+  expect(server.viewWrites).toEqual([{ method: 'PUT', body: { name: 'Newsroom' } }]);
   await page.unmount();
 });
