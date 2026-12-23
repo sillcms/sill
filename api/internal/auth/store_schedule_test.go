@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/testdb"
 )
 
 func insertEntry(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug, status string, authorID uuid.UUID) uuid.UUID {
@@ -82,4 +83,181 @@ func TestRemovingPublishRightsUnschedulesEntries(t *testing.T) {
 			t.Errorf("%s: status = %q, want %q", tc.name, got, tc.want)
 		}
 	}
+}
+
+// What stops when a user loses the right to publish: work they wrote, whoever
+// scheduled it, and work they scheduled for others.
+func TestLosingTheRightToPublishStopsWhatTheUserScheduled(t *testing.T) {
+	remove := func(ctx context.Context, s *auth.Store, id uuid.UUID) error { return s.DeleteUser(ctx, id) }
+	deactivate := func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
+		_, err := s.DeactivateUser(ctx, id)
+		return err
+	}
+	withdraw := func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
+		no := false
+		_, err := s.UpdateUser(ctx, id, auth.UserChange{CanPublish: &no})
+		return err
+	}
+	toAuthor := func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
+		_, err := s.UpdateUserRole(ctx, id, auth.RoleAuthor)
+		return err
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(context.Context, *auth.Store, uuid.UUID) error
+		// ownStops is false when the user may still publish their own work.
+		ownStops bool
+	}{
+		{"deleted", remove, true},
+		{"deactivated", deactivate, true},
+		{"publishing withdrawn", withdraw, true},
+		{"editor to author", toAuthor, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, pool := testPool(t)
+			store := auth.NewStore(pool)
+			user, other := testdb.User(t, pool, "editor"), testdb.User(t, pool, "editor")
+			testdb.User(t, pool, "administrator")
+
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := pool.Exec(ctx, sql, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			entry := func(slug string, author, by uuid.UUID) uuid.UUID {
+				id := insertEntry(t, ctx, pool, slug, "scheduled", author)
+				exec(`UPDATE entries SET scheduled_by = $2 WHERE id = $1`, id, by)
+				return id
+			}
+			draft := func(slug string, author, by uuid.UUID) uuid.UUID {
+				id := insertEntry(t, ctx, pool, slug, "published", author)
+				exec(`INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, excerpt, publish_at, scheduled_version, scheduled_by)
+					VALUES ($1, 'post', $2, 'en', 'Draft', '[]', '{}', '', now() + interval '1 day', 1, $3)`, id, slug, by)
+				return id
+			}
+			release := func(name string, author, by uuid.UUID) (uuid.UUID, uuid.UUID) {
+				id, member := uuid.New(), insertEntry(t, ctx, pool, name, "draft", author)
+				exec(`INSERT INTO releases (id, name, status, publish_at, scheduled_by) VALUES ($1, $2, 'scheduled', now() + interval '1 day', $3)`, id, name, by)
+				exec(`INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, release_status)
+					VALUES ($1, $2, 'new', 1, 1, 'Pinned', 'pinned', '[]', '{}', 'scheduled')`, id, member)
+				return id, member
+			}
+			stopped := func(kind string, id uuid.UUID) bool {
+				t.Helper()
+				var stop bool
+				if err := pool.QueryRow(ctx, map[string]string{
+					"entry": `SELECT status = 'draft' AND version = 2 FROM entries WHERE id = $1`,
+					"draft": `SELECT needs_review AND needs_review_reason <> '' FROM entry_drafts WHERE entry_id = $1`,
+					"release": `SELECT r.status = 'failed' AND r.failure_reason <> '' AND m.release_status = 'failed' AND m.failure_reason <> ''
+						FROM releases r JOIN release_entries m ON m.release_id = r.id WHERE r.id = $1`,
+				}[kind], id).Scan(&stop); err != nil {
+					t.Fatal(err)
+				}
+				return stop
+			}
+			type row struct {
+				name string
+				kind string
+				id   uuid.UUID
+				want bool
+			}
+			ownRelease, _ := release("own-release", user, user)
+			forOther, _ := release("release-for-other", other, user)
+			byOther, _ := release("release-by-other", user, other)
+			neither, _ := release("release-neither", other, other)
+			rows := []row{
+				{"own entry", "entry", entry("own", user, user), tc.ownStops},
+				{"entry scheduled for another", "entry", entry("for-other", other, user), true},
+				{"own entry scheduled by another", "entry", entry("by-other", user, other), tc.ownStops},
+				{"another's entry", "entry", entry("neither", other, other), false},
+				{"own change", "draft", draft("own-draft", user, user), tc.ownStops},
+				{"change scheduled for another", "draft", draft("draft-for-other", other, user), true},
+				{"own change scheduled by another", "draft", draft("draft-by-other", user, other), tc.ownStops},
+				{"another's change", "draft", draft("draft-neither", other, other), false},
+				{"own release", "release", ownRelease, tc.ownStops},
+				{"release scheduled for another", "release", forOther, true},
+				{"release of another holding own entry", "release", byOther, tc.ownStops},
+				{"another's release", "release", neither, false},
+			}
+			if err := tc.change(ctx, store, user); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				if got := stopped(r.kind, r.id); got != r.want {
+					t.Errorf("%s: stopped = %v, want %v", r.name, got, r.want)
+				}
+			}
+		})
+	}
+}
+
+const (
+	lockEntry   = `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`
+	lockRelease = `SELECT 1 FROM releases WHERE id = $1 FOR UPDATE`
+	lockUser    = `SELECT 1 FROM users WHERE id = $1 FOR SHARE`
+)
+
+// A write to an entry locks the entry and then the users it names, such as a
+// new author.
+func TestUserChangesLockScheduledWorkBeforeTheUser(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		op   func(context.Context, *auth.Store, uuid.UUID) error
+	}{
+		{"role change", func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
+			_, err := s.UpdateUserRole(ctx, id, auth.RoleContributor)
+			return err
+		}},
+		{"deactivation", func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
+			_, err := s.DeactivateUser(ctx, id)
+			return err
+		}},
+		{"an administrator's deactivation", func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
+			if _, err := s.UpdateUserRole(ctx, id, auth.RoleAdministrator); err != nil {
+				return err
+			}
+			_, err := s.DeactivateUser(ctx, id)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, pool := testPool(t)
+			store := auth.NewStore(pool)
+			testdb.User(t, pool, "administrator")
+			user := testdb.User(t, pool, "editor")
+			entry := insertEntry(t, ctx, pool, "scheduled", "scheduled", user)
+			testdb.LocksInOrder(t, pool, func() error { return tc.op(ctx, store, user) }, lockEntry, entry, lockUser, user)
+		})
+	}
+}
+
+func TestUserDeactivationLocksAScheduledReleaseBeforeItsEntries(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	testdb.User(t, pool, "administrator")
+	user := testdb.User(t, pool, "editor")
+	entry, release := insertEntry(t, ctx, pool, "scheduled", "scheduled", user), uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO releases (id, name, status, publish_at, scheduled_by)
+		VALUES ($1, 'Release', 'scheduled', now() + interval '1 day', $2)`, release, user); err != nil {
+		t.Fatal(err)
+	}
+	testdb.LocksInOrder(t, pool, func() error {
+		_, err := store.DeactivateUser(ctx, user)
+		return err
+	}, lockRelease, release, lockEntry, entry)
+}
+
+// Every change that takes an administrator away locks all administrators by id.
+func TestDemotionLocksAdministratorsByID(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	a, b := testdb.User(t, pool, "administrator"), testdb.User(t, pool, "administrator")
+	if a.String() > b.String() {
+		a, b = b, a
+	}
+	testdb.LocksInOrder(t, pool, func() error {
+		_, err := store.UpdateUserRole(ctx, b, auth.RoleEditor)
+		return err
+	}, lockUser, a, lockUser, b)
 }

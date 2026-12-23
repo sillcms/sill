@@ -15,6 +15,12 @@ type Beginner interface {
 // error from fn or from the commit rolls the transaction back, and the zero T
 // is returned with it. A write that returns nothing calls pgx.BeginFunc
 // directly; InTx is that call for a write that returns a value.
+//
+// Transactions lock rows in one order, so that two of them never wait for each
+// other: releases, languages (redirects.LockAddressesTx), entries, working
+// drafts, terms, users. Within a table, rows locked together are locked by id.
+// A foreign key counts: writing a row that names a user locks that user. A write
+// that needs only some of these skips the others but keeps the order.
 func InTx[T any](ctx context.Context, b Beginner, fn func(pgx.Tx) (T, error)) (T, error) {
 	var out T
 	err := pgx.BeginFunc(ctx, b, func(tx pgx.Tx) error {

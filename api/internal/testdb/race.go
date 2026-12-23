@@ -12,6 +12,21 @@ import (
 // finishes or never waits fails the test, so it cannot pass without the overlap.
 func ChangeDuring(t *testing.T, pool *pgxpool.Pool, op func() error, sql string, args ...any) error {
 	t.Helper()
+	return overlap(t, pool, op, sql, args, "", nil)
+}
+
+// LocksInOrder runs op while another transaction holds the row first locks,
+// then has that transaction lock the row second names too. It fails the test
+// when the two deadlock, which they do when op locks them the other way round.
+func LocksInOrder(t *testing.T, pool *pgxpool.Pool, op func() error, first string, firstID any, second string, secondID any) {
+	t.Helper()
+	if err := overlap(t, pool, op, first, []any{firstID}, second, []any{secondID}); err != nil {
+		t.Fatalf("the operation: %v", err)
+	}
+}
+
+func overlap(t *testing.T, pool *pgxpool.Pool, op func() error, sql string, args []any, then string, thenArgs []any) error {
+	t.Helper()
 	ctx := t.Context()
 	other, err := pool.Begin(ctx)
 	if err != nil {
@@ -34,6 +49,11 @@ func ChangeDuring(t *testing.T, pool *pgxpool.Pool, op func() error, sql string,
 		}
 		if len(done) > 0 || time.Now().After(deadline) {
 			t.Fatal("the operation did not wait for the other transaction")
+		}
+	}
+	if then != "" {
+		if _, err := other.Exec(ctx, then, thenArgs...); err != nil {
+			t.Fatalf("the other transaction: %v", err)
 		}
 	}
 	if err := other.Commit(ctx); err != nil {

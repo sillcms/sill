@@ -188,11 +188,15 @@ func roleRank(role Role) int {
 
 func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		work, err := lockScheduledWorkTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		if err := keepAnAdministrator(ctx, tx, id); err != nil {
 			return err
 		}
-		// Before the delete, because it sets entries.author_id to NULL.
-		if err := unscheduleEntries(ctx, tx, id); err != nil {
+		// Before the delete, which clears the author and who scheduled what.
+		if err := work.stopTx(ctx, tx, nil); err != nil {
 			return err
 		}
 		// Before the delete, which sets invited_by to NULL: a link must not
@@ -212,18 +216,10 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	})
 }
 
-// unscheduleEntries moves the user's scheduled entries back to draft. The
-// scheduler does not know who scheduled an entry, so without this it would
-// publish work of a user who can no longer publish.
-func unscheduleEntries(ctx context.Context, tx pgx.Tx, authorID uuid.UUID) error {
-	_, err := tx.Exec(ctx, `UPDATE entries SET status = 'draft', version = version + 1, updated_at = now()
-		WHERE author_id = $1 AND status = 'scheduled'`, authorID)
-	return err
-}
-
 // keepAnAdministrator refuses a change that would take away the last active
 // administrator. Locking every administrator row makes concurrent demotions
-// wait for each other, so two of them cannot both see a second admin.
+// wait for each other, so two of them cannot both see a second admin. Call it
+// before locking the user, so that all of them take the rows in id order.
 func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) error {
 	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
 	if err != nil {

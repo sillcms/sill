@@ -18,7 +18,7 @@ import (
 // ReasonSchedulerCannotPublish is the failure reason of a scheduled run whose
 // scheduling user was removed, was deactivated or may no longer publish an
 // entry in the release.
-const ReasonSchedulerCannotPublish = "the user who scheduled it can no longer publish"
+const ReasonSchedulerCannotPublish = auth.ReasonSchedulerCannotPublish
 
 const reasonEntriesBlocked = "some entries cannot be published"
 
