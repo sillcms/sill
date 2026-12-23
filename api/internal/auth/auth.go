@@ -260,6 +260,13 @@ func CanPreviewEntry(u *User, authorID *uuid.UUID, status string) bool {
 	return CanPublishEntry(u, authorID) || (ownsEntry(u, authorID) && CanEditEntry(u, authorID, status))
 }
 
+// PreviewLinkOpens reports whether a share link still shows the entry: creator,
+// the user who made it, may preview it as it is now. A nil creator is gone or
+// deactivated.
+func PreviewLinkOpens(creator *User, authorID *uuid.UUID, status string) bool {
+	return status != "trash" && CanPreviewEntry(creator, authorID, status)
+}
+
 func CanDeleteEntry(u *User, authorID *uuid.UUID, status string) bool {
 	if u == nil {
 		return false

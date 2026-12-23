@@ -25,6 +25,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/releases"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
@@ -69,6 +70,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Media:        media.NewStore(pool, nil, notifier, nil),
 		Auth:         auth.NewStore(pool),
 		Previews:     previews.NewStore(pool),
+		Releases:     releases.NewStore(pool, content.NewStore(pool, notifier)),
 		SiteURL:      "https://example.test",
 	}), pool
 }

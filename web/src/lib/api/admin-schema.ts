@@ -5659,8 +5659,11 @@ export interface components {
             last_opened_at: string | null;
             /** Format: date-time */
             revoked_at: string | null;
-            /** @enum {string} */
-            status: "active" | "expired" | "revoked";
+            /**
+             * @description A list reports suspended while the user who made the link is gone, deactivated or may no longer share what it shows: the link does not open. It opens again if they get that right back, unless it is turned off.
+             * @enum {string}
+             */
+            status: "active" | "expired" | "revoked" | "suspended";
         };
         LivePreview: {
             /** @description Starts with lp_. Identifies the draft to the renderer. */

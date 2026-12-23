@@ -192,7 +192,11 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, err := d.Previews.ListForRelease(c.Context(), id, limit)
+		opens, err := d.Releases.PreviewLinkOpens(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		list, err := d.Previews.ListForRelease(c.Context(), id, limit, opens)
 		if err != nil {
 			return err
 		}
