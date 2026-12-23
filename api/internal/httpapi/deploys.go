@@ -3,7 +3,9 @@ package httpapi
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -44,8 +46,59 @@ func registerDeployHookRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
+// mayReadRuns reports whether u may read the publishing history and the live
+// state: whoever may publish the site sees what it published.
+func mayReadRuns(u *auth.User) bool {
+	return u.Has(auth.CapDeploysRun) || u.Has(auth.CapDeploysManage)
+}
+
+// runTextCaps open what a run's text can name: an entry, a release, a term, a
+// menu, a redirect or a file. The run does not record which one that is, so reading the
+// text takes all of them.
+var runTextCaps = []auth.Capability{
+	auth.CapEntriesRead, auth.CapEntriesEditAny, auth.CapTermsManage, auth.CapMenusManage, auth.CapRedirectsManage,
+	auth.CapMediaUpload, auth.CapMediaManageAny,
+}
+
+// summaryCaps lists what a caller needs to read r's summary: runTextCaps, plus
+// the capability that opens a global, a language or a hook when it names one,
+// since editors hold none of those. The wording is matched anywhere because a
+// retry quotes the summary it repeats. An entry title with the same wording
+// hides its summary too, which shows too little and never too much.
+func summaryCaps(r deploy.Run) []auth.Capability {
+	caps := slices.Clone(runTextCaps)
+	if strings.Contains(r.Summary, " global '") || strings.Contains(r.Summary, " language '") {
+		caps = append(caps, auth.CapSettingsManage)
+	}
+	if r.HookName != "" && r.Summary == deploy.ManualHookSummary(r.HookName) {
+		caps = append(caps, auth.CapDeploysManage)
+	}
+	return caps
+}
+
+// runFor returns r with only the names u may open elsewhere in the admin API:
+// people as in GET /users, hooks as in GET /deploy-hooks, and the text when u
+// may open everything it can name.
+func runFor(u *auth.User, r deploy.Run) deploy.Run {
+	lacks := func(c auth.Capability) bool { return !u.Has(c) }
+	if slices.ContainsFunc(summaryCaps(r), lacks) {
+		r.Summary = ""
+	}
+	if slices.ContainsFunc(runTextCaps, lacks) {
+		r.FailedPage = ""
+	}
+	if lacks(auth.CapDeploysManage) {
+		r.HookName = ""
+	}
+	if lacks(auth.CapUsersManage) && lacks(auth.CapEntriesRead) {
+		r.Actor, r.Impersonator = nil, nil
+	}
+	return r
+}
+
 func registerDeployRoutes(adm fiber.Router, d Deps) {
-	adm.Get("/deploys", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+	read := auth.RequireAny(auth.CapDeploysRun, auth.CapDeploysManage)
+	adm.Get("/deploys", read, func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
 		if err != nil {
 			return err
@@ -54,17 +107,27 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		u, _ := auth.UserFromContext(c)
+		for i := range list {
+			list[i] = runFor(u, list[i])
+		}
 		return sendData(c, fiber.StatusOK, list)
 	})
 	// Registered before /deploys/:id, which would otherwise match "live".
-	adm.Get("/deploys/live", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+	adm.Get("/deploys/live", read, func(c fiber.Ctx) error {
 		state, err := deploy.Live(c.Context(), d.Pool)
 		if err != nil {
 			return err
 		}
+		u, _ := auth.UserFromContext(c)
+		for _, r := range []*deploy.Run{state.Live, state.LatestFailed} {
+			if r != nil {
+				*r = runFor(u, *r)
+			}
+		}
 		return sendData(c, fiber.StatusOK, state)
 	})
-	adm.Get("/deploys/:id", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+	adm.Get("/deploys/:id", read, func(c fiber.Ctx) error {
 		id, err := strconv.ParseInt(c.Params("id"), 10, 64)
 		if err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
@@ -76,7 +139,8 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, run)
+		u, _ := auth.UserFromContext(c)
+		return sendData(c, fiber.StatusOK, runFor(u, run))
 	})
 	adm.Post("/deploys/:id/retry", auth.Require(auth.CapDeploysManage), retryableRun(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		run := fiber.Locals[deploy.Run](c, retryRunKey{})

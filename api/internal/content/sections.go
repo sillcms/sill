@@ -19,7 +19,7 @@ const (
 	MaxSectionColumns = 3
 	MinSectionCards   = 2
 	MaxSectionCards   = 6
-	MaxHeroButtons    = 2
+	MaxSectionButtons = 2
 	// These bound the work one body adds to search indexing and rendering.
 	// Bodies stored before the limits still load; only saving one over a
 	// limit is refused.
@@ -39,6 +39,9 @@ const (
 	MaxComparisonCellText = 120
 	// MaxSectionLabel is the longest label, in characters, after trimming.
 	MaxSectionLabel = 80
+	// MaxCardLinkLabel and MaxSectionBadge are in characters, after trimming.
+	MaxCardLinkLabel = 80
+	MaxSectionBadge  = 30
 )
 
 // These sections validate the blocks they hold through blockSchemas, which
@@ -72,14 +75,8 @@ var (
 // shown above its heading, settings, which themes read, and collapsed, which
 // only the editor reads.
 func sectionCommonProblem(b map[string]any) *blockProblem {
-	if raw, present := b["label"]; present {
-		label, ok := raw.(string)
-		if !ok {
-			return &blockProblem{".label", "label must be a string"}
-		}
-		if utf8.RuneCountInString(strings.TrimSpace(label)) > MaxSectionLabel {
-			return &blockProblem{".label", fmt.Sprintf("label must be at most %d characters", MaxSectionLabel)}
-		}
+	if p := optionalShortText(b, "label", "", MaxSectionLabel); p != nil {
+		return p
 	}
 	if raw, present := b["collapsed"]; present {
 		if _, ok := raw.(bool); !ok {
@@ -133,16 +130,8 @@ func sectionHeroV1(b map[string]any) *blockProblem {
 	if p := optionalImage(b, "image", ""); p != nil {
 		return p
 	}
-	if raw, present := b["buttons"]; present {
-		buttons, ok := raw.([]any)
-		if !ok || len(buttons) > MaxHeroButtons {
-			return &blockProblem{".buttons", fmt.Sprintf("buttons must be an array of at most %d", MaxHeroButtons)}
-		}
-		for j, raw := range buttons {
-			if p := sectionButtonProblem(raw, fmt.Sprintf(".buttons[%d]", j)); p != nil {
-				return p
-			}
-		}
+	if p := optionalButtons(b); p != nil {
+		return p
 	}
 	return optionalChoice(b, "alignment", heroAlignments, ".alignment")
 }
@@ -196,6 +185,9 @@ func sectionCardsV1(b map[string]any) *blockProblem {
 	if !optionalString(b, "heading") {
 		return &blockProblem{".heading", "heading must be a string"}
 	}
+	if p := introAndButtonsProblem(b); p != nil {
+		return p
+	}
 	cards, ok := b["cards"].([]any)
 	if !ok || len(cards) < MinSectionCards || len(cards) > MaxSectionCards {
 		return &blockProblem{".cards", fmt.Sprintf("cards must be an array of %d to %d", MinSectionCards, MaxSectionCards)}
@@ -211,6 +203,12 @@ func sectionCardsV1(b map[string]any) *blockProblem {
 		}
 		if !optionalString(card, "text") {
 			return &blockProblem{at + ".text", "card text must be a string"}
+		}
+		if p := optionalShortText(card, "badge", at, MaxSectionBadge); p != nil {
+			return p
+		}
+		if p := optionalShortText(card, "linkLabel", at, MaxCardLinkLabel); p != nil {
+			return p
 		}
 		if p := optionalImage(card, "image", at); p != nil {
 			return p
@@ -245,6 +243,9 @@ func sectionFaqV1(b map[string]any) *blockProblem {
 	if !optionalString(b, "heading") {
 		return &blockProblem{".heading", "heading must be a string"}
 	}
+	if p := introAndButtonsProblem(b); p != nil {
+		return p
+	}
 	items, ok := b["items"].([]any)
 	if !ok || len(items) == 0 {
 		return &blockProblem{".items", "items must be a non-empty array"}
@@ -259,6 +260,9 @@ func sectionFaqV1(b map[string]any) *blockProblem {
 			return &blockProblem{at, "items must be objects"}
 		}
 		if p := requiredText(item, "question", at); p != nil {
+			return p
+		}
+		if p := optionalShortText(item, "badge", at, MaxSectionBadge); p != nil {
 			return p
 		}
 		answer, ok := item["answer"].([]any)
@@ -457,6 +461,47 @@ func comparisonCellProblem(raw any, at string) *blockProblem {
 	return nil
 }
 
+func introAndButtonsProblem(b map[string]any) *blockProblem {
+	if !optionalString(b, "intro") {
+		return &blockProblem{".intro", "intro must be a string"}
+	}
+	return optionalButtons(b)
+}
+
+func optionalButtons(b map[string]any) *blockProblem {
+	raw, present := b["buttons"]
+	if !present {
+		return nil
+	}
+	buttons, ok := raw.([]any)
+	if !ok || len(buttons) > MaxSectionButtons {
+		return &blockProblem{".buttons", fmt.Sprintf("buttons must be an array of at most %d", MaxSectionButtons)}
+	}
+	for j, raw := range buttons {
+		if p := sectionButtonProblem(raw, fmt.Sprintf(".buttons[%d]", j)); p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+// optionalShortText checks an optional string of at most limit characters, not
+// counting the space around it.
+func optionalShortText(obj map[string]any, key, at string, limit int) *blockProblem {
+	raw, present := obj[key]
+	if !present {
+		return nil
+	}
+	s, ok := raw.(string)
+	if !ok {
+		return &blockProblem{at + "." + key, key + " must be a string"}
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(s)) > limit {
+		return &blockProblem{at + "." + key, fmt.Sprintf("%s must be at most %d characters", key, limit)}
+	}
+	return nil
+}
+
 // sectionButtonProblem checks a {text, href} button object as the button block does.
 func sectionButtonProblem(raw any, at string) *blockProblem {
 	button, ok := raw.(map[string]any)
@@ -533,14 +578,17 @@ func sectionText(b map[string]any) string {
 			add(blockText(block))
 		}
 	}
+	buttons := func() {
+		for _, button := range objects(b["buttons"]) {
+			add(button["text"])
+		}
+	}
 	add(b["label"])
 	switch b["_type"] {
 	case "sectionHero":
 		add(b["heading"])
 		add(b["subheading"])
-		for _, button := range objects(b["buttons"]) {
-			add(button["text"])
-		}
+		buttons()
 		alt(b["image"])
 	case "sectionColumns":
 		for _, column := range objects(b["columns"]) {
@@ -548,11 +596,15 @@ func sectionText(b map[string]any) string {
 		}
 	case "sectionCards":
 		add(b["heading"])
+		add(b["intro"])
 		for _, c := range objects(b["cards"]) {
+			add(c["badge"])
 			add(c["title"])
 			add(c["text"])
+			add(c["linkLabel"])
 			alt(c["image"])
 		}
+		buttons()
 	case "sectionCta":
 		add(b["heading"])
 		add(b["text"])
@@ -561,10 +613,13 @@ func sectionText(b map[string]any) string {
 		}
 	case "sectionFaq":
 		add(b["heading"])
+		add(b["intro"])
 		for _, item := range objects(b["items"]) {
 			add(item["question"])
+			add(item["badge"])
 			blocks(item["answer"])
 		}
+		buttons()
 	case "sectionQuote":
 		add(b["quote"])
 		add(b["name"])

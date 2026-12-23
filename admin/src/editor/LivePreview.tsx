@@ -40,6 +40,8 @@ const NO_TYPING = '(width < 600px)';
 // A reload put off while an editor typed on the page waits this long after,
 // so the press that ended the typing can start it in another field.
 const RELOAD_AFTER_TYPING_MS = 500;
+// How long a page told to stop typing may still send text it already had.
+const STOPPED_TYPING_MS = 3000;
 
 export type PageTyping = {
   // Whether a click on a text field of the page may start typing there.
@@ -146,6 +148,7 @@ export function LivePreview({
   const typingRef = useRef<{ key: string; field: string; session: string; n: number; text: string; page: string; step?: { n: number }; stopped?: true } | null>(null);
   // Whether a reload waits for the typing to end.
   const reloadOwedRef = useRef(false);
+  const stopTimerRef = useRef<number | undefined>(undefined);
   // Goes up when typing ends with a reload waiting.
   const [typingEnds, setTypingEnds] = useState(0);
   const forgetTyping = () => {
@@ -223,14 +226,22 @@ export function LivePreview({
   const endTypingIfNarrow = useEffectEvent(() => {
     const now = typingRef.current;
     if (!now || now.stopped || !window.matchMedia(NO_TYPING).matches) return;
-    if (postToFrame(setTextMessage(now.key, now.field, typing.read(now.key, now.field) ?? now.text))) now.stopped = true;
-    else endTyping();
+    if (postToFrame(setTextMessage(now.key, now.field, typing.read(now.key, now.field) ?? now.text))) {
+      now.stopped = true;
+      window.clearTimeout(stopTimerRef.current);
+      stopTimerRef.current = window.setTimeout(() => {
+        if (typingRef.current === now) endTyping();
+      }, STOPPED_TYPING_MS);
+    } else endTyping();
   });
   useEffect(() => {
     const query = window.matchMedia(NO_TYPING);
     const changed = () => endTypingIfNarrow();
     query.addEventListener('change', changed);
-    return () => query.removeEventListener('change', changed);
+    return () => {
+      query.removeEventListener('change', changed);
+      window.clearTimeout(stopTimerRef.current);
+    };
   }, []);
   const stepHistory = (step: HistoryStep) => {
     history?.step(step);

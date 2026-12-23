@@ -89,11 +89,12 @@ func scanRun(row pgx.Row) (Run, error) {
 	return r, err
 }
 
-// ListRuns returns runs newest first. A cache_purge run repeats a purge of a
-// change an earlier run already lists, so it is listed only when it failed.
+// ListRuns returns runs newest first. A cache_purge run with a job repeats a
+// purge an earlier row already lists, so it is listed only when it failed. One
+// without a job is an address clear RecordAddressPurgeTx added.
 func ListRuns(ctx context.Context, pool *pgxpool.Pool, limit, offset int) ([]Run, error) {
 	rows, err := pool.Query(ctx, `SELECT `+runColumns+runFrom+`
-		WHERE deploys.kind <> '`+KindCachePurge+`' OR deploys.status = 'failed'
+		WHERE deploys.kind <> '`+KindCachePurge+`' OR deploys.status = 'failed' OR deploys.job_id IS NULL
 		ORDER BY deploys.id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
@@ -151,5 +152,14 @@ func Live(ctx context.Context, pool *pgxpool.Pool) (LiveState, error) {
 func RecordCacheClearTx(ctx context.Context, tx pgx.Tx, actorID uuid.UUID, summary string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO deploys (status, kind, actor_id, summary, finished_at)
 		VALUES ('succeeded', $1, $2, $3, now())`, KindCacheClear, actorID, summary)
+	return err
+}
+
+// RecordAddressPurgeTx adds a finished cache_purge run in the clearing
+// transaction. The caller records its tags with a KindRepurge change, so the
+// run that drops them is listed only when it fails.
+func RecordAddressPurgeTx(ctx context.Context, tx pgx.Tx, actorID uuid.UUID, summary string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO deploys (status, kind, actor_id, impersonator_id, summary, finished_at)
+		VALUES ('succeeded', $1, $2, $3, $4, now())`, KindCachePurge, actorID, ImpersonatorFrom(ctx), summary)
 	return err
 }
