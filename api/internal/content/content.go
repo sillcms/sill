@@ -670,9 +670,13 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth
 	return s.Save(ctx, id, in, editor, SaveOptions{})
 }
 
-// Save is Update with a version check and optional autosave.
+// Save is Update with a version check and optional autosave. Whoever may edit
+// the entry but not save it can still change its translation status alone.
 func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	e, err := s.save(ctx, id, in, editor, opts)
+	if errors.Is(err, ErrForbidden) && in.TranslationStatus != "" {
+		e, err = s.saveTranslationStatus(ctx, id, in, editor, opts)
+	}
 	if err != nil {
 		return Entry{}, err
 	}

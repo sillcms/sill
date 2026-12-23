@@ -124,6 +124,65 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 	return out, rows.Err()
 }
 
+// saveTranslationStatus stores in's translation status and nothing else. It is
+// ErrForbidden when in would change any other field, or when editor may not
+// edit the entry. The status is work tracking that never reaches the public
+// site, so the entry's schedule and approval stand.
+func (s *Store) saveTranslationStatus(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		if err != nil {
+			return Entry{}, err
+		}
+		if !auth.CanEditEntry(editor, before.AuthorID, before.Status) {
+			return Entry{}, ErrForbidden
+		}
+		d, hasDraft, err := draftTx(ctx, tx, id, "FOR UPDATE")
+		if err != nil {
+			return Entry{}, err
+		}
+		working := before
+		if hasDraft {
+			working = overlay(before, d)
+		}
+		in.fill(working)
+		if (in.AuthorID != nil && !sameID(in.AuthorID, before.AuthorID)) ||
+			(in.PublishAt != nil && (before.PublishAt == nil || !in.PublishAt.Equal(*before.PublishAt))) ||
+			(in.TranslationGroup != nil && *in.TranslationGroup != before.TranslationGroup) ||
+			!jsonEqual(in.Body, working.Body) || !jsonEqual(in.SEO, working.SEO) {
+			return Entry{}, ErrForbidden
+		}
+		in.Body, in.SEO = working.Body, working.SEO
+		if !sameContent(in, entryInput(working)) {
+			return Entry{}, ErrForbidden
+		}
+		if opts.IfVersion != 0 && opts.IfVersion != before.Version {
+			return Entry{}, StaleVersionError{Current: before.Version}
+		}
+		if in.TranslationStatus == TranslationDone {
+			if err := recordSourceRevisionTx(ctx, tx, id); err != nil {
+				return Entry{}, err
+			}
+		}
+		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET translation_status = $2,
+				source_changed = CASE WHEN $2 = 'done' THEN false ELSE source_changed END, version = version + 1
+			WHERE id = $1 RETURNING `+EntryCols, id, in.TranslationStatus))
+		if err != nil {
+			return Entry{}, err
+		}
+		if err := keepScheduleTx(ctx, tx, id); err != nil {
+			return Entry{}, err
+		}
+		if err := publishEntryChangedTx(ctx, tx, e, editor); err != nil {
+			return Entry{}, err
+		}
+		if hasDraft {
+			return overlay(e, d), nil
+		}
+		return e, nil
+	})
+}
+
 // MarkTranslationUpToDate clears a translation's source_changed flag without
 // changing its translation_status, and records the source as it is now. An
 // entry whose flag is already clear is returned unchanged. It returns ErrNotFound when the entry does not exist,
@@ -159,9 +218,13 @@ func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID, u *au
 			return e, nil
 		}
 		// source_changed is never rendered on the public site, so no deploy is queued.
-		return ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET source_changed = false,
+		e, err = ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET source_changed = false,
 				source_changed_at = NULL, source_changed_by = NULL, version = version + 1
 			WHERE id = $1 RETURNING `+EntryCols, id))
+		if err != nil {
+			return Entry{}, err
+		}
+		return e, keepScheduleTx(ctx, tx, id)
 	})
 }
 
@@ -177,8 +240,15 @@ func markTranslationsOutdatedTx(ctx context.Context, tx pgx.Tx, before Entry, ed
 	if editor != nil {
 		editorID = &editor.ID
 	}
-	_, err := tx.Exec(ctx, `UPDATE entries SET source_changed = true, source_changed_at = now(), source_changed_by = $3,
+	rows, err := tx.Query(ctx, `UPDATE entries SET source_changed = true, source_changed_at = now(), source_changed_by = $3,
 			version = version + 1
-		WHERE translation_group = $1 AND id <> $2`, before.TranslationGroup, before.ID, editorID)
-	return err
+		WHERE translation_group = $1 AND id <> $2 RETURNING id`, before.TranslationGroup, before.ID, editorID)
+	if err != nil {
+		return err
+	}
+	flagged, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil || len(flagged) == 0 {
+		return err
+	}
+	return keepScheduleTx(ctx, tx, flagged...)
 }

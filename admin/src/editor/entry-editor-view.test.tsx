@@ -1090,6 +1090,45 @@ test('a scheduled entry the user may not publish is read-only as a whole', async
   }
 });
 
+test('the translation status of a scheduled entry can be saved without the right to publish', async () => {
+  phone(false);
+  const answer = globalThis.fetch;
+  const sent: Record<string, unknown>[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (init?.method === 'PUT' && path.endsWith('/entries/e1')) sent.push(JSON.parse(String(init.body)));
+      if (path.endsWith('/translations')) {
+        return Response.json({ data: [
+          { lang: 'fr', name: 'French', entry_exists: true, entry_id: 'e0', title: 'Accueil' },
+          { lang: 'en', name: 'English', entry_exists: true, entry_id: 'e1', title: 'Home', translation_status: 'done' },
+        ] });
+      }
+      return answer(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount('form', scheduled, withdrawn);
+  try {
+    const tab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) => el.textContent?.trim() === 'Language');
+    if (!tab) throw new Error('no Language tab');
+    await click(tab);
+    const field = [...document.querySelectorAll('.ui-field')].find((el) => el.querySelector('.ui-label')?.textContent === 'Translation status');
+    const trigger = field?.querySelector('button');
+    if (!trigger) throw new Error('no translation status');
+    expect(trigger.matches(':disabled') || trigger.closest('fieldset[disabled]') !== null).toBe(false);
+    await click(trigger);
+    const choice = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.trim() === 'Needs review');
+    if (!choice) throw new Error('no Needs review option');
+    await click(choice);
+    await pressSave();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ translation_status: 'needs_review', title: scheduled.title, body: scheduled.body, seo: scheduled.seo });
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('a publisher edits a scheduled entry as before', async () => {
   phone(false);
   const page = await mount('form', scheduled);

@@ -35,3 +35,17 @@ func CheckSaveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, u *auth.User
 	}
 	return nil
 }
+
+// keepScheduleTx carries the approval, the scheduled working draft and the
+// release pin of each entry over a write that just raised its version without
+// touching what it publishes. Callers hold the entry rows locked.
+func keepScheduleTx(ctx context.Context, tx pgx.Tx, ids ...uuid.UUID) error {
+	_, err := tx.Exec(ctx, `WITH e AS (SELECT id, version FROM entries WHERE id = ANY($1)),
+		reviews AS (UPDATE entry_reviews r SET approved_version = e.version FROM e
+			WHERE r.entry_id = e.id AND r.approved_version = e.version - 1),
+		drafts AS (UPDATE entry_drafts d SET scheduled_version = e.version FROM e
+			WHERE d.entry_id = e.id AND d.scheduled_version = e.version - 1)
+		UPDATE release_entries m SET pinned_version = e.version FROM e
+			WHERE m.entry_id = e.id AND m.pinned_version = e.version - 1 AND m.release_status <> 'published'`, ids)
+	return err
+}

@@ -246,11 +246,11 @@ export function EntryEditor({
   // The saver lives as long as the editor and outlives it by one flush, so it
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
-  const readOnlyRef = useRef(readOnly);
+  const lockRef = useRef({ readOnly, editor });
   useEffect(() => {
     entryRef.current = entry;
-    readOnlyRef.current = readOnly;
-  }, [entry, readOnly]);
+    lockRef.current = { readOnly, editor };
+  }, [entry, readOnly, editor]);
   // The saver holds the version this editor last wrote or loaded. A background
   // refetch of the entry must not move it, or a save would overwrite someone
   // else's change.
@@ -260,8 +260,12 @@ export function EntryEditor({
       version: entry.version,
       // Autosave, Ctrl+S and the save before another action all come here.
       read: (autosave) => {
-        if (readOnlyRef.current) return null;
         const values = getValues();
+        if (lockRef.current.readOnly) {
+          if (!lockRef.current.editor || !values.translation_status) return null;
+          // Only the translation status goes through, so the rest is sent as stored.
+          return { input: { ...toInput(entryRef.current, values), seo: entryRef.current.seo }, sent: values };
+        }
         if (autosave && !EntryFormSchema.safeParse(values).success) return null;
         return { input: toInput(entryRef.current, values), sent: values };
       },
@@ -1082,6 +1086,7 @@ export function EntryEditor({
         <SidePanel
           entry={entry}
           readOnly={readOnly}
+          statusReadOnly={!editor}
           pickedCover={pickedCover}
           tab={tab}
           onTab={setTab}

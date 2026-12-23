@@ -303,6 +303,38 @@ func TestSaveDuringReleaseSchedulingIsRefused(t *testing.T) {
 	}
 }
 
+// Translation status is work tracking, not content: whoever may edit the entry
+// may change it, and the schedule and the approval stand.
+func TestTranslationStatusAloneNeedsOnlyTheEditRight(t *testing.T) {
+	f := newScheduledFixture(t)
+	for _, form := range scheduledForms {
+		t.Run(form, func(t *testing.T) {
+			before := f.entry(t, form, true)
+			in := content.Input{Type: before.Type, Slug: before.Slug, Lang: before.Lang, Title: before.Title,
+				Body: before.Body, SEO: before.SEO, TranslationStatus: content.TranslationDone}
+			after, err := f.store.Save(t.Context(), before.ID, in, f.withdrawn, content.SaveOptions{IfVersion: before.Version})
+			if err != nil {
+				t.Fatalf("change only the translation status = %v, want no error", err)
+			}
+			if after.TranslationStatus != content.TranslationDone || after.Title != before.Title {
+				t.Errorf("entry = %q %q, want the status changed and the content kept", after.TranslationStatus, after.Title)
+			}
+			f.requireStillDue(t, before.ID)
+
+			in.Title = "Swapped"
+			if _, err := f.store.Save(t.Context(), before.ID, in, f.withdrawn, content.SaveOptions{}); !errors.Is(err, content.ErrForbidden) {
+				t.Errorf("status with another title = %v, want ErrForbidden", err)
+			}
+			in.Title = before.Title
+			later := time.Now().Add(72 * time.Hour)
+			in.PublishAt = &later
+			if _, err := f.store.Save(t.Context(), before.ID, in, f.withdrawn, content.SaveOptions{}); err == nil {
+				t.Error("status with another publish time was accepted")
+			}
+		})
+	}
+}
+
 // requireStillDue fails unless the entry's schedule still matches its version.
 func (f scheduledFixture) requireStillDue(t *testing.T, id uuid.UUID) {
 	t.Helper()
@@ -315,6 +347,72 @@ func (f scheduledFixture) requireStillDue(t *testing.T, id uuid.UUID) {
 	}
 	if !due {
 		t.Error("the schedule no longer matches the entry's version, so it would not go out")
+	}
+}
+
+// Flagging a translation because its source changed, and clearing that flag,
+// change no content of the translation, so what is scheduled still goes out.
+func TestSourceChangeFlagsKeepTheTranslationsSchedule(t *testing.T) {
+	f := newScheduledFixture(t)
+	ctx := t.Context()
+	t.Cleanup(func() { testdb.RemoveLanguages(t, f.pool, "de") })
+	if _, err := f.pool.Exec(ctx, `INSERT INTO languages (code, name, url_prefix, active) VALUES ('de', 'Deutsch', 'de', true)
+		ON CONFLICT (code) DO UPDATE SET active = true`); err != nil {
+		t.Fatal(err)
+	}
+	for _, form := range scheduledForms {
+		t.Run(form, func(t *testing.T) {
+			e := f.entry(t, form, false)
+			if _, err := f.store.ApproveReview(ctx, e.ID, e.Version, new(int), f.editor); err != nil {
+				t.Fatal(err)
+			}
+			// The entry becomes the German translation of a contributor's source.
+			if _, err := f.pool.Exec(ctx, `UPDATE entries SET lang = 'de' WHERE id = $1`, e.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.pool.Exec(ctx, `UPDATE entry_drafts SET lang = 'de' WHERE entry_id = $1`, e.ID); err != nil {
+				t.Fatal(err)
+			}
+			contributor := &auth.User{ID: testdb.User(t, f.pool, "contributor"), Role: auth.RoleContributor}
+			sourceID := uuid.New()
+			if _, err := f.pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, author_id)
+				VALUES ($1, 'post', $2, 'en', $3, 'Source', $4)`, sourceID, "src-"+e.Slug, e.TranslationGroup, contributor.ID); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().Add(time.Hour)
+			var err error
+			switch form {
+			case "scheduled entry":
+				_, err = f.store.SetStatusAs(ctx, e.ID, "scheduled", &at, f.editor)
+			case "scheduled change":
+				_, err = f.store.ScheduleDraft(ctx, e.ID, at, f.editor)
+			default:
+				_, err = f.pool.Exec(ctx, `UPDATE release_entries SET release_status = 'scheduled' WHERE entry_id = $1`, e.ID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireKept := func(when string) {
+				t.Helper()
+				f.requireStillDue(t, e.ID)
+				r, err := f.store.WithReview(ctx, content.Entry{ID: e.ID, Version: f.version(t, e.ID)}, f.editor, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r.ReviewState != content.ReviewApproved {
+					t.Errorf("%s: review state = %q, want the approval kept", when, r.ReviewState)
+				}
+			}
+			if _, err := f.store.Save(ctx, sourceID, content.Input{Type: "post", Slug: "src-" + e.Slug, Lang: "en", Title: "New source"},
+				contributor, content.SaveOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			requireKept("after the source changed")
+			if _, err := f.store.MarkTranslationUpToDate(ctx, e.ID, f.withdrawn); err != nil {
+				t.Fatal(err)
+			}
+			requireKept("after it was marked up to date")
+		})
 	}
 }
 
