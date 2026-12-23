@@ -67,7 +67,7 @@ function entry(id: string, title: string, authorId: string, status: Entry['statu
 
 // A server with one list of entries. bulk answers a bulk request and may
 // change the list the next read returns.
-function backend(role: Profile['role'], rows: Entry[], bulk: (ids: string[], rows: Entry[]) => { results: BulkResult[]; rows: Entry[] } = () => ({ results: [], rows })) {
+function backend(role: Profile['role'], rows: Entry[], bulk: (ids: string[], rows: Entry[]) => { results: BulkResult[]; rows: Entry[]; after?: Promise<void> } = () => ({ results: [], rows })) {
   const state = { rows, sent: new Array<string[]>() };
   globalThis.fetch = Object.assign(
     async (input: string | URL | Request, init?: RequestInit) => {
@@ -77,6 +77,7 @@ function backend(role: Profile['role'], rows: Entry[], bulk: (ids: string[], row
         const ids: string[] = JSON.parse(String(init?.body)).ids;
         state.sent.push(ids);
         const answer = bulk(ids, state.rows);
+        await answer.after;
         state.rows = answer.rows;
         return Response.json({ results: answer.results });
       }
@@ -206,6 +207,31 @@ test('an entry that left the list and came back is not selected again', async ()
     await click(button('Move to trash'));
     await until(() => server.sent.length === 1, 'the bulk action');
     expect(server.sent).toEqual([['e2']]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a refused entry that left the list and came back during the request is not selected again', async () => {
+  const answered = Promise.withResolvers<void>();
+  const rows = [...mine, theirs];
+  const server = backend('author', rows, (ids, now) => ({ ...authorBulk(ids, now), after: answered.promise }));
+  const page = await mount();
+  try {
+    await until(() => rowBox('Summer menu') !== undefined, 'the list');
+    await click(rowBox('Winter menu'));
+    await click(rowBox('Summer menu'));
+    await click(button('Publish'));
+    await until(() => server.sent.length === 1, 'the bulk action');
+    server.rows = mine;
+    await page.refetch();
+    await until(() => rowBox('Summer menu') === undefined, 'the list without the entry');
+    server.rows = rows;
+    await page.refetch();
+    await until(() => rowBox('Summer menu') !== undefined, 'the entry back in the list');
+    answered.resolve();
+    await until(() => toasts().some((t) => t?.includes('Could not publish 1 entry')), 'the refusal');
+    expect(bar()).toBe('');
   } finally {
     await page.unmount();
   }

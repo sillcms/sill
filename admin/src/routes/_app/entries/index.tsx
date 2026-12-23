@@ -300,7 +300,8 @@ function EntriesPage() {
           for (const id of ids) refuse(id, errorText(err));
         }
       }
-      setSelected(failed);
+      // An entry that left the list during the request stays forgotten.
+      setSelected((now) => now.filter((id) => failed.includes(id)));
       if (refused.length > 0) showToast(bulkRefusalText(verb, denied, refused));
       return refused.length === 0;
     } finally {
