@@ -39,7 +39,12 @@ if (!existingContentAllowed) {
   const entries = await request("/entries?limit=1");
   const menus = await request("/menus");
   for (const res of [entries, menus]) if (!res.ok) throw new Error(`GET ${new URL(res.url).pathname}: ${res.status} ${await res.text()}`);
-  const found = [entries, menus].map(async (res) => ((await res.json()) as { data: unknown[] | null }).data?.length ?? 0);
+  const countRows = async (res: Response) => {
+    const body: unknown = await res.json();
+    if (typeof body !== "object" || body === null || !("data" in body)) return 0;
+    return Array.isArray(body.data) ? body.data.length : 0;
+  };
+  const found = [entries, menus].map(countRows);
   if ((await Promise.all(found)).some((count) => count > 0)) {
     console.error(
       "This site already has entries or menus, so nothing was changed. The seed publishes entries whose slug matches a demo page or post and overwrites the main and footer menus. Use an empty database, or pass --existing-content to accept that.",
