@@ -193,6 +193,20 @@ func TestBodyByteLimit(t *testing.T) {
 	}
 }
 
+func TestBodyByteLimitCountsNumbersWrittenOut(t *testing.T) {
+	for name, number := range map[string]string{
+		"many large exponents": strings.Repeat("1e100000,", 30) + "1",
+		"small fractions":      strings.Repeat("1e-100000,", 30) + "1",
+		"a huge exponent":      "1e99999999999999999999",
+	} {
+		in := &Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: json.RawMessage(`[{"_type":"block","children":[],"n":[` + number + `]}]`)}
+		var ve ValidationError
+		if err := in.validate(); !errors.As(err, &ve) || ve.Field != "body" || !strings.Contains(ve.Msg, "2 MiB") {
+			t.Errorf("%s: %v, want a body ValidationError naming 2 MiB", name, err)
+		}
+	}
+}
+
 func TestBodyBlockLimit(t *testing.T) {
 	block := `{"_type":"divider"}`
 	body := func(n int) json.RawMessage {

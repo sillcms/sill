@@ -320,33 +320,88 @@ func TestOversizedUploadGetsAReadableAnswer(t *testing.T) {
 	}
 }
 
-// deadlineConn records how far ahead the server sets its read deadline.
+// deadlineConn records how far ahead the server sets its read deadline, and
+// what was left of it each time bytes arrived.
 type deadlineConn struct {
 	net.Conn
-	mu      sync.Mutex
-	longest time.Duration
+	mu            sync.Mutex
+	deadline      time.Time
+	longest       time.Duration
+	arrivedWithin []time.Duration // 0 is no deadline
 }
 
 func (c *deadlineConn) SetReadDeadline(at time.Time) error {
 	c.mu.Lock()
+	c.deadline = at
 	c.longest = max(c.longest, time.Until(at))
 	c.mu.Unlock()
 	return c.Conn.SetReadDeadline(at)
 }
 
-func TestOnlyAnAllowedUploadGetsTheLongReadDeadline(t *testing.T) {
-	app, _ := newApp(t, withUploads(t, 10<<20))
+func (c *deadlineConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n > 0 {
+		var left time.Duration
+		if !c.deadline.IsZero() {
+			left = time.Until(c.deadline)
+		}
+		c.arrivedWithin = append(c.arrivedWithin, left)
+	}
+	return n, err
+}
+
+// pipeConn connects to app over an unbuffered pipe: a send returns only once
+// the server has read all of it.
+func pipeConn(t *testing.T, app *fiber.App) (*rawConn, *deadlineConn) {
+	t.Helper()
 	_ = app.Handler()
-	longest := func(method, path, token, contentType, body string) time.Duration {
-		client, server := net.Pipe()
-		conn := &deadlineConn{Conn: server}
-		var served sync.WaitGroup
-		served.Go(func() { _ = app.Server().ServeConn(conn); _ = server.Close() })
-		c := &rawConn{Conn: client, r: bufio.NewReader(client)}
-		c.send(t, requestHead(method, path, token, contentType, "Connection: close", fmt.Sprintf("Content-Length: %d", len(body)))+body)
-		c.answer(t)
+	client, server := net.Pipe()
+	conn := &deadlineConn{Conn: server}
+	var served sync.WaitGroup
+	served.Go(func() { _ = app.Server().ServeConn(conn); _ = server.Close() })
+	t.Cleanup(func() {
 		_ = client.Close()
 		served.Wait()
+	})
+	if err := client.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return &rawConn{Conn: client, r: bufio.NewReader(client)}, conn
+}
+
+func TestRequestAfterAnUploadGetsTheOrdinaryReadDeadline(t *testing.T) {
+	app, _ := newApp(t, withUploads(t, 10<<20))
+	c, conn := pipeConn(t, app)
+	form := filePart(10) + "\r\n--x--\r\n"
+	c.send(t, requestHead("POST", "/api/v1/admin/media", adminToken, multipartType, fmt.Sprintf("Content-Length: %d", len(form)))+form)
+	if resp, body := c.answer(t); resp.Close {
+		t.Fatalf("upload = %d %s, want a kept connection", resp.StatusCode, body)
+	}
+	conn.mu.Lock()
+	upload, reads := conn.longest, len(conn.arrivedWithin)
+	conn.mu.Unlock()
+	if upload < 319*time.Second {
+		t.Fatalf("upload read deadline = %s, want time for a slow full-size file", upload)
+	}
+	c.send(t, requestHead("GET", "/healthz", ""))
+	c.answer(t)
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	if got := conn.arrivedWithin[reads]; got <= 0 || got > time.Minute {
+		t.Errorf("next request read deadline = %s, want at most a minute", got)
+	}
+}
+
+func TestOnlyAnAllowedUploadGetsTheLongReadDeadline(t *testing.T) {
+	app, _ := newApp(t, withUploads(t, 10<<20))
+	longest := func(method, path, token, contentType, body string) time.Duration {
+		c, conn := pipeConn(t, app)
+		c.send(t, requestHead(method, path, token, contentType, "Connection: close", fmt.Sprintf("Content-Length: %d", len(body)))+body)
+		c.answer(t)
+		conn.mu.Lock()
+		defer conn.mu.Unlock()
 		return conn.longest
 	}
 	form := filePart(10) + "\r\n--x--\r\n"
@@ -372,20 +427,31 @@ func TestUploadMeetsTheRestoreFenceAfterItsBody(t *testing.T) {
 		if _, err := env.pool.Exec(t.Context(), `DELETE FROM restore_drills`); err != nil {
 			t.Fatal(err)
 		}
-		conn := dialApp(t, app)
-		start, end := filePart(20_000), "\r\n--x--\r\n"
+		conn, _ := pipeConn(t, app)
+		// More than the server reads ahead of the handler.
+		start, end := filePart(100_000), "\r\n--x--\r\n"
 		conn.send(t, requestHead(u.method, u.path, adminToken, multipartType, "Expect: 100-continue", fmt.Sprintf("Content-Length: %d", len(start+end))))
 		if resp, _ := conn.answer(t); resp.StatusCode != http.StatusContinue {
 			t.Fatalf("Expect answer = %d, want 100", resp.StatusCode)
 		}
-		conn.send(t, start)
-		time.Sleep(200 * time.Millisecond) // the handler is now waiting for the rest
+		conn.send(t, start) // returns once the handler is reading the body
 		if _, err := env.pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, fenced) VALUES ($1, 'restore', 'running', true)`, uuid.New()); err != nil {
 			t.Fatal(err)
 		}
 		conn.send(t, end)
 		if resp, body := conn.answer(t); resp.StatusCode != http.StatusServiceUnavailable {
 			t.Fatalf("%s %s finished during a restore = %d %s, want 503", u.method, u.path, resp.StatusCode, body)
+		}
+	}
+}
+
+func TestEncodedUploadIsRefusedBeforeItsBodyArrives(t *testing.T) {
+	app, _ := newApp(t, withUploads(t, 10<<20))
+	for _, u := range uploadPaths {
+		conn := dialApp(t, app)
+		conn.send(t, requestHead(u.method, u.path, adminToken, multipartType, "Content-Encoding: gzip", "Content-Length: 9000000")+filePart(20_000))
+		if resp, body := conn.answer(t); resp.StatusCode != http.StatusUnsupportedMediaType {
+			t.Fatalf("%s %s = %d %s, want 415", u.method, u.path, resp.StatusCode, body)
 		}
 	}
 }

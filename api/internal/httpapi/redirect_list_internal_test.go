@@ -9,7 +9,7 @@ import (
 	"gocms/api/internal/redirects"
 )
 
-func TestRedirectListRefreshesAfterItsTTLAndNeverKeepsAFailure(t *testing.T) {
+func TestRedirectListRefreshesAfterItsTTLAndRetriesAFailureLater(t *testing.T) {
 	reads := 0
 	var fail error
 	l := newRedirectList(func(context.Context) ([]redirects.Redirect, error) {
@@ -21,6 +21,10 @@ func TestRedirectListRefreshesAfterItsTTLAndNeverKeepsAFailure(t *testing.T) {
 		t.Fatalf("first read = %v, want the database error", err)
 	}
 	fail = nil
+	if _, err := l.get(t.Context()); err == nil || reads != 1 {
+		t.Fatalf("read right after the failure = %v after %d table reads, want the kept error and 1", err, reads)
+	}
+	l.retry = 0
 	for range 3 {
 		if body, err := l.get(t.Context()); err != nil || !strings.Contains(string(body), `"target":"bb"`) {
 			t.Fatalf("read after the failure = %s, %v, want the second read's list", body, err)

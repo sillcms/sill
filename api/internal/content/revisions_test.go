@@ -1,7 +1,9 @@
 package content_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -133,6 +135,43 @@ func TestRestoreRevisionOfABodyAtTheByteLimit(t *testing.T) {
 	}
 	if !sameJSON(restored.Body, full.Body) {
 		t.Fatal("restored body differs from the saved one")
+	}
+}
+
+// jsonb writes every number in plain decimal, so the limit counts it that way:
+// a body accepted at the limit can be restored.
+func TestRestoreRevisionOfABodyWithExponentsAtTheByteLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	const head, mid, tail = `[{"_type":"block","children":[],"pad":"`, `","n":[`, `]}]`
+	const written = `1e6,1E+2,-1.50e-7,1.00e1,0.5e1,0e5,0e-2,-0.0e1,12.5,-3,1e300`
+	stored := `1000000,100,-0.000000150,10.0,5,0,0.00,0,12.5,-3,1` + strings.Repeat("0", 300)
+	pad := strings.Repeat("x", content.MaxBodyBytes-len(head)-len(mid)-len(stored)-len(tail))
+	full := validInput("numbers", "en")
+	full.Body = json.RawMessage(head + pad + "x" + mid + written + tail)
+	var invalid content.ValidationError
+	if _, err := store.Create(t.Context(), full, editor); !errors.As(err, &invalid) || invalid.Field != "body" {
+		t.Fatalf("one byte over the limit once stored: %v, want a body ValidationError", err)
+	}
+	full.Body = json.RawMessage(head + pad + mid + written + tail)
+	entry, err := store.Create(t.Context(), full, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back bytes.Buffer
+	if err := json.Compact(&back, entry.Body); err != nil || back.Len() != content.MaxBodyBytes {
+		t.Fatalf("stored body = %d bytes, %v, want %d", back.Len(), err, content.MaxBodyBytes)
+	}
+	if _, err := store.Update(t.Context(), entry.ID, validInput("numbers", "en"), editor); err != nil {
+		t.Fatal(err)
+	}
+	revisions, err := store.ListRevisions(t.Context(), entry.ID)
+	if err != nil || len(revisions) != 1 {
+		t.Fatalf("revisions = %d, %v, want 1", len(revisions), err)
+	}
+	if _, err := store.RestoreRevision(t.Context(), entry.ID, revisions[0].ID, editor); err != nil {
+		t.Fatalf("restore: %v", err)
 	}
 }
 
