@@ -35,6 +35,9 @@ var avifBoxes = map[string]map[string]bool{
 	"ipco": {"ispe": false, "pixi": false, "pasp": false, "av1C": false, "colr": false, "irot": false,
 		"imir": false, "clap": false, "auxC": false, "a1op": false, "a1lx": false, "lsel": false,
 		"clli": false, "mdcv": false, "cclv": false, "amve": false, "reve": false, "ndwt": false, "rloc": false},
+	"dinf": {},
+	"iref": {"dimg": false, "auxl": false},
+	"grpl": {},
 }
 
 type avifCleaner struct {
@@ -75,8 +78,13 @@ func (c *avifCleaner) boxes(data []byte, parent string, topLevel bool) error {
 				return errInvalidAVIF
 			}
 			err = c.boxes(payload[4:], kind, false)
-		case "iprp", "ipco":
+		case "iprp", "ipco", "dinf", "grpl":
 			err = c.boxes(payload, kind, false)
+		case "iref":
+			if len(payload) < 4 {
+				return errInvalidAVIF
+			}
+			err = c.boxes(payload[4:], kind, false)
 		case "iinf":
 			err = checkAVIFItems(payload)
 		case "ispe":

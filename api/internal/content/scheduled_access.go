@@ -61,8 +61,8 @@ var ErrAddressReserved = db.Conflict("a scheduled change or release of another e
 const reservedAddressesSQL = `(SELECT d.entry_id, d.type, d.lang, d.slug, e.translation_group
 		FROM entry_drafts d JOIN entries e ON e.id = d.entry_id WHERE d.publish_at IS NOT NULL
 	UNION ALL
-	SELECT m.entry_id, coalesce(d.type, e.type), coalesce(d.lang, e.lang), m.slug, e.translation_group
-		FROM release_entries m JOIN entries e ON e.id = m.entry_id LEFT JOIN entry_drafts d ON d.entry_id = e.id
+	SELECT m.entry_id, m.type, m.lang, m.slug, e.translation_group
+		FROM release_entries m JOIN entries e ON e.id = m.entry_id
 		WHERE m.release_status = 'scheduled')`
 
 // lockAddressesSQL locks, until the transaction ends, the address and the

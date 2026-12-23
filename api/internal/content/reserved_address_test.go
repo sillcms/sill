@@ -113,6 +113,15 @@ func TestCreateAndScheduleCannotTakeOneAddress(t *testing.T) {
 					if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET lang = 'he' WHERE entry_id = $1`, e.ID); err != nil {
 						t.Fatal(err)
 					}
+					if form == "scheduled release" {
+						var releaseID uuid.UUID
+						if err := f.pool.QueryRow(t.Context(), `SELECT release_id FROM release_entries WHERE entry_id = $1`, e.ID).Scan(&releaseID); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := f.releases.Use(t.Context(), releaseID, e.ID, "latest", f.editor); err != nil {
+							t.Fatal(err)
+						}
+					}
 					in = content.Input{Type: "post", Slug: "other-" + uuid.NewString()[:8], Lang: "he", Title: "Translation", TranslationGroup: &e.TranslationGroup}
 				}
 				// The new row names its author, so it waits for them after the check.
@@ -201,6 +210,49 @@ func TestScheduledMoveReservesItsAddress(t *testing.T) {
 				t.Errorf("create after the schedule was called off: %v", err)
 			}
 		})
+	}
+}
+
+// A release reserves the address its pin publishes, not one a later working
+// draft moves the entry to.
+func TestScheduledReleaseReservesThePinnedAddress(t *testing.T) {
+	f := newScheduledFixture(t)
+	ctx := t.Context()
+	if _, err := f.pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('he', 'he') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	e, slug, schedule, _ := f.moving(t, "scheduled release")
+	if err := schedule(); err != nil {
+		t.Fatal(err)
+	}
+	edit := content.Input{Type: "post", Slug: "other-" + uuid.NewString()[:8], Lang: "he", Title: "Moves"}
+	if _, err := f.store.Save(ctx, e.ID, edit, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var releaseID uuid.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT release_id FROM release_entries WHERE entry_id = $1`, e.ID).Scan(&releaseID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.releases.Use(ctx, releaseID, e.ID, "pinned", f.editor); err != nil {
+		t.Fatal(err)
+	}
+	pinned := content.Input{Type: "post", Slug: slug, Lang: "en", Title: "Takes it"}
+	if _, err := f.store.Create(ctx, pinned, f.author); !errors.Is(err, db.ErrConflict) {
+		t.Errorf("create at the pinned address = %v, want a conflict", err)
+	}
+	otherLanguage := content.Input{Type: "post", Slug: slug, Lang: "he", Title: "Not pinned"}
+	if _, err := f.store.Create(ctx, otherLanguage, f.author); err != nil {
+		t.Errorf("create at the pin's slug in the draft's new language: %v", err)
+	}
+	if _, err := f.releases.Publish(ctx, releaseID, nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	var liveType, liveLang, liveSlug string
+	if err := f.pool.QueryRow(ctx, `SELECT type, lang, slug FROM entries WHERE id = $1`, e.ID).Scan(&liveType, &liveLang, &liveSlug); err != nil {
+		t.Fatal(err)
+	}
+	if liveType != "post" || liveLang != "en" || liveSlug != slug {
+		t.Errorf("release published %s/%s/%s, want post/en/%s", liveType, liveLang, liveSlug, slug)
 	}
 }
 

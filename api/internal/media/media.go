@@ -432,8 +432,8 @@ var errFileBusy = db.Conflict("the file or an entry that uses it is being change
 // that a user without the right to publish that work wants to change.
 var errScheduledCover = db.Conflict("the file is the cover of scheduled work you may not publish")
 
-// errNewCover reports an entry that got the file as its cover while Delete
-// waited for its locks.
+// errNewCover reports an entry that got the file as its cover while Delete or
+// Replace waited for its locks.
 var errNewCover = db.Conflict("the file just became the cover of another entry; try again")
 
 // coveredEntries selects the entries that use file $1 as their cover: those a
@@ -447,19 +447,7 @@ const coveredEntries = `SELECT id FROM entries WHERE cover_media_id = $1
 // stays in use by other writes or is the cover of scheduled work that user may
 // not publish.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	// Refused here, a user without the right holds no lock that a save waits
-	// for. delete checks the deleted row again.
-	var owner *uuid.UUID
-	err := s.pool.QueryRow(ctx, `SELECT uploaded_by FROM media WHERE id = $1`, id).Scan(&owner)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if !canManage(user, owner) {
-		return ErrForbidden
-	}
+	var err error
 	for range 5 {
 		if err = s.delete(ctx, id, user); !errors.Is(err, errNewCover) {
 			break
@@ -475,6 +463,19 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, deleteLockTimeout.String()); err != nil {
 			return err
+		}
+		// Refused here, a user without the right holds no lock that a save waits
+		// for. The deleted row is checked again below.
+		var ownerID *uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT uploaded_by FROM media WHERE id = $1`, id).Scan(&ownerID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !canManage(user, ownerID) {
+			return ErrForbidden
 		}
 		// The delete clears the cover of these entries, so they come first, in
 		// the order db.InTx gives.

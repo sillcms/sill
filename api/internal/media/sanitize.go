@@ -115,7 +115,13 @@ func stripJPEG(data []byte) ([]byte, error) {
 			pos = scanEnd
 			continue
 		}
-		if jpegKeptSegment(marker, payload) {
+		if marker == 0xe0 && bytes.HasPrefix(payload, []byte("JFIF\x00")) && len(payload) >= 14 {
+			// The thumbnail can still be the picture before it was cropped or redacted.
+			out = append(out, data[markerStart:pos]...)
+			out = append(out, 0, 16)
+			out = append(out, payload[:12]...)
+			out = append(out, 0, 0)
+		} else if jpegKeptSegment(marker, payload) {
 			out = append(out, data[markerStart:segmentEnd]...)
 		} else if marker == 0xe1 && !orientationWritten {
 			if orientation := jpegOrientation(payload); orientation != 0 && orientation != 1 {
@@ -133,8 +139,6 @@ func jpegKeptSegment(marker byte, payload []byte) bool {
 	case marker >= 0xc0 && marker <= 0xcf, marker >= 0xdb && marker <= 0xdf:
 		// Frame headers, tables, restart interval and line count.
 		return true
-	case marker == 0xe0:
-		return bytes.HasPrefix(payload, []byte("JFIF\x00"))
 	case marker == 0xe2:
 		return bytes.HasPrefix(payload, []byte("ICC_PROFILE\x00"))
 	case marker == 0xee:

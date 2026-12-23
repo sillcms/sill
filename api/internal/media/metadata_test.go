@@ -114,6 +114,26 @@ func TestJPEGKeepsOnlyPictureSegments(t *testing.T) {
 	}
 }
 
+func TestJPEGDropsTheJFIFThumbnail(t *testing.T) {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	base := buf.Bytes()
+	payload := []byte("JFIF\x00\x01\x01\x00\x00\x01\x00\x01")
+	payload = append(payload, 1, 1, 1, 2, 3)
+	input := slices.Concat(base[:2], jpegSegment(0xe0, payload), base[2:])
+	out, _, _, err := sanitizeUpload(input, "image/jpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutThumbnail := append(slices.Clone(payload[:12]), 0, 0)
+	want := slices.Concat(base[:2], jpegSegment(0xe0, withoutThumbnail), base[2:])
+	if !bytes.Equal(out, want) {
+		t.Error("sanitized JPEG keeps the JFIF thumbnail")
+	}
+}
+
 func TestPNGKeepsOnlyPictureChunks(t *testing.T) {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
@@ -205,6 +225,37 @@ func TestAVIFHoldsOnlyAStillImage(t *testing.T) {
 	}
 }
 
+func TestAVIFChecksNestedContainers(t *testing.T) {
+	image := isoBox("iinf", []byte{0, 0, 0, 0, 0, 1}, avifInfoEntry(1, "av01", ""))
+	note := isoBox("udes", []byte(hiddenText))
+	fullBoxHeader := []byte{0, 0, 0, 0}
+	containers := map[string][]byte{
+		"dinf": isoBox("dinf", note),
+		"iref": isoBox("iref", fullBoxHeader, note),
+		"grpl": isoBox("grpl", note),
+	}
+	for parent, box := range containers {
+		t.Run("unknown box in "+parent, func(t *testing.T) {
+			if _, _, _, err := sanitizeUpload(avifWithMetaBoxes(image, box), "image/avif"); !errors.As(err, new(ValidationError)) {
+				t.Errorf("error = %v, want a ValidationError", err)
+			}
+		})
+	}
+
+	for parent, payload := range map[string][]byte{"dinf": nil, "iref": fullBoxHeader, "grpl": nil} {
+		t.Run("free space in "+parent, func(t *testing.T) {
+			data := avifWithMetaBoxes(image, isoBox(parent, payload, isoBox("free", []byte(hiddenText))))
+			out, _, _, err := sanitizeUpload(data, "image/avif")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(out, []byte(hiddenText)) {
+				t.Error("free space nested in " + parent + " is not zeroed")
+			}
+		})
+	}
+}
+
 func avifWithProperties(properties ...[]byte) []byte {
 	return slices.Concat(isoBox("ftyp", []byte("avif\x00\x00\x00\x00avifmif1")),
 		isoBox("meta", []byte{0, 0, 0, 0}, isoBox("iinf", []byte{0, 0, 0, 0, 0, 1}, avifInfoEntry(1, "av01", "")),
@@ -212,7 +263,11 @@ func avifWithProperties(properties ...[]byte) []byte {
 }
 
 func TestAVIFOfManyBoxesTakesLittleMemory(t *testing.T) {
-	data := avifWithMetaBoxes(bytes.Repeat(isoBox("free"), 1<<17))
+	image := isoBox("iinf", []byte{0, 0, 0, 0, 0, 1}, avifInfoEntry(1, "av01", ""))
+	data := avifWithMetaBoxes(image, bytes.Repeat(isoBox("free"), 1<<17))
+	if _, _, _, err := sanitizeUpload(data, "image/avif"); err != nil {
+		t.Fatal(err)
+	}
 	result := testing.Benchmark(func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {

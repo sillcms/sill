@@ -92,3 +92,27 @@ func TestDeleteGivesUpOnAFileInUse(t *testing.T) {
 		t.Errorf("delete once the file is free: %v", err)
 	}
 }
+
+func TestDeleteGivesUpWhenTheMediaTableIsLocked(t *testing.T) {
+	f := newCoverFixture(t)
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE media IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := f.store.Delete(ctx, f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
+		t.Errorf("delete with the media table locked = %v, want a conflict", err)
+	}
+	if err := tx.Commit(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	f.requireUnchanged(t)
+	if err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
+		t.Errorf("delete once the table is free: %v", err)
+	}
+}
