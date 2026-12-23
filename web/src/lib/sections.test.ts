@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, faqPageJsonLd, sectionClasses, sectionId, visibleBlocks } from "./sections";
+import { buttons, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks, withEntrySectionKeys } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -24,6 +24,30 @@ test("a section id is its valid anchor, else one made from its key or position",
   expect(sectionId({ _type: "sectionFaq" }, "3")).toEqual({ id: "section-3", anchored: false });
 });
 
+test("reserved and duplicate section anchors do not reach the page", () => {
+  const first: PTBlock = { _type: "sectionCta", heading: "One", settings: { anchorId: "same" } };
+  const duplicate: PTBlock = { _type: "sectionCta", heading: "Two", settings: { anchorId: "same" } };
+  const reserved: PTBlock[] = ["content", "language-menu", "language-menu-trigger"].map((anchorId) => ({ _type: "sectionCta", heading: anchorId, settings: { anchorId } }));
+  const out = uniqueSectionAnchors([first, duplicate, ...reserved]);
+  expect(out[0]).toBe(first);
+  expect(out[1]?.settings).toEqual({});
+  for (const [index, block] of reserved.entries()) {
+    expect(out[index + 2]?.settings).toEqual({});
+    expect(sectionId(block, "3")).toEqual({ id: "section-3", anchored: false });
+  }
+});
+
+test("a section that draws nothing does not claim an anchor", () => {
+  const empty: PTBlock = { _type: "sectionComparison", heading: "Compare", columns: [{ heading: "Sill" }], rows: [], settings: { anchorId: "pricing" } };
+  const shown: PTBlock = { _type: "sectionCta", heading: "Prices", settings: { anchorId: "pricing" } };
+  expect(uniqueSectionAnchors([empty, shown])[1]).toBe(shown);
+});
+
+test("sections of entries shown together get keys of their own", () => {
+  const body: PTBlock[] = [text("a"), { _type: "sectionHero", _key: "hero", heading: "H" }, { _type: "sectionCta", heading: "C" }];
+  expect(withEntrySectionKeys(body, 2).map((block) => block._key)).toEqual([undefined, "2-hero", "2-3"]);
+});
+
 test("hidden sections leave the visible blocks", () => {
   const shown: PTBlock = { _type: "sectionQuote", quote: "Q" };
   const hidden: PTBlock = { _type: "sectionQuote", quote: "Gone", settings: { hidden: true } };
@@ -32,7 +56,14 @@ test("hidden sections leave the visible blocks", () => {
 
 test("buttons keep only safe targets", () => {
   const block: PTBlock = { _type: "sectionHero", heading: "H", buttons: [{ text: "Ok", href: "/ok/" }, { text: "Bad", href: "javascript:alert(1)" }, { text: "Ext", href: "https://example.com/" }] };
-  expect(buttons(block)).toEqual([{ text: "Ok", href: "/ok/" }, { text: "Ext", href: "https://example.com/" }]);
+  expect(buttons(block)).toEqual([{ text: "Ok", href: "/ok/", index: 0 }, { text: "Ext", href: "https://example.com/", index: 2 }]);
+});
+
+test("malformed list entries do not renumber the buttons, questions and rows after them", () => {
+  expect(buttons({ _type: "sectionHero", buttons: [null, { text: "Go", href: "/" }] })).toEqual([{ text: "Go", href: "/", index: 1 }]);
+  expect(faqItems({ _type: "sectionFaq", items: [null, { question: "Why?", answer: [text("Because.")] }] })[0]?.index).toBe(1);
+  const table = comparisonTable({ _type: "sectionComparison", columns: [null, { heading: "Sill" }], rows: [null, { label: "Free", cells: [{ value: "yes" }] }] });
+  expect(table.rows[0]?.index).toBe(1);
 });
 
 test("a column never shows imported HTML or a nested section", () => {
@@ -66,6 +97,24 @@ test("the page's JSON-LD graph holds the FAQPage", () => {
   expect(graph["@graph"].filter((node) => node["@type"] === "FAQPage")).toHaveLength(1);
 });
 
+test("the FAQPage follows the article JSON-LD switch", () => {
+  const entry = { id: "1", type: "page" as const, lang: "en", slug: "help", translation_group: "g", title: "Help", body: [faq("One")], seo: {}, updated_at: "2026-01-01T00:00:00Z" };
+  const graph = jsonLdGraph({
+    entry,
+    langs: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" as const }],
+    settings: { languages: {}, agent_settings: { json_ld: { article: false } } },
+    site: "https://x.test/",
+    canonical: "https://x.test/help/",
+    siteName: "X",
+  });
+  expect(graph["@graph"].some((node) => node["@type"] === "FAQPage")).toBe(false);
+});
+
+test("install commands keep only one-line commands, labels optional", () => {
+  const block: PTBlock = { _type: "sectionInstall", commands: [{ label: " Docker ", command: "docker compose up " }, { command: "" }, { command: "a\nb" }, "x", { command: " make" }] };
+  expect(installCommands(block)).toEqual([{ label: "Docker", command: "docker compose up " }, { label: "", command: " make" }]);
+});
+
 test("sections read as Markdown in order, without the hidden one", () => {
   const body: PTBlock[] = [
     { _type: "sectionHero", heading: "Welcome", subheading: "Build *fast*", buttons: [{ text: "Start", href: "/start/" }] },
@@ -76,6 +125,7 @@ test("sections read as Markdown in order, without the hidden one", () => {
     faq("Help"),
     { _type: "sectionQuote", quote: "Great tool", name: "Ada", role: "Engineer" },
     { _type: "sectionLogos", heading: "Trusted by", logos: [{ src: "/media/a.png", alt: "Acme", width: 1, height: 1, href: "https://acme.test/" }, { src: "/media/b.png", alt: "", decorative: true, width: 1, height: 1 }] },
+    { _type: "sectionInstall", heading: "Install", intro: "One step.", commands: [{ label: "Docker", command: "docker compose up" }, { command: "echo ```" }] },
     { _type: "sectionFuture", heading: "Unknown" },
   ];
   expect(portableTextMarkdown(body)).toBe(
@@ -101,16 +151,107 @@ test("sections read as Markdown in order, without the hidden one", () => {
       "> Great tool\n>\n> — Ada, Engineer",
       "## Trusted by",
       "- [Acme](https://acme.test/)",
+      "## Install",
+      "One step.",
+      "Docker",
+      "```\ndocker compose up\n```",
+      "````\necho ```\n````",
     ].join("\n\n") + "\n",
   );
   const entry = { id: "1", type: "page" as const, lang: "en", slug: "p", translation_group: "g", title: "P", body, seo: {}, updated_at: "2026-01-01T00:00:00Z" };
-  expect(entryMarkdown(entry, "https://x.test/p/")).not.toContain("Hidden CTA");
+  expect(entryMarkdown(entry, "https://x.test/p/", "https://x.test/")).not.toContain("Hidden CTA");
 });
 
 test("Twenty Twenty-Five cards without a background inherit the section's text colour", () => {
   const css = readFileSync(new URL("../themes/twentytwentyfive/sections.css", import.meta.url), "utf8");
-  const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/[()|]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
-  expect(rule(".cms-card")).toMatch(/background:\s*transparent/);
-  expect(rule(".cms-card")).toMatch(/color:\s*inherit/);
-  expect(rule(".cms-card :is(h3, p)")).toMatch(/color:\s*inherit/);
+  expect(css).toMatch(/\.cms-card\s*\{[^}]*background:\s*transparent/);
+  expect(css).toMatch(/\.cms-card\s*\{[^}]*color:\s*inherit/);
+  expect(css).toMatch(/\.cms-card\s+:is\(h3, p\)\s*\{[^}]*color:\s*inherit/);
+});
+
+const comparison = (rows: unknown[], extra: Partial<PTBlock> = {}): PTBlock => ({
+  _type: "sectionComparison",
+  heading: "Sill vs others",
+  intro: "How they compare.",
+  columns: [{ heading: "Sill", highlighted: true }, { heading: "Other | CMS" }, { heading: "Third", highlighted: true }],
+  rows,
+  ...extra,
+});
+
+test("a comparison table reads as a Markdown table in the same order", () => {
+  const body = [
+    comparison([
+      { label: "Free", cells: [{ value: "yes" }, { value: "no" }, { value: "partial" }] },
+      { label: "Price", note: "per month", cells: [{ value: "text", text: "€0 *forever*" }, { value: "text", text: "a | b" }, { value: "yes" }] },
+      { label: "Short row", cells: [{ value: "no" }] },
+      { cells: [{ value: "yes" }, { value: "yes" }, { value: "yes" }] },
+    ]),
+  ];
+  expect(portableTextMarkdown(body)).toBe(
+    [
+      "## Sill vs others",
+      "How they compare.",
+      [
+        "|  | Sill | Other \\| CMS | Third |",
+        "| --- | --- | --- | --- |",
+        "| Free | Yes | No | Partial |",
+        "| Price (per month) | €0 \\*forever\\* | a \\| b | Yes |",
+        "| Short row | No |  |  |",
+      ].join("\n"),
+    ].join("\n\n") + "\n",
+  );
+});
+
+test("a comparison without rows, or hidden, writes nothing", () => {
+  expect(portableTextMarkdown([comparison([])])).toBe("");
+  expect(portableTextMarkdown([comparison([{ label: "Free", cells: [{ value: "yes" }, { value: "no" }, { value: "no" }] }], { settings: { hidden: true } })])).toBe("");
+});
+
+test("a comparison table highlights at most one column", () => {
+  const table = comparisonTable(comparison([]));
+  expect(table.columns.map((column) => column.highlighted)).toEqual([true, false, false]);
+});
+
+test("a section's label is trimmed onto one line and reads above its heading in Markdown", () => {
+  const cards: PTBlock = { _type: "sectionCards", label: "  Why\n Sill ", heading: "Built for teams", cards: [{ title: "A" }, { title: "B" }] };
+  expect(sectionLabel(cards)).toBe("Why Sill");
+  expect(sectionLabel({ _type: "sectionCards", label: 3 })).toBe("");
+  expect(portableTextMarkdown([cards])).toStartWith("Why Sill\n\n## Built for teams");
+});
+
+test("a section's style is the theme's declared style for its type, else none", () => {
+  const styles = { sectionCards: [{ key: "diagram", label: "Diagram", description: "Arrows." }] };
+  const block = (style: unknown, type = "sectionCards"): PTBlock => ({ _type: type, settings: { style } });
+  expect(sectionStyle(block("diagram"), styles)?.label).toBe("Diagram");
+  expect(sectionStyle(block("tiles"), styles)).toBeUndefined();
+  expect(sectionStyle(block("diagram", "sectionFaq"), styles)).toBeUndefined();
+  expect(sectionStyle(block(3), styles)).toBeUndefined();
+  expect(sectionStyle(block("diagram"), undefined)).toBeUndefined();
+});
+
+test("the admin's copy of the styles has keys, labels and descriptions only, for known types", () => {
+  const component = () => null;
+  expect(sectionStylesJson({ sectionCards: [{ key: "diagram", label: "Diagram", description: "Arrows.", component }], sectionFaq: [] })).toEqual({
+    sectionCards: [{ key: "diagram", label: "Diagram", description: "Arrows." }],
+  });
+  expect(sectionStylesJson(undefined)).toEqual({});
+});
+
+test("a section id is stable when an anchor or a key with safe characters gives it", () => {
+  expect(sectionIdIsStable({ _type: "sectionFaq", settings: { anchorId: "faq" } })).toBe(true);
+  expect(sectionIdIsStable({ _type: "sectionFaq", settings: { anchorId: "section-" } })).toBe(true);
+  expect(sectionIdIsStable({ _type: "sectionFaq", _key: "abc" })).toBe(true);
+  expect(sectionIdIsStable({ _type: "sectionFaq", _key: "!!!" })).toBe(false);
+  expect(sectionIdIsStable({ _type: "sectionFaq" })).toBe(false);
+});
+
+test("carriage returns and quote line starts cannot become Markdown blocks", () => {
+  const markdown = portableTextMarkdown([
+    { _type: "sectionHero", heading: "H", buttons: [{ text: "Go\r# not a heading", href: "/go/" }] },
+    { _type: "sectionQuote", quote: "Quote\n# not a heading\r1. not a list", name: "Ada\r# still text" },
+  ]);
+  expect(markdown).not.toContain("\r");
+  expect(markdown).toContain("[Go # not a heading](/go/)");
+  expect(markdown).toContain("> Quote\\\n> \\# not a heading\\\n> 1\\. not a list");
+  expect(markdown).toContain("— Ada # still text");
 });

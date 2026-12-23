@@ -1284,7 +1284,7 @@ func TestExecuteWorkerDoesNotDownloadCompletedMediaAgain(t *testing.T) {
 	refs := &importReferences{
 		mediaTargets:     map[string]importMediaTarget{},
 		mediaSourceByURL: map[string]string{canonicalMediaURL(attachmentURL): "301"},
-		uploadedBy:       &userID,
+		startedBy:        &userID,
 	}
 	prepared, err := w.prepareMediaUnit(t.Context(), "http://wp.example.com", item, refs)
 	if err != nil {
@@ -1374,6 +1374,58 @@ func TestExecuteWorkerRecordsEntryOverBlockLimitAndContinues(t *testing.T) {
 	}
 	if _, targetType, reason := importMapRow(t, pool, "post", "101"); targetType != "failed" || reason != entryErr.Reason {
 		t.Fatalf("map row = %q %q, want failed with the block limit reason", targetType, reason)
+	}
+}
+
+// The scheduler publishes an entry as the user who scheduled it.
+func TestExecuteWorkerSchedulesFuturePostsAsTheUserWhoImports(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	post := strings.NewReplacer("2024-01-08 10:00:00</wp:post_date>", "2099-01-08 10:00:00</wp:post_date>",
+		"<wp:status>publish<", "<wp:status>future<").Replace(wxrTestPost(101, `<p>Later.</p>`, ""))
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxrTestDocument(post))
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	var status string
+	var by *uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT status, scheduled_by FROM entries`).Scan(&status, &by); err != nil {
+		t.Fatal(err)
+	}
+	if status != "scheduled" || by == nil || *by != userID {
+		t.Fatalf("imported post = %q scheduled by %v, want scheduled by %v", status, by, userID)
+	}
+}
+
+func TestExecuteWorkerRecordsEntryOverByteLimitAndContinues(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	huge := "<!-- wp:paragraph --><p>" + strings.Repeat("word ", content.MaxBodyBytes/5+1) + "</p><!-- /wp:paragraph -->"
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxrTestDocument(
+		wxrTestPost(101, huge, ""),
+		wxrTestPost(102, `<p>A normal post.</p>`, ""),
+	))
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.Status != "succeeded" || got.ImportReport == nil {
+		t.Fatalf("run = %q report %+v, want success despite the oversized post", got.Status, got.ImportReport)
+	}
+	report := got.ImportReport
+	if report.EntriesCreated != 1 || len(report.EntryErrors) != 1 || report.EntryErrors[0].SourceID != "101" || !strings.Contains(report.EntryErrors[0].Reason, "2 MiB") {
+		t.Fatalf("report = %d created, errors %+v, want the normal post created and post 101 refused over 2 MiB", report.EntriesCreated, report.EntryErrors)
 	}
 }
 

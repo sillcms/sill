@@ -366,6 +366,10 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	app.Get("/readyz", health.Ready(cfg.ReadyCheck))
 	app.Get("/preview/:token", door.servePreview)
 	app.Head("/preview/:token", door.servePreview)
+	app.Get("/preview/:token/section/:key", door.servePreview)
+	app.Head("/preview/:token/section/:key", door.servePreview)
+	app.Get("/preview/:token/sample/:type/:style", door.servePreview)
+	app.Head("/preview/:token/sample/:type/:style", door.servePreview)
 	app.Use(func(c fiber.Ctx) error {
 		// Fiber replays Use handlers for a request the server refused while
 		// reading it, with the error status already set; that request must not

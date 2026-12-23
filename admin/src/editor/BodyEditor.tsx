@@ -1,7 +1,10 @@
+import { useQuery } from '@tanstack/react-query';
 import { type Editor, Extension } from '@tiptap/core';
+import { redoDepth, undoDepth } from '@tiptap/pm/history';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
+import { type Global, globalsQuery, pickableGlobals, pickerSummary } from '../globals';
 import {
   activeBlockType,
   applyTextType,
@@ -18,10 +21,14 @@ import type { ReviewThread, ThreadAnchor } from '../review';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Choice';
 import { Dialog, Tooltip } from '../ui/Overlay';
+import { LoadError } from '../ui/Page';
 import { Select } from '../ui/Select';
-import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor, threadAt } from './comments';
+import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor } from './comments';
+import { escapeUnused } from './focus-mode';
+import type { HistoryStep } from './liveEditProtocol';
+import type { DrawnSections } from './section-thumbs';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
-import { AddSectionMenu, createSectionHosts, SectionLayer } from './SectionEditor';
+import { AddSectionButton, createSectionHosts, type InsertPlace, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
 
 export type BodyEditorHandle = {
   focusAt: (pos: number) => void;
@@ -31,6 +38,14 @@ export type BodyEditorHandle = {
   pinKey: (index: number, key: string) => void;
   // Selects an anchor's text in the body; false when it is no longer there.
   selectAnchor: (anchor: ThreadAnchor) => boolean;
+  // Runs a select or action from the live preview's page; false when the
+  // section it names is not in the body, so nothing changed.
+  liveEdit: (command: LiveEditCommand) => boolean;
+  readShort: SectionLayerHandle['readShort'];
+  writeShort: SectionLayerHandle['writeShort'];
+  readText: SectionLayerHandle['readText'];
+  writeText: SectionLayerHandle['writeText'];
+  stepHistory: (step: HistoryStep) => void;
 };
 
 const CommentMarks = Extension.create({
@@ -53,17 +68,26 @@ export function BodyEditor({
   initial,
   onChange,
   onOutlineChange,
+  onHistoryChange,
   labelledBy,
   marks,
   activeMark,
   onComment,
   onMarkSelect,
   editable = true,
+  selected = null,
+  onSelect = () => {},
+  previewUrl = null,
+  loadPreviewUrl,
+  drawn = null,
+  onThumbVisible,
   ref,
 }: {
   initial: readonly PTObject[];
   onChange: (body: PTObject[]) => void;
   onOutlineChange?: (headings: OutlineHeading[]) => void;
+  // Whether there is a step to undo and one to redo.
+  onHistoryChange?: (undo: boolean, redo: boolean) => void;
   labelledBy: string;
   // Open review threads, whose quotes are marked in the body.
   marks: readonly Pick<ReviewThread, 'id' | 'anchor'>[];
@@ -72,11 +96,22 @@ export function BodyEditor({
   onMarkSelect: (threadId: string) => void;
   // False for a caller who may only read the entry: no typing and no section controls.
   editable?: boolean;
+  // The selected section's _key, and where focus in a section card reports it.
+  selected?: string | null;
+  onSelect?: (key: string) => void;
+  // The live preview's address, for the section picker's samples.
+  previewUrl?: string | null;
+  // Fetches a private sample address for the picker when no preview pane is open.
+  loadPreviewUrl?: (() => Promise<string | null>) | undefined;
+  // The sections of the draft the server holds, for the collapsed cards' thumbnails.
+  drawn?: DrawnSections | null;
+  onThumbVisible?: (() => void) | undefined;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
   const dismissedAt = useRef<string | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
+  const [globalOpen, setGlobalOpen] = useState(false);
   const [imageDialog, setImageDialog] = useState<{ mode: 'insert' | 'edit'; attrs: ImageAttrs } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -84,6 +119,9 @@ export function BodyEditor({
   const [sectionHosts] = useState(createSectionHosts);
   const hosts = useSyncExternalStore(sectionHosts.subscribe, sectionHosts.snapshot);
   const [sectionFocus, setSectionFocus] = useState<number | null>(null);
+  const sectionLayerRef = useRef<SectionLayerHandle>(null);
+  // Where the new section goes, while the section picker is open.
+  const [insertAt, setInsertAt] = useState<InsertPlace | null>(null);
 
   // useEditor hands each event to the options of the latest render, so these
   // callbacks see the current props and slash state without refs.
@@ -102,16 +140,22 @@ export function BodyEditor({
         }
         return handleSlashKey(event);
       },
-      handleClick: (view, pos) => {
-        const id = threadAt(view.state, pos);
-        if (id) onMarkSelect(id);
-        return false;
+      handleDOMEvents: {
+        keydown: (_view, event) => escapeUnused(event, slash !== null),
+        click: (_view, event) => {
+          const id = event.target instanceof Element ? event.target.closest('[data-thread]')?.getAttribute('data-thread') : null;
+          if (id) onMarkSelect(id);
+        },
       },
     },
-    onCreate: ({ editor }) => onOutlineChange?.(buildOutline(editor.state.doc)),
+    onCreate: ({ editor }) => {
+      onOutlineChange?.(buildOutline(editor.state.doc));
+      tellHistory(editor);
+    },
     onUpdate: ({ editor }) => {
       onChange(fromEditor(editor.getJSON() as PMNode));
       onOutlineChange?.(buildOutline(editor.state.doc));
+      tellHistory(editor);
       updateSlash(editor);
     },
     onSelectionUpdate: ({ editor }) => updateSlash(editor),
@@ -131,6 +175,10 @@ export function BodyEditor({
           }
         : null,
   });
+
+  function tellHistory({ state }: Editor) {
+    onHistoryChange?.(undoDepth(state) > 0, redoDepth(state) > 0);
+  }
 
   function updateSlash(ed: Editor) {
     const { selection } = ed.state;
@@ -171,6 +219,7 @@ export function BodyEditor({
     if (!current) return false;
     const options = matchBlockTypes(current.query);
     if (event.key === 'Escape') {
+      event.stopPropagation();
       dismissedAt.current = `/${current.query}`;
       setSlash(null);
       return true;
@@ -247,6 +296,18 @@ export function BodyEditor({
         editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, range.from, range.to)).scrollIntoView());
         return true;
       },
+      liveEdit(command: LiveEditCommand) {
+        return sectionLayerRef.current?.run(command) ?? false;
+      },
+      readShort: (key, field) => sectionLayerRef.current?.readShort(key, field) ?? null,
+      writeShort: (key, field, patch) => sectionLayerRef.current?.writeShort(key, field, patch) ?? false,
+      readText: (key, field) => sectionLayerRef.current?.readText(key, field) ?? null,
+      writeText: (key, field, text, group) => sectionLayerRef.current?.writeText(key, field, text, group) ?? null,
+      stepHistory(step) {
+        if (!editor || editor.isDestroyed || !editor.isEditable) return;
+        if (step === 'undo') editor.commands.undo();
+        else editor.commands.redo();
+      },
     }),
     [editor],
   );
@@ -258,7 +319,14 @@ export function BodyEditor({
   const indentable = state.listItem !== null;
 
   return (
-    <div className="body-editor" ref={wrapRef}>
+    <div
+      className="body-editor"
+      ref={wrapRef}
+      onFocus={(e) => {
+        const key = e.target instanceof Element ? e.target.closest<HTMLElement>('.sec-host')?.dataset.key : undefined;
+        if (key) onSelect(key);
+      }}
+    >
       <div role="toolbar" aria-label="Formatting" className="toolbar" onKeyDown={toolbarKeys} hidden={!editable}>
         <Select
           label="Block type"
@@ -289,6 +357,9 @@ export function BodyEditor({
         ))}
         <button type="button" tabIndex={-1} aria-pressed={state.link} onClick={() => setLinkOpen(true)}>
           Link
+        </button>
+        <button type="button" tabIndex={-1} aria-haspopup="dialog" onClick={() => setGlobalOpen(true)}>
+          Global value
         </button>
         <button
           type="button"
@@ -361,12 +432,19 @@ export function BodyEditor({
         onFocused={() => setSectionFocus(null)}
         onDeleteRequest={sectionHosts.onDeleteRequest}
         focusAdd={() => wrapRef.current?.querySelector<HTMLElement>('.sec-add')?.focus()}
+        onInsertRequest={setInsertAt}
+        selected={selected}
+        onSelect={onSelect}
+        drawn={drawn}
+        onThumbVisible={onThumbVisible}
+        ref={sectionLayerRef}
       />
       {editable && (
         <div className="sec-inserter">
-          <AddSectionMenu editor={editor} onAdded={setSectionFocus} />
+          <AddSectionButton onOpen={() => setInsertAt('end')} />
         </div>
       )}
+      <InsertSectionDialog editor={editor} at={editable ? insertAt : null} previewUrl={previewUrl} loadPreviewUrl={loadPreviewUrl} onClose={() => setInsertAt(null)} onAdded={setSectionFocus} />
 
       {slash && options.length > 0 && (
         <ul id={menuId} role="listbox" aria-label="Block types" className="slash-menu" style={{ top: slash.top, left: slash.left }}>
@@ -403,6 +481,22 @@ export function BodyEditor({
           else chain.setMark(MARK.link, { key: editor.getAttributes(MARK.link).key ?? null, href }).run();
         }}
       />
+      {globalOpen && (
+        <GlobalDialog
+          onClose={() => {
+            setGlobalOpen(false);
+            editor.commands.focus();
+          }}
+          onPick={(global) => {
+            setGlobalOpen(false);
+            editor
+              .chain()
+              .focus()
+              .insertContent({ type: NODE.global, attrs: { key: null, global: global.key } })
+              .run();
+          }}
+        />
+      )}
       <ImageDialog
         state={imageDialog}
         onClose={() => {
@@ -417,6 +511,40 @@ export function BodyEditor({
         }}
       />
     </div>
+  );
+}
+
+// Mounted only while open, so the globals list is fetched only when needed.
+function GlobalDialog({ onClose, onPick }: { onClose: () => void; onPick: (global: Global) => void }) {
+  const { data: all, isPending, isError, refetch } = useQuery(globalsQuery);
+  const data = all && pickableGlobals(all);
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      size="sm"
+      title="Insert a global value"
+      description="The page shows the global's current value, so a later change in Settings, Globals updates every page that uses it."
+      footer={<Button onClick={onClose}>Cancel</Button>}
+    >
+      {isPending && <p className="ui-help">Loading globals…</p>}
+      {isError && <LoadError what="globals" onRetry={() => void refetch()} />}
+      {data && data.length === 0 && <p className="ui-help">No globals yet. An administrator adds them in Settings, Globals.</p>}
+      {data && data.length > 0 && (
+        <ul className="global-pick">
+          {data.map((global) => (
+            <li key={global.id}>
+              <button type="button" className="global-pick-item" onClick={() => onPick(global)}>
+                <span>{global.label}</span>
+                <span className="ui-help">{pickerSummary(global) || 'No value yet'}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
   );
 }
 

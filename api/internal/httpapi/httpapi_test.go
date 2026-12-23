@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/globals"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/menus"
@@ -37,7 +38,11 @@ var adminToken string
 
 func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Pool) {
 	t.Helper()
-	pool := testdb.Open(t)
+	return newAppWithPool(t, testdb.Open(t), opts...)
+}
+
+func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Pool) {
+	t.Helper()
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
 	if err != nil {
 		t.Fatalf("river client: %v", err)
@@ -61,6 +66,7 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 		Auth:         authStore,
 		Redirects:    redirects.NewStore(pool, &testdb.Notifier{}),
 		Menus:        menus.NewStore(pool, &testdb.Notifier{}),
+		Globals:      globals.NewStore(pool, &testdb.Notifier{}),
 		Terms:        terms.NewStore(pool, &testdb.Notifier{}),
 		Webhooks:     webhooks.NewStore(pool, false),
 		Previews:     previews.NewStore(pool),

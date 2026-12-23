@@ -13,6 +13,7 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug` | One term |
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Published entries assigned to the term |
 | `GET/HEAD /api/public/v1/menus/:location/:lang` | One public navigation menu tree |
+| `GET/HEAD /api/public/v1/globals/:lang` | `{"data":{"phone":"555 0100",...}}`: each public global's value in `lang`, or in the default language when `lang` has none. A global with no value in either is left out; an inactive language returns 404 |
 | `GET/HEAD /api/public/v1/settings` | Verification tags, SEO defaults, the default share image path, site address, maintenance mode, robots.txt override, analytics script settings (`provider` and `site_id`, or `null`) and per-language site settings (empty values omitted) |
 | `GET/HEAD /api/public/v1/search?q=&lang=&limit=` | Published entries matching `q`, best match first |
 
@@ -56,6 +57,7 @@ curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&limit=50'
 curl 'https://cms.example/api/public/v1/entries/post/en/hello-world'
 curl 'https://cms.example/api/public/v1/terms?lang=en&taxonomy=category'
 curl 'https://cms.example/api/public/v1/menus/main/en'
+curl 'https://cms.example/api/public/v1/globals/he'
 ```
 
 Read the next entry page with the cursor returned by the first response:

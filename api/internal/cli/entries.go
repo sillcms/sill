@@ -143,11 +143,11 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 	defer func() { _ = file.Close() }()
 
 	if opts.dryRun {
-		count, _, err := importEntries(context.Background(), nil, file, true)
+		items, _, err := importEntries(context.Background(), nil, file, true)
 		if err != nil {
 			return err
 		}
-		if err := writef(stdout, "validated %d entries\n", count); err != nil {
+		if err := writef(stdout, "validated %d entries\n", len(items)); err != nil {
 			return fmt.Errorf("write output: %w", err)
 		}
 		return nil
@@ -160,7 +160,7 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer pool.Close()
-	count, coverless, err := importEntries(ctx, store, file, false)
+	items, coverless, err := importEntries(ctx, store, file, false)
 	if err != nil {
 		return err
 	}
@@ -170,13 +170,25 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("write output: %w", err)
 		}
 	}
-	if err := writef(stdout, "imported %d entries\n", count); err != nil {
+	scheduled := 0
+	for _, item := range items {
+		if item.Status == "scheduled" {
+			scheduled++
+		}
+	}
+	if scheduled > 0 {
+		if err := writef(stderr, "%d scheduled entries were imported without a user to publish them: "+
+			"schedule them again in the admin, or they go back to draft when they are due\n", scheduled); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+	}
+	if err := writef(stdout, "imported %d entries\n", len(items)); err != nil {
 		return fmt.Errorf("write output: %w", err)
 	}
 	return nil
 }
 
-func importEntries(ctx context.Context, store *content.Store, input io.Reader, dryRun bool) (int, []string, error) {
+func importEntries(ctx context.Context, store *content.Store, input io.Reader, dryRun bool) ([]content.ImportEntry, []string, error) {
 	reader := bufio.NewReader(input)
 	items := []content.ImportEntry{}
 	for lineNumber := 1; ; lineNumber++ {
@@ -187,22 +199,22 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 				err = errors.New("empty line")
 			}
 			if err != nil {
-				return len(items), nil, fmt.Errorf("line %d: %w", lineNumber, err)
+				return items, nil, fmt.Errorf("line %d: %w", lineNumber, err)
 			}
 			items = append(items, item)
 		}
 		if errors.Is(readErr, io.EOF) {
 			if dryRun {
-				return len(items), nil, nil
+				return items, nil, nil
 			}
 			coverless, err := store.ImportEntries(ctx, items)
 			if err != nil {
-				return 0, nil, err
+				return nil, nil, err
 			}
-			return len(items), coverless, nil
+			return items, coverless, nil
 		}
 		if readErr != nil {
-			return len(items), nil, fmt.Errorf("read import: %w", readErr)
+			return items, nil, fmt.Errorf("read import: %w", readErr)
 		}
 	}
 }

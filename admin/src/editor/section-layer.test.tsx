@@ -1,12 +1,15 @@
 /// <reference types="bun" />
 import '../test-dom';
 import { afterAll, afterEach, expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Editor } from '@tiptap/core';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { PTObject } from '../pt/convert';
 import { toastManager } from '../toast';
 import { BodyEditor } from './BodyEditor';
+import { installEditorKeys } from './focus-mode';
+import { sectionStylesQuery } from './section-styles';
 import { SectionCard } from './SectionEditor';
 import { moveSection, removeSection, sectionType } from './sections';
 
@@ -80,7 +83,16 @@ async function mount(body: PTObject[]) {
       />
     );
   }
-  await act(async () => root.render(<Harness />));
+  // The section picker reads the theme's styles; an empty list keeps it offline.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(sectionStylesQuery.queryKey, { theme: 'starter', styles: {} });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>,
+    ),
+  );
   await settle();
   const dom = host.querySelector('.ProseMirror');
   const editor = dom && 'editor' in dom ? dom.editor : null;
@@ -131,6 +143,58 @@ const keysOf = (editor: Editor) => {
 };
 
 const page = () => [section('sectionHero', 'hero'), para('between'), section('sectionCards', 'cards'), section('sectionCta', 'cta')];
+
+// ---- Escape and focus mode: a control in the editor that used Escape keeps it -------
+
+function focusModeOn() {
+  const exits: Array<boolean | undefined> = [];
+  const stop = installEditorKeys({ focusMode: () => true, toggleFocusMode: (next) => exits.push(next), save: noop });
+  cleanups.push(async () => stop());
+  return exits;
+}
+
+test('Escape that cancels a keyboard lift does not also leave focus mode', async () => {
+  const exits = focusModeOn();
+  const { host } = await mount(page());
+  const handle = handles(host)[0];
+  if (!handle) throw new Error('no handle');
+  handle.focus();
+  await press(handle, ' ');
+  await press(handle, 'ArrowDown');
+  await press(document.activeElement instanceof HTMLElement ? document.activeElement : handle, 'Escape');
+  expect(host.textContent).toContain('Move cancelled. Hero is back at position 1 of 3.');
+  expect(exits).toEqual([]);
+});
+
+test('Escape that closes the slash menu does not also leave focus mode', async () => {
+  const exits = focusModeOn();
+  const { host, editor } = await mount([para('x')]);
+  await act(async () => {
+    editor.chain().focus().setTextSelection({ from: 1, to: 2 }).insertContent('/').run();
+  });
+  await settle();
+  expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+  await act(async () => {
+    editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(host.querySelector('[role="listbox"]')).toBeNull();
+  expect(exits).toEqual([]);
+});
+
+test('Escape in the body text with no control open leaves focus mode', async () => {
+  const exits = focusModeOn();
+  const { editor } = await mount([para('words')]);
+  await act(async () => {
+    editor.commands.focus('end');
+  });
+  // ProseMirror reads keyCode, as browsers send it, to decide it captures Escape.
+  await act(async () => {
+    editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(exits).toEqual([false]);
+});
 
 // ---- 1 and 2: a keyboard lift is transient until it drops -----------------------------
 
@@ -268,7 +332,7 @@ test('deleting the only section focuses Add section, and the next added section 
   expect(document.activeElement === add).toBe(true);
   if (!add) throw new Error('no add');
   await click(add);
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.startsWith('Quote'));
+  const item = [...document.querySelectorAll<HTMLElement>('.global-pick-item')].find((el) => el.firstElementChild?.textContent === 'Quote');
   if (!item) throw new Error('no Quote item');
   await click(item);
   expect(handles(host).length).toBe(1);
@@ -359,7 +423,16 @@ async function mountCard(initial: Record<string, unknown>) {
   const root = createRoot(host);
   const sent: Record<string, unknown>[] = [];
   const external: External = {};
-  await act(async () => root.render(<CardHarness initial={initial} onBlock={(b) => sent.push(b)} external={external} />));
+  // The settings' Style dropdown reads the theme's styles; an empty list keeps it offline.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(sectionStylesQuery.queryKey, { theme: 'starter', styles: {} });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <CardHarness initial={initial} onBlock={(b) => sent.push(b)} external={external} />
+      </QueryClientProvider>,
+    ),
+  );
   cleanups.push(async () => {
     await act(async () => root.unmount());
     host.remove();
@@ -367,6 +440,7 @@ async function mountCard(initial: Record<string, unknown>) {
   return {
     host,
     sent,
+    client,
     replace: async (b: Record<string, unknown>) => {
       await act(async () => external.set?.(b));
     },
@@ -392,6 +466,54 @@ test('Remove photo takes the photo off the stored quote', async () => {
   expect(last && 'photo' in last).toBe(false);
   expect(JSON.stringify(last)).not.toContain('a.jpg');
   expect(host.textContent).toContain('No image.');
+});
+
+async function choose(host: HTMLElement, label: string, option: string) {
+  const field = [...host.querySelectorAll('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === label);
+  const trigger = field?.querySelector('button');
+  if (!trigger) throw new Error(`no ${label} select`);
+  await click(trigger);
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.closest('[data-open]') !== null && el.textContent?.trim() === option);
+  if (!choice) throw new Error(`no ${option} option`);
+  await click(choice);
+}
+
+test("a section label's limit counts the text after surrounding space is trimmed", async () => {
+  const inside = await mountCard(section('sectionHero', 'h', { label: ` ${'a'.repeat(80)} ` }));
+  expect(inside.host.textContent).not.toContain('Label must be at most 80 characters.');
+  const over = await mountCard(section('sectionHero', 'h2', { label: ` ${'a'.repeat(81)} ` }));
+  expect(over.host.textContent).toContain('Label must be at most 80 characters.');
+  // Go's strings.TrimSpace trims U+0085 but not U+FEFF; JavaScript's trim does the reverse.
+  const nextLine = await mountCard(section('sectionHero', 'h3', { label: `\u0085${'a'.repeat(80)}` }));
+  expect(nextLine.host.textContent).not.toContain('Label must be at most 80 characters.');
+  const byteOrderMark = await mountCard(section('sectionHero', 'h4', { label: `\uFEFF${'a'.repeat(80)}` }));
+  expect(byteOrderMark.host.textContent).toContain('Label must be at most 80 characters.');
+});
+
+test('the CTA names its two style controls apart: CTA appearance and the theme Style', async () => {
+  const { host } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
+  await click(button(host, 'Call to action settings'));
+  const labels = [...host.querySelectorAll('.ui-label')].map((l) => l.textContent);
+  expect(labels.filter((l) => l === 'Style')).toHaveLength(1);
+  expect(labels.filter((l) => l === 'CTA appearance')).toHaveLength(1);
+});
+
+test('the CTA appearance and theme style selectors each keep the other setting', async () => {
+  const { host, sent, client } = await mountCard(section('sectionCta', 'c', { style: 'accent' }));
+  client.setQueryData(sectionStylesQuery.queryKey, { theme: 'starter', styles: { sectionCta: [{ key: 'split', label: 'Split', description: '' }] } });
+  await click(button(host, 'Call to action settings'));
+  await choose(host, 'Style', 'Split');
+  let last = sent.at(-1);
+  expect(last?.style).toBe('accent');
+  expect(last?.settings).toMatchObject({ style: 'split' });
+  await choose(host, 'CTA appearance', 'Default');
+  last = sent.at(-1);
+  expect(last?.style).toBe('default');
+  expect(last?.settings).toMatchObject({ style: 'split' });
+  await choose(host, 'Style', 'Default');
+  last = sent.at(-1);
+  expect(last?.style).toBe('default');
+  expect(last?.settings).toEqual({ anchorId: 'cta-c' });
 });
 
 const anchorInput = (host: HTMLElement) => {
@@ -476,4 +598,36 @@ test('loading a document of keyless sections changes nothing: no change, not dir
   const savedKeys = saved.filter((b) => b._type === 'sectionCta').map((b) => b._key);
   expect(savedKeys).toEqual(keys);
   void host;
+});
+
+test('Add section lists Comparison table; a column and a row go in, and the saved body keeps one cell per column', async () => {
+  const { host, changes } = await mount([para('intro')]);
+  const add = host.querySelector<HTMLElement>('.sec-add');
+  if (!add) throw new Error('no add');
+  await click(add);
+  const item = [...document.querySelectorAll<HTMLElement>('.global-pick-item')].find((el) => el.firstElementChild?.textContent === 'Comparison table');
+  if (!item) throw new Error('no Comparison table item');
+  await click(item);
+  await click(button(host, 'Add column'));
+  await click(button(host, 'Add row'));
+  const last = changes.at(-1)?.find((b) => b._type === 'sectionComparison');
+  if (!last) throw new Error('no comparison saved');
+  const columns = Array.isArray(last.columns) ? last.columns : [];
+  const rows = Array.isArray(last.rows) ? last.rows : [];
+  expect(columns).toHaveLength(3);
+  expect(rows).toHaveLength(2);
+  for (const row of rows) expect(row.cells).toHaveLength(3);
+});
+
+test('a reader without edit rights sees the comparison content and no edit controls', async () => {
+  const table = section('sectionComparison', 'c', {
+    heading: 'Sill vs others',
+    rows: [{ label: 'Free to use', cells: [{ value: 'yes' }, { value: 'text', text: 'Paid plans' }] }],
+  });
+  const { host, setEditable } = await mount([table]);
+  await setEditable(false);
+  const values = [...host.querySelectorAll<HTMLInputElement>('.sec-card input')].map((i) => i.value);
+  expect(values).toEqual(expect.arrayContaining(['Sill vs others', 'Us', 'Them', 'Free to use', 'Paid plans']));
+  expect([...host.querySelectorAll<HTMLInputElement>('.sec-card input')].every((i) => i.readOnly || i.disabled)).toBe(true);
+  for (const label of ['Add column', 'Add row', 'Remove row 1', 'Move column 1 up', 'Delete Comparison table']) expect(byLabel(host, label)).toBeNull();
 });

@@ -1,0 +1,135 @@
+package auth
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// ActiveUserTx loads the user a schedule runs as, with the rights they have
+// now, or nil when id is nil or the user is gone or deactivated. It takes no
+// lock: the caller holds the scheduled entry or release, which a change that
+// takes rights away locks before the user (scheduledWork).
+func ActiveUserTx(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (*User, error) {
+	if id == nil {
+		return nil, nil
+	}
+	u, err := scanUser(tx.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1 AND deactivated_at IS NULL`, *id))
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// lockUserTx locks the user row and returns the user with the rights they have
+// until the caller's change, or nil when they are gone or deactivated.
+func lockUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*User, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, id); err != nil {
+		return nil, err
+	}
+	return ActiveUserTx(ctx, tx, &id)
+}
+
+// UnscheduleEntriesTx puts scheduled entries back to draft, for a schedule
+// whose user may no longer publish them. The caller holds the entries locked.
+func UnscheduleEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE entries SET status = 'draft', version = version + 1, updated_at = now()
+		WHERE id = ANY($1) AND status = 'scheduled'`, ids)
+	return err
+}
+
+// ReasonSchedulerCannotPublish says why a schedule stopped whose user is gone,
+// was deactivated or may no longer publish what it holds.
+const ReasonSchedulerCannotPublish = "the user who scheduled it can no longer publish"
+
+const reasonAuthorCannotPublish = "the author can no longer publish"
+
+// scheduledWork holds the scheduled releases, and the entries scheduled
+// themselves or by their working draft, that a user wrote or scheduled.
+type scheduledWork struct {
+	userID            uuid.UUID
+	releases, entries []uuid.UUID
+}
+
+// lockScheduledWorkTx locks what may have to stop when the user loses rights.
+// Call it before locking any user, in the order db.InTx gives. deleting also
+// locks every other entry that names the user, since the delete clears them.
+func lockScheduledWorkTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, deleting bool) (scheduledWork, error) {
+	w := scheduledWork{userID: userID}
+	lock := func(sql string, args ...any) ([]uuid.UUID, error) {
+		rows, err := tx.Query(ctx, sql, args...)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	}
+	var err error
+	if w.releases, err = lock(`SELECT id FROM releases WHERE status = 'scheduled' AND (scheduled_by = $1 OR id IN (
+			SELECT m.release_id FROM release_entries m JOIN entries e ON e.id = m.entry_id WHERE e.author_id = $1))
+		ORDER BY id FOR UPDATE`, userID); err != nil {
+		return w, err
+	}
+	w.entries, err = lock(`SELECT id FROM entries WHERE id IN (
+			SELECT id FROM entries WHERE status = 'scheduled' AND (author_id = $1 OR scheduled_by = $1)
+			UNION SELECT d.entry_id FROM entry_drafts d JOIN entries e ON e.id = d.entry_id
+				WHERE d.publish_at IS NOT NULL AND (e.author_id = $1 OR d.scheduled_by = $1)
+			UNION SELECT id FROM entries WHERE $2 AND $1 IN (author_id, created_by, updated_by, updated_by_impersonator,
+				published_by, scheduled_by, source_changed_by)
+			UNION SELECT entry_id FROM entry_drafts WHERE $2 AND $1 IN (updated_by, scheduled_by))
+		ORDER BY id FOR NO KEY UPDATE`, userID, deleting)
+	return w, err
+}
+
+// stopTx stops what the user loses the right to publish when they change from
+// was to now: work they wrote, whoever scheduled it, and work they scheduled for
+// others. was is what lockUserTx returned; now is nil once they are gone, which
+// stops everything they scheduled. A right they never had stops nothing, so an
+// editor's schedule of a contributor's entry stands. Each kind stops where its
+// scheduled run would leave it: entries go back to draft, drafts need a review
+// and releases fail.
+func (w scheduledWork) stopTx(ctx context.Context, tx pgx.Tx, was, now *User) error {
+	gone := now == nil
+	lostOwn := was.Has(CapEntriesPublishOwn) && !now.Has(CapEntriesPublishOwn)
+	lostAny := was.Has(CapEntriesPublishAny) && !now.Has(CapEntriesPublishAny)
+	if !gone && !lostOwn && !lostAny {
+		return nil
+	}
+	const stops = `(e.author_id = $2 AND $3 OR s.scheduled_by = $2 AND ($4 OR $5 AND e.author_id IS DISTINCT FROM $2))`
+
+	rows, err := tx.Query(ctx, `SELECT e.id FROM entries e JOIN entries s ON s.id = e.id
+		WHERE e.id = ANY($1) AND e.status = 'scheduled' AND `+stops, w.entries, w.userID, lostOwn, gone, lostAny)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	if err := UnscheduleEntriesTx(ctx, tx, ids); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE entry_drafts s SET needs_review = true,
+			needs_review_reason = CASE WHEN s.scheduled_by = $2 THEN $6 ELSE $7 END
+		FROM entries e WHERE e.id = s.entry_id AND e.id = ANY($1) AND s.publish_at IS NOT NULL AND NOT s.needs_review AND `+stops,
+		w.entries, w.userID, lostOwn, gone, lostAny, ReasonSchedulerCannotPublish, reasonAuthorCannotPublish); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `WITH blocked AS (
+			SELECT s.id, m.entry_id, CASE WHEN s.scheduled_by = $2 THEN $6 ELSE $7 END AS reason
+			FROM releases s JOIN release_entries m ON m.release_id = s.id JOIN entries e ON e.id = m.entry_id
+			WHERE s.id = ANY($1) AND s.status = 'scheduled' AND `+stops+`
+		), failed AS (
+			UPDATE releases r SET status = 'failed', failure_reason = b.reason, updated_at = now()
+			FROM (SELECT DISTINCT id, reason FROM blocked) b WHERE r.id = b.id
+		)
+		UPDATE release_entries m SET release_status = 'failed',
+			failure_reason = coalesce((SELECT b.reason FROM blocked b WHERE b.id = m.release_id AND b.entry_id = m.entry_id), '')
+		WHERE m.release_id IN (SELECT id FROM blocked)`,
+		w.releases, w.userID, lostOwn, gone, lostAny, ReasonSchedulerCannotPublish, reasonAuthorCannotPublish)
+	return err
+}

@@ -230,3 +230,73 @@ func TestRotateRetryWithTheSameKeyDoesNotRotateAgain(t *testing.T) {
 		t.Fatalf("replacement after a retried rotate = %d, want 200", status)
 	}
 }
+
+// A token limited to users:manage must not hand out access it does not have:
+// an administrator made with it could do anything and outlive the token.
+func TestScopedTokenCannotGiveAnyoneAccess(t *testing.T) {
+	app, pool := newApp(t)
+	admin, _ := releaseUser(t, pool, auth.RoleAdministrator)
+	store := auth.NewStore(pool)
+	scoped := scopedToken(t, pool, admin.id, auth.CapUsersManage)
+	target, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Target", auth.RoleAuthor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	former, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Former", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeactivateUser(t.Context(), former.ID); err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	invite, _, err := store.CreateInvite(t.Context(), admin.id, auth.InviteInput{Email: "open@example.test", Role: "administrator", SendEmail: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM users WHERE role = 'administrator' AND deactivated_at IS NULL)
+			+ (SELECT count(*) FROM user_invites) + (SELECT sum(email_generation) FROM user_invites)`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := count()
+
+	userPath, invitePath := "/api/v1/admin/users/"+target.ID.String(), "/api/v1/admin/invites/"+invite.ID.String()
+	grants := []struct {
+		method, path string
+		body         any
+		want         int
+	}{
+		{http.MethodPost, "/api/v1/admin/invites", map[string]any{"email": "new@example.test", "role": "administrator", "send_email": false}, http.StatusCreated},
+		{http.MethodPost, invitePath + "/link", nil, http.StatusOK},
+		{http.MethodPost, invitePath + "/resend", nil, http.StatusOK},
+		{http.MethodPost, "/api/v1/admin/users", map[string]any{"email": "made@example.test", "name": "Made", "role": "administrator"}, http.StatusCreated},
+		{http.MethodPut, userPath + "/role", map[string]any{"role": "administrator"}, http.StatusOK},
+		{http.MethodPatch, userPath, map[string]any{"role": "administrator"}, http.StatusOK},
+		{http.MethodPost, "/api/v1/admin/users/" + former.ID.String() + "/reactivate", nil, http.StatusOK},
+	}
+	for _, g := range grants {
+		if status, raw := opsJSON(t, app, g.method, g.path, scoped, g.body); status != http.StatusForbidden {
+			t.Errorf("%s %s with a scoped token = %d %s, want 403", g.method, g.path, status, raw)
+		}
+	}
+	if after := count(); after != before {
+		t.Errorf("administrators and invites went from %d to %d with a scoped token", before, after)
+	}
+
+	// The scope still reads people and takes access away.
+	if status, raw := opsJSON(t, app, http.MethodGet, "/api/v1/admin/invites", scoped, nil); status != http.StatusOK {
+		t.Errorf("list invites with a scoped token = %d %s, want 200", status, raw)
+	}
+	if status, raw := opsJSON(t, app, http.MethodPost, userPath+"/deactivate", scoped, nil); status != http.StatusOK {
+		t.Errorf("deactivate with a scoped token = %d %s, want 200", status, raw)
+	}
+	for _, g := range grants {
+		if status, raw := opsJSON(t, app, g.method, g.path, admin.token, g.body); status != g.want {
+			t.Errorf("%s %s with an unscoped token = %d %s, want %d", g.method, g.path, status, raw, g.want)
+		}
+	}
+}

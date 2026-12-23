@@ -112,15 +112,18 @@ type Entry struct {
 	// TermsVersion counts changes to the entry's terms. It is set only on admin
 	// reads of one entry, for a reviewer to send as expected_terms_version.
 	TermsVersion *int `json:"terms_version,omitempty"`
-	// ReviewSubmittedBy, CanDecideReview and CanWithdrawReview are set only by
-	// WithReview, for the admin entry detail. ReviewSubmittedBy is set while a
-	// review round is open.
+	// CanSave, ReviewSubmittedBy, CanDecideReview and CanWithdrawReview are set
+	// only by WithReview, for the admin entry detail. ReviewSubmittedBy is set
+	// while a review round is open.
+	CanSave           *bool      `json:"can_save,omitempty"`
 	ReviewSubmittedBy *uuid.UUID `json:"review_submitted_by,omitempty"`
 	CanDecideReview   *bool      `json:"can_decide_review,omitempty"`
 	CanWithdrawReview *bool      `json:"can_withdraw_review,omitempty"`
 	// Tags is set only by ListPage, RevisionNote and UpdatedBy by ListPage and
 	// WithAudit.
-	Tags         []TermSummary `json:"tags,omitempty"`
+	Tags []TermSummary `json:"tags,omitempty"`
+	// Categories is set by ListPage with Tags.
+	Categories   []TermSummary `json:"categories,omitempty"`
 	RevisionNote string        `json:"revision_note,omitempty"`
 	UpdatedBy    *UpdatedBy    `json:"updated_by,omitempty"`
 	// The fields from CreatedBy to RevisionCount are set only by WithAudit,
@@ -406,6 +409,8 @@ type ListFilter struct {
 	// caller may see, so ListPage's author counts honour it and ignore Author.
 	Author *uuid.UUID
 	Tag    *uuid.UUID
+	// Category is the category the caller filters by.
+	Category *uuid.UUID
 	// UpdatedFrom is inclusive and UpdatedTo exclusive.
 	UpdatedFrom *time.Time
 	UpdatedTo   *time.Time
@@ -467,7 +472,8 @@ func recordUpdaterTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.
 		return nil
 	}
 	_, err := tx.Exec(ctx, `UPDATE entries SET updated_by = $2, updated_by_agent = $3,
-		revision_note = coalesce($4, revision_note) WHERE id = $1`, id, editor.ID, editor.Agent, note)
+		revision_note = coalesce($4, revision_note), updated_by_impersonator = $5 WHERE id = $1`,
+		id, editor.ID, editor.Agent, note, deploy.ImpersonatorFrom(ctx))
 	return err
 }
 
@@ -543,8 +549,8 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Limit = min(f.Limit, 100)
 	f.Offset = max(f.Offset, 0)
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+`
-		ORDER BY `+listOrders[f.Sort]+` LIMIT $19 OFFSET $20`,
+		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+` AND `+listCategorized+`
+		ORDER BY `+listOrders[f.Sort]+` LIMIT $20 OFFSET $21`,
 		append(f.args(), f.Limit, f.Offset)...))
 	if err != nil {
 		return nil, err
@@ -664,7 +670,9 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth
 	return s.Save(ctx, id, in, editor, SaveOptions{})
 }
 
-// Save is Update with a version check and optional autosave.
+// Save is Update with a version check and optional autosave. A save that
+// changes nothing but the translation status keeps the entry's schedule and
+// approval, and needs only the right to edit the entry.
 func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	e, err := s.save(ctx, id, in, editor, opts)
 	if err != nil {
@@ -677,14 +685,14 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
-	allowed := func(before Entry) bool {
-		return editor == nil || auth.CanEditEntry(editor, before.AuthorID, before.Status)
-	}
 	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
 		return e, err
 	}
 	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
-	return s.write(ctx, id, editor, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, editor, false, nil, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+		if err := CheckSaveTx(ctx, tx, id, editor); err != nil {
+			return Entry{}, err
+		}
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
@@ -761,7 +769,8 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 // SetStatusAs publishes, schedules, unpublishes or trashes an entry. u is
 // recorded as the editor of a working draft that taking the entry off the
 // public site folds into it, and of the source change that flags its
-// translations. It does not check u's permissions. While the site requires
+// translations. It is ErrForbidden when u may not publish the entry; a nil u is
+// an internal caller. While the site requires
 // approval, publishing or scheduling an entry without an approval of its
 // current version fails with ErrApprovalRequired. Publishing an entry that is
 // already published puts nothing new live, so it needs no approval and leaves
@@ -770,7 +779,7 @@ func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, pu
 	if err := checkStatus(status, publishAt); err != nil {
 		return Entry{}, err
 	}
-	return s.setStatus(ctx, id, status, publishAt, u, nil, false)
+	return s.setStatus(ctx, id, status, publishAt, u, false)
 }
 
 // PublishOverridingApproval publishes the entry as SetStatusAs does, but
@@ -783,7 +792,7 @@ func (s *Store) PublishOverridingApproval(ctx context.Context, id uuid.UUID, u *
 	if u == nil || u.Role != auth.RoleAdministrator {
 		return Entry{}, ErrForbidden
 	}
-	return s.setStatus(ctx, id, "published", nil, u, nil, true)
+	return s.setStatus(ctx, id, "published", nil, u, true)
 }
 
 func checkStatus(status string, publishAt *time.Time) error {
@@ -799,16 +808,14 @@ func checkStatus(status string, publishAt *time.Time) error {
 	return nil
 }
 
-// setStatus is SetStatusAs after checkStatus, with allowed checked as write
-// checks it. override publishes without a current approval, as
-// PublishOverridingApproval describes.
-func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User,
-	allowed func(before Entry) bool, override bool) (Entry, error) {
+// setStatus is SetStatusAs after checkStatus. override publishes without a
+// current approval, as PublishOverridingApproval describes.
+func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User, override bool) (Entry, error) {
 	var userID *uuid.UUID
 	if u != nil {
 		userID = &u.ID
 	}
-	return s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, u, false, mayPublish(u), false, func(tx pgx.Tx) (Entry, error) {
 		// write holds the row locked, so this is the status the change starts from.
 		var was string
 		if err := tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&was); err != nil {
@@ -882,10 +889,16 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 	return err
 }
 
+// mayPublish is the check write makes for a change that puts an entry on the
+// public site, takes it off or schedules it. A nil u is an internal caller.
+func mayPublish(u *auth.User) func(before Entry) bool {
+	return func(before Entry) bool { return u == nil || auth.CanPublishEntry(u, before.AuthorID) }
+}
+
 // write runs a change in a transaction and, when the entry was or now is
 // public, records the change and queues a deploy in that same transaction.
-// allowed, when set, is checked against the locked row: callers authorise on an
-// earlier read that a concurrent publish can make stale. manageRedirects lets a
+// allowed, when set, is checked against the locked row, because what a caller
+// read earlier can be stale; a save calls CheckSaveTx in fn. manageRedirects lets a
 // move replace redirects the entry did not create. editor, nil for a change
 // without a user, is recorded on translations a source change flags.
 func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
@@ -894,7 +907,7 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, dele
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
-		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		before, err := lockWithTranslationsTx(ctx, tx, id)
 		if err != nil {
 			return Entry{}, err
 		}
@@ -903,7 +916,8 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, dele
 }
 
 // writeLockedTx is write with redirects.LockAddressesTx held and the entries
-// row already locked in tx.
+// row already locked in tx, by lockWithTranslationsTx when fn may change what
+// the entry shows.
 func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	result, err := s.writeLockedResultTx(ctx, tx, before, editor, deleted, allowed, manageRedirects, fn)
@@ -1170,6 +1184,9 @@ func (in *Input) validate() error {
 	if len(in.Body) == 0 || string(in.Body) == "null" {
 		in.Body = json.RawMessage(`[]`)
 	}
+	if err := checkBodySize(in.Body); err != nil {
+		return err
+	}
 	var blocks []map[string]any
 	if err := json.Unmarshal(in.Body, &blocks); err != nil {
 		return ValidationError{Msg: "body must be an array of Portable Text blocks", Field: "body"}
@@ -1179,6 +1196,9 @@ func (in *Input) validate() error {
 	}
 	if len(in.SEO) == 0 || string(in.SEO) == "null" {
 		in.SEO = json.RawMessage(`{}`)
+	}
+	if StoredSize(in.SEO) > MaxSEOBytes {
+		return ValidationError{Msg: fmt.Sprintf("seo is too large: at most %d KiB", MaxSEOBytes>>10), Field: "seo"}
 	}
 	var seo map[string]any
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
@@ -1191,17 +1211,20 @@ func (in *Input) validate() error {
 			return err
 		}
 	}
+	// encoding/json readers match struct fields case-insensitively, so a
+	// differently cased spelling of a known key is still that key to them.
 	for _, key := range []string{"title", "description", "robots", "canonical", "og_image"} {
-		v, present := seo[key]
-		if !present {
-			continue
-		}
-		str, ok := v.(string)
-		if !ok {
-			return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
-		}
-		if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
-			return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+		for seoKey, v := range seo {
+			if !strings.EqualFold(seoKey, key) {
+				continue
+			}
+			str, ok := v.(string)
+			if !ok {
+				return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
+			}
+			if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
+				return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+			}
 		}
 	}
 	return nil

@@ -38,8 +38,10 @@ type rowQuerier interface {
 
 // revokeSignIns deletes everything except a browser session that lets the user
 // in without the password: OAuth codes and tokens, personal API tokens,
-// passkeys, linked single sign-on identities and outstanding reset links. A password change or reset runs it so
-// someone who knew the old password keeps no way back in.
+// passkeys, linked single sign-on identities, outstanding reset links and a
+// pending email change, whose link would move the account to another address. A
+// password change or reset runs it so someone who knew the old password keeps no
+// way back in.
 //
 // It locks the user's row first. Every path that issues one of these
 // credentials takes a share lock on that row (holdSignIns), so issuance and
@@ -58,6 +60,7 @@ func revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 		"passkey_credentials",
 		"user_identities",
 		"password_reset_tokens",
+		"email_changes",
 	} {
 		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
 			return err
@@ -74,8 +77,8 @@ type Credential struct {
 }
 
 // holdSignIns must be the first statement of a transaction that issues a
-// credential for userID: an OAuth code or token, an API token or a passkey. It
-// takes a share lock on the user's row, which waits for a password change or
+// credential for userID: an OAuth code or token, an API token, a passkey or an
+// email change. It takes a share lock on the user's row, which waits for a password change or
 // reset in flight (see revokeSignIns). Under READ COMMITTED the transaction's
 // later statements then see what that revocation deleted, including via. It
 // returns ErrInvalidToken when via no longer exists, so a session or token
@@ -105,7 +108,8 @@ func holdSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID, via Credentia
 
 // ChangePassword sets a new password for a user who proves the current one,
 // then signs out every other session and revokes the user's OAuth codes and
-// tokens, API tokens, passkeys and reset links (see revokeSignIns).
+// tokens, API tokens, passkeys, reset links and pending email change (see
+// revokeSignIns).
 // currentSessionID stays signed in.
 //
 // The current password is checked against the stored hash before the

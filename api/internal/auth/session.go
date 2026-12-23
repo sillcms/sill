@@ -50,8 +50,12 @@ type Session struct {
 	RefreshedToken string
 
 	SecondFactorState string
-	tokenHash         [32]byte
-	grace             bool
+	// Impersonation is set while an administrator views the admin as another
+	// user through this session; the resolved user is then that user.
+	Impersonation   *Impersonation
+	impersonationID *uuid.UUID
+	tokenHash       [32]byte
+	grace           bool
 }
 
 // LoginMetadata is request metadata recorded on a session or login attempt.
@@ -359,7 +363,8 @@ const activeSessionWhere = `
 
 const sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
 		s.ip_address, s.user_agent, s.token_created_at, s.token_hash,
-		u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish`
+		u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish,
+		(SELECT i.id FROM impersonations i WHERE i.session_id = s.id AND i.ended_at IS NULL)`
 
 func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var sess Session
@@ -369,7 +374,7 @@ func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID)
 	copy(sess.tokenHash[:], tokenHash)
 	u.Role = Role(role)
 	return sess, u, tokenCreatedAt, err
@@ -394,7 +399,7 @@ func (s *Store) ResolveSessionPassive(ctx context.Context, plaintext string) (*U
 // advancing last_seen_at or rotating tokens, or ErrInvalidToken once the
 // session has expired, gone idle or been revoked.
 func (s *Store) ActiveSessionUser(ctx context.Context, sessionID uuid.UUID) (*User, error) {
-	_, u, _, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
+	sess, u, _, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
 		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
 		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere, sessionID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -403,7 +408,7 @@ func (s *Store) ActiveSessionUser(ctx context.Context, sessionID uuid.UUID) (*Us
 	if err != nil {
 		return nil, err
 	}
-	return &u, nil
+	return s.resolveImpersonation(ctx, &u, &sess)
 }
 
 func (s *Store) resolveSession(ctx context.Context, plaintext string, touch bool) (*User, *Session, error) {
@@ -435,7 +440,11 @@ func (s *Store) resolveSession(ctx context.Context, plaintext string, touch bool
 			sess.RefreshedToken = rotated
 		}
 	}
-	return &u, &sess, nil
+	acting, err := s.resolveImpersonation(ctx, &u, &sess)
+	if err != nil {
+		return nil, nil, err
+	}
+	return acting, &sess, nil
 }
 
 func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash [32]byte, touch bool) (*User, *Session, error) {
@@ -453,7 +462,7 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sealed)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sealed)
 	copy(sess.tokenHash[:], tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
@@ -477,7 +486,11 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 			return nil, nil, err
 		}
 	}
-	return &u, &sess, nil
+	acting, err := s.resolveImpersonation(ctx, &u, &sess)
+	if err != nil {
+		return nil, nil, err
+	}
+	return acting, &sess, nil
 }
 
 // rotateSession replaces the token hash and stores the old hash's sealed
@@ -561,9 +574,17 @@ func (s *Store) sessionEnd(ctx context.Context, query string, id uuid.UUID) (tim
 	return ends, err
 }
 
+// DeleteSession signs the session out, ending an impersonation it holds in
+// the same transaction.
 func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE id = $1`, id)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := endImpersonation(ctx, tx, `i.session_id = $1`, id, ImpersonationEndSignOut)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM admin_sessions WHERE id = $1`, id)
+		return err
+	})
 }
 
 // ListSessions returns the user's live sessions, current first.
@@ -719,14 +740,17 @@ func (s *Store) CreateResetToken(ctx context.Context, email string) (string, Use
 	if err != nil {
 		return "", User{}, err
 	}
-	plaintext, err := issueResetToken(ctx, s.pool, u.ID)
+	plaintext, err := issueResetToken(ctx, s.pool, u.ID, u.Email)
 	if err != nil {
 		return "", User{}, err
 	}
 	return plaintext, u, nil
 }
 
-func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) (string, error) {
+// issueResetToken stores a new reset token for the user and returns it. The
+// caller read email before the lock and will mail the link there, so it returns
+// ErrNotFound when an email change has replaced that address since.
+func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID, email string) (string, error) {
 	plaintext, err := randomHex()
 	if err != nil {
 		return "", err
@@ -737,6 +761,13 @@ func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) 
 		// others: a password change or reset in flight removes it (revokeSignIns).
 		if err := holdSignIns(ctx, tx, userID, Credential{}); err != nil {
 			return err
+		}
+		var current bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND email = $2)`, userID, email).Scan(&current); err != nil {
+			return err
+		}
+		if !current {
+			return ErrNotFound
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
 			return err

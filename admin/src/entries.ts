@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
+import { explainRefusal } from './entry-save';
 
 // version arrives with the autosave API (#22); until then it is absent.
 // terms_version arrives with Require approval (#364).
@@ -36,6 +37,7 @@ export type EntryListFilters = {
   status?: EntryStatus | undefined;
   author?: string | undefined;
   tag?: string | undefined;
+  category?: string | undefined;
   q?: string | undefined;
   sort?: EntrySort | undefined;
   reviewState?: EntryReviewState | undefined;
@@ -58,7 +60,7 @@ export const entryKeys = {
 
 export function entryListParams(f: EntryListFilters): URLSearchParams {
   const q = new URLSearchParams({ limit: String(f.perPage), offset: String((f.page - 1) * f.perPage) });
-  for (const key of ['type', 'lang', 'status', 'author', 'tag', 'q', 'sort'] as const) {
+  for (const key of ['type', 'lang', 'status', 'author', 'tag', 'category', 'q', 'sort'] as const) {
     const value = f[key];
     if (value) q.set(key, value);
   }
@@ -126,7 +128,12 @@ export function createEntry(input: EntryInput) {
 }
 
 export function restoreRevision(id: string, rev: string) {
-  return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then((r) => r.data);
+  return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then(
+    (r) => r.data,
+    (err: unknown) => {
+      throw explainRefusal(err);
+    },
+  );
 }
 
 // The server picks the copy's slug (<slug>-copy, -copy-2, …), copies a live

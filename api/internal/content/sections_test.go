@@ -33,8 +33,18 @@ func TestSectionSchemas(t *testing.T) {
 		{"unknown width", `{"_type":"sectionQuote","quote":"q","settings":{"width":"huge"}}`, "body[0].settings.width", false},
 		{"anchor with space", `{"_type":"sectionQuote","quote":"q","settings":{"anchorId":"a b"}}`, "body[0].settings.anchorId", false},
 		{"anchor too long", `{"_type":"sectionQuote","quote":"q","settings":{"anchorId":"a` + strings.Repeat("b", 64) + `"}}`, "body[0].settings.anchorId", false},
+		{"style", `{"_type":"sectionCards","settings":{"style":"tile-grid-2"},"cards":[` + cards(2) + `]}`, "", true},
+		{"style at 40", `{"_type":"sectionQuote","quote":"q","settings":{"style":"` + strings.Repeat("a", 40) + `"}}`, "", true},
+		{"style too long", `{"_type":"sectionQuote","quote":"q","settings":{"style":"` + strings.Repeat("a", 41) + `"}}`, "body[0].settings.style", false},
+		{"style uppercase", `{"_type":"sectionQuote","quote":"q","settings":{"style":"Diagram"}}`, "body[0].settings.style", false},
+		{"style empty", `{"_type":"sectionQuote","quote":"q","settings":{"style":""}}`, "body[0].settings.style", false},
+		{"style not string", `{"_type":"sectionQuote","quote":"q","settings":{"style":true}}`, "body[0].settings.style", false},
 		{"hidden string", `{"_type":"sectionQuote","quote":"q","settings":{"hidden":"yes"}}`, "body[0].settings.hidden", false},
 		{"collapsed string", `{"_type":"sectionQuote","quote":"q","collapsed":"no"}`, "body[0].collapsed", false},
+		{"label", `{"_type":"sectionCards","label":"Why Sill","cards":[` + cards(2) + `]}`, "", true},
+		{"label at limit after trim", `{"_type":"sectionQuote","quote":"q","label":"  ` + strings.Repeat("é", MaxSectionLabel) + `  "}`, "", true},
+		{"label too long", `{"_type":"sectionQuote","quote":"q","label":"` + strings.Repeat("a", MaxSectionLabel+1) + `"}`, "body[0].label", false},
+		{"label not string", `{"_type":"sectionQuote","quote":"q","label":1}`, "body[0].label", false},
 
 		{"hero", `{"_type":"sectionHero","heading":"Hi","subheading":"s","image":` + img + `,"buttons":[` + btn + `,` + btn + `],"alignment":"center"}`, "", true},
 		{"hero no heading", `{"_type":"sectionHero","heading":" "}`, "body[0].heading", false},
@@ -99,6 +109,33 @@ func TestSectionSchemas(t *testing.T) {
 		{"logos over limit", `{"_type":"sectionLogos","logos":[` + repeat(logo, MaxSectionLogos+1) + `]}`, "body[0].logos", false},
 		{"logos unknown version", `{"_type":"sectionLogos","schemaVersion":99,"logos":[` + img + `]}`, "", true},
 
+		{"install", `{"_type":"sectionInstall","heading":"Get started","intro":"One step.","commands":[{"label":"Docker","command":"docker compose up"},{"command":"go install ./cmd/sill"}]}`, "", true},
+		{"install at limits", `{"_type":"sectionInstall","commands":[` + repeat(`{"command":"`+strings.Repeat("é", MaxInstallCommand)+`"}`, MaxInstallCommands) + `]}`, "", true},
+		{"install no commands", `{"_type":"sectionInstall","commands":[]}`, "body[0].commands", false},
+		{"install 6 commands", `{"_type":"sectionInstall","commands":[` + repeat(`{"command":"x"}`, MaxInstallCommands+1) + `]}`, "body[0].commands", false},
+		{"install 301 characters", `{"_type":"sectionInstall","commands":[{"command":"x"},{"command":"` + strings.Repeat("x", MaxInstallCommand+1) + `"}]}`, "body[0].commands[1].command", false},
+		{"install newline", `{"_type":"sectionInstall","commands":[{"command":"a\nb"}]}`, "body[0].commands[0].command", false},
+		{"install carriage return", `{"_type":"sectionInstall","commands":[{"command":"a\rb"}]}`, "body[0].commands[0].command", false},
+		{"install blank command", `{"_type":"sectionInstall","commands":[{"label":"L","command":" "}]}`, "body[0].commands[0].command", false},
+		{"install label number", `{"_type":"sectionInstall","commands":[{"label":1,"command":"x"}]}`, "body[0].commands[0].label", false},
+		{"install intro number", `{"_type":"sectionInstall","intro":1,"commands":[{"command":"x"}]}`, "body[0].intro", false},
+		{"install unknown version", `{"_type":"sectionInstall","schemaVersion":99,"shell":"bash","commands":[{"command":"x"}]}`, "", true},
+		{"comparison", `{"_type":"sectionComparison","heading":"Sill vs others","intro":"i","columns":[{"heading":"Sill","highlighted":true},{"heading":"A"},{"heading":"B","highlighted":false}],"rows":[{"label":"Free","note":"n","cells":[{"value":"yes"},{"value":"no"},{"value":"partial"}]},{"label":"Price","cells":[` + repeat(`{"value":"text","text":"`+strings.Repeat("é", MaxComparisonCellText)+`"}`, 3) + `]}]}`, "", true},
+		{"comparison no rows", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[]}`, "", true},
+		{"comparison at limits", `{"_type":"sectionComparison","heading":"H","columns":[` + repeat(`{"heading":"C"}`, MaxComparisonColumns) + `],"rows":[` + repeat(`{"label":"L","cells":[`+repeat(`{"value":"yes"}`, MaxComparisonColumns)+`]}`, MaxComparisonRows) + `]}`, "", true},
+		{"comparison no heading", `{"_type":"sectionComparison","columns":[{"heading":"A"},{"heading":"B"}]}`, "body[0].heading", false},
+		{"comparison 1 column", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"}]}`, "body[0].columns", false},
+		{"comparison 7 columns", `{"_type":"sectionComparison","heading":"H","columns":[` + repeat(`{"heading":"C"}`, MaxComparisonColumns+1) + `]}`, "body[0].columns", false},
+		{"comparison column no heading", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":""}]}`, "body[0].columns[1].heading", false},
+		{"comparison two highlighted", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A","highlighted":true},{"heading":"B","highlighted":true}]}`, "body[0].columns[1].highlighted", false},
+		{"comparison 41 rows", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[` + repeat(`{"label":"L","cells":[{"value":"no"},{"value":"no"}]}`, MaxComparisonRows+1) + `]}`, "body[0].rows", false},
+		{"comparison row no label", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[{"cells":[{"value":"no"},{"value":"no"}]}]}`, "body[0].rows[0].label", false},
+		{"comparison missing cell", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[{"label":"L","cells":[{"value":"no"}]}]}`, "body[0].rows[0].cells", false},
+		{"comparison unknown value", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[{"label":"L","cells":[{"value":"no"},{"value":"maybe"}]}]}`, "body[0].rows[0].cells[1].value", false},
+		{"comparison text cell blank", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[{"label":"L","cells":[{"value":"text","text":" "},{"value":"no"}]}]}`, "body[0].rows[0].cells[0].text", false},
+		{"comparison cell 121 characters", `{"_type":"sectionComparison","heading":"H","columns":[{"heading":"A"},{"heading":"B"}],"rows":[{"label":"L","cells":[{"value":"no"},{"value":"text","text":"` + strings.Repeat("x", MaxComparisonCellText+1) + `"}]}]}`, "body[0].rows[0].cells[1].text", false},
+		{"comparison unknown version", `{"_type":"sectionComparison","schemaVersion":99,"heading":"H","sortable":true,"columns":[{"heading":"A"},{"heading":"B"}]}`, "", true},
+
 		// A future section type is unknown, like any other unknown block.
 		{"unknown section type", `{"_type":"sectionPricing","plans":[]}`, "body[0]._type", false},
 	}
@@ -126,6 +163,47 @@ func TestSectionSchemas(t *testing.T) {
 				t.Fatalf("error field %q path %q type %q, want body %q %q (%s)", ve.Field, ve.Path, ve.BlockType, tc.wantPath, head.Type, ve.Msg)
 			}
 		})
+	}
+}
+
+func TestBodyByteLimit(t *testing.T) {
+	const head, tail = `[{"_type":"block","children":[],"pad":"`, `"}]`
+	body := func(n int) json.RawMessage {
+		return json.RawMessage(head + strings.Repeat("x", n-len(head)-len(tail)) + tail)
+	}
+	input := func(body json.RawMessage) *Input {
+		return &Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: body}
+	}
+	if err := input(body(MaxBodyBytes)).validate(); err != nil {
+		t.Fatalf("body of %d bytes: %v, want valid", MaxBodyBytes, err)
+	}
+	// Spaces PostgreSQL adds to stored JSON do not count.
+	spaced := json.RawMessage(strings.ReplaceAll(string(body(MaxBodyBytes)), `,"`, `, "`))
+	if err := input(spaced).validate(); err != nil {
+		t.Fatalf("body at the limit with spaces between tokens: %v, want valid", err)
+	}
+	// The size is checked before the JSON is, so neither body is parsed.
+	for name, over := range map[string]json.RawMessage{
+		"valid": body(MaxBodyBytes + 1), "broken": json.RawMessage(strings.Repeat("[", MaxBodyBytes+1)),
+	} {
+		var ve ValidationError
+		if err := input(over).validate(); !errors.As(err, &ve) || ve.Field != "body" || !strings.Contains(ve.Msg, "2 MiB") {
+			t.Fatalf("%s body over the limit: %v, want a body ValidationError naming 2 MiB", name, err)
+		}
+	}
+}
+
+func TestBodyByteLimitCountsNumbersWrittenOut(t *testing.T) {
+	for name, number := range map[string]string{
+		"many large exponents": strings.Repeat("1e100000,", 30) + "1",
+		"small fractions":      strings.Repeat("1e-100000,", 30) + "1",
+		"a huge exponent":      "1e99999999999999999999",
+	} {
+		in := &Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: json.RawMessage(`[{"_type":"block","children":[],"n":[` + number + `]}]`)}
+		var ve ValidationError
+		if err := in.validate(); !errors.As(err, &ve) || ve.Field != "body" || !strings.Contains(ve.Msg, "2 MiB") {
+			t.Errorf("%s: %v, want a body ValidationError naming 2 MiB", name, err)
+		}
 	}
 }
 
@@ -195,7 +273,7 @@ func TestBodyNodeLimit(t *testing.T) {
 func TestIsSection(t *testing.T) {
 	for typ, want := range map[string]bool{
 		"sectionHero": true, "sectionColumns": true, "sectionCards": true, "sectionCta": true,
-		"sectionFaq": true, "sectionQuote": true, "sectionLogos": true,
+		"sectionFaq": true, "sectionQuote": true, "sectionLogos": true, "sectionInstall": true, "sectionComparison": true,
 		"block": false, "image": false, "sectionPricing": false, "": false,
 	} {
 		if got := IsSection(typ); got != want {
@@ -230,6 +308,7 @@ func TestParagraphProgressCountsSections(t *testing.T) {
 
 func TestParagraphProgressSeesAltTextButtonsAndIgnoresUnknownFields(t *testing.T) {
 	logos := `{"_type":"sectionLogos","logos":[{"src":"/media/a.png","alt":"Acme","width":1,"height":1}]%s}`
+	labelled := `{"_type":"sectionQuote","quote":"Q","label":"%s"}`
 	hero := `{"_type":"sectionHero","heading":"Hi","buttons":[{"text":"%s","href":"/"}]}`
 	for _, tc := range []struct {
 		name, source, translation string
@@ -237,6 +316,7 @@ func TestParagraphProgressSeesAltTextButtonsAndIgnoresUnknownFields(t *testing.T
 	}{
 		{"alt text only", fmt.Sprintf(logos, ""), strings.Replace(fmt.Sprintf(logos, ""), "Acme", "Acmé", 1), 1},
 		{"button label only", fmt.Sprintf(hero, "Go"), fmt.Sprintf(hero, "Ir"), 1},
+		{"section label only", fmt.Sprintf(labelled, "Why"), fmt.Sprintf(labelled, "Por qué"), 1},
 		{"unknown field only", fmt.Sprintf(logos, ""), fmt.Sprintf(logos, `,"text":"changed"`), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -251,5 +331,17 @@ func TestParagraphProgressSeesAltTextButtonsAndIgnoresUnknownFields(t *testing.T
 				t.Errorf("paragraphProgress = %d, %d; want 1, %d", total, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestComparisonSectionText(t *testing.T) {
+	var b map[string]any
+	block := `{"_type":"sectionComparison","heading":"H","intro":"I","columns":[{"heading":"A"},{"heading":"B"}],` +
+		`"rows":[{"label":"Price","note":"N","cells":[{"value":"text","text":"Free"},{"value":"yes","text":"ignored"}]},{"label":"Docs","cells":[{"value":"no"},{"value":"partial"}]}]}`
+	if err := json.Unmarshal([]byte(block), &b); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sectionText(b), "H I A B Price Free N Docs"; got != want {
+		t.Errorf("sectionText = %q, want %q", got, want)
 	}
 }

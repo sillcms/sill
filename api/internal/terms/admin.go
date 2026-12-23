@@ -141,6 +141,9 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
 		}
+		if err := lockTaggedEntriesTx(ctx, tx, ids); err != nil {
+			return err
+		}
 		deleted, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
 			WHERE id = ANY($1) ORDER BY lang, id FOR UPDATE`, ids))
 		if err != nil {
@@ -269,6 +272,9 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 			}
 			if exists {
 				continue
+			}
+			if err := checkSEOSize(src.SEO); err != nil {
+				return nil, err
 			}
 			id, err := db.NewID()
 			if err != nil {

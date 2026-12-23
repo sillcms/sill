@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -356,5 +357,96 @@ func TestDeleteQueuesNoCleanupWhenItRollsBack(t *testing.T) {
 	}
 	if jobs != 0 || rows != 1 {
 		t.Fatalf("cleanup jobs = %d, live rows = %d; want 0 and 1", jobs, rows)
+	}
+}
+
+// A save locks the entry and then the cover it names. Deleting the file clears
+// the cover, on entries and on working drafts.
+func TestDeleteLocksTheEntriesItCoversFirst(t *testing.T) {
+	for _, table := range []string{"entries", "entry_drafts"} {
+		t.Run(table, func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := NewStore(pool, &memoryDriver{objects: map[string][]byte{}}, deploy.NotifierFunc(deploy.RecordTagsTx), deleteJobs(t, pool))
+			owner := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+			id, entry := uuid.New(), uuid.New()
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'a.png','a.png','image/png',1,'','x',$2,'live')`, []any{id, owner.ID}},
+				{`INSERT INTO entries (id, type, slug, lang, translation_group, title) VALUES ($1, 'post', 'covered', 'en', $1, 'Covered')`, []any{entry}},
+				{`INSERT INTO entry_drafts (entry_id, type, slug, lang, title) VALUES ($1, 'post', 'covered', 'en', 'Covered')`, []any{entry}},
+				{map[string]string{
+					"entries":      `UPDATE entries SET cover_media_id = $2 WHERE id = $1`,
+					"entry_drafts": `UPDATE entry_drafts SET cover_media_id = $2 WHERE entry_id = $1`,
+				}[table], []any{entry, id}},
+			} {
+				if _, err := pool.Exec(t.Context(), q.sql, q.args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			testdb.LocksInOrder(t, pool, func() error { return store.Delete(t.Context(), id, owner) },
+				`SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, entry, `SELECT 1 FROM media WHERE id = $1 FOR KEY SHARE`, id)
+		})
+	}
+}
+
+func TestDeleteLocksACoverChosenWhileItWaits(t *testing.T) {
+	t.Run("starts again", func(t *testing.T) {
+		deleteDuringNewCover(t, (*Store).Delete, nil, 0)
+	})
+	t.Run("one try gives up and changes nothing", func(t *testing.T) {
+		deleteDuringNewCover(t, (*Store).delete, db.ErrConflict, 2)
+	})
+}
+
+// deleteDuringNewCover runs del while a second entry takes the file as its cover
+// and is then locked by a write that wants both entries.
+func deleteDuringNewCover(t *testing.T, del func(*Store, context.Context, uuid.UUID, *auth.User) error, want error, wantCovers int) {
+	t.Helper()
+	pool := testdb.Open(t)
+	store := NewStore(pool, &memoryDriver{objects: map[string][]byte{}}, deploy.NotifierFunc(deploy.RecordTagsTx), deleteJobs(t, pool))
+	owner := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+	id := uuid.New()
+	first, second := uuid.MustParse("00000000-0000-4000-8000-000000000001"), uuid.MustParse("00000000-0000-4000-8000-000000000002")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'a.png','a.png','image/png',1,'','x',$2,'live')`, id, owner.ID)
+	exec(`INSERT INTO entries (id, type, slug, lang, translation_group, title) VALUES ($1, 'post', 'first', 'en', $1, 'First'), ($2, 'post', 'second', 'en', $2, 'Second')`, first, second)
+	const setCover = `UPDATE entries SET cover_media_id = $2 WHERE id = $1`
+	exec(setCover, second, id)
+
+	const lock = `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`
+	results := testdb.Queue(t, pool, lock, second,
+		func() error { return del(store, t.Context(), id, owner) },
+		func() error {
+			if _, err := pool.Exec(t.Context(), setCover, first, id); err != nil {
+				return err
+			}
+			return pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+				for _, entry := range []uuid.UUID{first, second} {
+					if _, err := tx.Exec(t.Context(), lock, entry); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		})
+	if !errors.Is(results[0], want) {
+		t.Errorf("delete: %v, want %v", results[0], want)
+	}
+	if results[1] != nil {
+		t.Errorf("the write that wants both entries: %v", results[1])
+	}
+	var covers int
+	if err := pool.QueryRow(t.Context(), `SELECT count(cover_media_id) FROM entries`).Scan(&covers); err != nil {
+		t.Fatal(err)
+	}
+	if covers != wantCovers {
+		t.Errorf("%d entries have the cover, want %d", covers, wantCovers)
 	}
 }

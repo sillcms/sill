@@ -9,6 +9,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/livepreview"
 	"gocms/api/internal/previews"
 )
 
@@ -18,34 +19,33 @@ type createdPreviewLink struct {
 	URL   string `json:"url"`
 }
 
-// previewEntryID reads the entry id of a preview-link route and checks that
-// the caller may see that entry. With create set, the caller must be able to
+// previewEntry reads the entry of a preview-link route and checks that the
+// caller may see it. With create set, the caller must be able to
 // publish the entry, or be its author and able to edit it: a share link makes
 // unpublished content public, and an author may show their own draft.
-func previewEntryID(c fiber.Ctx, d Deps, create bool) (uuid.UUID, error) {
+func previewEntry(c fiber.Ctx, d Deps, create bool) (content.Entry, error) {
 	id, err := uuidParam(c, "id")
 	if err != nil {
-		return id, err
+		return content.Entry{}, err
 	}
 	e, err := d.Store.Get(c.Context(), id)
 	if err != nil {
-		return id, err
+		return content.Entry{}, err
 	}
 	u, _ := auth.UserFromContext(c)
 	allowed := auth.CanAccessEntry(u, e.AuthorID)
 	if create {
-		isAuthor := u != nil && e.AuthorID != nil && *e.AuthorID == u.ID
-		allowed = auth.CanPublishEntry(u, e.AuthorID) || (isAuthor && auth.CanEditEntry(u, e.AuthorID, e.Status))
+		allowed = auth.CanPreviewEntry(u, e.AuthorID, e.Status)
 	}
 	if !allowed {
-		return id, fiber.NewError(fiber.StatusForbidden, "forbidden")
+		return content.Entry{}, fiber.NewError(fiber.StatusForbidden, "forbidden")
 	}
-	return id, nil
+	return e, nil
 }
 
 func registerPreviewRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/entries/:id/preview-links", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
-		id, err := previewEntryID(c, d, false)
+		e, err := previewEntry(c, d, false)
 		if err != nil {
 			return err
 		}
@@ -53,14 +53,16 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, err := d.Previews.List(c.Context(), id, limit)
+		list, err := d.Previews.List(c.Context(), e.ID, limit, func(creator *auth.User) bool {
+			return auth.PreviewLinkOpens(creator, e.AuthorID, e.Status)
+		})
 		if err != nil {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Post("/entries/:id/preview-links", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny, auth.CapEntriesEditOwn, auth.CapEntriesEditAny), idempotentCreate(d), func(c fiber.Ctx) error {
-		id, err := previewEntryID(c, d, true)
+		e, err := previewEntry(c, d, true)
 		if err != nil {
 			return err
 		}
@@ -74,7 +76,7 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 			}
 		}
 		u, _ := auth.UserFromContext(c)
-		link, token, err := d.Previews.Create(c.Context(), id, u.ID, in.ExpiresAt)
+		link, token, err := d.Previews.Create(c.Context(), e.ID, u.ID, in.ExpiresAt)
 		if err != nil {
 			return err
 		}
@@ -82,7 +84,7 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusCreated, createdPreviewLink{Link: link, Token: token, URL: url})
 	})
 	adm.Delete("/entries/:id/preview-links/:linkId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
-		id, err := previewEntryID(c, d, false)
+		e, err := previewEntry(c, d, false)
 		if err != nil {
 			return err
 		}
@@ -90,7 +92,7 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		link, err := d.Previews.Revoke(c.Context(), id, linkID)
+		link, err := d.Previews.Revoke(c.Context(), e.ID, linkID)
 		if err != nil {
 			return err
 		}
@@ -111,6 +113,9 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if livepreview.IsToken(in.Token) {
+			return openLivePreview(c, d, in.Token)
+		}
 		target, err := d.Previews.Open(c.Context(), in.Token)
 		if errors.Is(err, previews.ErrExpired) {
 			return fiber.NewError(fiber.StatusGone, "this preview link has expired")
@@ -119,14 +124,14 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 			return err
 		}
 		if target.ReleaseID != nil {
-			return releasePreview(c, d, *target.ReleaseID, target.CreatedBy)
+			return releasePreview(c, d, *target.ReleaseID, target.Creator)
 		}
 		entryID := *target.EntryID
 		entry, err := d.Store.GetForEdit(c.Context(), entryID)
 		if err != nil {
 			return err
 		}
-		if entry.Status == "trash" {
+		if !auth.PreviewLinkOpens(target.Creator, entry.AuthorID, entry.Status) {
 			return previews.ErrNotFound
 		}
 		langs, err := d.Store.Languages(c.Context())
@@ -149,7 +154,7 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 // entry link, and entries lists every entry in the release with its pinned
 // content, as it will look once the release is published. It lists only what
 // the link's creator may still preview.
-func releasePreview(c fiber.Ctx, d Deps, releaseID uuid.UUID, creator *uuid.UUID) error {
+func releasePreview(c fiber.Ctx, d Deps, releaseID uuid.UUID, creator *auth.User) error {
 	list, err := d.Releases.PreviewEntries(c.Context(), releaseID, creator)
 	if err != nil {
 		return err

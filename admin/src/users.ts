@@ -159,6 +159,7 @@ export function revokeAllUserTokens(userId: string) {
 }
 
 export type Invite = components['schemas']['Invite'];
+export type InviteList = operations['listInvites']['responses'][200]['content']['application/json'];
 export type IssuedInvite = components['schemas']['IssuedInvite'];
 export type InviteInput = components['schemas']['InviteInput'];
 export type InviteCounts = components['schemas']['InviteCounts'];
@@ -184,14 +185,22 @@ export const inviteKeys = {
   lookup: (token: string) => [...inviteKeys.all, 'lookup', token] as const,
 };
 
-export const invitesQuery = (page: number) =>
+export const invitesQuery = (page: number, status?: InviteStatus) =>
   queryOptions({
-    queryKey: inviteKeys.list(page),
+    queryKey: [...inviteKeys.list(page), { status }] as const,
     queryFn: async ({ signal }) => {
       const q = new URLSearchParams({ limit: String(INVITES_PAGE_SIZE), offset: String((page - 1) * INVITES_PAGE_SIZE) });
-      return api<{ data: Invite[]; total: number; counts: InviteCounts }>(`/invites?${q}`, { signal });
+      if (status) q.set('status', status);
+      return api<InviteList>(`/invites?${q}`, { signal });
     },
   });
+
+type InviteListKey = readonly ['invites', 'list', { readonly page: number }, { readonly status: InviteStatus | undefined }];
+
+export function keepInvitesWithinStatus(status: InviteStatus | undefined) {
+  return (previous: InviteList | undefined, previousQuery: { queryKey: InviteListKey } | undefined) =>
+    previousQuery?.queryKey[3].status === status ? previous : undefined;
+}
 
 // No cancellation signal here: StrictMode's development remount would abort
 // the first read and start a second one. The read is bounded at 100 rows.

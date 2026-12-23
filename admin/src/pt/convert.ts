@@ -21,11 +21,11 @@ export type PMNode = {
 
 type Json = Record<string, unknown>;
 
-export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw', section: 'ptSection' } as const;
+export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw', section: 'ptSection', global: 'ptGlobal' } as const;
 
 // The page section types the editor edits (admin/src/editor/sections.ts); a
 // section of another type stays a raw block.
-export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionCards', 'sectionCta', 'sectionFaq', 'sectionQuote', 'sectionLogos']);
+export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionCards', 'sectionCta', 'sectionFaq', 'sectionQuote', 'sectionLogos', 'sectionInstall', 'sectionComparison']);
 export const MARK = { span: 'ptSpan', link: 'ptLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
 
 // Portable Text decorator name to the editor mark that shows it.
@@ -67,6 +67,12 @@ type Converter = {
 
 const TEXT_MANAGED = ['_type', '_key', 'style', 'listItem', 'level', 'markDefs', 'children'] as const;
 const SPAN_MANAGED = ['_type', '_key', 'text', 'marks'] as const;
+const GLOBAL_MANAGED = ['_type', '_key', 'key'] as const;
+
+// An inserted global is an inline object that names the global by key and
+// stores no value, so a hidden or later changed value never lands in the body.
+// The site resolves the key when it renders the page (web/src/lib/globals.ts).
+const isGlobalRef = (c: Json) => c._type === 'global' && typeof c.key === 'string' && (c._key === undefined || typeof c._key === 'string');
 
 function textBlockUsable(b: PTObject): boolean {
   if (b.style !== undefined && typeof b.style !== 'string') return false;
@@ -80,6 +86,7 @@ function textBlockUsable(b: PTObject): boolean {
   if (b.children !== undefined) {
     if (!Array.isArray(b.children)) return false;
     for (const c of b.children) {
+      if (isObject(c) && isGlobalRef(c)) continue;
       if (!isObject(c) || c._type !== 'span' || typeof c.text !== 'string') return false;
       if (c.marks !== undefined && !isStringArray(c.marks)) return false;
       if (c._key !== undefined && typeof c._key !== 'string') return false;
@@ -99,6 +106,11 @@ const textBlock: Converter = {
     const children = (b.children as Json[] | undefined) ?? [];
     const content: PMNode[] = [];
     for (const span of children) {
+      if (span._type === 'global') {
+        const { rest: globalRest, order: globalOrder } = split(span, GLOBAL_MANAGED);
+        content.push({ type: NODE.global, attrs: { key: span._key ?? null, global: span.key, rest: globalRest, order: globalOrder } });
+        continue;
+      }
       const text = span.text as string;
       if (text === '') continue;
       const spanRest = split(span, SPAN_MANAGED);
@@ -151,9 +163,14 @@ const textBlock: Converter = {
     const links = new Map<string, string | null>();
     const newDefs: Json[] = [];
 
-    type Group = { id: string; span: PMMark | undefined; names: string[]; text: string };
+    type Group = { id: string; span: PMMark | undefined; names: string[]; text: string; global?: Json };
     const groups: Group[] = [];
     for (const child of node.content ?? []) {
+      if (child.type === NODE.global) {
+        // Never joins a neighbour: an empty id matches no other group.
+        groups.push({ id: '', span: undefined, names: [], text: '', global: child.attrs ?? {} });
+        continue;
+      }
       const marks = child.marks ?? [];
       const span = marks.find((m) => m.type === MARK.span);
       const names: string[] = [];
@@ -180,12 +197,21 @@ const textBlock: Converter = {
       const id = JSON.stringify([span?.attrs ?? null, [...names].sort()]);
       const text = child.type === 'hardBreak' ? '\n' : (child.text ?? '');
       const last = groups[groups.length - 1];
-      if (last && last.id === id) last.text += text;
+      if (last && !last.global && last.id === id) last.text += text;
       else groups.push({ id, span, names, text });
     }
 
     const seenKeys = new Set<string>();
     const children: Json[] = groups.map((g) => {
+      if (g.global) {
+        const stored = g.global.key;
+        let key = typeof stored === 'string' ? stored : keySource();
+        // A copied global keeps its key; the copy gets a new one.
+        if (seenKeys.has(key)) key = keySource();
+        seenKeys.add(key);
+        const rest = isObject(g.global.rest) ? g.global.rest : {};
+        return assemble(g.global.order, { _type: 'global', _key: key, key: g.global.global, ...rest });
+      }
       const sa = g.span?.attrs;
       const origMarks = (sa?.marks as string[] | null | undefined) ?? null;
       let marks: string[] | undefined;

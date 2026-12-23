@@ -108,6 +108,66 @@ export function Popover({
   );
 }
 
+// The place an anchored form follows, measured anew whenever it is positioned.
+export type PopoverAnchor = { getBoundingClientRect: () => DOMRect };
+
+// A small form beside a point on the page that no trigger element marks, such
+// as a field inside the live preview's frame. It is modal: its backdrop covers
+// the frame, which would otherwise swallow the press outside that closes it.
+export function AnchoredPopover({
+  open,
+  onClose,
+  title,
+  anchor,
+  finalFocus,
+  className,
+  positionerClassName,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  anchor: PopoverAnchor;
+  finalFocus: () => HTMLElement | null;
+  className?: string;
+  positionerClassName?: string;
+  children: ReactNode;
+}) {
+  return (
+    <BasePopover.Root
+      modal
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <BasePopover.Portal>
+        <BasePopover.Positioner
+          className={positionerClassName}
+          anchor={anchor}
+          positionMethod="fixed"
+          sideOffset={6}
+          align="start"
+          collisionPadding={8}
+          // An anchor that fills the window leaves no free side; shifting lays the form over it.
+          collisionAvoidance={anchor.getBoundingClientRect().height > window.innerHeight / 2 ? { side: 'shift', align: 'shift' } : { side: 'flip', align: 'shift' }}
+        >
+          {/* As in Dialog, a submit here must not reach an enclosing form through React's tree. */}
+          <BasePopover.Popup className={cx('ui-pop', className)} onSubmit={(e) => e.stopPropagation()} finalFocus={finalFocus}>
+            <BasePopover.Title className="ui-label">{title}</BasePopover.Title>
+            {children}
+          </BasePopover.Popup>
+        </BasePopover.Positioner>
+      </BasePopover.Portal>
+    </BasePopover.Root>
+  );
+}
+
+// Wraps a button so pressing it closes the popover.
+export function PopoverClose({ children }: { children: ReactElement }) {
+  return <BasePopover.Close render={children} />;
+}
+
 // Opens 500 ms after hover and at once on keyboard focus. A tooltip names an
 // icon-only control or adds a hint; it is never the only place for important text.
 export function Tooltip({

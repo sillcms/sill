@@ -95,3 +95,37 @@ func TestContributorRestoreAfterEditorPublishIsRefused(t *testing.T) {
 		t.Fatalf("restore after publish error = %v, want ErrForbidden", err)
 	}
 }
+
+// A scheduled entry goes live without another check, so a save that waits for
+// the row is decided by the status it finds there, not by the one it read before.
+func TestSaveDuringSchedulingByAnEditorIsRefused(t *testing.T) {
+	pool := testPool(t)
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, notify)
+	ctx := context.Background()
+	author := newTestUser(t, pool, auth.RoleAuthor)
+	author.PublishingWithdrawn = true
+	draft, err := store.Create(ctx, Input{Type: "post", Slug: "sched-race-" + token(), Lang: "en", Title: "Reviewed"}, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := len(notify.Calls())
+
+	err = testdb.ChangeDuring(t, pool, func() error {
+		_, err := store.Update(ctx, draft.ID, Input{Type: "post", Slug: draft.Slug, Lang: "en", Title: "Swapped"}, author)
+		return err
+	}, `UPDATE entries SET status = 'scheduled', publish_at = now() + interval '1 hour' WHERE id = $1`, draft.ID)
+	if !errors.Is(err, ErrForbidden) {
+		t.Errorf("save during the scheduling = %v, want ErrForbidden", err)
+	}
+	after, err := store.Get(ctx, draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Title != "Reviewed" || after.Version != draft.Version {
+		t.Errorf("entry after the refused save = %q version %d, want it unchanged", after.Title, after.Version)
+	}
+	if len(notify.Calls()) != calls {
+		t.Error("the refused save queued a deploy")
+	}
+}

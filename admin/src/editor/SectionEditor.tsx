@@ -15,7 +15,8 @@ import {
   Settings2,
   Trash2,
 } from 'lucide-react';
-import { type DragEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { type DragEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { activeBlockType, applyTextType, BLOCK_TYPES } from '../pt/blocks';
 import { fromEditor, type PMNode, type PTObject, toEditor } from '../pt/convert';
@@ -25,10 +26,15 @@ import { Badge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { Field, Input, Textarea } from '../ui/Field';
-import { Menu, MenuItem } from '../ui/Menu';
 import { Dialog } from '../ui/Overlay';
 import { Select } from '../ui/Select';
+import { knownField, type FrameMessage } from './liveEditProtocol';
 import { MediaPicker } from './MediaPicker';
+import { SampleFrame, SectionPicker } from './SectionPicker';
+import { type DrawnSections, thumbSrc } from './section-thumbs';
+import { readShortField, type ShortField, type ShortFieldPatch, writeShortField } from './short-fields';
+import { readPageText, writePageText } from './page-text';
+import { DEFAULT_STYLE, sectionStylesQuery, styleOptions } from './section-styles';
 import {
   anchorsIn,
   cancelledText,
@@ -37,8 +43,11 @@ import {
   guardedRemoval,
   insertSection,
   isObject,
+  rowsForColumns,
   type Json,
   liftedText,
+  MAX_CELL_TEXT,
+  MAX_SECTION_LABEL,
   list,
   movedText,
   moveSection,
@@ -47,7 +56,7 @@ import {
   positionOfSection,
   removeSection,
   restoreDeleted,
-  SECTION_TYPES,
+  restoreSection,
   sectionHasContent,
   sectionsIn,
   sectionSummary,
@@ -55,6 +64,7 @@ import {
   settingsOf,
   str,
   topIndex,
+  typeInSection,
   updateSection,
   validAnchor,
 } from './sections';
@@ -129,32 +139,51 @@ export function createSectionHosts() {
   };
 }
 
-// ---- the add menu --------------------------------------------------------------------
+// ---- adding a section ------------------------------------------------------------------
 
-export function AddSectionMenu({ editor, onAdded }: { editor: Editor; onAdded: (index: number) => void }) {
+// Where a new section goes: a top-level index, or the end of the body.
+export type InsertPlace = number | 'end';
+
+export function AddSectionButton({ onOpen }: { onOpen: () => void }) {
   return (
-    <Menu
-      label="Section types"
-      trigger={
-        <Button size="sm" className="sec-add">
-          <Plus size={14} aria-hidden /> Add section
-        </Button>
-      }
-    >
-      {SECTION_TYPES.map((t) => (
-        <MenuItem
-          key={t.type}
-          sub={t.description}
-          onClick={() => {
-            const block = newSection(t, anchorsIn(editor.state.doc));
-            editor.view.dispatch(insertSection(editor.state, block).scrollIntoView());
-            onAdded(sectionsIn(editor.state.doc).length - 1);
-          }}
-        >
-          {t.label}
-        </MenuItem>
-      ))}
-    </Menu>
+    <Button size="sm" className="sec-add" aria-haspopup="dialog" onClick={onOpen}>
+      <Plus size={14} aria-hidden /> Add section
+    </Button>
+  );
+}
+
+// The section picker, opened by the form's Add section button or the live
+// preview's add-section line with the place already set.
+export function InsertSectionDialog({
+  editor,
+  at,
+  previewUrl,
+  loadPreviewUrl,
+  onClose,
+  onAdded,
+}: {
+  editor: Editor;
+  at: InsertPlace | null;
+  previewUrl: string | null;
+  loadPreviewUrl?: (() => Promise<string | null>) | undefined;
+  onClose: () => void;
+  onAdded: (index: number) => void;
+}) {
+  if (at === null) return null;
+  return (
+    <SectionPicker
+      title={at === 'end' ? 'Add a section' : 'Add a section here'}
+      previewUrl={previewUrl}
+      loadPreviewUrl={loadPreviewUrl}
+      onClose={onClose}
+      onPick={(t, style) => {
+        const block = newSection(t, anchorsIn(editor.state.doc));
+        if (style) block.settings = { ...settingsOf(block), style };
+        editor.view.dispatch((at === 'end' ? insertSection(editor.state, block) : restoreSection(editor.state, block, at)).scrollIntoView());
+        onClose();
+        onAdded(sectionsIn(editor.state.doc).findIndex((s) => s.block._key === block._key));
+      }}
+    />
   );
 }
 
@@ -169,6 +198,22 @@ type Drag = { from: number; slot: number | null };
 // section button when none is left.
 type FocusTarget = number | 'add';
 
+// A select or action message from the live preview's edit layer.
+export type LiveEditCommand = Extract<FrameMessage, { type: 'select' | 'action' }>;
+export type SectionLayerHandle = {
+  // Runs a command from the page; false when its section is not in the body or the action cannot apply, so nothing changed.
+  run: (command: LiveEditCommand) => boolean;
+  // A button or image field for the popover on the page; null when the section or field is unknown or may not change.
+  readShort: (key: string, field: string) => ShortField | null;
+  // Writes it as the card's own fields do; false when it is gone or may not change.
+  writeShort: (key: string, field: string, patch: ShortFieldPatch) => boolean;
+  // A text field typed on the page; null when the section or field is unknown or may not change.
+  readText: (key: string, field: string) => string | null;
+  // Stores the page's text and returns what the field now holds, or null when
+  // nothing may change. Consecutive writes with one group undo in one step.
+  writeText: (key: string, field: string, text: string, group: string) => string | null;
+};
+
 export function SectionLayer({
   editor,
   hosts,
@@ -177,6 +222,12 @@ export function SectionLayer({
   onFocused,
   onDeleteRequest,
   focusAdd,
+  onInsertRequest,
+  selected,
+  onSelect,
+  drawn,
+  onThumbVisible,
+  ref,
 }: {
   editor: Editor;
   hosts: readonly Host[];
@@ -187,6 +238,16 @@ export function SectionLayer({
   // Where the editor's own delete keys ask to remove a section with content.
   onDeleteRequest: (listener: (pos: number) => void) => () => void;
   focusAdd: () => void;
+  // Asks for the section picker, to insert at this top-level index.
+  onInsertRequest: (index: number) => void;
+  // The selected section's _key: its card is marked, and visual mode shows only that card.
+  selected: string | null;
+  // Selects a section whose card must show before it can take focus.
+  onSelect: (key: string) => void;
+  // The sections of the draft the server holds, for the collapsed cards' thumbnails.
+  drawn: DrawnSections | null;
+  onThumbVisible?: (() => void) | undefined;
+  ref?: Ref<SectionLayerHandle>;
 }) {
   const doc = useEditorState({ editor, selector: ({ editor: e }) => e?.state.doc ?? null, equalityFn: (a, b) => a === b });
   const [lift, setLift] = useState<Lift | null>(null);
@@ -210,6 +271,8 @@ export function SectionLayer({
   const moving = useRef(false);
   const sections = doc ? sectionsIn(doc) : [];
   const total = sections.length;
+  // The group of page writes whose first change is already in the undo history.
+  const typedGroup = useRef('');
   const mayEdit = () => canEdit.current && editor.isEditable && !editor.isDestroyed;
 
   // The host of each section by its index among sections.
@@ -232,8 +295,16 @@ export function SectionLayer({
       onFocused();
       return;
     }
-    const target = placed.find((p) => p.index === wanted)?.host.dom.querySelector<HTMLElement>('.sec-handle, .sec-head');
-    if (!target) return;
+    const at = placed.find((p) => p.index === wanted);
+    const target = at?.host.dom.querySelector<HTMLElement>('.sec-handle, .sec-head');
+    if (!at || !target) return;
+    // Visual mode shows the selected card only: a section added or moved
+    // there is selected first and focused once its card shows.
+    const key = str(at.section?.block._key);
+    if (!at.host.dom.hasAttribute('data-selected') && !target.checkVisibility() && key) {
+      onSelect(key);
+      return;
+    }
     target.focus();
     target.scrollIntoView({ block: 'nearest' });
     moving.current = false;
@@ -253,6 +324,16 @@ export function SectionLayer({
     openToasts.current.clear();
   }, [editable]);
 
+  // A layout effect, so a card the page just selected is shown before the
+  // command focuses its field.
+  useLayoutEffect(() => {
+    for (const { host, section } of placed) {
+      const key = str(section?.block._key);
+      host.dom.dataset.key = key;
+      host.dom.toggleAttribute('data-selected', key !== '' && key === selected);
+    }
+  });
+
   useEffect(
     () =>
       onDeleteRequest((pos) => {
@@ -263,9 +344,105 @@ export function SectionLayer({
       }),
   );
 
-  if (!doc) return null;
-
   const labelOf = (index: number) => sectionType(sections[index]?.block._type)?.label ?? 'Section';
+
+  // The card buttons and the live preview's section menu both run these, so
+  // either way gives the same body.
+  function duplicate(index: number, pos: number | undefined) {
+    const tr = pos === undefined || !mayEdit() ? null : duplicateAt(editor.state, pos);
+    if (!tr) return;
+    editor.view.dispatch(tr);
+    setFocusAt(index + 1);
+    setAnnouncement(`${labelOf(index)} section duplicated at position ${index + 2} of ${total + 1}.`);
+  }
+
+  function askDelete(index: number, block: Json, pos: number | undefined) {
+    if (pos === undefined) return;
+    if (sectionHasContent(block)) setConfirming({ block, label: labelOf(index) });
+    else remove(pos);
+  }
+
+  function setHidden(block: Json, pos: number | undefined, hidden: boolean) {
+    if (pos === undefined || !mayEdit()) return;
+    const settings: Json = { ...settingsOf(block), hidden: true };
+    if (!hidden) delete settings.hidden;
+    editor.view.dispatch(updateSection(editor.state, pos, { ...block, settings }));
+  }
+
+  // Fills the card's focus target: the field asked for, or the card's handle.
+  function focusCard(index: number, field: string | undefined): boolean {
+    const dom = placed.find((p) => p.index === index)?.host.dom;
+    const target = field ? dom?.querySelector<HTMLElement>(`[data-field="${CSS.escape(field)}"]`) : dom?.querySelector<HTMLElement>('.sec-handle, .sec-head');
+    if (!target) return false;
+    target.focus();
+    target.scrollIntoView({ block: 'center' });
+    return true;
+  }
+
+  useImperativeHandle(ref, () => ({
+    readShort(key, field) {
+      const at = sections.find((s) => s.block._key === key);
+      return at && mayEdit() ? readShortField(at.block, field) : null;
+    },
+    writeShort(key, field, patch) {
+      const at = sections.find((s) => s.block._key === key);
+      const next = at && mayEdit() ? writeShortField(at.block, field, patch) : null;
+      if (!at || !next) return false;
+      editor.view.dispatch(updateSection(editor.state, at.pos, next));
+      return true;
+    },
+    readText(key, field) {
+      const at = sectionsIn(editor.state.doc).find((s) => s.block._key === key);
+      return at && mayEdit() ? readPageText(at.block, field) : null;
+    },
+    writeText(key, field, text, group) {
+      const at = sectionsIn(editor.state.doc).find((s) => s.block._key === key);
+      const next = at && mayEdit() ? writePageText(at.block, field, text) : null;
+      if (!at || !next) return null;
+      if (next.text !== readPageText(at.block, field)) {
+        editor.view.dispatch(typeInSection(editor.state, at.pos, next.block, group, typedGroup.current !== group));
+        typedGroup.current = group;
+      }
+      return next.text;
+    },
+    run(command) {
+      const index = sections.findIndex((s) => command.key !== null && s.block._key === command.key);
+      const at = sections[index];
+      if (command.type === 'select') {
+        if (!at) return command.key === null;
+        // A field the section lacks (unknown name, or an item past the end) changes nothing.
+        if (command.field !== undefined && !knownField(at.block._type, command.field)) return false;
+        return focusCard(index, command.field);
+      }
+      if (!at || !mayEdit()) return false;
+      switch (command.action) {
+        case 'up':
+        case 'down': {
+          const to = index + (command.action === 'up' ? -1 : 1);
+          if (to < 0 || to >= total) return false;
+          move(index, to, `${labelOf(index)} ${movedText(to, total)}`);
+          return true;
+        }
+        case 'duplicate':
+          duplicate(index, at.pos);
+          return true;
+        case 'hide':
+          setHidden(at.block, at.pos, true);
+          return true;
+        case 'delete':
+          askDelete(index, at.block, at.pos);
+          return true;
+        case 'add-before':
+        case 'add-after': {
+          const top = topIndex(editor.state.doc, at.pos);
+          onInsertRequest(command.action === 'add-before' ? top : top + 1);
+          return true;
+        }
+      }
+    },
+  }));
+
+  if (!doc) return null;
 
   function move(from: number, to: number, say: string) {
     if (!mayEdit()) return;
@@ -371,6 +548,8 @@ export function SectionLayer({
                 index={index}
                 total={total}
                 editable={editable}
+                thumb={thumbSrc(drawn, section.block)}
+                onThumbVisible={onThumbVisible}
                 lifted={lift?.from === index}
                 dropEdge={
                   liftEdge(index) ?? (drag && drag.slot === index ? 'before' : drag && drag.slot === index + 1 && index === total - 1 ? 'after' : null)
@@ -389,20 +568,8 @@ export function SectionLayer({
                   if (lift && !moving.current) setLift(null);
                 }}
                 onMove={(step) => move(index, index + step, `${labelOf(index)} ${movedText(index + step, total)}`)}
-                onDuplicate={() => {
-                  const pos = host.getPos();
-                  const tr = pos === undefined || !mayEdit() ? null : duplicateAt(editor.state, pos);
-                  if (!tr) return;
-                  editor.view.dispatch(tr);
-                  setFocusAt(index + 1);
-                  setAnnouncement(`${labelOf(index)} section duplicated at position ${index + 2} of ${total + 1}.`);
-                }}
-                onDelete={() => {
-                  const pos = host.getPos();
-                  if (pos === undefined) return;
-                  if (sectionHasContent(section.block)) setConfirming({ block: section.block, label: labelOf(index) });
-                  else remove(pos);
-                }}
+                onDuplicate={() => duplicate(index, host.getPos())}
+                onDelete={() => askDelete(index, section.block, host.getPos())}
                 onDragStart={(e) => {
                   e.dataTransfer.effectAllowed = 'move';
                   e.dataTransfer.setData('application/x-sill-section', String(index));
@@ -494,6 +661,8 @@ export function SectionCard({
   index,
   total,
   editable,
+  thumb = null,
+  onThumbVisible,
   lifted,
   dropEdge,
   instructionsId,
@@ -513,6 +682,9 @@ export function SectionCard({
   index: number;
   total: number;
   editable: boolean;
+  // The theme's drawing of this section, shown while the card is collapsed. version changes when the drawing does.
+  thumb?: { src: string; version: string } | null;
+  onThumbVisible?: (() => void) | undefined;
   lifted: boolean;
   dropEdge: 'before' | 'after' | null;
   instructionsId: string;
@@ -598,6 +770,7 @@ export function SectionCard({
             <GripVertical size={16} aria-hidden />
           </button>
         )}
+        {collapsed && thumb && <SampleFrame key={thumb.version} src={thumb.src} title={`${label} section`} className="sec-card-thumb" onVisible={onThumbVisible} />}
         <span id={`${id}-title`} className="sec-type" tabIndex={editable ? undefined : -1}>
           {label}
           <span className="visually-hidden"> section</span>
@@ -636,11 +809,26 @@ export function SectionCard({
       </div>
       <div className="sec-main">
         <div id={`${id}-body`} className="sec-body" hidden={collapsed}>
-          {!collapsed && <SectionFields block={block} editable={editable} set={set} />}
+          {!collapsed && (
+            <>
+              <TextField
+                label="Label"
+                field="label"
+                value={block.label}
+                editable={editable}
+                max={MAX_SECTION_LABEL}
+                maxCountsTrimmed
+                description="A short line shown above the heading, such as “How it works”."
+                onChange={(v) => set({ label: v === '' ? undefined : v })}
+              />
+              <SectionFields block={block} editable={editable} set={set} />
+            </>
+          )}
         </div>
         {editable && settingsOpen && (
           <aside ref={settingsRef} id={`${id}-settings`} className="sec-settings" aria-label={`${label} settings`}>
             <SettingsFields
+              type={str(block._type)}
               settings={settings}
               setSetting={setSetting}
               anchor={anchor}
@@ -676,13 +864,37 @@ export function SectionCard({
 
 const choices = (values: readonly string[], labels: Record<string, string>) => values.map((v) => ({ value: v, label: labels[v] ?? v }));
 
+// The theme's looks for this section type. The list is read only once the
+// settings open, so a body full of sections costs one request.
+export function StyleSelect({ type, value, onChange }: { type: string; value: string; onChange: (style: string | undefined) => void }) {
+  const styles = useQuery(sectionStylesQuery);
+  const options = styleOptions(type, value, styles.data);
+  const chosen = options.find((o) => o.value === (value || DEFAULT_STYLE));
+  const description = styles.isError
+    ? 'The site’s styles could not be loaded.'
+    : styles.data && options.length === 1
+      ? 'The site’s theme offers no other styles for this section.'
+      : chosen?.description || undefined;
+  return (
+    <Select
+      label="Style"
+      value={value || DEFAULT_STYLE}
+      options={options.map(({ value: v, label }) => ({ value: v, label }))}
+      description={description}
+      onValueChange={(v) => onChange(v === DEFAULT_STYLE ? undefined : v)}
+    />
+  );
+}
+
 function SettingsFields({
+  type,
   settings,
   setSetting,
   anchor,
   anchorError,
   onAnchor,
 }: {
+  type: string;
   settings: Json;
   setSetting: (key: string, value: unknown) => void;
   anchor: string;
@@ -691,6 +903,7 @@ function SettingsFields({
 }) {
   return (
     <>
+      <StyleSelect type={type} value={str(settings.style)} onChange={(style) => setSetting('style', style)} />
       <Select
         label="Background"
         value={str(settings.background) || 'default'}
@@ -723,15 +936,44 @@ function SettingsFields({
 
 type Patch = (patch: Json) => void;
 
-function TextField({ label, value, onChange, editable, long, required }: { label: string; value: unknown; onChange: (v: string) => void; editable: boolean; long?: boolean; required?: boolean }) {
+// Unicode White_Space, the set Go's strings.TrimSpace trims; JavaScript's own
+// trim() instead drops U+FEFF and keeps U+0085.
+const trimSpace = (text: string) => text.replace(/^[\p{White_Space}]+|[\p{White_Space}]+$/gu, '');
+
+function TextField({
+  label,
+  value,
+  onChange,
+  editable,
+  long,
+  required,
+  max,
+  maxCountsTrimmed,
+  description,
+  field,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (v: string) => void;
+  editable: boolean;
+  long?: boolean;
+  required?: boolean;
+  max?: number;
+  maxCountsTrimmed?: boolean;
+  description?: string;
+  // The section field's path, which a click on the live preview focuses.
+  field?: string;
+}) {
   const text = str(value);
-  const error = required && editable && text.trim() === '' ? `${label} is required.` : undefined;
+  const counted = maxCountsTrimmed ? trimSpace(text) : text;
+  const tooLong = max !== undefined && editable && [...counted].length > max;
+  const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : undefined;
   return (
-    <Field label={label} error={error}>
+    <Field label={label} description={description} error={error}>
       {long ? (
-        <Textarea rows={2} value={text} readOnly={!editable} onChange={(e) => onChange(e.target.value)} />
+        <Textarea rows={2} value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
       ) : (
-        <Input value={text} readOnly={!editable} onChange={(e) => onChange(e.target.value)} />
+        <Input value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
       )}
     </Field>
   );
@@ -739,7 +981,7 @@ function TextField({ label, value, onChange, editable, long, required }: { label
 
 function SectionFields({ block, editable, set }: { block: Json; editable: boolean; set: Patch }) {
   const text = (key: string, label: string, opts: { long?: boolean; required?: boolean } = {}) => (
-    <TextField label={label} value={block[key]} editable={editable} onChange={(v) => set({ [key]: v })} {...opts} />
+    <TextField label={label} field={key} value={block[key]} editable={editable} onChange={(v) => set({ [key]: v })} {...opts} />
   );
   switch (block._type) {
     case 'sectionHero':
@@ -747,7 +989,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
         <>
           {text('heading', 'Heading', { required: true })}
           {text('subheading', 'Subheading', { long: true })}
-          <ImageField label="Image" value={block.image} editable={editable} onChange={(image) => set({ image })} />
+          <ImageField label="Image" field="image" value={block.image} editable={editable} onChange={(image) => set({ image })} />
           <ItemList
             label="Buttons"
             noun="button"
@@ -756,7 +998,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             editable={editable}
             onChange={(buttons) => set({ buttons })}
             create={() => ({ text: 'Learn more', href: '/' })}
-            render={(b, update) => <ButtonFields value={b} editable={editable} onChange={update} />}
+            render={(b, update, i) => <ButtonFields field={`buttons.${i}`} value={b} editable={editable} onChange={update} />}
           />
           {editable && (
             <Select
@@ -815,11 +1057,11 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             editable={editable}
             onChange={(cards) => set({ cards })}
             create={() => ({ title: 'New card', text: '' })}
-            render={(c, update) => (
+            render={(c, update, i) => (
               <>
-                <TextField label="Title" required value={c.title} editable={editable} onChange={(title) => update({ ...c, title })} />
-                <TextField label="Text" long value={c.text} editable={editable} onChange={(t) => update({ ...c, text: t })} />
-                <ImageField label="Image" value={c.image} editable={editable} onChange={(image) => update(withOptional(c, 'image', image))} />
+                <TextField label="Title" field={`cards.${i}.title`} required value={c.title} editable={editable} onChange={(title) => update({ ...c, title })} />
+                <TextField label="Text" field={`cards.${i}.text`} long value={c.text} editable={editable} onChange={(t) => update({ ...c, text: t })} />
+                <ImageField label="Image" field={`cards.${i}.image`} value={c.image} editable={editable} onChange={(image) => update(withOptional(c, 'image', image))} />
                 <TextField label="Link" value={c.href} editable={editable} onChange={(href) => update(withOptional(c, 'href', href || undefined))} />
               </>
             )}
@@ -832,10 +1074,10 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
         <>
           {text('heading', 'Heading', { required: true })}
           {text('text', 'Text', { long: true })}
-          <ButtonFields value={button} editable={editable} onChange={(next) => set({ button: next })} />
+          <ButtonFields field="button" value={button} editable={editable} onChange={(next) => set({ button: next })} />
           {editable && (
             <Select
-              label="Style"
+              label="CTA appearance"
               value={str(block.style) || 'default'}
               options={choices(['default', 'accent'], { default: 'Default', accent: 'Accent' })}
               onValueChange={(style) => set({ style })}
@@ -857,9 +1099,9 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             editable={editable}
             onChange={(items) => set({ items })}
             create={() => ({ question: 'New question?', answer: [] })}
-            render={(item, update) => (
+            render={(item, update, i) => (
               <>
-                <TextField label="Question" required value={item.question} editable={editable} onChange={(question) => update({ ...item, question })} />
+                <TextField label="Question" field={`items.${i}.question`} required value={item.question} editable={editable} onChange={(question) => update({ ...item, question })} />
                 <BlocksField label="Answer" textOnly blocks={list(item.answer)} editable={editable} onChange={(answer) => update({ ...item, answer })} />
               </>
             )}
@@ -872,7 +1114,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           {text('quote', 'Quote', { long: true, required: true })}
           {text('name', 'Name')}
           {text('role', 'Role')}
-          <ImageField label="Photo" value={block.photo} editable={editable} onChange={(photo) => set({ photo })} />
+          <ImageField label="Photo" field="photo" value={block.photo} editable={editable} onChange={(photo) => set({ photo })} />
         </>
       );
     case 'sectionLogos':
@@ -887,9 +1129,9 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             max={100}
             editable={editable}
             onChange={(logos) => set({ logos })}
-            render={(logo, update) => (
+            render={(logo, update, i) => (
               <>
-                <ImageField label="Logo" required value={logo} editable={editable} onChange={(img) => img && update({ ...img, ...(logo.href !== undefined && { href: logo.href }) })} />
+                <ImageField label="Logo" field={`logos.${i}`} required value={logo} editable={editable} onChange={(img) => img && update({ ...img, ...(logo.href !== undefined && { href: logo.href }) })} />
                 <TextField label="Link" value={logo.href} editable={editable} onChange={(href) => update(withOptional(logo, 'href', href || undefined))} />
               </>
             )}
@@ -897,9 +1139,134 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           />
         </>
       );
+    case 'sectionInstall':
+      return (
+        <>
+          {text('heading', 'Heading')}
+          {text('intro', 'Intro', { long: true })}
+          <ItemList
+            label="Commands"
+            noun="command"
+            items={objects(block.commands)}
+            min={1}
+            max={5}
+            editable={editable}
+            onChange={(commands) => set({ commands })}
+            create={() => ({ label: '', command: '' })}
+            render={(c, update) => (
+              <>
+                <TextField label="Label" value={c.label} editable={editable} onChange={(label) => update({ ...c, label })} />
+                <TextField label="Command" required max={300} value={c.command} editable={editable} onChange={(command) => update({ ...c, command })} />
+              </>
+            )}
+          />
+        </>
+      );
+    case 'sectionComparison':
+      return (
+        <>
+          {text('heading', 'Heading', { required: true })}
+          {text('intro', 'Intro', { long: true })}
+          <ComparisonFields block={block} editable={editable} set={set} />
+        </>
+      );
     default:
       return null;
   }
+}
+
+const COMPARISON_VALUES = [
+  { value: 'yes', label: 'Yes' },
+  { value: 'no', label: 'No' },
+  { value: 'partial', label: 'Partial' },
+  { value: 'text', label: 'Text' },
+];
+
+function ComparisonFields({ block, editable, set }: { block: Json; editable: boolean; set: Patch }) {
+  const columns = objects(block.columns);
+  const rows = objects(block.rows);
+  const newCell = (): Json => ({ value: 'no' });
+  const setColumns = (next: Json[]) => set({ columns: next, rows: rowsForColumns(columns, next, rows) });
+  return (
+    <>
+      <ItemList
+        label="Columns"
+        noun="column"
+        items={columns}
+        min={2}
+        max={6}
+        editable={editable}
+        onChange={setColumns}
+        create={() => ({ heading: 'New column' })}
+        render={(c, update, i) => (
+          <>
+            <TextField label="Column heading" field={`columns.${i}.heading`} required value={c.heading} editable={editable} onChange={(heading) => update({ ...c, heading })} />
+            <Switch
+              checked={c.highlighted === true}
+              disabled={!editable}
+              onCheckedChange={(on) => {
+                const next = columns.map((col) => withOptional(col, 'highlighted', undefined));
+                const at = columns.indexOf(c);
+                next[at] = withOptional({ ...c }, 'highlighted', on ? true : undefined);
+                set({ columns: next });
+              }}
+            >
+              Highlighted
+            </Switch>
+          </>
+        )}
+      />
+      <ItemList
+        label="Rows"
+        noun="row"
+        items={rows}
+        max={40}
+        editable={editable}
+        onChange={(next) => set({ rows: next })}
+        create={() => ({ label: 'New feature', cells: columns.map(newCell) })}
+        render={(r, update, row) => {
+          const cells = objects(r.cells);
+          const setCell = (i: number, cell: Json) => update({ ...r, cells: columns.map((_, j) => (j === i ? cell : (cells[j] ?? newCell()))) });
+          return (
+            <>
+              <TextField label="Feature" field={`rows.${row}.label`} required value={r.label} editable={editable} onChange={(label) => update({ ...r, label })} />
+              <div className="sec-cells">
+                {columns.map((col, i) => {
+                  const cell = cells[i] ?? newCell();
+                  const value = str(cell.value) || 'no';
+                  const name = str(col.heading) || `Column ${i + 1}`;
+                  return (
+                    <div key={i} className="sec-cell">
+                      <Select
+                        label={name}
+                        value={value}
+                        disabled={!editable}
+                        options={COMPARISON_VALUES}
+                        onValueChange={(v) => setCell(i, v === 'text' ? { value: v, text: str(cell.text) } : { value: v })}
+                      />
+                      {value === 'text' && <CellText label={`${name} text`} field={`rows.${row}.cells.${i}.text`} value={cell.text} editable={editable} onChange={(t) => setCell(i, { value: 'text', text: t })} />}
+                    </div>
+                  );
+                })}
+              </div>
+              <TextField label="Note" field={`rows.${row}.note`} value={r.note} editable={editable} onChange={(note) => update(withOptional(r, 'note', note || undefined))} />
+            </>
+          );
+        }}
+      />
+    </>
+  );
+}
+
+function CellText({ label, field, value, editable, onChange }: { label: string; field: string; value: unknown; editable: boolean; onChange: (v: string) => void }) {
+  const text = str(value);
+  const length = [...text].length;
+  const error = !editable ? undefined : text.trim() === '' ? `${label} is required.` : length > MAX_CELL_TEXT ? `At most ${MAX_CELL_TEXT} characters (${length} now).` : undefined;
+  return (
+    <Field label={label} error={error}>
+      <Input value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
 }
 
 function withOptional(obj: Json, key: string, value: unknown): Json {
@@ -908,16 +1275,16 @@ function withOptional(obj: Json, key: string, value: unknown): Json {
   return next;
 }
 
-function ButtonFields({ value, editable, onChange }: { value: Json; editable: boolean; onChange: (next: Json) => void }) {
+function ButtonFields({ field, value, editable, onChange }: { field: string; value: Json; editable: boolean; onChange: (next: Json) => void }) {
   return (
     <div className="sec-pair">
-      <TextField label="Button text" required value={value.text} editable={editable} onChange={(t) => onChange({ ...value, text: t })} />
+      <TextField label="Button text" field={`${field}.text`} required value={value.text} editable={editable} onChange={(t) => onChange({ ...value, text: t })} />
       <TextField label="Button link" required value={value.href} editable={editable} onChange={(href) => onChange({ ...value, href })} />
     </div>
   );
 }
 
-// Cards, FAQ questions, hero buttons and logos: each row moves up or down and
+// Cards, FAQ questions, hero buttons, logos and commands: each row moves up or down and
 // is removed with its own buttons, inside the limits the API sets.
 function ItemList({
   label,
@@ -939,7 +1306,7 @@ function ItemList({
   editable: boolean;
   onChange: (items: Json[]) => void;
   create?: () => Json;
-  render: (item: Json, update: (next: Json) => void) => ReactNode;
+  render: (item: Json, update: (next: Json) => void, index: number) => ReactNode;
   pick?: boolean;
 }) {
   const [picking, setPicking] = useState(false);
@@ -961,7 +1328,7 @@ function ItemList({
       <ol ref={listRef}>
         {items.map((item, i) => (
           <li key={i} className="sec-item">
-            <div className="sec-item-fields">{render(item, (next) => onChange(items.map((it, j) => (j === i ? next : it))))}</div>
+            <div className="sec-item-fields">{render(item, (next) => onChange(items.map((it, j) => (j === i ? next : it))), i)}</div>
             {editable && (
               <div className="sec-item-actions">
                 <HeadButton icon={ArrowUp} label={`Move ${noun} ${i + 1} up`} disabled={i === 0} onClick={() => swap(i, i - 1)} />
@@ -1015,7 +1382,7 @@ function mediaImage(m: { url: string; alt: string; width: number | null; height:
   return { src, alt: m.alt, width: m.width ?? 1, height: m.height ?? 1 };
 }
 
-function ImageField({ label, value, editable, onChange, required = false }: { label: string; value: unknown; editable: boolean; onChange: (image: Json | undefined) => void; required?: boolean }) {
+function ImageField({ label, field, value, editable, onChange, required = false }: { label: string; field: string; value: unknown; editable: boolean; onChange: (image: Json | undefined) => void; required?: boolean }) {
   const [picking, setPicking] = useState(false);
   const image = isObject(value) ? value : null;
   return (
@@ -1024,7 +1391,7 @@ function ImageField({ label, value, editable, onChange, required = false }: { la
       {image ? (
         <div className="sec-image-row">
           <img src={str(image.src)} alt="" className="sec-thumb" />
-          <TextField label="Alternative text" value={image.alt} editable={editable} onChange={(alt) => onChange({ ...image, alt })} />
+          <TextField label="Alternative text" field={`${field}.alt`} value={image.alt} editable={editable} onChange={(alt) => onChange({ ...image, alt })} />
         </div>
       ) : (
         <p className="ed-muted">No image.</p>

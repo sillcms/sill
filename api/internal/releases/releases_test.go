@@ -478,7 +478,7 @@ func (f releaseFixture) trash(t *testing.T, id uuid.UUID) {
 
 func (f releaseFixture) makeDue(t *testing.T, id uuid.UUID) {
 	t.Helper()
-	if _, err := f.store.Schedule(t.Context(), id, time.Now().Add(time.Minute), f.editor); err != nil {
+	if _, err := f.store.Schedule(t.Context(), id, time.Now().Add(time.Minute), nil, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(t.Context(), `UPDATE releases SET publish_at = now() - interval '1 second' WHERE id = $1`, id); err != nil {
@@ -507,7 +507,7 @@ func TestSkipFailedIsOnlyForAFailedRelease(t *testing.T) {
 			f := newReleaseFixture(t)
 			release, ready, blocked := f.releaseWithBlocked(t, "skip-"+name)
 			if scheduled {
-				if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+				if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Hour), nil, f.editor); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -699,7 +699,7 @@ func TestCanPublishCoversEntriesTheCallerCannotSee(t *testing.T) {
 	if release.CanPublish == nil || *release.CanPublish {
 		t.Fatalf("with someone else's entry: can_publish = %v, want false", release.CanPublish)
 	}
-	if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Hour), author); !errors.Is(err, content.ErrForbidden) {
+	if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Hour), nil, author); !errors.Is(err, content.ErrForbidden) {
 		t.Fatalf("author schedule error = %v, want forbidden", err)
 	}
 }

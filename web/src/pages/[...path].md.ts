@@ -3,6 +3,7 @@ import { surfaceOn } from "../lib/agentswitches";
 import { entries, languages, publishedEntry, siteSettings, type Entry, type Language, type SiteSettings } from "../lib/cms";
 import { cacheTagsHeader, entryCacheTags, siteCacheTags } from "../lib/cache-tags";
 import { entryMarkdown, htmlPathForMirror, markdownMirrorPath } from "../lib/markdown";
+import { withGlobals } from "../lib/globals";
 import { isStaticOutput } from "../lib/mode";
 import { entryPath, staticEntryPaths } from "../lib/paths";
 import { resolveRequestPath } from "../lib/resolve";
@@ -50,9 +51,10 @@ export async function markdownCopyResponse({ locals, props, request, site }: Mar
   }
 
   if (!entry) return notFound();
+  entry = await withGlobals(entry, locals);
   locals.entryAIUsage = entry.seo.ai_usage;
   const canonical = entry.seo.canonical || new URL(entryPath(entry, langs, settings), site).href;
-  return new Response(entryMarkdown(entry, canonical), {
+  return new Response(entryMarkdown(entry, canonical, site), {
     headers: {
       "content-type": "text/markdown; charset=utf-8",
       "X-Cache-Tags": cacheTagsHeader(entryCacheTags(entry)),

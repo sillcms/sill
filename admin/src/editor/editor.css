@@ -27,6 +27,108 @@
   gap: 22px;
 }
 
+.ed[data-focus] {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  min-height: 100dvh;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.shell:has(.ed[data-focus]) > .shell-side,
+.shell:has(.ed[data-focus]) .shell-top {
+  display: none;
+}
+
+.ed[data-focus] .ed-main {
+  width: 100%;
+  padding: max(48px, env(safe-area-inset-top)) 24px max(120px, env(safe-area-inset-bottom));
+}
+
+.ed[data-focus] > :not(.ed-main, .ed-focus-bar, .ed-side-host) {
+  display: none;
+}
+
+.ed[data-focus] .ed-side-host {
+  display: none;
+}
+
+.ed[data-focus][data-focus-comments] .ed-side-host {
+  display: contents;
+}
+
+.ed[data-focus] .ed-side {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 102;
+  width: min(360px, 100vw);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  overflow-y: auto;
+}
+
+.ed[data-focus] .ed-doc {
+  max-width: 720px;
+}
+
+.ed[data-focus] .ed-doc > :not(.ed-title, .body-editor, .visually-hidden) {
+  display: none;
+}
+
+.ed-focus-bar {
+  position: fixed;
+  right: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 101;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  box-shadow: var(--float);
+  color: var(--sub);
+  font-size: var(--text-sm);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ed-focus-bar[data-visible],
+.ed-focus-bar:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* A touch screen has no mouse move to reveal the bar and its keyboard has no
+   Escape, so Exit stays in view there. */
+@media (hover: none), (any-pointer: coarse) {
+  .ed-focus-bar {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ed-focus-bar {
+    transition: opacity var(--dur-room) var(--ease-out);
+  }
+}
+
+@media (max-width: 767px) {
+  .ed[data-focus] .ed-main {
+    padding: max(24px, env(safe-area-inset-top)) 18px calc(40dvh + env(safe-area-inset-bottom));
+  }
+
+  .ed-focus-bar {
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+
 .ed-row {
   display: flex;
   align-items: center;
@@ -109,6 +211,11 @@
 /* Details */
 .ed-details-toggle {
   display: none;
+}
+
+/* A fieldset only to switch its controls off; it takes no part in layout. */
+.ed-lock {
+  display: contents;
 }
 
 .ed-fgrid {
@@ -502,6 +609,7 @@
   align-items: flex-start;
   box-sizing: border-box;
   width: 100%;
+  height: auto;
   padding: 4px 6px 4px 24px;
   border: 0;
   border-radius: var(--r-md);
@@ -509,6 +617,7 @@
   color: inherit;
   font: inherit;
   text-align: start;
+  white-space: normal;
 }
 
 button.ed-seo-check {
@@ -992,7 +1101,7 @@ button.ed-seo-check:focus-visible {
     display: none;
   }
 
-  .ed-top-preview .ed-top-label {
+  :is(.ed-top-preview, .ed-top-live, .ed-view-btn) .ed-top-label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1452,6 +1561,11 @@ button.ed-seo-check:focus-visible {
     overflow-y: auto;
   }
 
+  .ed[data-focus] .ed-side {
+    width: 100vw;
+    border-left: 0;
+  }
+
   .ed-phone-bar {
     display: flex;
     gap: 8px;
@@ -1692,6 +1806,19 @@ button.ed-seo-check:focus-visible {
   gap: 12px;
 }
 
+/* A comparison row's cells, one per column, as many across as fit. */
+.sec-cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  gap: 12px;
+}
+
+.sec-cell {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
 .sec-blocks {
   display: grid;
   gap: 6px;
@@ -1826,4 +1953,602 @@ button.ed-seo-check:focus-visible {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.global-pick {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.global-pick-item {
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  gap: 2px;
+  inline-size: 100%;
+  block-size: auto;
+  white-space: normal;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.global-pick-item > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.global-pick-item:hover {
+  background: var(--muted);
+}
+
+.global-pick-item:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* Live preview: the draft in the site's theme beside the fields. The frame
+   keeps the chosen device width; where the pane is narrower it is scaled down
+   as a whole, so the page keeps that width's layout and every edge stays visible. */
+.ed-top-live[aria-pressed='true'] {
+  background: var(--fill);
+}
+
+.ed-live {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 57px;
+  block-size: calc(100dvh - 57px);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.ed-live-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ed-live-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.ed-live-history {
+  display: inline-flex;
+}
+
+/* Not the disabled attribute: that would drop focus when the last step is taken. */
+.ed-live-history > [aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The bar has one row on a phone, where nobody types on the page. */
+@media (width < 600px) {
+  .ed-live-history {
+    display: none;
+  }
+}
+
+.ed-live-widths {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: clip;
+}
+
+.ed-live-width {
+  border: 0;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--mut);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.ed-live-width + .ed-live-width {
+  border-left: 1px solid var(--line);
+}
+
+.ed-live-width[aria-pressed='true'] {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.ed-live-width:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.ed-live-state {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-size: var(--text-xs);
+  color: var(--mut);
+}
+
+.ed-live-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  background: var(--fill);
+}
+
+.ed-live-scale {
+  block-size: 100%;
+}
+
+.ed-live-scroll[data-scaling] {
+  overflow: clip;
+}
+
+.ed-live-scroll[data-scaling] .ed-live-scale {
+  overflow: clip;
+}
+
+.ed-live-frame {
+  display: block;
+  margin-inline: auto;
+  block-size: var(--ed-live-frame-height, 100%);
+  border: 0;
+  background: #fff;
+  transform: scale(var(--ed-live-scale, 1));
+  transform-origin: 0 0;
+}
+
+.ed-live-frame[data-width='desktop'] {
+  inline-size: 1280px;
+}
+
+.ed-live-frame[data-width='tablet'] {
+  inline-size: 768px;
+}
+
+.ed-live-frame[data-width='phone'] {
+  inline-size: 390px;
+}
+
+.ed-live-empty {
+  padding: 24px;
+}
+
+/* Side by side the fields and the preview share the room evenly. */
+@media (width >= 1100px) {
+  .ed[data-live] {
+    flex-wrap: nowrap;
+  }
+
+  .ed[data-live] .ed-main {
+    flex: 0 1 var(--ed-fields, 30%);
+    overflow-x: hidden;
+    /* A tenth of the panel's width, 12 to 32 px: tight when it is narrow. */
+    padding-inline: clamp(12px, calc(var(--ed-fields, 30%) / 10), 32px);
+  }
+}
+
+/* Below 1100 px the fields keep the width; the preview opens over them,
+   full width under the top bar, until it is closed. */
+@media (width < 1100px) {
+  .ed-live {
+    position: fixed;
+    inset: 57px 0 0;
+    z-index: 40;
+    block-size: auto;
+    border-left: 0;
+  }
+}
+
+/* Form or Visual (#785). Visual makes the live preview the canvas; the form
+   beside it shows the selected section only. Both views keep the same form
+   mounted, so switching keeps unsaved changes and the selection. */
+.ed-view-btn[aria-pressed='true'] {
+  background: var(--fill);
+}
+
+.ed .sec-host[data-selected] > .sec-card {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Room for the top bar and the sticky toolbar when a view switch scrolls to it. */
+.ed .sec-host[data-selected] {
+  scroll-margin-block-start: 128px;
+}
+
+.ed[data-view='visual'] {
+  flex-wrap: nowrap;
+}
+
+.ed[data-view='visual'] .ed-live {
+  order: 1;
+  position: sticky;
+  inset: 57px auto auto;
+  z-index: auto;
+  block-size: calc(100dvh - 57px);
+  border-left: 0;
+}
+
+/* The desktop width fills the canvas, as the published page fills a window. */
+.ed[data-view='visual'] .ed-live-frame[data-width='desktop'] {
+  inline-size: 100%;
+}
+
+.ed[data-view='visual'] .ed-main {
+  order: 2;
+  flex: 0 0 380px;
+  box-sizing: border-box;
+  position: sticky;
+  top: 57px;
+  max-block-size: calc(100dvh - 57px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.ed[data-view='visual'] .ed-doc {
+  max-width: none;
+  gap: 12px;
+}
+
+.ed[data-view='visual'] .ed-doc > :not(.ed-visual-head, .body-editor, .ed-error, .visually-hidden),
+.ed[data-view='visual'] .body-editor :is(.toolbar, .hint, .sec-inserter),
+.ed[data-view='visual'] .pt-editor > :not(.sec-host[data-selected]),
+.ed[data-view='visual'] .ed-side {
+  display: none;
+}
+
+.ed[data-view='visual'] .sec-host[data-selected] {
+  margin-block: 0;
+}
+
+.ed[data-view='visual'] .sec-host[data-selected] > .sec-card {
+  outline: 0;
+}
+
+.ed-visual-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ed-visual-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* On a phone the page fills the screen and the selected section's fields
+   open in a sheet over its lower half; its close button or Escape dismisses it. */
+@media (max-width: 767px) {
+  /* In the page's flow, under the top bar however many rows it wraps to,
+     so the top bar never covers the preview's own bar. 95 px is that top
+     bar in two rows. */
+  .ed[data-view='visual'] .ed-live {
+    position: static;
+    flex: 1 1 100%;
+    block-size: calc(100dvh - 95px);
+  }
+
+  .ed[data-view='visual'] .ed-main {
+    position: fixed;
+    inset: auto 0 0;
+    top: auto;
+    z-index: 30;
+    flex: none;
+    block-size: 55dvh;
+    max-block-size: none;
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    box-shadow: 0 -8px 24px rgb(0 0 0 / 0.18);
+  }
+
+  /* The page ends above the open sheet, so all of it, the last add-section
+     line included, scrolls into reach. */
+  .ed[data-view='visual'][data-picked] .ed-live {
+    block-size: calc(45dvh - 95px);
+  }
+
+  .ed[data-view='visual']:not([data-picked]) .ed-main {
+    display: none;
+  }
+}
+
+/* The draggable border between the fields and the preview (#793). It shows
+   only where the two sit side by side: from 1100 px in the Form view, from
+   768 px in Visual. */
+.ed-resize {
+  display: none;
+  flex: none;
+  inline-size: 8px;
+  margin-inline: -4px;
+  z-index: 2;
+  position: sticky;
+  top: 57px;
+  block-size: calc(100dvh - 57px);
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+/* While the border moves, the preview frame must not swallow the pointer. */
+.ed[data-resizing] .ed-live-frame {
+  pointer-events: none;
+}
+
+.ed-resize:is(:hover, :focus-visible, :active) {
+  background: var(--ring);
+}
+
+.ed-resize:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+.ed[data-view='visual'] .ed-resize {
+  order: 2;
+}
+
+@media (width >= 1100px) {
+  .ed[data-live] .ed-resize {
+    display: block;
+  }
+
+  .ed[data-live] .ed-live {
+    min-inline-size: 240px;
+  }
+}
+
+@media (width >= 768px) {
+  .ed[data-view='visual'] .ed-resize {
+    display: block;
+  }
+
+  .ed[data-view='visual'] .ed-live {
+    min-inline-size: 240px;
+  }
+
+  .ed[data-view='visual'] .ed-main {
+    order: 3;
+    flex: 0 1 var(--ed-fields, 26%);
+    overflow-x: hidden;
+    padding-inline: clamp(12px, calc(var(--ed-fields, 26%) / 10), 16px);
+  }
+}
+
+/* The panel can be dragged down to a tenth of the editor. Its controls adapt
+   to the panel's own width, not the window's: labels go above their fields,
+   rows of controls and the toolbar wrap, so nothing is cut off. */
+@media (width >= 1100px) {
+  .ed[data-live] .ed-main {
+    container: ed-fields / inline-size;
+    box-sizing: border-box;
+  }
+}
+
+@media (width >= 768px) {
+  .ed[data-view='visual'] .ed-main {
+    container: ed-fields / inline-size;
+  }
+}
+
+@container ed-fields (width < 360px) {
+  .ed-fgrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .ed-fgrid dd + dt {
+    margin-block-start: 8px;
+  }
+
+  .ed .toolbar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  /* The block type takes the toolbar's first row on its own. */
+  .ed .toolbar > .ui-field {
+    flex: 1 1 100%;
+    min-inline-size: 0;
+  }
+
+  .ed .toolbar .ui-selb {
+    width: 100%;
+  }
+
+  .sec-bar {
+    padding-inline: 4px;
+  }
+
+  .sec-actions {
+    flex-wrap: wrap;
+  }
+
+  .sec-main {
+    padding: 10px;
+  }
+
+  .sec-item {
+    flex-wrap: wrap;
+    padding: 6px;
+  }
+
+  .sec-list ol {
+    min-inline-size: 0;
+  }
+
+  .sec-item-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+  }
+
+  .sec-image-row,
+  .sec-image-actions {
+    flex-wrap: wrap;
+  }
+
+  /* A button's words wrap whole, and the button grows to hold them. */
+  .ed-main .ui-btn {
+    block-size: auto;
+    min-block-size: 36px;
+    max-inline-size: 100%;
+    padding-block: 6px;
+    white-space: normal;
+    overflow-wrap: normal;
+    text-align: start;
+  }
+
+  .ed-fgrid .ed-dd-button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    block-size: auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding-block: 7px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+
+  .ed-draft-notice {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding-inline: 10px;
+  }
+}
+
+/* The section picker: each choice drawn by the theme, a 1280 px wide sample
+   page shrunk to a thumbnail. The frame takes no input; the whole choice
+   is its button. */
+.sec-pick {
+  grid-template-columns: repeat(auto-fill, 240px);
+  justify-content: center;
+  gap: 12px;
+}
+
+.sec-pick-choice {
+  position: relative;
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.sec-pick-choice .global-pick-item {
+  border: 0;
+  border-radius: 0;
+}
+
+.sec-pick-choice .global-pick-item::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.sec-pick-choice .global-pick-item:focus-visible {
+  outline: 0;
+}
+
+.sec-pick-choice:has(.global-pick-item:focus-visible) {
+  outline: 3px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.sec-pick-thumb {
+  display: block;
+  block-size: 135px;
+  overflow: clip;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+  pointer-events: none;
+}
+
+.sec-pick-thumb iframe {
+  display: block;
+  inline-size: 1280px;
+  block-size: 720px;
+  border: 0;
+  transform: scale(0.1875);
+  transform-origin: 0 0;
+}
+
+/* A collapsed card shows its section as the theme draws it: the same 1280 px
+   page as the picker's, at a tenth of its size. */
+.sec-card-thumb {
+  flex: none;
+  inline-size: 128px;
+  block-size: 72px;
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: #fff;
+  pointer-events: none;
+}
+
+.sec-card-thumb iframe {
+  display: block;
+  inline-size: 1280px;
+  block-size: 720px;
+  border: 0;
+  transform: scale(0.1);
+  transform-origin: 0 0;
+}
+
+/* The popover beside a button or image on the page (#795). */
+.ed-short > h2 {
+  margin: 0;
+}
+
+.ed-short-form {
+  display: grid;
+  gap: 12px;
+}
+
+.ed-short-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* On a phone the popover fills the section sheet's place. Base UI positions
+   it with inline styles, which only !important overrides. */
+@media (max-width: 767px) {
+  .ed-short-at {
+    inset: auto 0 0 !important;
+    inline-size: 100%;
+    transform: none !important;
+  }
+
+  .ui-pop.ed-short {
+    box-sizing: border-box;
+    inline-size: 100%;
+    block-size: 55dvh;
+    max-height: none;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+  }
 }

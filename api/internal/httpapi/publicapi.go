@@ -87,28 +87,14 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, langs)
 	})
-	get("/redirects", func(c fiber.Ctx) error {
-		list, err := d.Redirects.List(c.Context())
+	redirectList := newRedirectList(d.Redirects.List)
+	get("/redirects", limitBy(newRateLimiter(RedirectListRate), byClient(d), "too many redirect list requests, try again in a minute"), func(c fiber.Ctx) error {
+		body, err := redirectList.get(c.Context())
 		if err != nil {
 			return err
 		}
-		// The build needs only the rule; who added it and its hits stay in the admin API.
-		type buildRedirect struct {
-			ID         uuid.UUID `json:"id"`
-			SourcePath string    `json:"source_path"`
-			Target     string    `json:"target"`
-			Status     int       `json:"status"`
-			// The static export writes these rules only where its build has
-			// no page or file at the source.
-			OnlyWhenMissing bool      `json:"only_when_missing"`
-			CreatedAt       time.Time `json:"created_at"`
-			UpdatedAt       time.Time `json:"updated_at"`
-		}
-		out := make([]buildRedirect, len(list))
-		for i, r := range list {
-			out[i] = buildRedirect{ID: r.ID, SourcePath: r.SourcePath, Target: r.Target, Status: r.Status, OnlyWhenMissing: r.OnlyWhenMissing, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
-		}
-		return sendData(c, fiber.StatusOK, out)
+		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSONCharsetUTF8)
+		return c.Send(body)
 	})
 	get("/settings", func(c fiber.Ctx) error {
 		s, err := d.SiteSettings.Public(c.Context())
@@ -339,6 +325,16 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, menu)
+	})
+	get("/globals/:lang", func(c fiber.Ctx) error {
+		values, found, err := d.Globals.Public(c.Context(), c.Params("lang"))
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		return sendData(c, fiber.StatusOK, values)
 	})
 	get("/openapi.json", func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")

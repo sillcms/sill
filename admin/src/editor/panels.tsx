@@ -40,10 +40,12 @@ function aiChoice(value: string): AIChoice {
 
 export function SeoPanel({
   entry,
+  readOnly,
   defaultTitle,
   pickedCover,
 }: {
   entry: Entry;
+  readOnly: boolean;
   defaultTitle: string;
   // The cover picked since the entry loaded, with the alt text of its media item.
   pickedCover?: { id: string; alt: string } | null;
@@ -211,7 +213,9 @@ export function SeoPanel({
           </button>
         )}
       </div>
+      {/* Not a form control, so the fieldset around the tab does not reach it. */}
       <Switch
+        disabled={readOnly}
         checked={hiddenFromSearch(robots)}
         onCheckedChange={(hide) => setValue('seo.robots', withNoindex(robots, hide), { shouldDirty: true })}
       >
@@ -252,8 +256,9 @@ export function SeoPanel({
   );
 }
 
-export function LanguagePanel({ entry, onBeforeTranslate, onMarkUpToDate, markingUpToDate }: {
+export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDate, markingUpToDate }: {
   entry: Entry;
+  readOnly: boolean;
   onBeforeTranslate: () => Promise<unknown>;
   onMarkUpToDate: () => void;
   markingUpToDate: boolean;
@@ -284,7 +289,11 @@ export function LanguagePanel({ entry, onBeforeTranslate, onMarkUpToDate, markin
     <section className="panel" aria-labelledby="language-title">
       <h2 id="language-title">Language</h2>
       <p>This entry: <strong>{entry.lang.toUpperCase()}</strong></p>
-      {isTranslation && <TranslationStatusField entry={entry} />}
+      {isTranslation && (
+        <fieldset className="ed-lock" disabled={readOnly}>
+          <TranslationStatusField entry={entry} />
+        </fieldset>
+      )}
       {isTranslation && source.entry_id && entry.source_changed && <Button
         disabled={markingUpToDate || translate.isPending} onClick={onMarkUpToDate}>
         {markingUpToDate ? 'Updating…' : 'Mark as up to date'}
@@ -321,11 +330,13 @@ export function LanguagePanel({ entry, onBeforeTranslate, onMarkUpToDate, markin
 
 export function RevisionsPanel({
   entry,
+  readOnly,
   current,
   dirty,
   onRestored,
 }: {
   entry: Entry;
+  readOnly: boolean;
   current: { title: string; body: PTObject[] };
   dirty: boolean;
   onRestored: (entry: Entry) => void;
@@ -399,15 +410,17 @@ export function RevisionsPanel({
                   </li>
                 ))}
               </ul>
-              <Button
-                disabled={restore.isPending}
-                onClick={() => {
-                  if (dirty) setRestoring(selected);
-                  else restore.mutate(selected);
-                }}
-              >
-                Restore this revision
-              </Button>
+              {!readOnly && (
+                <Button
+                  disabled={restore.isPending}
+                  onClick={() => {
+                    if (dirty) setRestoring(selected);
+                    else restore.mutate(selected);
+                  }}
+                >
+                  Restore this revision
+                </Button>
+              )}
             </>
           )}
         </div>

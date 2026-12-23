@@ -1,0 +1,26 @@
+---
+// The commands of an install section (#752), stacked one per box. The Copy
+// buttons come from scripts/copy-command.ts, so the script loads only on pages
+// that show one.
+import type { InstallCommand } from "../lib/sections";
+
+interface Props {
+  id: string;
+  commands: InstallCommand[];
+}
+const { id, commands } = Astro.props;
+---
+<ul class="cms-install-commands">
+  {commands.map((item, index) => (
+    <li>
+      {item.label && <p class="cms-install-label" id={`${id}-command-${index}`}>{item.label}</p>}
+      <div class="cms-install-box" data-copy-command data-label-id={item.label ? `${id}-command-${index}` : undefined}>
+        <pre><code>{item.command}</code></pre>
+      </div>
+    </li>
+  ))}
+</ul>
+<script>
+  import { initCopyButtons } from "../scripts/copy-command";
+  initCopyButtons();
+</script>

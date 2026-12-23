@@ -4,9 +4,11 @@ import { ApiError } from '../api';
 import { StaleVersionError } from '../entry-save';
 import {
   CHANGED_ELSEWHERE,
+  canEditBody,
   canPickTags,
   canPublish,
   canSchedule,
+  canLivePreview,
   canSharePreview,
   entryStage,
   fileName,
@@ -81,6 +83,20 @@ describe('robots', () => {
   });
 });
 
+describe('canLivePreview', () => {
+  test('follows the live preview API: entries:read and the right to edit this entry', () => {
+    expect(canLivePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', ...holder('editor') })).toBe(true);
+    expect(canLivePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', ...holder('author') })).toBe(true);
+    expect(canLivePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', ...holder('author') })).toBe(false);
+    expect(canLivePreview({ author_id: 'u1', status: 'published' }, { id: 'u1', ...holder('contributor') })).toBe(false);
+  });
+
+  test('a token without entries:read gets no toggle, even with edit rights', () => {
+    const me = { id: 'u1', capabilities: ['entries:edit_any'], edits_own_published: true };
+    expect(canLivePreview({ author_id: 'u1', status: 'draft' }, me)).toBe(false);
+  });
+});
+
 describe('canSharePreview', () => {
   test('follows the preview link API', () => {
     expect(canSharePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', ...holder('contributor') })).toBe(true);
@@ -126,6 +142,17 @@ describe('canPublish', () => {
     expect(canPublish(own, { id: 'u1', ...withoutPublishing('author') })).toBe(false);
     expect(canPublish(own, { id: 'u2', ...holder('editor') })).toBe(true);
   });
+});
+
+test('a scheduled entry is edited only by who may publish it', () => {
+  const scheduled = { author_id: 'u1', status: 'scheduled' as const };
+  const draft = { author_id: 'u1', status: 'draft' as const };
+  expect(canEditBody(scheduled, { id: 'u1', ...withoutPublishing('author') })).toBe(false);
+  expect(canEditBody(scheduled, { id: 'u2', ...withoutPublishing('editor') })).toBe(false);
+  expect(canEditBody(draft, { id: 'u1', ...withoutPublishing('author') })).toBe(true);
+  expect(canEditBody(scheduled, { id: 'u1', ...holder('author') })).toBe(true);
+  expect(canEditBody(scheduled, { id: 'u2', ...holder('editor') })).toBe(true);
+  expect(canEditBody({ ...draft, can_save: false }, { id: 'u1', ...withoutPublishing('author') })).toBe(false);
 });
 
 describe('primaryAction', () => {

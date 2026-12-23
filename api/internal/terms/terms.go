@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/adminevents"
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
@@ -345,6 +346,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) 
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
 		}
+		if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
+			return err
+		}
 		term, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return err
@@ -371,10 +375,11 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 	return s.SetEntryTermsFrom(ctx, entryID, termIDs, "")
 }
 
-// SetEntryTermsBy is SetEntryTermsFrom for a change made by the user editorID,
-// who is then counted out of deciding the entry's review.
-func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID uuid.UUID) error {
-	return s.setEntryTerms(ctx, entryID, termIDs, base, &editorID)
+// SetEntryTermsBy is SetEntryTermsFrom for a change made by the user editor,
+// who is then counted out of deciding the entry's review. It is
+// content.ErrForbidden when editor may not save the entry.
+func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editor *auth.User) error {
+	return s.setEntryTerms(ctx, entryID, termIDs, base, editor)
 }
 
 // SetEntryTermsFrom replaces an entry's term set. Every term must use the
@@ -389,9 +394,9 @@ func (s *Store) SetEntryTermsFrom(ctx context.Context, entryID uuid.UUID, termID
 	return s.setEntryTerms(ctx, entryID, termIDs, base, nil)
 }
 
-func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID *uuid.UUID) error {
+func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editor *auth.User) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.setEntryTermsTx(ctx, tx, entryID, termIDs, base, editorID)
+		return s.setEntryTermsTx(ctx, tx, entryID, termIDs, base, editor)
 	})
 }
 
@@ -402,7 +407,11 @@ func (s *Store) SetEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 	return s.setEntryTermsTx(ctx, tx, entryID, termIDs, "", nil)
 }
 
-func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID *uuid.UUID) error {
+func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, termIDs []uuid.UUID, base string, editor *auth.User) error {
+	var editorID *uuid.UUID
+	if editor != nil {
+		editorID = &editor.ID
+	}
 	if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 		return err
 	}
@@ -412,6 +421,10 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 		return ErrNotFound
 	}
 	if err != nil {
+		return err
+	}
+
+	if err := content.CheckSaveTx(ctx, tx, entryID, editor); err != nil {
 		return err
 	}
 
@@ -653,6 +666,13 @@ func validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UUID, in Inpu
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+func checkSEOSize(seo json.RawMessage) error {
+	if content.StoredSize(seo) > content.MaxSEOBytes {
+		return ValidationError{Msg: fmt.Sprintf("seo is too large: at most %d KiB", content.MaxSEOBytes>>10), Field: "seo"}
+	}
+	return nil
+}
+
 func (in *Input) validate() error {
 	switch {
 	case in.Taxonomy != "category" && in.Taxonomy != "tag":
@@ -666,6 +686,9 @@ func (in *Input) validate() error {
 	}
 	if len(in.SEO) == 0 || string(in.SEO) == "null" {
 		in.SEO = json.RawMessage(`{}`)
+	}
+	if err := checkSEOSize(in.SEO); err != nil {
+		return err
 	}
 	var seo map[string]any
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {

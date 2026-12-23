@@ -256,6 +256,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 				return err
 			}
 			p.SessionExpiresAt = &ends
+			p.Impersonation = sess.Impersonation
 		}
 		return sendData(c, fiber.StatusOK, p)
 	})
@@ -263,6 +264,9 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if sess, ok := auth.SessionFromContext(c); ok {
 			if err := d.Auth.DeleteSession(c.Context(), sess.ID); err != nil {
 				return err
+			}
+			if u, ok := auth.UserFromContext(c); ok {
+				d.LivePreviews.ForgetSession(u.ID, sess.ID)
 			}
 		}
 		setSessionCookie(c, d, "", time.Unix(0, 0))
@@ -294,6 +298,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if err := d.Auth.RevokeOtherSessions(c.Context(), u.ID, sess.ID); err != nil {
 			return err
 		}
+		d.LivePreviews.ForgetUserExcept(u.ID, sess.ID)
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Delete("/sessions/:id", refuseOAuthToken, func(c fiber.Ctx) error {
@@ -305,6 +310,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if err := d.Auth.RevokeSession(c.Context(), u.ID, id); err != nil {
 			return err
 		}
+		d.LivePreviews.ForgetSession(u.ID, id)
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	perUserPassword := auth.NewRateLimiter(10, 15*time.Minute)

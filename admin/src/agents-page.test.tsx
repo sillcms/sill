@@ -1,17 +1,27 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
-import { expect, test } from 'bun:test';
+import './test-dom';
+import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { type ReadinessResult, readinessQuery } from './agent-readiness';
 import { type Profile, sessionQuery } from './api';
 import { formatDateTime } from './format';
 import { seoCheckQuery } from './seo-check';
 import { type SiteSettings, settingsQuery } from './settings';
 import { type SignedBot, signedBotsQuery } from './signed-bots';
+import { SignedBotsCard } from './routes/_app/settings/agents';
 import { settingsLoader } from './routes/_app/settings/index';
 import { Route as AgentsRoute } from './routes/_app/settings/agents';
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  document.body.innerHTML = '';
+});
 
 function profile(role: Profile['role']): Profile {
   return {
@@ -152,7 +162,7 @@ test('each card switch shows its effect when off and a View link to its file', a
   }
   expect(html).toContain('Off: /llms.txt answers 404');
   expect(count(html, 'Safe to turn off')).toBe(4);
-  expect(html).toContain('href="https://example.org/llms.txt"');
+  expect(html).toMatch(/<div class="ag-switch-row"><label[^>]*>.*Publish llms\.txt<\/label><a href="https:\/\/example\.org\/llms\.txt"/);
   expect(html).toContain('href="https://example.org/llms-full.txt"');
   expect(html).toContain('href="https://example.org/.well-known/search?q=hello"');
   expect(count(html, 'role="switch"')).toBe(3 + 10);
@@ -234,7 +244,13 @@ test('a user without the settings capability sees no readiness score', async () 
   expect(html).not.toContain('Readiness score');
 });
 
-const botsCard = (html: string) => html.slice(html.indexOf('id="ag-bots-title"'), html.indexOf('</article>', html.indexOf('id="ag-bots-title"')));
+const botsCard = (html: string) => {
+  const title = html.indexOf('id="ag-bots-title"');
+  const start = html.lastIndexOf('<article', title);
+  const end = html.indexOf('</article>', title);
+  if (title === -1 || start === -1 || end === -1) throw new Error('the signed bots card is not rendered');
+  return html.slice(start, end + '</article>'.length);
+};
 
 test('with no signed bots seen the card shows the empty state and the explainer', async () => {
   const card = botsCard(await renderAgents('administrator'));
@@ -250,7 +266,7 @@ test('a signed bot shows its unverified name, last seen time, count and last ans
     await renderAgents('administrator', {}, null, [
       {
         agent: '<b>crawler.example</b>',
-        key_id: 'poqkLGiym',
+        key_id: '<span>poqkLGiym</span>',
         first_seen: '2026-12-18T10:00:00Z',
         last_seen: '2026-12-19T12:30:00Z',
         count: 1234,
@@ -263,7 +279,12 @@ test('a signed bot shows its unverified name, last seen time, count and last ans
   // The name is self-declared, so it renders as text, never as markup or a link.
   expect(card).toContain('&lt;b&gt;crawler.example&lt;/b&gt;');
   expect(card).not.toContain('href="https://crawler.example');
-  expect(card).toContain('<code>poqkLGiym</code>');
+  expect(card).toContain('&lt;span&gt;poqkLGiym&lt;/span&gt;');
+  const parsed = new DOMParser().parseFromString(card, 'text/html');
+  const tbody = parsed.querySelector('tbody');
+  expect(tbody).not.toBeNull();
+  if (!tbody) throw new Error('the signed bots card has no table body');
+  expect(tbody.querySelectorAll('a').length).toBe(0);
   expect(card).toContain(formatDateTime('2026-12-19T12:30:00Z'));
   expect(card).toContain((1234).toLocaleString());
   expect(card).toContain('Rate limited');
@@ -274,5 +295,48 @@ test('a user without the settings capability sees no signed bots card', async ()
     const html = await renderAgents(role);
     expect(html).not.toContain('id="ag-bots-title"');
     expect(html).not.toContain('Signed bots');
+  }
+});
+
+async function settle(check: () => boolean, what: string) {
+  for (let i = 0; i < 100; i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1)));
+    if (check()) return;
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+test('a failed refresh keeps the cached signed bots and warns that they may be stale', async () => {
+  const bot: SignedBot = {
+    agent: 'crawler.example',
+    key_id: 'key-1',
+    first_seen: '2026-12-18T10:00:00Z',
+    last_seen: '2026-12-19T12:30:00Z',
+    count: 12,
+    last_treatment: 'served',
+  };
+  globalThis.fetch = Object.assign(async () => Response.json({ detail: 'boom' }, { status: 500 }), { preconnect: realFetch.preconnect });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(signedBotsQuery.queryKey, [bot]);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  try {
+    await act(async () => {
+      mounted.render(
+        <QueryClientProvider client={client}>
+          <SignedBotsCard />
+        </QueryClientProvider>,
+      );
+    });
+    expect(host.textContent).toContain('crawler.example');
+    await act(async () => client.invalidateQueries({ queryKey: signedBotsQuery.queryKey }));
+    await settle(() => host.textContent?.includes('Could not refresh signed bots') === true, 'the stale-refresh warning');
+    expect(host.textContent).toContain('crawler.example');
+    expect(host.textContent).toContain('The rows shown may be out of date.');
+    expect(host.querySelector('table')).not.toBeNull();
+  } finally {
+    await act(async () => mounted.unmount());
+    host.remove();
   }
 });

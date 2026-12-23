@@ -577,7 +577,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
 			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode,
 			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents); err != nil {
-			return Settings{}, mapErr(err)
+			return Settings{}, mapErr(err, "home_entry_id")
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
 			return Settings{}, err
@@ -585,7 +585,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		for lang, ls := range in.Languages {
 			if _, err := tx.Exec(ctx, `INSERT INTO site_language_settings (lang, site_name, tagline, description, home_entry_id)
 				VALUES ($1, $2, $3, $4, $5)`, lang, ls.SiteName, ls.Tagline, ls.Description, ls.HomeEntryID); err != nil {
-				return Settings{}, mapErr(err)
+				return Settings{}, mapErr(err, "languages."+lang+".home_entry_id")
 			}
 		}
 		after, err := get(ctx, tx)
@@ -789,11 +789,14 @@ func checkShareImage(ctx context.Context, tx pgx.Tx, id *uuid.UUID) error {
 	return err
 }
 
-func mapErr(err error) error {
+// mapErr turns constraint failures into validation errors. homeField names
+// the language's home page field, since only the language row being inserted
+// knows which language a rejected home entry belongs to.
+func mapErr(err error, homeField string) error {
 	switch {
 	case db.IsForeignKeyViolation(err):
 		if strings.Contains(db.Constraint(err), "home_entry") {
-			return ValidationError{Msg: "home_entry_id must be an entry in the same language", Field: "home_entry_id"}
+			return ValidationError{Msg: "home_entry_id must be an entry in the same language", Field: homeField}
 		}
 		return ValidationError{Msg: "unknown language", Field: "languages"}
 	case db.IsCheckViolation(err):

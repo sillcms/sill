@@ -5,7 +5,7 @@ import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import CmsImage from "./CmsImage.astro";
 import { isStaticOutput } from "../lib/mode";
 import { placeholderSrc } from "../lib/placeholder";
-import { isSection, sectionHidden } from "../lib/sections";
+import { isSection, sectionHidden, uniqueSectionAnchors } from "../lib/sections";
 import Section from "./Section.astro";
 
 type Item = { html: string } | { image: PTImage } | { section: PTBlock; position: string };
@@ -23,7 +23,7 @@ const flush = () => {
   if (text.length) items.push({ html: toHTML(text, onUnknown) });
   text = [];
 };
-for (const [index, block] of blocks.entries()) {
+for (const [index, block] of uniqueSectionAnchors(blocks).entries()) {
   if (isSection(block)) {
     flush();
     if (!sectionHidden(block)) items.push({ section: block, position: `${idPrefix}${index + 1}` });

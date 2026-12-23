@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 )
 
@@ -62,7 +63,9 @@ type Link struct {
 	OpenCount    int        `json:"open_count"`
 	LastOpenedAt *time.Time `json:"last_opened_at"`
 	RevokedAt    *time.Time `json:"revoked_at"`
-	// Status is active, expired or revoked.
+	// Status is active, expired or revoked, or suspended while the user who made
+	// the link may not share what it shows, which keeps it from opening. Only a
+	// list reports suspended.
 	Status string `json:"status"`
 }
 
@@ -144,24 +147,57 @@ func (s *Store) create(ctx context.Context, target string, targetID, createdBy u
 	return link, token, err
 }
 
-// List returns the entry's links, newest first, at most limit of them.
-func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int) ([]Link, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+linkCols+` FROM preview_links
+// List returns the entry's links, newest first, at most limit of them. opens
+// says whether a link made by the given user still opens.
+func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int, opens func(creator *auth.User) bool) ([]Link, error) {
+	return s.list(ctx, opens, `SELECT `+linkCols+` FROM preview_links
 		WHERE entry_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, entryID, limit)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
 }
 
-// ListForRelease returns the release's links, newest first, at most limit of them.
-func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit int) ([]Link, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+linkCols+` FROM preview_links
+// ListForRelease is List for the release's links.
+func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit int, opens func(creator *auth.User) bool) ([]Link, error) {
+	return s.list(ctx, opens, `SELECT `+linkCols+` FROM preview_links
 		WHERE release_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, releaseID, limit)
+}
+
+func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, sql string, targetID uuid.UUID, limit int) ([]Link, error) {
+	rows, err := s.pool.Query(ctx, sql, targetID, limit)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
+	links, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
+	if err != nil {
+		return nil, err
+	}
+	var ids []uuid.UUID
+	for _, l := range links {
+		if l.CreatedBy != nil {
+			ids = append(ids, *l.CreatedBy)
+		}
+	}
+	rows, err = s.pool.Query(ctx, `SELECT id, role, NOT can_publish FROM users WHERE id = ANY($1) AND deactivated_at IS NULL`, ids)
+	if err != nil {
+		return nil, err
+	}
+	creators := map[uuid.UUID]*auth.User{}
+	var u auth.User
+	if _, err := pgx.ForEachRow(rows, []any{&u.ID, &u.Role, &u.PublishingWithdrawn}, func() error {
+		creator := u
+		creators[u.ID] = &creator
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for i, l := range links {
+		var creator *auth.User
+		if l.CreatedBy != nil {
+			creator = creators[*l.CreatedBy]
+		}
+		if l.Status == "active" && !opens(creator) {
+			links[i].Status = "suspended"
+		}
+	}
+	return links, nil
 }
 
 // RevokeForRelease turns the release's link off and returns it, as Revoke does
@@ -184,8 +220,9 @@ func (s *Store) Revoke(ctx context.Context, entryID, linkID uuid.UUID) (Link, er
 type Target struct {
 	EntryID   *uuid.UUID
 	ReleaseID *uuid.UUID
-	// CreatedBy is the user who made the link, or nil once they are deleted.
-	CreatedBy *uuid.UUID
+	// Creator is the user who made the link, with the rights they have now, or
+	// nil once they are deactivated or deleted.
+	Creator *auth.User
 }
 
 // Open counts one visit through the token's link and returns what it shows. It
@@ -197,8 +234,18 @@ func (s *Store) Open(ctx context.Context, token string) (Target, error) {
 	}
 	hash := hashToken(token)
 	var t Target
-	err := s.pool.QueryRow(ctx, `UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
-		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id, created_by`, hash).Scan(&t.EntryID, &t.ReleaseID, &t.CreatedBy)
+	var creator *uuid.UUID
+	var role string
+	var withdrawn bool
+	err := s.pool.QueryRow(ctx, `WITH opened AS (
+			UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
+			WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id, created_by)
+		SELECT o.entry_id, o.release_id, u.id, COALESCE(u.role, ''), COALESCE(NOT u.can_publish, false)
+		FROM opened o LEFT JOIN users u ON u.id = o.created_by AND u.deactivated_at IS NULL`, hash).
+		Scan(&t.EntryID, &t.ReleaseID, &creator, &role, &withdrawn)
+	if err == nil && creator != nil {
+		t.Creator = &auth.User{ID: *creator, Role: auth.Role(role), PublishingWithdrawn: withdrawn}
+	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return t, err
 	}

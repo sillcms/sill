@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"gocms/api/internal/redirects"
@@ -36,11 +38,13 @@ var blockSchemas = map[string][]blockSchema{
 	// ImportedHTMLType has no renderer: the public API drops it.
 	ImportedHTMLType: {importedHTMLBlockV1},
 	// Page sections; sectionColumns and sectionFaq are added in sections.go.
-	"sectionHero":  {sectionHeroV1},
-	"sectionCards": {sectionCardsV1},
-	"sectionCta":   {sectionCtaV1},
-	"sectionQuote": {sectionQuoteV1},
-	"sectionLogos": {sectionLogosV1},
+	"sectionHero":       {sectionHeroV1},
+	"sectionCards":      {sectionCardsV1},
+	"sectionCta":        {sectionCtaV1},
+	"sectionQuote":      {sectionQuoteV1},
+	"sectionLogos":      {sectionLogosV1},
+	"sectionInstall":    {sectionInstallV1},
+	"sectionComparison": {sectionComparisonV1},
 }
 
 // ImportedHTMLType is the _type of a block an importer could not convert. Its
@@ -54,14 +58,88 @@ const MaxImportedHTML = 256 << 10
 
 // MaxBodyBlocks is the most top-level blocks a body may hold, and
 // MaxBodyNodes the most blocks at every level together: top-level blocks plus
-// the column blocks, FAQ questions and answer blocks, cards, logos and buttons
-// inside sections. Both sit far above any real page and bound the work one
-// body adds to search indexing. A body stored over them still loads; only
-// saving one is refused.
+// the column blocks, FAQ questions and answer blocks, cards, logos, install
+// commands, buttons and comparison rows inside sections. Both sit far above
+// any real page and bound the work one body adds to search indexing. A body
+// stored over them still loads; only saving one is refused.
 const (
 	MaxBodyBlocks = 2000
 	MaxBodyNodes  = 3000
 )
+
+// MaxBodyBytes is the largest body an entry may have, counted as StoredSize
+// does. A body stored over it still loads; only saving one is refused.
+const MaxBodyBytes = 2 << 20
+
+// checkBodySize refuses a body over MaxBodyBytes before it is parsed.
+func checkBodySize(body json.RawMessage) error {
+	if StoredSize(body) <= MaxBodyBytes {
+		return nil
+	}
+	return ValidationError{Msg: fmt.Sprintf("the content is too large: an entry body may be at most %d MiB; split it into several entries", MaxBodyBytes>>20), Field: "body"}
+}
+
+// MaxSEOBytes is the largest seo object an entry or a term may have, counted
+// as StoredSize does. One stored over it still loads; only saving it is
+// refused.
+const MaxSEOBytes = 64 << 10
+
+// StoredSize is the length of the JSON in body as jsonb gives it back, not
+// counting the spaces between tokens. A restored revision is saved again in
+// that form, where every number is written out: 1e6 comes back as 1000000.
+// Strings never come back longer.
+func StoredSize(body []byte) int {
+	size := 0
+	for i := 0; i < len(body); {
+		end := i + 1
+		switch c := body[i]; {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case c == '"':
+			for end < len(body) && body[end] != '"' {
+				if body[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			end = min(end+1, len(body))
+			size += end - i
+		case c == '-' || c >= '0' && c <= '9':
+			for end < len(body) && strings.IndexByte("0123456789.eE+-", body[end]) >= 0 {
+				end++
+			}
+			size += plainLength(string(body[i:end]))
+		default:
+			size++
+		}
+		i = end
+	}
+	return size
+}
+
+// plainLength is the length of a JSON number as jsonb writes it: no exponent,
+// and no sign on zero.
+func plainLength(number string) int {
+	mantissa, exponent, _ := strings.Cut(strings.ToLower(number), "e")
+	// An exponent out of int's range parses as the nearest int, and any this
+	// large is over the limit anyway.
+	e, _ := strconv.Atoi(exponent)
+	e = max(-MaxBodyBytes-1, min(e, MaxBodyBytes+1))
+	mantissa, negative := strings.CutPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := whole + fraction
+	zeros := len(digits) - len(strings.TrimLeft(digits, "0"))
+	length := 1 // the integer part of zero
+	if zeros < len(digits) {
+		length = max(len(whole)+e-zeros, 1)
+		if negative {
+			length++
+		}
+	}
+	if scale := len(fraction) - e; scale > 0 {
+		length += 1 + scale
+	}
+	return length
+}
 
 func validateBody(blocks []map[string]any) error {
 	if len(blocks) > MaxBodyBlocks {
@@ -96,7 +174,7 @@ func blockNodes(t string, b map[string]any) int {
 	if !IsSection(t) {
 		return n
 	}
-	for _, key := range []string{"buttons", "cards", "logos"} {
+	for _, key := range []string{"buttons", "cards", "logos", "commands", "rows"} {
 		items, _ := b[key].([]any)
 		n += len(items)
 	}
@@ -124,7 +202,7 @@ func blockProblemOf(t string, b map[string]any) *blockProblem {
 	// Every block type except image has always had its children and
 	// markDefs checked, whatever its schema version.
 	if t != "image" {
-		if p := spanFieldsProblem(b); p != nil {
+		if p := spanFieldsProblem(t, b); p != nil {
 			return p
 		}
 	}
@@ -186,8 +264,9 @@ func codeBlockV1(b map[string]any) *blockProblem {
 	return nil
 }
 
-// spanFieldsProblem checks the Portable Text children and markDefs fields.
-func spanFieldsProblem(b map[string]any) *blockProblem {
+// spanFieldsProblem checks the Portable Text children and markDefs fields of a
+// block of type t. A text block may also hold inserted globals.
+func spanFieldsProblem(t string, b map[string]any) *blockProblem {
 	if raw, present := b["children"]; present {
 		children, ok := raw.([]any)
 		if !ok {
@@ -198,6 +277,12 @@ func spanFieldsProblem(b map[string]any) *blockProblem {
 			child, ok := c.(map[string]any)
 			if !ok {
 				return &blockProblem{at, "children must be objects"}
+			}
+			if t == "block" && child["_type"] == "global" {
+				if p := globalRefProblem(child); p != nil {
+					return &blockProblem{at + p.path, p.msg}
+				}
+				continue
 			}
 			if t, present := child["_type"]; present && t != "span" {
 				return &blockProblem{at + "._type", "child _type must be span"}
@@ -241,7 +326,7 @@ func imageBlockV1(b map[string]any) *blockProblem {
 // imageProblem checks an image object, either an image block or a gallery item.
 func imageProblem(img map[string]any, at string) *blockProblem {
 	src, ok := img["src"].(string)
-	if !ok || !validImageSrc(src) {
+	if !ok || !ValidImageSrc(src) {
 		return &blockProblem{at + ".src", "image src must be a /media/ path"}
 	}
 	alt, ok := img["alt"].(string)
@@ -387,8 +472,10 @@ func buttonBlockV1(b map[string]any) *blockProblem {
 	return nil
 }
 
-// The renderer only resizes images from the media origin, so other hosts would not render.
-func validImageSrc(src string) bool {
+// ValidImageSrc reports whether src may be an image's address: a path under
+// /media/. The renderer only resizes images from the media origin, so other
+// hosts would not render.
+func ValidImageSrc(src string) bool {
 	if !strings.HasPrefix(src, "/media/") || strings.ContainsAny(src, "?#%\\") {
 		return false
 	}
@@ -429,4 +516,24 @@ func stringArray(v any) bool {
 		}
 	}
 	return true
+}
+
+// globalRefKey matches a global's key (migration 00113).
+var globalRefKey = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+// globalRefProblem checks a global inserted in text: it names the global by
+// key and holds no value, which the site fills in when it renders the page.
+func globalRefProblem(child map[string]any) *blockProblem {
+	if key, ok := child["key"].(string); !ok || !globalRefKey.MatchString(key) {
+		return &blockProblem{".key", "global key must be a global's key"}
+	}
+	if !optionalString(child, "_key") {
+		return &blockProblem{"._key", "_key must be a string"}
+	}
+	for field := range child {
+		if field != "_type" && field != "_key" && field != "key" {
+			return &blockProblem{"." + field, "an inserted global holds only _type, _key and key"}
+		}
+	}
+	return nil
 }

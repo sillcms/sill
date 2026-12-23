@@ -63,8 +63,15 @@ func setScheduledPublishing(t *testing.T, pool *pgxpool.Pool, on bool) {
 
 func (f scheduleFixture) schedule(t *testing.T, token string, at time.Time, want int) []byte {
 	t.Helper()
+	return f.scheduleSeen(t, token, at, nil, want)
+}
+
+// scheduleSeen schedules the release as someone who last read it at seen, or
+// who does not say.
+func (f scheduleFixture) scheduleSeen(t *testing.T, token string, at time.Time, seen *time.Time, want int) []byte {
+	t.Helper()
 	status, raw := opsJSON(t, f.app, http.MethodPost, "/api/v1/admin/releases/"+f.release.ID.String()+"/schedule", token,
-		map[string]any{"publish_at": at})
+		map[string]any{"publish_at": at, "expected_updated_at": seen})
 	if status != want {
 		t.Fatalf("schedule = %d %s, want %d", status, raw, want)
 	}
@@ -157,6 +164,29 @@ func TestScheduleInThePastIs422(t *testing.T) {
 	if got := getRelease(t, f.app, f.editor.token, f.release.ID); got.Status != "open" {
 		t.Fatalf("release status = %q, want open", got.Status)
 	}
+}
+
+// Scheduling decides on the entries and versions the person saw.
+func TestScheduleRefusesAReleaseThatChangedSinceItWasRead(t *testing.T) {
+	f := newScheduleFixture(t)
+	at := time.Now().Add(time.Hour)
+	seen := getRelease(t, f.app, f.editor.token, f.release.ID)
+
+	in := content.Input{Type: "post", Slug: f.first.Slug, Lang: "en", Title: "Changed", Body: []byte(`[]`), SEO: []byte(`{}`)}
+	if _, err := content.NewStore(f.pool, &testdb.Notifier{}).Save(t.Context(), f.first.ID, in, f.user, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := opsJSON(t, f.app, http.MethodPut, "/api/v1/admin/releases/"+f.release.ID.String()+"/entries/"+f.first.ID.String(),
+		f.editor.token, map[string]any{"use": "latest"})
+	if status != http.StatusOK {
+		t.Fatalf("use the latest version = %d %s", status, raw)
+	}
+	f.scheduleSeen(t, f.editor.token, at, &seen.UpdatedAt, http.StatusConflict)
+	got := getRelease(t, f.app, f.editor.token, f.release.ID)
+	if got.Status != "open" {
+		t.Fatalf("release status = %q, want open", got.Status)
+	}
+	f.scheduleSeen(t, f.editor.token, at, &got.UpdatedAt, http.StatusOK)
 }
 
 func TestUnscheduledReleaseIsNotPublished(t *testing.T) {
@@ -298,5 +328,93 @@ func TestAuthorCannotScheduleAReleaseWithAnotherAuthorsEntry(t *testing.T) {
 	}
 	if got := getRelease(t, f.app, f.editor.token, f.release.ID); got.Status != "scheduled" || *got.ScheduledBy != f.editor.id {
 		t.Fatalf("release status %q scheduled_by %v, want scheduled by the editor", got.Status, got.ScheduledBy)
+	}
+}
+
+func setCanPublish(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, on bool) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET can_publish = $2 WHERE id = $1`, userID, on); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScheduledReleaseTakesEntriesOnlyFromWhoMayPublishThem(t *testing.T) {
+	f := newScheduleFixture(t)
+	contributor, contributorUser := releaseUser(t, f.pool, auth.RoleContributor)
+	withdrawn, withdrawnUser := releaseUser(t, f.pool, auth.RoleAuthor)
+	author, authorUser := releaseUser(t, f.pool, auth.RoleAuthor)
+	suffix := uuid.NewString()[:8]
+	draft := createReleaseEntry(t, f.pool, contributorUser, "post", "contributor-"+suffix, "Never reviewed")
+	withdrawnDraft := createReleaseEntry(t, f.pool, withdrawnUser, "post", "withdrawn-"+suffix, "Never reviewed")
+	authorDraft := createReleaseEntry(t, f.pool, authorUser, "post", "author-"+suffix, "By an author")
+	setCanPublish(t, f.pool, withdrawn.id, false)
+
+	// While the release is open, whoever schedules it later sees the entry.
+	addToRelease(t, f.app, contributor.token, f.release.ID, draft.ID, http.StatusOK)
+	if status, raw := opsJSON(t, f.app, http.MethodDelete, releaseEntryURL(f.release.ID, draft.ID, ""), contributor.token, nil); status != http.StatusNoContent {
+		t.Fatalf("remove from an open release = %d %s, want 204", status, raw)
+	}
+
+	f.schedule(t, f.editor.token, time.Now().Add(time.Hour), http.StatusOK)
+	addToRelease(t, f.app, contributor.token, f.release.ID, draft.ID, http.StatusForbidden)
+	addToRelease(t, f.app, withdrawn.token, f.release.ID, withdrawnDraft.ID, http.StatusForbidden)
+	addToRelease(t, f.app, author.token, f.release.ID, authorDraft.ID, http.StatusOK)
+
+	f.makeDue(t)
+	f.run(t)
+	for _, tc := range []struct {
+		id   uuid.UUID
+		want string
+	}{{draft.ID, "draft"}, {withdrawnDraft.ID, "draft"}, {authorDraft.ID, "published"}, {f.first.ID, "published"}} {
+		if got := f.entryStatus(t, tc.id); got != tc.want {
+			t.Fatalf("entry %s status = %q, want %q", tc.id, got, tc.want)
+		}
+	}
+}
+
+func TestScheduledReleaseVersionIsChosenOnlyByWhoMayPublishTheEntry(t *testing.T) {
+	for _, use := range []string{"latest", "pinned"} {
+		t.Run(use, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			contributor, contributorUser := releaseUser(t, f.pool, auth.RoleContributor)
+			draft := createReleaseEntry(t, f.pool, contributorUser, "post", "swap-"+uuid.NewString()[:8], "Reviewed title")
+			addToRelease(t, f.app, f.editor.token, f.release.ID, draft.ID, http.StatusOK)
+			chooseVersion(t, f.app, contributor.token, f.release.ID, draft.ID, use, http.StatusOK)
+
+			f.schedule(t, f.editor.token, time.Now().Add(time.Hour), http.StatusOK)
+			saveTitle(t, content.NewStore(f.pool, &testdb.Notifier{}), draft, "Swapped title", f.user)
+			chooseVersion(t, f.app, contributor.token, f.release.ID, draft.ID, use, http.StatusForbidden)
+			f.makeDue(t)
+			f.run(t)
+			f.wantNothingPublished(t)
+
+			f.schedule(t, f.editor.token, time.Now().Add(time.Hour), http.StatusOK)
+			chooseVersion(t, f.app, f.editor.token, f.release.ID, draft.ID, use, http.StatusOK)
+			f.makeDue(t)
+			f.run(t)
+			if got := f.entryStatus(t, draft.ID); got != "published" {
+				t.Fatalf("status after the editor chose %q = %q, want published", use, got)
+			}
+		})
+	}
+}
+
+func TestScheduledReleaseLosesEntriesOnlyToWhoMayPublishThem(t *testing.T) {
+	f := newScheduleFixture(t)
+	// The contributor owns the release, which lets them edit it while it is open.
+	contributor, contributorUser := releaseUser(t, f.pool, auth.RoleContributor)
+	draft := createReleaseEntry(t, f.pool, contributorUser, "post", "leave-"+uuid.NewString()[:8], "Reviewed title")
+	addToRelease(t, f.app, f.editor.token, f.release.ID, draft.ID, http.StatusOK)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE releases SET owner_id = $2 WHERE id = $1`, f.release.ID, contributor.id); err != nil {
+		t.Fatal(err)
+	}
+	f.schedule(t, f.editor.token, time.Now().Add(time.Hour), http.StatusOK)
+	for _, id := range []uuid.UUID{f.first.ID, draft.ID} {
+		if status, raw := opsJSON(t, f.app, http.MethodDelete, releaseEntryURL(f.release.ID, id, ""), contributor.token, nil); status != http.StatusForbidden {
+			t.Fatalf("contributor removes %s from a scheduled release = %d %s, want 403", id, status, raw)
+		}
+	}
+	if status, raw := opsJSON(t, f.app, http.MethodDelete, releaseEntryURL(f.release.ID, draft.ID, ""), f.editor.token, nil); status != http.StatusNoContent {
+		t.Fatalf("editor removes the entry = %d %s, want 204", status, raw)
 	}
 }

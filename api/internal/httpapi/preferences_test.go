@@ -50,8 +50,9 @@ func TestPreferencesAPI(t *testing.T) {
 	}
 
 	want := auth.Preferences{
-		AdminLocale:  "he",
-		HomeSections: []auth.HomeSection{{ID: "drafts", Visible: true}, {ID: "recent-activity", Visible: false}},
+		AdminLocale:     "he",
+		HomeSections:    []auth.HomeSection{{ID: "drafts", Visible: true}, {ID: "recent-activity", Visible: false}},
+		EditorFocusMode: true,
 	}
 	if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/me/preferences", contributor, want); status != fiber.StatusOK {
 		t.Fatalf("put = %d %s, want 200", status, raw)
@@ -81,6 +82,7 @@ func TestPreferencesAPI(t *testing.T) {
 		"null visible":      map[string]any{"home_sections": []map[string]any{{"id": "drafts", "visible": nil}}},
 		"null sections":     map[string]any{"admin_locale": "he", "home_sections": nil},
 		"null locale":       map[string]any{"admin_locale": nil},
+		"null focus mode":   map[string]any{"editor_focus_mode": nil},
 	} {
 		if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/me/preferences", contributor, body); status != fiber.StatusUnprocessableEntity {
 			t.Errorf("%s: put = %d %s, want 422", name, status, raw)

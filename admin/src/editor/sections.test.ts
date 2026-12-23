@@ -15,6 +15,7 @@ import {
   newSection,
   removeSection,
   restoreSection,
+  rowsForColumns,
   SECTION_TYPES,
   sectionHasContent,
   sectionsIn,
@@ -48,7 +49,7 @@ const para = (text: string): PTObject => ({
   children: [{ _type: 'span', _key: `s-${text}`, text, marks: [] }],
 });
 
-test('the editor knows the seven section types the converter turns into section nodes', () => {
+test('the editor knows the eight section types the converter turns into section nodes', () => {
   expect(SECTION_TYPES.map((t) => t.type).sort()).toEqual([...CONVERTED].sort());
 });
 
@@ -149,11 +150,14 @@ test('a section counts as holding content once someone wrote in it', () => {
   expect(sectionHasContent(section('sectionCards', 'b', { heading: 'Our work' }))).toBe(true);
   expect(sectionHasContent({ _type: 'sectionColumns', columns: [{ blocks: [] }, { blocks: [para('x')] }] })).toBe(true);
   expect(sectionHasContent({ _type: 'sectionHero', heading: '' })).toBe(false);
+  expect(sectionHasContent({ _type: 'sectionInstall', heading: '', intro: '', commands: [{ label: '', command: 'make' }] })).toBe(true);
+  expect(sectionHasContent({ _type: 'sectionLogos', label: 'Trusted by', logos: [] })).toBe(true);
 });
 
 test('a collapsed section sums itself up in one line', () => {
   expect(sectionSummary(section('sectionCta', 'c'))).toBe('Call to action: Ready to start?');
   expect(sectionSummary({ _type: 'sectionLogos', logos: [] })).toBe('Logos');
+  expect(sectionSummary({ _type: 'sectionInstall', commands: [{ command: 'docker compose up' }] })).toBe('Install command: docker compose up');
 });
 
 test('editing a section without a _key is not taken for deleting it, and deleting it still is', () => {
@@ -224,4 +228,28 @@ test('sections made after load carry a string key: added, duplicated and restore
   expect(new Set(keys).size).toBe(2);
   const restored = restoreSection(state, added, 1);
   expect(sectionsIn(restored.doc).every((s) => typeof s.block._key === 'string')).toBe(true);
+});
+
+test('moving, removing, adding or renaming a comparison column moves its cells in every row', () => {
+  const a = { heading: 'A' };
+  const b = { heading: 'B' };
+  const c = { heading: 'C' };
+  const rows = [{ label: 'R', cells: [{ value: 'yes' }, { value: 'no' }, { value: 'text', text: 'c' }] }];
+  const cells = (next: Record<string, unknown>[]) => rowsForColumns([a, b, c], next, rows)[0]?.cells;
+  expect(cells([b, a, c])).toEqual([{ value: 'no' }, { value: 'yes' }, { value: 'text', text: 'c' }]);
+  expect(cells([a, c])).toEqual([{ value: 'yes' }, { value: 'text', text: 'c' }]);
+  expect(cells([a, b, c, { heading: 'D' }])).toEqual([{ value: 'yes' }, { value: 'no' }, { value: 'text', text: 'c' }, { value: 'no' }]);
+  expect(cells([a, { heading: 'B2' }, c])).toEqual([{ value: 'yes' }, { value: 'no' }, { value: 'text', text: 'c' }]);
+});
+
+test('a new comparison section passes the API limits: a heading, 2 columns, one highlighted, one cell per column', () => {
+  const t = sectionType('sectionComparison');
+  if (!t) throw new Error('no comparison type');
+  expect(t.label).toBe('Comparison table');
+  const s = t.starter();
+  const columns = Array.isArray(s.columns) ? s.columns : [];
+  const rows = Array.isArray(s.rows) ? s.rows : [];
+  expect(columns).toHaveLength(2);
+  for (const row of rows) expect(row.cells).toHaveLength(columns.length);
+  expect(sectionSummary({ _type: 'sectionComparison', ...s })).toBe('Comparison table: How we compare');
 });

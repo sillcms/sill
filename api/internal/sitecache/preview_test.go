@@ -55,6 +55,44 @@ func TestPreviewIsRenderedEveryTimeAndNeverShared(t *testing.T) {
 	}
 }
 
+func TestPreviewSectionIsRenderedEveryTimeAndNeverShared(t *testing.T) {
+	var paths []string
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, s-maxage=60")
+		if r.Header.Get("Origin") == "null" {
+			w.Header().Set("Access-Control-Allow-Origin", "null")
+		}
+		_, _ = w.Write([]byte("<section>Hero</section>"))
+	}), cache, nil)
+
+	path := "/preview/lp_0123456789abcdef/section/hero"
+	for range 2 {
+		status, header, body := request(t, app, http.MethodGet, path, map[string]string{"Origin": "null"})
+		if status != http.StatusOK || string(body) != "<section>Hero</section>" {
+			t.Fatalf("GET %s = %d %q", path, status, body)
+		}
+		if got := header.Get("Cache-Control"); got != "private, no-store" {
+			t.Errorf("Cache-Control = %q, want private, no-store", got)
+		}
+		if got := header.Get("Access-Control-Allow-Origin"); got != "null" {
+			t.Errorf("Access-Control-Allow-Origin = %q, want the renderer's", got)
+		}
+	}
+	status, header, _ := request(t, app, http.MethodGet, path, map[string]string{"Origin": "https://other.example"})
+	if status != http.StatusOK || header.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("GET with another Origin = %d ACAO %q, want 200 with none", status, header.Get("Access-Control-Allow-Origin"))
+	}
+	if len(paths) != 3 || paths[0] != path+"/" {
+		t.Fatalf("renderer asked for %q, want %s/ once per request", paths, path)
+	}
+	if _, ok, _ := cache.Get(t.Context(), path+"/"); ok {
+		t.Fatal("section stored in the page cache")
+	}
+}
+
 func TestPreviewStatesFromTheRenderer(t *testing.T) {
 	status := http.StatusGone
 	app, _ := newTestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,5 +136,61 @@ func TestPreviewTokenStaysOutOfRequestLogs(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `"path":"/preview/[redacted]/"`) {
 		t.Fatalf("no redacted request record: %s", logs.String())
+	}
+}
+
+func TestPreviewSampleIsRenderedEveryTimeAndNeverShared(t *testing.T) {
+	var paths []string
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, s-maxage=60")
+		_, _ = w.Write([]byte("<section>Sample</section>"))
+	}), cache, nil)
+
+	for _, path := range []string{
+		"/preview/lp_0123456789abcdef/sample/sectionHero/_default",
+		"/preview/lp_0123456789abcdef/sample/_draft/hero",
+	} {
+		for range 2 {
+			status, header, body := request(t, app, http.MethodGet, path, nil)
+			if status != http.StatusOK || string(body) != "<section>Sample</section>" {
+				t.Fatalf("GET %s = %d %q", path, status, body)
+			}
+			if got := header.Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("Cache-Control = %q, want private, no-store", got)
+			}
+		}
+		if _, ok, _ := cache.Get(t.Context(), path+"/"); ok {
+			t.Fatalf("sample %s stored in the page cache", path)
+		}
+	}
+	if len(paths) != 4 {
+		t.Fatalf("renderer asked for %q, want one render per request", paths)
+	}
+	for i, path := range []string{
+		"/preview/lp_0123456789abcdef/sample/sectionHero/_default",
+		"/preview/lp_0123456789abcdef/sample/_draft/hero",
+	} {
+		if paths[2*i] != path+"/" || paths[2*i+1] != path+"/" {
+			t.Errorf("renderer asked for %q, want %s/ once per request", paths, path)
+		}
+	}
+}
+
+func TestPreviewParamsMarkOnlyPreviewRoutes(t *testing.T) {
+	for rest, want := range map[string]bool{
+		"lp_a":                             true,
+		"lp_a/section/hero":                true,
+		"lp_a/sample/sectionHero/_default": true,
+		"lp_a/sample/sectionHero":          false,
+		"lp_a/sample//_default":            false,
+		"lp_a/other/sectionHero/x":         false,
+		"lp_a/sample/sectionHero/x/y":      false,
+	} {
+		if got := previewParams(rest); got != want {
+			t.Errorf("previewParams(%q) = %v, want %v", rest, got, want)
+		}
 	}
 }

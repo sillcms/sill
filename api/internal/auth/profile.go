@@ -41,6 +41,9 @@ type Profile struct {
 	PasswordAgeDays *int `json:"password_age_days"`
 	// SessionExpiresAt is set only on GET /session for a cookie session.
 	SessionExpiresAt *time.Time `json:"session_expires_at,omitempty"`
+	// Impersonation is set while an administrator views the admin as this
+	// user through the calling session.
+	Impersonation *Impersonation `json:"impersonation"`
 }
 
 // PasswordChangeDue reports whether a password set at changedAt is older than

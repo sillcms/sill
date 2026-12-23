@@ -4,9 +4,12 @@
 import type { PTBlock } from "../lib/cms";
 import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
+import { editable, isLivePreview } from "../lib/editable";
 import { isStaticOutput } from "../lib/mode";
-import { buttons, columnBlocks, faqItems, href, isKnownSection, isObj, objects, sectionClasses, sectionId, text } from "../lib/sections";
+import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, indexedObjects, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionEmpty, sectionId, sectionLabel, sectionStyle, text } from "../lib/sections";
+import { getTheme } from "../themes";
 import CmsImage from "./CmsImage.astro";
+import InstallCommands from "./InstallCommands.astro";
 import PortableText from "./PortableText.astro";
 import "./sections.css";
 
@@ -27,52 +30,68 @@ async function image(value: unknown): Promise<PTImage | null> {
 
 const type = block._type;
 const { id, anchored } = sectionId(block, position);
-const headingId = `${id}-heading`;
+// Colons cannot appear in an author anchor, so these internal ids cannot meet one.
+const internalId = `section:${`${text(block._key)}.${position}`.replace(/[^A-Za-z0-9_.-]/g, "")}:`;
+const headingId = `${internalId}heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
-const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards" };
+const kicker = sectionLabel(block);
+const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command" };
 const classes = sectionClasses(block);
+const chosen = sectionStyle(block, getTheme().sectionStyles);
+if (chosen) classes.push(`cms-section-style-${chosen.key}`);
+const StyleComponent = chosen?.component;
+const styleKey = chosen?.key ?? "";
 const actions = buttons(block);
 
 const heroImage = type === "sectionHero" ? await image(block.image) : null;
 if (heroImage) classes.push("cms-hero-has-image");
 const columns = type === "sectionColumns" ? objects(block.columns).map(columnBlocks) : [];
 const cards = type === "sectionCards"
-  ? await Promise.all(objects(block.cards).map(async (card) => ({ title: text(card.title).trim(), text: text(card.text), href: href(card.href), image: await image(card.image) })))
+  ? await Promise.all(indexedObjects(block.cards).map(async ({ item: card, index }) => ({ index, title: text(card.title).trim(), text: text(card.text), href: href(card.href), image: await image(card.image) })))
   : [];
-const faq = type === "sectionFaq" ? faqItems(block).map((item) => ({ question: item.question, answer: toHTML(item.answer) })) : [];
+const faq = type === "sectionFaq" ? faqItems(block).map((item) => ({ index: item.index, question: item.question, answer: toHTML(item.answer) })) : [];
 const photo = type === "sectionQuote" ? await image(block.photo) : null;
 const logos = type === "sectionLogos"
-  ? (await Promise.all(objects(block.logos).map(async (logo) => ({ image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
+  ? (await Promise.all(indexedObjects(block.logos).map(async ({ item: logo, index }) => ({ index, image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
   : [];
+const commands = type === "sectionInstall" ? installCommands(block) : [];
+const comparison = type === "sectionComparison" ? comparisonTable(block) : { columns: [], rows: [] };
 const quote = { text: text(block.quote).trim(), name: text(block.name).trim(), role: text(block.role).trim() };
 const known = isKnownSection(type);
 if (!known) onUnknown(type);
-const empty = (type === "sectionHero" || type === "sectionCta") ? !heading : type === "sectionQuote" ? !quote.text : false;
+const empty = sectionEmpty(block);
 const label = heading ? undefined : labels[type];
+const key = text(block._key);
+const live = isLivePreview();
+const marks = live && key ? { "data-sill-section": key, "data-sill-type": type } : {};
 ---
 {known && !empty && (
-  <section id={anchored ? id : undefined} class={classes.join(" ")} aria-labelledby={heading ? headingId : undefined} aria-label={label}>
+  <section id={anchored ? id : undefined} class={classes.join(" ")} aria-labelledby={heading ? headingId : undefined} aria-label={label} {...marks}>
     <div class="cms-section-inner">
-      {type === "sectionHero" && (
+      {StyleComponent && kicker && <p class="cms-section-label" {...editable("label")}>{kicker}</p>}
+      {StyleComponent && <StyleComponent block={block} id={id} headingId={headingId} styleKey={styleKey} />}
+      {!StyleComponent && type === "sectionHero" && (
         <>
           <div class="cms-hero-copy">
-            <h2 id={headingId}>{heading}</h2>
-            {text(block.subheading).trim() && <p class="cms-hero-subheading">{text(block.subheading)}</p>}
+            {kicker && <p class="cms-section-label" {...editable("label")}>{kicker}</p>}
+            <h2 id={headingId} {...editable("heading")}>{heading}</h2>
+            {text(block.subheading).trim() && <p class="cms-hero-subheading" {...editable("subheading", { multiline: true })}>{text(block.subheading)}</p>}
             {actions.length > 0 && (
               <p class="cms-section-actions">
-                {actions.map((action, index) => <a class={index === 0 ? "cms-button" : "cms-button cms-button-secondary"} href={action.href}>{action.text}</a>)}
+                {actions.map((action, index) => <a class={index === 0 ? "cms-button" : "cms-button cms-button-secondary"} href={action.href} {...editable(`buttons.${action.index}.text`)}>{action.text}</a>)}
               </p>
             )}
           </div>
           {heroImage && (
             <div class="cms-hero-media">
-              <CmsImage src={heroImage.src} alt={heroImage.alt} display={heroImage} original={heroImage} placeholder={heroImage} version={heroImage.version} priority />
+              <CmsImage src={heroImage.src} alt={heroImage.alt} display={heroImage} original={heroImage} placeholder={heroImage} version={heroImage.version} mark={editable("image.alt")} priority />
             </div>
           )}
         </>
       )}
-      {type !== "sectionHero" && type !== "sectionCta" && heading && <h2 id={headingId}>{heading}</h2>}
-      {type === "sectionColumns" && (
+      {!StyleComponent && type !== "sectionHero" && kicker && <p class="cms-section-label" {...editable("label")}>{kicker}</p>}
+      {!StyleComponent && type !== "sectionHero" && type !== "sectionCta" && heading && <h2 id={headingId} {...editable("heading")}>{heading}</h2>}
+      {!StyleComponent && type === "sectionColumns" && (
         <div class="cms-columns">
           {columns.map((blocks) => (
             <div class="cms-column">
@@ -81,55 +100,98 @@ const label = heading ? undefined : labels[type];
           ))}
         </div>
       )}
-      {type === "sectionCards" && (
+      {!StyleComponent && type === "sectionCards" && (
         <ul class="cms-cards">
           {cards.filter((card) => card.title).map((card) => (
             <li class="cms-card">
-              {card.image && <CmsImage class="cms-card-image" src={card.image.src} alt={card.image.alt} display={card.image} original={card.image} placeholder={card.image} version={card.image.version} />}
-              <h3>{card.href ? <a href={card.href}>{card.title}</a> : card.title}</h3>
-              {card.text.trim() && <p>{card.text}</p>}
+              {card.image && <CmsImage class="cms-card-image" src={card.image.src} alt={card.image.alt} display={card.image} original={card.image} placeholder={card.image} version={card.image.version} mark={editable(`cards.${card.index}.image.alt`)} />}
+              <h3 {...editable(`cards.${card.index}.title`)}>{card.href ? <a href={card.href}>{card.title}</a> : card.title}</h3>
+              {card.text.trim() && <p {...editable(`cards.${card.index}.text`, { multiline: true })}>{card.text}</p>}
             </li>
           ))}
         </ul>
       )}
-      {type === "sectionCta" && (
+      {!StyleComponent && type === "sectionCta" && (
         <>
-          <h2 id={headingId}>{heading}</h2>
-          {text(block.text).trim() && <p>{text(block.text)}</p>}
-          {actions.length > 0 && <p class="cms-section-actions">{actions.map((action) => <a class="cms-button" href={action.href}>{action.text}</a>)}</p>}
+          <h2 id={headingId} {...editable("heading")}>{heading}</h2>
+          {text(block.text).trim() && <p {...editable("text", { multiline: true })}>{text(block.text)}</p>}
+          {actions.length > 0 && <p class="cms-section-actions">{actions.map((action) => <a class="cms-button" href={action.href} {...editable("button.text")}>{action.text}</a>)}</p>}
         </>
       )}
-      {type === "sectionFaq" && (
+      {!StyleComponent && type === "sectionFaq" && (
         <div class="cms-faq">
           {faq.map((item) => (
             <details>
-              <summary>{item.question}</summary>
+              <summary {...editable(`items.${item.index}.question`)}>{item.question}</summary>
               <div class="cms-faq-answer"><Fragment set:html={item.answer} /></div>
             </details>
           ))}
         </div>
       )}
-      {type === "sectionQuote" && (
+      {!StyleComponent && type === "sectionQuote" && (
         <figure class="cms-quote">
-          <blockquote><p>{quote.text}</p></blockquote>
-          {(quote.name || photo) && (
+          <blockquote><p {...editable("quote", { multiline: true })}>{quote.text}</p></blockquote>
+          {(quote.name || quote.role || photo) && (
             <figcaption>
-              {photo && <CmsImage class="cms-quote-photo" src={photo.src} alt={photo.alt} display={{ width: 96, height: 96 }} original={photo} placeholder={photo} version={photo.version} />}
+              {photo && <CmsImage class="cms-quote-photo" src={photo.src} alt={photo.alt} display={{ width: 96, height: 96 }} original={photo} placeholder={photo} version={photo.version} mark={editable("photo.alt")} />}
               <span>
-                {quote.name && <span class="cms-quote-name">{quote.name}</span>}
-                {quote.role && <span class="cms-quote-role">{quote.role}</span>}
+                {quote.name && <span class="cms-quote-name" {...editable("name")}>{quote.name}</span>}
+                {quote.role && <span class="cms-quote-role" {...editable("role")}>{quote.role}</span>}
               </span>
             </figcaption>
           )}
         </figure>
       )}
-      {type === "sectionLogos" && (
+      {!StyleComponent && type === "sectionInstall" && (
+        <>
+          {text(block.intro).trim() && <p class="cms-install-intro" {...editable("intro", { multiline: true })}>{text(block.intro)}</p>}
+          <InstallCommands id={internalId} commands={commands} />
+        </>
+      )}
+      {!StyleComponent && type === "sectionComparison" && (
+        <>
+          {text(block.intro).trim() && <p class="cms-comparison-intro" {...editable("intro", { multiline: true })}>{text(block.intro)}</p>}
+          {/* The heading above stays in view while the table scrolls; the caption names the table for screen readers. */}
+          <div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby={`${internalId}caption`}>
+            <table class="cms-comparison">
+              <caption id={`${internalId}caption`} class="cms-visually-hidden">{heading}</caption>
+              <thead>
+                <tr>
+                  <td></td>
+                  {comparison.columns.map((column) => (
+                    <th scope="col" class={column.highlighted ? "cms-comparison-highlight" : undefined} {...editable(`columns.${column.index}.heading`)}>{column.heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {comparison.rows.map((row) => (
+                  <tr>
+                    <th scope="row">
+                      {/* The note shares the cell, so only a live preview wraps the label to mark it. */}
+                      {live ? <span {...editable(`rows.${row.index}.label`)}>{row.label}</span> : row.label}
+                      {row.note && <span class="cms-comparison-note" {...editable(`rows.${row.index}.note`)}>{row.note}</span>}
+                    </th>
+                    {row.cells.map((cell, i) => (
+                      <td class={comparison.columns[i]?.highlighted ? `cms-comparison-${cell.value} cms-comparison-highlight` : `cms-comparison-${cell.value}`} {...(cell.value === "text" ? editable(`rows.${row.index}.cells.${i}.text`) : {})}>
+                        {cell.value === "text"
+                          ? cell.text
+                          : <><span class="cms-comparison-icon" aria-hidden="true"></span><span class="cms-visually-hidden">{comparisonWords[cell.value]}</span></>}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {!StyleComponent && type === "sectionLogos" && (
         <ul class="cms-logos">
-          {logos.map(({ image: logo, href: target }) => logo && (
+          {logos.map(({ index, image: logo, href: target }) => logo && (
             <li>
               {target
-                ? <a href={target}><CmsImage class="cms-logo" src={logo.src} alt={logo.alt} display={logo} original={logo} placeholder={logo} version={logo.version} /></a>
-                : <CmsImage class="cms-logo" src={logo.src} alt={logo.alt} display={logo} original={logo} placeholder={logo} version={logo.version} />}
+                ? <a href={target}><CmsImage class="cms-logo" src={logo.src} alt={logo.alt} display={logo} original={logo} placeholder={logo} version={logo.version} mark={editable(`logos.${index}.alt`)} /></a>
+                : <CmsImage class="cms-logo" src={logo.src} alt={logo.alt} display={logo} original={logo} placeholder={logo} version={logo.version} mark={editable(`logos.${index}.alt`)} />}
             </li>
           ))}
         </ul>

@@ -1,11 +1,11 @@
-// Page sections in the body editor: the seven types the API accepts (see
+// Page sections in the body editor: the eight types the API accepts (see
 // "Page sections" in docs/reference/api.md), their starter content, and the
 // transactions that add, move, change, duplicate and remove one. A section is
 // one ptSection node holding its stored object, so the editor's own history
 // covers undo and redo and the body's autosave sees every change.
 
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { isHistoryTransaction } from '@tiptap/pm/history';
+import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
 import { NODE, type PTObject } from '../pt/convert';
 
@@ -90,6 +90,24 @@ export const SECTION_TYPES: readonly SectionType[] = [
     anchor: 'logos',
     starter: () => ({ heading: '', logos: [] }),
   },
+  {
+    type: 'sectionInstall',
+    label: 'Install command',
+    description: 'A heading and one to five commands, each with a Copy button on the site.',
+    anchor: 'install',
+    starter: () => ({ heading: '', intro: '', commands: [{ label: '', command: '' }] }),
+  },
+  {
+    type: 'sectionComparison',
+    label: 'Comparison table',
+    description: 'Products side by side: two to six columns and a row per feature.',
+    anchor: 'comparison',
+    starter: () => ({
+      heading: 'How we compare',
+      columns: [{ heading: 'Us', highlighted: true }, { heading: 'Them' }],
+      rows: [{ label: 'A feature', cells: [{ value: 'yes' }, { value: 'no' }] }],
+    }),
+  },
 ];
 
 export function sectionType(type: unknown): SectionType | undefined {
@@ -112,8 +130,9 @@ function blockText(block: Json): string {
     .join('');
 }
 
-// The visible text of a section in reading order, the fields sectionText in
-// the API reads.
+// The visible text of a section in reading order, its label first: the fields
+// sectionText in the API reads, plus install commands: they are not translated, but a section
+// holding only a command still holds content.
 export function sectionText(s: Json): string[] {
   const out: string[] = [];
   const add = (v: unknown) => {
@@ -121,6 +140,7 @@ export function sectionText(s: Json): string[] {
     if (t) out.push(t);
   };
   const blocks = (v: unknown) => objects(v).forEach((b) => add(blockText(b)));
+  add(s.label);
   switch (s._type) {
     case 'sectionHero':
       add(s.heading);
@@ -158,8 +178,40 @@ export function sectionText(s: Json): string[] {
       add(s.heading);
       objects(s.logos).forEach((l) => add(l.alt));
       break;
+    case 'sectionInstall':
+      add(s.heading);
+      add(s.intro);
+      objects(s.commands).forEach((c) => {
+        add(c.label);
+        add(c.command);
+      });
+      break;
+    case 'sectionComparison':
+      add(s.heading);
+      add(s.intro);
+      objects(s.columns).forEach((c) => add(c.heading));
+      objects(s.rows).forEach((r) => {
+        add(r.label);
+        objects(r.cells).forEach((c) => {
+          if (c.value === 'text') add(c.text);
+        });
+        add(r.note);
+      });
+      break;
   }
   return out;
+}
+
+// A comparison stores each row's cells by column position, so a column that
+// moves, goes or arrives moves, drops or adds that cell in every row. The
+// column list keeps the objects it did not change, which tells where each
+// one went; a changed one keeps its place.
+export function rowsForColumns(before: Json[], after: Json[], rows: Json[]): Json[] {
+  const from = after.map((c, j) => {
+    const at = before.indexOf(c);
+    return at >= 0 ? at : after.length === before.length ? j : -1;
+  });
+  return rows.map((r) => ({ ...r, cells: from.map((at) => objects(r.cells)[at] ?? { value: 'no' }) }));
 }
 
 function hasImage(s: Json): boolean {
@@ -197,6 +249,11 @@ export function sectionHasContent(s: Json): boolean {
   if (!type) return true;
   return contentOf(s) !== contentOf({ _type: type.type, ...type.starter() });
 }
+
+// The longest label the API accepts, in characters after trimming.
+export const MAX_SECTION_LABEL = 80;
+// The API's limit on a comparison table's text cell, in characters.
+export const MAX_CELL_TEXT = 120;
 
 // ---- anchors --------------------------------------------------------------------
 
@@ -301,6 +358,14 @@ export function restoreDeleted(state: EditorState, block: Json, index: number): 
 
 export function updateSection(state: EditorState, pos: number, block: Json): Transaction {
   return state.tr.setNodeMarkup(pos, undefined, { block });
+}
+
+// updateSection for text typed on the live preview's page. The history plugin
+// keeps transactions with the same "composition" in one undo step however long
+// the pauses between them, so the writes named by group undo at once.
+export function typeInSection(state: EditorState, pos: number, block: Json, group: string, first: boolean): Transaction {
+  const tr = updateSection(state, pos, block).setMeta('composition', group);
+  return first ? closeHistory(tr) : tr;
 }
 
 // Marks a transaction that removes a section on purpose: the section card's

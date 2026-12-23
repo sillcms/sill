@@ -112,7 +112,9 @@ export function runKindLabel(run: DeployRun): string {
 }
 
 export function runActorLabel(run: DeployRun): string {
-  return run.actor?.name.trim() || 'System';
+  const name = run.actor?.name.trim() || 'System';
+  const admin = run.impersonator?.name.trim();
+  return admin ? `${name} (by ${admin}, viewing as)` : name;
 }
 
 export function runStatus(run: DeployRun): { label: string; tone: BadgeTone } {

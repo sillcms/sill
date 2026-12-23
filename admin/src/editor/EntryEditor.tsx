@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
 import {
   Check,
@@ -12,10 +12,13 @@ import {
   Languages,
   Layers,
   Loader,
+  Maximize2,
   MessageSquare,
   MessageSquareShare,
   MessageSquareX,
+  MonitorSmartphone,
   MoreHorizontal,
+  MousePointerClick,
   PanelRight,
   Save,
   Share2,
@@ -25,19 +28,21 @@ import {
   X,
 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { FormProvider, useForm } from 'react-hook-form';
 import { type AdminEvent, onAdminEvent } from '../admin-events';
 import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
 import { scheduleTimeZone } from '../calendar';
-import { cancelScheduledDraft, discardDraft, type Entry, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
-import { StaleVersionError, supportsVersions } from '../entry-save';
+import { cancelScheduledDraft, discardDraft, type Entry, type EntryInput, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
+import { SAVE_REFUSED, StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
-import { createPreviewLink } from '../preview';
+import { preferencesQuery, preferenceWriter } from '../preferences';
+import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
@@ -51,12 +56,19 @@ import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
 import { commentDrafts } from './comment-drafts';
 import { Details } from './Details';
+import { type EditorView, readView, writeView } from './editor-view';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
 import { applyRestore, RestoreDraftNotice, useKeepDraftOnSessionEnd } from './KeptDraft';
+import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { ScheduledChange } from './ScheduledChange';
+import { FieldsResizer } from './FieldsResizer';
+import { DEFAULT_FORM_FIELDS, DEFAULT_VISUAL_FIELDS, minFieldsFor, readFieldsWidth, shownFields, writeFieldsWidth } from './fields-width';
+import { LivePreview } from './LivePreview';
+import { type ShortEdit, ShortFieldPopover } from './ShortFieldPopover';
+import { useDrawnSections } from './section-thumbs';
 import { SharePreviewDialog } from './ShareLink';
 import { AddToReleaseDialog } from './AddToRelease';
 import { type PanelTab, SidePanel } from './SidePanel';
@@ -67,9 +79,11 @@ import {
   canEditBody,
   canPickTags,
   canPublish,
+  canLivePreview,
   canSharePreview,
   canSchedule,
   entryStage,
+  mayEdit,
   nextAnnouncement,
   notSavedText,
   reviewActions,
@@ -80,6 +94,8 @@ import {
 import './editor.css';
 
 const PHONE = '(max-width: 767px)';
+const RESIZABLE_FORM = '(width >= 1100px)';
+const RESIZABLE_VISUAL = '(width >= 768px)';
 const PANEL_KEY = 'sill.editor.panel';
 
 // Thrown when an action that needs the saved state finds edits it could not save.
@@ -87,11 +103,18 @@ class NotSaved extends Error {}
 
 const failText = (err: unknown) => (err instanceof NotSaved ? err.message : errorText(err));
 
+// The picker's samples are fixed, so the draft the server holds for them
+// carries none of the entry's unsaved fields.
+function samplePreviewInput(entry: Entry): EntryInput {
+  return { type: entry.type, slug: entry.slug, lang: entry.lang, title: 'Section samples', body: [], seo: {} };
+}
+
 export function EntryEditor({
   entry,
   onReload,
   embedded = false,
   openSeo = false,
+  startLivePreview = false,
 }: {
   entry: Entry;
   onReload: (fresh?: Entry) => void;
@@ -99,12 +122,21 @@ export function EntryEditor({
   embedded?: boolean;
   // Start with the SEO tab showing, even when the editor last closed the panel.
   openSeo?: boolean;
+  // Start with the live preview showing, where the caller may use it.
+  startLivePreview?: boolean;
 }) {
   const queryClient = useQueryClient();
   const versioned = supportsVersions(entry);
   const session = useQuery(sessionQuery);
+  const preferences = useSuspenseQuery(preferencesQuery);
   const site = useQuery(siteQuery);
   const publisher = session.data ? canPublish(entry, session.data) : false;
+  // The one rule behind every control that changes the entry: where the API
+  // would refuse the write, the editor is read-only.
+  const readOnly = !(session.data && canEditBody(entry, session.data));
+  // Whoever may edit the entry is locked out only by its schedule.
+  const editor = session.data ? mayEdit(entry, session.data) : false;
+  const livePreviewAllowed = session.data ? canLivePreview(entry, session.data) : false;
   const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
   const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
   const timeZonePhrase = site.data?.timezone ? 'the site time zone' : session.data?.time_zone ? 'your time zone' : 'the browser time zone';
@@ -115,6 +147,9 @@ export function EntryEditor({
   // could hand it the new state, so the saver writes this ref too.
   const conflictRef = useRef(false);
   const [status, setStatusLine] = useState('');
+  const [focusMode, setFocusMode] = useState(preferences.data.editor_focus_mode === true);
+  const [focusBar, setFocusBar] = useState(false);
+  const [focusCommentsOpen, setFocusCommentsOpen] = useState(false);
   const [autosaveFailed, setAutosaveFailed] = useState(false);
   const [changes, setChanges] = useState(0);
   const [outline, setOutline] = useState<OutlineHeading[]>([]);
@@ -124,8 +159,54 @@ export function EntryEditor({
   const [sheet, setSheet] = useState(() => openSeo && window.matchMedia(PHONE).matches);
   const [tab, setTab] = useState<PanelTab>('seo');
   const bodyEditorRef = useRef<BodyEditorHandle>(null);
+  const edRef = useRef<HTMLDivElement>(null);
+  const focusWas = useRef(false);
   const [sending, setSending] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [livePreview, setLivePreview] = useState(startLivePreview);
+  // The view chosen on this page, else the one this user last chose.
+  const [chosenView, setChosenView] = useState<EditorView | null>(null);
+  const visualAllowed = livePreviewAllowed && !readOnly;
+  const visual = visualAllowed && (chosenView ?? readView(session.data?.id)) === 'visual';
+  const paneOpen = (livePreview || visual) && livePreviewAllowed;
+  const fieldsResizable = paneOpen && window.matchMedia(visual ? RESIZABLE_VISUAL : RESIZABLE_FORM).matches;
+  // The fields panel's share beside the preview; null keeps the view's default.
+  const [fieldsWidth, setFieldsWidth] = useState<number | null>(() => readFieldsWidth());
+  // The editor's width, so a narrow window raises the minimum to 160 px.
+  const [edWidth, setEdWidth] = useState(0);
+  const fieldsShown = shownFields(fieldsWidth ?? (visual ? DEFAULT_VISUAL_FIELDS : DEFAULT_FORM_FIELDS), edWidth);
+  useEffect(() => {
+    const ed = edRef.current;
+    if (!ed || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => setEdWidth(ed.getBoundingClientRect().width));
+    watch.observe(ed);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    edRef.current?.style.setProperty('--ed-fields', `${fieldsShown}%`);
+    if (fieldsResizable && fieldsWidth !== null && fieldsWidth !== fieldsShown) {
+      setFieldsWidth(fieldsShown);
+      writeFieldsWidth(fieldsShown);
+    }
+  }, [fieldsWidth, fieldsShown, fieldsResizable]);
+  // The selected page section by its _key, shared by the form, the preview and both views.
+  const [selected, setSelected] = useState<string | null>(null);
+  // Whether the body editor has a step to undo and one to redo.
+  const [undoable, setUndoable] = useState(false);
+  const [redoable, setRedoable] = useState(false);
+  // The live preview's address, for the section picker's samples.
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // The button or image being edited in the popover on the page. It stays set
+  // while the popover closes, so its fields do not vanish first.
+  const [shortEdit, setShortEdit] = useState<ShortEdit | null>(null);
+  const [shortOpen, setShortOpen] = useState(false);
+  // Clearing the selection on a phone hides the form that holds focus, so
+  // focus moves to the page first, where the section was picked.
+  const select = (key: string | null) => {
+    const leaving = key === null && visual && selected !== null && window.matchMedia(PHONE).matches && !!edRef.current?.querySelector('.ed-main')?.contains(document.activeElement);
+    flushSync(() => setSelected(key));
+    if (leaving) edRef.current?.querySelector<HTMLElement>('.ed-live-frame')?.focus();
+  };
   const [releasing, setReleasing] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
@@ -172,9 +253,11 @@ export function EntryEditor({
   // The saver lives as long as the editor and outlives it by one flush, so it
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
+  const lockRef = useRef({ readOnly, editor });
   useEffect(() => {
     entryRef.current = entry;
-  }, [entry]);
+    lockRef.current = { readOnly, editor };
+  }, [entry, readOnly, editor]);
   // The saver holds the version this editor last wrote or loaded. A background
   // refetch of the entry must not move it, or a save would overwrite someone
   // else's change.
@@ -182,8 +265,14 @@ export function EntryEditor({
     createEntrySaver<EntryFormValues>({
       id: entry.id,
       version: entry.version,
+      // Autosave, Ctrl+S and the save before another action all come here.
       read: (autosave) => {
         const values = getValues();
+        if (lockRef.current.readOnly) {
+          if (!lockRef.current.editor || !values.translation_status) return null;
+          // Only the translation status goes through, so the rest is sent as stored.
+          return { input: { ...toInput(entryRef.current, values), seo: entryRef.current.seo }, sent: values };
+        }
         if (autosave && !EntryFormSchema.safeParse(values).success) return null;
         return { input: toInput(entryRef.current, values), sent: values };
       },
@@ -223,6 +312,7 @@ export function EntryEditor({
     }),
   );
 
+
   function written(saved: Entry, endedReview = false) {
     saver.version = saved.version;
     queryClient.setQueryData<Entry>(entryKeys.detail(saved.id), (prev) => afterWrite(prev, saved, endedReview));
@@ -247,18 +337,43 @@ export function EntryEditor({
     return { base: baseRef.current, baseVersion: saver.version, values: form.formState.isDirty ? getValues() : null };
   });
 
+  function toggleFocusMode(enabled?: boolean) {
+    const next = enabled ?? !focusMode;
+    if (next === focusMode) return;
+    setFocusMode(next);
+    setFocusCommentsOpen(false);
+    const current = queryClient.getQueryData(preferencesQuery.queryKey) ?? preferences.data;
+    // Toggles can come faster than the server answers, from this editor or one
+    // the user just left; the shared writer keeps the last toggle as stored.
+    preferenceWriter(queryClient, session.data?.id ?? '')(withEditorFocusMode(current, next));
+  }
+
+  useEffect(() => {
+    if (focusWas.current === focusMode) return;
+    focusWas.current = focusMode;
+    moveFocusForFocusMode(
+      focusMode,
+      edRef.current?.querySelector<HTMLElement>('.ed-title') ?? null,
+      document.querySelector<HTMLElement>('.ed-focus-button'),
+    );
+  }, [focusMode]);
+
   // Ctrl/Cmd+S or the button while a save is in flight joins the saver's
   // queue: it goes after that save, with the version that save returns.
   const saveNow = handleSubmit(() => saver.save(false));
-  const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      if (!conflict) void saveNow();
-    }
+  const focusModeActive = useEffectEvent(() => focusMode);
+  const toggleFocusModeKey = useEffectEvent((enabled?: boolean) => toggleFocusMode(enabled));
+  const saveFromKey = useEffectEvent(() => {
+    if (!conflict) void saveNow();
   });
   useEffect(() => {
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const stopKeys = installEditorKeys({ focusMode: focusModeActive, toggleFocusMode: toggleFocusModeKey, save: saveFromKey });
+    const toggle = () => toggleFocusModeKey();
+    window.addEventListener(FOCUS_MODE_EVENT, toggle);
+    return () => {
+      stopKeys();
+      window.removeEventListener(FOCUS_MODE_EVENT, toggle);
+    };
   }, []);
 
   // Publishing and preview act on the stored entry, so edits are saved first,
@@ -327,6 +442,12 @@ export function EntryEditor({
       channel.close();
     };
   }, [entry.id]);
+
+  const readInput = () => {
+    const values = getValues();
+    return EntryFormSchema.safeParse(values).success ? toInput(entryRef.current, values) : null;
+  };
+  const { drawn, onDrawn, thumbVisible } = useDrawnSections({ entryId: entry.id, read: readInput, changes, paneOpen, enabled: livePreviewAllowed });
 
   const preview = useMutation({
     mutationFn: async () => {
@@ -551,8 +672,20 @@ export function EntryEditor({
 
   function showPanel(next: PanelTab) {
     setTab(next);
+    if (focusMode) {
+      if (next === 'comments') setFocusCommentsOpen(true);
+      if (window.matchMedia(PHONE).matches) setSheet(true);
+      return;
+    }
     if (window.matchMedia(PHONE).matches) setSheet(true);
     else togglePanel(true);
+  }
+
+  function chooseView(next: EditorView) {
+    writeView(session.data?.id, next);
+    flushSync(() => setChosenView(next));
+    // The selection carries over: bring its card into view in the new layout.
+    edRef.current?.querySelector('.sec-host[data-selected]')?.scrollIntoView({ block: 'start' });
   }
 
   function togglePanel(open: boolean) {
@@ -588,9 +721,11 @@ export function EntryEditor({
         </IconButton>
       }
     >
-      <MenuItem icon={<Save size={16} />} shortcut="⌘S" onClick={() => void saveNow()} disabled={conflict}>
-        Save a revision
-      </MenuItem>
+      {!readOnly && (
+        <MenuItem icon={<Save size={16} />} shortcut="⌘S" onClick={() => void saveNow()} disabled={conflict}>
+          Save a revision
+        </MenuItem>
+      )}
       <MenuItem icon={<Eye size={16} />} onClick={openPreview} disabled={conflict || preview.isPending}>
         Preview
       </MenuItem>
@@ -691,10 +826,26 @@ export function EntryEditor({
         </span>
       </PageSlot>
       <PageSlot name="action">
+        <Button className="ed-focus-button" onClick={() => toggleFocusMode()} aria-pressed={focusMode}>
+          <Maximize2 size={16} aria-hidden />
+          <span className="ed-top-label">Focus mode</span>
+        </Button>
         <Button className="ed-top-preview" onClick={openPreview} disabled={conflict || preview.isPending} aria-busy={preview.isPending}>
           <Eye size={16} aria-hidden />
           <span className="ed-top-label">Preview</span>
         </Button>
+        {visualAllowed && (
+          <Button className="ed-view-btn" aria-pressed={visual} onClick={() => chooseView(visual ? 'form' : 'visual')}>
+            <MousePointerClick size={16} aria-hidden />
+            <span className="ed-top-label">Visual</span>
+          </Button>
+        )}
+        {livePreviewAllowed && !visual && (
+          <Button className="ed-top-live" aria-pressed={livePreview} onClick={() => setLivePreview((on) => !on)}>
+            <MonitorSmartphone size={16} aria-hidden />
+            <span className="ed-top-label">Live preview</span>
+          </Button>
+        )}
         {actions.decideButtons && (
           <>
             <Button className="ed-top-decide ed-top-request" onClick={() => setRequesting(true)}>
@@ -734,9 +885,32 @@ export function EntryEditor({
         )}
       </PageSlot>
 
-      <div className="ed" data-panel={panelOpen ? 'open' : 'closed'} data-embedded={embedded || undefined}>
+      <div
+        ref={edRef}
+        className="ed"
+        data-panel={(focusMode ? focusCommentsOpen : panelOpen) ? 'open' : 'closed'}
+        data-embedded={embedded || undefined}
+        data-live={(livePreview && !visual) || undefined}
+        data-view={visual ? 'visual' : undefined}
+        data-picked={selected !== null || undefined}
+        data-focus={focusMode || undefined}
+        data-focus-comments={(focusMode && focusCommentsOpen) || undefined}
+        onMouseMove={() => focusMode && setFocusBar(true)}
+      >
         <form className="ed-main" onSubmit={saveNow} noValidate aria-labelledby="entry-heading">
           <div className="ed-doc">
+            {visual && (
+              <div className="ed-visual-head">
+                <h2 className="ed-visual-title">Section</h2>
+                {selected === null ? (
+                  <p className="ed-muted">Select a section on the page to edit its fields.</p>
+                ) : (
+                  <IconButton label="Close section fields" onClick={() => select(null)}>
+                    <X size={16} aria-hidden />
+                  </IconButton>
+                )}
+              </div>
+            )}
             <h1 id="entry-heading" className="visually-hidden">
               Edit {entry.type}
             </h1>
@@ -771,6 +945,7 @@ export function EntryEditor({
                 <p>{entry.review_note}</p>
               </section>
             )}
+            {readOnly && editor && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
             <ScheduledChange
               entry={entry}
               timeZone={timeZone}
@@ -784,6 +959,7 @@ export function EntryEditor({
               rows={1}
               placeholder="Title"
               aria-label="Title"
+              readOnly={readOnly}
               {...register('title', {
                 onChange: (e) => {
                   const next = slugify(e.target.value);
@@ -807,6 +983,7 @@ export function EntryEditor({
             )}
             <Details
               entry={entry}
+              readOnly={readOnly}
               slugHelp={slugFollows ? 'Follows the title until you edit it.' : 'Part of the page address.'}
               onSlugEdit={() => setSlugFollows(false)}
               onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
@@ -829,6 +1006,10 @@ export function EntryEditor({
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
               onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}
+              onHistoryChange={(undo, redo) => {
+                setUndoable(undo);
+                setRedoable(redo);
+              }}
               marks={marks}
               activeMark={activeThread}
               onComment={() => void startComment()}
@@ -836,7 +1017,21 @@ export function EntryEditor({
                 setActiveThread(id);
                 showPanel('comments');
               }}
-              editable={session.data ? canEditBody(entry, session.data) : false}
+              editable={!readOnly}
+              selected={selected}
+              onSelect={select}
+              // A closed preview's draft expires, and its samples with it.
+              previewUrl={paneOpen ? previewUrl : null}
+              drawn={drawn}
+              onThumbVisible={thumbVisible}
+              loadPreviewUrl={
+                livePreviewAllowed
+                  ? async () => {
+                      // Revision 0 never replaces a draft a pane has already sent.
+                      return (await sendLivePreview(entry.id, samplePreviewInput(entry), 0)).url;
+                    }
+                  : undefined
+              }
             />
             <p className="visually-hidden" aria-live="polite">
               {saving ? 'Saving…' : isDirty ? '' : status}
@@ -848,16 +1043,94 @@ export function EntryEditor({
           </div>
         </form>
 
+        {paneOpen && (
+          <FieldsResizer
+            value={fieldsShown}
+            min={minFieldsFor(edWidth)}
+            fieldsOnRight={visual}
+            onChange={(percent) => {
+              setFieldsWidth(percent);
+              writeFieldsWidth(percent);
+            }}
+            onReset={() => {
+              setFieldsWidth(null);
+              writeFieldsWidth(null);
+            }}
+          />
+        )}
+
+        {paneOpen && (
+          <LivePreview
+            entryId={entry.id}
+            changes={changes}
+            read={readInput}
+            onClose={() => (visual ? chooseView('form') : setLivePreview(false))}
+            editable={!readOnly}
+            onLiveEdit={(command, anchor) => {
+              // The popover holds unsaved text for one field, so nothing on
+              // the page may replace it or change the body until it closes.
+              if (shortOpen && visual) return false;
+              if (visual && anchor && command.type === 'select' && command.key !== null && command.field !== undefined) {
+                const { key, field } = command;
+                const value = bodyEditorRef.current?.readShort(key, field);
+                if (value) {
+                  setShortEdit((last) => ({ opened: (last?.opened ?? 0) + 1, key, field, value, anchor }));
+                  setShortOpen(true);
+                  return true;
+                }
+              }
+              // Visual mode shows only the selected card, so it has to be
+              // shown before the command can focus a field in it.
+              const before = selected;
+              if (visual && command.type === 'select' && command.key !== null) flushSync(() => setSelected(command.key));
+              const done = bodyEditorRef.current?.liveEdit(command) ?? false;
+              if (!done && visual && command.type === 'select') setSelected(before);
+              return done;
+            }}
+            selected={selected}
+            onSelect={select}
+            body={body}
+            visual={visual}
+            typing={{
+              allowed: visual && !shortOpen,
+              read: (key, field) => bodyEditorRef.current?.readText(key, field) ?? null,
+              write: (key, field, text, group) => bodyEditorRef.current?.writeText(key, field, text, group) ?? null,
+            }}
+            history={visual ? { undo: undoable, redo: redoable, step: (step) => bodyEditorRef.current?.stepHistory(step) } : null}
+            onDrawn={(url, input) => {
+              setPreviewUrl(url);
+              onDrawn(url, input);
+            }}
+          />
+        )}
+        {shortEdit && (
+          <ShortFieldPopover
+            edit={shortEdit}
+            open={shortOpen && visual}
+            onSave={(patch) => {
+              const written = bodyEditorRef.current?.writeShort(shortEdit.key, shortEdit.field, patch) ?? false;
+              if (written) setShortOpen(false);
+              return written;
+            }}
+            onClose={() => setShortOpen(false)}
+            returnFocus={() => edRef.current?.querySelector<HTMLElement>('.ed-live-frame') ?? null}
+          />
+        )}
+
         <SidePanel
           entry={entry}
+          readOnly={readOnly}
+          statusReadOnly={!editor}
           pickedCover={pickedCover}
           tab={tab}
           onTab={setTab}
-          open={panelOpen}
+          open={focusMode ? focusCommentsOpen : panelOpen}
+          focusMode={focusMode}
           sheet={sheet}
           onClose={() => {
+            if (focusMode) setFocusCommentsOpen(false);
             setSheet(false);
-            if (!window.matchMedia(PHONE).matches) togglePanel(false);
+            if (!focusMode && !window.matchMedia(PHONE).matches) togglePanel(false);
           }}
           title={title}
           body={body}
@@ -872,6 +1145,12 @@ export function EntryEditor({
           onMarkUpToDate={() => alignTranslation.mutate()}
           markingUpToDate={alignTranslation.isPending || conflict}
         />
+
+        {focusMode && <div className="ed-focus-bar" data-visible={focusBar || undefined} onMouseLeave={() => setFocusBar(false)} role="status">
+          <span>{saveText}</span>
+          <span>{wordCount([title, body])} words</span>
+          <Button size="sm" onClick={() => toggleFocusMode(false)}>Exit focus</Button>
+        </div>}
 
         <div className="ed-phone-bar">
           <Button size="lg" onClick={openPreview} disabled={conflict || preview.isPending}>
@@ -917,7 +1196,7 @@ export function EntryEditor({
       />
       <RequestChangesDialog open={requesting} onOpenChange={setRequesting} onSend={sendChanges} />
       <SharePreviewDialog entryId={entry.id} open={sharing} onOpenChange={setSharing} />
-      <AddToReleaseDialog entryId={entry.id} title={entry.title} open={releasing} onOpenChange={setReleasing} />
+      <AddToReleaseDialog entryId={entry.id} title={entry.title} mayPublish={publisher} open={releasing} onOpenChange={setReleasing} />
       <NewCommentDialog
         entryId={entry.id}
         anchor={commentDraft}

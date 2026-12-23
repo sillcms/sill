@@ -13,11 +13,14 @@ import { Dialog, DialogClose } from '../ui/Overlay';
 export function AddToReleaseDialog({
   entryId,
   title,
+  mayPublish,
   open,
   onOpenChange,
 }: {
   entryId: string;
   title: string;
+  // Whether the user may publish the entry, which a scheduled release needs.
+  mayPublish: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -91,10 +94,12 @@ export function AddToReleaseDialog({
           {list.isError && <li className="pg-mut">Could not load releases.</li>}
           {releases.map((release) => (
             <li key={release.id}>
-              <button type="button" className="rl-pick-btn" disabled={add.isPending || held.isPending || holding.has(release.id)} onClick={() => add.mutate(release)}>
+              <button type="button" className="rl-pick-btn" disabled={add.isPending || held.isPending || holding.has(release.id) || (release.status === 'scheduled' && !mayPublish)} onClick={() => add.mutate(release)}>
                 <span className="rl-pick-name">{release.name}</span>
                 {holding.has(release.id) ? (
                   <span className="pg-mut">Already in it</span>
+                ) : release.status === 'scheduled' && !mayPublish ? (
+                  <span className="pg-mut">Already scheduled: ask someone who can publish this entry to add it</span>
                 ) : release.publish_at ? (
                   <span className="pg-mut">{time(release.publish_at)}</span>
                 ) : (

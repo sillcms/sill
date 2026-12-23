@@ -19,10 +19,12 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
+	"gocms/api/internal/globals"
 	"gocms/api/internal/health"
 	"gocms/api/internal/importer"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
+	"gocms/api/internal/livepreview"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
@@ -46,12 +48,16 @@ type Deps struct {
 	Deploys     *deploy.Notifier
 	DeployHooks *deploy.HookStore
 	SiteURL     string
+	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
+	// where the admin's section styles are read.
+	RenderOrigin string
 	// SiteName is the renderer's fallback site name (SITE_NAME).
 	SiteName      string
 	Media         *media.Store
 	MediaMaxBytes int64
 	LogRequests   bool
 	Menus         *menus.Store
+	Globals       *globals.Store
 	Terms         *terms.Store
 	Settings      *settings.Store
 	Languages     *languages.Store
@@ -69,6 +75,9 @@ type Deps struct {
 	SettingsCache settings.PublicSource
 	Webhooks      *webhooks.Store
 	Previews      *previews.Store
+	// LivePreviews holds the editor's unsaved drafts for the live preview;
+	// nil gets a fresh in-memory store.
+	LivePreviews *livepreview.Store
 	// TrustedProxies decides which X-Forwarded-For hops count when limiting
 	// logins by client address.
 	TrustedProxies []*net.IPNet
@@ -109,41 +118,27 @@ type Deps struct {
 	ReadinessLocal bool
 }
 
-// minUploadRate is the slowest upload, in bytes per second, that still fits
-// in the read deadline.
-const minUploadRate = 32 << 10
-
-func readTimeout(bodyLimit int) time.Duration {
-	return max(60*time.Second, time.Duration(bodyLimit/minUploadRate)*time.Second)
-}
-
 func New(d Deps) *fiber.App {
 	if d.Events == nil {
 		d.Events = adminevents.NewHub()
 	}
-	bodyLimit := 4 << 20
-	if d.MediaMaxBytes > 0 {
-		bodyLimit = int(d.MediaMaxBytes + 64<<10)
-	}
-	if wxrLimit := int(importMaxBytes(d) + 64<<10); wxrLimit > bodyLimit {
-		// WXR uploads share the one body limit with media, so the larger
-		// of the two caps it.
-		bodyLimit = wxrLimit
+	if d.LivePreviews == nil {
+		d.LivePreviews = livepreview.NewStore()
 	}
 	app := fiber.New(fiber.Config{
-		Immutable:    true, // fasthttp reuses buffers; keep strings valid after the handler
-		BodyLimit:    bodyLimit,
-		ErrorHandler: errorHandler,
-		// The read deadline covers the whole body, so it grows with the upload limit.
-		ReadTimeout:  readTimeout(bodyLimit),
-		WriteTimeout: 2 * time.Minute,
-		IdleTimeout:  60 * time.Second,
+		Immutable: true, // fasthttp reuses buffers; keep strings valid after the handler
+		BodyLimit: MaxRequestBody,
+		// Handlers start before the body is read, so an upload can be refused
+		// first; admitBody reads every other body.
+		StreamRequestBody: true,
+		ErrorHandler:      errorHandler,
+		ReadTimeout:       requestReadTimeout,
+		WriteTimeout:      2 * time.Minute,
+		IdleTimeout:       60 * time.Second,
 	})
 	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
-	if d.Backups != nil {
-		app.Use(restoreFence(d.Backups))
-	}
+	app.Use(admitBody(d))
 
 	if d.LogRequests {
 		app.Use(logging.RequestLogger())
@@ -163,7 +158,7 @@ func New(d Deps) *fiber.App {
 		Media:        d.Media,
 		Menus:        d.Menus,
 		Terms:        d.Terms,
-		MaxBodyBytes: int64(bodyLimit),
+		MaxBodyBytes: MaxRequestBody,
 	})))
 
 	app.Get("/api/v1/openapi.json", func(c fiber.Ctx) error {
@@ -183,18 +178,24 @@ func New(d Deps) *fiber.App {
 	secureCookie := strings.HasPrefix(d.SiteURL, "https://")
 	registerEventStreamRoute(app, d, secureCookie)
 	registerSessionExpiryRoute(app, d, secureCookie)
-	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}))
+	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}),
+		refuseDuringImpersonation)
 	registerSessionRoutes(adm, d)
+	registerImpersonationRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)
 	registerPreferenceRoutes(adm, d)
+	registerSectionStyleRoutes(adm, d)
+	registerEntryViewRoutes(adm, d)
 	registerNotificationRoutes(adm, d)
 	registerRedirectRoutes(adm, d)
 	registerRevisionRoutes(adm, d)
 	registerDraftRoutes(adm, d)
 	registerPreviewRoutes(adm, d)
+	registerLivePreviewRoutes(adm, d)
 	registerMediaRoutes(adm, d)
 	registerMenuRoutes(adm, d)
+	registerGlobalRoutes(adm, d)
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
 	registerAgentRoutes(adm, d)
@@ -229,7 +230,13 @@ func New(d Deps) *fiber.App {
 }
 
 // creditDeployActor puts the signed-in user in the request context, so a store
-// that queues a deploy can name who made the change.
+// that queues a deploy can name who made the change. While an administrator
+// views as u, it also carries that administrator, for writes that record
+// their actor.
 func creditDeployActor(c fiber.Ctx, u *auth.User) {
-	c.SetContext(deploy.WithActor(c.Context(), u.ID))
+	ctx := deploy.WithActor(c.Context(), u.ID)
+	if sess, ok := auth.SessionFromContext(c); ok && sess.Impersonation != nil {
+		ctx = deploy.WithImpersonator(ctx, sess.Impersonation.AdministratorID)
+	}
+	c.SetContext(ctx)
 }

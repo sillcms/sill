@@ -27,6 +27,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
+	"gocms/api/internal/globals"
 	"gocms/api/internal/health"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/idempotency"
@@ -392,11 +393,13 @@ func main() {
 		Deploys:            notifier,
 		DeployHooks:        hookStore,
 		SiteURL:            cfg.SiteURL,
+		RenderOrigin:       cfg.RenderOriginURL,
 		SiteName:           cfg.SiteName,
 		Media:              mediaStore,
 		MediaMaxBytes:      int64(cfg.MediaMaxMB) << 20,
 		LogRequests:        cfg.LogRequests,
 		Menus:              menuStore,
+		Globals:            globals.NewStore(pool, notifier),
 		Terms:              termStore,
 		Webhooks:           webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
 		Previews:           previews.NewStore(pool),

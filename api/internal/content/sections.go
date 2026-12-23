@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"gocms/api/internal/redirects"
 )
@@ -26,6 +27,18 @@ const (
 	MaxFaqItems        = 100
 	MaxFaqAnswerBlocks = 20
 	MaxSectionLogos    = 100
+	MinInstallCommands = 1
+	MaxInstallCommands = 5
+	// MaxInstallCommand is the longest command, in characters.
+	MaxInstallCommand = 300
+
+	MinComparisonColumns = 2
+	MaxComparisonColumns = 6
+	MaxComparisonRows    = 40
+	// MaxComparisonCellText is in characters, not bytes.
+	MaxComparisonCellText = 120
+	// MaxSectionLabel is the longest label, in characters, after trimming.
+	MaxSectionLabel = 80
 )
 
 // These sections validate the blocks they hold through blockSchemas, which
@@ -47,12 +60,27 @@ var (
 	sectionWidths      = []string{"narrow", "normal", "wide", "full"}
 	heroAlignments     = []string{"left", "center", "right"}
 	ctaStyles          = []string{"default", "accent"}
+	comparisonValues   = []string{"yes", "no", "partial", "text"}
 	anchorIDPattern    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+	// SectionStylePattern is a style key a theme declares. Any key that fits is
+	// stored, declared by the active theme or not, so switching themes never
+	// makes a body invalid.
+	SectionStylePattern = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 )
 
-// sectionCommonProblem checks the fields every section carries: settings,
-// which themes read, and collapsed, which only the editor reads.
+// sectionCommonProblem checks the fields every section carries: the label
+// shown above its heading, settings, which themes read, and collapsed, which
+// only the editor reads.
 func sectionCommonProblem(b map[string]any) *blockProblem {
+	if raw, present := b["label"]; present {
+		label, ok := raw.(string)
+		if !ok {
+			return &blockProblem{".label", "label must be a string"}
+		}
+		if utf8.RuneCountInString(strings.TrimSpace(label)) > MaxSectionLabel {
+			return &blockProblem{".label", fmt.Sprintf("label must be at most %d characters", MaxSectionLabel)}
+		}
+	}
 	if raw, present := b["collapsed"]; present {
 		if _, ok := raw.(bool); !ok {
 			return &blockProblem{".collapsed", "collapsed must be a boolean"}
@@ -77,6 +105,11 @@ func sectionCommonProblem(b map[string]any) *blockProblem {
 	if raw, present := settings["anchorId"]; present {
 		if id, ok := raw.(string); !ok || !anchorIDPattern.MatchString(id) {
 			return &blockProblem{".settings.anchorId", "anchorId must start with a letter and hold at most 64 letters, digits, - or _"}
+		}
+	}
+	if raw, present := settings["style"]; present {
+		if style, ok := raw.(string); !ok || !SectionStylePattern.MatchString(style) {
+			return &blockProblem{".settings.style", "style must be 1 to 40 lowercase letters, digits or -"}
 		}
 	}
 	if raw, present := settings["hidden"]; present {
@@ -295,6 +328,135 @@ func sectionLogosV1(b map[string]any) *blockProblem {
 	return nil
 }
 
+func sectionInstallV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if !optionalString(b, "heading") {
+		return &blockProblem{".heading", "heading must be a string"}
+	}
+	if !optionalString(b, "intro") {
+		return &blockProblem{".intro", "intro must be a string"}
+	}
+	commands, ok := b["commands"].([]any)
+	if !ok || len(commands) < MinInstallCommands || len(commands) > MaxInstallCommands {
+		return &blockProblem{".commands", fmt.Sprintf("commands must be an array of %d to %d", MinInstallCommands, MaxInstallCommands)}
+	}
+	for j, raw := range commands {
+		at := fmt.Sprintf(".commands[%d]", j)
+		command, ok := raw.(map[string]any)
+		if !ok {
+			return &blockProblem{at, "commands must be objects"}
+		}
+		if !optionalString(command, "label") {
+			return &blockProblem{at + ".label", "label must be a string"}
+		}
+		if p := requiredText(command, "command", at); p != nil {
+			return p
+		}
+		line, _ := command["command"].(string)
+		if strings.ContainsAny(line, "\r\n") {
+			return &blockProblem{at + ".command", "command must be one line"}
+		}
+		if utf8.RuneCountInString(line) > MaxInstallCommand {
+			return &blockProblem{at + ".command", fmt.Sprintf("command must be at most %d characters", MaxInstallCommand)}
+		}
+	}
+	return nil
+}
+
+// sectionComparisonV1 is a table of products by features: one cell per
+// column in every row, each yes, no, partial or a short text.
+func sectionComparisonV1(b map[string]any) *blockProblem {
+	if p := sectionCommonProblem(b); p != nil {
+		return p
+	}
+	if p := requiredText(b, "heading", ""); p != nil {
+		return p
+	}
+	if !optionalString(b, "intro") {
+		return &blockProblem{".intro", "intro must be a string"}
+	}
+	columns, ok := b["columns"].([]any)
+	if !ok || len(columns) < MinComparisonColumns || len(columns) > MaxComparisonColumns {
+		return &blockProblem{".columns", fmt.Sprintf("columns must be an array of %d to %d", MinComparisonColumns, MaxComparisonColumns)}
+	}
+	highlighted := false
+	for j, raw := range columns {
+		at := fmt.Sprintf(".columns[%d]", j)
+		column, ok := raw.(map[string]any)
+		if !ok {
+			return &blockProblem{at, "columns must be objects"}
+		}
+		if p := requiredText(column, "heading", at); p != nil {
+			return p
+		}
+		if raw, present := column["highlighted"]; present {
+			on, ok := raw.(bool)
+			if !ok {
+				return &blockProblem{at + ".highlighted", "highlighted must be a boolean"}
+			}
+			if on && highlighted {
+				return &blockProblem{at + ".highlighted", "only one column may be highlighted"}
+			}
+			highlighted = highlighted || on
+		}
+	}
+	raw, present := b["rows"]
+	if !present {
+		return nil
+	}
+	rows, ok := raw.([]any)
+	if !ok || len(rows) > MaxComparisonRows {
+		return &blockProblem{".rows", fmt.Sprintf("rows must be an array of at most %d", MaxComparisonRows)}
+	}
+	for j, raw := range rows {
+		at := fmt.Sprintf(".rows[%d]", j)
+		row, ok := raw.(map[string]any)
+		if !ok {
+			return &blockProblem{at, "rows must be objects"}
+		}
+		if p := requiredText(row, "label", at); p != nil {
+			return p
+		}
+		if !optionalString(row, "note") {
+			return &blockProblem{at + ".note", "note must be a string"}
+		}
+		cells, ok := row["cells"].([]any)
+		if !ok || len(cells) != len(columns) {
+			return &blockProblem{at + ".cells", fmt.Sprintf("cells must be an array of %d, one per column", len(columns))}
+		}
+		for k, raw := range cells {
+			if p := comparisonCellProblem(raw, fmt.Sprintf("%s.cells[%d]", at, k)); p != nil {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+func comparisonCellProblem(raw any, at string) *blockProblem {
+	cell, ok := raw.(map[string]any)
+	if !ok {
+		return &blockProblem{at, "cells must be objects"}
+	}
+	value, ok := cell["value"].(string)
+	if !ok || !slices.Contains(comparisonValues, value) {
+		return &blockProblem{at + ".value", "value must be one of " + strings.Join(comparisonValues, ", ")}
+	}
+	if value == "text" {
+		if p := requiredText(cell, "text", at); p != nil {
+			return p
+		}
+	} else if !optionalString(cell, "text") {
+		return &blockProblem{at + ".text", "text must be a string"}
+	}
+	if s, _ := cell["text"].(string); utf8.RuneCountInString(s) > MaxComparisonCellText {
+		return &blockProblem{at + ".text", fmt.Sprintf("text must be at most %d characters", MaxComparisonCellText)}
+	}
+	return nil
+}
+
 // sectionButtonProblem checks a {text, href} button object as the button block does.
 func sectionButtonProblem(raw any, at string) *blockProblem {
 	button, ok := raw.(map[string]any)
@@ -348,12 +510,12 @@ func optionalChoice(obj map[string]any, key string, allowed []string, path strin
 	return nil
 }
 
-// sectionText is the translatable text of a section in reading order, taken
-// from the fields of its own type only: a field the type does not define is
+// sectionText is the translatable text of a section in reading order, its
+// label first, then the fields of its own type only: a field the type does not define is
 // ignored, so an unknown field stored for a future shape never counts. It
 // holds every field a translator edits, button labels and image alt text
 // included, which is a superset of what entry_plain_text indexes for search.
-// Each card, FAQ item and logo is read whole before the next one.
+// Each card, FAQ item, logo and comparison row is read whole before the next one.
 func sectionText(b map[string]any) string {
 	var parts []string
 	add := func(v any) {
@@ -371,6 +533,7 @@ func sectionText(b map[string]any) string {
 			add(blockText(block))
 		}
 	}
+	add(b["label"])
 	switch b["_type"] {
 	case "sectionHero":
 		add(b["heading"])
@@ -407,10 +570,31 @@ func sectionText(b map[string]any) string {
 		add(b["name"])
 		add(b["role"])
 		alt(b["photo"])
+	case "sectionInstall":
+		add(b["heading"])
+		add(b["intro"])
+		for _, c := range objects(b["commands"]) {
+			add(c["label"])
+		}
 	case "sectionLogos":
 		add(b["heading"])
 		for _, logo := range objects(b["logos"]) {
 			add(logo["alt"])
+		}
+	case "sectionComparison":
+		add(b["heading"])
+		add(b["intro"])
+		for _, column := range objects(b["columns"]) {
+			add(column["heading"])
+		}
+		for _, row := range objects(b["rows"]) {
+			add(row["label"])
+			for _, cell := range objects(row["cells"]) {
+				if cell["value"] == "text" {
+					add(cell["text"])
+				}
+			}
+			add(row["note"])
 		}
 	}
 	return strings.Join(parts, " ")

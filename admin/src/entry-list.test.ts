@@ -3,13 +3,15 @@ import { describe, expect, test } from 'bun:test';
 import { entryListParams } from './entries';
 import {
   clampPage,
+  COLUMN_LABELS,
+  completeColumns,
   DEFAULT_COLUMNS,
   entersTrash,
   entryCount,
   entryLanguages,
   joinSort,
   moveColumn,
-  parseColumns,
+  moveColumnTo,
   purgeLabel,
   relativeTime,
   splitSort,
@@ -71,18 +73,30 @@ describe('sort', () => {
 });
 
 describe('columns', () => {
-  test('keeps a stored order and visibility', () => {
-    const stored = moveColumn(DEFAULT_COLUMNS, 'tags', -1).map((c) => (c.id === 'note' ? { ...c, shown: false } : c));
-    const parsed = parseColumns(JSON.stringify(stored));
-    expect(parsed.map((c) => c.id)).toEqual(['stage', 'author', 'note', 'by', 'tags', 'updated', 'lang', 'published']);
+  test('keeps a saved order and visibility', () => {
+    const saved = moveColumn(DEFAULT_COLUMNS, 'tags', -1).map((c) => (c.id === 'note' ? { ...c, shown: false } : c));
+    const parsed = completeColumns(saved);
+    expect(parsed.map((c) => c.id)).toEqual(['stage', 'author', 'note', 'by', 'tags', 'updated', 'categories', 'lang', 'published']);
     expect(parsed.find((c) => c.id === 'note')?.shown).toBe(false);
   });
 
-  test('falls back to the defaults on junk, a missing column or a repeat', () => {
-    expect(parseColumns('not json')).toEqual(DEFAULT_COLUMNS);
-    expect(parseColumns(JSON.stringify(DEFAULT_COLUMNS.slice(1)))).toEqual(DEFAULT_COLUMNS);
-    const repeated = [...DEFAULT_COLUMNS.slice(1), DEFAULT_COLUMNS[1]];
-    expect(parseColumns(JSON.stringify(repeated))).toEqual(DEFAULT_COLUMNS);
+  test('adds a missing column last, and drops an unknown or repeated one', () => {
+    expect(completeColumns(undefined)).toEqual(DEFAULT_COLUMNS);
+    const partial = completeColumns([{ id: 'by', shown: true }, { id: 'password', shown: true }, { id: 'by', shown: false }]);
+    expect(partial.map((c) => c.id)).toEqual(['by', 'stage', 'author', 'note', 'updated', 'tags', 'categories', 'lang', 'published']);
+    expect(partial[0]).toEqual({ id: 'by', shown: true });
+  });
+
+  test('Updated by and Categories are choosable columns', () => {
+    expect(COLUMN_LABELS.by).toBe('Updated by');
+    expect(COLUMN_LABELS.categories).toBe('Categories');
+    expect(DEFAULT_COLUMNS.find((c) => c.id === 'categories')?.shown).toBe(false);
+  });
+
+  test('dropping a column on another takes its place', () => {
+    expect(moveColumnTo(DEFAULT_COLUMNS, 'by', 'stage').map((c) => c.id).slice(0, 3)).toEqual(['by', 'stage', 'author']);
+    expect(moveColumnTo(DEFAULT_COLUMNS, 'stage', 'note').map((c) => c.id).slice(0, 3)).toEqual(['author', 'note', 'stage']);
+    expect(moveColumnTo(DEFAULT_COLUMNS, 'stage', 'stage')).toEqual(DEFAULT_COLUMNS);
   });
 
   test('a move past either end changes nothing', () => {

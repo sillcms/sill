@@ -160,6 +160,36 @@ func TestListPage(t *testing.T) {
 		t.Errorf("tagged tag_counts = %+v, want Go 2", tagged.TagCounts)
 	}
 
+	// The category filter narrows the list, the counts and the row's categories.
+	if len(row.Categories) != 1 || row.Categories[0].ID != category {
+		t.Errorf("categories = %+v, want only News", row.Categories)
+	}
+	if len(page.CategoryCounts) != 1 || page.CategoryCounts[0].ID != category || page.CategoryCounts[0].Count != 1 {
+		t.Errorf("category_counts = %+v, want News 1", page.CategoryCounts)
+	}
+	inNews, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Category: &category})
+	if err != nil {
+		t.Fatalf("ListPage category: %v", err)
+	}
+	if got := slugs(inNews.Data); !slices.Equal(got, []string{"a1"}) || inNews.Total != 1 {
+		t.Errorf("in News = %v of %d, want [a1] of 1", got, inNews.Total)
+	}
+	if inNews.StatusCounts["draft"] != 1 || len(inNews.TagCounts) != 1 || inNews.TagCounts[0].Count != 1 {
+		t.Errorf("in News counts = %v %+v, want the category filter applied", inNews.StatusCounts, inNews.TagCounts)
+	}
+	if len(inNews.CategoryCounts) != 1 {
+		t.Errorf("in News category_counts = %+v, want News still offered", inNews.CategoryCounts)
+	}
+	// A tag id given as the category matches nothing: the filter only takes
+	// category terms.
+	tagAsCategory, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Category: &tag})
+	if err != nil {
+		t.Fatalf("ListPage tag as category: %v", err)
+	}
+	if len(tagAsCategory.Data) != 0 || tagAsCategory.Total != 0 {
+		t.Errorf("tag as category = %v of %d, want none", slugs(tagAsCategory.Data), tagAsCategory.Total)
+	}
+
 	unfiltered, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Limit: 2})
 	if err != nil {
 		t.Fatalf("ListPage: %v", err)

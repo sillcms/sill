@@ -35,6 +35,9 @@
       "name": "menus"
     },
     {
+      "name": "globals"
+    },
+    {
       "name": "media"
     },
     {
@@ -934,6 +937,12 @@
             "description": "Lists only entries with this tag or category; a value that is not a UUID is a 422"
           },
           {
+            "name": "category",
+            "in": "query",
+            "schema": {"type": "string", "format": "uuid"},
+            "description": "Lists only entries in this category, on top of any tag filter; a value that is not a UUID is a 422"
+          },
+          {
             "name": "updated_from",
             "in": "query",
             "schema": {"type": "string", "format": "date"},
@@ -981,7 +990,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["data", "total", "status_counts", "author_counts", "tag_counts"],
+                  "required": ["data", "total", "status_counts", "author_counts", "tag_counts", "category_counts"],
                   "properties": {
                     "data": {
                       "type": "array",
@@ -1022,6 +1031,19 @@
                     "tag_counts": {
                       "type": "array",
                       "description": "Entries per tag, with every filter applied except tag, most entries first; at most the 100 most used tags",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {"type": "string", "format": "uuid"},
+                          "name": {"type": "string"},
+                          "count": {"type": "integer", "format": "int64"}
+                        },
+                        "required": ["id", "name", "count"]
+                      }
+                    },
+                    "category_counts": {
+                      "type": "array",
+                      "description": "Entries per category, with every filter applied except category, most entries first; at most the 100 most used categories",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -1273,7 +1295,7 @@
             }
           }
         },
-        "description": "Saves the entry if it is still at the version given in If-Match. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status."
+        "description": "Saves the entry if it is still at the version given in If-Match. The caller must be able to edit the entry, and also to publish it while it goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it). A save that changes nothing but translation_status needs only the right to edit and keeps the approval and any schedule. Every successful save bumps the version and returns it in ETag. On a published entry any other save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status."
       },
       "delete": {
         "operationId": "deleteEntry",
@@ -1420,7 +1442,7 @@
         "operationId": "markTranslationUpToDate",
         "summary": "Mark a translation as up to date with its source",
         "tags": ["entries"],
-        "description": "Clears source_changed and keeps translation_status. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. An entry in the default language is a source, not a translation: 422. Does not take If-Match.",
+        "description": "Clears source_changed and keeps translation_status, the approval and any schedule. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. An entry in the default language is a source, not a translation: 422. Does not take If-Match.",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "responses": {
           "200": {
@@ -1638,7 +1660,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "On a published entry the revision goes to the working draft, like PUT. The ETag header carries the new version."
+        "description": "On a published entry the revision goes to the working draft, like PUT, and needs the same permission as PUT. The ETag header carries the new version."
       }
     },
     "/api/v1/admin/entries/bulk": {
@@ -1762,7 +1784,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403."
+        "description": "Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403. Both refuse an entry that goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it) and that the caller may not publish."
       }
     },
     "/api/v1/admin/entries/{id}/duplicate": {
@@ -1908,7 +1930,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one."
+        "description": "Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise."
       }
     },
     "/api/v1/admin/entries/{id}/assignees": {
@@ -1916,7 +1938,7 @@
         "operationId": "assignEntry",
         "summary": "Set an entry's editor, reviewer and due date",
         "tags": ["entries"],
-        "description": "Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). Setting, changing or clearing the reviewer of an entry with an open review round (in review, changes requested or approved) returns it to draft, drops the decision and records who did it on the review.",
+        "description": "Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). While the entry goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it), a change that ends its review round also needs the right to publish it (403 otherwise). Setting, changing or clearing the reviewer of an entry with an open review round (in review, changes requested or approved) returns it to draft, drops the decision and records who did it on the review.",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "requestBody": {
           "required": true,
@@ -1945,7 +1967,7 @@
         "operationId": "unassignEntry",
         "summary": "Remove a user from an entry's editor and reviewer roles",
         "tags": ["entries"],
-        "description": "Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry. Removing the reviewer of an entry with an open review round returns it to draft, drops the decision and records who did it on the review.",
+        "description": "Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry, and to publish it when the removal ends the review round of an entry that goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it) (403 otherwise). Removing the reviewer of an entry with an open review round returns it to draft, drops the decision and records who did it on the review.",
         "parameters": [
           {"$ref": "#/components/parameters/Id"},
           {"name": "userId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
@@ -1972,7 +1994,7 @@
         "operationId": "submitEntryForReview",
         "summary": "Send an entry for review",
         "tags": ["entries"],
-        "description": "Opens a review round on the entry, or on a published entry's working draft, replacing any earlier one. Needs permission to edit the entry. A given reviewer_id becomes the assignment's reviewer and must be a user who may edit the entry (422 on reviewer_id otherwise, and nothing changes).",
+        "description": "Opens a review round on the entry, or on a published entry's working draft, replacing any earlier one. Needs the same permission as saving the entry. A given reviewer_id becomes the assignment's reviewer and must be a user who may edit the entry (422 on reviewer_id otherwise, and nothing changes).",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "requestBody": {
           "required": true,
@@ -1999,7 +2021,7 @@
         "operationId": "withdrawEntryReview",
         "summary": "Withdraw an entry from review",
         "tags": ["entries"],
-        "description": "Returns the entry to draft. Only the user who submitted the round, while they can still reach the entry, or a user with entries:edit_any may (403 otherwise). 409 when no round is open.",
+        "description": "Returns the entry to draft. Only the user who submitted the round, while they can still reach the entry, or a user with entries:edit_any may (403 otherwise). While the entry goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it), they must also be able to publish it. 409 when no round is open.",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "responses": {
           "200": {
@@ -2024,7 +2046,7 @@
         "operationId": "approveEntryReview",
         "summary": "Approve an entry in review",
         "tags": ["entries"],
-        "description": "Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read (version and terms_version on GET /entries/{id}); both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.",
+        "description": "Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read (version and terms_version on GET /entries/{id}); both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). While the entry goes live later without another decision (it is scheduled, its working draft is, or a scheduled release holds it), the reviewer must also be able to publish it (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "requestBody": {
           "required": true,
@@ -2458,7 +2480,7 @@
       "put": {
         "operationId": "setEntryTerms",
         "summary": "Replace an entry's terms",
-        "description": "On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone.",
+        "description": "On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone. Needs the same permission as PUT /entries/{id}.",
         "tags": [
           "entries"
         ],
@@ -4882,7 +4904,7 @@
       "put": {
         "operationId": "changePassword",
         "summary": "Change my password; signs out my other sessions",
-        "description": "Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys and any outstanding reset link. The calling session stays signed in.",
+        "description": "Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.",
         "tags": [
           "session"
         ],
@@ -6129,7 +6151,7 @@
     "/api/v1/admin/email-change/confirm": {
       "post": {
         "operationId": "confirmEmailChange",
-        "summary": "Confirm an email change with the token from the link; works signed out",
+        "summary": "Confirm an email change with the token from the link; works signed out. Password reset links mailed to the old address stop working",
         "tags": [
           "session"
         ],
@@ -8728,6 +8750,301 @@
         }
       }
     },
+    "/api/v1/admin/globals": {
+      "get": {
+        "operationId": "listGlobals",
+        "summary": "List globals",
+        "description": "Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals.",
+        "tags": [
+          "globals"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Global"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createGlobal",
+        "summary": "Create a global",
+        "description": "Needs settings:manage. Purges every page.",
+        "tags": [
+          "globals"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Global"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/globals/{id}": {
+      "get": {
+        "operationId": "getGlobal",
+        "summary": "Read a global",
+        "description": "Needs settings:manage, entries:edit_own or entries:edit_any. Without settings:manage a hidden (public: false) global returns 404.",
+        "tags": [
+          "globals"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Global"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateGlobal",
+        "summary": "Replace a global's label, type, visibility and values",
+        "description": "Needs settings:manage. Purges every page.",
+        "tags": [
+          "globals"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Global"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteGlobal",
+        "summary": "Delete a global",
+        "description": "Needs settings:manage. Text blocks that insert it show nothing in its place.",
+        "tags": [
+          "globals"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/globals/{id}/usage": {
+      "get": {
+        "operationId": "getGlobalUsage",
+        "summary": "List the entries whose body or draft inserts a global",
+        "description": "Needs settings:manage. At most 100 entries; trashed entries are left out.",
+        "tags": [
+          "globals"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/GlobalUse"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/terms": {
       "get": {
         "operationId": "listTerms",
@@ -9198,7 +9515,7 @@
         "tags": [
           "terms"
         ],
-        "description": "Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.",
+        "description": "Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Entries that are scheduled are moved too, and the change to their terms ends their approval. Both terms must use the same taxonomy and language.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -9654,7 +9971,7 @@
       "post": {
         "operationId": "createInvite",
         "summary": "Invite a person by email with a role and Can publish",
-        "description": "With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link.",
+        "description": "With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -9759,6 +10076,7 @@
       "post": {
         "operationId": "resendInvite",
         "summary": "Email a new link with a new expiry; the previous link stops working",
+        "description": "The caller becomes the inviter, so the invite is revoked when they are deactivated, deleted or lose the administrator role. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -9842,6 +10160,7 @@
       "post": {
         "operationId": "newInviteLink",
         "summary": "Issue a new copyable link without emailing it; the previous link stops working",
+        "description": "The caller becomes the inviter, so the invite is revoked when they are deactivated, deleted or lose the administrator role. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10376,6 +10695,7 @@
       "post": {
         "operationId": "createUser",
         "summary": "Create a user",
+        "description": "A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10455,7 +10775,7 @@
       "patch": {
         "operationId": "updateUser",
         "summary": "Change a user's role, publishing permission or both in one save",
-        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft.",
+        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10547,6 +10867,7 @@
       "put": {
         "operationId": "setUserRole",
         "summary": "Change a user's role",
+        "description": "A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -10616,11 +10937,87 @@
         }
       }
     },
-    "/api/v1/admin/users/{id}/deactivate": {
+"/api/v1/admin/users/{id}/impersonate": {
+      "post": {
+        "operationId": "startImpersonation",
+        "summary": "View the admin as another user",
+        "description": "Switches the calling browser session to the user's permissions until Exit, sign-out, 30 minutes or the user's deactivation. Administrators only (users:manage and the administrator role), from a browser session: a token gets 403. Refused (422) for yourself, another administrator, a deactivated user or an empty reason; 409 when the session already views as someone. The user's login history, sessions and last active time are not touched.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why you are viewing as this user; required."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Impersonation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+        "/api/v1/admin/users/{id}/deactivate": {
       "post": {
         "operationId": "deactivateUser",
         "summary": "Deactivate a user",
-        "description": "Stops the user from signing in and ends every session, API token and OAuth grant they hold, in one transaction. Their entries and media stay; scheduled entries go back to draft. The last active administrator cannot be deactivated (422).",
+        "description": "Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422).",
         "tags": [
           "users"
         ],
@@ -10658,7 +11055,7 @@
       "post": {
         "operationId": "reactivateUser",
         "summary": "Let a deactivated user sign in again",
-        "description": "Revoked sessions and tokens stay revoked.",
+        "description": "Revoked sessions and tokens stay revoked. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -11358,7 +11755,7 @@
       "post": {
         "operationId": "createPreviewLink",
         "summary": "Create a preview share link for an entry",
-        "description": "Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.",
+        "description": "Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link answers as a missing one.",
         "tags": [
           "entries"
         ],
@@ -11482,6 +11879,69 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/live-preview": {
+      "put": {
+        "operationId": "putLivePreview",
+        "summary": "Send the editor's unsaved fields for the live preview",
+        "description": "Needs a browser session, entries:read and the right to edit the entry (entries:edit_own on your own entry or entries:edit_any). Takes the same body as an entry update and saves nothing: the fields stay in server memory for 30 minutes after the last send and open only while the session that sent them is signed in. The same session and entry keep one token, so the preview frame reloads at the same address. A personal or OAuth token answers 403.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LivePreview"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -11755,7 +12215,7 @@
       "post": {
         "operationId": "addReleaseEntry",
         "summary": "Pin an entry in a release",
-        "description": "Pins the working draft of a live entry, or the entry itself before it is live. The response's created is true when this call added the entry and false when the entry was already in the release; an entry already in the release keeps its pin (PUT /api/v1/admin/releases/{id}/entries/{entryId} with use latest re-pins it). An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.",
+        "description": "Pins the working draft of a live entry, or the entry itself before it is live. The response's created is true when this call added the entry and false when the entry was already in the release; an entry already in the release keeps its pin (PUT /api/v1/admin/releases/{id}/entries/{entryId} with use latest re-pins it). An entry can be in only one open or scheduled release. The caller must be able to edit the entry, and to publish it while the release is scheduled. Requires entries:edit_own.",
         "tags": [
           "releases"
         ],
@@ -11826,7 +12286,7 @@
       "put": {
         "operationId": "chooseReleaseEntryVersion",
         "summary": "Choose the pinned or the latest version of an entry in a release",
-        "description": "use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry. Requires entries:edit_own.",
+        "description": "use=latest re-pins the entry to its latest version. use=pinned keeps the pinned content and clears changed_since_pin: the release publishes the pin, and the entry's newer working draft stays as its working draft. Only an open or scheduled release can be changed. The caller must be able to edit the entry, and to publish it while the release is scheduled. Requires entries:edit_own.",
         "tags": [
           "releases"
         ],
@@ -11899,7 +12359,7 @@
       "delete": {
         "operationId": "removeReleaseEntry",
         "summary": "Remove an entry from a release",
-        "description": "Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.",
+        "description": "Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it; while the release is scheduled they must also be able to publish the entry. Requires entries:edit_own.",
         "tags": [
           "releases"
         ],
@@ -12278,7 +12738,7 @@
       "post": {
         "operationId": "scheduleRelease",
         "summary": "Schedule a release",
-        "description": "Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. Requires entries:publish_own.",
+        "description": "Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. A release that changed since expected_updated_at gets 409. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. The release also fails as soon as the scheduling user loses that right, or an author of an entry in it can no longer publish. Requires entries:publish_own.",
         "tags": [
           "releases"
         ],
@@ -12478,7 +12938,7 @@
             }
           }
         },
-        "description": "Deletes the working draft and bumps the version; the live entry is unchanged. Needs edit rights on the entry. 404 when the entry has no working draft."
+        "description": "Deletes the working draft and bumps the version; the live entry is unchanged. Needs the same permission as saving the entry. 404 when the entry has no working draft."
       }
     },
     "/readyz": {
@@ -12812,7 +13272,99 @@
         }
       }
     },
-    "/api/v1/admin/sessions": {
+"/api/v1/admin/impersonation": {
+      "delete": {
+        "operationId": "endImpersonation",
+        "summary": "Exit viewing as another user",
+        "description": "Returns the calling browser session to the administrator who started the impersonation, with no sign-in. 404 when the session is not viewing as anyone; a token gets 403.",
+        "tags": [
+          "users"
+        ],
+        "responses": {
+          "200": {
+            "description": "Ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Impersonation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/impersonations": {
+      "get": {
+        "operationId": "listImpersonations",
+        "summary": "List active and past impersonations",
+        "description": "Newest first: who viewed as whom, why, when it started and when and how it ended. Needs users:manage from a browser session; a token gets 403.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Impersonation"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+        "/api/v1/admin/sessions": {
       "get": {
         "operationId": "listSessions",
         "summary": "List the signed-in user's active sessions",
@@ -13173,11 +13725,438 @@
         }
       }
     },
+    "/api/v1/admin/entry-views": {
+      "get": {
+        "operationId": "listEntryViews",
+        "summary": "List the saved views of the entries list",
+        "description": "One page of the caller's own views, then the shared ones, by name, with the view the caller's list opens with and what the caller may write. limit defaults to 50 and is at most 100. Needs entries:read.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+          {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EntryViewList"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createEntryView",
+        "summary": "Save a view of the entries list",
+        "description": "A shared view also needs settings:manage. A user has at most 50 personal views and the site at most 100 shared ones.",
+        "tags": [
+          "entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EntryView"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entry-views/columns": {
+      "get": {
+        "operationId": "getEntryListColumns",
+        "summary": "Read the columns the caller chose for the entries list",
+        "description": "Per user and content type. An empty list means the caller never chose, so the admin's defaults apply. Needs entries:read.",
+        "tags": ["entries"],
+        "parameters": [
+          {"name": "type", "in": "query", "schema": {"type": "string", "enum": ["all", "post", "page"], "default": "all"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["data"],
+              "properties": {"data": {
+                "type": "object",
+                "required": ["type", "columns"],
+                "properties": {
+                  "type": {"type": "string"},
+                  "columns": {"type": "array", "items": {"$ref": "#/components/schemas/EntryViewColumn"}}
+                }
+              }}
+            }}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "operationId": "setEntryListColumns",
+        "summary": "Save the columns the caller chose for the entries list",
+        "description": "An empty list forgets the choice. Needs entries:read and preferences:manage_own.",
+        "tags": ["entries"],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object",
+          "required": ["type", "columns"],
+          "properties": {
+            "type": {"type": "string", "enum": ["all", "post", "page"]},
+            "columns": {"type": "array", "items": {"$ref": "#/components/schemas/EntryViewColumn"}}
+          }
+        }}}},
+        "responses": {
+          "204": {"description": "Done"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/entry-views/default": {
+      "put": {
+        "operationId": "setDefaultEntryView",
+        "summary": "Set the view the caller's entries list opens with",
+        "description": "A null view_id clears it.",
+        "tags": [
+          "entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "view_id"
+                ],
+                "properties": {
+                  "view_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entry-views/{id}": {
+      "get": {
+        "operationId": "getEntryView",
+        "summary": "Read one saved view",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EntryView"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateEntryView",
+        "summary": "Rename a saved view or replace its config",
+        "description": "Needs the view's owner, or settings:manage for a shared view.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EntryView"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteEntryView",
+        "summary": "Delete a saved view",
+        "description": "Needs the view's owner, or settings:manage for a shared view.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/section-styles": {
+      "get": {
+        "operationId": "getSectionStyles",
+        "summary": "List the active theme's section styles",
+        "description": "The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.",
+        "tags": [
+          "entries"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "theme",
+                        "styles"
+                      ],
+                      "properties": {
+                        "theme": {
+                          "type": "string",
+                          "description": "The active theme's key."
+                        },
+                        "styles": {
+                          "type": "object",
+                          "description": "Styles by section _type; a type with none is left out.",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "key",
+                                "label",
+                                "description"
+                              ],
+                              "properties": {
+                                "key": {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9-]{1,40}$"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "The renderer could not be reached",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/me/preferences": {
       "get": {
         "operationId": "getMyPreferences",
         "summary": "Read the signed-in user's admin preferences",
-        "description": "A user who has saved none gets an empty admin_locale and an empty home_sections list.",
+        "description": "A user who has saved none gets an empty admin_locale, an empty home_sections list and editor_focus_mode false.",
         "tags": [
           "session"
         ],
@@ -16207,6 +17186,22 @@
           },
           "og_image": {
             "type": "string"
+          },
+          "ai_usage": {
+            "type": "object",
+            "properties": {
+              "search": {
+                "type": "boolean"
+              },
+              "ai_input": {
+                "type": "boolean"
+              },
+              "ai_train": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Overrides the site's AI usage policy for this entry's page; an absent key follows the site value"
           }
         },
         "description": "SEO metadata"
@@ -16424,6 +17419,10 @@
             "format": "uuid",
             "description": "Admin entry detail only, present while a review round is open: the user who sent the entry for review."
           },
+          "can_save": {
+            "type": "boolean",
+            "description": "Admin entry detail only: whether the signed-in user may save the entry now. It follows the check PUT /api/v1/admin/entries/{id} runs, so it is false for an entry that goes live later (it is scheduled, its working draft is, or a scheduled release holds it) when the user may not publish it. Such a user may still change translation_status alone."
+          },
           "can_decide_review": {
             "type": "boolean",
             "description": "Admin entry detail only: whether the signed-in user may approve the entry now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live, and false for an API or OAuth token because approve needs a browser session, even though that token may still request changes; approving also needs expected_version and expected_terms_version to match the entry."
@@ -16437,6 +17436,11 @@
             "items": {"$ref": "#/components/schemas/TermSummary"},
             "description": "Admin entry list only, the entry's tags by name; absent when it has none."
           },
+          "categories": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/TermSummary"},
+            "description": "Admin entry list only, the entry's categories by name; absent when it has none."
+          },
           "revision_note": {
             "type": "string",
             "description": "Admin entry list and detail only, the note left on the latest save; absent when that save had none."
@@ -16449,7 +17453,8 @@
               "id": {"type": ["string", "null"], "format": "uuid", "description": "null once the user is deleted"},
               "name": {"type": "string", "description": "The user's display name, or their name when they have not set one."},
               "agent": {"type": "string", "description": "The API token or OAuth app the change was made with; absent for a change made in the admin."},
-              "avatar_url": {"type": "string", "description": "Site path of the user's profile photo; absent when they have none."}
+              "avatar_url": {"type": "string", "description": "Site path of the user's profile photo; absent when they have none."},
+              "impersonator": {"$ref": "#/components/schemas/Impersonator", "description": "Absent unless an administrator made the change while viewing as this user."}
             }
           },
           "created_by": {
@@ -16956,7 +17961,98 @@
           "slug"
         ]
       },
-      "Revision": {
+"Impersonation": {
+        "type": "object",
+        "description": "An administrator viewing the admin as another user. Names are copies taken at the start.",
+        "required": [
+          "id",
+          "administrator_id",
+          "administrator_name",
+          "target_id",
+          "target_name",
+          "reason",
+          "started_at",
+          "expires_at",
+          "ended_at",
+          "end_cause",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "administrator_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "administrator_name": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "30 minutes after the start."
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "end_cause": {
+            "type": "string",
+            "enum": [
+              "",
+              "exit",
+              "sign_out",
+              "timeout",
+              "target_disabled"
+            ],
+            "description": "Empty while active."
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Impersonator": {
+        "type": "object",
+        "description": "The administrator who made a change while viewing the admin as its user.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "null once the user is deleted"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+            "Revision": {
         "type": "object",
         "properties": {
           "id": {
@@ -17002,6 +18098,10 @@
             "type": "string",
             "enum": ["person", "agent"],
             "description": "agent when that save used an API token or OAuth app."
+          },
+          "impersonator": {
+            "$ref": "#/components/schemas/Impersonator",
+            "description": "Absent unless an administrator made the save while viewing as its author."
           }
         },
         "required": [
@@ -17401,6 +18501,122 @@
           "children"
         ],
         "description": "An entry item sets entry_id (none once the entry is deleted), a url item sets url, a heading sets neither"
+      },
+      "Global": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "type": "string",
+            "description": "What themes read as globals.<key> and text blocks insert; fixed once created"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/GlobalType"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Whether the public API and the site show the value"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "One value per language code; a language without one falls back to the default language"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "label",
+          "type",
+          "public",
+          "values",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "GlobalInput": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "description": "Required on create; ignored on update"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "type": {
+            "$ref": "#/components/schemas/GlobalType"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Defaults to true on create; unchanged on update when absent"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Replaces every language's value; a null or empty value removes that language's value"
+          }
+        },
+        "required": [
+          "label",
+          "type"
+        ]
+      },
+      "GlobalType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "long_text",
+          "link",
+          "image",
+          "links"
+        ],
+        "description": "text and long_text values are strings, link an object with label and href, image an object with src (a /media/ path) and alt, links a list of link objects"
+      },
+      "GlobalUse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "lang",
+          "title",
+          "status"
+        ]
       },
       "Menu": {
         "type": "object",
@@ -18284,6 +19500,17 @@
               "failed"
             ]
           },
+          "impersonator": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployActor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The administrator who made the change while viewing the admin as actor; null otherwise."
+          },
           "actor": {
             "oneOf": [
               {
@@ -18626,6 +19853,17 @@
                 "type": "string",
                 "format": "date-time",
                 "description": "When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH."
+              },
+              "impersonation": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Impersonation"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Set while an administrator views the admin as this user through the calling session."
               }
             },
             "required": [
@@ -18748,8 +19986,10 @@
             "enum": [
               "active",
               "expired",
-              "revoked"
-            ]
+              "revoked",
+              "suspended"
+            ],
+            "description": "A list reports suspended while the user who made the link is gone, deactivated or may no longer share what it shows: the link does not open. It opens again if they get that right back, unless it is turned off."
           }
         },
         "required": [
@@ -18763,6 +20003,28 @@
           "revoked_at",
           "status"
         ]
+      },
+      "LivePreview": {
+        "type": "object",
+        "required": [
+          "token",
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Starts with lp_. Identifies the draft to the renderer."
+          },
+          "url": {
+            "type": "string",
+            "description": "The site address that draws the draft in the active theme"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "CreatedPreviewLink": {
         "allOf": [
@@ -19610,7 +20872,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Published entry in the same language served at the language root; null uses the page with slug home"
+            "description": "Published entry in the same language served at the language root; null uses the page with slug home. A home entry that is missing or in another language is refused with 422 on languages.<code>.home_entry_id"
           }
         }
       },
@@ -20625,6 +21887,139 @@
           }
         }
       },
+      "EntryViewColumn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "shown"],
+        "properties": {
+          "id": {"type": "string", "enum": ["stage", "author", "note", "by", "updated", "tags", "categories", "lang", "published"]},
+          "shown": {"type": "boolean"}
+        }
+      },
+      "EntryViewConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Search, filters, sort and columns of the entries list, at most 8 KB. Unknown keys and invalid values are a 422.",
+        "properties": {
+          "type": {"type": "string", "enum": ["post", "page"]},
+          "lang": {"type": "string", "maxLength": 35, "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$"},
+          "status": {"type": "string", "enum": ["draft", "scheduled", "published", "private", "trash"]},
+          "author": {"type": "string", "format": "uuid"},
+          "tag": {"type": "string", "format": "uuid"},
+          "category": {"type": "string", "format": "uuid"},
+          "q": {"type": "string", "maxLength": 200},
+          "sort": {"type": "string", "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"]},
+          "columns": {"type": "array", "items": {"$ref": "#/components/schemas/EntryViewColumn"}, "description": "Each column at most once"}
+        }
+      },
+      "EntryViewInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Only read on create."
+          },
+          "config": {
+            "$ref": "#/components/schemas/EntryViewConfig"
+          }
+        }
+      },
+      "EntryView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "shared",
+          "config",
+          "can_edit",
+          "created_by",
+          "updated_by",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "config": {
+            "$ref": "#/components/schemas/EntryViewConfig"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EntryViewList": {
+        "type": "object",
+        "required": [
+          "views",
+          "total",
+          "default_view_id",
+          "default_view",
+          "can_save",
+          "can_share"
+        ],
+        "properties": {
+          "views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryView"
+            }
+          },
+          "total": {"type": "integer", "format": "int64", "description": "Every view the caller can see, across pages"},
+          "default_view": {
+            "oneOf": [{"$ref": "#/components/schemas/EntryView"}, {"type": "null"}],
+            "description": "The default view itself, whichever page it sits on"
+          },
+          "can_save": {"type": "boolean", "description": "The caller may write personal views (preferences:manage_own)"},
+          "can_share": {"type": "boolean", "description": "The caller may also write shared views (settings:manage)"},
+          "default_view_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "UserPreferences": {
         "type": "object",
         "additionalProperties": false,
@@ -20642,6 +22037,10 @@
             "items": {
               "$ref": "#/components/schemas/HomeSection"
             }
+          },
+          "editor_focus_mode": {
+            "type": "boolean",
+            "description": "Whether the entry editor opens in focus mode"
           }
         }
       },
@@ -21362,6 +22761,11 @@
             "type": "string",
             "format": "date-time",
             "description": "Must be in the future."
+          },
+          "expected_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The release's updated_at as last read. 409 when the release changed since, so that nobody schedules entries or versions they did not see. Leave it out to skip this check."
           }
         }
       },

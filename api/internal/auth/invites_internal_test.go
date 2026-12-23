@@ -1,11 +1,16 @@
 package auth
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/testdb"
 )
@@ -193,6 +198,108 @@ func TestADemotedInviterCannotCreateAnInvite(t *testing.T) {
 	var n int
 	if err := store.pool.QueryRow(ctx, `SELECT count(*) FROM user_invites WHERE email = $1`, in.Email).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("invites stored = %d (%v), want 0", n, err)
+	}
+}
+
+// discardJobs accepts every job, for tests that never read the mail.
+type discardJobs struct{}
+
+func (discardJobs) InsertTx(context.Context, pgx.Tx, river.JobArgs, *river.InsertOpts) (*rivertype.JobInsertResult, error) {
+	return nil, nil
+}
+
+// The administrator who renews an invite holds its new link, so the invite
+// must end with their account or role and no longer with the first inviter's.
+func TestRenewingAnInviteMakesTheRenewerItsInviter(t *testing.T) {
+	store := NewStore(testdb.Open(t))
+	store.SetEmailJobs(discardJobs{})
+	ctx := t.Context()
+	admin := func(name string) uuid.UUID {
+		t.Helper()
+		u, err := store.CreateUser(ctx, uuid.NewString()+"@example.test", name, RoleAdministrator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.ID
+	}
+	admin("Keeper")
+	deactivate := func(id uuid.UUID) error { _, err := store.DeactivateUser(ctx, id); return err }
+	demote := func(id uuid.UUID) error { _, err := store.UpdateUserRole(ctx, id, RoleEditor); return err }
+	remove := func(id uuid.UUID) error { return store.DeleteUser(ctx, id) }
+	renewals := map[string]func(renewer, id uuid.UUID) (Invite, error){
+		"link": func(renewer, id uuid.UUID) (Invite, error) {
+			inv, _, err := store.NewInviteLink(ctx, renewer, id, nil)
+			return inv, err
+		},
+		"resend": func(renewer, id uuid.UUID) (Invite, error) { return store.ResendInvite(ctx, renewer, id, nil) },
+	}
+	endings := map[string]func(uuid.UUID) error{"deactivated": deactivate, "demoted": demote, "deleted": remove}
+	type row struct {
+		revoked bool
+		hash    []byte
+		gen     int64
+	}
+	read := func(t *testing.T, id uuid.UUID) row {
+		t.Helper()
+		var r row
+		if err := store.pool.QueryRow(ctx, `SELECT revoked_at IS NOT NULL, token_hash, email_generation FROM user_invites WHERE id = $1`, id).
+			Scan(&r.revoked, &r.hash, &r.gen); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	invite := func(t *testing.T, inviter uuid.UUID) uuid.UUID {
+		t.Helper()
+		off := false
+		inv, _, err := store.CreateInvite(ctx, inviter, InviteInput{Email: uuid.NewString() + "@example.test", Role: "administrator", SendEmail: &off})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inv.ID
+	}
+	for how, renew := range renewals {
+		for what, end := range endings {
+			t.Run(how+" then renewer "+what, func(t *testing.T) {
+				first, renewer := admin("First"), admin("Renewer")
+				id := invite(t, first)
+				inv, err := renew(renewer, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if inv.InvitedBy == nil || *inv.InvitedBy != renewer || inv.InvitedByName != "Renewer" {
+					t.Errorf("inviter after the renewal = %v %q, want the renewer", inv.InvitedBy, inv.InvitedByName)
+				}
+				if err := end(first); err != nil {
+					t.Fatal(err)
+				}
+				if read(t, id).revoked {
+					t.Error("the renewed invite ended with the first inviter")
+				}
+				if err := end(renewer); err != nil {
+					t.Fatal(err)
+				}
+				if !read(t, id).revoked {
+					t.Error("the renewed invite is still open after its renewer was " + what)
+				}
+			})
+			if what == "deleted" {
+				continue
+			}
+			t.Run(how+" by a "+what+" administrator", func(t *testing.T) {
+				renewer := admin("Former")
+				id := invite(t, admin("First"))
+				if err := end(renewer); err != nil {
+					t.Fatal(err)
+				}
+				before := read(t, id)
+				if _, err := renew(renewer, id); !errors.Is(err, ErrInvalidToken) {
+					t.Errorf("renewal = %v, want ErrInvalidToken", err)
+				}
+				if after := read(t, id); after.gen != before.gen || !bytes.Equal(after.hash, before.hash) {
+					t.Error("the refused renewal replaced the link")
+				}
+			})
+		}
 	}
 }
 

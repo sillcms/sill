@@ -20,10 +20,12 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/globals"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/releases"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
@@ -63,10 +65,12 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Store:        content.NewStore(pool, notifier),
 		Redirects:    redirectStore,
 		Menus:        menus.NewStore(pool, notifier),
+		Globals:      globals.NewStore(pool, notifier),
 		Terms:        terms.NewStore(pool, notifier),
 		Media:        media.NewStore(pool, nil, notifier, nil),
 		Auth:         auth.NewStore(pool),
 		Previews:     previews.NewStore(pool),
+		Releases:     releases.NewStore(pool, content.NewStore(pool, notifier)),
 		SiteURL:      "https://example.test",
 	}), pool
 }

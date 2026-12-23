@@ -1,26 +1,40 @@
 ---
 // A share link's page: the entry's working copy, unpublished draft included,
 // drawn with the active theme. Served only in server mode, at /preview/<token>/.
+// A live preview token (lp_) draws the editor's unsaved fields instead, inside
+// the editor's preview pane.
+import LiveEdit from "../components/LiveEdit.astro";
 import { languages, previewEntry, siteSettings } from "../lib/cms";
+import { markLivePreview } from "../lib/editable";
+import { withGlobals } from "../lib/globals";
+import { withEntrySectionKeys } from "../lib/sections";
 import { getTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 
-const [preview, langs, settings] = await Promise.all([previewEntry(Astro.params.token ?? ""), languages(), siteSettings()]);
+const token = Astro.params.token ?? "";
+const live = token.startsWith("lp_");
+const [found, langs, settings] = await Promise.all([previewEntry(token), languages(), siteSettings()]);
+if (live && found.state === "ok") markLivePreview();
+// A live preview's draft is dropped when its session ends, so for it "not found"
+// means the editor signed out or the draft was replaced: the sign-in prompt fits.
+const preview = live && found.state === "not-found" ? ({ state: "signed-out" } as const) : found;
 Astro.response.headers.set("Cache-Control", "private, no-store");
 Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
 Astro.response.headers.set("Referrer-Policy", "no-referrer");
 if (preview.state === "expired") Astro.response.status = 410;
 if (preview.state === "not-found") Astro.response.status = 404;
+if (preview.state === "signed-out") Astro.response.status = 401;
+if (preview.state === "forbidden") Astro.response.status = 403;
 
 const theme = getTheme();
 const ThemeLayout = theme.Layout;
-const entry = preview.state === "ok" ? preview.entry : undefined;
+const entry = preview.state === "ok" ? await withGlobals(preview.entry, Astro.locals) : undefined;
 const EntryTemplate = ((entry &&
   themeTemplate(theme.meta.key, entry.type === "post" ? { kind: "single", type: "post", slug: entry.slug } : { kind: "page", slug: entry.slug })
     ?.component) ??
   theme.Entry) as ThemeComponent<EntryProps>;
 const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
-const releaseEntries = preview.state === "ok" ? (preview.releaseEntries ?? []) : [];
+const releaseEntries = preview.state === "ok" ? await Promise.all((preview.releaseEntries ?? []).map((item) => withGlobals(item, Astro.locals))) : [];
 const templateFor = (item: EntryProps["entry"]) =>
   themeTemplate(theme.meta.key, item.type === "post" ? { kind: "single", type: "post", slug: item.slug } : { kind: "page", slug: item.slug })
     ?.component ?? theme.Entry;
@@ -30,9 +44,9 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
     <title slot="head">{entry.title}</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
-    {releaseEntries.map((item) => {
+    {releaseEntries.map((item, index) => {
       const ItemTemplate = templateFor(item);
-      return <ItemTemplate entry={item} langs={langs} settings={settings} />;
+      return <ItemTemplate entry={{ ...item, body: withEntrySectionKeys(item.body, index + 1) }} langs={langs} settings={settings} />;
     })}
   </ThemeLayout>
 ) : entry ? (
@@ -40,6 +54,7 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
     <title slot="head">{entry.title}</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
     <EntryTemplate entry={entry} langs={langs} settings={settings} />
+    {live && <LiveEdit />}
   </ThemeLayout>
 ) : preview.state === "expired" ? (
   <ThemeLayout lang={lang} langs={langs} settings={settings}>
@@ -48,6 +63,24 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
     <main>
       <h1>This preview link has expired</h1>
       <p>Ask the person who shared it for a new link.</p>
+    </main>
+  </ThemeLayout>
+) : preview.state === "signed-out" ? (
+  <ThemeLayout lang={lang} langs={langs} settings={settings}>
+    <title slot="head">Sign in to see this preview</title>
+    <meta slot="head" name="robots" content="noindex, nofollow" />
+    <main>
+      <h1>Sign in to see this preview</h1>
+      <p>Your session has ended. Sign in to the admin again to see your changes here.</p>
+    </main>
+  </ThemeLayout>
+) : preview.state === "forbidden" ? (
+  <ThemeLayout lang={lang} langs={langs} settings={settings}>
+    <title slot="head">You can no longer preview this entry</title>
+    <meta slot="head" name="robots" content="noindex, nofollow" />
+    <main>
+      <h1>You can no longer preview this entry</h1>
+      <p>Your account no longer has the right to edit it. Close the preview, or ask an administrator for access.</p>
     </main>
   </ThemeLayout>
 ) : (

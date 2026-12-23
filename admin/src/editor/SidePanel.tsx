@@ -31,14 +31,32 @@ function subscribeLayout(onChange: () => void) {
   return () => media.removeEventListener('change', onChange);
 }
 
+// The sheet closes on Escape. The desktop panel closes only from its button,
+// and lets Escape go on: otherwise Base UI takes every Escape on the page and
+// stops it before the window, where focus mode and the live preview's
+// selection listen for it.
+export function panelOpenChange(phone: boolean, onClose: () => void) {
+  return (next: boolean, details: { cancel: () => void; allowPropagation: () => void }) => {
+    if (phone) {
+      if (!next) onClose();
+      return;
+    }
+    details.cancel();
+    details.allowPropagation();
+  };
+}
+
 // The right panel on a desktop, a full-screen sheet on a phone. Publishing
 // lives in the top bar; outline and content analysis sit under SEO, revisions
 // under History, review threads under Comments, translations under Language.
 export function SidePanel({
   entry,
+  readOnly,
+  statusReadOnly,
   tab,
   onTab,
   open,
+  focusMode = false,
   sheet,
   onClose,
   title,
@@ -56,9 +74,14 @@ export function SidePanel({
   pickedCover,
 }: {
   entry: Entry;
+  readOnly: boolean;
+  // Whether the translation status is locked too: it stays open on a scheduled
+  // entry the user may edit but not publish.
+  statusReadOnly: boolean;
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
   open: boolean;
+  focusMode?: boolean;
   sheet: boolean;
   onClose: () => void;
   title: string;
@@ -77,37 +100,40 @@ export function SidePanel({
 }) {
   const phone = useSyncExternalStore(subscribeLayout, phoneLayout, serverLayout);
   const host = useRef<HTMLDivElement>(null);
+  const tabs = focusMode ? TABS.filter((item) => item.value === 'comments') : TABS;
   return (
     <>
       <div ref={host} className="ed-side-host" />
       <BaseDialog.Root open={phone ? sheet : open} modal={phone} disablePointerDismissal={!phone}
-        onOpenChange={(next) => { if (phone && !next) onClose(); }}>
+        onOpenChange={panelOpenChange(phone, onClose)}>
         <BaseDialog.Portal container={host} keepMounted className="ed-side-host">
           <BaseDialog.Popup render={<aside />} className="ed-side" aria-label="Entry details"
             role={phone ? 'dialog' : 'complementary'} aria-modal={phone || undefined} data-sheet={(phone && sheet) || undefined}
             initialFocus={phone} finalFocus={phone} onSubmit={(event) => event.stopPropagation()}>
             <div className="ed-side-tabs">
-              <Tabs label="Panels" variant="panel" tabs={TABS} value={tab} onValueChange={(v) => isTab(v) && onTab(v)}>
+              <Tabs label="Panels" variant="panel" tabs={tabs} value={tab} onValueChange={(v) => isTab(v) && onTab(v)}>
                 <IconButton label="Close panel" className="ed-side-close" onClick={onClose}>
                   <PanelRight size={16} aria-hidden className="ed-desk" />
                   <X size={18} aria-hidden className="ed-phone" />
                 </IconButton>
                 <div className="ed-side-body">
                   <TabPanel value="seo">
-                    <SeoPanel entry={entry} defaultTitle={title} pickedCover={pickedCover} />
+                    <fieldset className="ed-lock" disabled={readOnly}>
+                      <SeoPanel entry={entry} readOnly={readOnly} defaultTitle={title} pickedCover={pickedCover} />
+                    </fieldset>
                     <div className="ed-side-extra">
                       <OutlinePanel headings={outline} onSelect={onOutlineSelect} />
                       <AnalysisPanel />
                     </div>
                   </TabPanel>
                   <TabPanel value="history">
-                    <RevisionsPanel entry={entry} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
+                    <RevisionsPanel entry={entry} readOnly={readOnly} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
                   </TabPanel>
                   <TabPanel value="comments">
                     <CommentsPanel entryId={entry.id} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
                   </TabPanel>
                   <TabPanel value="language">
-                    <LanguagePanel entry={entry} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
+                    <LanguagePanel entry={entry} readOnly={statusReadOnly} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
                   </TabPanel>
                 </div>
               </Tabs>

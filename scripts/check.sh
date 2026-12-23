@@ -32,18 +32,27 @@ fi
 (
   cd web
   bun install --frozen-lockfile >/dev/null
+  bun audit --audit-level=high
   ../scripts/gen-api-types.sh --check
-  bunx tsc --noEmit -p tsconfig.json
+  bun check --no-script -p tsconfig.json
   bunx astro check
   if ls src/**/*.test.ts >/dev/null 2>&1 || find src -name '*.test.ts' | grep -q .; then bun test; fi
 )
 (
   cd admin
   bun install --frozen-lockfile >/dev/null
+  bun audit --audit-level=high
   bun run typecheck
   bun run build >/dev/null
   bun test --isolate
 )
+# Bun's built-in linter on the files this branch changed, reported but not yet
+# enforced: main still has warnings that must be fixed or turned off first.
+if [ -z "${GITHUB_ACTIONS:-}" ] && base=$(git merge-base HEAD origin/main 2>/dev/null); then
+  for d in admin web; do
+    (cd "$d" && bun lint --changed="$base") || echo "check: bun lint found problems in $d (not enforced yet)"
+  done
+fi
 scripts/react-doctor.sh
 scripts/ts-suppressions.sh
 scripts/ts-casts.sh
