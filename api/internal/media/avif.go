@@ -53,22 +53,26 @@ func checkAVIF(data []byte) error {
 // avifHasMetadata reports whether an item information box declares embedded
 // metadata. Exif is a typed item; XMP and other out-of-band data are MIME
 // items, so every MIME item is refused rather than trying to judge its bytes.
-// A damaged box is malformed, because the entries after it cannot be read.
+// A damaged box is malformed, because the entries after it cannot be read, and
+// so is a file without exactly one item table.
 func avifHasMetadata(children []byte) (has bool, malformed bool) {
 	boxes, ok := wholeISOBoxes(children)
 	if !ok {
 		return false, true
 	}
+	tables := 0
 	for _, box := range boxes {
 		if box.kind != "iinf" {
 			continue
 		}
-		has, malformed = iinfHasMetadata(box.payload)
-		if has || malformed {
-			return has, malformed
+		tables++
+		tableHas, malformed := iinfHasMetadata(box.payload)
+		if malformed {
+			return false, true
 		}
+		has = has || tableHas
 	}
-	return false, false
+	return has, tables != 1
 }
 
 func iinfHasMetadata(data []byte) (has bool, malformed bool) {
