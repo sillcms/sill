@@ -39,6 +39,18 @@ export const commentDrafts = {
     if (!e || (!e.thread && e.replies.size === 0)) return null;
     return { ...(e.thread && { thread: e.thread }), replies: Object.fromEntries(e.replies) };
   },
+  // Whether text typed here now differs from what drafts would put in the same box.
+  typedOver(entryId: string, drafts: CommentDrafts): boolean {
+    const e = entries.get(entryId);
+    if (!e) return false;
+    if (drafts.thread && e.thread && e.thread.body !== drafts.thread.body) return true;
+    return Object.entries(drafts.replies).some(([id, body]) => e.replies.has(id) && e.replies.get(id) !== body);
+  },
+  // drafts with the text typed here now in place of theirs.
+  keepTyped(entryId: string, drafts: CommentDrafts): CommentDrafts {
+    const typed = commentDrafts.snapshot(entryId);
+    return typed ? { ...drafts, ...typed, replies: { ...drafts.replies, ...typed.replies } } : drafts;
+  },
   // Puts kept text back; mounted reply boxes pick it up through the epoch.
   restore(entryId: string, drafts: CommentDrafts) {
     const e = of(entryId);

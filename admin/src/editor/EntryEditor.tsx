@@ -929,6 +929,7 @@ export function EntryEditor({
               <RestoreDraftNotice
                 userId={session.data.id}
                 entry={entry}
+                form={form}
                 onRestore={(changes, comments) => {
                   applyRestore(form, changes);
                   if (changes.body) setRestoredBody(changes.body);

@@ -15,6 +15,8 @@ import { SlotContext } from '../shell/Shell';
 import { capabilitiesFor, editsOwnPublished, withoutPublishing } from '../test-capabilities';
 import { SAVE_REFUSED } from '../entry-save';
 import { EntryEditor } from './EntryEditor';
+import { saveDraft } from './draft-store';
+import { formValues } from './form';
 import { newToken } from './liveEditProtocol';
 import { sectionStylesQuery } from './section-styles';
 import { sectionType, setSectionKeySource } from './sections';
@@ -1149,4 +1151,23 @@ test('a publisher edits a scheduled entry as before', async () => {
   } finally {
     await page.unmount();
   }
+});
+
+test('Restore in the editor asks before it replaces a title typed since signing in', async () => {
+  phone(false);
+  const base = formValues(entry);
+  saveDraft(localStorage, me.id, entry.id, { base, baseVersion: 1, values: { ...base, title: 'Kept title' } });
+  const { host, unmount } = await mount();
+  const button = (name: string) => {
+    const found = [...host.querySelectorAll<HTMLButtonElement>('.ed-kept button')].find((b) => b.textContent === name);
+    if (!found) throw new Error(`no ${name}`);
+    return found;
+  };
+  await setTitle('Typed since');
+  await click(button('Restore'));
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Typed since');
+  expect(document.activeElement).toBe(button('Restore, keep the newer Title'));
+  await click(button('Restore and replace the newer'));
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Kept title');
+  await unmount();
 });

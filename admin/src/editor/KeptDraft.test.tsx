@@ -5,7 +5,8 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useForm } from 'react-hook-form';
 import type { Entry } from '../entries';
-import { clearAllDrafts, saveDraft } from './draft-store';
+import { type CommentDrafts, commentDrafts } from './comment-drafts';
+import { clearAllDrafts, type DraftInput, saveDraft } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 import { applyRestore, RestoreDraftNotice } from './KeptDraft';
 
@@ -32,25 +33,40 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
   clearAllDrafts(localStorage);
+  commentDrafts.clearAll();
 });
 
-async function mount() {
+async function mount(extra: Partial<DraftInput> = {}) {
   // Kept at version 1: only the title changed.
   const base = formValues(entry);
-  saveDraft(localStorage, 'u1', 'e1', { base, baseVersion: 1, values: { ...base, title: 'My title' } });
+  saveDraft(localStorage, 'u1', 'e1', { base, baseVersion: 1, values: { ...base, title: 'My title' }, ...extra });
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   let setEntry: (e: Entry) => void = () => {};
   let values: () => EntryFormValues = () => base;
-  let edit: (slug: string) => void = () => {};
+  let edit: (change: { title?: string; slug?: string }) => void = () => {};
+  let comments: CommentDrafts | null = null;
   function Harness() {
     const [current, set] = useState(entry);
     setEntry = set;
     const form = useForm<EntryFormValues>({ defaultValues: formValues(entry) });
     values = form.getValues;
-    edit = (slug) => form.setValue('slug', slug, { shouldDirty: true });
-    return <RestoreDraftNotice userId="u1" entry={current} onRestore={(changes) => applyRestore(form, changes)} />;
+    edit = (change) => {
+      if (change.title !== undefined) form.setValue('title', change.title, { shouldDirty: true });
+      if (change.slug !== undefined) form.setValue('slug', change.slug, { shouldDirty: true });
+    };
+    return (
+      <RestoreDraftNotice
+        userId="u1"
+        entry={current}
+        form={form}
+        onRestore={(changes, restored) => {
+          applyRestore(form, changes);
+          comments = restored;
+        }}
+      />
+    );
   }
   await act(async () => root.render(<Harness />));
   cleanups.push(async () => {
@@ -58,14 +74,14 @@ async function mount() {
     host.remove();
   });
   const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name);
-  return { host, button, values, setEntry: (e: Entry) => act(async () => setEntry(e)), edit: (s: string) => act(async () => edit(s)) };
+  return { host, button, values, setEntry: (e: Entry) => act(async () => setEntry(e)), edit: (c: { title?: string; slug?: string }) => act(async () => edit(c)), comments: () => comments };
 }
 
 test('a restore keeps what changed while the notice was open: a newer saved body and the editor\'s own edits', async () => {
   const m = await mount();
   // Someone saves a new body, and the editor types a slug, before Restore.
   await m.setEntry({ ...entry, version: 2, body: [block('n')] });
-  await m.edit('my-slug');
+  await m.edit({ slug: 'my-slug' });
   await act(async () => m.button('Restore')?.click());
   expect(m.values().title).toBe('My title');
   expect(m.values().slug).toBe('my-slug');
@@ -81,4 +97,59 @@ test('a newer saved title arriving while the notice is open becomes a conflict a
   await act(async () => m.button('Restore, keep the newer Title')?.click());
   // Keeping the newer title restores nothing over it.
   expect(m.values().title).toBe('Winter menu');
+});
+
+const press = (m: Awaited<ReturnType<typeof mount>>, name: string) =>
+  act(async () => {
+    const b = m.button(name);
+    if (!b) throw new Error(`no ${name} in ${m.host.textContent}`);
+    b.click();
+  });
+
+test('Restore asks before replacing a title typed while the notice was open, and keeps it when declined', async () => {
+  const m = await mount({ values: { ...formValues(entry), title: 'My title', slug: 'my-slug' } });
+  await m.edit({ title: 'Typed since' });
+  await press(m, 'Restore');
+  expect(m.values().title).toBe('Typed since');
+  expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('newer changes to Title');
+  await press(m, 'Restore, keep the newer Title');
+  expect(m.values()).toMatchObject({ title: 'Typed since', slug: 'my-slug' });
+  expect(m.host.textContent).toBe('');
+});
+
+test('a title typed while the notice was open is replaced once that is chosen', async () => {
+  const m = await mount();
+  await m.edit({ title: 'Typed since' });
+  await press(m, 'Restore');
+  await press(m, 'Restore and replace the newer');
+  expect(m.values().title).toBe('My title');
+});
+
+test('a field typed after the question is asked about too', async () => {
+  const m = await mount({ values: { ...formValues(entry), title: 'My title', slug: 'my-slug' } });
+  await m.edit({ title: 'Typed since' });
+  await press(m, 'Restore');
+  await m.edit({ slug: 'typed-slug' });
+  await press(m, 'Restore and replace the newer');
+  expect(m.values()).toMatchObject({ title: 'Typed since', slug: 'typed-slug' });
+  await press(m, 'Restore, keep the newer Title, Slug');
+  expect(m.values()).toMatchObject({ title: 'Typed since', slug: 'typed-slug' });
+});
+
+test('a translation status picked and saved while the notice was open is asked about', async () => {
+  const m = await mount({ values: { ...formValues(entry), translation_status: 'in_progress' } });
+  // The save stores the status and empties the field.
+  await m.setEntry({ ...entry, version: 2, translation_status: 'needs_review' });
+  await press(m, 'Restore');
+  expect(m.values().translation_status).toBe('');
+  expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Translation status');
+});
+
+test('a reply typed while the notice was open is kept, with the other kept replies restored', async () => {
+  const m = await mount({ values: formValues(entry), comments: { replies: { t1: 'Kept one', t2: 'Kept two' } } });
+  commentDrafts.setReply('e1', 't1', 'Typed since');
+  await press(m, 'Restore');
+  expect(m.comments()).toBeNull();
+  await press(m, 'Restore, keep the newer Comment text');
+  expect(m.comments()).toEqual({ replies: { t1: 'Typed since', t2: 'Kept two' } });
 });

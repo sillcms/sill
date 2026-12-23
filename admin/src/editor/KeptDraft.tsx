@@ -3,8 +3,8 @@ import type { UseFormReturn } from 'react-hook-form';
 import type { Entry } from '../entries';
 import { useSessionState } from '../SessionDialogs';
 import { Button } from '../ui/Button';
-import { commentDrafts } from './comment-drafts';
-import { browserStorage, type DraftInput, planRestore, readDraft, removeDraft, saveDraft } from './draft-store';
+import { type CommentDrafts, commentDrafts } from './comment-drafts';
+import { browserStorage, type DraftInput, planRestore, readDraft, removeDraft, saveDraft, typedSince, withoutFields } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 
 export type Unsaved = { base: EntryFormValues; baseVersion: number | undefined; values: EntryFormValues | null };
@@ -35,39 +35,56 @@ export function applyRestore(form: Pick<UseFormReturn<EntryFormValues>, 'getValu
   form.reset({ ...form.getValues(), ...changes }, { keepDefaultValues: true });
 }
 
+const COMMENTS = 'Comment text';
+
+// A saved translation status leaves the form empty, so the entry's own one
+// stands in for it; otherwise a status picked and autosaved here looks untouched.
+const current = (form: Pick<UseFormReturn<EntryFormValues>, 'getValues'>, entry: Entry): EntryFormValues => {
+  const values = form.getValues();
+  return { ...values, translation_status: values.translation_status || entry.translation_status };
+};
+
 // Offers the values kept by useKeepDraftOnSessionEnd when the editor opens
-// again, with a short list of what the editor changed. A field someone else
-// saved in the meantime is named, and replacing it takes its own button. The
-// plan follows the entry as it is now, revision included, and a restore hands
-// over only the changed fields, so whatever changed while the notice was open
-// stays.
+// again, with a short list of what the editor changed. A field that someone
+// else saved in the meantime is named up front. A field typed in here while the
+// notice is open is named once a restore is pressed, because naming it at the
+// first key would push the field away under the typing. Replacing either takes
+// its own button.
 export function RestoreDraftNotice({
   userId,
   entry,
+  form,
   onRestore,
 }: {
   userId: string;
   entry: Entry;
-  onRestore: (changes: Partial<EntryFormValues>, comments: ReturnType<typeof commentDrafts.snapshot>) => void;
+  form: Pick<UseFormReturn<EntryFormValues>, 'getValues'>;
+  onRestore: (changes: Partial<EntryFormValues>, comments: CommentDrafts | null) => void;
 }) {
   const [draft] = useState(() => readDraft(browserStorage(), userId, entry.id));
+  const [opened] = useState(() => current(form, entry));
   const kept = useMemo(() => (draft ? planRestore(formValues(entry), draft, entry.version) : null), [draft, entry]);
   const [open, setOpen] = useState(kept !== null);
+  const [asked, setAsked] = useState<string[]>([]);
   // Nothing worth offering: the kept copy has no use.
   useEffect(() => {
     if (!kept) removeDraft(browserStorage(), userId, entry.id);
   }, [kept, userId, entry.id]);
-  if (!kept || !open) return null;
+  if (!draft || !kept || !open) return null;
 
   const close = () => {
     removeDraft(browserStorage(), userId, entry.id);
     setOpen(false);
   };
-  const restore = (changes: Partial<EntryFormValues>) => {
-    onRestore(changes, kept.comments);
+  const named = [...new Set([...kept.conflicts, ...asked])];
+  const restore = (replace: boolean) => {
+    const typed = typedSince(opened, current(form, entry), kept.replaceNewer);
+    if (kept.comments && commentDrafts.typedOver(entry.id, kept.comments)) typed.push(COMMENTS);
+    if (typed.some((label) => !named.includes(label))) return setAsked(typed);
+    if (replace) onRestore(kept.replaceNewer, kept.comments);
+    else onRestore(withoutFields(kept.keepNewer, typed), kept.comments && commentDrafts.keepTyped(entry.id, kept.comments));
     close();
   };
-  const conflicted = kept.conflicts.length > 0;
   return (
     <section className="ed-kept" aria-labelledby="kept-title">
       <h2 id="kept-title">Restore your unsaved changes</h2>
@@ -77,26 +94,26 @@ export function RestoreDraftNotice({
           <li key={line}>{line}</li>
         ))}
       </ul>
-      {conflicted && (
-        <p role="alert">
-          Someone saved newer changes to {kept.conflicts.join(', ')} after you opened this entry. Restoring your version replaces them.
-        </p>
+      {named.length > 0 && (
+        <p role="alert">There are newer changes to {named.join(', ')}. Restoring your kept version replaces them.</p>
       )}
       <div className="ed-kept-actions">
         <Button size="sm" onClick={close}>
           Discard
         </Button>
-        {conflicted ? (
+        {named.length > 0 ? (
           <>
-            <Button size="sm" onClick={() => restore(kept.keepNewer)}>
-              Restore, keep the newer {kept.conflicts.join(', ')}
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => restore(kept.replaceNewer)}>
+            <Button size="sm" onClick={() => restore(true)}>
               Restore and replace the newer
+            </Button>
+            {/* Last, where Restore was: a double click must not replace anything.
+                Focus follows, since the pressed Restore is gone. */}
+            <Button size="sm" variant="primary" autoFocus={asked.length > 0} onClick={() => restore(false)}>
+              Restore, keep the newer {named.join(', ')}
             </Button>
           </>
         ) : (
-          <Button size="sm" variant="primary" onClick={() => restore(kept.replaceNewer)}>
+          <Button size="sm" variant="primary" onClick={() => restore(true)}>
             Restore
           </Button>
         )}

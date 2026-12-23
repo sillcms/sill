@@ -179,6 +179,18 @@ export type Restore = {
   comments: CommentDrafts | null;
 };
 
+// The fields of changes whose value in the form moved since the notice opened,
+// to something other than what the restore would put there.
+export function typedSince(opened: EntryFormValues, current: EntryFormValues, changes: Partial<EntryFormValues>): string[] {
+  return FIELDS.filter((f) => f in changes && !same(opened[f], current[f]) && !same(current[f], changes[f])).map((f) => LABEL[f]);
+}
+
+export function withoutFields(changes: Partial<EntryFormValues>, labels: string[]): Partial<EntryFormValues> {
+  const left = { ...changes };
+  for (const f of FIELDS) if (labels.includes(LABEL[f])) delete left[f];
+  return left;
+}
+
 // Compares the draft's base with the entry as saved now, at revision version.
 // Null when nothing is worth offering: no changed field and no comment text.
 export function planRestore(saved: EntryFormValues, draft: StoredDraft, version?: number): Restore | null {
