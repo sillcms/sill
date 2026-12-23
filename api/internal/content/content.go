@@ -1199,17 +1199,20 @@ func (in *Input) validate() error {
 			return err
 		}
 	}
+	// encoding/json readers match struct fields case-insensitively, so a
+	// differently cased spelling of a known key is still that key to them.
 	for _, key := range []string{"title", "description", "robots", "canonical", "og_image"} {
-		v, present := seo[key]
-		if !present {
-			continue
-		}
-		str, ok := v.(string)
-		if !ok {
-			return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
-		}
-		if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
-			return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+		for seoKey, v := range seo {
+			if !strings.EqualFold(seoKey, key) {
+				continue
+			}
+			str, ok := v.(string)
+			if !ok {
+				return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
+			}
+			if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
+				return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+			}
 		}
 	}
 	return nil
