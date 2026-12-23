@@ -129,16 +129,23 @@ export function readiness(release: Pick<Release, 'status' | 'entry_count' | 'rea
 
 type Who = HasEditOwn & { id: string };
 
+// Adding, re-pinning and removing entries of a scheduled release need the right
+// to publish them. Every entry a user without edit_any sees is their own, so
+// publish_own answers for it.
+export function mayChangeEntries(who: HasEditOwn, release: Pick<Release, 'status'>): boolean {
+  return can(who, 'entries:edit_own') && (release.status !== 'scheduled' || can(who, 'entries:publish_own'));
+}
+
 // Removing an entry: the release owner, a user who may edit any entry, or one
 // who may edit that entry. Every entry a user without edit_any sees is their own.
-export function mayRemove(who: Who, release: Pick<Release, 'owner_id'>, stage: string): boolean {
-  return release.owner_id === who.id || can(who, 'entries:edit_any') || mayEditOwn(who, stage);
+export function mayRemove(who: Who, release: Pick<Release, 'owner_id' | 'status'>, stage: string): boolean {
+  return mayChangeEntries(who, release) && (release.owner_id === who.id || can(who, 'entries:edit_any') || mayEditOwn(who, stage));
 }
 
 // Choosing the pinned or the latest version needs permission to edit the
 // entry in its current stage; owning the release is not enough.
-export function mayChooseVersion(who: HasEditOwn, stage: string): boolean {
-  return mayEditOwn(who, stage);
+export function mayChooseVersion(who: HasEditOwn, release: Pick<Release, 'status'>, stage: string): boolean {
+  return mayChangeEntries(who, release) && mayEditOwn(who, stage);
 }
 
 // Renaming and deleting: the owner, or a user who may edit any entry.

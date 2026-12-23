@@ -708,14 +708,17 @@ func (s *Store) CreateResetToken(ctx context.Context, email string) (string, Use
 	if err != nil {
 		return "", User{}, err
 	}
-	plaintext, err := issueResetToken(ctx, s.pool, u.ID)
+	plaintext, err := issueResetToken(ctx, s.pool, u.ID, u.Email)
 	if err != nil {
 		return "", User{}, err
 	}
 	return plaintext, u, nil
 }
 
-func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) (string, error) {
+// issueResetToken stores a new reset token for the user and returns it. The
+// caller read email before the lock and will mail the link there, so it returns
+// ErrNotFound when an email change has replaced that address since.
+func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID, email string) (string, error) {
 	plaintext, err := randomHex()
 	if err != nil {
 		return "", err
@@ -726,6 +729,13 @@ func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) 
 		// others: a password change or reset in flight removes it (revokeSignIns).
 		if err := holdSignIns(ctx, tx, userID, Credential{}); err != nil {
 			return err
+		}
+		var current bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND email = $2)`, userID, email).Scan(&current); err != nil {
+			return err
+		}
+		if !current {
+			return ErrNotFound
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
 			return err

@@ -213,6 +213,11 @@
   display: none;
 }
 
+/* A fieldset only to switch its controls off; it takes no part in layout. */
+.ed-lock {
+  display: contents;
+}
+
 .ed-fgrid {
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);

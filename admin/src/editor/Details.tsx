@@ -30,6 +30,7 @@ import { fileName, publishDateText } from './view';
 // cover. On a phone they fold into one row that opens them.
 export function Details({
   entry,
+  readOnly,
   slugHelp,
   onSlugEdit,
   onSchedule,
@@ -37,6 +38,7 @@ export function Details({
   onCoverPick,
 }: {
   entry: Entry;
+  readOnly: boolean;
   slugHelp: string;
   onSlugEdit: () => void;
   onSchedule: (() => void) | undefined;
@@ -67,97 +69,99 @@ export function Details({
         </span>
         <ChevronDown size={16} aria-hidden className="ed-chev" />
       </button>
-      <dl className="ed-fgrid" id="entry-details">
-        <dt>
-          <Link2 size={16} aria-hidden />
-          <label htmlFor="slug">Slug</label>
-        </dt>
-        <dd className="ed-dd-input" data-invalid={errors.slug ? '' : undefined}>
-          <input
-            id="slug"
-            className="ed-slug"
-            spellCheck={false}
-            {...register('slug', { onChange: onSlugEdit })}
-            aria-invalid={errors.slug ? true : undefined}
-            aria-describedby={`slug-help${errors.slug ? ' slug-error' : ''}`}
-          />
-          <span id="slug-help" className="visually-hidden">
-            {slugHelp}
-          </span>
-        </dd>
-
-        <dt>
-          <Calendar size={16} aria-hidden />
-          Publish date
-        </dt>
-        <dd>
-          {onSchedule ? (
-            <button type="button" className="ed-dd-button" onClick={onSchedule} aria-label={`${publishDateText(entry)}, change schedule`}>
-              <span className={entry.publish_at || entry.published_at ? undefined : 'ed-muted'}>{publishDateText(entry)}</span>
-            </button>
-          ) : (
-            <span className={entry.publish_at || entry.published_at ? undefined : 'ed-muted'}>{publishDateText(entry)}</span>
-          )}
-        </dd>
-
-        <dt>
-          <User size={16} aria-hidden />
-          Author
-        </dt>
-        <dd>
-          {entry.author ? (
-            <>
-              <Avatar name={entry.author.name} {...(entry.author.avatar_url && { src: entry.author.avatar_url })} />
-              <span>{entry.author.name}</span>
-            </>
-          ) : (
-            <span className="ed-muted">No author</span>
-          )}
-        </dd>
-
-        <dt>
-          <Folder size={16} aria-hidden />
-          Categories
-        </dt>
-        <dd>
-          <Terms entry={entry} taxonomy="category" canPick={canPickTags} />
-        </dd>
-
-        <dt>
-          <Tag size={16} aria-hidden />
-          Tags
-        </dt>
-        <dd>
-          <Terms entry={entry} taxonomy="tag" canPick={canPickTags} />
-        </dd>
-
-        <dt>
-          <ImageIcon size={16} aria-hidden />
-          Cover image
-        </dt>
-        <dd>
-          {shownCover ? (
-            <span className="ed-row ed-grow">
-              <img className="ed-cover-thumb" src={shownCover.url} alt="" />
-              <button type="button" className="ed-dd-button ed-grow" onClick={() => setPicking(true)} aria-label={`Cover: ${shownCover.name}, change`}>
-                {shownCover.name}
-              </button>
-              <button
-                type="button"
-                className="ed-x"
-                aria-label="Remove cover image"
-                onClick={() => setValue('cover_media_id', null, { shouldDirty: true })}
-              >
-                <X size={14} aria-hidden />
-              </button>
+      <fieldset className="ed-lock" disabled={readOnly}>
+        <dl className="ed-fgrid" id="entry-details">
+          <dt>
+            <Link2 size={16} aria-hidden />
+            <label htmlFor="slug">Slug</label>
+          </dt>
+          <dd className="ed-dd-input" data-invalid={errors.slug ? '' : undefined}>
+            <input
+              id="slug"
+              className="ed-slug"
+              spellCheck={false}
+              {...register('slug', { onChange: onSlugEdit })}
+              aria-invalid={errors.slug ? true : undefined}
+              aria-describedby={`slug-help${errors.slug ? ' slug-error' : ''}`}
+            />
+            <span id="slug-help" className="visually-hidden">
+              {slugHelp}
             </span>
-          ) : (
-            <button type="button" className="ed-dd-button ed-muted" onClick={() => setPicking(true)}>
-              Choose from media
-            </button>
-          )}
-        </dd>
-      </dl>
+          </dd>
+
+          <dt>
+            <Calendar size={16} aria-hidden />
+            Publish date
+          </dt>
+          <dd>
+            {onSchedule ? (
+              <button type="button" className="ed-dd-button" onClick={onSchedule} aria-label={`${publishDateText(entry)}, change schedule`}>
+                <span className={entry.publish_at || entry.published_at ? undefined : 'ed-muted'}>{publishDateText(entry)}</span>
+              </button>
+            ) : (
+              <span className={entry.publish_at || entry.published_at ? undefined : 'ed-muted'}>{publishDateText(entry)}</span>
+            )}
+          </dd>
+
+          <dt>
+            <User size={16} aria-hidden />
+            Author
+          </dt>
+          <dd>
+            {entry.author ? (
+              <>
+                <Avatar name={entry.author.name} {...(entry.author.avatar_url && { src: entry.author.avatar_url })} />
+                <span>{entry.author.name}</span>
+              </>
+            ) : (
+              <span className="ed-muted">No author</span>
+            )}
+          </dd>
+
+          <dt>
+            <Folder size={16} aria-hidden />
+            Categories
+          </dt>
+          <dd>
+            <Terms entry={entry} taxonomy="category" canPick={canPickTags} />
+          </dd>
+
+          <dt>
+            <Tag size={16} aria-hidden />
+            Tags
+          </dt>
+          <dd>
+            <Terms entry={entry} taxonomy="tag" canPick={canPickTags} />
+          </dd>
+
+          <dt>
+            <ImageIcon size={16} aria-hidden />
+            Cover image
+          </dt>
+          <dd>
+            {shownCover ? (
+              <span className="ed-row ed-grow">
+                <img className="ed-cover-thumb" src={shownCover.url} alt="" />
+                <button type="button" className="ed-dd-button ed-grow" onClick={() => setPicking(true)} aria-label={`Cover: ${shownCover.name}, change`}>
+                  {shownCover.name}
+                </button>
+                <button
+                  type="button"
+                  className="ed-x"
+                  aria-label="Remove cover image"
+                  onClick={() => setValue('cover_media_id', null, { shouldDirty: true })}
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="ed-dd-button ed-muted" onClick={() => setPicking(true)}>
+                Choose from media
+              </button>
+            )}
+          </dd>
+        </dl>
+      </fieldset>
       {errors.slug && (
         <p id="slug-error" className="ed-error" role="alert">
           Slug: {errors.slug.message}

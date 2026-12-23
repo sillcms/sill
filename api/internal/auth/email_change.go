@@ -82,8 +82,10 @@ func (s *Store) emailChangeSource(ctx context.Context, userID uuid.UUID) (string
 
 // RequestEmailChange replaces any pending change with one to newEmail. It
 // queues the confirmation link to the new address and a notice to the old
-// one. The caller must already have verified the current password.
-func (s *Store) RequestEmailChange(ctx context.Context, userID uuid.UUID, newEmail string) (EmailChange, error) {
+// one. The caller must already have verified the current password. It returns
+// ErrInvalidToken when via, the credential that asked, was revoked meanwhile, so
+// a request that overlaps a password reset leaves no change behind.
+func (s *Store) RequestEmailChange(ctx context.Context, userID uuid.UUID, via Credential, newEmail string) (EmailChange, error) {
 	newEmail = normalizeEmail(newEmail)
 	if addr, err := mail.ParseAddress(newEmail); err != nil || addr.Address != newEmail || len(newEmail) > 320 {
 		return EmailChange{}, ValidationError{Msg: "new_email must be a valid email address", Field: "new_email"}
@@ -96,6 +98,9 @@ func (s *Store) RequestEmailChange(ctx context.Context, userID uuid.UUID, newEma
 		return EmailChange{}, ValidationError{Msg: "new_email is already your email address", Field: "new_email"}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (EmailChange, error) {
+		if err := holdSignIns(ctx, tx, userID, via); err != nil {
+			return EmailChange{}, err
+		}
 		var taken bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)`, newEmail).Scan(&taken); err != nil {
 			return EmailChange{}, err
@@ -173,18 +178,29 @@ func (s *Store) CancelEmailChange(ctx context.Context, userID uuid.UUID) error {
 }
 
 // ConfirmEmailChange spends a confirmation link and moves the user to the new
-// address.
+// address. Reset links already mailed to the old address stop working.
 func (s *Store) ConfirmEmailChange(ctx context.Context, token string) (User, error) {
 	if !validHex64(token) {
 		return User{}, ErrInvalidEmailChangeToken
 	}
 	tokenHash := HashToken(token)
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (User, error) {
+		// The user's row is locked before the change's, the order revokeSignIns
+		// takes them in, so a confirmation racing a password reset cannot
+		// deadlock and then sees that the reset removed the change.
 		var userID uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT u.id FROM email_changes c JOIN users u ON u.id = c.user_id
+			WHERE c.token_hash = $1 FOR UPDATE OF u`, tokenHash[:]).Scan(&userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, ErrInvalidEmailChangeToken
+		}
+		if err != nil {
+			return User{}, err
+		}
 		var newEmail string
 		var expired bool
-		err := tx.QueryRow(ctx, `SELECT user_id, new_email, expires_at <= now() FROM email_changes
-			WHERE token_hash = $1 FOR UPDATE`, tokenHash[:]).Scan(&userID, &newEmail, &expired)
+		err = tx.QueryRow(ctx, `SELECT new_email, expires_at <= now() FROM email_changes
+			WHERE token_hash = $1 AND user_id = $2 FOR UPDATE`, tokenHash[:], userID).Scan(&newEmail, &expired)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, ErrInvalidEmailChangeToken
 		}
@@ -206,6 +222,9 @@ func (s *Store) ConfirmEmailChange(ctx context.Context, token string) (User, err
 			return User{}, err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM email_changes WHERE user_id = $1`, userID); err != nil {
+			return User{}, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
 			return User{}, err
 		}
 		return u, nil

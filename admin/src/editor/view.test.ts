@@ -4,6 +4,7 @@ import { ApiError } from '../api';
 import { StaleVersionError } from '../entry-save';
 import {
   CHANGED_ELSEWHERE,
+  canEditBody,
   canPickTags,
   canPublish,
   canSchedule,
@@ -141,6 +142,16 @@ describe('canPublish', () => {
     expect(canPublish(own, { id: 'u1', ...withoutPublishing('author') })).toBe(false);
     expect(canPublish(own, { id: 'u2', ...holder('editor') })).toBe(true);
   });
+});
+
+test('a scheduled entry is edited only by who may publish it', () => {
+  const scheduled = { author_id: 'u1', status: 'scheduled' as const };
+  const draft = { author_id: 'u1', status: 'draft' as const };
+  expect(canEditBody(scheduled, { id: 'u1', ...withoutPublishing('author') })).toBe(false);
+  expect(canEditBody(scheduled, { id: 'u2', ...withoutPublishing('editor') })).toBe(false);
+  expect(canEditBody(draft, { id: 'u1', ...withoutPublishing('author') })).toBe(true);
+  expect(canEditBody(scheduled, { id: 'u1', ...holder('author') })).toBe(true);
+  expect(canEditBody(scheduled, { id: 'u2', ...holder('editor') })).toBe(true);
 });
 
 describe('primaryAction', () => {

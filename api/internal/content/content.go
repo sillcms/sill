@@ -683,7 +683,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		return Entry{}, err
 	}
 	allowed := func(before Entry) bool {
-		return editor == nil || auth.CanEditEntry(editor, before.AuthorID, before.Status)
+		return editor == nil || auth.CanSaveEntry(editor, before.AuthorID, before.Status)
 	}
 	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
 		return e, err

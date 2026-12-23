@@ -223,3 +223,70 @@ func TestCreatingPreviewLinkFollowsTokenScopes(t *testing.T) {
 		t.Fatalf("edit-any token on someone else's entry: %d %s, want 403", status, raw)
 	}
 }
+
+// A share link shows every later edit, so it must not outlive its creator's
+// right to share the entry.
+func TestPreviewLinkEndsWithItsCreatorsAccess(t *testing.T) {
+	app, pool := testApp(t)
+	store := auth.NewStore(pool)
+	testdb.User(t, pool, "administrator")
+	tests := []struct {
+		name string
+		role auth.Role
+		end  func(creator, entry uuid.UUID) error
+		want int
+	}{
+		{"deactivated", auth.RoleEditor, func(creator, _ uuid.UUID) error {
+			_, err := store.DeactivateUser(t.Context(), creator)
+			return err
+		}, http.StatusNotFound},
+		{"deleted", auth.RoleEditor, func(creator, _ uuid.UUID) error { return store.DeleteUser(t.Context(), creator) }, http.StatusNotFound},
+		{"demoted", auth.RoleEditor, func(creator, _ uuid.UUID) error {
+			_, err := store.UpdateUserRole(t.Context(), creator, auth.RoleAuthor)
+			return err
+		}, http.StatusNotFound},
+		{"entry given to someone else", auth.RoleAuthor, func(_, entry uuid.UUID) error {
+			_, err := pool.Exec(t.Context(), `UPDATE entries SET author_id = $2 WHERE id = $1`, entry, testdb.User(t, pool, "author"))
+			return err
+		}, http.StatusNotFound},
+		{"publishing withdrawn from the entry's author", auth.RoleAuthor, func(creator, _ uuid.UUID) error {
+			_, err := pool.Exec(t.Context(), `UPDATE users SET can_publish = false WHERE id = $1`, creator)
+			return err
+		}, http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			creator := testdb.User(t, pool, string(tt.role))
+			token, _, err := store.CreateToken(t.Context(), creator, "test", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := token
+			if tt.role == auth.RoleEditor {
+				owner = tokenFor(t, pool, "author")
+			}
+			status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", owner,
+				map[string]any{"type": "post", "slug": "ends-" + uuid.NewString()[:8], "lang": "en", "title": "Unpublished"})
+			if status != http.StatusCreated {
+				t.Fatalf("create entry: %d %s", status, raw)
+			}
+			entry := decodeData[content.Entry](t, raw).ID
+			status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+entry.String()+"/preview-links", token, nil)
+			if status != http.StatusCreated {
+				t.Fatalf("create link: %d %s", status, raw)
+			}
+			open := func() (int, []byte) {
+				return apiRequest(t, app, http.MethodPost, "/api/public/v1/preview", "", map[string]any{"token": decodeData[previewLinkResponse](t, raw).Token})
+			}
+			if status, body := open(); status != http.StatusOK {
+				t.Fatalf("open before: %d %s, want 200", status, body)
+			}
+			if err := tt.end(creator, entry); err != nil {
+				t.Fatal(err)
+			}
+			if status, body := open(); status != tt.want {
+				t.Errorf("open after: %d %s, want %d", status, body, tt.want)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
+import { explainRefusal } from './entry-save';
 
 // version arrives with the autosave API (#22); until then it is absent.
 // terms_version arrives with Require approval (#364).
@@ -127,7 +128,12 @@ export function createEntry(input: EntryInput) {
 }
 
 export function restoreRevision(id: string, rev: string) {
-  return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then((r) => r.data);
+  return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then(
+    (r) => r.data,
+    (err: unknown) => {
+      throw explainRefusal(err);
+    },
+  );
 }
 
 // The server picks the copy's slug (<slug>-copy, -copy-2, …), copies a live

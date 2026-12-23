@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -57,5 +58,41 @@ func TestSetEntryTermsOnLiveEntryWaitsInDraft(t *testing.T) {
 	}
 	if tags := server.notifier.Tags(); len(tags) != 0 {
 		t.Fatalf("publish tags = %v, want none", tags)
+	}
+}
+
+// Changing a scheduled entry needs the right to publish it, since it goes live
+// without another check.
+func TestWriteToolsRefuseAScheduledEntryWithoutThePublishRight(t *testing.T) {
+	server := newMCPTestServer(t)
+	authorToken, author := createToken(t, server.auth, auth.RoleAuthor)
+	session := server.connect(t, authorToken)
+	slug := uniqueSlug("mcp-scheduled")
+	created := toolData[content.Entry](t, callTool(t, session, "create_entry", entryArguments(slug, "First title")))
+	id := created.ID.String()
+	update := entryArguments(slug, "Reviewed title")
+	update["id"] = id
+	if res := callTool(t, session, "update_entry", update); res.IsError {
+		t.Fatalf("update of a draft: %s", toolText(t, res))
+	}
+	var revision uuid.UUID
+	if err := server.pool.QueryRow(t.Context(), `SELECT id FROM entry_revisions WHERE entry_id = $1 LIMIT 1`, created.ID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Hour)
+	if _, err := server.entries.SetStatus(t.Context(), created.ID, "scheduled", &at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.pool.Exec(t.Context(), `UPDATE users SET can_publish = false WHERE id = $1`, author.ID); err != nil {
+		t.Fatal(err)
+	}
+	for tool, args := range map[string]map[string]any{
+		"update_entry":     update,
+		"restore_revision": {"entry_id": id, "revision_id": revision.String()},
+		"set_entry_terms":  {"id": id, "term_ids": []string{}},
+	} {
+		if res := callTool(t, session, tool, args); !res.IsError || toolText(t, res) != "forbidden" {
+			t.Errorf("%s on a scheduled entry = %v %q, want forbidden", tool, res.IsError, toolText(t, res))
+		}
 	}
 }

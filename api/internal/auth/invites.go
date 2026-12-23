@@ -194,15 +194,7 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 		tokenHash = h[:]
 	}
 	inv, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
-		// The share lock waits out a deactivation, demotion or delete in
-		// flight, so an invite cannot slip in after that revoked the inviter's
-		// invites or took away their role.
-		var active bool
-		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 AND deactivated_at IS NULL AND role = 'administrator' FOR SHARE`, inviter).Scan(&active)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Invite{}, ErrInvalidToken
-		}
-		if err != nil {
+		if err := holdInviter(ctx, tx, inviter); err != nil {
 			return Invite{}, err
 		}
 		var taken bool
@@ -243,6 +235,19 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 	return inv, InviteLink(s.AdminURL, token), nil
 }
 
+// holdInviter locks inviter's row until tx ends, or returns ErrInvalidToken
+// when they are no longer an active administrator. The share lock waits out a
+// deactivation, demotion or delete in flight, so a link cannot be issued after
+// that revoked the inviter's invites or took away their role.
+func holdInviter(ctx context.Context, tx pgx.Tx, inviter uuid.UUID) error {
+	var active bool
+	err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 AND deactivated_at IS NULL AND role = 'administrator' FOR SHARE`, inviter).Scan(&active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidToken
+	}
+	return err
+}
+
 // ListInvites returns invites of status newest first (every invite when status
 // is empty), how many match in all, and the tab counts: active users and
 // pending invites. Any other non-empty status is a ValidationError.
@@ -277,8 +282,9 @@ func (s *Store) ListInvites(ctx context.Context, limit, offset int, status strin
 
 // ResendInvite replaces the invite's link with one the mail job emails, and
 // gives it a new expiry of days (7 when nil). The previous link stops working
-// at once. It returns ErrInviteClosed for a used or revoked invite.
-func (s *Store) ResendInvite(ctx context.Context, id uuid.UUID, days *int) (Invite, error) {
+// at once, and renewer becomes the inviter. It returns ErrInviteClosed for a
+// used or revoked invite.
+func (s *Store) ResendInvite(ctx context.Context, renewer, id uuid.UUID, days *int) (Invite, error) {
 	n, err := inviteDays(days)
 	if err != nil {
 		return Invite{}, err
@@ -287,7 +293,7 @@ func (s *Store) ResendInvite(ctx context.Context, id uuid.UUID, days *int) (Invi
 		return Invite{}, ErrEmailDeliveryUnavailable
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
-		gen, err := reopenInvite(ctx, tx, id, nil, n, "queued")
+		gen, err := reopenInvite(ctx, tx, renewer, id, nil, n, "queued")
 		if err != nil {
 			return Invite{}, err
 		}
@@ -300,8 +306,9 @@ func (s *Store) ResendInvite(ctx context.Context, id uuid.UUID, days *int) (Invi
 
 // NewInviteLink replaces the invite's link with a new one that is returned
 // instead of emailed, with a new expiry of days (7 when nil). The previous
-// link stops working, and a resend still waiting in the queue sends nothing.
-func (s *Store) NewInviteLink(ctx context.Context, id uuid.UUID, days *int) (Invite, string, error) {
+// link stops working, a resend still waiting in the queue sends nothing, and
+// renewer becomes the inviter.
+func (s *Store) NewInviteLink(ctx context.Context, renewer, id uuid.UUID, days *int) (Invite, string, error) {
 	n, err := inviteDays(days)
 	if err != nil {
 		return Invite{}, "", err
@@ -312,7 +319,7 @@ func (s *Store) NewInviteLink(ctx context.Context, id uuid.UUID, days *int) (Inv
 	}
 	hash := HashToken(token)
 	inv, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
-		if _, err := reopenInvite(ctx, tx, id, hash[:], n, "not_sent"); err != nil {
+		if _, err := reopenInvite(ctx, tx, renewer, id, hash[:], n, "not_sent"); err != nil {
 			return Invite{}, err
 		}
 		return scanInvite(tx.QueryRow(ctx, `SELECT `+inviteCols+inviteFrom+` WHERE i.id = $1`, id))
@@ -324,15 +331,19 @@ func (s *Store) NewInviteLink(ctx context.Context, id uuid.UUID, days *int) (Inv
 }
 
 // reopenInvite replaces the token hash, expiry and email status of an invite
-// that is neither used nor revoked, and returns its new email generation. A
+// that is neither used nor revoked, makes renewer its inviter so the link ends
+// with the person who holds it, and returns its new email generation. A
 // nil hash leaves the invite without a live link until the mail job issues
 // one. The new generation retires every mail job queued before it, so a slow
 // old job can neither send nor mark the invite failed.
-func reopenInvite(ctx context.Context, tx pgx.Tx, id uuid.UUID, hash []byte, days int, emailStatus string) (int64, error) {
+func reopenInvite(ctx context.Context, tx pgx.Tx, renewer, id uuid.UUID, hash []byte, days int, emailStatus string) (int64, error) {
+	if err := holdInviter(ctx, tx, renewer); err != nil {
+		return 0, err
+	}
 	var gen int64
 	err := tx.QueryRow(ctx, `UPDATE user_invites SET token_hash = $2, expires_at = now() + make_interval(days => $3),
-		email_status = $4, email_generation = email_generation + 1, renewal_requested_at = NULL
-		WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING email_generation`, id, hash, days, emailStatus).Scan(&gen)
+		email_status = $4, invited_by = $5, email_generation = email_generation + 1, renewal_requested_at = NULL
+		WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING email_generation`, id, hash, days, emailStatus, renewer).Scan(&gen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, closedOrMissing(ctx, tx, id)
 	}

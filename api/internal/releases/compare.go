@@ -147,7 +147,7 @@ func (s *Store) notInRelease(ctx context.Context, entryID uuid.UUID, u *auth.Use
 // re-pins the entry to its latest version. "pinned" keeps the pinned content
 // and accepts the entry's changes since: the release then publishes the pin,
 // and the newer working draft stays as the entry's working draft. u must be
-// able to edit the entry.
+// able to edit the entry, and to publish it when the release is scheduled.
 func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use string, u *auth.User) (Release, error) {
 	if use != "latest" && use != "pinned" {
 		return Release{}, ValidationError{Msg: `use must be "latest" or "pinned"`, Field: "use"}
@@ -176,7 +176,7 @@ func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use strin
 		if err != nil {
 			return err
 		}
-		if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+		if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) || !mayChangeMember(u, status, entry.AuthorID) {
 			return content.ErrForbidden
 		}
 		var termsVersion int
@@ -229,7 +229,7 @@ func (s *Store) CheckPreview(ctx context.Context, releaseID uuid.UUID, u *auth.U
 			return err
 		}
 		n++
-		if !mayPreview(u, authorID, status) {
+		if !auth.CanPreviewEntry(u, authorID, status) {
 			return content.ErrForbidden
 		}
 	}
@@ -242,40 +242,14 @@ func (s *Store) CheckPreview(ctx context.Context, releaseID uuid.UUID, u *auth.U
 	return nil
 }
 
-// mayPreview is the rule for sharing one entry: u can publish it, or is its
-// author and can edit it.
-func mayPreview(u *auth.User, authorID *uuid.UUID, status string) bool {
-	isAuthor := u != nil && authorID != nil && *authorID == u.ID
-	return auth.CanPublishEntry(u, authorID) || (isAuthor && auth.CanEditEntry(u, authorID, status))
-}
-
-// linkCreator loads the user a release link was made by, as they are now. It
-// returns nil when they are gone or deactivated.
-func (s *Store) linkCreator(ctx context.Context, id uuid.UUID) (*auth.User, error) {
-	var role string
-	var withdrawn bool
-	err := s.pool.QueryRow(ctx, `SELECT role, NOT can_publish FROM users WHERE id = $1 AND deactivated_at IS NULL`, id).Scan(&role, &withdrawn)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &auth.User{ID: id, Role: auth.Role(role), PublishingWithdrawn: withdrawn}, nil
-}
-
 // PreviewEntries returns every entry in the release as it will look once the
 // release is published: the pinned content over the entry. Only entries that
 // creator, the user whose link this is, may still preview as they are now are
 // returned, so an entry added to the release later and out of their reach stays
-// out. It returns none when creator is nil or no longer exists.
-func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator *uuid.UUID) ([]content.Entry, error) {
+// out. It returns none when creator is nil.
+func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator *auth.User) ([]content.Entry, error) {
 	if creator == nil {
 		return nil, nil
-	}
-	u, err := s.linkCreator(ctx, *creator)
-	if err != nil || u == nil {
-		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt
 		FROM release_entries re WHERE re.release_id = $1 ORDER BY re.added_at, re.entry_id`, releaseID)
@@ -308,7 +282,7 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 		if err != nil {
 			return nil, err
 		}
-		if e.Status == "trash" || !mayPreview(u, e.AuthorID, e.Status) {
+		if e.Status == "trash" || !auth.CanPreviewEntry(creator, e.AuthorID, e.Status) {
 			continue
 		}
 		e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt = p.title, p.slug, p.body, p.seo, p.cover, p.excerpt

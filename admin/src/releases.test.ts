@@ -2,15 +2,15 @@
 import { describe, expect, test } from 'bun:test';
 import { canAddToRelease } from './editor/view';
 import { NameSchema } from './release-ui';
-import { fetchReleases, inTab, mayChooseVersion, mayManage, mayRemove, readiness, type Release, tabCount } from './releases';
-import { holder } from './test-capabilities';
+import { fetchReleases, inTab, mayChangeEntries, mayChooseVersion, mayManage, mayRemove, readiness, type Release, tabCount } from './releases';
+import { holder, withoutPublishing } from './test-capabilities';
 
 const ME = 'me';
 const as = (role: string) => ({ ...holder(role), id: ME });
 
 describe('mayRemove and mayManage', () => {
-  const mine = { owner_id: ME };
-  const theirs = { owner_id: 'someone' };
+  const mine = { owner_id: ME, status: 'open' as const };
+  const theirs = { owner_id: 'someone', status: 'open' as const };
   test('the owner and an editor may remove any entry; an author an entry they may still edit', () => {
     expect(mayRemove(as('contributor'), mine, 'published')).toBe(true);
     expect(mayRemove(as('editor'), theirs, 'published')).toBe(true);
@@ -20,9 +20,21 @@ describe('mayRemove and mayManage', () => {
   });
   test('owning the release does not let a contributor choose the version of a published entry', () => {
     expect(mayRemove(as('contributor'), mine, 'published')).toBe(true);
-    expect(mayChooseVersion(as('contributor'), 'published')).toBe(false);
-    expect(mayChooseVersion(as('contributor'), 'draft')).toBe(true);
-    expect(mayChooseVersion(as('editor'), 'published')).toBe(true);
+    expect(mayChooseVersion(as('contributor'), mine, 'published')).toBe(false);
+    expect(mayChooseVersion(as('contributor'), mine, 'draft')).toBe(true);
+    expect(mayChooseVersion(as('editor'), mine, 'published')).toBe(true);
+  });
+  test('a scheduled release is changed only by who may publish its entries', () => {
+    const scheduled = { owner_id: ME, status: 'scheduled' as const };
+    for (const who of [as('contributor'), { ...withoutPublishing('author'), id: ME }, { ...withoutPublishing('editor'), id: ME }]) {
+      expect(mayChangeEntries(who, scheduled)).toBe(false);
+      expect(mayRemove(who, scheduled, 'draft')).toBe(false);
+      expect(mayChooseVersion(who, scheduled, 'draft')).toBe(false);
+      expect(mayChangeEntries(who, mine)).toBe(true);
+    }
+    expect(mayChangeEntries(as('author'), scheduled)).toBe(true);
+    expect(mayRemove(as('author'), scheduled, 'draft')).toBe(true);
+    expect(mayChooseVersion(as('editor'), scheduled, 'published')).toBe(true);
   });
   test('only the owner or an editor may rename or delete', () => {
     expect(mayManage(as('author'), mine)).toBe(true);
