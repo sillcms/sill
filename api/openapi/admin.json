@@ -12528,6 +12528,9 @@
           "schema": {
             "type": "integer"
           }
+        },
+        {
+          "$ref": "#/components/parameters/Offset"
         }
       ],
       "responses": {

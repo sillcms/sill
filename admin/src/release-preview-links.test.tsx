@@ -42,7 +42,10 @@ async function show(me: Profile, links: PreviewLink[]) {
       const url = String(input instanceof Request ? input.url : input);
       calls.push(`${init?.method ?? 'GET'} ${url}`);
       if (init?.method === 'DELETE') current = current.map((l) => (url.endsWith(l.id) ? { ...l, status: 'revoked' } : l));
-      return Response.json({ data: init?.method === 'DELETE' ? current[0] : current });
+      const paging = new URL(url, 'https://admin.test').searchParams;
+      const offset = Number(paging.get('offset') ?? 0);
+      const limit = Number(paging.get('limit') ?? current.length);
+      return Response.json({ data: init?.method === 'DELETE' ? current[0] : current.slice(offset, offset + limit) });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -63,6 +66,29 @@ async function until(done: () => boolean) {
   for (let i = 0; i < 100 && !done(); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
   expect(done()).toBe(true);
 }
+
+test('a link row and its confirmation name the link by its stable id', async () => {
+  await show(profile('editor'), [link('l1', 'active')]);
+  expect(document.querySelector('.plink-row')?.textContent).toContain('l1');
+  await press('Turn off…');
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('l1');
+});
+
+test('a full first page offers the next page, whose links can be turned off', async () => {
+  const many = Array.from({ length: 101 }, (_, i) => link(`l${i + 1}`, 'active'));
+  const calls = await show(profile('editor'), many);
+  expect(document.querySelectorAll('.plink-row')).toHaveLength(100);
+  expect(document.body.textContent).not.toContain('l101');
+  expect(button('Show more')).toBeDefined();
+  await press('Show more');
+  await until(() => document.body.textContent?.includes('l101') ?? false);
+  expect(calls).toContain('GET /api/v1/admin/releases/r1/preview-links?limit=100&offset=100');
+  const row = [...document.querySelectorAll('.plink-row')].find((r) => r.textContent?.includes('l101'));
+  expect(row?.textContent).toContain('l101');
+  await act(async () => row?.querySelector('button')?.click());
+  await press('Turn off');
+  await until(() => calls.includes('DELETE /api/v1/admin/releases/r1/preview-links/l101'));
+});
 
 test('turning a release link off asks first, then shows it off', async () => {
   const calls = await show(profile('editor'), [link('l1', 'active')]);

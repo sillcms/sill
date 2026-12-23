@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { useId, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -103,7 +103,14 @@ export function StatusBadge({ status }: { status: ReleaseStatus }) {
 // link; anyone else the links they made.
 export function ReleasePreviewLinksDialog({ release, onClose }: { release: Release; onClose: () => void }) {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const links = useQuery(releasePreviewLinksQuery(release.id));
+  const pages = useInfiniteQuery(releasePreviewLinksQuery(release.id));
+  const links = {
+    data: pages.data?.pages.flat(),
+    isError: pages.isError,
+    refetch: async () => {
+      await pages.refetch();
+    },
+  };
   return (
     <Dialog
       open
@@ -119,6 +126,11 @@ export function ReleasePreviewLinksDialog({ release, onClose }: { release: Relea
         suspended="the person who made it can no longer share any entry in this release"
         revokeEffect="Anyone using it sees an error instead of the release."
       />
+      {pages.hasNextPage && (
+        <Button size="sm" disabled={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
+          Show more
+        </Button>
+      )}
     </Dialog>
   );
 }

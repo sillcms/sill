@@ -394,6 +394,38 @@ func TestReleaseLinksCanBeListedAndTurnedOff(t *testing.T) {
 	}
 }
 
+func TestReleasePreviewLinksPageByOffset(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
+	entry := createReleaseEntry(t, pool, editorUser, "post", "paged-links-"+uuid.NewString()[:8], "Paged links")
+	release := releaseByPOST(t, app, editor.token, "Paged links release")
+	addToRelease(t, app, editor.token, release.ID, entry.ID, http.StatusOK)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO preview_links (id, release_id, token_hash, created_by, created_at, expires_at)
+		SELECT ('00000000-0000-4000-8000-' || lpad(to_hex(n), 12, '0'))::uuid,
+			$1, decode(lpad(to_hex(n), 64, '0'), 'hex'), $2,
+			'2026-01-01 00:00:00+00'::timestamptz + n * interval '1 minute', now() + interval '7 days'
+		FROM generate_series(1, 101) AS n`, release.ID, editor.id); err != nil {
+		t.Fatalf("seed preview links: %v", err)
+	}
+
+	base := "/api/v1/admin/releases/" + release.ID.String() + "/preview-links"
+	get := func(query string) []previews.Link {
+		t.Helper()
+		return decodeData[[]previews.Link](t, mustStatus(t, http.StatusOK)(opsJSON(t, app, http.MethodGet, base+"?"+query, editor.token, nil)))
+	}
+	if first := get("limit=500"); len(first) != 100 {
+		t.Fatalf("limit=500 returned %d links, want the clamped page of 100", len(first))
+	}
+	oldest := uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	second := get("limit=100&offset=100")
+	if len(second) != 1 || second[0].ID != oldest || second[0].Status != "active" {
+		t.Fatalf("offset page returned %d links, want only the oldest active one", len(second))
+	}
+	if status, raw := opsJSON(t, app, http.MethodGet, base+"?offset=-1", editor.token, nil); status != http.StatusBadRequest {
+		t.Fatalf("offset=-1 = %d %s, want 400", status, raw)
+	}
+}
+
 // mustStatus returns a function that fails the test unless a response has the
 // wanted status, and otherwise passes the body on.
 func mustStatus(t *testing.T, want int) func(int, []byte) []byte {

@@ -14029,6 +14029,7 @@ export interface operations {
             query?: {
                 /** @description Default 50, at most 100 */
                 limit?: number;
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path: {

@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { can, type HasEditOwn, mayEditOwn } from './capabilities';
@@ -80,10 +80,16 @@ export const compareQuery = (id: string, entryId: string) =>
       (await api<{ data: ReleaseComparison }>(`/releases/${id}/entries/${entryId}/compare`, { signal })).data,
   });
 
+const PREVIEW_LINK_PAGE = 100;
+
 export const releasePreviewLinksQuery = (id: string) =>
-  queryOptions({
+  infiniteQueryOptions({
     queryKey: releaseKeys.previewLinks(id),
-    queryFn: async ({ signal }) => (await api<{ data: PreviewLink[] }>(`/releases/${id}/preview-links?limit=100`, { signal })).data,
+    queryFn: async ({ signal, pageParam }) =>
+      (await api<{ data: PreviewLink[] }>(`/releases/${id}/preview-links?limit=${PREVIEW_LINK_PAGE}&offset=${pageParam}`, { signal })).data,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _allPages, lastPageParam) =>
+      lastPage.length === PREVIEW_LINK_PAGE ? lastPageParam + PREVIEW_LINK_PAGE : undefined,
   });
 
 // The open and scheduled releases holding one entry: at most one.

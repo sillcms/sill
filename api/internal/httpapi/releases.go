@@ -205,7 +205,7 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		limit, err := listLimit(c)
+		limit, offset, err := listPage(c)
 		if err != nil {
 			return err
 		}
@@ -213,7 +213,7 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, err := d.Previews.ListForRelease(c.Context(), id, limit, only, opens)
+		list, err := d.Previews.ListForRelease(c.Context(), id, limit, offset, only, opens)
 		if err != nil {
 			return err
 		}

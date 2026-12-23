@@ -166,11 +166,11 @@ func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int, opens fu
 		WHERE entry_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, entryID, limit)
 }
 
-// ListForRelease is List for the release's links. A non-nil only restricts it to
-// links that user created.
-func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit int, only *uuid.UUID, opens func(creator *auth.User) bool) ([]Link, error) {
+// ListForRelease is List for the release's links, skipping offset after the
+// newest first order. A non-nil only restricts it to links that user created.
+func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit, offset int, only *uuid.UUID, opens func(creator *auth.User) bool) ([]Link, error) {
 	return s.list(ctx, opens, `SELECT `+linkCols+` FROM preview_links
-		WHERE release_id = $1 AND ($3::uuid IS NULL OR created_by = $3) ORDER BY created_at DESC, id DESC LIMIT $2`, releaseID, limit, only)
+		WHERE release_id = $1 AND ($3::uuid IS NULL OR created_by = $3) ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $4`, releaseID, limit, only, offset)
 }
 
 func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, sql string, args ...any) ([]Link, error) {

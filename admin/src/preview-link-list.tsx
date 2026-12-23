@@ -1,4 +1,4 @@
-import { useMutation, type UseQueryResult } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { formatDateTime } from './format';
 import type { PreviewLink } from './preview';
@@ -25,7 +25,7 @@ export function PreviewLinkList({
   suspended,
   revokeEffect,
 }: {
-  links: Pick<UseQueryResult<PreviewLink[]>, 'data' | 'isError' | 'refetch'>;
+  links: { data: PreviewLink[] | undefined; isError: boolean; refetch: () => Promise<unknown> };
   revoke?: (link: PreviewLink) => Promise<unknown>;
   empty: string;
   suspended: string;
@@ -55,7 +55,7 @@ export function PreviewLinkList({
                 Link <Badge tone={status.tone}>{status.label}</Badge>
               </strong>
               <small>
-                Created {formatDateTime(link.created_at)} · Expires {formatDateTime(link.expires_at)} · Opened {link.open_count} {link.open_count === 1 ? 'time' : 'times'}
+                ID <span className="pg-mono">{link.id}</span> · Created {formatDateTime(link.created_at)} · Expires {formatDateTime(link.expires_at)} · Opened {link.open_count} {link.open_count === 1 ? 'time' : 'times'}
                 {link.last_opened_at ? ` · last ${formatDateTime(link.last_opened_at)}` : ''}
                 {link.status === 'suspended' && ` · Doesn’t open: ${suspended}`}
               </small>
@@ -72,7 +72,7 @@ export function PreviewLinkList({
         size="sm"
         role="alertdialog"
         title="Turn off this link?"
-        description={`${revokeEffect} This cannot be undone.`}
+        description={revoking ? `Link ${revoking.id}. ${revokeEffect} This cannot be undone.` : undefined}
         footer={
           <>
             <Button onClick={() => setRevoking(null)}>Keep it on</Button>
