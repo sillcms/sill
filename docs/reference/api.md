@@ -87,6 +87,10 @@ Behind the front door, the API sees every visitor's search from one address: the
 
 `TRUSTED_PROXIES` is therefore not needed for the front door or the renderer, and must not list them or a broad internal network. It lists only proxies in front of the site, such as Caddy or a load balancer, so that the front door, and the API for direct callers coming through such a proxy, see the visitor's address instead of the proxy's. The front door and the API share the setting. When it is empty, `X-Forwarded-For` is ignored, so a client cannot choose its own key. Counts live in memory, so limits are per instance: each API process counts on its own and N instances allow up to N times the limit. A shared limit across instances is not built.
 
+The site key also belongs to one process. With several API replicas behind one `CMS_API_URL`, a replica that did not make the key counts the front door as one direct caller, so all site searches it answers share one `PUBLIC_SEARCH_RATE` bucket. One API service is the supported shape; with replicas, raise `PUBLIC_SEARCH_RATE` or set it to `0`.
+
+Each limiter, the sign-in and password reset ones included, tracks up to 100,000 clients at a time. While it is full of clients whose window has not ended, a new client shares one of 1,024 counters with other new clients, so a flood from that many addresses can make a sign-in or a password reset answer 429 until the flood's windows end (15 minutes for sign-in, an hour for a reset). Clients already counted keep their own count, and room freed by ended windows is reused within 10 seconds. This is a choice: the limit bounds memory and still slows password guessing during a flood. Stop such a flood at the proxy or CDN in front of the site.
+
 ## Users, roles and tokens
 
 Roles follow WordPress' capability model:
