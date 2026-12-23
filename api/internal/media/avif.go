@@ -10,6 +10,11 @@ func checkAVIF(data []byte) error {
 	if !ok || len(meta) < 4 {
 		return ValidationError{Msg: "invalid image", Field: "file"}
 	}
+	if has, malformed := avifHasMetadata(meta[4:]); malformed {
+		return ValidationError{Msg: "invalid image", Field: "file"}
+	} else if has {
+		return ValidationError{Msg: "AVIF files with embedded metadata are not supported", Field: "file"}
+	}
 	iprp, ok := isoChild(meta[4:], "iprp")
 	if !ok {
 		return ValidationError{Msg: "invalid image", Field: "file"}
@@ -40,6 +45,68 @@ func checkAVIF(data []byte) error {
 		return ValidationError{Msg: "invalid image", Field: "file"}
 	}
 	return nil
+}
+
+// avifHasMetadata reports whether an item information box declares embedded
+// metadata. Exif is a typed item; XMP and other out-of-band data are MIME
+// items, so every MIME item is refused rather than trying to judge its bytes.
+func avifHasMetadata(children []byte) (has bool, malformed bool) {
+	for kind, payload := range isoBoxes(children) {
+		if kind != "iinf" {
+			continue
+		}
+		has, malformed = iinfHasMetadata(payload)
+		if has || malformed {
+			return has, malformed
+		}
+	}
+	return false, false
+}
+
+func iinfHasMetadata(data []byte) (bool, bool) {
+	if len(data) < 6 {
+		return false, true
+	}
+	pos := 4
+	if data[0] == 0 {
+		pos += 2
+	} else {
+		pos += 4
+	}
+	if len(data) < pos {
+		return false, true
+	}
+	for kind, payload := range isoBoxes(data[pos:]) {
+		if kind != "infe" {
+			continue
+		}
+		has, malformed := infeHasMetadata(payload)
+		if has || malformed {
+			return has, malformed
+		}
+	}
+	return false, false
+}
+
+func infeHasMetadata(data []byte) (bool, bool) {
+	if len(data) < 4 {
+		return false, true
+	}
+	pos := 4
+	switch data[0] {
+	case 2:
+		pos += 2
+	case 3:
+		pos += 4
+	default:
+		return false, true
+	}
+	pos += 2
+	if len(data) < pos+4 {
+		return false, true
+	}
+	itemType := string(data[pos : pos+4])
+	return itemType == "Exif" || itemType == "mime", false
 }
 
 func isoChild(data []byte, want string) ([]byte, bool) {
