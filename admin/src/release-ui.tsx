@@ -104,8 +104,16 @@ export function StatusBadge({ status }: { status: ReleaseStatus }) {
 export function ReleasePreviewLinksDialog({ release, onClose }: { release: Release; onClose: () => void }) {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const pages = useInfiniteQuery(releasePreviewLinksQuery(release.id));
+  const unique = useMemo(() => {
+    const seen = new Set<string>();
+    return pages.data?.pages.flat().filter((link) => {
+      if (seen.has(link.id)) return false;
+      seen.add(link.id);
+      return true;
+    });
+  }, [pages.data]);
   const links = {
-    data: pages.data?.pages.flat(),
+    data: unique,
     isError: pages.isError,
     refetch: async () => {
       await pages.refetch();

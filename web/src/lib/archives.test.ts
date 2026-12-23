@@ -64,3 +64,13 @@ test("every archive kind and taxonomy has a listed case", () => {
     expect(resolved.some((r) => r.kind === "term" && r.taxonomy === taxonomy), `no case for ${taxonomy}: ${advice}`).toBe(true);
   }
 });
+
+test("a first-page redirect goes to the archive's first page with a 301", () => {
+  for (const line of firstPageLines(langs, terms)) {
+    const [source, target, status] = line.split(" ");
+    if (!source || !target || !status) throw new Error(`bad redirect line ${line}`);
+    expect(status, line).toBe("301");
+    expect(target, line).toBe(source.replace(/page\/1\/$/, ""));
+    expect(resolveRequestPath(source, langs)).toEqual({ kind: "redirect", location: target });
+  }
+});

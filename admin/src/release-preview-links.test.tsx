@@ -45,7 +45,10 @@ async function show(me: Profile, links: PreviewLink[]) {
       const paging = new URL(url, 'https://admin.test').searchParams;
       const offset = Number(paging.get('offset') ?? 0);
       const limit = Number(paging.get('limit') ?? current.length);
-      return Response.json({ data: init?.method === 'DELETE' ? current[0] : current.slice(offset, offset + limit) });
+      // A link created while the first page was open shifts the next page back
+      // one row, so the first row repeats.
+      const from = offset > 0 ? offset - 1 : offset;
+      return Response.json({ data: init?.method === 'DELETE' ? current[0] : current.slice(from, from + limit) });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -83,6 +86,9 @@ test('a full first page offers the next page, whose links can be turned off', as
   await press('Show more');
   await until(() => document.body.textContent?.includes('l101') ?? false);
   expect(calls).toContain('GET /api/v1/admin/releases/r1/preview-links?limit=100&offset=100');
+  expect(document.querySelectorAll('.plink-row')).toHaveLength(101);
+  const ids = [...document.querySelectorAll('.plink-row .pg-mono')].map((el) => el.textContent);
+  expect(new Set(ids).size).toBe(ids.length);
   const row = [...document.querySelectorAll('.plink-row')].find((r) => r.textContent?.includes('l101'));
   expect(row?.textContent).toContain('l101');
   await act(async () => row?.querySelector('button')?.click());
@@ -101,9 +107,11 @@ test('turning a release link off asks first, then shows it off', async () => {
   expect(document.querySelector('.plink-row')?.textContent).toContain('Off');
 });
 
-test('an author is told the list holds only their links, and a paused link says why', async () => {
+test('an author is told the list holds only their links, and a suspended link shows as ended and says why', async () => {
   await show(profile('author'), [link('l1', 'suspended'), link('l2', 'expired')]);
   expect(document.body.textContent).toContain('Only links you made are listed.');
+  expect(document.querySelector('.plink-row')?.textContent).toContain('Ended');
+  expect(document.querySelector('.plink-row')?.textContent).not.toContain('Paused');
   expect(document.body.textContent).toContain('can no longer share any entry in this release');
   expect([...document.querySelectorAll('button')].filter((b) => b.textContent === 'Turn off…')).toHaveLength(1);
 });

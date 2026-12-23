@@ -32,6 +32,7 @@ function fixtureEnv() {
     VS_TEST_BIN: join(t, "bin"),
     VS_TEST_BUN: process.execPath,
     VS_TEST_LISTENER: join(t, "bin", "listener.js"),
+    VS_TEST_CHROME: join(t, "bin", "chrome"),
   };
 }
 
@@ -91,7 +92,7 @@ setInterval(() => {}, 1 << 30);
   mkdirSync(pw, { recursive: true });
   writeFileSync(join(pw, "package.json"), JSON.stringify({ name: "playwright", main: "index.js" }));
   writeFileSync(join(pw, "cli.js"), "");
-  writeFileSync(join(pw, "index.js"), `exports.chromium = { executablePath: () => ${JSON.stringify(join(bin, "chrome"))} };`);
+  writeFileSync(join(pw, "index.js"), `exports.chromium = { executablePath: () => process.env.VS_TEST_CHROME };`);
   script(join(bin, "chrome"), `for a; do case "$a" in --remote-debugging-port=*) port=\${a#*=} ;; esac; done\nexec "$VS_TEST_BIN/listen" listener-owned "$port"`);
   if (ready) {
     if (!realCurl) script(join(bin, "curl"), "exit 0");
@@ -238,21 +239,27 @@ describe("vs down with a run.json from an older vs", () => {
   test("prints cleanup advice that stops a server outside its own process group", async () => {
     fakeStack();
     const legacy = join(t, "bin", "legacy-web");
-    script(legacy, `"$VS_TEST_BIN/listen" listener-owned 0 &\nwait`);
+    const middle = join(t, "bin", "legacy-middle");
+    script(middle, `"$VS_TEST_BIN/listen" listener-owned 0 &\nwait`);
+    script(legacy, `"$VS_TEST_BIN/legacy-middle" &\nwait`);
     const server = Bun.spawn(["bash", legacy], {
       env: { ...process.env, ...fixtureEnv() },
       stdout: "ignore",
       stderr: "ignore",
     });
     const pid = server.pid;
+    const childOf = (parent: number) => Number(Bun.spawnSync(["pgrep", "-P", String(parent)]).stdout.toString().trim().split("\n")[0] || 0);
     let child = 0;
-    for (let i = 0; i < 20 && child === 0; i++) {
-      child = Number(Bun.spawnSync(["pgrep", "-P", String(pid)]).stdout.toString().trim().split("\n")[0] || 0);
-      if (child === 0) await new Promise((resolve) => setTimeout(resolve, 50));
+    let grandchild = 0;
+    for (let i = 0; i < 20 && (child === 0 || grandchild === 0); i++) {
+      if (child === 0) child = childOf(pid);
+      if (child !== 0) grandchild = childOf(child);
+      if (child === 0 || grandchild === 0) await new Promise((resolve) => setTimeout(resolve, 50));
     }
 
     try {
       expect(child).not.toBe(0);
+      expect(grandchild).not.toBe(0);
       const pgid = Number(Bun.spawnSync(["ps", "-p", String(pid), "-o", "pgid="]).stdout.toString().trim());
       expect(pgid).not.toBe(pid);
       mkdirSync(join(base(), "stack"), { recursive: true });
@@ -265,11 +272,12 @@ describe("vs down with a run.json from an older vs", () => {
       const advice = down.out.match(/stop the ones that are this stack's servers with '([^']+)'/)?.[1];
       if (!advice) throw new Error(`no cleanup advice in:\n${down.out}`);
       Bun.spawnSync(["bash", "-c", advice.replaceAll("<pid>", String(pid))]);
-      for (let i = 0; i < 20 && (alive(pid) || alive(child)); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      for (let i = 0; i < 20 && (alive(pid) || alive(child) || alive(grandchild)); i++) await new Promise((resolve) => setTimeout(resolve, 50));
       expect(alive(pid), `parent alive after ${advice}`).toBe(false);
       expect(alive(child), `child alive after ${advice}`).toBe(false);
+      expect(alive(grandchild), `grandchild alive after ${advice}`).toBe(false);
     } finally {
-      for (const p of [pid, child]) {
+      for (const p of [pid, child, grandchild]) {
         if (p) {
           try {
             process.kill(p);
