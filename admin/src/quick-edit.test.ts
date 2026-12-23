@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { holder } from './test-capabilities';
 import { describe, expect, test } from 'bun:test';
-import { canQuickEdit, quickEditInput, quickEditValues, sameIds } from './quick-edit';
+import { canQuickEdit, quickEditInput, quickEditValues } from './quick-edit';
 
 const entry = {
   type: 'post' as const,
@@ -46,9 +46,4 @@ describe('canQuickEdit', () => {
     expect(canQuickEdit({ status: 'scheduled', author: entry.author }, { id: 'u1', ...holder('author') })).toBe(true);
     expect(canQuickEdit({ status: 'trash', author: entry.author }, { id: 'u2', ...holder('administrator') })).toBe(false);
   });
-});
-
-test('sameIds compares tag selections without depending on order', () => {
-  expect(sameIds(['b', 'a'], ['a', 'b'])).toBe(true);
-  expect(sameIds(['a'], ['a', 'b'])).toBe(false);
 });

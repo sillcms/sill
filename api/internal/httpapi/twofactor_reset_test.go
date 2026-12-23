@@ -146,6 +146,33 @@ func TestAdministratorResettingOwnUnreadableTwoFactorProvesPassword(t *testing.T
 	}
 }
 
+func TestTwoFactorEnrollmentVerificationHonorsRecordedFailureLimit(t *testing.T) {
+	var store *auth.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		store = d.Auth
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	administrator, _, cookie := passwordUser(t, app, pool, auth.RoleAdministrator)
+	for range 10 {
+		ok, err := store.VerifyPassword(t.Context(), administrator, "wrong password", auth.LoginMetadata{})
+		if err != nil || ok {
+			t.Fatalf("VerifyPassword = %v, %v, want a recorded failure", ok, err)
+		}
+	}
+	enrollment, err := store.StartTwoFactorEnrollment(t.Context(), administrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := testTOTPCode(t, enrollmentSecretFromURI(t, enrollment.URI))
+	status, body := cookieCall(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/verify", cookie, `{"code":"`+code+`"}`)
+	if status != fiber.StatusTooManyRequests {
+		t.Fatalf("enrollment verification after 10 recorded failures = %d %s, want 429", status, body)
+	}
+}
+
 // Every route that checks the current password counts against one limit, so
 // guesses sent at once over several routes get no more tries than one route.
 func TestPasswordChecksShareOneLimit(t *testing.T) {
@@ -207,7 +234,7 @@ func TestPasswordChecksShareOneLimit(t *testing.T) {
 		`SELECT count(*) FROM login_history WHERE user_id = $1 AND method = 'reauth_password'`, administrator).Scan(&checked); err != nil {
 		t.Fatal(err)
 	}
-	if checked > 10 || checked+refused != guesses {
-		t.Fatalf("checked %d and refused %d of %d parallel guesses, want at most 10 checked", checked, refused, guesses)
+	if checked != 10 || checked+refused != guesses {
+		t.Fatalf("checked %d and refused %d of %d parallel guesses, want exactly 10 checked", checked, refused, guesses)
 	}
 }

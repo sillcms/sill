@@ -74,7 +74,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := allow(c, rateLimit(d.Reauth, u.ID.String())); err != nil {
+		if err := allowReauthentication(c, d, u.ID); err != nil {
 			return err
 		}
 		if err := d.Auth.CompleteTwoFactorEnrollment(c.Context(), u.ID, in.Code); errors.Is(err, auth.ErrInvalidTwoFactorCode) {

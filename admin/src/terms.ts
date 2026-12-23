@@ -136,8 +136,9 @@ export function fetchEntryTerms(entryId: string, fetcher?: Fetcher) {
 
 // Reads the entry's terms and PUTs what `edit` makes of them; undefined
 // writes nothing. Another tab that wrote in between makes the PUT fail with
-// 409, so the terms are read again and the edit retried once. Returns the
-// entry's terms afterwards.
+// 409, so the terms are read again and the edit retried once. A lost or
+// server-side answer leaves the write's outcome unknown and is checked the
+// same way. Returns the entry's terms afterwards.
 async function editEntryTerms(
   entryId: string,
   edit: (current: readonly Term[]) => string[] | undefined,
@@ -151,7 +152,9 @@ async function editEntryTerms(
     try {
       return await setEntryTerms(entryId, next, current.version, fetcher, typist);
     } catch (err) {
-      if (attempt > 0 || !(err instanceof ApiError) || err.status !== 409 || err.problem.code === 'user_changed') throw err;
+      const changedElsewhere = err instanceof ApiError && err.status === 409 && err.problem.code !== 'user_changed';
+      const outcomeUnknown = !(err instanceof ApiError) || err.status >= 500;
+      if (attempt > 0 || (!changedElsewhere && !outcomeUnknown)) throw err;
     }
   }
 }

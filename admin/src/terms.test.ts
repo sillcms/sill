@@ -110,6 +110,25 @@ test('replaceEntryTerms replaces only tags and skips an unchanged selection', as
   expect(calls).toEqual([{ method: undefined, body: undefined }]);
 });
 
+test('replaceEntryTerms reads the terms again when a saving write loses its answer', async () => {
+  const api = fakeEntryApi([
+    { id: 'c1', taxonomy: 'category' },
+    { id: 't1', taxonomy: 'tag' },
+  ]);
+  let dropped = false;
+  const dropping = async (url: string, init: RequestInit) => {
+    const res = await api.fetcher(url, init);
+    if (!dropped && (init.method ?? 'GET') === 'PUT') {
+      dropped = true;
+      throw new TypeError('network connection lost');
+    }
+    return res;
+  };
+  const got = await replaceEntryTerms('e1', 'tag', ['t2'], dropping);
+  expect(api.calls.map((c) => c.method)).toEqual(['GET', 'PUT', 'GET']);
+  expect(got.map((t) => t.id)).toEqual(['c1', 't2']);
+});
+
 function recorder(status: number, body?: unknown) {
   const calls: { url: string; method: string | undefined; body: unknown; csrf: string | null }[] = [];
   const fetcher: Fetcher = async (url, init) => {

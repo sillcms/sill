@@ -11,7 +11,7 @@ import { type Entry, entryKeys, entryQuery } from './entries';
 import { saveEntry, StaleVersionError, typistOf } from './entry-save';
 import { applyServerErrors } from './form-errors';
 import { shellKeys, siteQuery } from './nav';
-import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEditValues, quickEditValues, sameIds } from './quick-edit';
+import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEditValues, quickEditValues } from './quick-edit';
 import { showToast } from './toast';
 import { createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, replaceEntryTerms, type Term, termKeys } from './terms';
 import { translationKeys } from './translations';
@@ -205,7 +205,10 @@ function QuickEditForm({
   const save = useMutation({
     mutationFn: async (values: QuickEditValues) => {
       const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: baseVersion, autosave: false, typist });
-      if (!sameIds(chosenTagIds, loadedTagIds)) {
+      // A write whose answer was lost can leave the cached tags behind the
+      // stored ones; replaceEntryTerms reads the stored set before deciding
+      // whether to write.
+      if (tagIds !== undefined) {
         try {
           await replaceEntryTerms(entry.id, 'tag', chosenTagIds, undefined, typist);
         } catch (err) {
