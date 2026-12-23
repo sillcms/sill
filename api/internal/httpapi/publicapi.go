@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/model"
 	"gocms/api/internal/publicapi"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
@@ -41,6 +42,7 @@ type publicEntry struct {
 	URL              string              `json:"url"`
 	Title            string              `json:"title"`
 	Body             json.RawMessage     `json:"body"`
+	Fields           json.RawMessage     `json:"fields"`
 	SEO              json.RawMessage     `json:"seo"`
 	Excerpt          string              `json:"excerpt"`
 	Cover            *content.Cover      `json:"cover"`
@@ -104,6 +106,15 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, s)
 	})
+	get(publicapi.ContentModelRoute, func(c fiber.Ctx) error {
+		manifest := publicContentModel(d).PublicManifest()
+		c.Set(fiber.HeaderETag, strconv.Quote(manifest.ModelHash))
+		c.Set(fiber.HeaderCacheControl, "public, no-cache")
+		if c.Fresh() {
+			return c.SendStatus(fiber.StatusNotModified)
+		}
+		return sendData(c, fiber.StatusOK, manifest)
+	})
 	get(publicapi.EntriesRoute, func(c fiber.Ctx) error {
 		lang := publicapi.Query(c, publicapi.QueryLang)
 		if lang == "" {
@@ -125,6 +136,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
 		typ := publicapi.Query(c, publicapi.QueryType)
+		if typ != "" {
+			if _, ok := publicContentModel(d).Type(typ); !ok {
+				return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown type")
+			}
+		}
 		var resolve bool
 		switch publicapi.Query(c, publicapi.QueryResolveMedia) {
 		case "", "false":
@@ -201,7 +217,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		pathLangs := redirectLanguages(langs)
 		data := make([]publicSearchHit, 0, len(hits))
 		for _, hit := range hits {
-			path := redirects.EntryPath(redirects.EntryRef{Type: hit.Type, Slug: hit.Slug, Lang: lang}, pathLangs)
+			path := redirects.EntryPathForModel(redirects.EntryRef{Type: hit.Type, Slug: hit.Slug, Lang: lang}, pathLangs, publicContentModel(d))
 			data = append(data, publicSearchHit{SearchHit: hit, URL: absolutePublicURL(site, path)})
 		}
 		return c.JSON(fiber.Map{"data": data})
@@ -212,6 +228,9 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		if !activeLanguage(langs, c.Params("lang")) {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		if _, ok := publicContentModel(d).Type(c.Params("type")); !ok {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
 		fallback, err := publicFallback(c.Context(), d, langs)
@@ -226,7 +245,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs); err != nil {
 			return err
 		}
-		data := makePublicEntry(localized[0], translations, termList, langs, site)
+		data := makePublicEntry(localized[0], translations, termList, langs, site, publicContentModel(d), d.Store.PublicFields(localized[0]))
 		return sendData(c, fiber.StatusOK, data)
 	})
 	get(publicapi.TermsRoute, func(c fiber.Ctx) error {
@@ -359,6 +378,13 @@ func publicAPISiteURL(raw string) *url.URL {
 		site.Path = "/"
 	}
 	return site
+}
+
+func publicContentModel(d Deps) *model.Model {
+	if d.ContentModel != nil {
+		return d.ContentModel
+	}
+	return content.DeclaredModel()
 }
 
 func publicAPILimit(raw string) (int, error) {
@@ -498,7 +524,7 @@ func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs [
 	out := make([]publicEntry, 0, len(entries))
 	for _, entry := range entries {
 		entry.Cover = covers[entry.ID]
-		out = append(out, makePublicEntry(entry, translations[entry.ID], termLists[entry.ID], langs, site))
+		out = append(out, makePublicEntry(entry, translations[entry.ID], termLists[entry.ID], langs, site, publicContentModel(d), d.Store.PublicFields(entry)))
 	}
 	return out, nil
 }
@@ -511,12 +537,12 @@ func redirectLanguages(langs []content.Language) []redirects.Language {
 	return out
 }
 
-func makePublicEntry(entry content.Entry, translations []content.Translation, termList []terms.Summary, langs []content.Language, site *url.URL) publicEntry {
+func makePublicEntry(entry content.Entry, translations []content.Translation, termList []terms.Summary, langs []content.Language, site *url.URL, pathModel *model.Model, fields json.RawMessage) publicEntry {
 	pathLangs := redirectLanguages(langs)
-	entryURL := absolutePublicURL(site, redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang}, pathLangs))
+	entryURL := absolutePublicURL(site, redirects.EntryPathForModel(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang}, pathLangs, pathModel))
 	publicTranslations := make([]publicTranslation, 0, len(translations))
 	for _, translation := range translations {
-		path := redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: translation.Slug, Lang: translation.Lang}, pathLangs)
+		path := redirects.EntryPathForModel(redirects.EntryRef{Type: entry.Type, Slug: translation.Slug, Lang: translation.Lang}, pathLangs, pathModel)
 		publicTranslations = append(publicTranslations, publicTranslation{Lang: translation.Lang, Slug: translation.Slug, URL: absolutePublicURL(site, path)})
 	}
 	if termList == nil {
@@ -537,6 +563,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		URL:              entryURL,
 		Title:            entry.Title,
 		Body:             publicBody(entry.Body, site),
+		Fields:           fields,
 		SEO:              absoluteSEOImage(entry.SEO, site),
 		Excerpt:          entry.Excerpt,
 		Cover:            cover,

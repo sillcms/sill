@@ -99,7 +99,7 @@ test("the markdown examples use a real entry path from the site", () => {
 
 test("an empty site lists only the indexes that exist and no invented entry example", () => {
   const output = agentsMarkdown([], [en], site, "Example Site", "", policy);
-  expect(output).toContain("No published post or page is available yet, so no entry markdown example is listed.");
+  expect(output).toContain("No published entry is available yet, so no entry markdown example is listed.");
   expect(output).not.toContain('curl -H "Accept: text/markdown"');
   expect(output).toContain("curl https://example.test/llms.txt\n");
 });

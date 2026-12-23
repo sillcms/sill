@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { builtinContentModel } from "../src/lib/cms";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -34,6 +35,7 @@ function mockCMS(): Server {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://cms.test");
     const path = url.pathname;
+    if (path === `${apiPrefix}/content-model`) return json(res, { data: builtinContentModel });
     if (path === `${apiPrefix}/languages`) return json(res, { data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
     if (path === `${apiPrefix}/settings`) return json(res, { data: { languages: { en: { site_name: "Fixture", home: { type: "page", slug: "home" } } } } });
     if (path === `${apiPrefix}/entries`) {

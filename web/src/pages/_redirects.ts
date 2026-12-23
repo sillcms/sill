@@ -1,8 +1,8 @@
 // Build-time endpoint for the redirect format used by Cloudflare Pages and Netlify.
 // Astro ignores underscore routes in src/pages; astro.config.mjs injects this one.
 import type { APIRoute } from "astro";
-import { languages, redirects, terms, type Language, type Redirect, type Term } from "../lib/cms";
-import { blogPath, termPath } from "../lib/paths";
+import { contentModel, languages, redirects, terms, type ContentModel, type Language, type Redirect, type Term } from "../lib/cms";
+import { entryListPath, listableTypes, termPath } from "../lib/paths";
 import { fallbackHeader } from "../lib/redirect-fallbacks";
 
 const redirectStatuses = new Set([301, 302, 307]);
@@ -100,9 +100,9 @@ export const commentLine = (r: Redirect) =>
 
 // A list's first page lives at the list's own address. Server mode answers
 // page/1/ with a 301; a static host needs the same redirect written here.
-export const firstPageLines = (langs: Language[], allTerms: Term[]) =>
+export const firstPageLines = (langs: Language[], allTerms: Term[], model?: ContentModel) =>
   [
-    ...langs.map((lang) => blogPath(lang.code, langs)),
+    ...langs.flatMap((lang) => listableTypes(model).map((type) => entryListPath(type.key, lang.code, langs, model))),
     ...allTerms.filter((term) => langs.some((lang) => lang.code === term.lang)).map((term) => termPath(term, langs)),
   ].map((base) => `${base}page/1/ ${base} 301`);
 
@@ -130,9 +130,9 @@ export const fallbackLines = (fallbacks: Redirect[], rules: Redirect[], generate
     .filter((line): line is string => line !== null);
 };
 
-export const redirectsFile = (all: Redirect[], langs: Language[], allTerms: Term[]) => {
+export const redirectsFile = (all: Redirect[], langs: Language[], allTerms: Term[], model?: ContentModel) => {
   const rules = all.filter((r) => !r.only_when_missing);
-  const generated = firstPageLines(langs, allTerms);
+  const generated = firstPageLines(langs, allTerms, model);
   const fallbacks = fallbackLines(
     all.filter((r) => r.only_when_missing),
     rules,
@@ -159,6 +159,6 @@ export const redirectsFile = (all: Redirect[], langs: Language[], allTerms: Term
 };
 
 export const GET: APIRoute = async () => {
-  const [all, langs, allTerms] = await Promise.all([redirects(), languages(), terms()]);
-  return new Response(redirectsFile(all, langs, allTerms), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  const [all, langs, allTerms, model] = await Promise.all([redirects(), languages(), terms(), contentModel()]);
+  return new Response(redirectsFile(all, langs, allTerms, model), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 };

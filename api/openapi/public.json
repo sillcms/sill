@@ -25,10 +25,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "post",
-                "page"
-              ]
+              "description": "Key of a type in the content model; unknown keys are a 422."
             }
           },
           {
@@ -274,10 +271,7 @@
                         "properties": {
                           "type": {
                             "type": "string",
-                            "enum": [
-                              "post",
-                              "page"
-                            ]
+                            "description": "Key of a type in the content model whose search switch is on."
                           },
                           "slug": {
                             "type": "string"
@@ -563,6 +557,55 @@
         }
       }
     },
+    "/content-model": {
+      "get": {
+        "operationId": "getContentModel",
+        "summary": "Read the public content model",
+        "description": "The content types and public custom fields declared in the server's Go code. Fields marked admin_only are not present. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.",
+        "parameters": [
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The ETag of the copy the client holds."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "model_hash in double quotes",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContentModel"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The client's copy is current"
+          }
+        }
+      }
+    },
     "/globals/{lang}": {
       "get": {
         "operationId": "getGlobals",
@@ -799,6 +842,7 @@
           "url",
           "title",
           "body",
+          "fields",
           "seo",
           "excerpt",
           "cover",
@@ -814,10 +858,7 @@
           },
           "type": {
             "type": "string",
-            "enum": [
-              "post",
-              "page"
-            ]
+            "description": "Key of a type in the content model."
           },
           "lang": {
             "type": "string"
@@ -838,6 +879,22 @@
               "type": "object"
             },
             "description": "Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color, and its focal_x and focal_y, when the file has them, and its version (first 8 hex characters of the file's sha256)."
+          },
+          "fields": {
+            "type": "object",
+            "description": "The values of the custom fields the entry's type declares, by field key; admin-only fields are never included. A field without a value is absent, and one whose default was cleared is null.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
           },
           "seo": {
             "type": "object",
@@ -1528,6 +1585,246 @@
               "hide",
               "default"
             ]
+          }
+        }
+      },
+      "ContentModel": {
+        "type": "object",
+        "required": [
+          "model_hash",
+          "types"
+        ],
+        "properties": {
+          "model_hash": {
+            "type": "string",
+            "description": "SHA-256 of the types in hex; changes with any change to them."
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContentType"
+            }
+          }
+        }
+      },
+      "ContentType": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "singular",
+          "plural",
+          "icon",
+          "drafts",
+          "revisions",
+          "preview",
+          "search",
+          "seo",
+          "url_pattern",
+          "list_columns",
+          "fields"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Value of an entry's type.",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+          },
+          "label": {
+            "type": "string",
+            "description": "Name in navigation, such as Events."
+          },
+          "singular": {
+            "type": "string",
+            "description": "Word for one entry, such as event."
+          },
+          "plural": {
+            "type": "string",
+            "description": "Word for several entries, such as events."
+          },
+          "icon": {
+            "type": "string",
+            "description": "Lucide icon name in kebab case."
+          },
+          "drafts": {
+            "type": "boolean",
+            "description": "Whether the type has working drafts."
+          },
+          "revisions": {
+            "type": "boolean",
+            "description": "Whether the type keeps revisions."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Whether entries can be previewed."
+          },
+          "search": {
+            "type": "boolean",
+            "description": "Whether entries are in search."
+          },
+          "seo": {
+            "type": "boolean",
+            "description": "Whether entries have SEO fields."
+          },
+          "url_pattern": {
+            "type": "string",
+            "description": "Path of an entry without its language prefix, such as /events/{slug}; empty when entries have no page."
+          },
+          "list_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Columns of the entry list in order: title, stage, author, note, by, updated, tags, categories, lang, published, or the key of one of the type's fields."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContentField"
+            },
+            "description": "Custom fields in form order. The fields every entry has (title, slug, body, excerpt, cover, seo) are not listed."
+          }
+        }
+      },
+      "ContentField": {
+        "type": "object",
+        "description": "A custom field. An option that is not set, or that the kind does not take, is absent.",
+        "required": [
+          "key",
+          "kind",
+          "label",
+          "required",
+          "translatable",
+          "searchable",
+          "unique",
+          "admin_only"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "textarea",
+              "number",
+              "boolean",
+              "date",
+              "datetime",
+              "select",
+              "multiselect",
+              "url",
+              "email",
+              "media",
+              "reference"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "help": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "translatable": {
+            "type": "boolean",
+            "description": "False when all translations of an entry share one value."
+          },
+          "searchable": {
+            "type": "boolean"
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "Whether two entries of the type in one language may not share a value."
+          },
+          "admin_only": {
+            "type": "boolean",
+            "description": "Whether the field is kept out of everything the public can read."
+          },
+          "was": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys the field had before it was renamed, latest first. Entries not saved since still hold the value under one of them; responses show it under key."
+          },
+          "default": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "A number for number, a boolean for boolean, an array of option values for multiselect, a string for the other kinds that take one."
+          },
+          "min": {
+            "type": "number",
+            "description": "number: smallest value."
+          },
+          "max": {
+            "type": "number",
+            "description": "number: largest value."
+          },
+          "min_length": {
+            "type": "integer",
+            "description": "text, textarea, url and email: fewest characters."
+          },
+          "max_length": {
+            "type": "integer",
+            "description": "text, textarea, url and email: most characters."
+          },
+          "pattern": {
+            "type": "string",
+            "description": "text, textarea, url and email: RE2 expression the value must match somewhere."
+          },
+          "options": {
+            "type": "array",
+            "description": "select and multiselect: the choices in order.",
+            "items": {
+              "type": "object",
+              "required": [
+                "value",
+                "label"
+              ],
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "min_items": {
+            "type": "integer",
+            "description": "multiselect and multiple references: fewest items."
+          },
+          "max_items": {
+            "type": "integer",
+            "description": "multiselect and multiple references: most items."
+          },
+          "target_type": {
+            "type": "string",
+            "description": "reference: key of the type it links to."
+          },
+          "multiple": {
+            "type": "boolean",
+            "description": "reference: true when the value is a list of entries."
+          },
+          "allowed_mime_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "media: full types such as application/pdf, or families such as image/*."
           }
         }
       }

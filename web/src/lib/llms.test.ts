@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { modelWithEvent, pagelessTypeModel, textField } from "../../test/content-model";
 import type { Entry, Language, PTBlock } from "./cms";
-import { languageName, llmsCacheTags, llmsFullText, llmsText, sitemapMarkdown } from "./llms";
+import { languageName, llmsCacheTags, llmsFullByteLimit, llmsFullText, llmsText, sitemapMarkdown } from "./llms";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -154,6 +155,18 @@ test("sitemap.md is a markdown index of mirror URLs per language", () => {
 `);
 });
 
+test("llms indexes include a declared custom type at its own URL pattern", () => {
+  const model = modelWithEvent([textField("venue", "Venue")]);
+  const event = { ...makeEntry({ type: "event", slug: "launch", title: "Launch" }), fields: { venue: "Vitus" } };
+  const list = llmsText([home, event], [langs[0]!], site, "Example Site", "", undefined, model);
+  expect(list).toContain("- [Launch](https://example.test/events/launch.md)");
+  const full = llmsFullText([event], [langs[0]!], site, llmsFullByteLimit, undefined, model);
+  expect(full).toContain('canonical: "https://example.test/events/launch/"');
+  expect(full).toContain("- **Venue:** Vitus");
+  expect(sitemapMarkdown([event], [langs[0]!], site, undefined, model)).toContain("https://example.test/events/launch.md");
+  expect(llmsCacheTags([langs[0]!], model)).toContain("list:event:en");
+});
+
 test("cache tags cover the site and both entry lists in every language", () => {
   expect(llmsCacheTags(langs)).toEqual([
     "site",
@@ -178,4 +191,13 @@ test("llms-full.txt leaves out entries in a language that is not active", () => 
 test("a site description that looks like a heading stays inside the summary quote", () => {
   const output = llmsText([], [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }], "https://example.test/", "Example", "## Forged");
   expect(output).toContain("> \\## Forged\n");
+});
+
+test("llms indexes leave out entries of a type without pages of its own", () => {
+  const event = makeEntry({ type: "event", slug: "meetup", title: "Meetup" });
+  const model = pagelessTypeModel();
+  expect(llmsText([event], langs, site, "Site", "", undefined, model)).not.toContain("Meetup");
+  expect(llmsText([event], langs, site, "Site", "", { languages: {}, agent_settings: { surfaces: { markdown_copies: false } } }, model)).not.toContain("Meetup");
+  expect(llmsFullText([event], langs, site, llmsFullByteLimit, undefined, model)).not.toContain("Meetup");
+  expect(sitemapMarkdown([event], langs, site, undefined, model)).not.toContain("Meetup");
 });

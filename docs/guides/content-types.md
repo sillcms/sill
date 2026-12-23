@@ -4,9 +4,9 @@ Content types and their custom fields are declared in Go, one file per type in `
 the declarations when it starts and serves them, read-only, at `GET /api/v1/admin/content-model`. A change to the model is
 a code change: no screen, route or table edits it.
 
-An entry of a declared type stores its custom field values and returns them as `fields` in the admin API. The admin
-screens for them, the public API and the site's templates follow in
-[#772](https://github.com/sillcms/sill/issues/772) to [#774](https://github.com/sillcms/sill/issues/774).
+An entry of a declared type stores its custom field values and returns them as `fields` in the admin API and, without
+the admin-only fields, in the public API. A type with a `URLPattern` gets its own pages on the site; one without it is
+served through the API only.
 
 ## Add a type
 
@@ -75,6 +75,39 @@ The API runs the same check at start-up and exits when a declaration is wrong, f
 | `Fields` | Custom fields, in form order |
 
 Every type also has the fields all entries share: title, slug, body, excerpt, cover and SEO. They are not declared.
+
+## On the public site
+
+A type's `URLPattern` decides where its entries live. `/events/{slug}` gives every published event a page such as
+`/events/meetup/` and gives the type a list page at `/events/`, the pattern without `/{slug}` (unless the pattern is just
+`/{slug}`, which has no list page). A type whose `URLPattern` is empty has no pages: its entries are in the public API
+but not on the site, so they are also left out of the sitemap, the feeds, llms.txt and the Markdown copies. The model
+check refuses a pattern under a path the server owns, such as `/api/` or `/media/`, and two types cannot share a pattern.
+
+The public site serves only published entries. A draft, scheduled, private or trashed entry is never on a page, in a
+feed, the sitemap, llms.txt, a Markdown copy or the public API, whatever its type. Changing a published entry's slug
+redirects its old address to the new one, for a custom type's pattern as for posts and pages.
+
+The public API and the site show only the fields a visitor may read: a field marked `AdminOnly()` is left out of the
+public manifest, the public entry's `fields`, the rendered page, its Markdown copy, llms-full.txt and every error text.
+The public manifest is `GET /api/public/v1/content-model`, the same shape as the admin's minus the admin-only fields;
+the site reads it when it renders, so a model change is a deploy, not a setting.
+
+A type with `Search` on takes part in public search; with it off its entries are never found.
+
+### In a theme
+
+The bundled themes render every type the same way: the entry's body, then its public custom fields as a definition
+list, each with its label and a formatted value (yes or no for a boolean, a date in the entry's language, an option's
+value as written). Media and reference values are ids; a theme that wants them resolved renders the field itself.
+
+A theme that wants its own look for a type adds a template named `single-<type>.astro` or `archive-<type>.astro` (or
+`single-<type>-<slug>.astro` for one entry) beside its `singular.astro` and `archive.astro`. The lookup uses it for
+entries and lists of that type and falls back to the theme's default for every other, so a type works with no theme
+work. Templates receive the entry (or list), the content model and the type's own definition as `typeDef`. Two helpers
+share the default behavior: `web/src/components/EntryFields.astro` renders the field list, and `fieldValue(entry,
+typeDef, key, kind)` in `web/src/lib/entry-fields.ts` reads one value with its TypeScript type decided by the declared
+kind — both leave out admin-only fields, so a theme cannot print one by accident.
 
 ## Field kinds
 

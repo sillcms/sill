@@ -24,6 +24,19 @@ var reservedKeys = []string{
 	"all",
 }
 
+// serverOwnedURLPrefixes are first path segments whose namespaces serve the
+// API, media, preview or the renderer's own pages. A content type may not put
+// entries under them.
+var serverOwnedURLPrefixes = []string{
+	"api", "media", "_image", "oauth", "preview", "mcp", "healthz", "readyz",
+	"search", "category", "tag", "theme",
+}
+
+func serverOwnedURLPattern(pattern string) bool {
+	first := strings.Split(strings.TrimPrefix(pattern, "/"), "/")[0]
+	return first != "{slug}" && slices.Contains(serverOwnedURLPrefixes, first)
+}
+
 var (
 	keyPattern        = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 	iconPattern       = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
@@ -59,6 +72,8 @@ func check(types []TypeDef) error {
 		if t.URLPattern != "" {
 			if !urlPatternPattern.MatchString(t.URLPattern) {
 				report(`URL pattern %q must be a lower-case path ending in /{slug}, such as "/events/{slug}"`, t.URLPattern)
+			} else if serverOwnedURLPattern(t.URLPattern) {
+				report("URL pattern %q uses a path the server owns", t.URLPattern)
 			} else if owner, taken := urlOwner[t.URLPattern]; taken {
 				report("URL pattern %q is already used by type %q", t.URLPattern, owner)
 			} else {

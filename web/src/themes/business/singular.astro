@@ -1,6 +1,7 @@
 ---
 import PortableText from "../../components/PortableText.astro";
-import type { Entry, Language, SiteSettings } from "../../lib/cms";
+import EntryFields from "../../components/EntryFields.astro";
+import type { ContentModel, ContentType, Entry, Language, SiteSettings } from "../../lib/cms";
 import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
 import CmsImage from "../../components/CmsImage.astro";
 import { HEADER_MENU, loadMenu, navLinks } from "../../lib/menus";
@@ -14,8 +15,10 @@ interface Props {
   entry: Entry;
   langs: Language[];
   settings: SiteSettings;
+  model: ContentModel;
+  typeDef?: ContentType | undefined;
 }
-const { entry, settings } = Astro.props;
+const { entry, settings, typeDef } = Astro.props;
 const home = isHomeEntry(entry, settings);
 const headerMenu = home ? await loadMenu(HEADER_MENU, entry.lang) : null;
 const cta = home ? navLinks(headerMenu, []).find((link) => link.href) : undefined;
@@ -69,5 +72,6 @@ const sections = home ? homeSections(entry.body, reportUnknown) : [];
       <CmsImage class="business-article-image" src={heroSrc} alt={cover ? cover.alt : entry.title} display={{ width: 1200, height: 630 }} original={knownBox(cover)} placeholder={cover} focal={cover} version={cover?.version} priority />
     )}
     <PortableText blocks={entry.body} onUnknown={reportUnknown} />
+    <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
   </article>
 )}

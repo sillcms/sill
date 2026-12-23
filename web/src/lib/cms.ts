@@ -2,15 +2,55 @@
 // time; in server mode it runs inside the private renderer.
 export type Language = { code: string; url_prefix: string; is_default: boolean; direction: "ltr" | "rtl" };
 export type Seo = { title?: string; description?: string; canonical?: string; robots?: string; og_image?: string; ai_usage?: EntryAIUsage };
+export type ContentField = components["schemas"]["ContentField"];
+export type ContentType = components["schemas"]["ContentType"];
+export type ContentModel = components["schemas"]["ContentModel"];
+// Used when pure path helpers run without the fetched model, such as in tests.
+export const builtinContentModel: ContentModel = {
+  model_hash: "8561b1cf9fab086b742e9f00f9044d85312900f28d550985e1a8f537f0ca6bcc",
+  types: [
+    {
+      key: "post",
+      label: "Posts",
+      singular: "post",
+      plural: "posts",
+      icon: "newspaper",
+      drafts: true,
+      revisions: true,
+      preview: true,
+      search: true,
+      seo: true,
+      url_pattern: "/blog/{slug}",
+      list_columns: ["title", "stage", "author", "note", "by", "updated"],
+      fields: [],
+    },
+    {
+      key: "page",
+      label: "Pages",
+      singular: "page",
+      plural: "pages",
+      icon: "file-text",
+      drafts: true,
+      revisions: true,
+      preview: true,
+      search: true,
+      seo: true,
+      url_pattern: "/{slug}",
+      list_columns: ["title", "stage", "author", "note", "by", "updated"],
+      fields: [],
+    },
+  ],
+};
 export type Entry = {
   id: string;
-  type: "post" | "page";
+  type: string;
   slug: string;
   lang: string;
   translation_group: string;
   url?: string;
   title: string;
   body: PTBlock[];
+  fields?: Record<string, unknown>;
   seo: Seo;
   excerpt?: string;
   cover?: Cover | null;
@@ -21,7 +61,7 @@ export type Entry = {
 };
 export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string; focal_x?: number; focal_y?: number; version?: string };
 export type SearchHit = {
-  type: "post" | "page";
+  type: string;
   slug: string;
   title: string;
   excerpt: string;
@@ -89,6 +129,7 @@ export type PTBlock = {
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveAIPolicy, type AgentSettings, type AIPolicy, type EntryAIUsage } from "./aipolicy";
 import { ApiError, createClient, type PublicPaths } from "./api/client";
+import type { components } from "./api/public-schema";
 import { cacheTagsHeader, siteCacheTags } from "./cache-tags";
 import { isStaticOutput } from "./mode";
 
@@ -117,6 +158,9 @@ async function getOptional<T>(path: string): Promise<T | null> {
 const esc = encodeURIComponent;
 
 export const languages = async () => (await get<{ data: Language[] }>("/languages")).data;
+
+// The declared content model. It is in memory in the API, so this read costs no database query.
+export const contentModel = async () => (await get<{ data: ContentModel }>("/content-model")).data;
 
 type EntriesPage = { data: Entry[]; next_cursor: string | null; counts: Record<string, number> };
 
@@ -237,7 +281,7 @@ export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string
 }
 
 export async function publishedEntry(
-  type: "post" | "page",
+  type: string,
   lang: string,
   slug: string,
 ): Promise<{ entry: Entry; translations: TranslationRef[]; terms: EntryTerm[] } | null> {
@@ -274,7 +318,7 @@ export async function previewEntry(token: string, fetcher: typeof fetch = fetch)
   return entries ? { ...result, releaseEntries: entries } : result;
 }
 
-export type HomeRef = { type: "post" | "page"; slug: string };
+export type HomeRef = { type: string; slug: string };
 export type LanguageSettings = { site_name?: string; tagline?: string; description?: string; home?: HomeRef };
 export type SeoTypeDefaults = { title?: string; description?: string; noindex?: boolean };
 export type TermSeoTemplates = {
@@ -284,8 +328,9 @@ export type TermSeoTemplates = {
   tag?: SeoTypeDefaults;
   post?: SeoTypeDefaults;
   page?: SeoTypeDefaults;
+  [key: string]: string | SeoTypeDefaults | undefined;
 };
-export type LanguageFallback = { post: "hide" | "default"; page: "hide" | "default" };
+export type LanguageFallback = Record<string, "hide" | "default">;
 export type AnalyticsSettings = { provider: string; site_id: string };
 export type SiteSettings = {
   analytics?: AnalyticsSettings | null;

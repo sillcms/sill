@@ -7,39 +7,39 @@
 import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
 import { markdownCopiesHeader, surfaceOn } from "../lib/agentswitches";
-import { entries, entriesPage, languages, publishedEntry, searchEntries, siteKeyHeader, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
+import { contentModel, entries, entriesPage, languages, publishedEntry, searchEntries, siteKeyHeader, siteSettings, termArchive, terms, type ContentModel, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, coverCacheTags, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib/fallback";
 import { isStaticOutput } from "../lib/mode";
-import { blogPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
-import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
+import { entryListPath, entryPath, homePath, listableTypes, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
+import { resolveRequestPath, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
 import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
 import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 import { withGlobals } from "../lib/globals";
-import type { TemplateContext } from "../themes/templates";
+import { entryTemplateContext, type TemplateContext } from "../themes/templates";
 
-type StaticProps = { langs: Language[]; all: Entry[]; settings: SiteSettings; resolution: PathResolution; archive?: TermArchive };
+type StaticProps = { langs: Language[]; all: Entry[]; settings: SiteSettings; model: ContentModel; resolution: PathResolution; archive?: TermArchive };
 
 export const getStaticPaths = (async () => {
-  const [langs, all, allTerms, settings] = await Promise.all([languages(), entries("", "", { resolveMedia: true }), terms(), siteSettings()]);
+  const [langs, all, allTerms, settings, model] = await Promise.all([languages(), entries("", "", { resolveMedia: true }), terms(), siteSettings(), contentModel()]);
   const strip = (path: string) => path.replace(/^\/+|\/+$/g, "");
-  const entryRoutes = [...staticEntryPaths(all, langs, settings), ...fallbackEntryPaths(all, langs, settings)].map(({ entry, path }) => ({
+  const entryRoutes = [...staticEntryPaths(all, langs, settings, model), ...fallbackEntryPaths(all, langs, settings, model)].map(({ entry, path }) => ({
     params: { path: strip(path) || undefined },
-    props: { langs, all, settings, resolution: { kind: "entry", type: entry.type, lang: entry.lang, slug: entry.slug } },
+    props: { langs, all, settings, model, resolution: { kind: "entry", type: entry.type, lang: entry.lang, slug: entry.slug } },
   }));
-  const blogRoutes = langs.flatMap((lang) => {
-    const base = blogPath(lang.code, langs);
-    const total = shownIn(all, "post", lang.code, langs, settings).length;
-    return [
-      ...Array.from({ length: pageCount(total) }, (_, index) => ({
+  const archiveRoutes = langs.flatMap((lang) =>
+    listableTypes(model).flatMap((type) => {
+      const base = entryListPath(type.key, lang.code, langs, model);
+      const total = shownIn(all, type.key, lang.code, langs, settings).length;
+      return Array.from({ length: pageCount(total) }, (_, index) => ({
         params: { path: strip(pagedPath(base, index + 1)) },
-        props: { langs, all, settings, resolution: { kind: "blog", lang: lang.code, page: index + 1 } },
-      })),
-    ];
-  });
+        props: { langs, all, settings, model, resolution: { kind: "archive", type: type.key, lang: lang.code, page: index + 1 } },
+      }));
+    }),
+  );
   const archivePages = await Promise.all(
     allTerms
       .filter((term) => langs.some((lang) => lang.code === term.lang))
@@ -59,28 +59,31 @@ export const getStaticPaths = (async () => {
           langs,
           all,
           settings,
+          model,
           archive,
           resolution: { kind: "term", taxonomy: archive.term.taxonomy, lang: archive.term.lang, slug: archive.term.slug, page },
         },
       };
       return [route];
     });
-  return [...entryRoutes, ...blogRoutes, ...termRoutes];
+  return [...entryRoutes, ...archiveRoutes, ...termRoutes];
 }) satisfies GetStaticPaths;
 
 const staticProps = Astro.props as Partial<StaticProps>;
 let langs: Language[];
 let all: Entry[] = [];
 let settings: SiteSettings;
+let model: ContentModel;
 let resolution: PathResolution;
 if (isStaticOutput) {
   langs = staticProps.langs ?? [];
   all = staticProps.all ?? [];
   settings = staticProps.settings ?? { languages: {} };
+  model = staticProps.model ?? { model_hash: "", types: [] };
   resolution = staticProps.resolution ?? { kind: "not-found" };
 } else {
-  [langs, settings] = await Promise.all([languages(), siteSettings()]);
-  resolution = resolveRequestPath(Astro.url.pathname, langs, settings);
+  [langs, settings, model] = await Promise.all([languages(), siteSettings(), contentModel()]);
+  resolution = resolveRequestPath(Astro.url.pathname, langs, settings, model);
   if (resolution.kind === "redirect") {
     return new Response(null, {
       status: 301,
@@ -120,17 +123,17 @@ if (resolution.kind === "search") {
     entryTerms = result?.terms ?? [];
   }
   if (!entry) missing = true;
-} else if (resolution.kind === "blog") {
-  const blog = resolution as BlogResolution;
+} else if (resolution.kind === "archive") {
+  const list = resolution;
   if (isStaticOutput) {
-    posts = pageSlice(shownIn(all, "post", blog.lang, langs, settings), blog.page);
-    listCounts = Object.fromEntries(langs.map((lang) => [lang.code, shownIn(all, "post", lang.code, langs, settings).length]));
+    posts = pageSlice(shownIn(all, list.type, list.lang, langs, settings), list.page);
+    listCounts = Object.fromEntries(langs.map((lang) => [lang.code, shownIn(all, list.type, lang.code, langs, settings).length]));
   } else {
-    const page = await entriesPage(blog.lang, "post", PAGE_SIZE, pageOffset(blog.page));
+    const page = await entriesPage(list.lang, list.type, PAGE_SIZE, pageOffset(list.page));
     posts = page.data;
     listCounts = page.counts;
   }
-  if (blog.page > pageCount(listCounts[blog.lang] ?? 0)) missing = true;
+  if (list.page > pageCount(listCounts[list.lang] ?? 0)) missing = true;
 } else if (resolution.kind === "term") {
   const wanted = resolution as TermResolution;
   archive = isStaticOutput
@@ -161,13 +164,13 @@ if (resolution.kind === "search") {
   if (!surfaceOn(settings, "markdown_copies")) Astro.response.headers.set(markdownCopiesHeader, "off");
 } else if (archive) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader([...termCacheTags(archive.term, archive.translations), ...coverCacheTags(archive.entries)]));
-} else if (resolution.kind === "blog") {
-  const borrowedFrom = fallbackLanguage(resolution.lang, "post", langs, settings);
+} else if (resolution.kind === "archive") {
+  const borrowedFrom = fallbackLanguage(resolution.lang, resolution.type, langs, settings);
   Astro.response.headers.set(
     "X-Cache-Tags",
     cacheTagsHeader([
-      ...listCacheTags("post", resolution.lang),
-      ...(borrowedFrom ? [`list:post:${borrowedFrom}`] : []),
+      ...listCacheTags(resolution.type, resolution.lang),
+      ...(borrowedFrom ? [`list:${resolution.type}:${borrowedFrom}`] : []),
       ...coverCacheTags(posts),
     ]),
   );
@@ -188,14 +191,14 @@ const entryVersions: PathEntry[] = entry
 const languageLinks = entry
   ? entryVersions.map((version) => ({
       lang: version.lang,
-      href: entryPath(version, langs, settings),
+      href: entryPath(version, langs, settings, model),
       current: version.lang === entry!.lang,
     }))
   : archive
     ? archiveVersions(archive, langs, (resolution as TermResolution).page)
-    : resolution.kind === "blog" && !missing
+    : resolution.kind === "archive" && !missing
     ? pagedVersions(
-        langs.map((lang) => ({ lang: lang.code, href: blogPath(lang.code, langs), current: lang.code === resolution.lang })),
+        langs.map((lang) => ({ lang: lang.code, href: entryListPath(resolution.type, lang.code, langs, model), current: lang.code === resolution.lang })),
         listCounts,
         resolution.page,
       )
@@ -204,34 +207,32 @@ const languageLinks = entry
     : langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: false }));
 
 const absolute = (path: string) => new URL(path, Astro.site ?? Astro.url).href;
-const listPage = resolution.kind === "blog" || resolution.kind === "term" ? resolution.page : 1;
-const listBase = archive ? termPath(archive.term, langs) : resolution.kind === "blog" ? blogPath(resolution.lang, langs) : "";
-const listTotal = archive ? (archive.term.count ?? 0) : resolution.kind === "blog" ? (listCounts[resolution.lang] ?? 0) : 0;
+const listPage = resolution.kind === "archive" || resolution.kind === "term" ? resolution.page : 1;
+const listBase = archive ? termPath(archive.term, langs) : resolution.kind === "archive" ? entryListPath(resolution.type, resolution.lang, langs, model) : "";
+const listTotal = archive ? (archive.term.count ?? 0) : resolution.kind === "archive" ? (listCounts[resolution.lang] ?? 0) : 0;
 const listNav = listBase ? pageNeighbours(listBase, listPage, listTotal) : {};
 const listUrl = listBase ? absolute(pagedPath(listBase, listPage)) : "";
 const pageSuffix = listPage > 1 ? ` (page ${listPage})` : "";
-const blogAlternates = resolution.kind === "blog" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
+const archiveType = resolution.kind === "archive" ? model.types.find((type) => type.key === resolution.type) : undefined;
+const archiveLabel = resolution.kind === "archive" ? (resolution.type === "post" ? "Blog" : archiveType?.label ?? resolution.type) : "";
+const typeArchiveAlternates = resolution.kind === "archive" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
 const archiveRobotsContent = archive ? archiveRobots(archive.term, settings.seo_templates, archive.entries.length === 0) : "";
 const archiveLinks = archive ? archiveAlternates(archive, langs, listPage, settings.seo_templates) : [];
 const archiveSeo = archive
   ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang), settings.languages[archive.term.lang]?.description)
   : undefined;
-const blogDescription = resolution.kind === "blog" ? settings.languages[resolution.lang]?.description : undefined;
+const archiveDescription = resolution.kind === "archive" && resolution.type === "post" ? settings.languages[resolution.lang]?.description : undefined;
 const theme = getTheme();
+const entryType = entry ? model.types.find((type) => type.key === entry.type) : undefined;
 function componentFor<Props>(context: TemplateContext, fallback: ThemeComponent<Props>): ThemeComponent<Props> {
   return (themeTemplate(theme.meta.key, context)?.component ?? fallback) as ThemeComponent<Props>;
 }
 const ThemeLayout = theme.Layout;
-const EntryTemplate = entry
-  ? componentFor<EntryProps>(
-      entry.type === "post" ? { kind: "single", type: "post", slug: entry.slug } : { kind: "page", slug: entry.slug },
-      theme.Entry,
-    )
-  : theme.Entry;
+const EntryTemplate = entry ? componentFor<EntryProps>(entryTemplateContext(entry), theme.Entry) : theme.Entry;
 const ArchiveTemplate = archive
   ? componentFor<ListProps>({ kind: "taxonomy", taxonomy: archive.term.taxonomy, slug: archive.term.slug }, theme.List)
   : theme.List;
-const BlogTemplate = resolution.kind === "blog" ? componentFor<ListProps>({ kind: "archive", type: "post" }, theme.List) : theme.List;
+const TypeArchiveTemplate = resolution.kind === "archive" ? componentFor<ListProps>({ kind: "archive", type: resolution.type }, theme.List) : theme.List;
 const SearchTemplate = resolution.kind === "search" ? componentFor<SearchProps>({ kind: "search" }, theme.Search) : theme.Search;
 const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, theme.NotFound);
 ---
@@ -239,8 +240,8 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
   <NotFoundTemplate langs={langs} settings={settings} />
 ) : entry ? (
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
-    <Seo slot="head" entry={entry} langs={langs} settings={settings} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
-    <EntryTemplate entry={entry} langs={langs} settings={settings} />
+    <Seo slot="head" entry={entry} langs={langs} settings={settings} model={model} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
+    <EntryTemplate entry={entry} langs={langs} settings={settings} model={model} typeDef={entryType} />
   </ThemeLayout>
 ) : archive ? (
   <ThemeLayout lang={archive.term.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
@@ -254,6 +255,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
     <ArchiveTemplate
       posts={archive.entries}
       langs={langs}
+      model={model}
       settings={settings}
       lang={archive.term.lang}
       eyebrow={archive.term.taxonomy === "category" ? "Category" : "Tag"}
@@ -268,17 +270,17 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <title slot="head">Search</title>
     {searchQuery && <meta slot="head" name="robots" content="noindex" />}
-    <SearchTemplate lang={resolution.lang} langs={langs} settings={settings} query={searchQuery} result={searchResult} />
+    <SearchTemplate lang={resolution.lang} langs={langs} settings={settings} model={model} query={searchQuery} result={searchResult} />
   </ThemeLayout>
-) : resolution.kind === "blog" ? (
+) : resolution.kind === "archive" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
-    <title slot="head">Blog{pageSuffix}</title>
-    {blogDescription && <meta slot="head" name="description" content={blogDescription} />}
+    <title slot="head">{archiveType?.label ?? "Blog"}{pageSuffix}</title>
+    {archiveDescription && <meta slot="head" name="description" content={archiveDescription} />}
     <link slot="head" rel="canonical" href={listUrl} />
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}
-    {blogAlternates.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
-    <BlogTemplate posts={posts} langs={langs} settings={settings} lang={resolution.lang} prev={listNav.prev} next={listNav.next} />
+    {typeArchiveAlternates.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
+    <TypeArchiveTemplate posts={posts} langs={langs} settings={settings} model={model} lang={resolution.lang} eyebrow={archiveLabel} title={archiveLabel} prev={listNav.prev} next={listNav.next} />
   </ThemeLayout>
 ) : (
   <NotFoundTemplate langs={langs} settings={settings} />

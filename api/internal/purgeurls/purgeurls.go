@@ -8,17 +8,20 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/media"
+	"gocms/api/internal/model"
+	"gocms/api/internal/model/types"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/sitecache"
 )
 
-// agentIndexes carry list:post and list:page of every language.
+// agentIndexes carry the list tag of every declared type and language.
 var agentIndexes = []string{"/llms.txt", "/llms-full.txt", "/sitemap.md", "/AGENTS.md"}
 
 // siteFiles carry only the site tag.
@@ -42,10 +45,19 @@ type expansion struct {
 	refs     []redirects.Language
 	homes    map[uuid.UUID]bool
 	fallback map[string]bool
+	model    *model.Model
 	counts   map[[2]string]int
 	seen     map[string]bool
 	paths    []string
 }
+
+var expansionModel = sync.OnceValue(func() *model.Model {
+	m, err := model.New(types.All()...)
+	if err != nil {
+		panic("declared content model: " + err.Error())
+	}
+	return m
+})
 
 // Expand returns the absolute URLs, under base, of the pages that carry any of
 // tags: entry and group tags give the entry pages and their markdown mirrors,
@@ -64,9 +76,14 @@ type expansion struct {
 // their current count, so a list that just lost an entry also purges the page
 // it no longer fills; purging a missing page is harmless.
 func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func(key string) string, tags []string) ([]string, error) {
+	return expand(ctx, q, base, mediaURL, expansionModel(), tags)
+}
+
+func expand(ctx context.Context, q redirects.Querier, base string, mediaURL func(key string) string, contentModel *model.Model, tags []string) ([]string, error) {
 	base = strings.TrimSuffix(base, "/")
 	var entryIDs, groupIDs, termIDs, mediaIDs []uuid.UUID
-	var listLangs, pageListLangs, fullLangs, mediaKeys []string
+	var fullLangs, mediaKeys []string
+	listLangs := map[string][]string{}
 	versions := map[string][]string{}
 	site := false
 	var addresses []string
@@ -110,16 +127,12 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 			}
 		case "list":
 			typ, lang, _ := strings.Cut(value, ":")
-			if typ == "post" {
-				listLangs = append(listLangs, lang)
-			} else {
-				pageListLangs = append(pageListLangs, lang)
-			}
+			listLangs[typ] = append(listLangs[typ], lang)
 		case "lang":
 			fullLangs = append(fullLangs, value)
 		}
 	}
-	x := &expansion{q: q, base: base, mediaURL: mediaURL, seen: map[string]bool{}}
+	x := &expansion{q: q, base: base, mediaURL: mediaURL, model: contentModel, seen: map[string]bool{}}
 	if err := x.load(ctx); err != nil {
 		return nil, err
 	}
@@ -141,13 +154,19 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	if site {
 		fullLangs = x.activeCodes()
 	}
-	listLangs = append(listLangs, fullLangs...)
-	if len(listLangs) > 0 || len(pageListLangs) > 0 || len(termIDs) > 0 {
+	for _, code := range fullLangs {
+		// A language-wide purge covers the archive of every declared type.
+		for _, typ := range x.model.Manifest().Types {
+			listLangs[typ.Key] = append(listLangs[typ.Key], code)
+		}
+	}
+	anyList := len(listLangs) > 0
+	if anyList || len(termIDs) > 0 {
 		for _, code := range x.activeCodes() {
 			x.add(redirects.SitemapPath(code))
 		}
 	}
-	if len(listLangs) > 0 || len(pageListLangs) > 0 {
+	if anyList {
 		x.add(agentIndexes...)
 	}
 	for _, code := range fullLangs {
@@ -156,17 +175,29 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	if site {
 		x.add(siteFiles...)
 	}
-	for _, code := range listLangs {
-		x.add(redirects.FeedPath(code))
-		x.blog(code)
-		// Languages that show the default language's posts list them too.
-		if code == x.defaultCode() && x.fallback["post"] {
-			for _, other := range x.activeCodes() {
-				x.blog(other)
+	feedLangs := []string{}
+	termLangs := []string{}
+	for _, typ := range x.model.Manifest().Types {
+		for _, code := range listLangs[typ.Key] {
+			if typ.Key != "page" && !slices.Contains(feedLangs, code) {
+				feedLangs = append(feedLangs, code)
+			}
+			if !slices.Contains(termLangs, code) {
+				termLangs = append(termLangs, code)
+			}
+			x.typeArchive(typ.Key, code)
+			// Languages that show the default language's entries list them too.
+			if code == x.defaultCode() && x.fallback[typ.Key] {
+				for _, other := range x.activeCodes() {
+					x.typeArchive(typ.Key, other)
+				}
 			}
 		}
 	}
-	if err := x.terms(ctx, nil, listLangs); err != nil {
+	for _, code := range feedLangs {
+		x.add(redirects.FeedPath(code))
+	}
+	if err := x.terms(ctx, nil, termLangs); err != nil {
 		return nil, err
 	}
 	if err := x.entries(ctx, nil, nil, nil, fullLangs); err != nil {
@@ -245,12 +276,16 @@ func (x *expansion) archive(base string, n int) {
 	}
 }
 
-func (x *expansion) blog(code string) {
-	n := x.counts[[2]string{code, "post"}]
-	if code != x.defaultCode() && x.fallback["post"] {
-		n += x.counts[[2]string{x.defaultCode(), "post"}]
+func (x *expansion) typeArchive(typ, code string) {
+	base := redirects.EntryListPathForModel(typ, code, x.refs, x.model)
+	if base == "" {
+		return
 	}
-	x.archive(redirects.BlogPath(code, x.refs), n)
+	n := x.counts[[2]string{code, typ}]
+	if code != x.defaultCode() && x.fallback[typ] {
+		n += x.counts[[2]string{x.defaultCode(), typ}]
+	}
+	x.archive(base, n)
 }
 
 func (x *expansion) load(ctx context.Context) error {
@@ -351,13 +386,13 @@ func (x *expansion) entries(ctx context.Context, ids, groups, terms []uuid.UUID,
 		return fmt.Errorf("load entries: %w", err)
 	}
 	for _, e := range list {
-		x.page(redirects.EntryPath(redirects.EntryRef{Type: e.typ, Slug: e.slug, Lang: e.lang}, x.refs))
+		x.page(redirects.EntryPathForModel(redirects.EntryRef{Type: e.typ, Slug: e.slug, Lang: e.lang}, x.refs, x.model))
 		if x.homes[e.id] {
 			x.page(redirects.HomePath(e.lang, x.refs))
 		}
 		if e.lang == x.defaultCode() && x.fallback[e.typ] {
 			for _, other := range x.activeCodes() {
-				x.page(redirects.EntryPath(redirects.EntryRef{Type: e.typ, Slug: e.slug, Lang: other}, x.refs))
+				x.page(redirects.EntryPathForModel(redirects.EntryRef{Type: e.typ, Slug: e.slug, Lang: other}, x.refs, x.model))
 			}
 		}
 	}

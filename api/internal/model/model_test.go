@@ -86,6 +86,27 @@ func normalize(t *testing.T, raw string) string {
 	return string(out)
 }
 
+func TestPublicManifestDropsAdminOnlyFields(t *testing.T) {
+	m, err := model.New(event(model.Text("venue"), model.Text("cost_center").AdminOnly()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := m.PublicManifest()
+	if public.ModelHash != m.Manifest().ModelHash {
+		t.Fatalf("public model_hash = %q, want the manifest hash %q", public.ModelHash, m.Manifest().ModelHash)
+	}
+	if len(public.Types) != 1 || len(public.Types[0].Fields) != 1 || public.Types[0].Fields[0].Key != "venue" {
+		t.Fatalf("public fields = %#v, want only venue", public.Types[0].Fields)
+	}
+	raw, err := json.Marshal(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "cost_center") {
+		t.Fatalf("public manifest = %s, want no admin-only field", raw)
+	}
+}
+
 func TestNewRefusesAWrongDeclaration(t *testing.T) {
 	yes := model.Option{Value: "yes", Label: "Yes"}
 	with := func(change func(*model.Type)) []model.Type {
@@ -116,6 +137,10 @@ func TestNewRefusesAWrongDeclaration(t *testing.T) {
 		{"URL pattern without a slug", with(func(typ *model.Type) { typ.URLPattern = "/events" }), `URL pattern "/events"`},
 		{"URL pattern to another host", with(func(typ *model.Type) { typ.URLPattern = "//evil.example/{slug}" }), "URL pattern"},
 		{"shared URL pattern", append(with(func(typ *model.Type) { typ.Key = "talk" }), event()), `URL pattern "/events/{slug}" is already used by type "talk"`},
+		{"URL pattern under api", with(func(typ *model.Type) { typ.URLPattern = "/api/{slug}" }), `type "event": URL pattern "/api/{slug}" uses a path the server owns`},
+		{"URL pattern under media", with(func(typ *model.Type) { typ.URLPattern = "/media/{slug}" }), "uses a path the server owns"},
+		{"URL pattern under search", with(func(typ *model.Type) { typ.URLPattern = "/search/{slug}" }), "uses a path the server owns"},
+		{"URL pattern under a taxonomy", with(func(typ *model.Type) { typ.URLPattern = "/category/{slug}" }), "uses a path the server owns"},
 		{"no list column", with(func(typ *model.Type) { typ.ListColumns = nil }), "at least one list column is needed"},
 		{"unknown list column", with(func(typ *model.Type) { typ.ListColumns = []string{"venue"} }), `list column "venue" is neither`},
 		{"list column twice", with(func(typ *model.Type) { typ.ListColumns = []string{"title", "title"} }), `list column "title" is listed twice`},

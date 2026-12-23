@@ -198,6 +198,7 @@ func entryAtPath(ctx context.Context, q pgx.Tx, path string) (*TargetEntry, erro
 // entryRefForPath is the inverse of EntryPath. A path without its trailing
 // slash still names the entry, because the site adds the slash with a redirect.
 func entryRefForPath(path string, langs []Language) (EntryRef, bool) {
+	m := declaredPathModel()
 	if !strings.HasSuffix(path, "/") {
 		path += "/"
 	}
@@ -212,15 +213,30 @@ func entryRefForPath(path string, langs []Language) (EntryRef, bool) {
 		return EntryRef{}, false
 	}
 	rest := strings.TrimSuffix(strings.TrimPrefix(path, home), "/")
-	ref := EntryRef{Type: "page", Slug: rest, Lang: lang}
-	switch {
-	case rest == "":
-		ref.Slug = "home"
-	case strings.HasPrefix(rest, "blog/"):
-		ref = EntryRef{Type: "post", Slug: strings.TrimPrefix(rest, "blog/"), Lang: lang}
+	if rest == "" {
+		return EntryRef{Type: "page", Slug: "home", Lang: lang}, true
 	}
-	if ref.Slug == "" || strings.Contains(ref.Slug, "/") || EntryPath(ref, langs) != path || EntryPathReserved(ref, langs) {
-		return EntryRef{}, false
+	for _, t := range m.Manifest().Types {
+		if t.URLPattern == "" {
+			continue
+		}
+		base := strings.TrimPrefix(strings.TrimSuffix(t.URLPattern, "/{slug}"), "/")
+		var slug string
+		switch {
+		case base == "":
+			slug = rest
+		case strings.HasPrefix(rest, base+"/"):
+			slug = strings.TrimPrefix(rest, base+"/")
+		default:
+			continue
+		}
+		ref := EntryRef{Type: t.Key, Slug: slug, Lang: lang}
+		if ref.Slug == "" || strings.Contains(ref.Slug, "/") {
+			continue
+		}
+		if EntryPathForModel(ref, langs, m) == path && !EntryPathReservedForModel(ref, langs, m) {
+			return ref, true
+		}
 	}
-	return ref, true
+	return EntryRef{}, false
 }

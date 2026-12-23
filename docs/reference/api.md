@@ -469,7 +469,8 @@ types; see [Page sections in themes](../guides/page-sections.md).
 
 Admin reads of an entry carry `fields`, an object with the value of each [custom field](../guides/content-types.md) the
 entry's type declares; `live.fields` holds the published values while a working draft waits. A field without a value is
-absent. Public responses do not carry custom fields yet.
+absent. Public responses carry the values of the fields that are not admin-only; see
+[the public API](public-api.md#content-types-and-custom-fields).
 
 Create, update, autosave, the MCP entry tools and `sill entries import` take `fields`:
 

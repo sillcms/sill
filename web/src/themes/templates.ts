@@ -1,7 +1,7 @@
 export type TemplateContext =
-  | { kind: "single"; type: "post"; slug: string }
+  | { kind: "single"; type: string; slug: string }
   | { kind: "page"; slug: string }
-  | { kind: "archive"; type: "post" }
+  | { kind: "archive"; type: string }
   | { kind: "taxonomy"; taxonomy: "category" | "tag"; slug: string }
   | { kind: "search" }
   | { kind: "not-found" };
@@ -21,6 +21,12 @@ export function templateCandidates(context: TemplateContext): string[] {
     case "not-found":
       return ["404", "index"];
   }
+}
+
+// Pages keep their historical page-* template names; every other declared
+// type uses the single-<type> family.
+export function entryTemplateContext(entry: { type: string; slug: string }): TemplateContext {
+  return entry.type === "page" ? { kind: "page", slug: entry.slug } : { kind: "single", type: entry.type, slug: entry.slug };
 }
 
 export function resolveTemplate(available: ReadonlySet<string>, context: TemplateContext): string | undefined {

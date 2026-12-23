@@ -102,6 +102,10 @@ func (s *Store) SearchPublished(ctx context.Context, lang, query string, limit i
 }
 
 func (s *Store) searchPublished(ctx context.Context, lang, query string, limit int) ([]SearchHit, error) {
+	searchTypes := s.model.SearchTypeKeys()
+	if len(searchTypes) == 0 {
+		return nil, nil
+	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]SearchHit, error) {
 		out := []SearchHit{}
 		seen := []uuid.UUID{}
@@ -125,6 +129,7 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 				SELECT e.type, e.slug, e.title, e.body, e.fields, e.fields_text, e.published_at, e.id, ts_rank(e.search, q.query) AS rank
 				FROM entries e, q
 				WHERE e.status = 'published' AND e.lang = $1 AND e.search @@ q.query
+				  AND e.type = ANY($5::text[])
 				  AND strpos(lower(coalesce(e.seo->>'robots', '')), 'noindex') = 0
 				  AND e.id <> ALL($4::uuid[])
 				ORDER BY rank DESC, e.published_at DESC, e.id
@@ -136,7 +141,7 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 					'StartSel="",StopSel="",MaxWords=35,MinWords=15,MaxFragments=1'),
 				h.rank, h.published_at, h.fields_text, CASE WHEN h.fields_text <> '' THEN h.fields END
 			FROM hits h, q
-			ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, page, seen)
+			ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, page, seen, searchTypes)
 			if err != nil {
 				return nil, err
 			}

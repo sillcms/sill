@@ -1,6 +1,7 @@
 // CommonMark representation of the CMS's Portable Text bodies. The output is
 // deliberately plain enough for agents to parse without depending on HTML.
-import type { Entry, PTBlock, PTSpan } from "./cms";
+import type { ContentType, Entry, PTBlock, PTSpan } from "./cms";
+import { displayFields } from "./entry-fields";
 import { textSpans } from "./pt-spans";
 import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
 
@@ -336,7 +337,7 @@ export function portableTextMarkdown(blocks: PTBlock[], site?: string | URL): st
   return body ? `${body}\n` : "";
 }
 
-export function entryMarkdown(entry: Entry, canonical: string, site: string | URL): string {
+export function entryMarkdown(entry: Entry, canonical: string, site: string | URL, typeDef?: ContentType | undefined): string {
   const fields: [string, string | undefined][] = [
     ["title", entry.title],
     ["description", entry.seo.description],
@@ -348,5 +349,9 @@ export function entryMarkdown(entry: Entry, canonical: string, site: string | UR
   const yaml = fields
     .filter((pair): pair is [string, string] => typeof pair[1] === "string" && pair[1] !== "")
     .map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
-  return `---\n${yaml.join("\n")}\n---\n\n${portableTextMarkdown(entry.body, site)}`;
+  const custom = displayFields(entry, typeDef, entry.lang)
+    .map((field) => `- **${escapeInlineText(field.label)}:** ${escapeInlineText(field.text)}`)
+    .join("\n");
+  const body = [custom ? `## Fields\n\n${custom}` : "", portableTextMarkdown(entry.body, site).trimEnd()].filter(Boolean).join("\n\n");
+  return `---\n${yaml.join("\n")}\n---\n\n${body}${body ? "\n" : ""}`;
 }

@@ -1,14 +1,19 @@
 // Entry SEO with the site's per-type defaults applied, shared by the page head
 // and the sitemap so both agree on what is noindex. Kept free of Astro APIs so
 // Bun tests can exercise it directly.
-import type { Entry, Seo, SiteSettings } from "./cms";
+import type { Entry, Seo, SeoTypeDefaults, SiteSettings } from "./cms";
 import { firstText, renderTermTemplate } from "./terms";
 
 // An entry's own robots value wins, even one without noindex; only an empty
 // value falls back to its type's default.
+function entrySeoType(settings: SiteSettings | undefined, key: string): SeoTypeDefaults | undefined {
+  const value = settings?.seo_templates?.[key];
+  return typeof value === "object" ? value : undefined;
+}
+
 export function entryRobots(entry: Pick<Entry, "type" | "seo">, settings: SiteSettings | undefined): string {
   if (entry.seo.robots?.trim()) return entry.seo.robots;
-  return settings?.seo_templates?.[entry.type]?.noindex ? "noindex" : "";
+  return entrySeoType(settings, entry.type)?.noindex ? "noindex" : "";
 }
 
 // Templates take %title% (the entry title), %description% (its own SEO
@@ -20,7 +25,7 @@ export function resolveEntrySeo(
   settings: SiteSettings | undefined,
   siteName: string,
 ): Seo {
-  const type = settings?.seo_templates?.[entry.type];
+  const type = entrySeoType(settings, entry.type);
   const vars = { name: entry.title, description: firstText([entry.seo.description, entry.excerpt]) };
   const render = (template: string | undefined) => (template ? renderTermTemplate(template, vars, siteName) : "");
   return {

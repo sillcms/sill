@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { modelWithEvent, pagelessTypeModel } from "../../test/content-model";
 import type { Entry, Language } from "./cms";
 import { feedCacheTags, feedPosts, rssXml } from "./feed";
 
@@ -83,6 +84,16 @@ test("feedPosts clamps the feed to 20 items", () => {
   expect(posts.at(-1)!.slug).toBe("p10");
 });
 
+test("the feed includes a declared custom type and links it at its URL pattern", () => {
+  const model = modelWithEvent();
+  const event = makeEntry({ type: "event", slug: "launch", title: "Launch", published_at: "2026-04-01T00:00:00Z" });
+  expect(feedPosts([event], "en").map((item) => item.slug)).toEqual(["launch"]);
+  const xml = rssXml([event], langs, "https://example.test/", "en", channel, undefined, model);
+  expect(xml).toContain("<title>Launch</title>");
+  expect(xml).toContain("<link>https://example.test/events/launch/</link>");
+  expect(feedCacheTags("en", model)).toContain("list:event:en");
+});
+
 test("feedCacheTags includes the post list tag a publish purges", () => {
   expect(feedCacheTags("de")).toContain("list:post:de");
 });
@@ -92,4 +103,12 @@ test("rssXml links a post configured as the home page at its language root", () 
   const xml = rssXml([makeEntry({ slug: "hallo", lang: "de" })], langs, "https://example.test/", "de", channel, settings);
   expect(xml).toContain('<guid isPermaLink="true">https://example.test/de/</guid>');
   expect(xml).not.toContain("/de/blog/hallo/");
+});
+
+test("rssXml leaves out entries of a type without pages of its own", () => {
+  const event = makeEntry({ type: "event", slug: "meetup", title: "Meetup" });
+  const xml = rssXml([event], langs, "https://example.test/", "en", channel, undefined, pagelessTypeModel());
+  expect(xml).not.toContain("meetup");
+  expect(xml).not.toContain("<item>");
+  expect(xml).not.toContain("<link>https://example.test/</link>");
 });

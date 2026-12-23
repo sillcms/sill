@@ -180,6 +180,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/content-model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the public content model
+         * @description The content types and public custom fields declared in the server's Go code. Fields marked admin_only are not present. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.
+         */
+        get: operations["getContentModel"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/globals/{lang}": {
         parameters: {
             query?: never;
@@ -223,8 +243,8 @@ export interface components {
         PublicEntry: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            type: "post" | "page";
+            /** @description Key of a type in the content model. */
+            type: string;
             lang: string;
             slug: string;
             /** Format: uri */
@@ -232,6 +252,10 @@ export interface components {
             title: string;
             /** @description Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color, and its focal_x and focal_y, when the file has them, and its version (first 8 hex characters of the file's sha256). */
             body: Record<string, never>[];
+            /** @description The values of the custom fields the entry's type declares, by field key; admin-only fields are never included. A field without a value is absent, and one whose default was cleared is null. */
+            fields: {
+                [key: string]: string | number | boolean | string[] | null;
+            };
             /** @description SEO metadata. og_image is an absolute URL when present. */
             seo: Record<string, never>;
             /** @description The editor's summary of the entry; empty when none was written. */
@@ -463,6 +487,84 @@ export interface components {
             /** @enum {string} */
             page: "hide" | "default";
         };
+        ContentModel: {
+            /** @description SHA-256 of the types in hex; changes with any change to them. */
+            model_hash: string;
+            types: components["schemas"]["ContentType"][];
+        };
+        ContentType: {
+            /** @description Value of an entry's type. */
+            key: string;
+            /** @description Name in navigation, such as Events. */
+            label: string;
+            /** @description Word for one entry, such as event. */
+            singular: string;
+            /** @description Word for several entries, such as events. */
+            plural: string;
+            /** @description Lucide icon name in kebab case. */
+            icon: string;
+            /** @description Whether the type has working drafts. */
+            drafts: boolean;
+            /** @description Whether the type keeps revisions. */
+            revisions: boolean;
+            /** @description Whether entries can be previewed. */
+            preview: boolean;
+            /** @description Whether entries are in search. */
+            search: boolean;
+            /** @description Whether entries have SEO fields. */
+            seo: boolean;
+            /** @description Path of an entry without its language prefix, such as /events/{slug}; empty when entries have no page. */
+            url_pattern: string;
+            /** @description Columns of the entry list in order: title, stage, author, note, by, updated, tags, categories, lang, published, or the key of one of the type's fields. */
+            list_columns: string[];
+            /** @description Custom fields in form order. The fields every entry has (title, slug, body, excerpt, cover, seo) are not listed. */
+            fields: components["schemas"]["ContentField"][];
+        };
+        /** @description A custom field. An option that is not set, or that the kind does not take, is absent. */
+        ContentField: {
+            key: string;
+            /** @enum {string} */
+            kind: "text" | "textarea" | "number" | "boolean" | "date" | "datetime" | "select" | "multiselect" | "url" | "email" | "media" | "reference";
+            label: string;
+            help?: string;
+            required: boolean;
+            /** @description False when all translations of an entry share one value. */
+            translatable: boolean;
+            searchable: boolean;
+            /** @description Whether two entries of the type in one language may not share a value. */
+            unique: boolean;
+            /** @description Whether the field is kept out of everything the public can read. */
+            admin_only: boolean;
+            /** @description Keys the field had before it was renamed, latest first. Entries not saved since still hold the value under one of them; responses show it under key. */
+            was?: string[];
+            /** @description A number for number, a boolean for boolean, an array of option values for multiselect, a string for the other kinds that take one. */
+            default?: string | number | boolean | string[];
+            /** @description number: smallest value. */
+            min?: number;
+            /** @description number: largest value. */
+            max?: number;
+            /** @description text, textarea, url and email: fewest characters. */
+            min_length?: number;
+            /** @description text, textarea, url and email: most characters. */
+            max_length?: number;
+            /** @description text, textarea, url and email: RE2 expression the value must match somewhere. */
+            pattern?: string;
+            /** @description select and multiselect: the choices in order. */
+            options?: {
+                value: string;
+                label: string;
+            }[];
+            /** @description multiselect and multiple references: fewest items. */
+            min_items?: number;
+            /** @description multiselect and multiple references: most items. */
+            max_items?: number;
+            /** @description reference: key of the type it links to. */
+            target_type?: string;
+            /** @description reference: true when the value is a list of entries. */
+            multiple?: boolean;
+            /** @description media: full types such as application/pdf, or families such as image/*. */
+            allowed_mime_types?: string[];
+        };
     };
     responses: {
         /** @description Malformed request, such as a paging parameter this endpoint does not support */
@@ -529,7 +631,7 @@ export interface operations {
             query: {
                 /** @description Active language code */
                 lang: components["parameters"]["LangQuery"];
-                type?: "post" | "page";
+                type?: string;
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["LimitQuery"];
                 /** @description Opaque cursor from the previous response's next_cursor field */
@@ -677,8 +779,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: {
-                            /** @enum {string} */
-                            type: "post" | "page";
+                            /** @description Key of a type in the content model whose search switch is on. */
+                            type: string;
                             slug: string;
                             title: string;
                             /** @description Plain-text body fragment around the match */
@@ -834,6 +936,40 @@ export interface operations {
                 };
             };
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getContentModel: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the copy the client holds. */
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description model_hash in double quotes */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ContentModel"];
+                    };
+                };
+            };
+            /** @description The client's copy is current */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getGlobals: {

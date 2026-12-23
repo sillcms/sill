@@ -87,6 +87,14 @@ func (s *Store) projectFields(typ string, raw json.RawMessage, project func(mode
 	return out
 }
 
+// PublicFields is the custom field projection a visitor may read: declared
+// fields, without the admin-only ones. It is computed in memory from the stored
+// value the entry query already read.
+func (s *Store) PublicFields(e Entry) json.RawMessage {
+	_, open := s.visibleFields(e.Type, e.fields)
+	return open
+}
+
 // ForReader is e as u may see it. A write answers with the entry it changed,
 // so a token that may write but not read entries gets no admin-only field.
 func (e Entry) ForReader(u *auth.User) Entry {

@@ -215,7 +215,7 @@ func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedE
 
 func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
 	in := pin.input()
-	if err := checkReservedPathTx(ctx, tx, in); err != nil {
+	if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 		var invalid ValidationError
 		if errors.As(err, &invalid) {
 			return invalid.Msg, nil

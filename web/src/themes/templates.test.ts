@@ -83,3 +83,8 @@ test("both shipped themes resolve the generic templates they provide", () => {
     expect(resolveTemplate(available, { kind: "not-found" })).toBe("404");
   }
 });
+
+test("a declared custom type gets its own single and archive template candidates", () => {
+  expect(templateCandidates({ kind: "single", type: "event", slug: "launch" })).toEqual(["single-event-launch", "single-event", "single", "singular", "index"]);
+  expect(templateCandidates({ kind: "archive", type: "event" })).toEqual(["archive-event", "archive", "index"]);
+});

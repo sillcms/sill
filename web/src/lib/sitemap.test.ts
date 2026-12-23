@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { modelWithEvent, pagelessTypeModel } from "../../test/content-model";
 import type { Entry, Language, Term } from "./cms";
 import { blogIndexAlternates, languageSitemapCacheTags, languageSitemapXml, sitemapIndexXml, urlSetXml } from "./sitemap";
 
@@ -91,6 +92,16 @@ test("languageSitemapXml does not reference noindex translations as alternates",
   const xml = languageSitemapXml([en, hiddenDe], langs, "https://example.test", "en");
   expect(xml).not.toContain("versteckt");
   expect(xml).toContain('hreflang="x-default" href="https://example.test/blog/hello/"');
+});
+
+test("languageSitemapXml includes a declared type's entries and list at its URL pattern", () => {
+  const model = modelWithEvent();
+  const event = makeEntry({ type: "event", slug: "launch", updated_at: "2026-02-01T00:00:00Z" });
+  const xml = languageSitemapXml([event], langs, "https://example.test", "en", { model });
+  expect(xml).toContain("<loc>https://example.test/events/</loc>");
+  expect(xml).toContain("<loc>https://example.test/events/launch/</loc>");
+  expect(xml).toContain("<lastmod>2026-02-01T00:00:00Z</lastmod>");
+  expect(languageSitemapCacheTags([event], [langs[0]!], "en", [], model)).toContain("list:event:en");
 });
 
 test("sitemapIndexXml escapes sitemap locations", () => {
@@ -201,4 +212,11 @@ test("renaming a term or giving it its first post purges every sitemap that list
   // Term writes send term:<id> (api/internal/terms/terms.go); a slug change sends nothing else.
   expect(purges(languageSitemapCacheTags([], langs, "en", [en, de]), [`term:${en.id}`])).toBe(true);
   expect(purges(languageSitemapCacheTags([], langs, "en", [en, de]), [`term:${de.id}`])).toBe(true);
+});
+
+test("languageSitemapXml leaves out entries of a type without pages of its own", () => {
+  const event = makeEntry({ type: "event", slug: "meetup" });
+  const xml = languageSitemapXml([event], langs, "https://example.test", "en", { model: pagelessTypeModel() });
+  expect(xml).not.toContain("meetup");
+  expect(xml).not.toContain("<loc>https://example.test/</loc>");
 });

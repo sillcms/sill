@@ -1,8 +1,10 @@
 // URL scheme (matches the sites' WPML setup): default language has no prefix.
 //   page "home" -> /            page "about" -> /about/
 //   post "hello" -> /blog/hello/   other languages -> /de/...
+// Declared types use the URL pattern of the public content model; a pattern
+// like /events/{slug} also gives the type the list page /events/.
 // The entry a language's settings choose as home lives only at that language root.
-import type { Entry, Language, SiteSettings } from "./cms";
+import { builtinContentModel, type ContentModel, type ContentType, type Entry, type Language, type SiteSettings } from "./cms";
 
 export type PathEntry = Pick<Entry, "type" | "slug" | "lang">;
 
@@ -12,15 +14,43 @@ function prefixFor(lang: string, langs: Language[]): string {
   return `${match.url_prefix.replace(/^\/+|\/+$/g, "")}/`;
 }
 
+export function contentType(model: ContentModel | undefined, key: string): ContentType | undefined {
+  return (model ?? builtinContentModel).types.find((type) => type.key === key);
+}
+
+function entryPathPattern(model: ContentModel | undefined, key: string): string {
+  const declared = contentType(model, key)?.url_pattern;
+  if (declared !== undefined) return declared;
+  return key === "post" ? "/blog/{slug}" : "/{slug}";
+}
+
+function listPathPattern(model: ContentModel | undefined, key: string): string {
+  const pattern = entryPathPattern(model, key);
+  if (!pattern.endsWith("/{slug}")) return "";
+  const base = pattern.slice(0, -"/{slug}".length);
+  return base ? `${base}/` : "";
+}
+
 export function isConfiguredHome(e: PathEntry, settings: SiteSettings | undefined): boolean {
   const home = settings?.languages[e.lang]?.home;
   return !!home && home.type === e.type && home.slug === e.slug;
 }
 
-export function entryPath(e: PathEntry, langs: Language[], settings: SiteSettings | undefined): string {
+export function entryPath(e: PathEntry, langs: Language[], settings: SiteSettings | undefined, model?: ContentModel): string {
   const prefix = prefixFor(e.lang, langs);
   if ((e.type === "page" && e.slug === "home") || isConfiguredHome(e, settings)) return `/${prefix}`;
-  return e.type === "post" ? `/${prefix}blog/${e.slug}/` : `/${prefix}${e.slug}/`;
+  const pattern = entryPathPattern(model, e.type);
+  if (!pattern) return "";
+  return `/${prefix}${pattern.replace(/^\/+/, "").replaceAll("{slug}", e.slug)}/`;
+}
+
+export function entryListPath(type: string, lang: string, langs: Language[], model?: ContentModel): string {
+  const base = listPathPattern(model, type);
+  return base ? `/${prefixFor(lang, langs)}${base.replace(/^\/+/, "")}` : "";
+}
+
+export function listableTypes(model: ContentModel | undefined): ContentType[] {
+  return (model ?? builtinContentModel).types.filter((type) => listPathPattern(model, type.key) !== "");
 }
 
 export function homePath(lang: string, langs: Language[]): string {
@@ -31,8 +61,8 @@ export function termPath(term: { taxonomy: string; slug: string; lang: string },
   return `/${prefixFor(term.lang, langs)}${term.taxonomy}/${term.slug}/`;
 }
 
-export function blogPath(lang: string, langs: Language[]): string {
-  return `/${prefixFor(lang, langs)}blog/`;
+export function blogPath(lang: string, langs: Language[], model?: ContentModel): string {
+  return entryListPath("post", lang, langs, model);
 }
 
 export function searchPath(lang: string, langs: Language[]): string {
@@ -40,8 +70,9 @@ export function searchPath(lang: string, langs: Language[]): string {
 }
 
 // One static route per entry; a "home" page that another entry replaced as home gets none.
-export function staticEntryPaths<T extends PathEntry>(entries: T[], langs: Language[], settings: SiteSettings | undefined) {
+export function staticEntryPaths<T extends PathEntry>(entries: T[], langs: Language[], settings: SiteSettings | undefined, model?: ContentModel) {
   return entries
     .filter((entry) => !(entry.type === "page" && entry.slug === "home") || !settings?.languages[entry.lang]?.home || isConfiguredHome(entry, settings))
-    .map((entry) => ({ entry, path: entryPath(entry, langs, settings) }));
+    .map((entry) => ({ entry, path: entryPath(entry, langs, settings, model) }))
+    .filter(({ path }) => path !== "");
 }

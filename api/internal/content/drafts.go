@@ -148,7 +148,7 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err := checkKept(before, in); err != nil {
 			return Entry{}, err
 		}
-		if err := checkReservedPathTx(ctx, tx, in); err != nil {
+		if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
 		if err := checkReassign(before, in, editor); err != nil {

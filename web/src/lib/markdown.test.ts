@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { modelWithEvent, textField } from "../../test/content-model";
 import type { Entry, PTBlock } from "./cms";
 import { entryMarkdown, htmlPathForMirror, markdownMirrorPath, portableTextMarkdown } from "./markdown";
 
@@ -33,6 +34,28 @@ updated: "2026-01-03T04:05:06Z"
 
 Hello
 `)).toBe(true);
+});
+
+test("lists public custom fields in a custom type's Markdown copy and omits admin-only ones", () => {
+  const venue = { ...textField("venue", "Venue") };
+  const secret = { ...textField("secret", "Secret"), admin_only: true };
+  const typeDef = modelWithEvent([venue, secret]).types.find((type) => type.key === "event");
+  const entry: Entry = {
+    id: "entry-id",
+    type: "event",
+    slug: "launch",
+    lang: "en",
+    translation_group: "group-id",
+    title: "Launch",
+    body: [textBlock("Body")],
+    fields: { venue: "Vitus", secret: "hidden" },
+    seo: {},
+    updated_at: "2026-01-03T04:05:06Z",
+  };
+  const markdown = entryMarkdown(entry, "https://example.test/events/launch/", "https://example.test/", typeDef);
+  expect(markdown).toContain("## Fields\n\n- **Venue:** Vitus");
+  expect(markdown).not.toContain("hidden");
+  expect(markdown).toContain("Body\n");
 });
 
 test("escapes markdown-significant characters in ordinary text", () => {

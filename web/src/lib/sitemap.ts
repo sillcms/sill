@@ -1,6 +1,6 @@
 // XML sitemap generation. Kept free of Astro APIs so Bun tests can exercise it directly.
-import type { Entry, Language, SiteSettings, Term } from "./cms";
-import { blogPath, entryPath, termPath } from "./paths";
+import { builtinContentModel, type ContentModel, type Entry, type Language, type SiteSettings, type Term } from "./cms";
+import { entryListPath, entryPath, listableTypes, termPath } from "./paths";
 import { entryRobots } from "./seo";
 import { termNoindex } from "./terms";
 
@@ -25,27 +25,27 @@ function byLanguageOrder(langs: Language[]) {
   return (a: Entry, b: Entry) => (order.get(a.lang) ?? langs.length) - (order.get(b.lang) ?? langs.length) || a.lang.localeCompare(b.lang);
 }
 
-export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[], site: string | URL, settings?: SiteSettings): SitemapAlternate[] {
+export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[], site: string | URL, settings?: SiteSettings, model?: ContentModel): SitemapAlternate[] {
   const group = entries
     .filter((candidate) => candidate.translation_group === entry.translation_group && !hasNoindex(candidate, settings))
     .sort(byLanguageOrder(langs));
   const links = group.map((candidate) => ({
     hreflang: candidate.lang,
-    href: absolute(entryPath(candidate, langs, settings), site),
+    href: absolute(entryPath(candidate, langs, settings, model), site),
   }));
   const defaultLang = langs.find((lang) => lang.is_default)?.code;
   const defaultEntry = group.find((candidate) => candidate.lang === defaultLang);
   if (defaultEntry) {
-    links.push({ hreflang: "x-default", href: absolute(entryPath(defaultEntry, langs, settings), site) });
+    links.push({ hreflang: "x-default", href: absolute(entryPath(defaultEntry, langs, settings, model), site) });
   }
   return links;
 }
 
-// Page 1 of the blog index offers these same links in its head.
-export function blogIndexAlternates(langs: Language[], site: string | URL): SitemapAlternate[] {
+// Page 1 of a type's list offers these same links in its head.
+export function archiveIndexAlternates(type: string, langs: Language[], site: string | URL, model?: ContentModel): SitemapAlternate[] {
   const alternates = langs.map((candidate) => ({
     hreflang: candidate.code,
-    href: absolute(blogPath(candidate.code, langs), site),
+    href: absolute(entryListPath(type, candidate.code, langs, model), site),
   }));
   const defaultLang = langs.find((candidate) => candidate.is_default)?.code;
   const defaultHref = alternates.find((candidate) => candidate.hreflang === defaultLang)?.href;
@@ -53,14 +53,18 @@ export function blogIndexAlternates(langs: Language[], site: string | URL): Site
   return alternates;
 }
 
-function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, lang: string, settings?: SiteSettings): SitemapUrl {
-  const alternates = blogIndexAlternates(langs, site);
+export function blogIndexAlternates(langs: Language[], site: string | URL, model?: ContentModel): SitemapAlternate[] {
+  return archiveIndexAlternates("post", langs, site, model);
+}
+
+function archiveIndexUrl(type: string, entries: Entry[], langs: Language[], site: string | URL, lang: string, settings?: SiteSettings, model?: ContentModel): SitemapUrl {
+  const alternates = archiveIndexAlternates(type, langs, site, model);
   const lastmod = entries
-    .filter((entry) => entry.type === "post" && entry.lang === lang && !hasNoindex(entry, settings))
+    .filter((entry) => entry.type === type && entry.lang === lang && !hasNoindex(entry, settings))
     .map((entry) => entry.updated_at)
     .sort()
     .at(-1);
-  return { loc: absolute(blogPath(lang, langs), site), lastmod, alternates };
+  return { loc: absolute(entryListPath(type, lang, langs, model), site), lastmod, alternates };
 }
 
 // Term archives with no published entries are left out as thin pages, and so
@@ -85,18 +89,18 @@ function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: st
     });
 }
 
-export type LanguageSitemapOptions = { terms?: Term[]; settings?: SiteSettings };
+export type LanguageSitemapOptions = { terms?: Term[]; settings?: SiteSettings; model?: ContentModel | undefined };
 
 export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string, options: LanguageSitemapOptions = {}): SitemapUrl[] {
-  const { terms = [], settings } = options;
+  const { terms = [], settings, model } = options;
   return [
-    blogIndexUrl(entries, langs, site, lang, settings),
+    ...listableTypes(model ?? builtinContentModel).map((type) => archiveIndexUrl(type.key, entries, langs, site, lang, settings, model)),
     ...entries
-      .filter((entry) => entry.lang === lang && !hasNoindex(entry, settings))
+      .filter((entry) => entry.lang === lang && !hasNoindex(entry, settings) && entryPath(entry, langs, settings, model) !== "")
       .map((entry) => ({
-        loc: absolute(entryPath(entry, langs, settings), site),
+        loc: absolute(entryPath(entry, langs, settings, model), site),
         lastmod: entry.updated_at,
-        alternates: alternatesFor(entry, entries, langs, site, settings),
+        alternates: alternatesFor(entry, entries, langs, site, settings, model),
       })),
     ...termUrls(terms, langs, site, lang, settings),
   ];
@@ -137,8 +141,8 @@ export function sitemapIndexXml(sitemaps: SitemapIndexEntry[]): string {
 // per translation group would grow with the site.
 // Terms of every language are tagged: a sitemap lists its own term archives
 // and their translations as hreflang alternates.
-export function languageSitemapCacheTags(entries: Entry[], langs: Language[], _lang: string, terms: Term[] = []): string[] {
-  const types = new Set(["post", ...entries.map((entry) => entry.type)]);
+export function languageSitemapCacheTags(entries: Entry[], langs: Language[], _lang: string, terms: Term[] = [], model?: ContentModel): string[] {
+  const types = new Set([...(model?.types ?? builtinContentModel.types).map((type) => type.key), ...entries.map((entry) => entry.type)]);
   return [
     "site",
     ...langs.map((candidate) => `lang:${candidate.code}`),
