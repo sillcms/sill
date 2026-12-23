@@ -3,11 +3,14 @@ package backups
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/db"
 )
@@ -26,20 +29,71 @@ const fenceWait = 5 * time.Minute
 const RecoverInterval = time.Minute
 
 // recoverTimeout bounds one recovery, so a database connection that stopped
-// answering does not end the retries.
-const recoverTimeout = time.Minute
+// answering holds up neither the server's start nor the retries. A variable so
+// that tests can shorten it.
+var recoverTimeout = time.Minute
 
-// lockOps waits for the operations lock.
-func (s *Store) lockOps(ctx context.Context) (release func(), err error) {
-	unlock, err := db.LockSession(ctx, s.pool, opsLockKey)
-	if err != nil {
-		return nil, err
+// lockPing is how often a restore checks the session that holds its operations
+// lock, and how long one check may take.
+const lockPing = 5 * time.Second
+
+// lockQuiet is how long the operations lock's session must have been silent
+// before Recover reports it: a healthy restore uses it every lockPing. A
+// variable so that tests can shorten it.
+var lockQuiet = 30 * time.Second
+
+var errLockLost = errors.New("the database session that holds the operations lock ended")
+
+// opsLock is the database session that holds the operations lock. PostgreSQL
+// drops the lock when the session ends, so a statement that succeeds on the
+// session proves that the lock is still held.
+type opsLock struct{ conn *pgxpool.Conn }
+
+func (l opsLock) release() { db.CloseSession(l.conn) }
+
+// watch returns a context that ends, with errLockLost as its cause, when the
+// lock's session does. Its checks also keep the session from reaching an idle
+// limit. The session is the watcher's until stop returns.
+func (l opsLock) watch(ctx context.Context) (watched context.Context, stop func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			// Nothing notifies this session: the wait ends early only when
+			// PostgreSQL closes it, and the ping then fails.
+			wait, cancelWait := context.WithTimeout(ctx, lockPing)
+			_, _ = l.conn.Conn().WaitForNotification(wait)
+			cancelWait()
+			if ctx.Err() != nil {
+				return
+			}
+			// pgx closes a connection whose query is cancelled, so the ping
+			// does not end with ctx.
+			ping, cancelPing := context.WithTimeout(context.WithoutCancel(ctx), lockPing)
+			err := l.conn.Ping(ping)
+			cancelPing()
+			if err != nil {
+				cancel(fmt.Errorf("%w: %w", errLockLost, err))
+				return
+			}
+		}
+	}()
+	return ctx, func() {
+		cancel(nil)
+		<-done
 	}
-	s.holdsOps.Store(true)
-	return func() {
-		s.holdsOps.Store(false)
-		unlock()
-	}, nil
+}
+
+// lockOps waits for the operations lock. It first finishes an interrupted
+// restore, which would otherwise keep the site stopped for as long as the job
+// that asks for the lock runs.
+func (s *Store) lockOps(ctx context.Context) (opsLock, error) {
+	if err := s.Recover(ctx); err != nil {
+		slog.WarnContext(ctx, "backup recovery", "event", "backups.recover_failed", "err", err)
+	}
+	conn, err := db.LockSession(ctx, s.pool, opsLockKey)
+	return opsLock{conn}, err
 }
 
 // ErrFenced refuses a write while a restore runs.
@@ -136,14 +190,19 @@ func (s *Store) fence(ctx context.Context, id uuid.UUID) error {
 	}
 }
 
-// unfence undoes what a restore changed for the site: it resumes the queues
-// it paused, lifts the write fence and puts maintenance mode back. Once the
-// restore may have replaced the database, the transaction that lifts the fence
-// also signs everyone out, so the fence stays up until that has worked. Each
-// step can run again, so a failure part way leaves the rest for Recover.
-func (s *Store) unfence(ctx context.Context, id uuid.UUID) error {
+// liftFence is the only way a write fence comes down, for the restore that
+// raised it and for Recover alike. It undoes what the restore changed for the
+// site: it resumes the queues it paused, lifts the fence and puts maintenance
+// mode back.
+//
+// The transaction that lifts the fence runs on the session that holds the
+// operations lock, so a run that lost its lock cannot lift one. Once the
+// restore may have replaced the database, the same transaction signs everyone
+// out, so the fence stays up until that has worked. Each step can run again,
+// so a failure part way leaves the rest for Recover.
+func (s *Store) liftFence(ctx context.Context, lock opsLock, id uuid.UUID) error {
 	var maintenanceBefore *bool
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, lock.conn, func(tx pgx.Tx) error {
 		// The backup's sessions are in the table. auth refuses sessions under
 		// the same condition, so none of them works before it is deleted.
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE EXISTS (SELECT 1 FROM restore_drills
@@ -156,7 +215,8 @@ func (s *Store) unfence(ctx context.Context, id uuid.UUID) error {
 			return err
 		}
 		for _, name := range paused {
-			if err := s.jobs.QueueResumeTx(ctx, tx, name, nil); err != nil {
+			// River deletes the row of a queue no server works on any more.
+			if err := s.jobs.QueueResumeTx(ctx, tx, name, nil); err != nil && !errors.Is(err, rivertype.ErrNotFound) {
 				return err
 			}
 		}
@@ -173,7 +233,7 @@ func (s *Store) unfence(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// unfinishedRestore matches a run whose unfence has not completed.
+// unfinishedRestore matches a run whose liftFence has not completed.
 const unfinishedRestore = `fenced OR maintenance_before IS NOT NULL OR cardinality(paused_queues) > 0`
 
 // KeepRecovering runs Recover every interval while a restore is unfinished,
@@ -203,11 +263,12 @@ func (s *Store) recoverUnfinished(ctx context.Context) error {
 }
 
 // Recover cleans up after runs whose server stopped mid-run, and finishes a
-// restore whose unfence failed. It changes nothing while any backup, drill or
-// restore holds the operations lock; otherwise every run still marked running
-// was abandoned. PostgreSQL can keep the lock of a server that died until it
-// notices the lost connection, so skipping a fenced run is logged.
+// restore whose liftFence failed. It changes nothing while any backup, drill or
+// restore holds the operations lock, or while this server still runs a restore;
+// otherwise every run still marked running was abandoned.
 func (s *Store) Recover(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, recoverTimeout)
+	defer cancel()
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -217,15 +278,13 @@ func (s *Store) Recover(ctx context.Context) error {
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, opsLockKey).Scan(&locked); err != nil {
 		return err
 	}
+	// Read after the attempt: with the lock in hand no new restore can start,
+	// and one that lost the lock may still have pg_restore running.
+	if s.restoring.Load() {
+		return nil
+	}
 	if !locked {
-		if s.holdsOps.Load() {
-			return nil // this server is running it
-		}
-		fenced, err := s.Fenced(ctx)
-		if err == nil && fenced {
-			slog.WarnContext(ctx, "restore not finished: another database session holds the backup lock", "event", "backups.recover_waiting")
-		}
-		return err
+		return s.reportWaiting(ctx)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id FROM restore_drills WHERE `+unfinishedRestore)
 	if err != nil {
@@ -236,7 +295,7 @@ func (s *Store) Recover(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		if err := s.unfence(ctx, id); err != nil {
+		if err := s.liftFence(ctx, opsLock{conn}, id); err != nil {
 			return err
 		}
 	}
@@ -248,5 +307,24 @@ func (s *Store) Recover(ctx context.Context) error {
 	_, err = s.pool.Exec(ctx, `UPDATE backups
 		SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now()
 		WHERE status = 'running'`)
+	return err
+}
+
+// reportWaiting logs that a fenced site waits for the operations lock, unless a
+// healthy restore holds it. PostgreSQL can keep the lock of a server that died
+// until it notices the lost connection, and a backup or drill keeps it for as
+// long as it runs.
+func (s *Store) reportWaiting(ctx context.Context) error {
+	var waiting bool
+	// pg_locks splits a bigint advisory key over classid and objid.
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM restore_drills WHERE fenced)
+		AND NOT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE l.locktype = 'advisory' AND l.granted AND a.datname = current_database()
+				AND l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = $1
+				AND a.state_change > clock_timestamp() - make_interval(secs => $2))`,
+		opsLockKey, lockQuiet.Seconds()).Scan(&waiting)
+	if err == nil && waiting {
+		slog.WarnContext(ctx, "restore not finished: a backup, a drill or a stopped server holds the backup lock", "event", "backups.recover_waiting")
+	}
 	return err
 }

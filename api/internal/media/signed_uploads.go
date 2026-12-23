@@ -43,6 +43,10 @@ const signedUploadTTL = 15 * time.Minute
 // than the 5 minutes a restore waits for open transactions. Tests shorten it.
 var storageWorkLimit = 4 * time.Minute
 
+// storageCleanupLimit bounds what follows such a transaction. Together with
+// storageWorkLimit it stays below the same 5 minutes. Tests shorten it.
+var storageCleanupLimit = 30 * time.Second
+
 // CreateSignedUpload creates a pending row and signs one direct browser upload.
 func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType string, folderID *uuid.UUID, size, max int64, user *auth.User) (SignedUpload, error) {
 	signer, ok := s.driver.(storage.UploadSigner)
@@ -93,9 +97,10 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 	}
 	// finalKey is set before the checked bytes are written there, because a
 	// write that ran out of time may still have stored them; any failure from
-	// then on, the commit included, removes them again.
+	// then on removes them again, unless the row turns out to name them.
 	var pendingKey, finalKey string
-	// The deletes after the transaction must still run once the limit is over.
+	var completed Item
+	// What follows the transaction must still run once the limit is over.
 	requestCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit)
 	defer cancel()
@@ -199,16 +204,41 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 			mediaChange(ctx, user, "Uploaded file '"+item.Filename+"'")); err != nil {
 			return Item{}, err
 		}
+		completed = item
 		return item, nil
 	})
+	cleanupCtx, cancelCleanup := context.WithTimeout(requestCtx, storageCleanupLimit)
+	defer cancelCleanup()
 	if err != nil {
-		if finalKey != "" {
-			_ = s.driver.Delete(requestCtx, finalKey)
+		if finalKey == "" {
+			return Item{}, err
 		}
-		return Item{}, err
+		// The commit can have worked although its answer never arrived. While
+		// that is unknown the file stays: one that no row names does no harm,
+		// a row without its file does.
+		committed, lookupErr := s.hasStorageKey(cleanupCtx, id, finalKey)
+		if lookupErr != nil {
+			return Item{}, errors.Join(err, lookupErr)
+		}
+		if !committed {
+			_ = s.driver.Delete(cleanupCtx, finalKey)
+			return Item{}, err
+		}
+		item = completed
 	}
-	_ = s.driver.Delete(requestCtx, pendingKey)
+	_ = s.driver.Delete(cleanupCtx, pendingKey)
 	item.StorageKey = finalKey
 	item.URL = "/media/" + item.StorageKey
 	return item, nil
+}
+
+// hasStorageKey reports whether media row id names key. It waits for a
+// transaction that still holds the row, so it sees how that one ended.
+func (s *Store) hasStorageKey(ctx context.Context, id uuid.UUID, key string) (bool, error) {
+	var has bool
+	err := s.pool.QueryRow(ctx, `SELECT storage_key = $2 FROM media WHERE id = $1 FOR SHARE`, id, key).Scan(&has)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return has, err
 }

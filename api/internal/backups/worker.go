@@ -86,7 +86,7 @@ func NewBackupWorker(s *Store) *BackupWorker { return &BackupWorker{store: s} }
 func (w *BackupWorker) Timeout(*river.Job[BackupArgs]) time.Duration { return 2 * time.Hour }
 
 func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) error {
-	release, err := w.store.lockOps(ctx)
+	lock, err := w.store.lockOps(ctx)
 	if err != nil {
 		// The job is not retried, so the row must not stay queued.
 		_, _ = w.store.pool.Exec(context.WithoutCancel(ctx), `UPDATE backups
@@ -94,7 +94,7 @@ func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) err
 		notifyBackup(context.WithoutCancel(ctx), w.store.pool, job.Args.BackupID, "failed")
 		return err
 	}
-	defer release()
+	defer lock.release()
 	return w.store.runBackup(ctx, job.Args.BackupID)
 }
 
@@ -222,7 +222,7 @@ func (w *RunWorker) Timeout(*river.Job[RunArgs]) time.Duration { return 3 * time
 
 func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	s := w.store
-	release, err := s.lockOps(ctx)
+	lock, err := s.lockOps(ctx)
 	if err != nil {
 		// The job is not retried, so the row must not stay queued.
 		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE restore_drills
@@ -230,7 +230,7 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 		notifyBackup(context.WithoutCancel(ctx), s.pool, job.Args.RunID, "failed")
 		return err
 	}
-	defer release()
+	defer lock.release()
 	var kind string
 	var backupID uuid.UUID
 	// Delete refuses a backup a queued run uses, so backup_id is set here.
@@ -248,7 +248,7 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	} else {
 		// restore finishes before finishRun, so its deferred maintenance
 		// switch has run when the run reads as finished.
-		err = s.restore(ctx, job.Args.RunID, backupID, job.Args.Force)
+		err = s.restore(ctx, lock, job.Args.RunID, backupID, job.Args.Force)
 		if err == nil {
 			return s.finishRun(ctx, job.Args.RunID, "passed", nil, 0, 0, nil, "")
 		}
@@ -453,7 +453,14 @@ func writeRestoreList(toc string) (string, error) {
 // off and everyone is signed out before the current site is backed up, so
 // nothing written after that backup is lost. pg_restore runs in one
 // transaction; a nonzero exit does not prove the transaction rolled back.
-func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool) (err error) {
+//
+// A restore that loses its operations lock stops where it is, pg_restore
+// included, and leaves the fence to Recover.
+func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUID, force bool) (err error) {
+	s.restoring.Store(true)
+	defer s.restoring.Store(false)
+	ctx, stopWatching := lock.watch(ctx)
+	defer stopWatching()
 	if err := s.stage(ctx, id, "checking the backup", 5); err != nil {
 		return err
 	}
@@ -489,7 +496,13 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 		return err
 	}
 	defer func() {
-		uerr := s.unfence(context.WithoutCancel(ctx), id)
+		stopWatching()
+		if lost := context.Cause(ctx); err != nil && errors.Is(lost, errLockLost) {
+			err = stageError{"the restore stopped because it lost its lock on the database", errors.Join(lost, err)}
+		}
+		liftCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoverTimeout)
+		defer cancel()
+		uerr := s.liftFence(liftCtx, lock, id)
 		if uerr == nil {
 			return
 		}
@@ -569,6 +582,6 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 		slog.WarnContext(ctx, "restored trash keeps the backup's clock until the next purge", "event", "backups.restore_trash_reset_failed", "err", err)
 	}
 
-	// The deferred unfence signs everyone out.
+	// The deferred liftFence signs everyone out.
 	return s.stage(ctx, id, "signing everyone out", 95)
 }

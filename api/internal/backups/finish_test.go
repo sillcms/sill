@@ -164,7 +164,7 @@ func TestRestoreStaysFencedUntilEveryoneIsSignedOut(t *testing.T) {
 	}
 }
 
-func TestUnfenceKeepsSessionsWhenNothingWasRestored(t *testing.T) {
+func TestRecoverKeepsSessionsWhenNothingWasRestored(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	token := addSession(t, pool)
 	id := uuid.New()
@@ -174,8 +174,11 @@ func TestUnfenceKeepsSessionsWhenNothingWasRestored(t *testing.T) {
 	if err := s.fence(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.unfence(t.Context(), id); err != nil {
+	if err := s.Recover(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if fenced, err := s.Fenced(t.Context()); err != nil || fenced {
+		t.Fatalf("fenced = %v, err %v after recovery", fenced, err)
 	}
 	if _, _, err := auth.NewStore(pool).ResolveSession(t.Context(), token); err != nil {
 		t.Fatalf("session after a restore refused before it began: %v", err)
@@ -210,6 +213,7 @@ func captureLogs(t *testing.T) *syncBuffer {
 }
 
 func TestRecoveryWaitsForTheOperationsLockAndSaysSo(t *testing.T) {
+	reportQuietLocksAtOnce(t)
 	s, pool, site := newTestStore(t)
 	logs := captureLogs(t)
 	id := uuid.New()
@@ -253,23 +257,26 @@ func TestRecoveryWaitsForTheOperationsLockAndSaysSo(t *testing.T) {
 	waitForOpenSite(t, s, pool)
 }
 
-func TestRecoverIsQuietDuringThisServersOwnRestore(t *testing.T) {
+func TestRecoverIsQuietDuringAHealthyRestore(t *testing.T) {
 	s, pool, _ := newTestStore(t)
+	otherServer := NewStore(pool, s.jobs, s.driver, s.cfg)
 	logs := captureLogs(t)
 	id := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'running')`, id); err != nil {
 		t.Fatal(err)
 	}
-	release, err := s.lockOps(t.Context())
+	lock, err := s.lockOps(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
+	defer lock.release()
 	if err := s.fence(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.recoverUnfinished(t.Context()); err != nil {
-		t.Fatal(err)
+	for _, server := range []*Store{s, otherServer} {
+		if err := server.recoverUnfinished(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if logs.String() != "" {
 		t.Errorf("logged during a healthy restore:\n%s", logs)

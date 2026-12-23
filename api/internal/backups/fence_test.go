@@ -180,7 +180,7 @@ func TestFenceWaitsForWritesAdmittedBeforeIt(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'running')`, id); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.unfence(context.Background(), id) })
+	t.Cleanup(func() { _ = s.Recover(context.Background()) })
 	release, err := s.AdmitWrite(t.Context())
 	if err != nil {
 		t.Fatal(err)

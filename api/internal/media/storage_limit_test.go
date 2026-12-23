@@ -61,9 +61,9 @@ func stallingBucket(t *testing.T, object []byte) *storage.S3 {
 
 func shortStorageWorkLimit(t *testing.T) {
 	t.Helper()
-	before := storageWorkLimit
-	storageWorkLimit = 300 * time.Millisecond
-	t.Cleanup(func() { storageWorkLimit = before })
+	work, cleanup := storageWorkLimit, storageCleanupLimit
+	storageWorkLimit, storageCleanupLimit = 300*time.Millisecond, 3*time.Second
+	t.Cleanup(func() { storageWorkLimit, storageCleanupLimit = work, cleanup })
 }
 
 // expectReleased runs work against a stalled bucket and checks that it fails
@@ -151,20 +151,126 @@ func TestCompleteSignedUploadRemovesAFileStoredAsTimeRanOut(t *testing.T) {
 	driver := &storesThenFails{signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}}
 	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+	id, pendingKey := pendingUpload(t, store, pool, driver.objects, user)
+	if _, err := store.CompleteSignedUpload(t.Context(), id, 1<<20, user); err == nil {
+		t.Fatal("completed although the write ran out of time")
+	}
+	if _, ok := driver.objects[pendingKey]; !ok || len(driver.objects) != 1 {
+		t.Fatalf("%d objects left, pending one kept = %v; want only the pending one", len(driver.objects), ok)
+	}
+}
+
+// neverAnswers holds every Delete, and with holdPut every Put too, until the
+// caller gives up.
+type neverAnswers struct {
+	signingMemoryDriver
+	holdPut bool
+}
+
+func (d *neverAnswers) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	if d.holdPut {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return d.signingMemoryDriver.Put(ctx, key, r, size, mime)
+}
+
+func (d *neverAnswers) Delete(ctx context.Context, _ string) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestCompleteSignedUploadGivesUpOnAStalledDelete(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		holdPut bool
+	}{{"after a stalled write", true}, {"after the upload is live", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			shortStorageWorkLimit(t)
+			pool := testdb.Open(t)
+			driver := &neverAnswers{signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}, tc.holdPut}
+			store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
+			user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+			id, _ := pendingUpload(t, store, pool, driver.objects, user)
+			done := make(chan error, 1)
+			go func() {
+				_, err := store.CompleteSignedUpload(t.Context(), id, 1<<20, user)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if (err != nil) != tc.holdPut {
+					t.Fatalf("CompleteSignedUpload: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("still waiting 5s after the delete stalled")
+			}
+		})
+	}
+}
+
+// pendingUpload creates a signed upload whose file has arrived, and returns
+// its id and storage key.
+func pendingUpload(t *testing.T, store *Store, pool *pgxpool.Pool, objects map[string][]byte, user *auth.User) (uuid.UUID, string) {
+	t.Helper()
 	body := pngOf(t, 2, 2, 80)
 	grant, err := store.CreateSignedUpload(t.Context(), "photo.png", "image/png", nil, int64(len(body)), 1<<20, user)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var pendingKey string
-	if err := pool.QueryRow(t.Context(), `SELECT storage_key FROM media WHERE id = $1`, grant.ID).Scan(&pendingKey); err != nil {
+	var key string
+	if err := pool.QueryRow(t.Context(), `SELECT storage_key FROM media WHERE id = $1`, grant.ID).Scan(&key); err != nil {
 		t.Fatal(err)
 	}
-	driver.objects[pendingKey] = body
-	if _, err := store.CompleteSignedUpload(t.Context(), grant.ID, 1<<20, user); err == nil {
-		t.Fatal("completed although the write ran out of time")
+	objects[key] = body
+	return grant.ID, key
+}
+
+func TestCompleteSignedUploadKeepsTheFileWhenTheCommitAnswerIsLost(t *testing.T) {
+	shortStorageWorkLimit(t)
+	pool := testdb.Open(t)
+	// The commit takes longer than the limit and works all the same: pgx asks
+	// PostgreSQL to cancel it, and the trigger ignores that.
+	if _, err := pool.Exec(t.Context(), `
+		CREATE OR REPLACE FUNCTION test_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_sleep(1);
+			RETURN NULL;
+		EXCEPTION WHEN query_canceled THEN
+			PERFORM pg_sleep(0.5);
+			RETURN NULL;
+		END $$;
+		DROP TRIGGER IF EXISTS test_slow_commit ON media;
+		CREATE CONSTRAINT TRIGGER test_slow_commit AFTER UPDATE ON media DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW EXECUTE FUNCTION test_slow_commit()`); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := driver.objects[pendingKey]; !ok || len(driver.objects) != 1 {
-		t.Fatalf("%d objects left, pending one kept = %v; want only the pending one", len(driver.objects), ok)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_slow_commit() CASCADE`); err != nil {
+			t.Error(err)
+		}
+	})
+	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
+	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+	id, pendingKey := pendingUpload(t, store, pool, driver.objects, user)
+
+	item, err := store.CompleteSignedUpload(t.Context(), id, 1<<20, user)
+	var status, key string
+	// FOR SHARE waits for a commit that is still running.
+	if err := pool.QueryRow(t.Context(), `SELECT status, storage_key FROM media WHERE id = $1 FOR SHARE`, id).Scan(&status, &key); err != nil {
+		t.Fatal(err)
+	}
+	if status != "live" {
+		t.Fatalf("status = %q, want the commit to have worked", status)
+	}
+	if _, ok := driver.objects[key]; !ok {
+		t.Error("the live row's file was deleted")
+	}
+	if err != nil || item.ID != id || item.StorageKey != key {
+		t.Errorf("item %s at %q, err %v; want the completed upload at %q", item.ID, item.StorageKey, err, key)
+	}
+	if _, ok := driver.objects[pendingKey]; ok {
+		t.Error("the pending file was kept after the upload went live")
 	}
 }
