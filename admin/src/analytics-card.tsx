@@ -22,6 +22,7 @@ import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import { formatDateTime } from './format';
 import { homeKeys } from './home';
+import { integrationKeys } from './integrations';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -38,7 +39,7 @@ const formFields = ['site_id'] as const;
 function connectionChanged(queryClient: QueryClient, saved: AnalyticsConnection) {
   queryClient.setQueryData(analyticsKeys.connection(), saved);
   void queryClient.invalidateQueries({ queryKey: analyticsKeys.status() });
-  void queryClient.invalidateQueries({ queryKey: ['integrations'] });
+  void queryClient.invalidateQueries({ queryKey: integrationKeys.all });
   void queryClient.invalidateQueries({ queryKey: homeKeys.setup() });
 }
 

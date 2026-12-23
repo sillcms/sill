@@ -16,7 +16,12 @@ export function integrationParams(filters: IntegrationFilters): URLSearchParams 
   if (filters.category) params.set('category', filters.category);
   return params;
 }
+export const integrationKeys = {
+  all: ['integrations'] as const,
+  directory: (filters: IntegrationFilters) => [...integrationKeys.all, filters] as const,
+};
+
 export const integrationsQuery = (filters: IntegrationFilters) => queryOptions({
-  queryKey: ['integrations', filters],
+  queryKey: integrationKeys.directory(filters),
   queryFn: async ({ signal }) => (await api<{ data: IntegrationDirectory }>(`/integrations?${integrationParams(filters)}`, { signal })).data,
 });
