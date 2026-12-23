@@ -20,7 +20,7 @@ const (
 )
 
 // BuildError is a static build that ran and failed. Page is the page path the
-// build was rendering, or empty when the output named none that passes
+// build was rendering, or empty when the build report named none that passes
 // safePagePath.
 type BuildError struct {
 	TimedOut bool

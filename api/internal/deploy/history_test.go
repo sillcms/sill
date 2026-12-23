@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -60,30 +62,30 @@ func TestWorkerRecordsTheFailedPageAndAFixedReason(t *testing.T) {
 		timeout  time.Duration
 		failLine string
 	}{
-		{"failed page", deploy.ReasonBuildFailed, "/broken/index.html", 5 * time.Second, `printf '12:00:00   ├─ /broken/index.html'`},
-		// Astro writes the error's log line straight after the unfinished page line.
-		{"error on the page line", deploy.ReasonBuildFailed, "/broken/index.html", 5 * time.Second,
-			`printf '12:00:00   ├─ /broken/index.html12:00:01 [ERROR] TypeError: Cannot read x'`},
-		{"dotted clock", deploy.ReasonBuildFailed, "", 5 * time.Second,
-			`printf '12.00.00   ├─ /broken/index.html12.00.01 [ERROR] TypeError: Cannot read x'`},
-		{"arabic-indic clock", deploy.ReasonBuildFailed, "", 5 * time.Second,
-			`printf '١٢:٠٠:٠٠   ├─ /broken/index.html١٢:٠٠:٠١ [ERROR] TypeError: Cannot read x'`},
-		{"unknown text after the path", deploy.ReasonBuildFailed, "", 5 * time.Second,
-			`printf '12:00:00   ├─ /broken/index.html17h04 [ERROR] TypeError: Cannot read x'`},
-		{"no page file name", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '12:00:00   ├─ /broken/'`},
-		{"coloured page", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '12:00:00   ├─ \033[2m/broken/index.html\033[22m'`},
-		{"relative page", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '12:00:00   ├─ //evil.test/index.html'`},
-		{"backslash page", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '12:00:00   ├─ /\\\\evil.test/index.html'`},
-		{"bidi override", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '12:00:00   ├─ /a\342\200\256lmth.x/index.html'`},
-		// Tree-shaped output that is not Astro's route log has no clock before the marker.
-		{"file tree", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '│  ├─ /home/site/web/index.html'`},
-		{"timed out", deploy.ReasonBuildTimedOut, "/slow/index.html", 2 * time.Second, `printf '12:00:00   ├─ /slow/index.html'; sleep 30`},
+		{"failed page", deploy.ReasonBuildFailed, "/broken/", 5 * time.Second, `printf '{"page":"/broken/"}' > "$ASTRO_BUILD_REPORT"`},
+		{"page prints Astro's page line", deploy.ReasonBuildFailed, "/broken/", 5 * time.Second,
+			`printf '{"page":"/broken/"}' > "$ASTRO_BUILD_REPORT"; printf '12:00:00   ├─ /printed/index.html'`},
+		{"no report", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '12:00:00   ├─ /printed/index.html'`},
+		{"no page being rendered", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '{"page":""}' > "$ASTRO_BUILD_REPORT"`},
+		{"report cut short", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '{"page":"/bro' > "$ASTRO_BUILD_REPORT"`},
+		{"report too long", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '%20000s{"page":"/broken/"}' '' > "$ASTRO_BUILD_REPORT"`},
+		{"report is a directory", deploy.ReasonBuildFailed, "", 5 * time.Second, `mkdir "$ASTRO_BUILD_REPORT"`},
+		{"coloured page", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '{"page":"/\\u001b[2mbroken/"}' > "$ASTRO_BUILD_REPORT"`},
+		{"relative page", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '{"page":"//evil.test/"}' > "$ASTRO_BUILD_REPORT"`},
+		{"backslash page", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '{"page":"/\\\\evil.test/"}' > "$ASTRO_BUILD_REPORT"`},
+		{"bidi override", deploy.ReasonBuildFailed, "", 5 * time.Second, `printf '{"page":"/a\342\200\256lmth.x/"}' > "$ASTRO_BUILD_REPORT"`},
+		{"timed out", deploy.ReasonBuildTimedOut, "/slow/", 2 * time.Second, `printf '{"page":"/slow/"}' > "$ASTRO_BUILD_REPORT"; sleep 30`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := testdb.Open(t)
 			webDir, outputDir := t.TempDir(), t.TempDir()
+			// A build cut short left its report; it must not name this build's page.
+			if err := os.WriteFile(filepath.Join(outputDir, "build-report.json"), []byte(`{"page":"/earlier/"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			script := writeStaticBuildScript(t, webDir, `
 mkdir -p "$ASTRO_OUT_DIR"
+[ ! -e "$ASTRO_BUILD_REPORT" ] || exit 1
 echo ' generating static routes '
 printf '  ├─ /ok/index.html (+2ms) \n'
 `+tc.failLine+`
@@ -101,6 +103,9 @@ exit 1
 			if run.Kind != deploy.KindRepublish || run.Status != "failed" || run.FailureReason != tc.reason ||
 				run.FailedPage != tc.page || run.PagesDone == nil || *run.PagesDone != 1 || run.PagesTotal != nil {
 				t.Fatalf("run = %+v, want failed republish on %q with %q", run, tc.page, tc.reason)
+			}
+			if _, err := os.Stat(filepath.Join(outputDir, "build-report.json")); !os.IsNotExist(err) {
+				t.Fatalf("build report left behind: %v", err)
 			}
 			_, detail := onlyDeploy(t, pool)
 			if detail == "" || strings.Contains(detail, "/home/site") || strings.Contains(detail, "CMS_API_URL") || strings.Contains(detail, "├─") {
@@ -198,8 +203,8 @@ exit 1
 		t.Fatal("Work succeeded, want the build failure")
 	}
 	run := lastRun(t, pool)
-	if run.Status != "failed" || run.PagesDone == nil || *run.PagesDone != 2 || run.FailedPage != "/c/index.html" {
-		t.Fatalf("run = %+v, want 2 pages done and /c/index.html failed", run)
+	if run.Status != "failed" || run.PagesDone == nil || *run.PagesDone != 2 {
+		t.Fatalf("run = %+v, want 2 pages done", run)
 	}
 }
 
