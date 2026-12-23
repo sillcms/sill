@@ -140,6 +140,9 @@ func TestNewRefusesAWrongDeclaration(t *testing.T) {
 		{"default date", field(model.Date("starts_on").Default("31/01/2027")), "the default must be a date"},
 		{"default time", field(model.DateTime("doors_at").Default("2027-01-31")), "the default must be a time"},
 		{"default URL", field(model.URL("website").Default("javascript:alert(1)")), "the default must be an absolute http or https URL"},
+		{"default URL without a hostname", field(model.URL("website").Default("https://:443")), "the default must be an absolute http or https URL"},
+		{"empty default of a required field", field(model.Text("venue").Required().Default(" ")), "the default is empty, but the field is required"},
+		{"empty default list of a required field", field(model.Multiselect("sizes", yes).Required().Default()), "the default is empty, but the field is required"},
 		{"default email", field(model.Email("contact").Default("Info <info@example.com>")), "the default must be an email address"},
 	}
 	for _, tt := range tests {
@@ -174,6 +177,31 @@ func TestModelHashFollowsTheDeclaration(t *testing.T) {
 	}
 	if after := hash(event(model.Text("venue").MaxLength(121))); after == before {
 		t.Error("the hash did not change with max length")
+	}
+}
+
+func TestEmptyDefaultListIsAnArray(t *testing.T) {
+	m, err := model.New(event(model.Multiselect("sizes", model.Option{Value: "s", Label: "Small"}).Default()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(m.Manifest())
+	if err != nil || !strings.Contains(string(raw), `"default":[]`) {
+		t.Fatalf("manifest = %s, %v, want the default []", raw, err)
+	}
+}
+
+func TestModelKeepsItsOwnCopyOfLists(t *testing.T) {
+	options := []model.Option{{Value: "s", Label: "Small"}}
+	defaults, types := []string{"s"}, []string{"image/*"}
+	m, err := model.New(event(model.Multiselect("sizes", options...).Default(defaults...), model.Media("poster").AllowedMIMETypes(types...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options[0].Label, defaults[0], types[0] = "Changed", "changed", "changed"
+	raw, err := json.Marshal(m.Manifest())
+	if err != nil || strings.Contains(strings.ToLower(string(raw)), "changed") {
+		t.Fatalf("manifest = %s, %v, want it unchanged", raw, err)
 	}
 }
 

@@ -191,6 +191,9 @@ func defaultProblem(f FieldDef) string {
 			return "is outside min and max"
 		}
 	case []string:
+		if f.Required && len(v) == 0 {
+			return "is empty, but the field is required"
+		}
 		if f.MinItems != nil && len(v) < *f.MinItems || f.MaxItems != nil && len(v) > *f.MaxItems {
 			return "has fewer or more items than allowed"
 		}
@@ -203,6 +206,9 @@ func defaultProblem(f FieldDef) string {
 			}
 		}
 	case string:
+		if f.Required && strings.TrimSpace(v) == "" {
+			return "is empty, but the field is required"
+		}
 		return textDefaultProblem(f, v)
 	}
 	return ""
@@ -226,7 +232,7 @@ func textDefaultProblem(f FieldDef, v string) string {
 		}
 		return ""
 	case KindURL:
-		if u, err := url.Parse(v); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		if u, err := url.Parse(v); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
 			return "must be an absolute http or https URL"
 		}
 	case KindEmail:

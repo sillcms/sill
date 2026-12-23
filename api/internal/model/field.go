@@ -1,6 +1,9 @@
 package model
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Kind says what a field holds and which options it takes.
 type Kind string
@@ -188,7 +191,7 @@ type SelectField struct{ base[SelectField] }
 func Select(key string, options ...Option) *SelectField {
 	f := &SelectField{}
 	f.base = newBase(f, key, KindSelect)
-	f.def.Options = options
+	f.def.Options = slices.Clone(options)
 	return f
 }
 
@@ -201,13 +204,14 @@ type MultiselectField struct{ base[MultiselectField] }
 func Multiselect(key string, options ...Option) *MultiselectField {
 	f := &MultiselectField{}
 	f.base = newBase(f, key, KindMultiselect)
-	f.def.Options = options
+	f.def.Options = slices.Clone(options)
 	return f
 }
 
 // Default holds option values, not labels.
 func (f *MultiselectField) Default(values ...string) *MultiselectField {
-	f.def.Default = values
+	// Not nil, so that an empty default is [] and not null in JSON.
+	f.def.Default = append([]string{}, values...)
 	return f
 }
 
@@ -227,7 +231,7 @@ func Media(key string) *MediaField {
 // AllowedMIMETypes takes full types ("application/pdf") and whole families
 // ("image/*"). Without it any file will do.
 func (f *MediaField) AllowedMIMETypes(types ...string) *MediaField {
-	f.def.AllowedMIMETypes = types
+	f.def.AllowedMIMETypes = slices.Clone(types)
 	return f
 }
 
