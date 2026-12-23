@@ -54,7 +54,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `cache.purge_listener_stopped` | error | The front door stopped hearing purges, so cached pages may go stale |
 | `cache.redirect_reload_failed` | warn | The redirect or site settings cache could not reload |
 | `redirects.hit_flush_failed` | warn | Redirect hit counts could not be written; they are kept for the next try |
-| `db.migration_applied` | info | A database migration ran at startup; `file` names it |
+| `db.migration_applied` | info | A database migration ran at startup; `file` names it, `river/` and a number for the job queue's own |
 | `db.migration_lock_timeout` | warn | A migration waited too long for a table lock at startup and will be tried again |
 | `server.stopped` | error | An HTTP server stopped unexpectedly |
 

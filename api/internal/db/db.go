@@ -3,7 +3,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -106,53 +108,33 @@ const migrationAttempts = 5
 // One caller migrates a database at a time; the others wait up to 5 minutes and
 // then find nothing left to apply. A migration that waits 5 seconds for a table
 // lock is rolled back and tried again, so it never holds up the site's queries
-// on that table for longer.
-func Migrate(ctx context.Context, pool *pgxpool.Pool) (err error) {
-	// Its own pool, so the shorter lock timeout stays out of the caller's.
-	cfg := pool.Config()
-	cfg.MaxConns, cfg.MinConns, cfg.MinIdleConns = 4, 0, 0
-	cfg.AfterConnect = sessionTimeouts(migrationLockTimeout)
-	own, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return err
-	}
-	defer own.Close()
-	sqlDB := stdlib.OpenDBFromPool(own)
+// on that table for longer. Migrate uses one connection of pool at a time.
+func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = sqlDB.Close() }()
-
-	// Taken here and not by goose, because River's migrations need it too.
-	locker, err := lock.NewPostgresSessionLocker(lock.WithLockTimeout(1, 300))
-	if err != nil {
-		return err
-	}
-	conn, err := sqlDB.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	if err := locker.SessionLock(ctx, conn); err != nil {
-		return fmt.Errorf("wait for another migration: %w", err)
-	}
-	defer func() {
-		if unlockErr := locker.SessionUnlock(context.WithoutCancel(ctx), conn); err == nil && unlockErr != nil {
-			err = fmt.Errorf("release migration lock: %w", unlockErr)
-		}
-	}()
 
 	files, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return err
 	}
-	cms, err := goose.NewProvider(goose.DialectPostgres, sqlDB, files, goose.WithAllowOutofOrder(true))
+	session, err := lock.NewPostgresSessionLocker(lock.WithLockTimeout(1, 300))
+	if err != nil {
+		return err
+	}
+	locker := migrationLocker{session}
+	cms, err := goose.NewProvider(goose.DialectPostgres, sqlDB, files, goose.WithAllowOutofOrder(true), goose.WithSessionLocker(locker))
 	if err != nil {
 		return fmt.Errorf("cms migrations: %w", err)
 	}
-	jobs, err := rivermigrate.New(riverpgxv5.New(own), nil)
+	jobs, err := rivermigrate.New(riverpgxv5.New(pool), nil)
 	if err != nil {
 		return err
 	}
 	for attempt := 1; ; attempt++ {
-		err := applyMigrations(ctx, cms, jobs)
+		err := migrateCMS(ctx, cms)
+		if err == nil {
+			err = migrateJobs(ctx, sqlDB, locker, jobs)
+		}
 		if !IsLockTimeout(err) || attempt == migrationAttempts {
 			return err
 		}
@@ -165,16 +147,96 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (err error) {
 	}
 }
 
-func applyMigrations(ctx context.Context, cms *goose.Provider, jobs *rivermigrate.Migrator[pgx.Tx]) error {
+// migrationLocker holds the migration lock on the connection that runs the
+// migrations, so a session that loses the lock can't go on migrating. While it
+// is held the connection has the shorter migrationLockTimeout.
+type migrationLocker struct{ session lock.SessionLocker }
+
+func (l migrationLocker) SessionLock(ctx context.Context, conn *sql.Conn) error {
+	if err := l.session.SessionLock(ctx, conn); err != nil {
+		return fmt.Errorf("wait for another migration: %w", err)
+	}
+	if err := resetLockTimeout(ctx, conn, migrationLockTimeout); err != nil {
+		return errors.Join(err, l.session.SessionUnlock(context.WithoutCancel(ctx), conn))
+	}
+	return nil
+}
+
+func (l migrationLocker) SessionUnlock(ctx context.Context, conn *sql.Conn) error {
+	if err := errors.Join(resetLockTimeout(ctx, conn, lockTimeout), l.session.SessionUnlock(ctx, conn)); err != nil {
+		return fmt.Errorf("release migration lock: %w", err)
+	}
+	return nil
+}
+
+func resetLockTimeout(ctx context.Context, conn *sql.Conn, timeout time.Duration) error {
+	return withPgx(conn, func(c *pgx.Conn) error {
+		// sessionTimeouts leaves a value alone that is already set for the session.
+		if _, err := c.Exec(ctx, `RESET lock_timeout`); err != nil {
+			return err
+		}
+		return sessionTimeouts(timeout)(ctx, c)
+	})
+}
+
+func withPgx(conn *sql.Conn, fn func(*pgx.Conn) error) error {
+	return conn.Raw(func(driverConn any) error {
+		c, ok := driverConn.(*stdlib.Conn)
+		if !ok {
+			return fmt.Errorf("migration connection is a %T, not pgx", driverConn)
+		}
+		return fn(c.Conn())
+	})
+}
+
+func migrateCMS(ctx context.Context, cms *goose.Provider) error {
 	applied, err := cms.Up(ctx)
-	if err != nil {
-		return fmt.Errorf("cms migrations: %w", err)
+	if partial, ok := errors.AsType[*goose.PartialError](err); ok {
+		applied = partial.Applied
 	}
 	for _, m := range applied {
 		slog.InfoContext(ctx, "migration applied", "event", "db.migration_applied", "file", m.Source.Path, "duration_ms", m.Duration.Milliseconds())
 	}
-	if _, err := jobs.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		return fmt.Errorf("river migrations: %w", err)
+	if err != nil {
+		return fmt.Errorf("cms migrations: %w", err)
 	}
 	return nil
+}
+
+func migrateJobs(ctx context.Context, sqlDB *sql.DB, locker migrationLocker, jobs *rivermigrate.Migrator[pgx.Tx]) (err error) {
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := locker.SessionLock(ctx, conn); err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, locker.SessionUnlock(context.WithoutCancel(ctx), conn)) }()
+
+	for {
+		var applied []rivermigrate.MigrateVersion
+		err := withPgx(conn, func(c *pgx.Conn) error {
+			return pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
+				// Migrate would take other connections of the pool, without the lock.
+				// MigrateTx is deprecated because some versions can't share a
+				// transaction; each gets its own here.
+				res, err := jobs.MigrateTx(ctx, tx, rivermigrate.DirectionUp, &rivermigrate.MigrateOpts{MaxSteps: 1}) //nolint:staticcheck // see above
+				if err != nil {
+					return err
+				}
+				applied = res.Versions
+				return nil
+			})
+		})
+		if err != nil {
+			return fmt.Errorf("river migrations: %w", err)
+		}
+		if len(applied) == 0 {
+			return nil
+		}
+		for _, v := range applied {
+			slog.InfoContext(ctx, "migration applied", "event", "db.migration_applied", "file", fmt.Sprintf("river/%03d", v.Version), "duration_ms", v.Duration.Milliseconds())
+		}
+	}
 }
