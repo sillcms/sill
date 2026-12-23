@@ -423,6 +423,12 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The delete clears the cover of these entries, so they come first, in
+		// the order db.InTx gives.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE cover_media_id = $1
+			OR id IN (SELECT entry_id FROM entry_drafts WHERE cover_media_id = $1) ORDER BY id FOR NO KEY UPDATE`, id); err != nil {
+			return err
+		}
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
 		var key, version, name string

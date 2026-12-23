@@ -109,7 +109,7 @@ func (s *Store) inScheduleTx(ctx context.Context, id uuid.UUID, u *auth.User,
 }
 
 // ApplyDueDraft applies one scheduled working draft whose time has passed. A
-// missing, future, already locked or already applied draft is a no-op. When the
+// missing, future or already applied draft is a no-op. When the
 // entry version moved after the schedule was made, the draft is marked
 // needs_review and the live entry is left unchanged, as it is when the site
 // requires approval and the draft has none of its current version. A
@@ -122,7 +122,7 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
 		}
-		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE SKIP LOCKED`, id))
+		before, err := lockWithTranslationsTx(ctx, tx, id)
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}

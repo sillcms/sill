@@ -2,6 +2,7 @@ package content
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -124,63 +125,64 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 	return out, rows.Err()
 }
 
-// saveTranslationStatus stores in's translation status and nothing else. It is
-// ErrForbidden when in would change any other field, or when editor may not
-// edit the entry. The status is work tracking that never reaches the public
-// site, so the entry's schedule and approval stand.
-func (s *Store) saveTranslationStatus(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
-		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
-		if err != nil {
+// errChangesContent sends a save that changes more than the translation status
+// to the ordinary path.
+var errChangesContent = errors.New("the save changes more than the translation status")
+
+// saveTranslationStatusTx stores in's translation status on the locked entry
+// before, or returns errChangesContent when in would change any other field. The
+// status is work tracking that never reaches the public site, so the entry's
+// schedule and approval stand and editor may still decide its review.
+func saveTranslationStatusTx(ctx context.Context, tx pgx.Tx, before Entry, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
+	d, hasDraft, err := draftTx(ctx, tx, before.ID, "FOR UPDATE")
+	if err != nil {
+		return Entry{}, err
+	}
+	working := before
+	if hasDraft {
+		working = overlay(before, d)
+	}
+	in.fill(working)
+	if (in.AuthorID != nil && !sameID(in.AuthorID, before.AuthorID)) ||
+		(in.PublishAt != nil && (before.PublishAt == nil || !in.PublishAt.Equal(*before.PublishAt))) ||
+		(in.TranslationGroup != nil && *in.TranslationGroup != before.TranslationGroup) ||
+		!jsonEqual(in.Body, working.Body) || !jsonEqual(in.SEO, working.SEO) {
+		return Entry{}, errChangesContent
+	}
+	in.Body, in.SEO = working.Body, working.SEO
+	if !sameContent(in, entryInput(working)) {
+		return Entry{}, errChangesContent
+	}
+	if editor != nil && !auth.CanEditEntry(editor, before.AuthorID, before.Status) {
+		return Entry{}, ErrForbidden
+	}
+	if opts.IfVersion != 0 && opts.IfVersion != before.Version {
+		return Entry{}, StaleVersionError{Current: before.Version}
+	}
+	if in.TranslationStatus == TranslationDone {
+		if err := recordSourceRevisionTx(ctx, tx, before.ID); err != nil {
 			return Entry{}, err
 		}
-		if !auth.CanEditEntry(editor, before.AuthorID, before.Status) {
-			return Entry{}, ErrForbidden
-		}
-		d, hasDraft, err := draftTx(ctx, tx, id, "FOR UPDATE")
-		if err != nil {
-			return Entry{}, err
-		}
-		working := before
-		if hasDraft {
-			working = overlay(before, d)
-		}
-		in.fill(working)
-		if (in.AuthorID != nil && !sameID(in.AuthorID, before.AuthorID)) ||
-			(in.PublishAt != nil && (before.PublishAt == nil || !in.PublishAt.Equal(*before.PublishAt))) ||
-			(in.TranslationGroup != nil && *in.TranslationGroup != before.TranslationGroup) ||
-			!jsonEqual(in.Body, working.Body) || !jsonEqual(in.SEO, working.SEO) {
-			return Entry{}, ErrForbidden
-		}
-		in.Body, in.SEO = working.Body, working.SEO
-		if !sameContent(in, entryInput(working)) {
-			return Entry{}, ErrForbidden
-		}
-		if opts.IfVersion != 0 && opts.IfVersion != before.Version {
-			return Entry{}, StaleVersionError{Current: before.Version}
-		}
-		if in.TranslationStatus == TranslationDone {
-			if err := recordSourceRevisionTx(ctx, tx, id); err != nil {
-				return Entry{}, err
-			}
-		}
-		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET translation_status = $2,
-				source_changed = CASE WHEN $2 = 'done' THEN false ELSE source_changed END, version = version + 1
-			WHERE id = $1 RETURNING `+EntryCols, id, in.TranslationStatus))
-		if err != nil {
-			return Entry{}, err
-		}
-		if err := keepScheduleTx(ctx, tx, id); err != nil {
-			return Entry{}, err
-		}
-		if err := publishEntryChangedTx(ctx, tx, e, editor); err != nil {
-			return Entry{}, err
-		}
-		if hasDraft {
-			return overlay(e, d), nil
-		}
-		return e, nil
-	})
+	}
+	if err := recordUpdaterTx(ctx, tx, before.ID, editor, in.revisionNote(opts.Autosave)); err != nil {
+		return Entry{}, err
+	}
+	e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET translation_status = $2,
+			source_changed = CASE WHEN $2 = 'done' THEN false ELSE source_changed END, version = version + 1
+		WHERE id = $1 RETURNING `+EntryCols, before.ID, in.TranslationStatus))
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := keepScheduleTx(ctx, tx, before.ID); err != nil {
+		return Entry{}, err
+	}
+	if err := publishEntryChangedTx(ctx, tx, e, editor); err != nil {
+		return Entry{}, err
+	}
+	if hasDraft {
+		return overlay(e, d), nil
+	}
+	return e, nil
 }
 
 // MarkTranslationUpToDate clears a translation's source_changed flag without
@@ -228,6 +230,26 @@ func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID, u *au
 	})
 }
 
+// lockTranslationsTx locks the entries in ids and every translation of them by
+// id. A change to a source flags its translations, so a write that may make one
+// takes them all first.
+func lockTranslationsTx(ctx context.Context, tx pgx.Tx, ids ...uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE translation_group IN (SELECT translation_group FROM entries WHERE id = ANY($1))
+		ORDER BY id FOR NO KEY UPDATE`, ids)
+	return err
+}
+
+// lockWithTranslationsTx is lockTranslationsTx for one entry, which it returns
+// as it is once locked.
+func lockWithTranslationsTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) {
+	if err := lockTranslationsTx(ctx, tx, id); err != nil {
+		return Entry{}, err
+	}
+	return ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+}
+
+// markTranslationsOutdatedTx flags the translations of before, which the caller
+// locked with it. One added since has the highest id, so its lock is in order too.
 func markTranslationsOutdatedTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User) error {
 	var source bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM languages WHERE code = $1 AND is_default)`, before.Lang).Scan(&source); err != nil {

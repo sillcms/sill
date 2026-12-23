@@ -1,7 +1,9 @@
 package content_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -263,90 +265,137 @@ func TestSaveDuringReleaseSchedulingIsRefused(t *testing.T) {
 	f := newScheduledFixture(t)
 	e := f.entry(t, "scheduled release", false)
 	ctx := t.Context()
-	var releaseID uuid.UUID
-	if err := f.pool.QueryRow(ctx, `SELECT release_id FROM release_entries WHERE entry_id = $1`, e.ID).Scan(&releaseID); err != nil {
-		t.Fatal(err)
-	}
-	// The scheduling stops at the entry while this transaction holds it, and
-	// the save queues behind the scheduling.
-	hold, err := f.pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = hold.Rollback(ctx) }()
-	if _, err := hold.Exec(ctx, `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, e.ID); err != nil {
-		t.Fatal(err)
-	}
-	scheduled := make(chan error, 1)
-	go func() {
+	releaseID := f.releaseOf(t, e.ID)
+	// The scheduling waits for the held entry, and the save queues behind it.
+	errs := testdb.Queue(t, f.pool, `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, e.ID, func() error {
 		_, err := f.releases.Schedule(ctx, releaseID, time.Now().Add(time.Hour), nil, f.editor)
-		scheduled <- err
-	}()
-	time.Sleep(300 * time.Millisecond)
-	if len(scheduled) > 0 {
-		t.Fatalf("scheduling did not wait for the entry: %v", <-scheduled)
-	}
-	saved := make(chan error, 1)
-	go func() {
+		return err
+	}, func() error {
 		_, err := f.store.Save(ctx, e.ID, f.input(e, "Swapped"), f.withdrawn, content.SaveOptions{})
-		saved <- err
-	}()
-	time.Sleep(300 * time.Millisecond)
-	if err := hold.Commit(ctx); err != nil {
-		t.Fatal(err)
+		return err
+	})
+	if errs[0] != nil {
+		t.Fatal(errs[0])
 	}
-	if err := <-scheduled; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-saved; !errors.Is(err, content.ErrForbidden) {
-		t.Errorf("save during the scheduling = %v, want ErrForbidden", err)
+	if !errors.Is(errs[1], content.ErrForbidden) {
+		t.Errorf("save during the scheduling = %v, want ErrForbidden", errs[1])
 	}
 }
 
+func (f scheduledFixture) releaseOf(t *testing.T, entryID uuid.UUID) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := f.pool.QueryRow(t.Context(), `SELECT release_id FROM release_entries WHERE entry_id = $1`, entryID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // Translation status is work tracking, not content: whoever may edit the entry
-// may change it, and the schedule and the approval stand.
-func TestTranslationStatusAloneNeedsOnlyTheEditRight(t *testing.T) {
+// may change it, and the schedule and the approval stand whoever does.
+func TestTranslationStatusAloneKeepsScheduleAndApproval(t *testing.T) {
+	f := newScheduledFixture(t)
+	for _, form := range scheduledForms {
+		for _, scheduled := range []bool{true, false} {
+			for name, u := range map[string]*auth.User{"publisher": f.reviewer, "withdrawn editor": f.withdrawn, "internal caller": nil} {
+				t.Run(fmt.Sprintf("%s/scheduled %v/%s", form, scheduled, name), func(t *testing.T) {
+					before := f.entry(t, form, scheduled)
+					if _, err := f.store.ApproveReview(t.Context(), before.ID, before.Version, new(int), f.reviewer); err != nil {
+						t.Fatal(err)
+					}
+					in := content.Input{Type: before.Type, Slug: before.Slug, Lang: before.Lang, Title: before.Title,
+						Body: before.Body, SEO: before.SEO, TranslationStatus: content.TranslationDone}
+					after, err := f.store.Save(t.Context(), before.ID, in, u, content.SaveOptions{IfVersion: before.Version})
+					if err != nil {
+						t.Fatalf("change only the translation status = %v, want no error", err)
+					}
+					if after.TranslationStatus != content.TranslationDone || after.Title != before.Title || after.Version != before.Version+1 {
+						t.Errorf("entry = %q %q at %d, want the status changed, the content kept and version %d",
+							after.TranslationStatus, after.Title, after.Version, before.Version+1)
+					}
+					f.requireApproved(t, before.ID)
+					if scheduled {
+						f.requireStillDue(t, form, before.ID)
+					}
+					if _, err := f.store.Save(t.Context(), before.ID, in, u, content.SaveOptions{IfVersion: before.Version}); !errors.As(err, new(content.StaleVersionError)) {
+						t.Errorf("the same save again = %v, want a stale version", err)
+					}
+				})
+			}
+		}
+	}
+}
+
+// The status of a live entry without a working draft is stored on the entry,
+// so there is no draft to publish afterwards.
+func TestTranslationStatusAloneMakesNoWorkingDraft(t *testing.T) {
+	f := newScheduledFixture(t)
+	e := f.entry(t, "scheduled entry", false)
+	if _, err := f.store.SetStatusAs(t.Context(), e.ID, "published", nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	in := f.input(e, e.Title)
+	in.TranslationStatus = content.TranslationDone
+	after, err := f.store.Save(t.Context(), e.ID, in, f.editor, content.SaveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.HasDraft || after.TranslationStatus != content.TranslationDone {
+		t.Errorf("has draft = %v, status %q, want no draft and done", after.HasDraft, after.TranslationStatus)
+	}
+}
+
+func TestTranslationStatusWithAnotherChangeNeedsThePublishRight(t *testing.T) {
 	f := newScheduledFixture(t)
 	for _, form := range scheduledForms {
 		t.Run(form, func(t *testing.T) {
 			before := f.entry(t, form, true)
-			in := content.Input{Type: before.Type, Slug: before.Slug, Lang: before.Lang, Title: before.Title,
-				Body: before.Body, SEO: before.SEO, TranslationStatus: content.TranslationDone}
-			after, err := f.store.Save(t.Context(), before.ID, in, f.withdrawn, content.SaveOptions{IfVersion: before.Version})
-			if err != nil {
-				t.Fatalf("change only the translation status = %v, want no error", err)
-			}
-			if after.TranslationStatus != content.TranslationDone || after.Title != before.Title {
-				t.Errorf("entry = %q %q, want the status changed and the content kept", after.TranslationStatus, after.Title)
-			}
-			f.requireStillDue(t, before.ID)
-
-			in.Title = "Swapped"
+			in := f.input(before, "Swapped")
+			in.TranslationStatus = content.TranslationDone
 			if _, err := f.store.Save(t.Context(), before.ID, in, f.withdrawn, content.SaveOptions{}); !errors.Is(err, content.ErrForbidden) {
 				t.Errorf("status with another title = %v, want ErrForbidden", err)
 			}
 			in.Title = before.Title
 			later := time.Now().Add(72 * time.Hour)
 			in.PublishAt = &later
-			if _, err := f.store.Save(t.Context(), before.ID, in, f.withdrawn, content.SaveOptions{}); err == nil {
-				t.Error("status with another publish time was accepted")
+			if _, err := f.store.Save(t.Context(), before.ID, in, f.withdrawn, content.SaveOptions{}); !errors.Is(err, content.ErrForbidden) {
+				t.Errorf("status with another publish time = %v, want ErrForbidden", err)
 			}
 		})
 	}
 }
 
-// requireStillDue fails unless the entry's schedule still matches its version.
-func (f scheduledFixture) requireStillDue(t *testing.T, id uuid.UUID) {
+func (f scheduledFixture) requireApproved(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	r, err := f.store.WithReview(t.Context(), content.Entry{ID: id, Version: f.version(t, id)}, f.editor, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ReviewState != content.ReviewApproved {
+		t.Errorf("review state = %q, want the approval kept", r.ReviewState)
+	}
+}
+
+// requireStillDue fails unless the scheduler would publish the entry, as the
+// given form, once its time comes.
+func (f scheduledFixture) requireStillDue(t *testing.T, form string, id uuid.UUID) {
 	t.Helper()
 	var due bool
-	if err := f.pool.QueryRow(t.Context(), `SELECT e.status = 'scheduled'
-			OR EXISTS (SELECT 1 FROM entry_drafts d WHERE d.entry_id = e.id AND NOT d.needs_review AND d.scheduled_version = e.version)
-			OR EXISTS (SELECT 1 FROM release_entries r WHERE r.entry_id = e.id AND r.pinned_version = e.version)
-		FROM entries e WHERE e.id = $1`, id).Scan(&due); err != nil {
+	if err := f.pool.QueryRow(t.Context(), map[string]string{
+		"scheduled entry": `SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND status = 'scheduled'
+			AND publish_at IS NOT NULL AND scheduled_by IS NOT NULL)`,
+		"scheduled change": `SELECT EXISTS (SELECT 1 FROM entry_drafts d JOIN entries e ON e.id = d.entry_id
+			WHERE e.id = $1 AND e.status = 'published' AND d.publish_at IS NOT NULL AND d.scheduled_by IS NOT NULL
+				AND NOT d.needs_review AND d.scheduled_version = e.version)`,
+		"scheduled release": `SELECT EXISTS (SELECT 1 FROM release_entries m JOIN releases r ON r.id = m.release_id
+				JOIN entries e ON e.id = m.entry_id
+			WHERE e.id = $1 AND r.status = 'scheduled' AND r.publish_at IS NOT NULL AND r.scheduled_by IS NOT NULL
+				AND m.release_status = 'scheduled' AND m.pinned_version = e.version AND m.pinned_terms_version = e.terms_version)`,
+	}[form], id).Scan(&due); err != nil {
 		t.Fatal(err)
 	}
 	if !due {
-		t.Error("the schedule no longer matches the entry's version, so it would not go out")
+		t.Errorf("the %s is no longer due to go out", form)
 	}
 }
 
@@ -387,31 +436,22 @@ func TestSourceChangeFlagsKeepTheTranslationsSchedule(t *testing.T) {
 			case "scheduled change":
 				_, err = f.store.ScheduleDraft(ctx, e.ID, at, f.editor)
 			default:
-				_, err = f.pool.Exec(ctx, `UPDATE release_entries SET release_status = 'scheduled' WHERE entry_id = $1`, e.ID)
+				_, err = f.releases.Schedule(ctx, f.releaseOf(t, e.ID), at, nil, f.editor)
 			}
 			if err != nil {
 				t.Fatal(err)
-			}
-			requireKept := func(when string) {
-				t.Helper()
-				f.requireStillDue(t, e.ID)
-				r, err := f.store.WithReview(ctx, content.Entry{ID: e.ID, Version: f.version(t, e.ID)}, f.editor, true)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if r.ReviewState != content.ReviewApproved {
-					t.Errorf("%s: review state = %q, want the approval kept", when, r.ReviewState)
-				}
 			}
 			if _, err := f.store.Save(ctx, sourceID, content.Input{Type: "post", Slug: "src-" + e.Slug, Lang: "en", Title: "New source"},
 				contributor, content.SaveOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			requireKept("after the source changed")
+			f.requireStillDue(t, form, e.ID)
+			f.requireApproved(t, e.ID)
 			if _, err := f.store.MarkTranslationUpToDate(ctx, e.ID, f.withdrawn); err != nil {
 				t.Fatal(err)
 			}
-			requireKept("after it was marked up to date")
+			f.requireStillDue(t, form, e.ID)
+			f.requireApproved(t, e.ID)
 		})
 	}
 }
@@ -423,4 +463,162 @@ func (f scheduledFixture) version(t *testing.T, id uuid.UUID) int {
 		t.Fatal(err)
 	}
 	return v
+}
+
+// translatedSource makes a source and a translation that sorts before it, both
+// by the author, and returns them in that order.
+func (f scheduledFixture) translatedSource(t *testing.T) (source, translation content.Entry) {
+	t.Helper()
+	ensureLanguage(t, f.pool, "de")
+	slug := "group-" + uuid.NewString()[:8]
+	translation, err := f.store.Create(t.Context(), content.Input{Type: "post", Slug: slug, Lang: "de", Title: "Translation"}, f.author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err = f.store.Create(t.Context(), content.Input{Type: "post", Slug: slug, Lang: "en", Title: "Source",
+		TranslationGroup: &translation.TranslationGroup}, f.author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return source, translation
+}
+
+const lockEntry = `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`
+
+// A save of a source meets a write that locks the source and its translation by
+// id. The other write waits for the translation when the save starts, so a save
+// that held the source while it waited would deadlock with it.
+func TestSourceSaveAgainstWritesThatLockItsTranslation(t *testing.T) {
+	inRelease := func(schedule bool) func(*testing.T, scheduledFixture, ...content.Entry) uuid.UUID {
+		return func(t *testing.T, f scheduledFixture, entries ...content.Entry) uuid.UUID {
+			r, err := f.releases.Create(t.Context(), "Launch", f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if _, _, err := f.releases.AddEntry(t.Context(), r.ID, e.ID, f.editor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if schedule {
+				if _, err := f.releases.Schedule(t.Context(), r.ID, time.Now().Add(time.Hour), nil, f.editor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return r.ID
+		}
+	}
+	scheduled := func(t *testing.T, f scheduledFixture, entries ...content.Entry) uuid.UUID {
+		at := time.Now().Add(time.Hour)
+		for _, e := range entries {
+			if _, err := f.store.SetStatusAs(t.Context(), e.ID, "scheduled", &at, f.editor); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return f.author.ID
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, scheduledFixture, ...content.Entry) uuid.UUID
+		other func(context.Context, scheduledFixture, uuid.UUID) error
+	}{
+		{"schedule the release", inRelease(false), func(ctx context.Context, f scheduledFixture, id uuid.UUID) error {
+			_, err := f.releases.Schedule(ctx, id, time.Now().Add(time.Hour), nil, f.editor)
+			return err
+		}},
+		{"unschedule the release", inRelease(true), func(ctx context.Context, f scheduledFixture, id uuid.UUID) error {
+			_, err := f.releases.Unschedule(ctx, id, f.editor)
+			return err
+		}},
+		{"demote the author", scheduled, func(ctx context.Context, f scheduledFixture, id uuid.UUID) error {
+			_, err := auth.NewStore(f.pool).UpdateUserRole(ctx, id, auth.RoleContributor)
+			return err
+		}},
+		{"deactivate the author", scheduled, func(ctx context.Context, f scheduledFixture, id uuid.UUID) error {
+			_, err := auth.NewStore(f.pool).DeactivateUser(ctx, id)
+			return err
+		}},
+		{"delete the author", scheduled, func(ctx context.Context, f scheduledFixture, id uuid.UUID) error {
+			return auth.NewStore(f.pool).DeleteUser(ctx, id)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScheduledFixture(t)
+			source, translation := f.translatedSource(t)
+			id := tc.setup(t, f, source, translation)
+			ctx := t.Context()
+			errs := testdb.Queue(t, f.pool, lockEntry, translation.ID,
+				func() error { return tc.other(ctx, f, id) },
+				func() error {
+					_, err := f.store.Save(ctx, source.ID, f.input(source, "New source"), f.editor, content.SaveOptions{})
+					return err
+				})
+			if errs[0] != nil || errs[1] != nil {
+				t.Errorf("the other write = %v, the save = %v, want both to succeed", errs[0], errs[1])
+			}
+			f.requireFlagged(t, translation.ID)
+		})
+	}
+}
+
+// Every other way new source content goes live flags the translations too.
+func TestPublishingASourceLocksItsTranslationsInOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(*testing.T, scheduledFixture, content.Entry) func() error
+	}{
+		{"publish the draft", func(t *testing.T, f scheduledFixture, e content.Entry) func() error {
+			return func() error {
+				_, err := f.store.PublishDraft(t.Context(), e.ID, e.Version, f.editor)
+				return err
+			}
+		}},
+		{"apply the scheduled draft", func(t *testing.T, f scheduledFixture, e content.Entry) func() error {
+			if _, err := f.store.ScheduleDraft(t.Context(), e.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() WHERE entry_id = $1`, e.ID); err != nil {
+				t.Fatal(err)
+			}
+			return func() error { return f.store.ApplyDueDraft(t.Context(), e.ID) }
+		}},
+		{"publish the release", func(t *testing.T, f scheduledFixture, e content.Entry) func() error {
+			r, err := f.releases.Create(t.Context(), "Launch", f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := f.releases.AddEntry(t.Context(), r.ID, e.ID, f.editor); err != nil {
+				t.Fatal(err)
+			}
+			return func() error {
+				_, err := f.releases.Publish(t.Context(), r.ID, f.editor)
+				return err
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScheduledFixture(t)
+			source, translation := f.translatedSource(t)
+			if _, err := f.store.SetStatusAs(t.Context(), source.ID, "published", nil, f.editor); err != nil {
+				t.Fatal(err)
+			}
+			source, err := f.store.Save(t.Context(), source.ID, f.input(source, "New source"), f.editor, content.SaveOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			testdb.LocksInOrder(t, f.pool, tc.prepare(t, f, source), lockEntry, translation.ID, lockEntry, source.ID)
+			f.requireFlagged(t, translation.ID)
+		})
+	}
+}
+
+func (f scheduledFixture) requireFlagged(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	e, err := f.store.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.SourceChanged {
+		t.Error("the translation was not flagged, so the write did not reach it")
+	}
 }

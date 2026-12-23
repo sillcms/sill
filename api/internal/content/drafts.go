@@ -115,7 +115,8 @@ func checkKept(before Entry, in Input) error {
 
 // saveDraft stores the edit of a published entry in its working draft and
 // leaves the entries row, which the public site reads, as it was apart from
-// its version. It returns errNotLive when the entry is not published.
+// its version. It returns errNotLive when the entry is not
+// published. A save of the translation status alone is done here for any entry.
 func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
@@ -124,6 +125,11 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
+		}
+		if in.TranslationStatus != "" {
+			if e, err := saveTranslationStatusTx(ctx, tx, before, in, editor, opts); !errors.Is(err, errChangesContent) {
+				return e, err
+			}
 		}
 		if before.Status != "published" {
 			return Entry{}, errNotLive

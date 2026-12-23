@@ -358,3 +358,34 @@ func TestDeleteQueuesNoCleanupWhenItRollsBack(t *testing.T) {
 		t.Fatalf("cleanup jobs = %d, live rows = %d; want 0 and 1", jobs, rows)
 	}
 }
+
+// A save locks the entry and then the cover it names. Deleting the file clears
+// the cover, on entries and on working drafts.
+func TestDeleteLocksTheEntriesItCoversFirst(t *testing.T) {
+	for _, table := range []string{"entries", "entry_drafts"} {
+		t.Run(table, func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := NewStore(pool, &memoryDriver{objects: map[string][]byte{}}, deploy.NotifierFunc(deploy.RecordTagsTx), deleteJobs(t, pool))
+			owner := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+			id, entry := uuid.New(), uuid.New()
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'a.png','a.png','image/png',1,'','x',$2,'live')`, []any{id, owner.ID}},
+				{`INSERT INTO entries (id, type, slug, lang, translation_group, title) VALUES ($1, 'post', 'covered', 'en', $1, 'Covered')`, []any{entry}},
+				{`INSERT INTO entry_drafts (entry_id, type, slug, lang, title) VALUES ($1, 'post', 'covered', 'en', 'Covered')`, []any{entry}},
+				{map[string]string{
+					"entries":      `UPDATE entries SET cover_media_id = $2 WHERE id = $1`,
+					"entry_drafts": `UPDATE entry_drafts SET cover_media_id = $2 WHERE entry_id = $1`,
+				}[table], []any{entry, id}},
+			} {
+				if _, err := pool.Exec(t.Context(), q.sql, q.args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			testdb.LocksInOrder(t, pool, func() error { return store.Delete(t.Context(), id, owner) },
+				`SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, entry, `SELECT 1 FROM media WHERE id = $1 FOR KEY SHARE`, id)
+		})
+	}
+}

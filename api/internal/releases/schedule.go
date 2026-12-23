@@ -121,7 +121,7 @@ func (s *Store) lockForPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID,
 	// Holding the entries makes a save that is under way finish first, and a
 	// later one see the release's new status.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM release_entries WHERE release_id = $1)
-		ORDER BY id FOR UPDATE`, id); err != nil {
+		ORDER BY id FOR NO KEY UPDATE`, id); err != nil {
 		return "", err
 	}
 	authors, err := entryAuthors(ctx, tx, id)

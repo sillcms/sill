@@ -670,13 +670,11 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth
 	return s.Save(ctx, id, in, editor, SaveOptions{})
 }
 
-// Save is Update with a version check and optional autosave. Whoever may edit
-// the entry but not save it can still change its translation status alone.
+// Save is Update with a version check and optional autosave. A save that
+// changes nothing but the translation status keeps the entry's schedule and
+// approval, and needs only the right to edit the entry.
 func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	e, err := s.save(ctx, id, in, editor, opts)
-	if errors.Is(err, ErrForbidden) && in.TranslationStatus != "" {
-		e, err = s.saveTranslationStatus(ctx, id, in, editor, opts)
-	}
 	if err != nil {
 		return Entry{}, err
 	}
@@ -909,7 +907,7 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, dele
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
-		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		before, err := lockWithTranslationsTx(ctx, tx, id)
 		if err != nil {
 			return Entry{}, err
 		}
@@ -918,7 +916,8 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, dele
 }
 
 // writeLockedTx is write with redirects.LockAddressesTx held and the entries
-// row already locked in tx.
+// row already locked in tx, by lockWithTranslationsTx when fn may change what
+// the entry shows.
 func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	result, err := s.writeLockedResultTx(ctx, tx, before, editor, deleted, allowed, manageRedirects, fn)

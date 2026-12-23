@@ -12,7 +12,15 @@ import (
 // finishes or never waits fails the test, so it cannot pass without the overlap.
 func ChangeDuring(t *testing.T, pool *pgxpool.Pool, op func() error, sql string, args ...any) error {
 	t.Helper()
-	return overlap(t, pool, op, sql, args, "", nil)
+	return overlap(t, pool, []func() error{op}, sql, args, "", nil)[0]
+}
+
+// Queue starts ops one after another while another transaction holds the row
+// lock names, each once the ones before it wait for that transaction or for one
+// another, then lets go and returns what each answered.
+func Queue(t *testing.T, pool *pgxpool.Pool, lock string, id any, ops ...func() error) []error {
+	t.Helper()
+	return overlap(t, pool, ops, lock, []any{id}, "", nil)
 }
 
 // LocksInOrder runs op while another transaction holds the row first locks,
@@ -20,12 +28,12 @@ func ChangeDuring(t *testing.T, pool *pgxpool.Pool, op func() error, sql string,
 // when the two deadlock, which they do when op locks them the other way round.
 func LocksInOrder(t *testing.T, pool *pgxpool.Pool, op func() error, first string, firstID any, second string, secondID any) {
 	t.Helper()
-	if err := overlap(t, pool, op, first, []any{firstID}, second, []any{secondID}); err != nil {
+	if err := overlap(t, pool, []func() error{op}, first, []any{firstID}, second, []any{secondID})[0]; err != nil {
 		t.Fatalf("the operation: %v", err)
 	}
 }
 
-func overlap(t *testing.T, pool *pgxpool.Pool, op func() error, sql string, args []any, then string, thenArgs []any) error {
+func overlap(t *testing.T, pool *pgxpool.Pool, ops []func() error, sql string, args []any, then string, thenArgs []any) []error {
 	t.Helper()
 	ctx := t.Context()
 	other, err := pool.Begin(ctx)
@@ -36,19 +44,26 @@ func overlap(t *testing.T, pool *pgxpool.Pool, op func() error, sql string, args
 	if _, err := other.Exec(ctx, sql, args...); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- op() }()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var waiting bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)))`, int32(other.Conn().PgConn().PID())).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		if len(done) > 0 || time.Now().After(deadline) {
-			t.Fatal("the operation did not wait for the other transaction")
+	holder := int32(other.Conn().PgConn().PID())
+	done := make([]chan error, len(ops))
+	for i, op := range ops {
+		done[i] = make(chan error, 1)
+		go func() { done[i] <- op() }()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			// A session queued behind another waiter is blocked by that waiter.
+			var waiting int
+			if err := pool.QueryRow(ctx, `WITH RECURSIVE queue (pid) AS (SELECT $1::int
+				UNION SELECT a.pid FROM pg_stat_activity a JOIN queue ON queue.pid = ANY(pg_blocking_pids(a.pid))
+					WHERE a.wait_event_type = 'Lock')
+				SELECT count(*) - 1 FROM queue`, holder).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting > i {
+				break
+			}
+			if len(done[i]) > 0 || time.Now().After(deadline) {
+				t.Fatalf("operation %d did not wait for the other transaction", i+1)
+			}
 		}
 	}
 	if then != "" {
@@ -59,5 +74,9 @@ func overlap(t *testing.T, pool *pgxpool.Pool, op func() error, sql string, args
 	if err := other.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return <-done
+	errs := make([]error, len(ops))
+	for i := range done {
+		errs[i] = <-done[i]
+	}
+	return errs
 }

@@ -144,7 +144,7 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 // the order db.InTx gives.
 func lockTaggedEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
 	_, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM entry_terms WHERE term_id = ANY($1)
-		UNION SELECT entry_id FROM entry_draft_terms WHERE term_id = ANY($1)) ORDER BY id FOR UPDATE`, ids)
+		UNION SELECT entry_id FROM entry_draft_terms WHERE term_id = ANY($1)) ORDER BY id FOR NO KEY UPDATE`, ids)
 	return err
 }
 
