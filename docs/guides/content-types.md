@@ -145,7 +145,9 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
   and copied to the other languages. When that entry is live, the copy is made when its draft is published. The change is
   refused when it would take a translation's fields over the 256 KiB limit. The author of a translation therefore sees the
-  shared values of its source, admin-only ones included, even when they may not open the source entry.
+  shared values of its source, admin-only ones included, even when they may not open the source entry. A working draft can
+  change a shared field and then become a translation, as when the first default-language entry is written afterwards.
+  Saving or publishing that draft is refused until it sends the source's value, or the source is given the draft's.
 - **Numbers** are stored as they were sent. One whose value would change when a JSON client reads it as a 64-bit float,
   such as `9007199254740993` or `1e-400`, is refused. Up to 15 digits written without an exponent always fit; use a text
   field for longer ones.
@@ -184,6 +186,7 @@ go run ./cmd/sill model lock    # writes a new snapshot
 | A field or type is removed | For a renamed field, declare `Was("old_key")`. Move or delete a type's entries first |
 | A field's kind, target type or single/list form changes | Add a field with another key |
 | A field is required without a default, and is new or was optional | Add `Default`, or drop `Required`. A unique field takes no default, so drop `Required` |
+| An optional field with a default becomes required | Drop `Required`: entries that cleared the default have no value |
 | A smaller maximum, a larger minimum, a new pattern, fewer file types, a removed option | Keep the old limit or option |
 | A field becomes unique, or stops being translatable | Check the stored values first |
 | A field stops being admin-only | Add a field with another key. The stored values would become public |

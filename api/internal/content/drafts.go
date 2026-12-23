@@ -398,7 +398,7 @@ func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, err
 // draftBase is where publishing the working draft or pin in starts for e's
 // custom fields: the values in holds already.
 func (e Entry) draftBase(in Input) fieldsBase {
-	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: in.fields, typ: in.Type}
+	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: in.fields, typ: in.Type, live: e.fields, liveType: e.Type}
 }
 
 func (s *Store) applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {

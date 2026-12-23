@@ -496,7 +496,9 @@ Create, update, autosave, the MCP entry tools and `sill entries import` take `fi
   a new translation that sends another value than its source has, `null` included.
   While that entry is not live, a change that would show on a live or scheduled translation needs the right to publish that
   translation, and is refused when the site requires approval. It is also refused when it would take a translation or its
-  working draft over the size limit below.
+  working draft over the size limit below. A working draft or release pin that changed such a field and has since become
+  a translation of another entry is refused (`422`) instead of losing the change: send the source's value, or set the
+  draft's value on the source.
 - All values together may take 256 KiB of JSON, counted like an entry's `body`; more is a `422` on `fields`.
 
 A field marked admin-only is left out of a write response when the token lacks `entries:read`. Such a token cannot set one

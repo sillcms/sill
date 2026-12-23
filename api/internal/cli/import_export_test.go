@@ -195,3 +195,22 @@ func TestEntriesImportTakesRequiredSharedFieldFromTheSource(t *testing.T) {
 		t.Errorf("import of a translation without its source = %d, %s, want the code to be required", code, stderr)
 	}
 }
+
+func TestEntriesImportDryRunRefusesARepeatedUniqueValue(t *testing.T) {
+	m := eventModel(t, model.Text("code").Unique())
+	declared := content.DeclaredModel
+	content.DeclaredModel = func() *model.Model { return m }
+	t.Cleanup(func() { content.DeclaredModel = declared })
+	line := func(slug, lang string) string {
+		return `{"type":"event","slug":"` + slug + `","lang":"` + lang + `","title":"Meetup","fields":{"code":"A1"}}` + "\n"
+	}
+	file := filepath.Join(t.TempDir(), "entries.jsonl")
+	if err := os.WriteFile(file, []byte(line("one", "en")+line("eins", "de")+line("two", "en")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"entries", "import", "--dry-run", file}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "line 3: Code is already used on line 1") {
+		t.Errorf("dry run with a repeated unique value = %d, %s, want line 3 refused", code, stderr.String())
+	}
+}

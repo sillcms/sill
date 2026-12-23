@@ -124,7 +124,10 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 	}
 	c.EntryID = entryID
 	c.Latest = Version{Title: latest.Title, Excerpt: latest.Excerpt, Body: latest.Body, Fields: latest.Fields}
-	pinned, err := s.content.WithStoredFields(latest, pinnedType, pinnedFields)
+	// The pin is shown as the type it publishes, which the entry may have left.
+	pinned := latest
+	pinned.Type = pinnedType
+	pinned, err = s.content.WithStoredFields(pinned, pinnedType, pinnedFields)
 	if err != nil {
 		return Comparison{}, err
 	}

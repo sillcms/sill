@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/model"
 )
 
 type entriesListOptions struct {
@@ -203,6 +204,7 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 	reader := bufio.NewReader(input)
 	items := []content.ImportEntry{}
 	lines := map[uuid.UUID]int{}
+	unique := map[string]int{}
 	for lineNumber := 1; ; lineNumber++ {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) != 0 {
@@ -212,6 +214,9 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			}
 			if first, repeated := lines[item.SourceID]; err == nil && repeated && item.SourceID != uuid.Nil {
 				err = fmt.Errorf("the id is already used on line %d", first)
+			}
+			if err == nil {
+				err = checkUniqueInFile(unique, item.Input, lineNumber)
 			}
 			if err != nil {
 				return items, nil, fmt.Errorf("line %d: %w", lineNumber, err)
@@ -233,6 +238,30 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			return items, nil, fmt.Errorf("read import: %w", readErr)
 		}
 	}
+}
+
+// checkUniqueInFile refuses a unique field's value that an earlier line of the
+// same type and language has: the import would refuse it on any site.
+func checkUniqueInFile(seen map[string]int, in content.Input, line int) error {
+	t, _ := content.DeclaredModel().Type(in.Type)
+	values, err := model.ParseValues(in.Fields)
+	if err != nil {
+		return err
+	}
+	if values, err = t.Check(values); err != nil {
+		return err
+	}
+	for _, f := range t.Fields {
+		if !f.Unique || !values.Has(f.Key) {
+			continue
+		}
+		key := strings.Join([]string{in.Type, in.Lang, f.Key, string(values[f.Key])}, "\x00")
+		if first, ok := seen[key]; ok {
+			return fmt.Errorf("%s is already used on line %d", f.Label, first)
+		}
+		seen[key] = line
+	}
+	return nil
 }
 
 func readImportEntry(line []byte) (content.ImportEntry, error) {

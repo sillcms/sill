@@ -994,3 +994,96 @@ func TestMediaFieldSyncWaitsForOpenSaves(t *testing.T) {
 		t.Errorf("uses of the file = %d, want 1", uses)
 	}
 }
+
+func TestReferenceToTheSavedEntryUsesItsNewType(t *testing.T) {
+	f := newFieldsFixture(t)
+	person := content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"}
+	saved := f.create(t, person)
+	in := event("ada", "en", `{"venue":"Hall","speakers":["`+saved.ID.String()+`"]}`)
+	_, err := f.Save(t.Context(), saved.ID, in, f.editor, content.SaveOptions{})
+	wantRefused(t, "a person turned into an event that names itself", err, "fields.speakers", "existing person")
+}
+
+// A German entry with no English one is the source of its shared fields, until
+// an English one is written.
+func pendingSharedEdit(t *testing.T) (f fieldsFixture, german content.Input, draft, english content.Entry) {
+	t.Helper()
+	f = newFieldsFixture(t)
+	f.german(t)
+	german = event("quelle", "de", `{"venue":"Halle","starts_on":"2027-01-31"}`)
+	live := f.publish(t, f.create(t, german))
+	german.Fields = json.RawMessage(`{"starts_on":"2027-02-28"}`)
+	draft = f.save(t, live.ID, german)
+	in := event("source", "en", `{"venue":"Hall","starts_on":"2027-01-31"}`)
+	in.TranslationGroup = &live.TranslationGroup
+	return f, german, draft, f.create(t, in)
+}
+
+func TestSharedEditSurvivesANewTranslationSource(t *testing.T) {
+	const refusal = "now follows another one"
+	t.Run("publish", func(t *testing.T) {
+		f, _, draft, _ := pendingSharedEdit(t)
+		_, err := f.PublishDraft(t.Context(), draft.ID, draft.Version, f.editor)
+		wantRefused(t, "publish", err, "fields.starts_on", refusal)
+	})
+	t.Run("save", func(t *testing.T) {
+		f, german, draft, _ := pendingSharedEdit(t)
+		german.Fields = nil
+		_, err := f.Save(t.Context(), draft.ID, german, f.editor, content.SaveOptions{})
+		wantRefused(t, "save", err, "fields.starts_on", refusal)
+
+		german.Fields = json.RawMessage(`{"starts_on":"2027-01-31"}`)
+		saved := f.save(t, draft.ID, german)
+		if _, err := f.PublishDraft(t.Context(), saved.ID, saved.Version, f.editor); err != nil {
+			t.Errorf("publish after giving the change up: %v", err)
+		}
+	})
+	t.Run("the source takes the value", func(t *testing.T) {
+		f, _, draft, english := pendingSharedEdit(t)
+		f.save(t, english.ID, event("source", "en", `{"starts_on":"2027-02-28"}`))
+		got, err := f.GetForEdit(t.Context(), draft.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.PublishDraft(t.Context(), got.ID, got.Version, f.editor); err != nil {
+			t.Errorf("publish after the source took the value: %v", err)
+		}
+	})
+	t.Run("another change on the source", func(t *testing.T) {
+		f, _, draft, english := pendingSharedEdit(t)
+		f.save(t, english.ID, event("source", "en", `{"starts_on":"2027-03-01"}`))
+		got, err := f.GetForEdit(t.Context(), draft.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantFields(t, "draft after the source changed", got.Fields, `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
+	})
+	t.Run("schedule", func(t *testing.T) {
+		f := newFieldsFixture(t)
+		f.german(t)
+		german := event("quelle", "de", `{"venue":"Halle","starts_on":"2027-01-31"}`)
+		live := f.publish(t, f.create(t, german))
+		german.Fields = json.RawMessage(`{"starts_on":"2027-02-28"}`)
+		f.save(t, live.ID, german)
+		if _, err := f.ScheduleDraft(t.Context(), live.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+			t.Fatal(err)
+		}
+		in := event("source", "en", `{"venue":"Hall","starts_on":"2027-01-31"}`)
+		in.TranslationGroup = &live.TranslationGroup
+		f.create(t, in)
+		if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, live.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ApplyDueDraft(t.Context(), live.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.GetForEdit(t.Context(), live.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.HasDraft || !strings.Contains(got.DraftNeedsReviewReason, refusal) {
+			t.Errorf("draft kept = %t, reason %q, want it kept for review", got.HasDraft, got.DraftNeedsReviewReason)
+		}
+		wantFields(t, "scheduled draft", got.Fields, `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
+	})
+}

@@ -117,8 +117,12 @@ func fieldBreaks(old, f FieldDef) []string {
 			report("no longer declares Was(%q): entries not saved since that rename lose the value. Keep the old key in Was", key)
 		}
 	}
-	if f.Required && f.Default == nil && (!old.Required || old.Default != nil) {
+	switch {
+	case f.Required && f.Default == nil && (!old.Required || old.Default != nil):
 		report("is now required without a default: entries without a value cannot be saved. %s", withoutRequired(f))
+	// A cleared default is stored as null, which the default does not replace.
+	case f.Required && !old.Required && old.Default != nil:
+		report("is now required: entries that cleared its default cannot be saved. Drop Required")
 	}
 	if f.Unique && !old.Unique {
 		report("is now unique: entries that share a value cannot be saved")

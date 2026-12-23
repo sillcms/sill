@@ -779,13 +779,13 @@ func TestReleasePinLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
 	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	// The entry is a talk now, where everyone may see a tier.
+	// The pin is still an event, whose tier only readers of entries see.
 	c, err := f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(c.Pinned.Fields); !strings.Contains(got, "Hall") || strings.Contains(got, "goldsecret") {
-		t.Errorf("compared pin = %s, want the pinned venue without the hidden tier", got)
+	if got := string(c.Pinned.Fields); !strings.Contains(got, "Hall") || !strings.Contains(got, "goldsecret") || !c.FieldsChanged {
+		t.Errorf("compared pin = %s, changed %t, want the pinned event's fields", got, c.FieldsChanged)
 	}
 	if _, err := f.store.Use(t.Context(), release.ID, entry.ID, "pinned", f.editor); err != nil {
 		t.Fatal(err)
@@ -815,5 +815,46 @@ func TestReleasePinLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
 	}
 	if !strings.Contains(public, "Hall") || strings.Contains(public, "goldsecret") {
 		t.Errorf("public search text = %q, want the venue without the hidden tier", public)
+	}
+}
+
+func TestReleaseKeepsSharedEditWhenTheSourceChanges(t *testing.T) {
+	f := newReleaseFixture(t)
+	m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box",
+		ListColumns: []string{"title"}, Fields: []model.Field{model.Text("room").NotTranslatable()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.content.WithModel(m)
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	in := content.Input{Type: "event", Slug: "treffen", Lang: "de", Title: "Treffen", Fields: json.RawMessage(`{"room":"A"}`)}
+	entry, err := f.content.Create(t.Context(), in, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry, err = f.content.SetStatus(t.Context(), entry.ID, "published"); err != nil {
+		t.Fatal(err)
+	}
+	in.Fields = json.RawMessage(`{"room":"B"}`)
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Shared", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	english := content.Input{Type: "event", Slug: "meeting", Lang: "en", Title: "Meeting", TranslationGroup: &entry.TranslationGroup}
+	if _, err := f.content.Create(t.Context(), english, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
+	var conflict content.PublishConflictError
+	if !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || !strings.Contains(conflict.Blockers[0].Reason, "Room was changed here") {
+		t.Errorf("publish = %v %+v, want the release refused naming the field", err, conflict.Blockers)
 	}
 }

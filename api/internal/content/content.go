@@ -1424,7 +1424,11 @@ func (in *Input) fill(cur Entry) {
 
 // fieldsBase is where editor's save of in starts for e's custom fields.
 func (e Entry) fieldsBase(in Input, editor *auth.User) fieldsBase {
-	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, editor: editor, restore: in.restore}
+	base := fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, live: e.fields, liveType: e.Type, editor: editor, restore: in.restore}
+	if e.Live != nil {
+		base.live, base.liveType = e.Live.fields, e.Live.typ
+	}
+	return base
 }
 
 // checkReassign refuses a change of author unless the editor may edit any

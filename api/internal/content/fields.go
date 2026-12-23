@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -229,6 +230,10 @@ type fieldsBase struct {
 	stored json.RawMessage
 	// typ is the entry's type when stored was saved.
 	typ string
+	// live and liveType are the values on the entry's row and their type, which
+	// differ from stored while stored is a working draft or a release pin.
+	live     json.RawMessage
+	liveType string
 	// editor is who makes the save, nil for an internal caller.
 	editor *auth.User
 	// restore takes the shared fields of a translation from its source
@@ -273,6 +278,9 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 		}
 		if ok {
 			if !base.restore {
+				if err := s.checkPendingShared(t, base, stored, changes, source); err != nil {
+					return err
+				}
 				shown := t.Visible(stored)
 				if base.isNew() {
 					shown = nil
@@ -288,7 +296,7 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	if err != nil {
 		return fieldError(err)
 	}
-	if err := s.checkLinksTx(ctx, tx, t, values); err != nil {
+	if err := s.checkLinksTx(ctx, tx, t, base.id, values); err != nil {
 		return err
 	}
 	for _, f := range t.Fields {
@@ -348,6 +356,31 @@ func sharedSourceTx(ctx context.Context, tx pgx.Tx, base fieldsBase, typ string)
 	return values, err == nil, err
 }
 
+// checkPendingShared refuses to replace a shared value that a working draft or
+// pin changed with the source's. That happens when the entry became a
+// translation of another after the change was made, and only sending the
+// source's value gives the change up.
+func (s *Store) checkPendingShared(t model.TypeDef, base fieldsBase, stored, changes, source model.Values) error {
+	carried, err := s.carryFields(base.liveType, t.Key, base.live)
+	if err != nil {
+		return err
+	}
+	live, err := model.ParseValues(carried)
+	if err != nil {
+		return fmt.Errorf("decode live fields: %w", err)
+	}
+	pending, was, want := t.Visible(stored), t.Visible(live), t.Visible(source)
+	for _, f := range t.Shared() {
+		if change, sent := changes[f.Key]; sent && sameValue(change, want[f.Key]) {
+			continue
+		}
+		if !sameValue(pending[f.Key], was[f.Key]) && !sameValue(pending[f.Key], want[f.Key]) {
+			return refuseField(f, "was changed here, but this entry now follows another one with a different value: set it there, or save this one with that value")
+		}
+	}
+	return nil
+}
+
 // checkShared refuses a new value for a shared field on a translation. The
 // value it already shows is fine even when the source has another by now: the
 // client only sent back what it read. shown is nil for a new entry, where a
@@ -372,8 +405,9 @@ func sameValue(a, b json.RawMessage) bool {
 }
 
 // checkLinksTx refuses a media field that does not name a live file of an
-// allowed type, and a reference to an entry of another type or to none.
-func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, values model.Values) error {
+// allowed type, and a reference to an entry of another type or to none. id is
+// the entry being saved, which counts as the type t it is being saved as.
+func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, id uuid.UUID, values model.Values) error {
 	for _, f := range t.Fields {
 		ids := f.IDs(values)
 		if len(ids) == 0 {
@@ -398,6 +432,9 @@ func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, va
 			types, err := entryTypesTx(ctx, tx, ids)
 			if err != nil {
 				return err
+			}
+			if _, ok := types[id]; ok {
+				types[id] = t.Key
 			}
 			if slices.ContainsFunc(ids, func(id uuid.UUID) bool { return types[id] != f.TargetType }) {
 				return s.refuseTarget(f)
@@ -723,12 +760,16 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 // translation e: the fields, the row's new values, and its working draft's with
 // the draft's language when it has one.
 func sharedChangesTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, e Entry, source model.Values) (changed []model.FieldDef, row, inDraft json.RawMessage, draftLang string, err error) {
-	follow := func(raw json.RawMessage) (json.RawMessage, error) {
+	follow := func(raw json.RawMessage, pending []string) (json.RawMessage, error) {
 		stored, err := model.ParseValues(raw)
 		if err != nil {
 			return nil, err
 		}
-		values := t.WithShared(stored, source)
+		from := maps.Clone(source)
+		for _, key := range pending {
+			from[key] = t.Visible(stored)[key]
+		}
+		values := t.WithShared(stored, from)
 		before, after := t.Visible(stored), t.Visible(values)
 		for _, f := range t.Shared() {
 			if !sameValue(before[f.Key], after[f.Key]) && !slices.ContainsFunc(changed, func(c model.FieldDef) bool { return c.Key == f.Key }) {
@@ -737,7 +778,7 @@ func sharedChangesTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, e Entry, s
 		}
 		return values.JSON()
 	}
-	if row, err = follow(e.fields); err != nil {
+	if row, err = follow(e.fields, nil); err != nil {
 		return nil, nil, nil, "", err
 	}
 	d, ok, err := draftTx(ctx, tx, e.ID, "FOR UPDATE")
@@ -745,7 +786,25 @@ func sharedChangesTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, e Entry, s
 		return nil, nil, nil, "", err
 	}
 	if ok && d.in.Type == t.Key {
-		inDraft, err = follow(d.in.fields)
+		// A shared value the draft changed stays: publishing it is refused until
+		// the editor settles it (checkPendingShared).
+		was, err := model.ParseValues(e.fields)
+		if err != nil {
+			return nil, nil, nil, "", err
+		}
+		own, err := model.ParseValues(d.in.fields)
+		if err != nil {
+			return nil, nil, nil, "", err
+		}
+		var pending []string
+		for _, f := range t.Shared() {
+			if !sameValue(t.Visible(own)[f.Key], t.Visible(was)[f.Key]) {
+				pending = append(pending, f.Key)
+			}
+		}
+		if inDraft, err = follow(d.in.fields, pending); err != nil {
+			return nil, nil, nil, "", err
+		}
 	}
 	return changed, row, inDraft, d.in.Lang, err
 }
