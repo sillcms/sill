@@ -31,3 +31,10 @@ func TestSEOIsLimitedAsStored(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckedSEOKeepsOtherValuesAsStored(t *testing.T) {
+	got := string(CheckedSEO(json.RawMessage(`{"canonical":"//invalid.example","external_id":9007199254740993,"nested":{"n":1.10}}`)))
+	if want := `{"external_id":9007199254740993,"nested":{"n":1.10}}`; got != want {
+		t.Errorf("CheckedSEO = %s, want %s", got, want)
+	}
+}

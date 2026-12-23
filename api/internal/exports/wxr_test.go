@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/testdb"
 )
 
 func TestBodyHTML(t *testing.T) {
@@ -203,5 +204,34 @@ func TestMediaKeys(t *testing.T) {
 	want := []string{"2026/a.png", "b.jpg", "doc.pdf", "button.pdf", "o.png"}
 	if got := mediaKeys(e, "https://s.example"); !slices.Equal(got, want) {
 		t.Fatalf("mediaKeys = %v, want %v", got, want)
+	}
+}
+
+// The database holds SEO fields that were saved before a check existed.
+func TestExportLeavesOutStoredSEOThatASaveRefuses(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body, seo)
+		VALUES ($1, 'post', 'old', 'en', $1, 'draft', 'Old', '[]', $2)`, id,
+		`{"title":"T","Robots":"noindex","Canonical":"//other.example/a/","OG_Image":"data:image/png;base64,AAAA","note":"kept"}`); err != nil {
+		t.Fatal(err)
+	}
+	page, err := content.NewStore(pool, &testdb.Notifier{}).ExportPage(t.Context(), "", uuid.Nil, 10)
+	if err != nil || len(page) != 1 {
+		t.Fatalf("ExportPage = %d entries, %v", len(page), err)
+	}
+	site := wxrSite{url: "https://s.example", loc: time.UTC}
+	m := parseWXR(t, wxrHeader(site, nil, nil)+wxrEntry(site, page[0], 1, nil, 0)+wxrFooter).Items[0].meta()
+	want := map[string]string{"_yoast_wpseo_title": "T", "_yoast_wpseo_meta-robots-noindex": "1",
+		"_yoast_wpseo_canonical": "", "_yoast_wpseo_opengraph-image": "", "_sill_seo": `{"Robots":"noindex","note":"kept","title":"T"}`}
+	for key, value := range want {
+		if m[key] != value {
+			t.Errorf("meta %s = %q, want %q", key, m[key], value)
+		}
+	}
+	// What the export carries can be saved again.
+	in := content.Input{Type: "post", Slug: "old", Lang: "en", Title: "Old", Body: page[0].Body, SEO: json.RawMessage(m["_sill_seo"])}
+	if err := in.Validate(); err != nil {
+		t.Errorf("exported seo is refused on save: %v", err)
 	}
 }

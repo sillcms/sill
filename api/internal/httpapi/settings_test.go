@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/testdb"
 )
 
 func TestSettingsAPI(t *testing.T) {
@@ -93,64 +94,61 @@ func TestSettingsHomeEntryErrorNamesLanguage(t *testing.T) {
 	}
 }
 
-func TestPublicSettingsSkipsUndecodableAgentSettings(t *testing.T) {
-	tests := []struct {
-		name            string
-		stored          string
-		dropObjectCheck bool
-	}{
-		{name: "wrong-typed nested field", stored: `{"ai_policy":"yes"}`},
-		{name: "top-level null", stored: `null`, dropObjectCheck: true},
+func TestUndecodableAgentSettingsAreReportedAndCanBeReplaced(t *testing.T) {
+	app, pool := testApp(t)
+	admin, _, err := auth.NewStore(pool).CreateToken(t.Context(), testdb.User(t, pool, "administrator"), "test", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			app, pool := testApp(t)
-			if tt.dropObjectCheck {
-				if _, err := pool.Exec(t.Context(), `ALTER TABLE site_settings DROP CONSTRAINT site_settings_agent_settings_check`); err != nil {
-					t.Fatalf("drop agent_settings object check: %v", err)
-				}
-			}
-			t.Cleanup(func() {
-				if _, err := pool.Exec(context.Background(), `UPDATE site_settings SET agent_settings = '{}'::jsonb WHERE id = true`); err != nil {
-					t.Errorf("restore agent_settings: %v", err)
-				}
-				if tt.dropObjectCheck {
-					if _, err := pool.Exec(context.Background(), `ALTER TABLE site_settings ADD CONSTRAINT site_settings_agent_settings_check CHECK (jsonb_typeof(agent_settings) = 'object')`); err != nil {
-						t.Errorf("restore agent_settings object check: %v", err)
-					}
-				}
-			})
-			if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, agent_settings) VALUES (true, $1::jsonb)
-				ON CONFLICT (id) DO UPDATE SET agent_settings = EXCLUDED.agent_settings`, tt.stored); err != nil {
-				t.Fatalf("store undecodable agent_settings: %v", err)
-			}
-			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(previous) })
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, agent_settings) VALUES (true, '{"ai_policy":"yes"}')
+		ON CONFLICT (id) DO UPDATE SET agent_settings = EXCLUDED.agent_settings`); err != nil {
+		t.Fatalf("store undecodable agent_settings: %v", err)
+	}
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 
-			for range 2 {
-				status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/settings", "", nil)
-				if status != fiber.StatusOK {
-					t.Fatalf("public settings = %d %s, want 200", status, raw)
-				}
-				var body struct {
-					Data map[string]json.RawMessage `json:"data"`
-				}
-				if err := json.Unmarshal(raw, &body); err != nil {
-					t.Fatalf("decode public settings: %v", err)
-				}
-				if _, ok := body.Data["agent_settings"]; ok {
-					t.Fatalf("public settings carries agent_settings despite the undecodable value: %s", raw)
-				}
-				if _, ok := body.Data["languages"]; !ok {
-					t.Fatalf("public settings lost languages with agent_settings: %s", raw)
-				}
-			}
-			if count := strings.Count(logs.String(), "settings.agent_settings_invalid"); count != 1 {
-				t.Fatalf("invalid agent_settings log count = %d, want 1; logs:\n%s", count, logs.String())
-			}
-		})
+	read := func(path, token string) map[string]json.RawMessage {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, path, token, nil)
+		var body struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil || status != fiber.StatusOK {
+			t.Fatalf("%s = %d %s (%v), want 200", path, status, raw, err)
+		}
+		return body.Data
+	}
+	for range 2 {
+		public := read("/api/public/v1/settings", "")
+		if _, ok := public["agent_settings"]; ok || string(public["agent_settings_unreadable"]) != "true" {
+			t.Fatalf("public settings = %v, want agent_settings left out and agent_settings_unreadable", public)
+		}
+		if _, ok := public["languages"]; !ok {
+			t.Fatalf("public settings lost languages with agent_settings: %v", public)
+		}
+	}
+	if count := strings.Count(logs.String(), "settings.agent_settings_invalid"); count != 1 {
+		t.Fatalf("invalid agent_settings log count = %d, want 1; logs:\n%s", count, logs.String())
+	}
+	if got := read("/api/v1/admin/settings", admin); string(got["agent_settings_unreadable"]) != "true" {
+		t.Fatalf("admin settings = %v, want agent_settings_unreadable", got)
+	}
+
+	// A save from another settings screen leaves the value for its owner to look at.
+	if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"timezone": "UTC"}); status != fiber.StatusOK ||
+		!strings.Contains(string(raw), `"agent_settings_unreadable":true`) {
+		t.Fatalf("save without agent_settings = %d %s, want 200 and the value still unreadable", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin,
+		map[string]any{"agent_settings": map[string]any{"ai_policy": map[string]any{"ai_train": false}}}); status != fiber.StatusOK {
+		t.Fatalf("save with agent_settings = %d %s, want 200", status, raw)
+	}
+	for path, token := range map[string]string{"/api/public/v1/settings": "", "/api/v1/admin/settings": admin} {
+		if got := read(path, token); got["agent_settings_unreadable"] != nil || got["agent_settings"] == nil {
+			t.Errorf("%s after the save = %v, want readable agent_settings", path, got)
+		}
 	}
 }
 

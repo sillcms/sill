@@ -125,6 +125,35 @@ func TestNoindexWinsOverStoredRobotsTxt(t *testing.T) {
 	}
 }
 
+// The renderer behind this door sends no X-Robots-Tag, as one without its own
+// SITE_NOINDEX does.
+func TestNoindexMarksEveryResponse(t *testing.T) {
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	for name, static := range map[string]bool{"live": false, "static": true} {
+		t.Run(name, func(t *testing.T) {
+			for _, on := range []bool{true, false} {
+				do, _ := newBehaviorDoor(t, &SiteBehavior{Static: static}, nil, func(cfg *Config) {
+					cfg.Noindex = on
+					cfg.Cache = NewMemoryStore(1 << 20)
+					if static {
+						cfg.StaticDir = outputDir
+					}
+				})
+				want := ""
+				if on {
+					want = "noindex, nofollow"
+				}
+				// The second read of a page comes from the cache.
+				for _, path := range []string{"/", "/", "/missing/"} {
+					if resp, _ := do(http.MethodGet, path); resp.Header.Get("X-Robots-Tag") != want {
+						t.Errorf("noindex %v: %s = %d with X-Robots-Tag %q, want %q", on, path, resp.StatusCode, resp.Header.Get("X-Robots-Tag"), want)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestNoindexBlocksGeneratedRobotsTxt(t *testing.T) {
 	files := staticFixtureFiles()
 	files["robots.txt"] = "User-agent: *\nAllow: /\n"

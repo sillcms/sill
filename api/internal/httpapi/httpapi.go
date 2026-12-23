@@ -16,6 +16,7 @@ import (
 	"gocms/api/internal/analytics"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
+	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
@@ -120,6 +121,8 @@ type Deps struct {
 	// ReadinessLocal lets the readiness check run against a private
 	// or loopback SITE_URL, for local development.
 	ReadinessLocal bool
+	// SignedBots is the record the front door writes its verified bots to.
+	SignedBots *botauth.SeenStore
 	// ContentModel is the checked model from the types package.
 	ContentModel *model.Model
 }

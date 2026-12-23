@@ -13,6 +13,7 @@ Administrators see every user with their role and start date, and change a role 
 - `users-role-change` changes another user's role through the `Role of <name>` control and the `Change this role?` confirmation.
 - `users-roles-help` explains `Administrator`, `Editor`, `Author` and `Contributor` under `Roles`.
 - `users-denied` shows `Only administrators can manage users.` to editors and authors.
+- `users-two-factor-reset` marks a user whose two-step secret no server key opens with `Two-step codes stopped working` and offers `Reset two-step verification…` in their row menu, on your own row too. The recipe does not drive it, because the baseline has no such user.
 - `users-signed-out` sends a signed-out visitor to `/login?redirect=…`.
 
 ## How to get to it (user POV)

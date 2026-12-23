@@ -329,6 +329,20 @@ func TestLoadReadsSiteURLAndSigningKey(t *testing.T) {
 	}
 }
 
+func TestLoadRefusesASiteURLWithAQueryOrFragment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, v := range []string{"https://site.example/?token=s3cret", "https://site.example?", "https://site.example/#s3cret"} {
+		t.Setenv("SITE_URL", v)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SITE_URL") || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("SITE_URL=%s: err = %v, want a SITE_URL error without the value", v, err)
+		}
+	}
+	t.Setenv("SITE_URL", "https://site.example/base/")
+	if _, err := Load(); err != nil {
+		t.Errorf("a base path was refused: %v", err)
+	}
+}
+
 func TestLoadReadsSiteNoindex(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("SITE_NOINDEX", "1")
