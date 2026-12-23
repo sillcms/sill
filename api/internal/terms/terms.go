@@ -346,6 +346,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) 
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
 		}
+		if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
+			return err
+		}
 		term, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return err
