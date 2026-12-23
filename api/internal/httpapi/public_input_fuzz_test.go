@@ -59,7 +59,7 @@ func FuzzPublicInputParsing(f *testing.F) {
 		raw.Request.SetRequestURI("/?limit=" + url.QueryEscape(limitRaw) + "&offset=" + url.QueryEscape(offsetRaw))
 		c := app.AcquireCtx(raw)
 		limit, offset, pageErr := listPage(c)
-		searchLimit, searchErr := publicSearchLimit(c)
+		searchLimit, searchErr := publicSearchLimit(c.Query("limit"))
 		app.ReleaseCtx(c)
 		if pageErr == nil {
 			if limit < 1 || limit > maxListLimit {
