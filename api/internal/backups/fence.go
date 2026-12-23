@@ -214,7 +214,9 @@ func (s *Store) fence(ctx context.Context, id uuid.UUID) error {
 // out, so the fence stays up until that has worked. Each step can run again,
 // so a failure part way leaves the rest for Recover.
 func (s *Store) liftFence(ctx context.Context, lock opsLock, id uuid.UUID) error {
-	if err := stopRestores(ctx, lock); err != nil {
+	// Another server can still run a restore that lost its lock. The caller has
+	// the lock and its own replaceDatabase, if any, has ended.
+	if err := endRestoreSessions(ctx, lock.conn, restoreSession); err != nil {
 		return err
 	}
 	var maintenanceBefore *bool
@@ -236,9 +238,6 @@ func (s *Store) liftFence(ctx context.Context, lock opsLock, id uuid.UUID) error
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `CREATE OR REPLACE VIEW `+restoreGuard+` AS SELECT 1 AS guard FROM site_settings`); err != nil {
-			return err
-		}
 		_, err := tx.Exec(ctx, `UPDATE restore_drills SET fenced = false, paused_queues = '{}' WHERE id = $1`, id)
 		return err
 	})
@@ -255,17 +254,9 @@ func (s *Store) liftFence(ctx context.Context, lock opsLock, id uuid.UUID) error
 // unfinishedRestore matches a run whose liftFence has not completed.
 const unfinishedRestore = `fenced OR maintenance_before IS NOT NULL OR cardinality(paused_queues) > 0`
 
-// restoreSession is the application name of the pg_restore that replaces the
-// site's database.
-const restoreSession = "cms-restore"
-
-// restoreGuard is a view on a table every restore replaces. pg_restore cannot
-// drop that table while the view is there, so its transaction fails. The view
-// goes up in the transaction that lifts the fence, and only allowRestore takes
-// it down: an interrupted restore that connects late cannot replace a database
-// that accepts writes again. A backup that holds the view restores without it,
-// see skippedOnRestore.
-const restoreGuard = "restore_drills_guard"
+// restoreSession starts the application name of the session that replaces the
+// site's database; the run's id follows.
+const restoreSession = "cms-restore-"
 
 // KeepRecovering runs Recover every interval while a restore is unfinished or
 // a run is marked running, until ctx ends. report gets the error of each attempt that failed.
@@ -352,32 +343,16 @@ func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
 	})
 }
 
-// allowRestore takes restoreGuard down for run id, while its fence is up. The
-// row lock orders it with liftFence: once recovery has lifted the fence, a run
-// that lost its lock cannot take the view down again.
-func (s *Store) allowRestore(ctx context.Context, id uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var fenced bool
-		if err := tx.QueryRow(ctx, `SELECT fenced FROM restore_drills WHERE id = $1 FOR UPDATE`, id).Scan(&fenced); err != nil {
-			return err
-		}
-		if !fenced {
-			return errLockLost
-		}
-		_, err := tx.Exec(ctx, `DROP VIEW IF EXISTS `+restoreGuard)
-		return err
-	})
-}
-
-// stopRestores ends the pg_restore of a restore that lost its lock and waits
-// until it is gone. Another server can still run it; restoreGuard stops one
-// that has not connected yet. The caller holds lock and its own pg_restore, if
-// any, has ended.
-func stopRestores(ctx context.Context, lock opsLock) error {
+// endRestoreSessions ends the sessions of replaceDatabase whose application
+// name starts with name and waits until they are gone. A session outlives a
+// psql that was killed or lost its network for as long as it waits for a lock.
+func endRestoreSessions(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, name string) error {
 	for {
 		var running int
-		if err := lock.conn.QueryRow(ctx, `SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
-			WHERE datname = current_database() AND application_name = $1`, restoreSession).Scan(&running); err != nil {
+		if err := q.QueryRow(ctx, `SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+			WHERE datname = current_database() AND starts_with(application_name, $1)`, name).Scan(&running); err != nil {
 			return err
 		}
 		if running == 0 {

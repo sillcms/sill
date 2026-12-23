@@ -1,13 +1,16 @@
 package backups
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"syscall"
@@ -449,20 +452,64 @@ func writeRestoreList(toc string) (string, error) {
 	return path, nil
 }
 
-// replaceDatabase runs pg_restore over the site's database in one transaction.
-func (s *Store) replaceDatabase(ctx context.Context, path, listPath string) error {
+// holdRun fails unless restore run still keeps writes off, and locks its row.
+// Recovery lifts the fence on that row, so it waits for the transaction, and a
+// restore that starts replacing the database after recovery cannot.
+const holdRun = `BEGIN;
+SELECT 1 / count(*) FROM (SELECT FROM restore_drills WHERE id = :'run' AND fenced FOR UPDATE) held;
+`
+
+// replaceDatabase restores the backup over the site's database in one
+// transaction, which only run id may commit. pg_restore cannot check that in
+// its own transaction, so it writes the SQL and psql runs it.
+func (s *Store) replaceDatabase(ctx context.Context, id uuid.UUID, path, listPath string) (err error) {
+	session := restoreSession + id.String()
+	defer func() {
+		if err != nil {
+			endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoverTimeout)
+			defer cancel()
+			err = errors.Join(err, endRestoreSessions(endCtx, s.pool, session))
+		}
+	}()
 	database := s.pool.Config().ConnConfig.Database
-	env := append(pgEnv(s.pool, database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+restoreSession)
-	_, err := runTool(ctx, env, "pg_restore", "--no-password", "--dbname="+database,
-		"--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
-		"--use-list="+listPath, path)
-	return err
+	var dumpErr, sqlErr bytes.Buffer
+	sql := exec.CommandContext(ctx, "psql", "--no-psqlrc", "--quiet", "--no-password",
+		"--set=ON_ERROR_STOP=1", "--set=run="+id.String(), "--dbname="+database)
+	sql.Env = append(pgEnv(s.pool, database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+session)
+	sql.Stderr = &sqlErr
+	in, err := sql.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := sql.Start(); err != nil {
+		return err
+	}
+	dump := exec.CommandContext(ctx, "pg_restore", "--file=-", "--clean", "--if-exists",
+		"--no-owner", "--no-privileges", "--use-list="+listPath, path)
+	dump.Stdout, dump.Stderr = in, &dumpErr
+	_, err = io.WriteString(in, holdRun)
+	if err == nil {
+		err = dump.Run()
+	}
+	// Without the COMMIT, psql's end rolls everything back.
+	if err == nil {
+		_, err = io.WriteString(in, "COMMIT;\n")
+	}
+	_ = in.Close()
+	// psql's error comes first: when it stops, pg_restore only loses its reader.
+	if waitErr := sql.Wait(); waitErr != nil {
+		return newToolError("psql", waitErr, sqlErr.String())
+	}
+	if err != nil {
+		return newToolError("pg_restore", err, dumpErr.String())
+	}
+	return nil
 }
 
 // restore replaces the site's database with the backup. Writes are fenced
 // off and everyone is signed out before the current site is backed up, so
-// nothing written after that backup is lost. pg_restore runs in one
-// transaction; a nonzero exit does not prove the transaction rolled back.
+// nothing written after that backup is lost. The database is replaced in one
+// transaction; an error does not prove that it rolled back.
 //
 // A restore that loses its operations lock stops where it is, pg_restore
 // included, and leaves the fence to Recover.
@@ -577,10 +624,7 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	if err := content.MarkRestore(ctx, s.pool); err != nil {
 		return stageError{"could not prepare the restore; nothing was restored", err}
 	}
-	if err := s.allowRestore(ctx, id); err != nil {
-		return stageError{"could not prepare the restore; nothing was restored", err}
-	}
-	if err := s.replaceDatabase(ctx, path, listPath); err != nil {
+	if err := s.replaceDatabase(ctx, id, path, listPath); err != nil {
 		// The marker stays: a nonzero exit does not prove the restore rolled
 		// back (the COMMIT acknowledgment can be lost), and the marker may
 		// predate this restore. The next purge resets the clock and clears

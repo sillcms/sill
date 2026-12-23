@@ -156,7 +156,7 @@ func TestRestoreStopsPgRestoreWhenItLosesItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor("pg_restore", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-		WHERE datname = current_database() AND application_name = '`+restoreSession+`' AND wait_event_type = 'Lock')`)
+		WHERE datname = current_database() AND application_name LIKE '`+restoreSession+`%' AND wait_event_type = 'Lock')`)
 	if _, err := pool.Exec(t.Context(), `SELECT `+endLockSession); err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestRecoveryStopsARestoreStillRunning(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	interruptedRestore(t, s, pool)
 	cfg := pool.Config().ConnConfig.Copy()
-	cfg.RuntimeParams["application_name"] = restoreSession
+	cfg.RuntimeParams["application_name"] = restoreSession + uuid.NewString()
 	conn, err := pgx.ConnectConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -293,10 +293,7 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 	defer func() { _ = os.Remove(list) }()
 	refused := func(when string) {
 		t.Helper()
-		if err := s.allowRestore(t.Context(), late); err == nil {
-			t.Errorf("%s: the old restore was allowed to go on", when)
-		}
-		if err := s.replaceDatabase(t.Context(), path, list); err == nil {
+		if err := s.replaceDatabase(t.Context(), late, path, list); err == nil {
 			t.Errorf("%s: the old restore replaced the database", when)
 		}
 		if !userExists() {
@@ -304,29 +301,14 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 		}
 	}
 	refused("after recovery")
-
-	missing := backUp(t, s, pool)
-	if _, err := pool.Exec(t.Context(), `UPDATE backups SET file_key = 'gone.dump' WHERE id = $1`, missing); err != nil {
-		t.Fatal(err)
-	}
-	id, _ := runRestore(t, s, pool, missing)
-	var status string
-	if err := pool.QueryRow(t.Context(), `SELECT status FROM restore_drills WHERE id = $1`, id).Scan(&status); err != nil || status != "failed" {
-		t.Fatalf("restore without its file = %q, err %v, want failed", status, err)
-	}
-	refused("after another restore failed")
-
-	// A new restore still works, also from a backup made meanwhile.
-	backup = backUp(t, s, pool)
-	written = testdb.User(t, pool, "editor")
-	if _, err := runRestore(t, s, pool, backup); err != nil {
-		t.Fatal(err)
+	next := interruptedRestore(t, s, pool)
+	refused("while another restore holds writes off")
+	if err := s.replaceDatabase(t.Context(), next, path, list); err != nil {
+		t.Fatalf("the restore that holds writes off: %v", err)
 	}
 	if userExists() {
-		t.Error("the new restore did not replace the database")
+		t.Error("the restore that holds writes off did not replace the database")
 	}
-	written = testdb.User(t, pool, "editor")
-	refused("after another restore succeeded")
 }
 
 // The recovering server loses the lock while it marks an abandoned run failed.
