@@ -1,14 +1,20 @@
 // Seeds demo content for the twentytwentyfive theme through the admin API: a hand-built subset of
 // the WordPress theme unit test posts and pages, enough to fill every template the theme ports.
-// usage: CMS_API_URL=... CMS_ADMIN_TOKEN=... bun scripts/tt5-demo/seed.ts
-// Run it against a disposable database. A second run finds the fixtures by filename or slug and
-// reuses them, so it creates nothing new.
+// usage: CMS_API_URL=... CMS_ADMIN_TOKEN=... bun scripts/tt5-demo/seed.ts [--existing-content]
+// Run it against a disposable database. It stops when the site has an entry or a menu, unless
+// --existing-content is given: then it finds the fixtures by filename or slug and reuses them,
+// publishes the ones that are drafts, and overwrites the main and footer menus.
 const api = process.env.CMS_API_URL;
 const token = process.env.CMS_ADMIN_TOKEN;
 if (!api || !token) throw new Error("CMS_API_URL and CMS_ADMIN_TOKEN are required");
+const existingContentAllowed = process.argv.slice(2).includes("--existing-content");
+
+// Every request carries the admin token, so a redirect, which could name another host, is an error.
+const request = (path: string, init: RequestInit = {}) =>
+  fetch(`${api}/api/v1/admin${path}`, { ...init, headers: { authorization: `Bearer ${token}`, ...init.headers }, redirect: "error" });
 
 async function send<T>(method: string, path: string, body: BodyInit, headers: Record<string, string> = {}): Promise<T> {
-  const res = await fetch(`${api}/api/v1/admin${path}`, { method, headers: { authorization: `Bearer ${token}`, ...headers }, body });
+  const res = await request(path, { method, headers, body });
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
   return ((await res.json()) as { data: T }).data;
 }
@@ -20,12 +26,25 @@ async function listAll<T>(path: string): Promise<T[]> {
   const all: T[] = [];
   for (let offset = 0; ; ) {
     const sep = path.includes("?") ? "&" : "?";
-    const res = await fetch(`${api}/api/v1/admin${path}${sep}limit=100&offset=${offset}`, { headers: { authorization: `Bearer ${token}` } });
+    const res = await request(`${path}${sep}limit=100&offset=${offset}`);
     if (!res.ok) throw new Error(`GET ${path}: ${res.status} ${await res.text()}`);
     const page = ((await res.json()) as { data: T[] | null }).data ?? [];
     all.push(...page);
     offset += page.length;
     if (page.length === 0) return all;
+  }
+}
+
+if (!existingContentAllowed) {
+  const entries = await request("/entries?limit=1");
+  const menus = await request("/menus");
+  for (const res of [entries, menus]) if (!res.ok) throw new Error(`GET ${new URL(res.url).pathname}: ${res.status} ${await res.text()}`);
+  const found = [entries, menus].map(async (res) => ((await res.json()) as { data: unknown[] | null }).data?.length ?? 0);
+  if ((await Promise.all(found)).some((count) => count > 0)) {
+    console.error(
+      "This site already has entries or menus, so nothing was changed. The seed publishes entries whose slug matches a demo page or post and overwrites the main and footer menus. Use an empty database, or pass --existing-content to accept that.",
+    );
+    process.exit(1);
   }
 }
 
