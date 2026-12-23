@@ -35,26 +35,34 @@ export const releaseKeys = {
 
 const PAGE = 100;
 
-// The list endpoint has no status filter yet (#604), so this reads pages of
-// the newest releases until it holds as many in the filter as counts says
-// there are, or the pages run out.
-export async function fetchReleases(status: ReleaseFilter, fetchPage: (offset: number) => Promise<ReleaseList>): Promise<ReleaseList> {
+// The statuses each filter asks the API for. A release that is publishing right
+// now is still on its way out of Scheduled.
+const FILTER_STATUSES: Record<ReleaseFilter, readonly ReleaseStatus[]> = {
+  open: ['open'],
+  scheduled: ['scheduled', 'publishing'],
+  failed: ['failed'],
+  published: ['published'],
+  all: ['open', 'scheduled', 'publishing', 'published', 'failed'],
+  joinable: ['open', 'scheduled'],
+};
+
+// Every release in the filter, read page by page.
+export async function fetchReleases(status: ReleaseFilter, fetchPage: (query: string) => Promise<ReleaseList>): Promise<ReleaseList> {
+  const filter = status === 'all' ? '' : `&status=${FILTER_STATUSES[status].join(',')}`;
   const byId = new Map<string, Release>();
   for (let offset = 0; ; offset += PAGE) {
-    const page = await fetchPage(offset);
+    const page = await fetchPage(`limit=${PAGE}&offset=${offset}${filter}`);
     // A release created between two reads shifts the pages by one, so the
     // same release can come twice.
-    for (const release of page.data) if (inTab(release, status)) byId.set(release.id, release);
-    if (page.data.length < PAGE || byId.size >= (tabCount(page.counts, status) ?? 0)) {
-      return { data: [...byId.values()], counts: page.counts };
-    }
+    for (const release of page.data) byId.set(release.id, release);
+    if (page.data.length < PAGE || byId.size >= (tabCount(page.counts, status) ?? 0)) return { data: [...byId.values()], counts: page.counts };
   }
 }
 
 export const releaseListQuery = (status: ReleaseFilter) =>
   queryOptions({
     queryKey: releaseKeys.list(status),
-    queryFn: ({ signal }) => fetchReleases(status, (offset) => api<ReleaseList>(`/releases?limit=${PAGE}&offset=${offset}`, { signal })),
+    queryFn: ({ signal }) => fetchReleases(status, (query) => api<ReleaseList>(`/releases?${query}`, { signal })),
   });
 
 export const releaseQuery = (id: string) =>
@@ -104,19 +112,11 @@ export const publishRelease = (id: string, skipFailed = false) =>
   api<{ data: Release; skipped?: ReleaseSkipped[] }>(`/releases/${id}/publish`, json('POST', { skip_failed: skipFailed }));
 
 export function inTab(release: Pick<Release, 'status'>, tab: ReleaseFilter): boolean {
-  if (tab === 'all') return true;
-  if (tab === 'joinable') return release.status === 'open' || release.status === 'scheduled';
-  // A release that is publishing right now is still on its way out of Scheduled.
-  if (tab === 'scheduled') return release.status === 'scheduled' || release.status === 'publishing';
-  return release.status === tab;
+  return FILTER_STATUSES[tab].includes(release.status);
 }
 
 export function tabCount(counts: ReleaseCounts | undefined, tab: ReleaseFilter): number | undefined {
-  if (!counts) return undefined;
-  if (tab === 'all') return counts.open + counts.scheduled + counts.publishing + counts.published + counts.failed;
-  if (tab === 'joinable') return counts.open + counts.scheduled;
-  if (tab === 'scheduled') return counts.scheduled + counts.publishing;
-  return counts[tab];
+  return counts && FILTER_STATUSES[tab].reduce((sum, status) => sum + counts[status], 0);
 }
 
 // "4 of 5 ready" under the release name in the list.

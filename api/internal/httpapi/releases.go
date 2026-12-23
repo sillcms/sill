@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -20,8 +21,12 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		var only []string
+		if raw := c.Query("status"); raw != "" {
+			only = strings.Split(raw, ",")
+		}
 		u, _ := auth.UserFromContext(c)
-		list, counts, err := d.Releases.List(c.Context(), limit, offset, u)
+		list, counts, err := d.Releases.List(c.Context(), only, limit, offset, u)
 		if err != nil {
 			return err
 		}

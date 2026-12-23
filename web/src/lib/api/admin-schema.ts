@@ -13702,6 +13702,8 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Lists only releases in these statuses, separated by commas; an unknown one is a 422. counts still covers every release */
+                status?: ("open" | "scheduled" | "publishing" | "published" | "failed")[];
             };
             header?: never;
             path?: never;
@@ -13724,6 +13726,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

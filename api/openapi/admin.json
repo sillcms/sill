@@ -11912,6 +11912,26 @@
           },
           {
             "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Lists only releases in these statuses, separated by commas; an unknown one is a 422. counts still covers every release",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "scheduled",
+                  "publishing",
+                  "published",
+                  "failed"
+                ]
+              }
+            }
           }
         ],
         "responses": {
@@ -11948,6 +11968,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
