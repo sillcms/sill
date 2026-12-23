@@ -420,7 +420,8 @@ func (d *frontDoor) verifyBot(c fiber.Ctx) botauth.Bot {
 		return botauth.Bot{}
 	}
 	copyRequestHeaders(req, c)
-	req.RemoteAddr = publicAPIClientIP(c, d.trustedProxies)
+	// The verifier reads this only to budget directory fetches per client.
+	req.RemoteAddr = ClientKey(c, d.trustedProxies)
 	bot, err := d.botVerifier.Verify(requestContext(c), req)
 	if err != nil {
 		return botauth.Bot{}

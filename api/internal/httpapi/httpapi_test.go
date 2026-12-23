@@ -16,6 +16,7 @@ import (
 
 	"gocms/api/internal/analytics"
 	"gocms/api/internal/auth"
+	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/globals"
@@ -74,6 +75,7 @@ func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps
 		Settings:     settingsStore,
 		Analytics:    analytics.NewStore(pool),
 		SiteSettings: settingsStore,
+		SignedBots:   botauth.NewSeenStore(pool),
 	}
 	for _, opt := range opts {
 		opt(&deps)
