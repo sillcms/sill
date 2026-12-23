@@ -305,12 +305,14 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 	}
 	refused("after recovery")
 
-	missing := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind, status, file_key) VALUES ($1, 'manual', 'succeeded', 'gone.dump')`, missing); err != nil {
+	missing := backUp(t, s, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE backups SET file_key = 'gone.dump' WHERE id = $1`, missing); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runRestore(t, s, pool, missing); err != nil {
-		t.Fatal(err)
+	id, _ := runRestore(t, s, pool, missing)
+	var status string
+	if err := pool.QueryRow(t.Context(), `SELECT status FROM restore_drills WHERE id = $1`, id).Scan(&status); err != nil || status != "failed" {
+		t.Fatalf("restore without its file = %q, err %v, want failed", status, err)
 	}
 	refused("after another restore failed")
 
