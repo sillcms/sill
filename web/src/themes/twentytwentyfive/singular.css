@@ -129,11 +129,10 @@
   .tt5-tags a {
     display: inline-block;
     border: 0.8px solid var(--color-border);
-    border-radius: 20px;
-    padding: 5px 10px;
+    border-radius: 1.25rem;
+    padding: 0.3125rem 0.625rem;
     font-weight: 400;
     text-decoration: none;
-    white-space: nowrap;
   }
 
   .tt5-tags a:hover {

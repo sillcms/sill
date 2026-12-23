@@ -12,6 +12,8 @@ export type Entry = {
   title: string;
   body: PTBlock[];
   seo: Seo;
+  // Cover.version of the uploaded file seo.og_image names.
+  og_image_version?: string;
   excerpt?: string;
   cover?: Cover | null;
   published_at?: string;
