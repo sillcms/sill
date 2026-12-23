@@ -214,6 +214,27 @@ func refuseOAuthToken(c fiber.Ctx) error {
 	return c.Next()
 }
 
+// registerSessionExpiryRoute mounts GET /api/v1/admin/session/expiry before
+// the admin group, behind the passive session middleware: the admin asks it
+// when to warn that an idle session ends, and asking must not keep it alive.
+func registerSessionExpiryRoute(app *fiber.App, d Deps, secureCookie bool) {
+	passiveAuth := auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, Passive: true})
+	app.Get("/api/v1/admin/session/expiry", passiveAuth, func(c fiber.Ctx) error {
+		sess, ok := auth.SessionFromContext(c)
+		if !ok {
+			return fiber.NewError(fiber.StatusNotFound, "only a browser session has an expiry")
+		}
+		ends, err := d.Auth.SessionEndsAt(c.Context(), sess.ID)
+		if errors.Is(err, auth.ErrInvalidToken) {
+			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+		}
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, fiber.Map{"expires_at": ends})
+	})
+}
+
 func registerSessionRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/session", func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -227,6 +248,14 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		p.Capabilities = u.EffectiveCapabilities()
 		p.EditsOwnPublished = u.EditsOwnPublished()
 		if sess, ok := auth.SessionFromContext(c); ok {
+			ends, err := d.Auth.ExtendSession(c.Context(), sess.ID)
+			if errors.Is(err, auth.ErrInvalidToken) {
+				return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+			}
+			if err != nil {
+				return err
+			}
+			p.SessionExpiresAt = &ends
 			p.Impersonation = sess.Impersonation
 		}
 		return sendData(c, fiber.StatusOK, p)

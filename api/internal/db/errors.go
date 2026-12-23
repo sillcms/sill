@@ -51,5 +51,5 @@ func IsUniqueViolation(err error) bool     { return SQLState(err) == "23505" }
 func IsForeignKeyViolation(err error) bool { return SQLState(err) == "23503" }
 func IsCheckViolation(err error) bool      { return SQLState(err) == "23514" }
 
-// IsLockTimeout reports a statement that lock_timeout ended while it waited.
+// IsLockTimeout reports whether a statement gave up waiting for a lock.
 func IsLockTimeout(err error) bool { return SQLState(err) == "55P03" }

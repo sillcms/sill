@@ -47,6 +47,9 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 
 func (s *Store) replace(ctx context.Context, id uuid.UUID, data []byte, mime string, user *auth.User) (Item, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
+		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
+			return Item{}, err
+		}
 		// The entries that already use the file cannot be scheduled while the
 		// check below runs. They come before the file, in the order db.InTx gives.
 		locked, err := entryIDs(ctx, tx, coveredEntries+` FOR NO KEY UPDATE`, id)

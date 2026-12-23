@@ -13,9 +13,6 @@ ALTER TABLE release_entries ALTER COLUMN lang SET NOT NULL;
 -- +goose StatementBegin
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'release_entries_type_check' AND conrelid = 'release_entries'::regclass) THEN
-        ALTER TABLE release_entries ADD CONSTRAINT release_entries_type_check CHECK (type IN ('post', 'page'));
-    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'release_entries_lang_fkey' AND conrelid = 'release_entries'::regclass) THEN
         ALTER TABLE release_entries ADD CONSTRAINT release_entries_lang_fkey FOREIGN KEY (lang) REFERENCES languages (code);
     END IF;
@@ -26,6 +23,5 @@ CREATE INDEX IF NOT EXISTS release_entries_lang ON release_entries (lang);
 -- +goose Down
 DROP INDEX IF EXISTS release_entries_lang;
 ALTER TABLE release_entries DROP CONSTRAINT IF EXISTS release_entries_lang_fkey;
-ALTER TABLE release_entries DROP CONSTRAINT IF EXISTS release_entries_type_check;
 ALTER TABLE release_entries DROP COLUMN IF EXISTS lang;
 ALTER TABLE release_entries DROP COLUMN IF EXISTS type;

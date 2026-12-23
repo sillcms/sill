@@ -13,6 +13,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
@@ -48,7 +49,7 @@ func holdOpsLock(t *testing.T, pool *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { closeSession(conn) })
+	t.Cleanup(func() { db.CloseSession(conn) })
 	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_lock($1)`, opsLockKey); err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +99,12 @@ func TestRecoverUndoesTheFenceOfACrashedRestore(t *testing.T) {
 	}
 
 	// The worker's session dies with its server.
-	closeSession(conn)
+	db.CloseSession(conn)
 	release()
+	// PostgreSQL drops the lock a moment after the connection closes.
+	if _, err := pool.Exec(t.Context(), `SELECT pg_advisory_xact_lock($1)`, opsLockKey); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}

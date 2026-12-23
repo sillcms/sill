@@ -425,6 +425,9 @@ func TestSourceChangeFlagsKeepTheTranslationsSchedule(t *testing.T) {
 			if _, err := f.pool.Exec(ctx, `UPDATE entry_drafts SET lang = 'de' WHERE entry_id = $1`, e.ID); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := f.pool.Exec(ctx, `UPDATE release_entries SET lang = 'de' WHERE entry_id = $1`, e.ID); err != nil {
+				t.Fatal(err)
+			}
 			contributor := &auth.User{ID: testdb.User(t, f.pool, "contributor"), Role: auth.RoleContributor}
 			sourceID := uuid.New()
 			if _, err := f.pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, author_id)
