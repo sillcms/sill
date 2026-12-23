@@ -159,6 +159,8 @@ The supported scopes are the capability names used by the admin API:
 
 The code step allows ten failed attempts per user in 15 minutes, across sessions and API replicas. Anyone who knows a user's password can complete the password step and use those attempts with wrong codes, blocking that user's code step for 15 minutes after the last failure. That denial-of-service edge is the trade-off of a per-user guess limit: without it, distributed clients could keep guessing codes against the account.
 
+When no configured key opens a user's authenticator secret, for example after `TOTP_ENCRYPTION_KEY` changed, their codes answer `409`. Recovery codes keep working, because they are not sealed with that key. An administrator resets the user under **Users** (or with `DELETE /api/v1/admin/users/:id/two-factor`), and the user then enrolls again. An administrator who can sign in with a recovery code or a passkey can reset their own account the same way. An administrator who cannot sign in at all, and has no other administrator to ask, runs `sill user reset-two-factor <email>` where the database is reachable. The command removes the enrollment without checking whether it still works. After a reset the password alone starts the next sign-in, so confirm who is asking first.
+
 ## API
 
 | Route | Token | What |
@@ -210,6 +212,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET/POST /api/v1/admin/users` | administrator; creating refuses a scoped token | List, create users |
 | `PUT /api/v1/admin/users/:id/role` | administrator; not a scoped token | Change role. When the user loses the right to publish, [what they scheduled stops](#entries-that-go-live-later) |
 | `DELETE /api/v1/admin/users/:id` | administrator | Delete a user. [What they scheduled stops](#entries-that-go-live-later) |
+| `DELETE /api/v1/admin/users/:id/two-factor` | administrator; not a scoped token | Reset two-step verification that no configured key opens (`204`). `GET /api/v1/admin/users` marks such a user with `two_factor_unreadable`. The authenticator secret and recovery codes are removed, so the user signs in with their password and, when their role requires it, enrolls again before getting in. `404` when the user has no two-step verification, `409` while the server can still check their codes |
 | `GET/DELETE /api/v1/admin/users/:id/tokens` | administrator | List a user's tokens, revoke all of them (404 for an unknown user) |
 | `GET /api/v1/admin/users/tokens` | administrator | List every user's tokens with `owner_name` and `owner_email`, newest first (`limit` default 50, max 100) |
 | `GET /api/v1/admin/invites` | administrator | List invites newest first (`limit` default 50, max 100; `offset`; optional `status` of `pending`, `expired`, `used` or `revoked`) as `{"data","total","counts"}` with the People and Invites tab counts. Answers `200`; `400` for a non-integer `limit` or a negative or non-integer `offset`, and `422` for an invalid `status` |

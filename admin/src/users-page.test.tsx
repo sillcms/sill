@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
 import { impersonationsQuery } from './impersonation';
 import { sessionQuery } from './api';
-import { directoryQuery, type Invite, inviteKeys, invitesQuery, pendingInvitesQuery } from './users';
+import { type DirectoryUser, directoryQuery, type Invite, inviteKeys, invitesQuery, pendingInvitesQuery } from './users';
 import { Route as UsersRoute } from './routes/_app/users';
 
 const realFetch = globalThis.fetch;
@@ -60,10 +60,10 @@ function invite(n: number, status: Invite['status'] = 'pending'): Invite {
   };
 }
 
-async function renderUsers(start: string, pendingRows: number, pendingTotal: number, emptyInviteStatus?: Invite['status']): Promise<string> {
+async function renderUsers(start: string, pendingRows: number, pendingTotal: number, emptyInviteStatus?: Invite['status'], people: DirectoryUser[] = []): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile('administrator'));
-  client.setQueryData(directoryQuery(1, { q: undefined, role: undefined, status: undefined }).queryKey, { data: [], total: 0 });
+  client.setQueryData(directoryQuery(1, { q: undefined, role: undefined, status: undefined }).queryKey, { data: people, total: people.length });
   client.setQueryData(pendingInvitesQuery.queryKey, {
     data: Array.from({ length: pendingRows }, (_, i) => invite(i)),
     counts: { people: 0, invites: pendingTotal },
@@ -121,6 +121,30 @@ test('a filtered Invites tab with no rows names that filter', async () => {
   const html = await renderUsers('/users?tab=invites&page=1&inviteStatus=revoked', 0, 130, 'revoked');
   expect(html).toContain('No revoked invites.');
   expect(html).not.toContain('No invites yet.');
+});
+
+function person(id: string, name: string, unreadable: boolean): DirectoryUser {
+  return {
+    id,
+    email: `${name.toLowerCase()}@example.org`,
+    name,
+    role: 'editor',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    can_publish: true,
+    deactivated_at: null,
+    last_active_at: null,
+    two_factor_unreadable: unreadable,
+  };
+}
+
+test('People marks who needs a two-step reset, and offers your own row nothing else', async () => {
+  const broken = await renderUsers('/users?tab=people&page=1', 0, 0, undefined, [person('u1', 'Admin', true), person('u2', 'Bea', false)]);
+  expect(broken.split('Two-step codes stopped working').length).toBe(2);
+  expect(broken).toContain('aria-label="Actions for Admin"');
+  const working = await renderUsers('/users?tab=people&page=1', 0, 0, undefined, [person('u1', 'Admin', false)]);
+  expect(working).not.toContain('Two-step codes stopped working');
+  expect(working).not.toContain('aria-label="Actions for Admin"');
 });
 
 async function settle(check: () => boolean, what: string) {

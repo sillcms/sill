@@ -301,6 +301,7 @@ DELETE /api/v1/admin/releases/:id 2
 DELETE /api/v1/admin/releases/:id/entries/:entryId 2
 DELETE /api/v1/admin/releases/:id/preview-links/:linkId 2
 DELETE /api/v1/admin/entries/:id/review 2
+DELETE /api/v1/admin/users/:id/two-factor 3
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2
 DELETE /api/v1/admin/invites/:id 2

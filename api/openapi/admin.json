@@ -11034,6 +11034,44 @@
         }
       }
     },
+    "/api/v1/admin/users/{id}/two-factor": {
+      "delete": {
+        "operationId": "resetUserTwoFactor",
+        "summary": "Reset a user's two-step verification that no server key opens",
+        "description": "Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Two-step verification was reset"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/users/{id}/password-reset": {
       "post": {
         "operationId": "sendUserPasswordReset",
@@ -19663,12 +19701,17 @@
                 ],
                 "format": "date-time",
                 "description": "Latest admin session activity or successful sign-in"
+              },
+              "two_factor_unreadable": {
+                "type": "boolean",
+                "description": "No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it"
               }
             },
             "required": [
               "can_publish",
               "deactivated_at",
-              "last_active_at"
+              "last_active_at",
+              "two_factor_unreadable"
             ]
           }
         ]
