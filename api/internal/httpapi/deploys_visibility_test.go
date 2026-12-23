@@ -26,6 +26,7 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 	_, editor := deployRetryToken(t, authStore, auth.RoleEditor, nil)
 	_, runOnly := deployRetryToken(t, authStore, auth.RoleEditor, []string{string(auth.CapDeploysRun)})
 	_, runAndEntries := deployRetryToken(t, authStore, auth.RoleEditor, []string{string(auth.CapDeploysRun), string(auth.CapEntriesEditAny)})
+	_, runAndManage := deployRetryToken(t, authStore, auth.RoleEditor, []string{"deploys:run", "entries:edit_any", "terms:manage", "menus:manage", "redirects:manage", "media:manage_any"})
 	_, runAndPeople := deployRetryToken(t, authStore, auth.RoleEditor, []string{string(auth.CapDeploysRun), string(auth.CapEntriesRead)})
 	_, manageOnly := deployRetryToken(t, authStore, auth.RoleAdministrator, []string{string(auth.CapDeploysManage)})
 	manageScopes := []string{string(auth.CapDeploysManage)}
@@ -59,18 +60,16 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 	}
 	// The stores write these two, so a reworded summary fails here. testdb keeps
 	// both tables between tests.
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM globals WHERE key = 'history_banner'`)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM languages WHERE code = 'pt-BR'`)
-	})
 	hidden := false
 	if _, err := globals.NewStore(pool, notifier).Create(t.Context(), globals.Input{Key: "history_banner", Label: "Unannounced banner", Type: globals.TypeText, Public: &hidden}); err != nil {
 		t.Fatalf("create hidden global: %v", err)
 	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM globals WHERE key = 'history_banner'`) })
 	publish()
 	if _, err := languages.NewStore(pool, notifier).Create(t.Context(), languages.Input{Code: "pt-BR", Name: "Unannounced language"}); err != nil {
 		t.Fatalf("create language: %v", err)
 	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM languages WHERE code = 'pt-BR'`) })
 	publish()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO deploys (status, kind, summary, failed_page, hook_name, actor_id, impersonator_id, finished_at) VALUES
 		('succeeded', 'publish', 'Retried run 1 (Created global ''Unannounced banner'' and 2 more changes)', '', '', NULL, NULL, now()),
@@ -114,9 +113,10 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 		{"editor", editor, fiber.StatusOK, []string{entry, redirect, actor, viewer}},
 		{"editor token with deploys:run only", runOnly, fiber.StatusOK, nil},
 		{"editor token with deploys:run and entries:edit_any", runAndEntries, fiber.StatusOK, nil},
+		{"editor token without entries:read and media:upload", runAndManage, fiber.StatusOK, nil},
 		{"editor token with deploys:run and entries:read", runAndPeople, fiber.StatusOK, []string{actor, viewer}},
 		{"administrator token with deploys:manage only", manageOnly, fiber.StatusOK, []string{hook}},
-		{"administrator token without settings:manage", manageAndText, fiber.StatusOK, []string{entry, redirect, hook}},
+		{"administrator token without settings:manage", manageAndText, fiber.StatusOK, []string{entry, redirect, hook, actor, viewer}},
 		{"editor token without deploys:run", noDeploys, fiber.StatusForbidden, nil},
 		{"author", author, fiber.StatusForbidden, nil},
 	} {

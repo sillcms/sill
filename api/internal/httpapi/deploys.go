@@ -52,11 +52,12 @@ func mayReadRuns(u *auth.User) bool {
 	return u.Has(auth.CapDeploysRun) || u.Has(auth.CapDeploysManage)
 }
 
-// runTextCaps open what a run's text can name: an entry, a term, a menu, a
-// redirect or a file. The run does not record which one that is, so reading the
+// runTextCaps open what a run's text can name: an entry, a release, a term, a
+// menu, a redirect or a file. The run does not record which one that is, so reading the
 // text takes all of them.
 var runTextCaps = []auth.Capability{
-	auth.CapEntriesEditAny, auth.CapTermsManage, auth.CapMenusManage, auth.CapRedirectsManage, auth.CapMediaManageAny,
+	auth.CapEntriesRead, auth.CapEntriesEditAny, auth.CapTermsManage, auth.CapMenusManage, auth.CapRedirectsManage,
+	auth.CapMediaUpload, auth.CapMediaManageAny,
 }
 
 // summaryCaps lists what a caller needs to read r's summary: runTextCaps, plus
