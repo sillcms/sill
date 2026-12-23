@@ -39,6 +39,9 @@ func (s *Store) ScheduleDraft(ctx context.Context, id uuid.UUID, publishAt time.
 			WHERE entry_id = $1`, id, publishAt, version, scheduledBy, u.Agent); err != nil {
 			return Entry{}, err
 		}
+		if err := ReserveAddressesTx(ctx, tx, id); err != nil {
+			return Entry{}, err
+		}
 		e, err := bumpVersionTx(ctx, tx, id)
 		if err != nil {
 			return Entry{}, err

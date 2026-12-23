@@ -39,7 +39,7 @@ Check the registration with `codex mcp list`. Inside Codex, use `/mcp` to inspec
 
 ## Tools and capabilities
 
-Every tool applies the same capability check and entry ownership rule as its admin API route. Entry reads are limited to the caller's own entries unless the caller has `entries:edit_any`; writes use the matching edit, publish or delete ownership rule. Contributors can edit and delete only their own drafts.
+Every tool applies the same capability check and entry ownership rule as its admin API route. Entry reads are limited to the caller's own entries unless the caller has `entries:edit_any`; writes use the matching edit, publish or delete ownership rule. Contributors can edit and delete only their own drafts. Tools that write count against the caller's [`ENTRY_SAVE_RATE`](../reference/configuration.md), together with saves in the admin; past it they answer an error that asks to try again in a minute.
 
 | Tool | Capability | Effect |
 | --- | --- | --- |

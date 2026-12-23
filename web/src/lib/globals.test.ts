@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { PTBlock } from "./cms";
-import { globalLinks, globalsLoader, globalText, resolveGlobals, usesGlobals, type GlobalsLocals } from "./globals";
+import type { Entry, PTBlock } from "./cms";
+import { globalLinks, globalsLoader, globalText, resolveGlobals, usesGlobals, withGlobals, type GlobalsLocals } from "./globals";
+import { entryMarkdown } from "./markdown";
 import { toHTML } from "./portabletext";
 
 const callUs = (key: string): PTBlock => ({
@@ -49,6 +50,33 @@ describe("resolveGlobals", () => {
 
   test("a body without globals is not marked as using them", () => {
     expect(usesGlobals([{ _type: "block", markDefs: [{ _type: "link", _key: "l", href: "/x" }], children: [] }])).toBe(false);
+  });
+
+  test("the markdown copy follows a public value turning hidden", async () => {
+    const entry: Entry = {
+      id: "entry-id",
+      type: "page",
+      slug: "contact",
+      lang: "en",
+      translation_group: "group-id",
+      title: "Contact",
+      body: [callUs("phone")],
+      seo: {},
+      updated_at: "2026-01-02T03:04:05Z",
+    };
+    const answers = [{ phone: "555 0100" }, {}];
+    const original = globalThis.fetch;
+    globalThis.fetch = Object.assign(async () => Response.json({ data: answers.shift() ?? {} }), { preconnect: original.preconnect });
+    try {
+      const visible = await withGlobals(entry, {});
+      expect(entryMarkdown(visible, "https://example.test/contact/", "https://example.test/")).toContain("Call 555 0100 today.");
+      const hidden = await withGlobals(entry, {});
+      const markdown = entryMarkdown(hidden, "https://example.test/contact/", "https://example.test/");
+      expect(markdown).not.toContain("555 0100");
+      expect(markdown).not.toContain("{phone}");
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });
 

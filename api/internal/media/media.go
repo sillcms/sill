@@ -421,26 +421,54 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 	return current, nil
 }
 
-// errNewCover reports an entry that got the file as its cover while Delete
-// waited for its locks.
+// deleteLockTimeout bounds how long Delete waits for a lock, because it keeps the
+// entries that use the file from being saved until it has them all.
+const deleteLockTimeout = time.Second
+
+// errFileBusy reports a delete that gave up waiting for a lock.
+var errFileBusy = db.Conflict("the file or an entry that uses it is being changed; try again")
+
+// errScheduledCover reports a file that scheduled work shows as its cover and
+// that a user without the right to publish that work wants to change.
+var errScheduledCover = db.Conflict("the file is the cover of scheduled work you may not publish")
+
+// errNewCover reports an entry that got the file as its cover while Delete or
+// Replace waited for its locks.
 var errNewCover = db.Conflict("the file just became the cover of another entry; try again")
 
-// coveredEntries selects the entries a delete of file $1 clears the cover of.
+// coveredEntries selects the entries that use file $1 as their cover: those a
+// delete clears it from and those a release holds with it.
 const coveredEntries = `SELECT id FROM entries WHERE cover_media_id = $1
-	OR id IN (SELECT entry_id FROM entry_drafts WHERE cover_media_id = $1) ORDER BY id`
+	OR id IN (SELECT entry_id FROM entry_drafts WHERE cover_media_id = $1)
+	OR id IN (SELECT entry_id FROM release_entries WHERE cover_media_id = $1 AND release_status <> 'published') ORDER BY id`
 
+// Delete removes a file and clears it as a cover. It is ErrForbidden unless
+// user may manage the file, and a conflict, with nothing changed, when the file
+// stays in use by other writes or is the cover of scheduled work that user may
+// not publish.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
 	var err error
 	for range 5 {
 		if err = s.delete(ctx, id, user); !errors.Is(err, errNewCover) {
-			return err
+			break
 		}
+	}
+	if db.IsLockTimeout(err) {
+		return errFileBusy
 	}
 	return err
 }
 
 func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, deleteLockTimeout.String()); err != nil {
+			return err
+		}
+		// Refused here, a user without the right holds no lock that a save waits
+		// for. The deleted row is checked again below.
+		if err := checkManageTx(ctx, tx, id, user); err != nil {
+			return err
+		}
 		// The delete clears the cover of these entries, so they come first, in
 		// the order db.InTx gives.
 		locked, err := entryIDs(ctx, tx, coveredEntries+` FOR NO KEY UPDATE`, id)
@@ -465,6 +493,9 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 				return errNewCover
 			}
 		}
+		if err := checkScheduledCoverTx(ctx, tx, id, user); err != nil {
+			return err
+		}
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
 		var key, version, name string
@@ -488,6 +519,46 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		_, err = s.jobs.InsertTx(ctx, tx, PurgeDeletedArgs{ID: id, Key: key, Version: version}, nil)
 		return err
 	})
+}
+
+// checkManageTx is ErrForbidden unless user may manage the file. It takes no lock.
+func checkManageTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User) error {
+	var ownerID *uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT uploaded_by FROM media WHERE id = $1`, id).Scan(&ownerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !canManage(user, ownerID) {
+		return ErrForbidden
+	}
+	return nil
+}
+
+// checkScheduledCoverTx refuses a change to a file that is the cover of work due
+// to go live, unless user may publish that work: the change would alter or stop
+// what someone else scheduled.
+func checkScheduledCoverTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User) error {
+	rows, err := tx.Query(ctx, `SELECT author_id FROM entries WHERE status = 'scheduled' AND cover_media_id = $1
+		UNION SELECT e.author_id FROM entry_drafts d JOIN entries e ON e.id = d.entry_id
+			WHERE d.publish_at IS NOT NULL AND d.cover_media_id = $1
+		UNION SELECT e.author_id FROM release_entries m JOIN entries e ON e.id = m.entry_id
+			WHERE m.release_status = 'scheduled' AND m.cover_media_id = $1`, id)
+	if err != nil {
+		return err
+	}
+	authors, err := pgx.CollectRows(rows, pgx.RowTo[*uuid.UUID])
+	if err != nil {
+		return err
+	}
+	for _, author := range authors {
+		if !auth.CanPublishEntry(user, author) {
+			return errScheduledCover
+		}
+	}
+	return nil
 }
 
 func entryIDs(ctx context.Context, tx pgx.Tx, sql string, media uuid.UUID) ([]uuid.UUID, error) {

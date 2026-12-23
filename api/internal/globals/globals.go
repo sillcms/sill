@@ -39,7 +39,6 @@ func (e ValidationError) Error() string { return e.Msg }
 // ValidationField names the input field the message belongs to.
 func (e ValidationError) ValidationField() string { return e.Field }
 
-// Field types.
 const (
 	TypeText     = "text"
 	TypeLongText = "long_text"
@@ -123,9 +122,21 @@ func scan(row pgx.Row) (Global, error) {
 	return g, err
 }
 
-// List returns every global, ordered by label.
-func (s *Store) List(ctx context.Context) ([]Global, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+cols+` FROM globals ORDER BY lower(label), key`)
+// List returns the globals whose key sorts after the given one, in key order;
+// an empty after starts at the first. Keys never change, so a caller that
+// passes the last key it got misses no row when others are deleted or
+// relabeled between its calls. Hidden rows are included only when
+// includeHidden is true, so limit and offset count the rows the caller may
+// receive.
+func (s *Store) List(ctx context.Context, after string, limit, offset int, includeHidden bool) ([]Global, error) {
+	if after != "" && !keyPattern.MatchString(after) {
+		return nil, ValidationError{Msg: "after must be a global's key", Field: "after"}
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+cols+` FROM globals WHERE ($3::boolean OR public) AND key > $4 ORDER BY key LIMIT $1 OFFSET $2`,
+		min(limit, 100), max(offset, 0), includeHidden, after)
 	if err != nil {
 		return nil, err
 	}
@@ -182,14 +193,16 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 // Usage lists the entries that insert the global with this key in their body
-// or their working draft, so the admin can warn before a delete.
+// or their working draft, so the admin can warn before a delete. An insertion
+// is an inline object in a block's children; a global left in markDefs never
+// resolves on the site, so it is not one.
 func (s *Store) Usage(ctx context.Context, key string) ([]Use, error) {
 	rows, err := s.pool.Query(ctx, `SELECT e.id, e.type, e.lang, e.title, e.status
 		FROM entries e
 		LEFT JOIN entry_drafts d ON d.entry_id = e.id
 		WHERE e.status <> 'trash'
-		  AND (jsonb_path_exists(e.body, '$.** ? (@._type == "global" && @.key == $k)', jsonb_build_object('k', $1::text))
-		    OR jsonb_path_exists(d.body, '$.** ? (@._type == "global" && @.key == $k)', jsonb_build_object('k', $1::text)))
+		  AND (jsonb_path_exists(e.body, '$.**.children[*] ? (@._type == "global" && @.key == $k)', jsonb_build_object('k', $1::text))
+		    OR jsonb_path_exists(d.body, '$.**.children[*] ? (@._type == "global" && @.key == $k)', jsonb_build_object('k', $1::text)))
 		ORDER BY e.title, e.lang
 		LIMIT 100`, key)
 	if err != nil {
