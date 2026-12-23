@@ -7,7 +7,7 @@ import { can, mayEditOwn } from '../../../capabilities';
 import { localInput } from '../../../editor/Publish';
 import { entryKeys, entryListQuery } from '../../../entries';
 import { formatMonthDay } from '../../../format';
-import { ReleaseNameDialog, StatusBadge, useReleaseTime, useReleaseZone } from '../../../release-ui';
+import { ReleaseNameDialog, ReleasePreviewLinksDialog, StatusBadge, useReleaseTime, useReleaseZone } from '../../../release-ui';
 import {
   addToRelease,
   chooseVersion,
@@ -75,6 +75,7 @@ function ReleasePage() {
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [linking, setLinking] = useState(false);
   const [comparing, setComparing] = useState<ReleaseEntry | null>(null);
 
   const settle = (next?: Release) => {
@@ -145,23 +146,22 @@ function ReleasePage() {
                 Publish now…
               </Button>
             )}
-            {manager && (
-              <Menu
-                label="Release actions"
-                trigger={
-                  <IconButton label="Release actions" bordered>
-                    <MoreHorizontal size={16} aria-hidden />
-                  </IconButton>
-                }
-              >
-                <MenuItem onClick={() => setRenaming(true)}>Rename…</MenuItem>
-                {release.status === 'open' && (
-                  <MenuItem danger onClick={() => setDeleting(true)}>
-                    Delete release…
-                  </MenuItem>
-                )}
-              </Menu>
-            )}
+            <Menu
+              label="Release actions"
+              trigger={
+                <IconButton label="Release actions" bordered>
+                  <MoreHorizontal size={16} aria-hidden />
+                </IconButton>
+              }
+            >
+              <MenuItem onClick={() => setLinking(true)}>Preview links…</MenuItem>
+              {manager && <MenuItem onClick={() => setRenaming(true)}>Rename…</MenuItem>}
+              {manager && release.status === 'open' && (
+                <MenuItem danger onClick={() => setDeleting(true)}>
+                  Delete release…
+                </MenuItem>
+              )}
+            </Menu>
           </>
         }
       />
@@ -385,6 +385,7 @@ function ReleasePage() {
         }
       />
 
+      {linking && <ReleasePreviewLinksDialog release={release} onClose={() => setLinking(false)} />}
       {adding && <AddEntriesDialog release={release} onAdded={settle} onClose={() => setAdding(false)} />}
       {comparing && <CompareDialog releaseId={id} entry={comparing} onClose={() => setComparing(null)} />}
     </Page>

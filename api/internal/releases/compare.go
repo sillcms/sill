@@ -320,8 +320,8 @@ func (s *Store) PreviewLinkOpens(ctx context.Context, releaseID uuid.UUID) (func
 	}, nil
 }
 
-// CanManageLinks reports whether u may turn off any preview link of the
-// release: its owner, or a user who may edit any entry. It is ErrNotFound for
+// CanManageLinks reports whether u may see and turn off every preview link of
+// the release: its owner, or a user who may edit any entry. It is ErrNotFound for
 // an unknown release.
 func (s *Store) CanManageLinks(ctx context.Context, releaseID uuid.UUID, u *auth.User) (bool, error) {
 	var ownerID *uuid.UUID

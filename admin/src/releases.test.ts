@@ -79,22 +79,31 @@ describe('fetchReleases', () => {
   // 100 newer published releases, then the one open release.
   const all = [...Array.from({ length: 100 }, (_, i) => release(i, 'published')), release(100, 'open')];
   const counts = { open: 1, scheduled: 0, publishing: 0, published: 100, failed: 0 };
-  const pages = (offsets: number[]) => async (offset: number) => {
-    offsets.push(offset);
-    return { data: all.slice(offset, offset + 100), counts };
+  // Answers as the API does: filter, then page.
+  const server = (queries: string[]) => async (query: string) => {
+    queries.push(query);
+    const params = new URLSearchParams(query);
+    const only = params.get('status')?.split(',');
+    const offset = Number(params.get('offset'));
+    return { data: all.filter((r) => !only || only.includes(r.status)).slice(offset, offset + Number(params.get('limit'))), counts };
   };
-  test('an open release behind 100 newer ones is reached on the next page', async () => {
-    const offsets: number[] = [];
-    const open = await fetchReleases('open', pages(offsets));
+  test('an open release behind 100 newer ones comes in one filtered request', async () => {
+    const queries: string[] = [];
+    const open = await fetchReleases('open', server(queries));
     expect(open.data.map((r) => r.id)).toEqual(['r100']);
-    expect(offsets).toEqual([0, 100]);
-    expect((await fetchReleases('joinable', pages([]))).data.map((r) => r.id)).toEqual(['r100']);
+    expect(queries).toEqual(['limit=100&offset=0&status=open']);
+    expect((await fetchReleases('joinable', server([]))).data.map((r) => r.id)).toEqual(['r100']);
+  });
+  test('Scheduled asks for publishing releases too, and All sends no filter', async () => {
+    const queries: string[] = [];
+    await fetchReleases('scheduled', server(queries));
+    expect(queries).toEqual(['limit=100&offset=0&status=scheduled,publishing']);
+    expect((await fetchReleases('all', server([]))).data).toHaveLength(101);
   });
   test('stops once the tab holds every release counts names', async () => {
-    const offsets: number[] = [];
-    const published = await fetchReleases('published', pages(offsets));
-    expect(published.data).toHaveLength(100);
-    expect(offsets).toEqual([0]);
+    const queries: string[] = [];
+    expect((await fetchReleases('published', server(queries))).data).toHaveLength(100);
+    expect(queries).toHaveLength(1);
   });
 });
 

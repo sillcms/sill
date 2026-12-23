@@ -1,7 +1,8 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { can, type HasEditOwn, mayEditOwn } from './capabilities';
+import type { PreviewLink } from './preview';
 
 export type Release = components['schemas']['Release'];
 export type ReleaseEntry = components['schemas']['ReleaseEntry'];
@@ -30,31 +31,40 @@ export const releaseKeys = {
   list: (status: ReleaseFilter) => [...releaseKeys.lists(), { status }] as const,
   detail: (id: string) => [...releaseKeys.all, 'detail', id] as const,
   compare: (id: string, entryId: string) => [...releaseKeys.detail(id), 'compare', entryId] as const,
+  previewLinks: (id: string) => [...releaseKeys.detail(id), 'preview-links'] as const,
   forEntry: (entryId: string) => [...releaseKeys.all, 'entry', entryId] as const,
 };
 
 const PAGE = 100;
 
-// The list endpoint has no status filter yet (#604), so this reads pages of
-// the newest releases until it holds as many in the filter as counts says
-// there are, or the pages run out.
-export async function fetchReleases(status: ReleaseFilter, fetchPage: (offset: number) => Promise<ReleaseList>): Promise<ReleaseList> {
+// The statuses each filter asks the API for. A release that is publishing right
+// now is still on its way out of Scheduled.
+const FILTER_STATUSES: Record<ReleaseFilter, readonly ReleaseStatus[]> = {
+  open: ['open'],
+  scheduled: ['scheduled', 'publishing'],
+  failed: ['failed'],
+  published: ['published'],
+  all: ['open', 'scheduled', 'publishing', 'published', 'failed'],
+  joinable: ['open', 'scheduled'],
+};
+
+// Every release in the filter, read page by page.
+export async function fetchReleases(status: ReleaseFilter, fetchPage: (query: string) => Promise<ReleaseList>): Promise<ReleaseList> {
+  const filter = status === 'all' ? '' : `&status=${FILTER_STATUSES[status].join(',')}`;
   const byId = new Map<string, Release>();
   for (let offset = 0; ; offset += PAGE) {
-    const page = await fetchPage(offset);
+    const page = await fetchPage(`limit=${PAGE}&offset=${offset}${filter}`);
     // A release created between two reads shifts the pages by one, so the
     // same release can come twice.
-    for (const release of page.data) if (inTab(release, status)) byId.set(release.id, release);
-    if (page.data.length < PAGE || byId.size >= (tabCount(page.counts, status) ?? 0)) {
-      return { data: [...byId.values()], counts: page.counts };
-    }
+    for (const release of page.data) byId.set(release.id, release);
+    if (page.data.length < PAGE || byId.size >= (tabCount(page.counts, status) ?? 0)) return { data: [...byId.values()], counts: page.counts };
   }
 }
 
 export const releaseListQuery = (status: ReleaseFilter) =>
   queryOptions({
     queryKey: releaseKeys.list(status),
-    queryFn: ({ signal }) => fetchReleases(status, (offset) => api<ReleaseList>(`/releases?limit=${PAGE}&offset=${offset}`, { signal })),
+    queryFn: ({ signal }) => fetchReleases(status, (query) => api<ReleaseList>(`/releases?${query}`, { signal })),
   });
 
 export const releaseQuery = (id: string) =>
@@ -68,6 +78,18 @@ export const compareQuery = (id: string, entryId: string) =>
     queryKey: releaseKeys.compare(id, entryId),
     queryFn: async ({ signal }) =>
       (await api<{ data: ReleaseComparison }>(`/releases/${id}/entries/${entryId}/compare`, { signal })).data,
+  });
+
+const PREVIEW_LINK_PAGE = 100;
+
+export const releasePreviewLinksQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: releaseKeys.previewLinks(id),
+    queryFn: async ({ signal, pageParam }) =>
+      (await api<{ data: PreviewLink[] }>(`/releases/${id}/preview-links?limit=${PREVIEW_LINK_PAGE}&offset=${pageParam}`, { signal })).data,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _allPages, lastPageParam) =>
+      lastPage.length === PREVIEW_LINK_PAGE ? lastPageParam + PREVIEW_LINK_PAGE : undefined,
   });
 
 // The open and scheduled releases holding one entry: at most one.
@@ -95,6 +117,8 @@ export const addToRelease = async (id: string, entryId: string) => {
 export const removeFromRelease = (id: string, entryId: string) => api<void>(`/releases/${id}/entries/${entryId}`, json('DELETE'));
 export const chooseVersion = async (id: string, entryId: string, use: 'latest' | 'pinned') =>
   (await api<{ data: Release }>(`/releases/${id}/entries/${entryId}`, json('PUT', { use }))).data;
+export const revokeReleasePreviewLink = (id: string, linkId: string) =>
+  api<{ data: PreviewLink }>(`/releases/${id}/preview-links/${linkId}`, json('DELETE'));
 // seen is the updated_at of the release the user is looking at: the API refuses
 // one that changed since.
 export const scheduleRelease = async (id: string, publishAt: string, seen: string) =>
@@ -107,19 +131,11 @@ export const publishRelease = (id: string, skipFailed: boolean, seen: string) =>
   );
 
 export function inTab(release: Pick<Release, 'status'>, tab: ReleaseFilter): boolean {
-  if (tab === 'all') return true;
-  if (tab === 'joinable') return release.status === 'open' || release.status === 'scheduled';
-  // A release that is publishing right now is still on its way out of Scheduled.
-  if (tab === 'scheduled') return release.status === 'scheduled' || release.status === 'publishing';
-  return release.status === tab;
+  return FILTER_STATUSES[tab].includes(release.status);
 }
 
 export function tabCount(counts: ReleaseCounts | undefined, tab: ReleaseFilter): number | undefined {
-  if (!counts) return undefined;
-  if (tab === 'all') return counts.open + counts.scheduled + counts.publishing + counts.published + counts.failed;
-  if (tab === 'joinable') return counts.open + counts.scheduled;
-  if (tab === 'scheduled') return counts.scheduled + counts.publishing;
-  return counts[tab];
+  return counts && FILTER_STATUSES[tab].reduce((sum, status) => sum + counts[status], 0);
 }
 
 // "4 of 5 ready" under the release name in the list.
@@ -153,7 +169,7 @@ export function mayChooseVersion(who: HasEditOwn, release: Pick<Release, 'status
   return mayChangeEntries(who, release) && mayEditOwn(who, stage);
 }
 
-// Renaming and deleting: the owner, or a user who may edit any entry.
+// Renaming, deleting, and seeing everyone's preview links: the owner, or a user who may edit any entry.
 export function mayManage(who: Who, release: Pick<Release, 'owner_id'>): boolean {
   return release.owner_id === who.id || can(who, 'entries:edit_any');
 }
