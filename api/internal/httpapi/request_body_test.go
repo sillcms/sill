@@ -374,10 +374,10 @@ func pipeConn(t *testing.T, app *fiber.App) (*rawConn, *deadlineConn) {
 func TestRequestAfterAnUploadGetsTheOrdinaryReadDeadline(t *testing.T) {
 	app, _ := newApp(t, withUploads(t, 10<<20))
 	c, conn := pipeConn(t, app)
-	form := filePart(10) + "\r\n--x--\r\n"
+	form := filePart(0) + string(pngBytes(t)) + "\r\n--x--\r\n"
 	c.send(t, requestHead("POST", "/api/v1/admin/media", adminToken, multipartType, fmt.Sprintf("Content-Length: %d", len(form)))+form)
-	if resp, body := c.answer(t); resp.Close {
-		t.Fatalf("upload = %d %s, want a kept connection", resp.StatusCode, body)
+	if resp, body := c.answer(t); resp.StatusCode != http.StatusCreated || resp.Close {
+		t.Fatalf("upload = %d %s close=%v, want 201 on a kept connection", resp.StatusCode, body, resp.Close)
 	}
 	conn.mu.Lock()
 	upload, reads := conn.longest, len(conn.arrivedWithin)
@@ -447,11 +447,18 @@ func TestUploadMeetsTheRestoreFenceAfterItsBody(t *testing.T) {
 
 func TestEncodedUploadIsRefusedBeforeItsBodyArrives(t *testing.T) {
 	app, _ := newApp(t, withUploads(t, 10<<20))
-	for _, u := range uploadPaths {
-		conn := dialApp(t, app)
-		conn.send(t, requestHead(u.method, u.path, adminToken, multipartType, "Content-Encoding: gzip", "Content-Length: 9000000")+filePart(20_000))
-		if resp, body := conn.answer(t); resp.StatusCode != http.StatusUnsupportedMediaType {
-			t.Fatalf("%s %s = %d %s, want 415", u.method, u.path, resp.StatusCode, body)
+	for name, headers := range map[string][]string{
+		"gzip":             {"Content-Encoding: gzip"},
+		"empty":            {"Content-Encoding: "},
+		"empty, then gzip": {"Content-Encoding: ", "content-encoding: gzip"},
+	} {
+		for _, u := range uploadPaths {
+			conn := dialApp(t, app)
+			head := requestHead(u.method, u.path, adminToken, append([]string{multipartType, "Content-Length: 9000000"}, headers...)...)
+			conn.send(t, head+filePart(20_000))
+			if resp, body := conn.answer(t); resp.StatusCode != http.StatusUnsupportedMediaType {
+				t.Fatalf("%s: %s %s = %d %s, want 415", name, u.method, u.path, resp.StatusCode, body)
+			}
 		}
 	}
 }

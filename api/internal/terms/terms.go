@@ -680,6 +680,9 @@ func (in *Input) validate() error {
 	if len(in.SEO) == 0 || string(in.SEO) == "null" {
 		in.SEO = json.RawMessage(`{}`)
 	}
+	if content.StoredSize(in.SEO) > content.MaxSEOBytes {
+		return ValidationError{Msg: fmt.Sprintf("seo is too large: at most %d KiB", content.MaxSEOBytes>>10), Field: "seo"}
+	}
 	var seo map[string]any
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
 		return ValidationError{Msg: "seo must be an object", Field: "seo"}

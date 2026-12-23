@@ -56,16 +56,17 @@ Every API response carries `X-Request-Id`. The server reuses the request's heade
 | --- | --- | --- |
 | Request body on every route except the uploads below | 3 MiB, also after decompression | 413 `too_large`; a compressed body that expands past the limit is a 4xx |
 | An entry's `body` on create, save, autosave, live preview, restore, duplicate and import | 2 MiB of JSON, not counting spaces between tokens and counting each number written in full (`1e6` as `1000000`) | 422 `validation` on `body`. A WordPress import lists the entry in `entry_errors` and carries on |
+| The `seo` object of an entry or a term, on every write that takes it, imports and MCP tools included | 64 KiB of JSON, counted like an entry's `body` | 422 `validation` on `seo` |
 | `POST /api/v1/admin/media`, `PUT /api/v1/admin/media/:id/file` | `MEDIA_MAX_MB` (10 MiB) per file | 413 `too_large` |
 | `POST /api/v1/admin/imports/wordpress/wxr` | 64 MiB per file | 413 `too_large` |
 
-The MCP entry tools apply the same `body` limit. Over it, the tool result has `isError` set and its text names the limit; it is not a problem response.
+The MCP entry tools apply the same `body` and `seo` limits. Over it, the tool result has `isError` set and its text names the limit; it is not a problem response.
 
-Send uploads unencoded: one with a `Content-Encoding` header gets 415 `bad_request`.
+Send uploads unencoded: one with a `Content-Encoding` header, even an empty one, gets 415 `bad_request`.
 
 An upload is authorized before its body is read, so a caller who may not upload gets the 401 or 403 at once. When most of a refused body is still unsent, the server closes the connection after its answer. A request must arrive within 60 seconds; an allowed upload gets longer, enough for a full-size file at 32 KiB a second.
 
-An entry stored before the body limit existed still loads and stays published. Saving it needs a smaller body.
+An entry or term stored before these limits existed still loads, and a published entry stays published. Saving it needs a smaller `body` and `seo`.
 
 ## Rate limits
 

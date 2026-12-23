@@ -67,23 +67,28 @@ const (
 	MaxBodyNodes  = 3000
 )
 
-// MaxBodyBytes is the largest body an entry may have, counted as storedSize
+// MaxBodyBytes is the largest body an entry may have, counted as StoredSize
 // does. A body stored over it still loads; only saving one is refused.
 const MaxBodyBytes = 2 << 20
 
 // checkBodySize refuses a body over MaxBodyBytes before it is parsed.
 func checkBodySize(body json.RawMessage) error {
-	if storedSize(body) <= MaxBodyBytes {
+	if StoredSize(body) <= MaxBodyBytes {
 		return nil
 	}
 	return ValidationError{Msg: fmt.Sprintf("the content is too large: an entry body may be at most %d MiB; split it into several entries", MaxBodyBytes>>20), Field: "body"}
 }
 
-// storedSize is the length of body as jsonb gives it back, not counting the
-// spaces between tokens. A restored revision is saved again in that form, where
-// every number is written out: 1e6 comes back as 1000000. Strings never come
-// back longer.
-func storedSize(body []byte) int {
+// MaxSEOBytes is the largest seo object an entry or a term may have, counted
+// as StoredSize does. One stored over it still loads; only saving it is
+// refused.
+const MaxSEOBytes = 64 << 10
+
+// StoredSize is the length of the JSON in body as jsonb gives it back, not
+// counting the spaces between tokens. A restored revision is saved again in
+// that form, where every number is written out: 1e6 comes back as 1000000.
+// Strings never come back longer.
+func StoredSize(body []byte) int {
 	size := 0
 	for i := 0; i < len(body); {
 		end := i + 1
