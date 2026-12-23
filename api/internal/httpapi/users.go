@@ -145,6 +145,10 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		actor, _ := auth.UserFromContext(c)
 		if actor.ID == id {
+			// A token must not be able to test the password of the account it belongs to.
+			if _, err := sessionCookieUser(c); err != nil {
+				return err
+			}
 			type resetInput struct {
 				Password string `json:"password"`
 			}

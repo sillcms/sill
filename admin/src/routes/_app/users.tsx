@@ -114,6 +114,11 @@ function UsersPage() {
     },
     onSettled: () => setPending(null),
   });
+  const closeConfirm = () => {
+    setConfirm(null);
+    setProofPassword('');
+    setProofError(undefined);
+  };
   const userAction = useMutation({
     mutationFn: async ({ kind, user, password }: { kind: UserActionKind; user: DirectoryUser; password?: string }) => {
       if (kind === 'deactivate') await deactivateUser(user.id);
@@ -137,9 +142,7 @@ function UsersPage() {
     },
     onSettled: (_result, err, action) => {
       if (err && action.kind === 'reset-two-factor' && action.user.id === me.id) return;
-      setConfirm(null);
-      setProofPassword('');
-      setProofError(undefined);
+      closeConfirm();
     },
   });
   const publishOn = useMutation({
@@ -486,7 +489,7 @@ function UsersPage() {
       />
       <Dialog
         open={confirm !== null}
-        onOpenChange={(open) => !open && setConfirm(null)}
+        onOpenChange={(open) => !open && closeConfirm()}
         size="sm"
         role="alertdialog"
         title={
@@ -512,7 +515,7 @@ function UsersPage() {
         }
         footer={
           <>
-            <Button onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button onClick={closeConfirm}>Cancel</Button>
             <Button
               variant={confirm?.kind === 'reactivate' ? 'primary' : 'danger'}
               disabled={userAction.isPending}

@@ -232,10 +232,12 @@ test('your own row offers only the two-step reset, which says what the next sign
     const password = document.querySelector<HTMLInputElement>('[role="alertdialog"] input[type="password"]');
     expect(password).not.toBeNull();
     if (!password) throw new Error('the reset confirmation asks for no password');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(password, 'correct horse');
-      password.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    const type = (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(password, text);
+        password.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await type('wrong horse');
     await act(async () => button('Reset')?.click());
     await settle(() => calls.length > 0, 'the reset request');
     await settle(
@@ -243,12 +245,14 @@ test('your own row offers only the two-step reset, which says what the next sign
       'the wrong-password error',
     );
     expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await type('correct horse');
     await act(async () => button('Reset')?.click());
     await settle(() => calls.length > 1, 'the retried reset request');
     expect(calls).toEqual([
-      { url: '/api/v1/admin/users/u1/two-factor', method: 'DELETE', body: '{"password":"correct horse"}' },
+      { url: '/api/v1/admin/users/u1/two-factor', method: 'DELETE', body: '{"password":"wrong horse"}' },
       { url: '/api/v1/admin/users/u1/two-factor', method: 'DELETE', body: '{"password":"correct horse"}' },
     ]);
+    await settle(() => document.querySelector('[role="alertdialog"]') === null, 'the confirmation to close');
   } finally {
     await act(async () => mounted.unmount());
     host.remove();

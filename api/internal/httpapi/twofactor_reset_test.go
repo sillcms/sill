@@ -104,6 +104,16 @@ func TestAdministratorResettingOwnUnreadableTwoFactorProvesPassword(t *testing.T
 	}
 	path := "/api/v1/admin/users/" + administrator.String() + "/two-factor"
 
+	token, _, err := store.CreateToken(t.Context(), administrator, "automation", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, password := range []string{"wrong password", sessionPassword} {
+		if status, body := request(t, app, http.MethodDelete, path, token, `{"password":"`+password+`"}`); status != fiber.StatusForbidden {
+			t.Fatalf("self-reset with an API token = %d %s, want 403 for any password", status, body)
+		}
+	}
+
 	status, body := cookieCall(t, app, http.MethodDelete, path, cookie, "")
 	if status != fiber.StatusUnprocessableEntity {
 		t.Fatalf("self-reset without password = %d %s, want 422", status, body)

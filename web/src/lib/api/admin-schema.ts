@@ -2928,7 +2928,7 @@ export interface paths {
         post?: never;
         /**
          * Reset a user's two-step verification that no server key opens
-         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403. A caller resetting their own enrollment must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
+         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
          */
         delete: operations["resetUserTwoFactor"];
         options?: never;
