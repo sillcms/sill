@@ -257,7 +257,8 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		type input struct {
-			PublishAt *time.Time `json:"publish_at"`
+			PublishAt         *time.Time `json:"publish_at"`
+			ExpectedUpdatedAt *time.Time `json:"expected_updated_at"`
 		}
 		in, err := bindBody[input](c)
 		if err != nil {
@@ -267,7 +268,7 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 			return releases.ValidationError{Msg: "publish_at is required", Field: "publish_at"}
 		}
 		u, _ := auth.UserFromContext(c)
-		release, err := d.Releases.Schedule(c.Context(), id, *in.PublishAt, u)
+		release, err := d.Releases.Schedule(c.Context(), id, *in.PublishAt, in.ExpectedUpdatedAt, u)
 		if err != nil {
 			return err
 		}

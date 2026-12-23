@@ -80,7 +80,7 @@ func (f scheduledFixture) entry(t *testing.T, form string, schedule bool) conten
 		_, _, err = f.releases.AddEntry(ctx, r.ID, e.ID, f.editor)
 		must(err)
 		if schedule {
-			_, err = f.releases.Schedule(ctx, r.ID, at, f.editor)
+			_, err = f.releases.Schedule(ctx, r.ID, at, nil, f.editor)
 			must(err)
 		}
 	case !schedule:
@@ -225,7 +225,7 @@ func TestDiscardingScheduledWorkNeedsThePublishRight(t *testing.T) {
 	if _, _, err := f.releases.AddEntry(ctx, r.ID, e.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.releases.Schedule(ctx, r.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+	if _, err := f.releases.Schedule(ctx, r.ID, time.Now().Add(time.Hour), nil, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.DiscardDraft(ctx, e.ID, e.Version, f.withdrawn); !errors.Is(err, content.ErrForbidden) {
@@ -279,7 +279,7 @@ func TestSaveDuringReleaseSchedulingIsRefused(t *testing.T) {
 	}
 	scheduled := make(chan error, 1)
 	go func() {
-		_, err := f.releases.Schedule(ctx, releaseID, time.Now().Add(time.Hour), f.editor)
+		_, err := f.releases.Schedule(ctx, releaseID, time.Now().Add(time.Hour), nil, f.editor)
 		scheduled <- err
 	}()
 	time.Sleep(300 * time.Millisecond)

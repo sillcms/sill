@@ -3349,7 +3349,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule a release
-         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. Requires entries:publish_own.
+         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. A release that changed since expected_updated_at gets 409. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. The release also fails as soon as the scheduling user loses that right, or an author of an entry in it can no longer publish. Requires entries:publish_own.
          */
         post: operations["scheduleRelease"];
         delete?: never;
@@ -6665,6 +6665,11 @@ export interface components {
              * @description Must be in the future.
              */
             publish_at: string;
+            /**
+             * Format: date-time
+             * @description The release's updated_at as last read. 409 when the release changed since, so that nobody schedules entries or versions they did not see. Leave it out to skip this check.
+             */
+            expected_updated_at?: string;
         };
         AdminEvent: {
             /** @enum {string} */

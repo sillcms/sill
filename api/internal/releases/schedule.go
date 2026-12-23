@@ -43,8 +43,9 @@ func entryReason(reason string) string {
 // Schedule sets the time a release publishes. u needs permission to publish
 // every entry in it, as Publish does, and the run publishes as u.
 // Scheduling a scheduled release again moves its time; scheduling a failed
-// one clears its failure.
-func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time, u *auth.User) (Release, error) {
+// one clears its failure. seen is the UpdatedAt u last read, when given: a
+// release whose entries or versions changed since is refused.
+func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time, seen *time.Time, u *auth.User) (Release, error) {
 	if u == nil {
 		return Release{}, content.ErrForbidden
 	}
@@ -59,9 +60,13 @@ func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time,
 		if status != "open" && status != "scheduled" && status != "failed" {
 			return db.Conflict("only an open, scheduled or failed release can be scheduled")
 		}
-		if _, err := tx.Exec(ctx, `UPDATE releases SET status = 'scheduled', publish_at = $2, scheduled_by = $3,
-			failure_reason = '', updated_at = now() WHERE id = $1`, id, publishAt, u.ID); err != nil {
+		tag, err := tx.Exec(ctx, `UPDATE releases SET status = 'scheduled', publish_at = $2, scheduled_by = $3,
+			failure_reason = '', updated_at = now() WHERE id = $1 AND ($4::timestamptz IS NULL OR updated_at = $4)`, id, publishAt, u.ID, seen)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return db.Conflict("the release changed since you opened it; check its entries and schedule it again")
 		}
 		_, err = tx.Exec(ctx, `UPDATE release_entries SET release_status = 'scheduled', failure_reason = '' WHERE release_id = $1`, id)
 		if db.IsUniqueViolation(err) {
