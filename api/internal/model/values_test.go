@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -94,8 +95,8 @@ func TestValuesOfEachKind(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := typeWith(t, tc.field).Check(Values{"f": json.RawMessage(tc.value)})
 			if tc.refused {
-				ve, ok := err.(ValueError)
-				if !ok || ve.Key != "f" || !strings.HasPrefix(ve.Msg, tc.want) {
+				var ve ValueError
+				if !errors.As(err, &ve) || ve.Key != "f" || !strings.HasPrefix(ve.Msg, tc.want) {
 					t.Fatalf("Check(%s) = %v, %#v, want a refusal of f: %s", tc.value, got, err, tc.want)
 				}
 				return

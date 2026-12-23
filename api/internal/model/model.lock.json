@@ -1,0 +1,48 @@
+{
+  "types": [
+    {
+      "key": "post",
+      "label": "Posts",
+      "singular": "post",
+      "plural": "posts",
+      "icon": "newspaper",
+      "drafts": true,
+      "revisions": true,
+      "preview": true,
+      "search": true,
+      "seo": true,
+      "url_pattern": "/blog/{slug}",
+      "list_columns": [
+        "title",
+        "stage",
+        "author",
+        "note",
+        "by",
+        "updated"
+      ],
+      "fields": []
+    },
+    {
+      "key": "page",
+      "label": "Pages",
+      "singular": "page",
+      "plural": "pages",
+      "icon": "file-text",
+      "drafts": true,
+      "revisions": true,
+      "preview": true,
+      "search": true,
+      "seo": true,
+      "url_pattern": "/{slug}",
+      "list_columns": [
+        "title",
+        "stage",
+        "author",
+        "note",
+        "by",
+        "updated"
+      ],
+      "fields": []
+    }
+  ]
+}

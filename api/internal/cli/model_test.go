@@ -1,0 +1,111 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gocms/api/internal/content"
+	"gocms/api/internal/model"
+	"gocms/api/internal/testdb"
+)
+
+func eventModel(t *testing.T, fields ...model.Field) *model.Model {
+	t.Helper()
+	m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar",
+		ListColumns: []string{"title"}, Fields: fields})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestModelLockAndCheck(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model.lock.json")
+	var stdout, stderr bytes.Buffer
+	if err := writeLock(eventModel(t, model.Text("venue")), path, &stdout); err != nil {
+		t.Fatal(err)
+	}
+
+	added := eventModel(t, model.Text("venue"), model.Text("memo"))
+	stdout.Reset()
+	if err := checkLock(added, path, &stdout, &stderr); err != nil || !strings.Contains(stdout.String(), "out of date") {
+		t.Errorf("check after adding a field = %v, %q, want a pass that asks for a new lock", err, stdout.String())
+	}
+
+	removed := eventModel(t)
+	err := checkLock(removed, path, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "sill model lock") || !strings.Contains(stderr.String(), `type "event": field "venue" was removed`) {
+		t.Errorf("check after removing a field = %v, %q, want an error and the type and field", err, stderr.String())
+	}
+	if err := writeLock(removed, path, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLock(removed, path, &stdout, &stderr); err != nil {
+		t.Errorf("check after accepting the removal: %v", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || strings.Contains(string(raw), "venue") {
+		t.Errorf("new lock = %s, %v, want it without the field", raw, err)
+	}
+}
+
+func TestModelCommands(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model.lock.json")
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"model", "lock", "--file", path}, &stdout, &stderr); code != 0 {
+		t.Fatalf("model lock = %d, %s", code, stderr.String())
+	}
+	if code := Run([]string{"model", "check", "--file", path}, &stdout, &stderr); code != 0 {
+		t.Errorf("model check of a fresh lock = %d, %s", code, stderr.String())
+	}
+	if err := os.WriteFile(path, []byte(`{"types":[{"key":"event"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{"model", "check", "--file", path}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), `type "event" was removed`) {
+		t.Errorf("model check after a removed type = %d, %s, want 1 naming the type", code, stderr.String())
+	}
+	if code := Run([]string{"model", "check", "extra"}, &stdout, &stderr); code != 2 {
+		t.Errorf("model check with an argument = %d, want 2", code)
+	}
+}
+
+func TestModelPrune(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	store := content.NewStore(pool, &testdb.Notifier{}).WithModel(eventModel(t, model.Text("venue")))
+	if _, err := store.ImportEntries(t.Context(), []content.ImportEntry{{Input: content.Input{
+		Type: "event", Slug: "old", Lang: "en", Title: "Old", Fields: json.RawMessage(`{"venue":"Hall"}`)}}}); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() (raw string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT fields::text FROM entries WHERE slug = 'old'`).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	// The CLI's own model declares no event, so the venue is an orphan to it.
+	for _, tc := range []struct {
+		args         []string
+		says, stored string
+	}{
+		{[]string{"model", "orphans"}, "event  venue  1", `{"venue": "Hall"}`},
+		{[]string{"model", "prune"}, "nothing was removed", `{"venue": "Hall"}`},
+		{[]string{"model", "prune", "--yes"}, "removed these values", `{}`},
+		{[]string{"model", "orphans"}, "belongs to a declared field", `{}`},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(tc.args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%v = %d, %s", tc.args, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), tc.says) {
+			t.Errorf("%v printed %q, want %q", tc.args, stdout.String(), tc.says)
+		}
+		if got := stored(); got != tc.stored {
+			t.Errorf("stored fields after %v = %s, want %s", tc.args, got, tc.stored)
+		}
+	}
+}

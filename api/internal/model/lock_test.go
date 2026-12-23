@@ -1,0 +1,135 @@
+package model
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func lockWith(t *testing.T, fields ...Field) (*Model, Lock) {
+	t.Helper()
+	declare := func(key string, fields ...Field) Type {
+		return Type{Key: key, Label: key, Singular: key, Plural: key, Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+	}
+	m, err := New(declare("event", fields...), declare("person"), declare("place"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := m.LockJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := ParseLock(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, l
+}
+
+func TestBreaks(t *testing.T) {
+	one := func(f Field) []Field { return []Field{f} }
+	low, high := Option{Value: "low", Label: "Low"}, Option{Value: "high", Label: "High"}
+	for _, tc := range []struct {
+		name       string
+		before, is []Field
+		// want is part of the one break, or "" when the change is safe.
+		want string
+	}{
+		{"nothing changed", one(Text("a").MaxLength(5)), one(Text("a").MaxLength(5)), ""},
+		{"field removed", one(Text("a")), nil, `field "a" was removed`},
+		{"field added", nil, one(Text("a")), ""},
+		{"kind changed", one(Text("a")), one(Number("a")), `field "a" changed from text to number`},
+		{"required field added", nil, one(Text("a").Required()), `field "a" is new and required`},
+		{"required field with a default added", nil, one(Text("a").Required().Default("x")), ""},
+		{"field becomes required", one(Text("a")), one(Text("a").Required()), "is now required without a default"},
+		{"required field loses its default", one(Text("a").Required().Default("x")), one(Text("a").Required()), "is now required without a default"},
+		{"field becomes optional", one(Text("a").Required()), one(Text("a")), ""},
+		{"max length lowered", one(Text("a").MaxLength(9)), one(Text("a").MaxLength(5)), "narrower max length (5, was 9)"},
+		{"max length added", one(Text("a")), one(Text("a").MaxLength(5)), "narrower max length (5, was none)"},
+		{"max length raised", one(Text("a").MaxLength(5)), one(Text("a").MaxLength(9)), ""},
+		{"max length dropped", one(Text("a").MaxLength(5)), one(Text("a")), ""},
+		{"min length raised", one(Text("a").MinLength(2)), one(Text("a").MinLength(3)), "narrower min length (3, was 2)"},
+		{"max lowered", one(Number("a").Max(9)), one(Number("a").Max(8.5)), "narrower max (8.5, was 9)"},
+		{"min added", one(Number("a")), one(Number("a").Min(0)), "narrower min (0, was none)"},
+		{"min lowered", one(Number("a").Min(2)), one(Number("a").Min(1)), ""},
+		{"max items lowered", one(References("a", "person").MaxItems(3)), one(References("a", "person").MaxItems(2)), "narrower max items (2, was 3)"},
+		{"min items added", one(References("a", "person")), one(References("a", "person").MinItems(2)), "narrower min items (2, was none)"},
+		{"pattern added", one(Text("a")), one(Text("a").Pattern("^x")), "new pattern"},
+		{"pattern dropped", one(Text("a").Pattern("^x")), one(Text("a")), ""},
+		{"option removed", one(Select("a", low, high)), one(Select("a", low)), `lost the option "high"`},
+		{"option added", one(Select("a", low)), one(Select("a", low, high)), ""},
+		{"another target type", one(Reference("a", "person")), one(Reference("a", "place")), `links to type "place" instead of "person"`},
+		{"one reference to a list", one(Reference("a", "person")), one(References("a", "person")), "between one reference and a list"},
+		{"file types narrowed", one(Media("a").AllowedMIMETypes("image/*")), one(Media("a").AllowedMIMETypes("image/png")), "fewer file types"},
+		{"file types limited", one(Media("a")), one(Media("a").AllowedMIMETypes("image/*")), "fewer file types"},
+		{"file types widened", one(Media("a").AllowedMIMETypes("image/png")), one(Media("a").AllowedMIMETypes("image/*")), ""},
+		{"unique added", one(Text("a")), one(Text("a").Unique()), "is now unique"},
+		{"no longer translatable", one(Text("a")), one(Text("a").NotTranslatable()), "no longer translatable"},
+		{"renamed without Was", one(Text("a")), one(Text("b")), `declare Was("a")`},
+		{"renamed with Was", one(Text("a")), one(Text("b").Was("a")), ""},
+		{"required field renamed with Was", one(Text("a").Required()), one(Text("b").Required().Was("a")), ""},
+		{"renamed and changed", one(Text("a")), one(Number("b").Was("a")), `field "b" changed from text to number`},
+		{"Was dropped", one(Text("b").Was("a")), one(Text("b")), `no longer declares Was("a")`},
+		{"renamed again", one(Text("b").Was("a")), one(Text("c").Was("b", "a")), ""},
+		{"renamed again without the first key", one(Text("b").Was("a")), one(Text("c").Was("b")), `no longer declares Was("a")`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, lock := lockWith(t, tc.before...)
+			m, own := lockWith(t, tc.is...)
+			got := m.Breaks(lock)
+			switch {
+			case tc.want == "" && len(got) != 0:
+				t.Errorf("breaks = %q, want none", got)
+			case tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want) || !strings.HasPrefix(got[0], `type "event": `)):
+				t.Errorf("breaks = %q, want one for type event with %q", got, tc.want)
+			}
+			if again := m.Breaks(own); len(again) != 0 {
+				t.Errorf("breaks after a new lock = %q, want none", again)
+			}
+		})
+	}
+
+	_, lock := lockWith(t)
+	m, err := New(Type{Key: "event", Label: "E", Singular: "e", Plural: "e", Icon: "box", ListColumns: []string{"title"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Breaks(lock); len(got) != 2 || !strings.HasPrefix(got[0], `type "person" was removed`) {
+		t.Errorf("breaks without two types = %q, want both named", got)
+	}
+}
+
+func TestWasFallsBackAndMoves(t *testing.T) {
+	typ := typeWith(t, Text("place").Required().Was("venue", "hall"), Text("memo"))
+	for stored, want := range map[string]string{
+		`{"venue":"Barn"}`:                 `{"place":"Barn"}`,
+		`{"hall":"Barn"}`:                  `{"place":"Barn"}`,
+		`{"place":"New","venue":"Barn"}`:   `{"place":"New"}`,
+		`{"venue":"Latest","hall":"Barn"}`: `{"place":"Latest"}`,
+	} {
+		if got := encode(t, typ.Visible(parse(t, stored))); got != want {
+			t.Errorf("Visible(%s) = %s, want %s", stored, got, want)
+		}
+		saved, err := typ.Resolve(typ.Merge(parse(t, stored), Values{"memo": json.RawMessage(`"x"`)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := encode(t, saved); got != strings.Replace(want, "{", `{"memo":"x",`, 1) {
+			t.Errorf("a save over %s stores %s, want only the new key", stored, got)
+		}
+	}
+}
+
+func TestWasRefusesKeysInUse(t *testing.T) {
+	for want, fields := range map[string][]Field{
+		`Was("b") names a field the type still declares`: {Text("a").Was("b"), Text("b")},
+		`Was("a") names a field the type still declares`: {Text("a").Was("a")},
+		`Was("old") is declared twice`:                   {Text("a").Was("old"), Text("b").Was("old")},
+		`Was("Old") is not a field key`:                  {Text("a").Was("Old")},
+	} {
+		_, err := New(Type{Key: "event", Label: "E", Singular: "e", Plural: "e", Icon: "box", ListColumns: []string{"title"}, Fields: fields})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New error = %v, want %s", err, want)
+		}
+	}
+}

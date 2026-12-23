@@ -83,6 +83,7 @@ func check(types []TypeDef) error {
 			}
 			checkField(f, reportField)
 		}
+		checkRenames(t, report)
 
 		if len(t.ListColumns) == 0 {
 			report("at least one list column is needed")
@@ -97,6 +98,25 @@ func check(types []TypeDef) error {
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// checkRenames refuses a Was key that is in use, since its stored values would
+// belong to two fields.
+func checkRenames(t TypeDef, report func(format string, args ...any)) {
+	seen := map[string]bool{}
+	for _, f := range t.Fields {
+		for _, key := range f.Was {
+			switch _, declared := t.field(key); {
+			case !keyPattern.MatchString(key):
+				report("field %q: Was(%q) is not a field key", f.Key, key)
+			case declared:
+				report("field %q: Was(%q) names a field the type still declares", f.Key, key)
+			case seen[key]:
+				report("field %q: Was(%q) is declared twice", f.Key, key)
+			}
+			seen[key] = true
+		}
+	}
 }
 
 // keyProblem says what is wrong with a type or field key, or "".

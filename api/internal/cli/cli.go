@@ -78,6 +78,24 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			printMainUsage(stderr)
 			return 2
 		}
+	case "model":
+		if len(args) < 2 {
+			printMainUsage(stderr)
+			return 2
+		}
+		switch args[1] {
+		case "lock":
+			err = lockModel(args[2:], stdout, stderr)
+		case "check":
+			err = checkModel(args[2:], stdout, stderr)
+		case "orphans":
+			err = listOrphans(args[2:], stdout, stderr)
+		case "prune":
+			err = pruneOrphans(args[2:], stdout, stderr)
+		default:
+			printMainUsage(stderr)
+			return 2
+		}
 	default:
 		printMainUsage(stderr)
 		return 2
@@ -107,7 +125,11 @@ Commands:
   user set-role <email> <role>
   entries list [--type <type>] [--lang <code>] [--status <status>] [--limit <n>]
   entries export [--lang <code>]
-  entries import [--dry-run] <file.jsonl>`)
+  entries import [--dry-run] <file.jsonl>
+  model lock [--file <model.lock.json>]
+  model check [--file <model.lock.json>]
+  model orphans
+  model prune [--yes]`)
 }
 
 func newFlagSet(name, usage string, stderr io.Writer) *flag.FlagSet {

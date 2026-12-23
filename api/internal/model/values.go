@@ -80,6 +80,14 @@ func (m *Model) TypeKeys() []string {
 	return keys
 }
 
+// Declares reports whether the type still uses a stored key, as a field's key
+// or as one a field had before.
+func (t TypeDef) Declares(key string) bool {
+	_, isField := t.field(key)
+	_, wasField := t.renamedFrom(key)
+	return isField || wasField
+}
+
 func (t TypeDef) field(key string) (FieldDef, bool) {
 	i := slices.IndexFunc(t.Fields, func(f FieldDef) bool { return f.Key == key })
 	if i < 0 {
@@ -88,10 +96,13 @@ func (t TypeDef) field(key string) (FieldDef, bool) {
 	return t.Fields[i], true
 }
 
-// stored returns the value v holds for f, or its default when v has none.
+// stored returns the value v holds for f, under its key or one it had before,
+// or its default when v has none.
 func (f FieldDef) stored(v Values) (json.RawMessage, bool) {
-	if raw, ok := v[f.Key]; ok {
-		return raw, true
+	for _, key := range append([]string{f.Key}, f.Was...) {
+		if raw, ok := v[key]; ok {
+			return raw, true
+		}
 	}
 	if f.Default == nil {
 		return nil, false
@@ -237,10 +248,13 @@ func (t TypeDef) Merge(stored, changes Values) Values {
 	return out
 }
 
-// set stores raw for f. Null is kept only for a field with a default, where a
+// set stores raw for f, and drops the value of a key f had before. Null is kept only for a field with a default, where a
 // missing key would bring the default back.
 func (v Values) set(f FieldDef, raw json.RawMessage, ok bool) {
 	delete(v, f.Key)
+	for _, key := range f.Was {
+		delete(v, key)
+	}
 	switch {
 	case !ok || isNull(raw) && f.Default == nil:
 	case isNull(raw):
@@ -361,10 +375,11 @@ func textList(raw json.RawMessage) []string {
 // IDs returns the ids v holds for f, a media or reference field.
 func (f FieldDef) IDs(v Values) []uuid.UUID {
 	var out []uuid.UUID
-	if !v.Has(f.Key) {
+	raw, ok := f.stored(v)
+	if !ok || isNull(raw) {
 		return nil
 	}
-	for _, s := range textList(v[f.Key]) {
+	for _, s := range textList(raw) {
 		if id, err := uuid.Parse(s); err == nil {
 			out = append(out, id)
 		}

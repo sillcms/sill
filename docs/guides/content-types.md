@@ -45,7 +45,15 @@ screens for them, the public API and the site's templates follow in
    cd api && go test ./internal/model/...
    ```
 
-4. Build and restart the API. The manifest lists the type:
+   It also asks for a new lock file; see [When the model changes](#when-the-model-changes).
+
+4. Record the new model and commit `api/internal/model/model.lock.json` with your change:
+
+   ```sh
+   go run ./cmd/sill model lock
+   ```
+
+5. Build and restart the API. The manifest lists the type:
 
    ```sh
    curl -H "Authorization: Bearer $CMS_TOKEN" http://localhost:8795/api/v1/admin/content-model
@@ -99,6 +107,7 @@ Every kind also takes these:
 | `NotTranslatable()` | All translations of an entry share one value. Without it each language has its own |
 | `Searchable()` | The value is part of entry search |
 | `Unique()` | No two entries of the type in one language share a value |
+| `Was(oldKeys...)` | The keys the field had before it was renamed. See [When the model changes](#when-the-model-changes) |
 | `AdminOnly()` | The field stays out of everything the public can read |
 
 An option on a kind that does not take it, such as `MaxLength` on a number, does not compile.
@@ -139,3 +148,53 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **Export and import** keep the values. An import points a reference at the new id of an entry in the same file. A link to
   a file or entry the site does not have is left out and reported, unless the field is required; then the import is refused.
   A WordPress (WXR) export has no custom fields.
+
+## When the model changes
+
+`api/internal/model/model.lock.json` is a snapshot of the declared types. Commit a new one with every model change, so the
+pull request shows what changed. Two commands work with it, from the `api` directory:
+
+```sh
+go run ./cmd/sill model check   # compares the code with the snapshot
+go run ./cmd/sill model lock    # writes a new snapshot
+```
+
+`model check` exits with an error and names the type and field when a change can hurt entries that are already stored:
+
+| Change | What to do instead |
+| --- | --- |
+| A field or type is removed | For a renamed field, declare `Was("old_key")`. Move or delete a type's entries first |
+| A field's kind, target type or single/list form changes | Add a field with another key |
+| A field is required without a default, and is new or was optional | Add `Default`, or drop `Required` |
+| A smaller maximum, a larger minimum, a new pattern, fewer file types, a removed option | Keep the old limit or option |
+| A field becomes unique, or stops being translatable | Check the stored values first |
+| `Was` loses a key | Keep the key |
+
+A new field that is optional or has a default, a wider limit and a new option pass. `go test ./internal/model/...`, and so
+`scripts/check.sh`, fails on the same changes and also when the snapshot is out of date. When a break is intended, run
+`sill model lock` and commit the new snapshot in the same pull request: the reviewer sees the break in its diff.
+
+### Rename a field
+
+Give the field its new key and name the old one:
+
+```go
+model.Text("place").Required().MaxLength(120).Was("venue"),
+```
+
+An entry that has its value under `venue` shows it as `place`, and its next save moves it. Clients use only the new key; the
+API refuses `venue`. When you rename the field again, list both keys, latest first: `Was("place", "venue")`. Search text and
+the media library follow the value.
+
+### Remove leftover values
+
+Values of a removed field stay in the database, unseen, until you remove them. Run these with the version of `sill` that is
+deployed, since they compare the database with the model in the binary:
+
+```sh
+sill model orphans       # type, key and how many entries hold it
+sill model prune         # the same list; removes nothing
+sill model prune --yes   # removes the values from entries and working drafts
+```
+
+`prune --yes` cannot be undone. It skips keys a field names in `Was`. Revisions keep the values they were saved with.

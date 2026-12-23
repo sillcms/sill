@@ -41,6 +41,8 @@ type FieldDef struct {
 	Searchable   bool   `json:"searchable"`
 	Unique       bool   `json:"unique"`
 	AdminOnly    bool   `json:"admin_only"`
+	// Was holds the keys the field had before, latest first.
+	Was []string `json:"was,omitempty"`
 	// Default is a string, float64, bool or []string, depending on the kind.
 	Default          any      `json:"default,omitempty"`
 	Min              *float64 `json:"min,omitempty"`
@@ -103,6 +105,11 @@ func (b *base[B]) Unique() *B { b.def.Unique = true; return b.self }
 
 // AdminOnly keeps the field out of everything the public can read.
 func (b *base[B]) AdminOnly() *B { b.def.AdminOnly = true; return b.self }
+
+// Was names the keys the field had before it was renamed, latest first. An
+// entry that still has its value under one of them shows it, and its next save
+// moves the value to the new key.
+func (b *base[B]) Was(oldKeys ...string) *B { b.def.Was = slices.Clone(oldKeys); return b.self }
 
 // TextField is a text, textarea, url or email field.
 type TextField struct{ base[TextField] }

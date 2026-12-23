@@ -318,7 +318,7 @@ func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, va
 				if !ok {
 					return refuseField(f, "must be a file in the media library")
 				}
-				if !allowedMIME(f.AllowedMIMETypes, mime) {
+				if !f.AllowsMIME(mime) {
 					return refuseField(f, "must be a file of type "+strings.Join(f.AllowedMIMETypes, " or "))
 				}
 			}
@@ -365,13 +365,6 @@ func entriesOfTypeTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, typ string
 	return out, err
 }
 
-func allowedMIME(allowed []string, mime string) bool {
-	return len(allowed) == 0 || slices.ContainsFunc(allowed, func(a string) bool {
-		family, any := strings.CutSuffix(a, "*")
-		return a == mime || any && strings.HasPrefix(mime, family)
-	})
-}
-
 // checkUniqueTx refuses a unique field's value that another entry of the type
 // has in the same language, live or in its working draft. The lock is held
 // until tx ends, so of two saves that race for one value the second sees the
@@ -384,18 +377,23 @@ func checkUniqueTx(ctx context.Context, tx pgx.Tx, typ string, f model.FieldDef,
 		"entry-field:"+typ+":"+lang+":"+f.Key); err != nil {
 		return err
 	}
-	var taken bool
-	// @> can use the index on entries.fields; for a list it also matches a
-	// longer one, so the equality decides.
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries WHERE id <> $1 AND type = $2 AND lang = $3
-			AND fields @> jsonb_build_object($4::text, $5::jsonb) AND fields -> $4 = $5::jsonb)
-		OR EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id <> $1 AND type = $2 AND lang = $3
-			AND fields -> $4 = $5::jsonb)`, id, typ, lang, f.Key, values[f.Key]).Scan(&taken)
-	if err != nil {
-		return err
-	}
-	if taken {
-		return refuseField(f, "is already used by another entry in this language")
+	// An entry not saved since the field was renamed has its value under a key
+	// from Was.
+	for _, key := range append([]string{f.Key}, f.Was...) {
+		var taken bool
+		// @> can use the index on entries.fields; for a list it also matches a
+		// longer one, so the equality decides.
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries WHERE id <> $1 AND type = $2 AND lang = $3
+				AND fields @> jsonb_build_object($4::text, $5::jsonb) AND fields -> $4 = $5::jsonb AND ($4 = $6 OR NOT fields ? $6))
+			OR EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id <> $1 AND type = $2 AND lang = $3
+				AND fields -> $4 = $5::jsonb AND ($4 = $6 OR NOT fields ? $6))`,
+			id, typ, lang, key, values[f.Key], f.Key).Scan(&taken)
+		if err != nil {
+			return err
+		}
+		if taken {
+			return refuseField(f, "is already used by another entry in this language")
+		}
 	}
 	return nil
 }
@@ -606,13 +604,14 @@ func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, importe
 		}
 		kept := make([]string, 0, len(ids))
 		var known func(id uuid.UUID) (uuid.UUID, bool)
-		if f.Kind == model.KindMedia {
+		switch f.Kind {
+		case model.KindMedia:
 			found, err := liveMediaTx(ctx, tx, ids)
 			if err != nil {
 				return nil, err
 			}
 			known = func(id uuid.UUID) (uuid.UUID, bool) { _, ok := found[id]; return id, ok }
-		} else if f.Kind == model.KindReference {
+		case model.KindReference:
 			found, err := entriesOfTypeTx(ctx, tx, ids, f.TargetType)
 			if err != nil {
 				return nil, err
@@ -623,7 +622,7 @@ func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, importe
 				}
 				return id, found[id]
 			}
-		} else {
+		default:
 			continue
 		}
 		for _, id := range ids {
