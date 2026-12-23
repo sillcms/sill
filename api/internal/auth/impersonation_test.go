@@ -172,3 +172,49 @@ func TestImpersonationEnds(t *testing.T) {
 		t.Errorf("cause = %q, want sign_out", got)
 	}
 }
+
+func TestStartImpersonationRechecksTheSession(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	n := 0
+	setup := func(t *testing.T) (auth.User, *auth.Session, auth.User) {
+		t.Helper()
+		n++
+		admin, sess, _ := signedInUser(t, ctx, store, "recheck-admin-"+string(rune('a'+n))+"@example.test", auth.RoleAdministrator)
+		editor, err := store.CreateUser(ctx, "recheck-editor-"+string(rune('a'+n))+"@example.test", "Edna", auth.RoleEditor)
+		if err != nil {
+			t.Fatalf("create editor: %v", err)
+		}
+		return admin, sess, editor
+	}
+
+	t.Run("expired session", func(t *testing.T) {
+		admin, sess, editor := setup(t)
+		if _, err := pool.Exec(ctx, `UPDATE admin_sessions SET expires_at = now() - interval '1 minute' WHERE id = $1`, sess.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.StartImpersonation(ctx, &admin, sess.ID, editor.ID, "check"); !errors.Is(err, auth.ErrInvalidToken) {
+			t.Fatalf("err = %v, want ErrInvalidToken", err)
+		}
+	})
+
+	t.Run("administrator deactivated", func(t *testing.T) {
+		admin, sess, editor := setup(t)
+		if _, err := pool.Exec(ctx, `UPDATE users SET deactivated_at = now() WHERE id = $1`, admin.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.StartImpersonation(ctx, &admin, sess.ID, editor.ID, "check"); !errors.Is(err, auth.ErrInvalidToken) {
+			t.Fatalf("err = %v, want ErrInvalidToken", err)
+		}
+	})
+
+	t.Run("administrator demoted", func(t *testing.T) {
+		admin, sess, editor := setup(t)
+		if _, err := pool.Exec(ctx, `UPDATE users SET role = 'editor' WHERE id = $1`, admin.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.StartImpersonation(ctx, &admin, sess.ID, editor.ID, "check"); !errors.Is(err, auth.ErrInvalidToken) {
+			t.Fatalf("err = %v, want ErrInvalidToken", err)
+		}
+	})
+}
