@@ -131,6 +131,12 @@ test('editorial and publishing have their own working controls', async () => {
   expect(publishing).not.toContain('Maintenance mode');
 });
 
+test('the mobile settings navigation has its own landmark label', async () => {
+  const html = await renderPage('administrator');
+  expect(html).toContain('aria-label="Site settings sections"');
+  expect(html).toContain('aria-label="Choose a site settings section"');
+});
+
 test('an editor sees no form or secondary settings navigation on any settings section', async () => {
   for (const section of ['general', 'seo', 'editorial', 'publishing'] as const) {
     const html = await renderPage('editor', section);

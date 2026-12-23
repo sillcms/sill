@@ -22,6 +22,9 @@ const (
 	defaultEventHeartbeat   = 15 * time.Second
 	defaultEventMaxLifetime = 90 * time.Second // below the 2-minute WriteTimeout in New
 	streamCheckTimeout      = 2 * time.Second
+	// maxFailedStreamChecks is how many checks in a row may fail to reach the
+	// database before the stream closes, since a revoked session looks the same.
+	maxFailedStreamChecks = 2
 )
 
 // registerEventStreamRoute mounts GET /api/v1/admin/events before the
@@ -32,7 +35,13 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 		SecureCookie: secureCookie,
 		Passive:      true,
 	})
-	app.Get("/api/v1/admin/events", sameOriginEventStream, passiveAuth, auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+	adminOrigin := ""
+	if d.Auth != nil {
+		if u, err := url.Parse(d.Auth.AdminURL); err == nil && u.Host != "" {
+			adminOrigin = u.Scheme + "://" + u.Host
+		}
+	}
+	app.Get("/api/v1/admin/events", sameOriginEventStream(adminOrigin), passiveAuth, auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		bearer, hasBearer := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
 		if !acceptsEventStream(c.Get(fiber.HeaderAccept)) {
 			return fiber.NewError(fiber.StatusNotAcceptable, "Accept header must include text/event-stream")
@@ -64,7 +73,7 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 		if u != nil {
 			userID = u.ID
 		}
-		sub := d.Events.Subscribe(userID, eventFilter(u))
+		events, filter := d.Events, eventFilter(u)
 		authStore := d.Auth
 		backupStore := d.Backups
 		heartbeatInterval := d.EventHeartbeat
@@ -77,6 +86,7 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 		}
 
 		return c.SendStreamWriter(func(w *bufio.Writer) {
+			sub := events.Subscribe(userID, filter)
 			defer sub.Close()
 
 			if _, err := fmt.Fprint(w, "retry: 2000\n\n"); err != nil {
@@ -90,6 +100,7 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 			defer heartbeat.Stop()
 			lifetime := time.NewTimer(maxLifetime)
 			defer lifetime.Stop()
+			failedChecks := 0
 
 			for {
 				select {
@@ -101,9 +112,16 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 						return
 					}
 				case <-heartbeat.C:
-					freshUser, ok := streamStillAuthorized(authStore, backupStore, hasSession, sessionID, hasBearer, bearer)
-					if !ok {
-						return
+					freshUser, ok, err := streamStillAuthorized(authStore, backupStore, hasSession, sessionID, hasBearer, bearer)
+					if err != nil {
+						if failedChecks++; failedChecks >= maxFailedStreamChecks {
+							return
+						}
+					} else {
+						failedChecks = 0
+						if !ok {
+							return
+						}
 					}
 					if freshUser != nil {
 						sub.UpdateFilter(eventFilter(freshUser))
@@ -112,8 +130,7 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 						return
 					}
 				case <-lifetime.C:
-					// rotate marks a planned close, so the client reconnects
-					// without refetching every open screen.
+					// rotate marks a planned close, which is not a failure.
 					_ = writeSSEEvent(w, adminevents.WireEvent{Type: adminevents.TypeRotate})
 					return
 				}
@@ -125,22 +142,25 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 // sameOriginEventStream rejects cookie-authenticated cross-origin requests
 // before session lookup, so a rejected request never rotates the cookie.
 // Browser EventSource cannot attach X-CMS-CSRF; this check replaces it. Origin
-// is the fallback for browsers that send no fetch metadata.
-func sameOriginEventStream(c fiber.Ctx) error {
-	if strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") {
-		return c.Next()
-	}
-	secFetchSite := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site")))
-	if secFetchSite != "" && secFetchSite != "same-origin" {
-		return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
-	}
-	if origin := c.Get(fiber.HeaderOrigin); secFetchSite == "" && origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || !strings.EqualFold(u.Host, c.Host()) {
+// is the fallback for browsers that send no fetch metadata. It must be the
+// request's own origin or adminOrigin: behind a proxy that ends TLS or
+// rewrites Host, the request does not show the origin the browser used.
+func sameOriginEventStream(adminOrigin string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") {
+			return c.Next()
+		}
+		secFetchSite := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site")))
+		if secFetchSite != "" && secFetchSite != "same-origin" {
 			return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
 		}
+		if origin := c.Get(fiber.HeaderOrigin); secFetchSite == "" && origin != "" &&
+			!strings.EqualFold(origin, c.Scheme()+"://"+c.Host()) &&
+			(adminOrigin == "" || !strings.EqualFold(origin, adminOrigin)) {
+			return fiber.NewError(fiber.StatusForbidden, "cross-origin event stream forbidden")
+		}
+		return c.Next()
 	}
-	return c.Next()
 }
 
 func acceptsEventStream(accept string) bool {
@@ -164,6 +184,9 @@ func writeSSEEvent(w *bufio.Writer, ev adminevents.WireEvent) error {
 	return w.Flush()
 }
 
+// streamStillAuthorized checks that the stream's session or token still reads
+// entries, and returns its current user. An error means the check could not
+// run, which says nothing about the session.
 func streamStillAuthorized(
 	authStore *auth.Store,
 	backupStore *backups.Store,
@@ -171,43 +194,42 @@ func streamStillAuthorized(
 	sessionID uuid.UUID,
 	hasBearer bool,
 	bearer string,
-) (*auth.User, bool) {
+) (*auth.User, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), streamCheckTimeout)
 	defer cancel()
 
 	if backupStore != nil {
-		if fenced, err := backupStore.Fenced(ctx); err == nil && fenced {
-			return nil, false
+		fenced, err := backupStore.Fenced(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		if fenced {
+			return nil, false, nil
 		}
 	}
 	if authStore == nil {
-		return nil, true
+		return nil, true, nil
 	}
-	if hasSession {
-		u, err := authStore.ActiveSessionUser(ctx, sessionID)
-		if errors.Is(err, auth.ErrInvalidToken) {
-			return nil, false
-		}
-		if err != nil {
-			// Transient database errors keep the stream open until the next check.
-			return nil, true
-		}
-		return u, u.Has(auth.CapEntriesRead)
-	}
-	if hasBearer {
-		u, _, err := authStore.ResolveToken(ctx, bearer)
+	var u *auth.User
+	var err error
+	switch {
+	case hasSession:
+		u, err = authStore.ActiveSessionUser(ctx, sessionID)
+	case hasBearer:
+		u, _, err = authStore.ResolveToken(ctx, bearer)
 		if errors.Is(err, auth.ErrInvalidToken) {
 			u, err = authStore.ResolveOAuthToken(ctx, bearer)
-			if errors.Is(err, auth.ErrInvalidToken) {
-				return nil, false
-			}
 		}
-		if err != nil {
-			return nil, true
-		}
-		return u, u.Has(auth.CapEntriesRead)
+	default:
+		return nil, false, nil
 	}
-	return nil, false
+	if errors.Is(err, auth.ErrInvalidToken) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return u, u.Has(auth.CapEntriesRead), nil
 }
 
 func eventFilter(u *auth.User) func(adminevents.Event) bool {

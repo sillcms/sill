@@ -15,7 +15,7 @@ import {
   type OAuthClientGrant,
 } from '../../../account-security';
 import { AccountSecurityPage } from '../../../account-security-layout';
-import { sessionQuery } from '../../../api';
+import { ApiError, sessionQuery } from '../../../api';
 import { applyServerErrors } from '../../../form-errors';
 import { showToast } from '../../../toast';
 import { tokenKeys } from '../../../users';
@@ -41,6 +41,8 @@ function SignInPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
   const twoFactor = useQuery(twoFactorStatusQuery);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  // The status is 404 when the server has two-step verification turned off.
+  const statusFailed = twoFactor.isError && !twoFactor.data && !(twoFactor.error instanceof ApiError && twoFactor.error.status === 404);
 
   return (
     <AccountSecurityPage profile={profile} title="Password and sign-in" sub={`How ${profile.display_name || profile.name} proves it is you.`}>
@@ -53,9 +55,12 @@ function SignInPage() {
           <div className="security-row credential-row">
             <div className="security-device"><Fingerprint size={20} aria-hidden /><div>
               <strong>Two-step verification and passkeys {twoFactor.data?.enabled && <Badge tone="ok">On</Badge>}</strong>
-              <small>{twoFactor.isPending ? 'Checking status…' : twoFactor.data?.enabled ? `Authenticator app on${twoFactor.data.required ? ' · required for your role' : ''}` : 'Authenticator app off'}</small>
+              <small role={statusFailed ? 'alert' : undefined}>{statusFailed ? 'Could not load the two-step status.' : twoFactor.isPending ? 'Checking status…' : twoFactor.data?.enabled ? `Authenticator app on${twoFactor.data.required ? ' · required for your role' : ''}` : 'Authenticator app off'}</small>
             </div></div>
-            <div className="security-actions"><Link className="ui-btn ui-btn-sm" to="/account/security">Manage</Link></div>
+            <div className="security-actions">
+              {statusFailed && <Button size="sm" onClick={() => void twoFactor.refetch()} disabled={twoFactor.isFetching}>Try again</Button>}
+              <Link className="ui-btn ui-btn-sm" to="/account/security">Manage</Link>
+            </div>
           </div>
         </div>
       </Card>

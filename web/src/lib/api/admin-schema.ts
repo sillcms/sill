@@ -3613,7 +3613,7 @@ export interface paths {
         };
         /**
          * Stream live admin invalidation events over Server-Sent Events
-         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin from another host. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity; a reconnect without a preceding rotate means events may have been missed.
+         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin that is neither the request's scheme and host nor the configured admin origin. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity. Nothing sent while a stream is disconnected is replayed, including across the planned close, so clients refetch after every reconnect; repeated database errors in the stream's session check close it.
          */
         get: operations["streamAdminEvents"];
         put?: never;

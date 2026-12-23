@@ -86,8 +86,8 @@ function invalidate(queryClient: QueryClient, event: AdminEvent) {
   }
 }
 
-// After a reconnect the stream admits no cursor, so anything that could have
-// changed while it was down refetches once.
+// The stream replays nothing it sent while the tab was disconnected, not even
+// in the seconds after a planned close, so every reconnect refetches once.
 function reconcile(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
   void queryClient.invalidateQueries({ queryKey: entryKeys.all });
@@ -107,24 +107,12 @@ export function attachAdminEvents(
   queryClient: QueryClient,
 ): () => void {
   let connectedOnce = false;
-  // The server sends rotate before its planned close. The close then fires one
-  // error; a second error before the next connected is a failed reconnect.
-  let planned: 'no' | 'rotate' | 'closed' = 'no';
   addEventListener('connected', () => {
     setLive(true);
-    // The first connected event opens the stream; a later one means a
-    // reconnect, which reconciles unless it followed a planned close.
-    if (connectedOnce && planned !== 'closed') reconcile(queryClient);
+    if (connectedOnce) reconcile(queryClient);
     connectedOnce = true;
-    planned = 'no';
   });
-  addEventListener('rotate', () => {
-    planned = 'rotate';
-  });
-  addEventListener('error', () => {
-    setLive(false);
-    planned = planned === 'rotate' ? 'closed' : 'no';
-  });
+  addEventListener('error', () => setLive(false));
   for (const type of HANDLED_TYPES) {
     addEventListener(type, (message) => {
       let event: AdminEvent;
@@ -142,8 +130,8 @@ export function attachAdminEvents(
 
 // Mounted once in the shell: opens the admin event stream and turns each
 // event into the query invalidations for what it changed. EventSource
-// reconnects itself (the server asks for a 2s retry) and a reconnect that
-// did not follow a rotate event reconciles what was missed.
+// reconnects itself (the server asks for a 2s retry) and every reconnect
+// reconciles what was missed.
 export function useAdminEvents() {
   const queryClient = useQueryClient();
   useEffect(() => {
