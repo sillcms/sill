@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -421,19 +422,52 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 	return current, nil
 }
 
+// errNewCover reports an entry that got the file as its cover while Delete
+// waited for its locks.
+var errNewCover = errors.New("the file became the cover of another entry")
+
+// coveredEntries selects the entries a delete of file $1 clears the cover of.
+const coveredEntries = `SELECT id FROM entries WHERE cover_media_id = $1
+	OR id IN (SELECT entry_id FROM entry_drafts WHERE cover_media_id = $1) ORDER BY id`
+
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
+	for range 5 {
+		if err := s.delete(ctx, id, user, false); !errors.Is(err, errNewCover) {
+			return err
+		}
+	}
+	return s.delete(ctx, id, user, true)
+}
+
+// delete returns errNewCover, unless anyOrder is set, when it would have to lock
+// an entry out of order.
+func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User, anyOrder bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The delete clears the cover of these entries, so they come first, in
 		// the order db.InTx gives.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE cover_media_id = $1
-			OR id IN (SELECT entry_id FROM entry_drafts WHERE cover_media_id = $1) ORDER BY id FOR NO KEY UPDATE`, id); err != nil {
+		locked, err := entryIDs(ctx, tx, coveredEntries+` FOR NO KEY UPDATE`, id)
+		if err != nil {
 			return err
+		}
+		// With the file locked no entry can take it as its cover. Locking one that
+		// did so meanwhile would break the order, so Delete starts again.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM media WHERE id = $1 FOR UPDATE`, id); err != nil {
+			return err
+		}
+		covered, err := entryIDs(ctx, tx, coveredEntries, id)
+		if err != nil {
+			return err
+		}
+		for _, entry := range covered {
+			if !anyOrder && !slices.Contains(locked, entry) {
+				return errNewCover
+			}
 		}
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
 		var key, version, name string
 		var owner *uuid.UUID
-		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,left(sha256,8),uploaded_by,filename`, id).Scan(&key, &version, &owner, &name)
+		err = tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,left(sha256,8),uploaded_by,filename`, id).Scan(&key, &version, &owner, &name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -452,6 +486,14 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		_, err = s.jobs.InsertTx(ctx, tx, PurgeDeletedArgs{ID: id, Key: key, Version: version}, nil)
 		return err
 	})
+}
+
+func entryIDs(ctx context.Context, tx pgx.Tx, sql string, media uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, sql, media)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
 func canManage(user *auth.User, owner *uuid.UUID) bool {

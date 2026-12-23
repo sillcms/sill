@@ -389,3 +389,50 @@ func TestDeleteLocksTheEntriesItCoversFirst(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteLocksACoverChosenWhileItWaits(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &memoryDriver{objects: map[string][]byte{}}, deploy.NotifierFunc(deploy.RecordTagsTx), deleteJobs(t, pool))
+	owner := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+	id := uuid.New()
+	first, second := uuid.MustParse("00000000-0000-4000-8000-000000000001"), uuid.MustParse("00000000-0000-4000-8000-000000000002")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'a.png','a.png','image/png',1,'','x',$2,'live')`, id, owner.ID)
+	exec(`INSERT INTO entries (id, type, slug, lang, translation_group, title) VALUES ($1, 'post', 'first', 'en', $1, 'First'), ($2, 'post', 'second', 'en', $2, 'Second')`, first, second)
+	const setCover = `UPDATE entries SET cover_media_id = $2 WHERE id = $1`
+	exec(setCover, second, id)
+
+	const lock = `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`
+	results := testdb.Queue(t, pool, lock, second,
+		func() error { return store.Delete(t.Context(), id, owner) },
+		func() error {
+			if _, err := pool.Exec(t.Context(), setCover, first, id); err != nil {
+				return err
+			}
+			return pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+				for _, entry := range []uuid.UUID{first, second} {
+					if _, err := tx.Exec(t.Context(), lock, entry); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		})
+	for i, err := range results {
+		if err != nil {
+			t.Errorf("operation %d: %v", i+1, err)
+		}
+	}
+	var covers int
+	if err := pool.QueryRow(t.Context(), `SELECT count(cover_media_id) FROM entries`).Scan(&covers); err != nil {
+		t.Fatal(err)
+	}
+	if covers != 0 {
+		t.Errorf("%d entries still have the deleted cover", covers)
+	}
+}
