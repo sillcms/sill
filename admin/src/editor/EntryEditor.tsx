@@ -44,6 +44,7 @@ import { shellKeys, siteQuery } from '../nav';
 import { preferencesQuery, preferenceWriter } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
+import { registerShellCommand } from '../shell/commands';
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
 import { showToast } from '../toast';
@@ -57,7 +58,7 @@ import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
 import { type EditorView, readView, writeView } from './editor-view';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
-import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
+import { installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
@@ -350,11 +351,15 @@ export function EntryEditor({
   });
   useEffect(() => {
     const stopKeys = installEditorKeys({ focusMode: focusModeActive, toggleFocusMode: toggleFocusModeKey, save: saveFromKey });
-    const toggle = () => toggleFocusModeKey();
-    window.addEventListener(FOCUS_MODE_EVENT, toggle);
+    const unregister = registerShellCommand({
+      id: 'focus-mode',
+      label: 'Focus mode',
+      detail: 'Toggle distraction-free writing',
+      run: () => toggleFocusModeKey(),
+    });
     return () => {
       stopKeys();
-      window.removeEventListener(FOCUS_MODE_EVENT, toggle);
+      unregister();
     };
   }, []);
 
@@ -1112,8 +1117,8 @@ export function EntryEditor({
           markingUpToDate={alignTranslation.isPending || conflict}
         />
 
-        {focusMode && <div className="ed-focus-bar" data-visible={focusBar || undefined} onMouseLeave={() => setFocusBar(false)} role="status">
-          <span>{saveText}</span>
+        {focusMode && <div className="ed-focus-bar" data-visible={focusBar || undefined} onMouseLeave={() => setFocusBar(false)}>
+          <span role="status">{saveText}</span>
           <span>{wordCount([title, body])} words</span>
           <Button size="sm" onClick={() => toggleFocusMode(false)}>Exit focus</Button>
         </div>}
