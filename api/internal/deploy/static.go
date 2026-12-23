@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
 )
 
 const staticBuildLockKey int64 = 0x676f636d737462
@@ -73,19 +75,11 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	timeout := p.buildTimeout()
 	apiURL := staticValueOr(p.APIURL, "http://localhost:8795")
 
-	conn, err := p.Pool.Acquire(ctx)
+	release, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
 	if err != nil {
 		return fmt.Errorf("static build lock: %w", err)
 	}
-	defer conn.Release()
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, staticBuildLockKey)
-		cancel()
-	}()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, staticBuildLockKey); err != nil {
-		return fmt.Errorf("static build lock: %w", err)
-	}
+	defer release()
 
 	buildsDir := filepath.Join(outputDir, "builds")
 	if err := os.MkdirAll(buildsDir, 0o755); err != nil {

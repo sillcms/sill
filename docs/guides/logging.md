@@ -54,6 +54,8 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `cache.purge_listener_stopped` | error | The front door stopped hearing purges, so cached pages may go stale |
 | `cache.redirect_reload_failed` | warn | The redirect or site settings cache could not reload |
 | `redirects.hit_flush_failed` | warn | Redirect hit counts could not be written; they are kept for the next try |
+| `db.migration_applied` | info | A database migration ran at startup; `file` names it, `river/` and a number for the job queue's own |
+| `db.migration_lock_timeout` | warn | A migration waited too long for a table lock at startup and will be tried again |
 | `server.stopped` | error | An HTTP server stopped unexpectedly |
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.
@@ -78,6 +80,31 @@ The front door exports two instruments:
 |---|---|---|---|
 | `cms.frontdoor.requests` | counter in `{request}` | `cache_status` (`hit`, `miss`, `stale`, `bypass`), `lane` (`pages`, `queries`, `searches`) | Requests in the page-cache lanes |
 | `cms.frontdoor.render.duration` | histogram in `ms` | none | Time spent in a completed Astro render call |
+
+## Slow database queries
+
+The PostgreSQL service in `docker-compose.yml` logs every statement that takes 500 ms or longer, without its parameter values:
+
+```sh
+docker compose logs postgres | grep duration:
+```
+
+It also loads `pg_stat_statements`, which counts calls and time per query. Create the extension once, in the `postgres` maintenance database: it reports on every database on the server, and there it stays out of the CMS's backups.
+
+```sh
+docker compose exec postgres psql -U cms -d postgres -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+```
+
+Then list the queries that take the most time in total:
+
+```sh
+docker compose exec postgres psql -U cms -d postgres -c "
+  SELECT calls, round(mean_exec_time::numeric, 1) AS mean_ms,
+         round(total_exec_time::numeric) AS total_ms, left(query, 100) AS query
+  FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20"
+```
+
+A query with a high mean is slow by itself; one with many calls and a low mean is worth caching or batching. `SELECT pg_stat_statements_reset()` starts the counts again. On another PostgreSQL server, set `shared_preload_libraries` and `log_min_duration_statement` yourself, or check whether your provider already does.
 
 ## Recipes
 
