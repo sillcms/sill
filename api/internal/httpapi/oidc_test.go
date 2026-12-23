@@ -210,6 +210,117 @@ func TestOIDCTwoFactorSignInKeepsTheReturnPath(t *testing.T) {
 	}
 }
 
+func TestOIDCStartRedirectsWhenRateLimited(t *testing.T) {
+	app, _ := oidcApp(t)
+	const start = "/api/v1/admin/session/oidc/start"
+	for i := range 30 {
+		if loc := oidcGet(t, app, start).Header.Get("Location"); strings.Contains(loc, "sso=") {
+			t.Fatalf("start %d Location = %q, want the provider", i+1, loc)
+		}
+	}
+	resp := oidcGet(t, app, start)
+	if loc := resp.Header.Get("Location"); resp.StatusCode != fiber.StatusSeeOther || loc != "https://admin.example.test/login?sso=rate_limited" {
+		t.Fatalf("start over the limit = %d %q, want 303 to the sign-in page with sso=rate_limited", resp.StatusCode, loc)
+	}
+}
+
+func TestOIDCCallbackProviderErrors(t *testing.T) {
+	app, _ := oidcApp(t)
+	for code, want := range map[string]string{
+		"access_denied":           "cancelled",
+		"server_error":            "failed",
+		"temporarily_unavailable": "failed",
+		"unauthorized_client":     "failed",
+	} {
+		resp := oidcGet(t, app, "/api/v1/admin/session/oidc/callback?error="+code)
+		if loc := resp.Header.Get("Location"); loc != "https://admin.example.test/login?sso="+want {
+			t.Errorf("error=%s Location = %q, want sso=%s", code, loc, want)
+		}
+	}
+}
+
+func TestOIDCCallbackLimitComesBeforeProviderErrors(t *testing.T) {
+	app, _ := oidcApp(t)
+	const callback = "/api/v1/admin/session/oidc/callback?error="
+	for range 30 {
+		oidcGet(t, app, callback+"server_error")
+	}
+	for code, want := range map[string]string{"server_error": "rate_limited", "access_denied": "cancelled"} {
+		if loc := oidcGet(t, app, callback+code).Header.Get("Location"); loc != "https://admin.example.test/login?sso="+want {
+			t.Errorf("error=%s over the limit Location = %q, want sso=%s", code, loc, want)
+		}
+	}
+}
+
+func TestOIDCSignInThenTwoFactorCode(t *testing.T) {
+	p := oidctest.New(t)
+	var store *auth.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		store = d.Auth
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Auth.ConfigureOIDC(auth.OIDCConfig{
+			Name: "Test IdP", IssuerURL: p.URL(), ClientID: p.ClientID, ClientSecret: "secret",
+			CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
+			AdminURL:    "https://admin.example.test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Auth.PutOIDCPolicy(t.Context(), auth.OIDCPolicy{LinkVerifiedEmail: true, DefaultRole: auth.RoleContributor}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	u, err := store.CreateUser(t.Context(), "ada@example.test", "Ada", auth.RoleEditor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrollment, err := store.StartTwoFactorEnrollment(t.Context(), u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET enabled = true WHERE user_id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := oidcGet(t, app, "/api/v1/admin/session/oidc/start")
+	binding := responseCookie(resp, auth.OIDCBindingCookieName)
+	authURL := resp.Header.Get("Location")
+	started, err := url.Parse(authURL)
+	if err != nil || binding == nil {
+		t.Fatalf("start = %d %q, binding %v", resp.StatusCode, authURL, binding)
+	}
+	p.Issue(authURL, "code", nil)
+	resp = oidcGet(t, app, "/api/v1/admin/session/oidc/callback?code=code&state="+url.QueryEscape(started.Query().Get("state")),
+		&http.Cookie{Name: auth.OIDCBindingCookieName, Value: binding.Value})
+	pending := responseCookie(resp, auth.SessionCookieName)
+	if loc := resp.Header.Get("Location"); loc != "https://admin.example.test/login?sso=two_factor" || pending == nil {
+		t.Fatalf("callback Location = %q, session cookie %v; want the code step with a pending session", loc, pending)
+	}
+	pendingCookie := &http.Cookie{Name: auth.SessionCookieName, Value: pending.Value}
+	if resp := oidcGet(t, app, "/api/v1/admin/session", pendingCookie); resp.StatusCode != fiber.StatusUnauthorized {
+		t.Fatalf("GET session before the code = %d, want 401", resp.StatusCode)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/session/two-factor",
+		strings.NewReader(`{"recovery_code":"`+enrollment.RecoveryCodes[0]+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.AddCookie(pendingCookie)
+	resp, err = app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := responseCookie(resp, auth.SessionCookieName)
+	if resp.StatusCode != fiber.StatusOK || verified == nil || verified.Value == pending.Value {
+		t.Fatalf("code step = %d, session cookie %v; want 200 and a new session", resp.StatusCode, verified)
+	}
+	if resp := oidcGet(t, app, "/api/v1/admin/session", &http.Cookie{Name: auth.SessionCookieName, Value: verified.Value}); resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("GET session after the code = %d, want 200", resp.StatusCode)
+	}
+}
+
 func TestOIDCPolicyWriteRefusesScopedTokens(t *testing.T) {
 	app, pool := newApp(t)
 	adminID := testdb.User(t, pool, "administrator")

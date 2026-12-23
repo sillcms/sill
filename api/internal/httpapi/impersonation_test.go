@@ -187,3 +187,80 @@ func TestImpersonationFlow(t *testing.T) {
 		t.Fatalf("editor login history grew from %d to %d (%v)", len(historyBefore), len(historyAfter), err)
 	}
 }
+
+// TestAccountWritesRefusedWhileImpersonating walks every registered write
+// route under the account prefixes, so a future route there is refused too
+// (https://github.com/sillcms/sill/issues/744). DELETE /session stays allowed:
+// signing out ends the impersonation.
+func TestAccountWritesRefusedWhileImpersonating(t *testing.T) {
+	// Two-factor and passkey account routes sit outside the authenticated
+	// group, so their own session resolution carries the refusal; enabling
+	// them here keeps them inside the sweep.
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true; d.TwoFactorEnabled = true })
+	personWithPassword(t, pool, "admin@example.test")
+	personWithPassword(t, pool, "editor@example.test")
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'admin@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	store := auth.NewStore(pool)
+	editor, err := store.UserByEmail(t.Context(), "editor@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminCookie := sessionCookie(t, login(t, app, "admin@example.test", sessionPassword)).Value
+	start := "/api/v1/admin/users/" + editor.ID.String() + "/impersonate"
+	if r := cookieRequest(t, app, http.MethodPost, start, adminCookie, true, `{"reason":"route sweep"}`); r.StatusCode != http.StatusCreated {
+		t.Fatalf("start = %d, want 201", r.StatusCode)
+	}
+
+	prefixes := []string{"/api/v1/admin/session", "/api/v1/admin/sessions", "/api/v1/admin/security", "/api/v1/admin/tokens", "/api/v1/admin/oauth/grants"}
+	sensitive := func(path string) bool {
+		for _, prefix := range prefixes {
+			if path == prefix || strings.HasPrefix(path, prefix+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	allowed := map[string]bool{
+		// Signing out ends the impersonation, so it stays possible.
+		"DELETE /api/v1/admin/session": true,
+		// The sign-in ceremonies write no account: anyone can offer a password
+		// or a passkey assertion, signed in or not, and the outcome is a new
+		// session for whoever the credentials belong to.
+		"POST /api/v1/admin/session":                true,
+		"POST /api/v1/admin/session/passkey/begin":  true,
+		"POST /api/v1/admin/session/passkey/finish": true,
+		// POST /api/v1/admin/session/two-factor is the second step of a pending
+		// sign-in: it resolves only the pending session in the cookie and completes
+		// that user's sign-in, never the verified impersonating session.
+		"POST /api/v1/admin/session/two-factor": true,
+	}
+	checked := 0
+	for _, route := range app.GetRoutes() {
+		switch route.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		default:
+			continue
+		}
+		if !sensitive(route.Path) || allowed[route.Method+" "+route.Path] {
+			continue
+		}
+		segs := strings.Split(route.Path, "/")
+		for i, seg := range segs {
+			if strings.HasPrefix(seg, ":") {
+				segs[i] = uuid.NewString()
+			}
+		}
+		path := strings.Join(segs, "/")
+		r := cookieRequest(t, app, route.Method, path, adminCookie, true, `{}`)
+		raw, _ := io.ReadAll(r.Body)
+		if r.StatusCode != http.StatusForbidden || !strings.Contains(string(raw), "not allowed while viewing as another user") {
+			t.Errorf("%s %s while viewing as = %d %s, want the viewing-as refusal", route.Method, route.Path, r.StatusCode, raw)
+		}
+		checked++
+	}
+	if checked < 15 {
+		t.Fatalf("checked %d account write routes, want at least 15; the sweep is not seeing the routes", checked)
+	}
+}

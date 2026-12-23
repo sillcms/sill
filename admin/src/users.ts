@@ -105,6 +105,13 @@ export function sendPasswordReset(id: string) {
   return api<void>(`/users/${id}/password-reset`, { method: 'POST' });
 }
 
+export function resetTwoFactor(id: string, password?: string) {
+  return api<void>(`/users/${id}/two-factor`, {
+    method: 'DELETE',
+    ...(password === undefined ? {} : { body: JSON.stringify({ password }) }),
+  });
+}
+
 export function deleteUser(id: string) {
   return api<void>(`/users/${id}`, { method: 'DELETE' });
 }

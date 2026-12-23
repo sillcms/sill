@@ -22,6 +22,10 @@ const (
 // extra Redis round trip to the request.
 type PurgeGate struct {
 	state atomic.Uint64
+	// publicAPI is the minimum for public API responses. It trails the main
+	// minimum after an address-only purge, which leaves them in place. The
+	// blocked bit in state covers it too.
+	publicAPI atomic.Uint64
 }
 
 // NewPurgeGate returns a gate that blocks every hit until the listener
@@ -75,6 +79,26 @@ func (g *PurgeGate) trust(generation uint64) {
 	}
 }
 
+// requirePublicAPI raises the minimum render generation of a public API hit.
+// Before trust opens a blocked gate, the caller raises this minimum as well.
+func (g *PurgeGate) requirePublicAPI(generation uint64) {
+	for {
+		current := g.publicAPI.Load()
+		if current >= generation || g.publicAPI.CompareAndSwap(current, generation) {
+			return
+		}
+	}
+}
+
+// minimumFor returns the minimum render generation of a hit tagged tags.
+func (g *PurgeGate) minimumFor(tags []string) uint64 {
+	minimum := g.minimum()
+	if minimum != purgeGateBlocked && len(tags) == 1 && tags[0] == publicAPITag {
+		return g.publicAPI.Load()
+	}
+	return minimum
+}
+
 func (g *PurgeGate) minimum() uint64 {
 	state := g.state.Load()
 	if state&purgeGateBlockedBit != 0 {
@@ -92,7 +116,7 @@ type generationGuardStore struct {
 
 func (s *generationGuardStore) Get(ctx context.Context, key string) (Entry, bool, error) {
 	entry, ok, err := s.Store.Get(ctx, key)
-	if ok && entry.Generation < s.gate.minimum() {
+	if ok && entry.Generation < s.gate.minimumFor(entry.Tags) {
 		entry.Purged = true
 		entry.Tags = nil
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -505,7 +506,7 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 	switch {
-	case f.Type != "" && f.Type != "post" && f.Type != "page":
+	case f.Type != "" && !ValidType(f.Type):
 		return ValidationError{Msg: "type must be post or page", Field: "type"}
 	case f.Status != "" && !ValidStatus(f.Status):
 		return ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
@@ -628,6 +629,9 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err != nil {
 			return Entry{}, err
 		}
+		if err := checkAddressFreeTx(ctx, tx, id, group, in); err != nil {
+			return Entry{}, err
+		}
 		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, created_by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING `+EntryCols,
 			id, in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
@@ -707,6 +711,11 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if err := checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
+		if movesTo(before, in) {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in); err != nil {
+				return Entry{}, err
+			}
+		}
 		if err := checkReassign(before, in, editor); err != nil {
 			return Entry{}, err
 		}
@@ -750,6 +759,11 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 }
 
 var statuses = map[string]bool{"draft": true, "scheduled": true, "published": true, "private": true, "trash": true}
+
+// ValidType reports whether typ is one an entry can have.
+func ValidType(typ string) bool {
+	return typ == "post" || typ == "page"
+}
 
 // ValidStatus reports whether status is one an entry can have.
 func ValidStatus(status string) bool {
@@ -877,13 +891,14 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 	})
 }
 
-// Delete removes an entry. A nil user is an internal caller and skips the
-// permission check.
+// Delete removes an entry. One that is due to go live, by itself or in a
+// release, needs the right to publish it. A nil user is an internal caller and
+// skips the permission check.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
-	allowed := func(before Entry) bool {
-		return u == nil || auth.CanDeleteEntry(u, before.AuthorID, before.Status)
-	}
-	_, err := s.write(ctx, id, u, true, allowed, false, func(tx pgx.Tx) (Entry, error) {
+	_, err := s.write(ctx, id, u, true, nil, false, func(tx pgx.Tx) (Entry, error) {
+		if err := checkDeleteTx(ctx, tx, id, u); err != nil {
+			return Entry{}, err
+		}
 		return ScanEntry(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+EntryCols, id))
 	})
 	return err
@@ -898,7 +913,7 @@ func mayPublish(u *auth.User) func(before Entry) bool {
 // write runs a change in a transaction and, when the entry was or now is
 // public, records the change and queues a deploy in that same transaction.
 // allowed, when set, is checked against the locked row, because what a caller
-// read earlier can be stale; a save calls CheckSaveTx in fn. manageRedirects lets a
+// read earlier can be stale; a save or delete makes its own check in fn. manageRedirects lets a
 // move replace redirects the entry did not create. editor, nil for a change
 // without a user, is recorded on translations a source change flags.
 func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
@@ -1160,7 +1175,7 @@ func (in *Input) Validate() error {
 
 func (in *Input) validate() error {
 	switch {
-	case in.Type != "post" && in.Type != "page":
+	case !ValidType(in.Type):
 		return ValidationError{Msg: "type must be post or page", Field: "type"}
 	case !slugRe.MatchString(in.Slug) || len(in.Slug) > 200:
 		return ValidationError{Msg: "slug must be lowercase letters, digits and single dashes", Field: "slug"}
@@ -1211,23 +1226,62 @@ func (in *Input) validate() error {
 			return err
 		}
 	}
-	// encoding/json readers match struct fields case-insensitively, so a
-	// differently cased spelling of a known key is still that key to them.
-	for _, key := range []string{"title", "description", "robots", "canonical", "og_image"} {
+	for _, key := range seoTextKeys {
 		for seoKey, v := range seo {
 			if !strings.EqualFold(seoKey, key) {
 				continue
 			}
-			str, ok := v.(string)
-			if !ok {
-				return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
-			}
-			if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
-				return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+			if err := checkSEOText(key, v); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
+}
+
+// seoTextKeys are the known text fields of a seo object. encoding/json readers
+// match struct fields case-insensitively, so a differently cased spelling of a
+// known key is still that key to them: compare with strings.EqualFold.
+var seoTextKeys = []string{"title", "description", "robots", "canonical", "og_image"}
+
+func checkSEOText(key string, v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
+	}
+	if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
+		return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+	}
+	return nil
+}
+
+// CheckedSEO returns a stored seo object without the text fields a save would
+// refuse today, for a reader of entries stored before that check. An object
+// that passes comes back unchanged, and anything but an object as {}. The
+// fields that stay keep their stored value, large numbers included.
+func CheckedSEO(stored json.RawMessage) json.RawMessage {
+	var seo map[string]json.RawMessage
+	if err := json.Unmarshal(stored, &seo); err != nil {
+		return json.RawMessage(`{}`)
+	}
+	before := len(seo)
+	for _, key := range seoTextKeys {
+		maps.DeleteFunc(seo, func(seoKey string, raw json.RawMessage) bool {
+			if !strings.EqualFold(seoKey, key) {
+				return false
+			}
+			var v any
+			return json.Unmarshal(raw, &v) != nil || checkSEOText(key, v) != nil
+		})
+	}
+	if len(seo) == before {
+		return stored
+	}
+	out, err := json.Marshal(seo)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return out
 }
 
 // AIUsageError is a malformed seo.ai_usage. It answers 400, as a malformed

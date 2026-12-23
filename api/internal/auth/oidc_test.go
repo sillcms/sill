@@ -553,3 +553,125 @@ func TestOIDCInviteStateWithoutTheTokenHashIsRefused(t *testing.T) {
 		t.Fatalf("invite state without a hash err = %v, want ErrOIDCState", err)
 	}
 }
+
+// Only Google defines hd, so another provider may send anything under that name.
+func TestOIDCHostedDomainClaimOfAnotherTypeStillSignsIn(t *testing.T) {
+	p := oidctest.New(t)
+	for name, hd := range map[string]any{
+		"boolean": true,
+		"number":  7,
+		"list":    []string{"corp.example"},
+		"object":  map[string]any{"id": "corp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, _ := oidcTestStore(t, p, OIDCPolicy{})
+			state, start := startOIDC(t, store, "/")
+			p.Issue(start.URL, "code-"+name, map[string]any{"hd": hd})
+			if _, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-"+name, LoginMetadata{}); err != nil {
+				t.Fatalf("sign-in with hd = %v: %v", hd, err)
+			}
+		})
+	}
+}
+
+// Google vouches for an address outside Gmail only when the token carries the
+// hosted domain, so an allowed domain must not admit a personal Google account
+// that was registered with a work address.
+func TestOIDCGoogleAllowedDomainNeedsHostedDomain(t *testing.T) {
+	const google = "https://accounts.google.com"
+	const googleHostOnly = "accounts.google.com"
+	p := oidctest.New(t)
+	for _, tc := range []struct {
+		name, issuer, email string
+		hd                  any
+		domains             []string
+		want                string
+	}{
+		{"personal account with a work address", google, "ada@corp.example", "", []string{"corp.example"}, OIDCRefusedDomain},
+		{"no hosted domain claim", google, "ada@corp.example", nil, []string{"corp.example"}, OIDCRefusedDomain},
+		{"hosted domain that is not a string", google, "ada@corp.example", true, []string{"corp.example"}, OIDCRefusedDomain},
+		{"workspace account", google, "ada@corp.example", "corp.example", []string{"corp.example"}, ""},
+		{"personal account on the host-only issuer", googleHostOnly, "ada@corp.example", "", []string{"corp.example"}, OIDCRefusedDomain},
+		{"workspace account on the host-only issuer", googleHostOnly, "ada@corp.example", "corp.example", []string{"corp.example"}, ""},
+		{"workspace account on a secondary domain", google, "ada@corp.example", "parent.example", []string{"corp.example"}, ""},
+		{"hosted domain allowed but email domain not", google, "ada@other.example", "corp.example", []string{"corp.example"}, OIDCRefusedDomain},
+		{"gmail address", google, "ada@gmail.com", "", []string{"gmail.com"}, ""},
+		{"no domain rule", google, "ada@corp.example", "", nil, ""},
+		{"another provider", "https://id.example", "ada@corp.example", "", []string{"corp.example"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, _ := oidcTestStore(t, p, OIDCPolicy{AllowedDomains: tc.domains})
+			id := oidcIdentity{issuer: tc.issuer, subject: "subject-1", email: tc.email,
+				claims: oidcClaims{Email: tc.email, EmailVerified: true, Name: "Ada", HostedDomain: tc.hd}}
+			_, err := store.signInWithOIDC(t.Context(), store.oidc, id, nil, nil, LoginMetadata{})
+			if got := refusalReason(err); got != tc.want || tc.want == "" && err != nil {
+				t.Fatalf("refusal = %q (err %v), want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestOIDCNeverLinksAnAdministratorByEmail(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{LinkVerifiedEmail: true})
+	u, err := store.CreateUser(t.Context(), "ada@example.test", "Ada", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(code string) error {
+		t.Helper()
+		state, start := startOIDC(t, store, "/")
+		p.Issue(start.URL, code, nil)
+		_, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, code, LoginMetadata{})
+		return err
+	}
+	if err := signIn("code-1"); refusalReason(err) != OIDCRefusedNotLinked {
+		t.Fatalf("administrator link err = %v, want refusal %q", err, OIDCRefusedNotLinked)
+	}
+	if _, identities, sessions, managed := oidcCounts(t, pool); identities != 0 || sessions != 0 || managed != 0 {
+		t.Fatalf("identities, sessions, managed = %d, %d, %d; want none", identities, sessions, managed)
+	}
+
+	// An identity connected before the promotion keeps working, so nobody who
+	// signs in only with the provider is locked out.
+	if _, err := store.CreateUser(t.Context(), "root@example.test", "Root", RoleAdministrator); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateUserRole(t.Context(), u.ID, RoleEditor); err != nil {
+		t.Fatal(err)
+	}
+	if err := signIn("code-2"); err != nil {
+		t.Fatalf("editor link: %v", err)
+	}
+	if _, err := store.UpdateUserRole(t.Context(), u.ID, RoleAdministrator); err != nil {
+		t.Fatal(err)
+	}
+	if err := signIn("code-3"); err != nil {
+		t.Fatalf("connected administrator: %v", err)
+	}
+}
+
+func TestPasswordResetLetsAProviderUserChangeTheirEmail(t *testing.T) {
+	p := oidctest.New(t)
+	store, _ := oidcTestStore(t, p, OIDCPolicy{})
+	state, start := startOIDC(t, store, "/")
+	p.Issue(start.URL, "code", nil)
+	res, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code", LoginMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := store.CreateResetToken(t.Context(), res.User.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ResetPassword(t.Context(), token, "correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := store.Profile(t.Context(), res.User.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.EmailManagedBy != nil {
+		t.Fatalf("email_managed_by = %q after the reset removed the identity, want none", *profile.EmailManagedBy)
+	}
+}

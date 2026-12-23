@@ -123,7 +123,7 @@ func TestPublishValidationIsAtomic(t *testing.T) {
 	}
 
 	f.notify.Reset()
-	_, err = f.store.Publish(t.Context(), release.ID, f.editor)
+	_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
 	var conflict content.PublishConflictError
 	if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "Trashed") {
 		t.Fatalf("publish error = %v, want a conflict naming the trashed entry", err)
@@ -170,7 +170,7 @@ func TestApprovalIsPartOfReadiness(t *testing.T) {
 	if release.Entries[0].Ready {
 		t.Fatalf("unapproved entry = %+v, want ready false", release.Entries[0])
 	}
-	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+	if _, err := f.store.Publish(t.Context(), release.ID, nil, f.editor); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("publish error = %v, want conflict", err)
 	}
 }
@@ -360,7 +360,7 @@ func TestTermChangeAfterPinIsStale(t *testing.T) {
 	if !detail.Entries[0].ChangedSincePin {
 		t.Fatalf("entry after a term change = %+v, want changed_since_pin true", detail.Entries[0])
 	}
-	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+	if _, err := f.store.Publish(t.Context(), release.ID, nil, f.editor); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("publish with terms changed since the pin error = %v, want conflict", err)
 	}
 	after, err := f.content.Get(t.Context(), entry.ID)
@@ -436,7 +436,7 @@ func TestPublishReportsAnAddressConflictBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = f.store.Publish(t.Context(), release.ID, f.editor)
+	_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
 	var conflict content.PublishConflictError
 	if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "Live page") || !strings.Contains(err.Error(), "conflicts with existing content") {
 		t.Fatalf("publish error = %v, want a conflict naming the page", err)
@@ -514,7 +514,7 @@ func TestSkipFailedIsOnlyForAFailedRelease(t *testing.T) {
 			f.trash(t, blocked.ID)
 			f.notify.Reset()
 
-			if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+			if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, nil, f.editor); !errors.Is(err, db.ErrConflict) {
 				t.Fatalf("skip-failed publish of %s release error = %v, want conflict", name, err)
 			}
 			f.requireEntryStatus(t, ready.ID, "draft")
@@ -564,7 +564,7 @@ func TestSkipFailedChecksPermissionForEveryPinBeforeSkipping(t *testing.T) {
 	}
 	f.notify.Reset()
 
-	if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, author); !errors.Is(err, content.ErrForbidden) {
+	if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, nil, author); !errors.Is(err, content.ErrForbidden) {
 		t.Fatalf("author skip-failed publish error = %v, want forbidden", err)
 	}
 	f.requireEntryStatus(t, own.ID, "draft")

@@ -5,110 +5,160 @@ import (
 	"encoding/binary"
 )
 
-// checkAVIF reads every image spatial extent (ispe) property of an AVIF file.
-// Decoders size their buffers from these, and a grid image or auxiliary image
-// carries its own, so each one must be within the limits.
-func checkAVIF(data []byte) error {
-	meta, ok := isoChild(data, "meta")
-	if !ok || len(meta) < 4 {
-		return ValidationError{Msg: "invalid image", Field: "file"}
+var (
+	errInvalidAVIF  = ValidationError{Msg: "invalid image", Field: "file"}
+	errAVIFMetadata = ValidationError{Msg: "AVIF files with embedded metadata are not supported", Field: "file"}
+)
+
+// cleanAVIF returns the file with its padding zeroed, or an error unless it
+// holds nothing but a still image. Other parts are refused instead of removed:
+// the file addresses its image data by position, so nothing in it can move.
+func cleanAVIF(data []byte) ([]byte, error) {
+	out := bytes.Clone(data)
+	c := avifCleaner{seen: map[string]bool{}}
+	if err := c.boxes(out, "", true); err != nil {
+		return nil, err
 	}
-	if has, malformed := avifHasMetadata(meta[4:]); malformed {
-		return ValidationError{Msg: "invalid image", Field: "file"}
-	} else if has {
-		return ValidationError{Msg: "AVIF files with embedded metadata are not supported", Field: "file"}
+	if !c.seen["iinf"] || !c.sized {
+		return nil, errInvalidAVIF
 	}
-	iprp, ok := isoChild(meta[4:], "iprp")
-	if !ok {
-		return ValidationError{Msg: "invalid image", Field: "file"}
-	}
-	ipco, ok := isoChild(iprp, "ipco")
-	if !ok {
-		return ValidationError{Msg: "invalid image", Field: "file"}
-	}
-	found := false
-	for kind, payload := range isoBoxes(ipco) {
-		if kind != "ispe" {
+	return out, nil
+}
+
+// avifBoxes lists the boxes a still image needs, by the box that holds them. A
+// true value marks one that may appear once.
+var avifBoxes = map[string]map[string]bool{
+	"": {"ftyp": true, "meta": true, "mdat": false},
+	"meta": {"hdlr": true, "pitm": true, "iloc": true, "iinf": true, "iref": true, "iprp": true,
+		"idat": true, "dinf": true, "grpl": true},
+	"iprp": {"ipco": true, "ipma": false},
+	"ipco": {"ispe": false, "pixi": false, "pasp": false, "av1C": false, "colr": false, "irot": false,
+		"imir": false, "clap": false, "auxC": false, "a1op": false, "a1lx": false, "lsel": false,
+		"clli": false, "mdcv": false, "cclv": false, "amve": false, "reve": false, "ndwt": false, "rloc": false},
+	"dinf": {},
+	"iref": {"dimg": false, "auxl": false},
+	"grpl": {},
+}
+
+type avifCleaner struct {
+	// seen holds the boxes met so far that may appear once.
+	seen map[string]bool
+	// sized is set once the size of an image was read.
+	sized bool
+}
+
+// boxes checks the boxes in data, which parent holds, and zeroes the content of
+// free space among them. Only the last box of the file may have the size 0, which
+// means up to the end.
+func (c *avifCleaner) boxes(data []byte, parent string, topLevel bool) error {
+	for len(data) > 0 {
+		kind, payload, rest, ok := nextISOBox(data)
+		if !ok || !topLevel && binary.BigEndian.Uint32(data) == 0 {
+			return errInvalidAVIF
+		}
+		data = rest
+		if kind == "free" || kind == "skip" {
+			clear(payload)
 			continue
 		}
-		if len(payload) < 12 {
-			return ValidationError{Msg: "invalid image", Field: "file"}
+		once, known := avifBoxes[parent][kind]
+		if !known {
+			return errAVIFMetadata
 		}
-		width := binary.BigEndian.Uint32(payload[4:8])
-		height := binary.BigEndian.Uint32(payload[8:12])
-		if width < 1 || height < 1 {
-			return ValidationError{Msg: "invalid image", Field: "file"}
+		if once {
+			if c.seen[kind] {
+				return errInvalidAVIF
+			}
+			c.seen[kind] = true
 		}
-		if tooLarge(int(width), int(height)) {
-			return ValidationError{Msg: "image dimensions are too large", Field: "file"}
+		var err error
+		switch kind {
+		case "meta":
+			if len(payload) < 4 {
+				return errInvalidAVIF
+			}
+			err = c.boxes(payload[4:], kind, false)
+		case "iprp", "ipco", "dinf", "grpl":
+			err = c.boxes(payload, kind, false)
+		case "iref":
+			if len(payload) < 4 {
+				return errInvalidAVIF
+			}
+			err = c.boxes(payload[4:], kind, false)
+		case "iinf":
+			err = checkAVIFItems(payload)
+		case "ispe":
+			c.sized = true
+			err = checkAVIFSize(payload)
 		}
-		found = true
-	}
-	if !found {
-		return ValidationError{Msg: "invalid image", Field: "file"}
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// avifHasMetadata reports whether an item information box declares embedded
-// metadata. Exif is a typed item; XMP and other out-of-band data are MIME
-// items, so every MIME item is refused rather than trying to judge its bytes.
-// A damaged box is malformed, because the entries after it cannot be read, and
-// so is a file without exactly one item table.
-func avifHasMetadata(children []byte) (has bool, malformed bool) {
-	boxes, ok := wholeISOBoxes(children)
-	if !ok {
-		return false, true
+// checkAVIFSize checks an image spatial extent. Decoders size their buffers from
+// these, and a grid image or auxiliary image carries its own, so each one must be
+// within the limits.
+func checkAVIFSize(payload []byte) error {
+	if len(payload) != 12 {
+		return errInvalidAVIF
 	}
-	tables := 0
-	for _, box := range boxes {
-		if box.kind != "iinf" {
-			continue
-		}
-		tables++
-		tableHas, malformed := iinfHasMetadata(box.payload)
-		if malformed {
-			return false, true
-		}
-		has = has || tableHas
+	width, height := binary.BigEndian.Uint32(payload[4:8]), binary.BigEndian.Uint32(payload[8:12])
+	if width < 1 || height < 1 {
+		return errInvalidAVIF
 	}
-	return has, tables != 1
+	if tooLarge(int(width), int(height)) {
+		return ValidationError{Msg: "image dimensions are too large", Field: "file"}
+	}
+	return nil
 }
 
-func iinfHasMetadata(data []byte) (has bool, malformed bool) {
+// checkAVIFItems checks the item information box: the declared count must be
+// the entries it holds, and each must describe a part of the image.
+func checkAVIFItems(data []byte) error {
 	if len(data) < 4 {
-		return false, true
+		return errInvalidAVIF
 	}
 	version, data := data[0], data[4:]
-	var count uint32
+	var count uint64
 	switch {
 	case version == 0 && len(data) >= 2:
-		count, data = uint32(binary.BigEndian.Uint16(data)), data[2:]
+		count, data = uint64(binary.BigEndian.Uint16(data)), data[2:]
 	case version == 1 && len(data) >= 4:
-		count, data = binary.BigEndian.Uint32(data), data[4:]
+		count, data = uint64(binary.BigEndian.Uint32(data)), data[4:]
 	default:
-		return false, true
+		return errInvalidAVIF
 	}
-	entries, ok := wholeISOBoxes(data)
-	if !ok || uint64(len(entries)) != uint64(count) {
-		return false, true
-	}
-	for _, entry := range entries {
-		if entry.kind != "infe" {
-			return false, true
+	metadata := false
+	for len(data) > 0 {
+		kind, payload, rest, ok := nextISOBox(data)
+		if !ok || binary.BigEndian.Uint32(data) == 0 || kind != "infe" || count == 0 {
+			return errInvalidAVIF
 		}
-		entryHas, entryMalformed := infeHasMetadata(entry.payload)
-		if entryMalformed {
-			return false, true
+		isImage, ok := avifImageItem(payload)
+		if !ok {
+			return errInvalidAVIF
 		}
-		has = has || entryHas
+		metadata = metadata || !isImage
+		data = rest
+		count--
 	}
-	return has, false
+	if count != 0 {
+		return errInvalidAVIF
+	}
+	if metadata {
+		return errAVIFMetadata
+	}
+	return nil
 }
 
-func infeHasMetadata(data []byte) (has bool, malformed bool) {
+// avifImageItem reports whether an item information entry describes a part of
+// the image rather than data that travels with it. ok is false for a damaged one.
+func avifImageItem(data []byte) (isImage, ok bool) {
 	if len(data) < 4 {
-		return false, true
+		return false, false
 	}
 	pos := 4
 	switch data[0] {
@@ -117,67 +167,26 @@ func infeHasMetadata(data []byte) (has bool, malformed bool) {
 	case 3:
 		pos += 4
 	default:
-		return false, true
+		return false, false
 	}
 	pos += 2
 	if len(data) < pos+4 {
-		return false, true
+		return false, false
 	}
-	itemType := string(data[pos : pos+4])
-	// The item name follows the type, then a content type for a MIME item or a
-	// URI type for a URI item. Each ends in a zero byte.
-	texts := 1
-	if itemType == "mime" || itemType == "uri " {
-		texts = 2
+	itemType, texts := string(data[pos:pos+4]), data[pos+4:]
+	_, after, ended := bytes.Cut(texts, []byte{0})
+	if !ended {
+		return false, false
 	}
-	if bytes.Count(data[pos+4:], []byte{0}) < texts {
-		return false, true
+	switch itemType {
+	case "av01", "grid", "iden", "iovl", "tmap":
+		// Nothing but padding may follow the item name.
+		return len(bytes.Trim(after, "\x00")) == 0, true
+	case "mime", "uri ":
+		// A second text names the content type or the URI type.
+		return false, bytes.IndexByte(after, 0) >= 0
 	}
-	return itemType == "Exif" || itemType == "mime", false
-}
-
-type isoBoxData struct {
-	kind    string
-	payload []byte
-}
-
-// wholeISOBoxes returns the boxes nested in data, or false when data is not
-// made up entirely of whole boxes. A size of 0 (to the end of the file) is
-// only valid for a top-level box, so it is refused too.
-func wholeISOBoxes(data []byte) ([]isoBoxData, bool) {
-	var boxes []isoBoxData
-	for len(data) > 0 {
-		kind, payload, rest, ok := nextISOBox(data)
-		if !ok || binary.BigEndian.Uint32(data) == 0 {
-			return nil, false
-		}
-		boxes = append(boxes, isoBoxData{kind, payload})
-		data = rest
-	}
-	return boxes, true
-}
-
-func isoChild(data []byte, want string) ([]byte, bool) {
-	for kind, payload := range isoBoxes(data) {
-		if kind == want {
-			return payload, true
-		}
-	}
-	return nil, false
-}
-
-// isoBoxes yields the type and payload of each ISO BMFF box in data, stopping
-// at the first malformed box.
-func isoBoxes(data []byte) func(func(string, []byte) bool) {
-	return func(yield func(string, []byte) bool) {
-		for {
-			kind, payload, rest, ok := nextISOBox(data)
-			if !ok || !yield(kind, payload) {
-				return
-			}
-			data = rest
-		}
-	}
+	return false, true
 }
 
 // nextISOBox splits the first ISO BMFF box off data. It returns false when

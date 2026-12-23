@@ -14,12 +14,13 @@ const (
 	ReasonBuildFailed   = "The site build failed."
 	ReasonBuildTimedOut = "The site build took longer than the build timeout."
 	ReasonHookFailed    = "The deploy hook failed."
+	ReasonHookDisabled  = "The deploy hook was turned off before it ran."
 	ReasonCDNFailed     = "The CDN purge failed."
 	ReasonOther         = "The deploy failed; the server log has the details."
 )
 
 // BuildError is a static build that ran and failed. Page is the page path the
-// build was rendering, or empty when the output named none that passes
+// build was rendering, or empty when the build report named none that passes
 // safePagePath.
 type BuildError struct {
 	TimedOut bool

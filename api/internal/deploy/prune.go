@@ -17,8 +17,10 @@ import (
 // leaves. Pruning older rows cannot make a cached page fresh again: an instance
 // reads the table only when it reconciles (at startup, after a LISTEN reconnect
 // or a Redis failure), and reconciling opens its purge gate at the newest
-// generation, so every page rendered before that counts as purged anyway. The
-// newest rows stay so that generation, and the shared store's, does not move
+// generation, so every page rendered before that counts as purged anyway. For
+// public API responses the gate opens at the newest row of a content tag or,
+// when none is left in a table of at least this many rows, at the oldest row
+// kept, which no pruned row is newer than. The newest rows stay so that generation, and the shared store's, does not move
 // back. Running instances get each purge from its notification, not the table.
 const PurgeGenerationsKept = 1000
 

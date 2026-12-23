@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/testdb"
@@ -394,5 +395,111 @@ func TestLegacySealedTOTPSecretFailsUntilResealed(t *testing.T) {
 	}
 	if _, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, nextCode(t, secret), false, LoginMetadata{}); err != nil {
 		t.Fatalf("code after re-seal: %v", err)
+	}
+}
+
+func enrolledUser(t *testing.T, pool *pgxpool.Pool, store *Store, email string, role Role) (User, TwoFactorEnrollment) {
+	t.Helper()
+	u := userWithTestPassword(t, pool, store, email, role)
+	enrollment, err := store.StartTwoFactorEnrollment(t.Context(), u.ID)
+	if err != nil {
+		t.Fatalf("start enrollment: %v", err)
+	}
+	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
+		t.Fatalf("complete enrollment: %v", err)
+	}
+	return u, enrollment
+}
+
+func storeCiphertext(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, ciphertext string) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET secret_ciphertext = $2 WHERE user_id = $1`, userID, ciphertext); err != nil {
+		t.Fatalf("store ciphertext: %v", err)
+	}
+}
+
+func TestUnreadableTwoFactorResetThenEnrollAndSignIn(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	ctx := t.Context()
+	if _, err := store.PutTwoFactorPolicy(ctx, []Role{RoleEditor}); err != nil {
+		t.Fatalf("put policy: %v", err)
+	}
+	u, enrollment := enrolledUser(t, pool, store, "unreadable@example.test", RoleEditor)
+	unreadable := func() bool {
+		t.Helper()
+		list, _, err := store.ListDirectory(ctx, UserFilter{Limit: 50})
+		if err != nil || len(list) != 1 {
+			t.Fatalf("directory = %+v, %v; want one user", list, err)
+		}
+		return list[0].TwoFactorUnreadable
+	}
+
+	if err := store.ResetUnreadableTwoFactor(ctx, u.ID); !errors.Is(err, ErrTwoFactorReadable) || unreadable() {
+		t.Fatalf("reset of a working setup err = %v, unreadable = %v; want ErrTwoFactorReadable, false", err, unreadable())
+	}
+	storeCiphertext(t, pool, u.ID, sealWithLegacyKey(t, "test-only two-factor key", enrollmentSecret(t, enrollment)))
+	if err := store.ResetUnreadableTwoFactor(ctx, u.ID); !errors.Is(err, ErrTwoFactorReadable) || unreadable() {
+		t.Fatalf("reset of a legacy-sealed setup err = %v, unreadable = %v; want ErrTwoFactorReadable, false", err, unreadable())
+	}
+
+	storeCiphertext(t, pool, u.ID, sealWithLegacyKey(t, "a key this server never had", enrollmentSecret(t, enrollment)))
+	if _, err := store.StartTwoFactorEnrollment(ctx, u.ID); !errors.Is(err, ErrTwoFactorAlreadyOn) {
+		t.Fatalf("enroll over an unreadable setup err = %v, want ErrTwoFactorAlreadyOn", err)
+	}
+	if !unreadable() {
+		t.Fatal("the directory does not mark the unreadable setup")
+	}
+	if err := store.ResetUnreadableTwoFactor(ctx, u.ID); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if err := store.ResetUnreadableTwoFactor(ctx, u.ID); !errors.Is(err, ErrTwoFactorNotEnabled) {
+		t.Fatalf("second reset err = %v, want ErrTwoFactorNotEnabled", err)
+	}
+
+	pending, err := store.Login(ctx, u.Email, "correct horse battery", LoginMetadata{})
+	if err != nil || pending.SecondFactor != SecondFactorEnrollment {
+		t.Fatalf("login after reset = %+v, %v; want pending enrollment", pending, err)
+	}
+	again, err := store.StartTwoFactorEnrollment(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("enroll again: %v", err)
+	}
+	secret := enrollmentSecret(t, again)
+	if _, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, currentCode(t, secret), false, LoginMetadata{}); err != nil {
+		t.Fatalf("finish enrollment sign-in: %v", err)
+	}
+	pending, err = store.Login(ctx, u.Email, "correct horse battery", LoginMetadata{})
+	if err != nil || pending.SecondFactor != SecondFactorVerification {
+		t.Fatalf("next login = %+v, %v; want pending verification", pending, err)
+	}
+	done, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, nextCode(t, secret), false, LoginMetadata{})
+	if err != nil {
+		t.Fatalf("sign in with the new authenticator: %v", err)
+	}
+	if _, _, err := store.ResolveSession(ctx, done.SessionToken); err != nil {
+		t.Fatalf("session after the new sign-in: %v", err)
+	}
+}
+
+func TestRecoveryCodeWorksForALegacySealedSecret(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	ctx := t.Context()
+	u, enrollment := enrolledUser(t, pool, store, "legacy-recovery@example.test", RoleEditor)
+	storeCiphertext(t, pool, u.ID, sealWithLegacyKey(t, "test-only two-factor key", enrollmentSecret(t, enrollment)))
+
+	pending, err := store.Login(ctx, u.Email, "correct horse battery", LoginMetadata{})
+	if err != nil {
+		t.Fatalf("login first step: %v", err)
+	}
+	done, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, enrollment.RecoveryCodes[0], true, LoginMetadata{})
+	if err != nil {
+		t.Fatalf("recovery code: %v", err)
+	}
+	if _, _, err := store.ResolveSession(ctx, done.SessionToken); err != nil {
+		t.Fatalf("session after the recovery code: %v", err)
 	}
 }

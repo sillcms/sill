@@ -28,6 +28,9 @@ type DirectoryUser struct {
 	// LastActiveAt is the later of the newest session activity and the newest
 	// successful sign-in, so signing out does not erase it.
 	LastActiveAt *time.Time `json:"last_active_at"`
+	// TwoFactorUnreadable means no configured key opens the user's two-step
+	// verification secret, so their codes fail until it is reset.
+	TwoFactorUnreadable bool `json:"two_factor_unreadable"`
 }
 
 // Person is the part of a user that anyone signed in to the admin may see,
@@ -74,22 +77,25 @@ func (f UserFilter) validate() (pattern string, err error) {
 const directoryCols = `u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish, u.deactivated_at,
 	GREATEST(
 		(SELECT max(s.last_seen_at) FROM admin_sessions s WHERE s.user_id = u.id),
-		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success))`
+		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success)),
+	(SELECT t.secret_ciphertext FROM user_totp t WHERE t.user_id = u.id AND t.enabled)`
 
 const directoryWhere = `($1 = '' OR u.name ILIKE $1 OR u.email ILIKE $1)
 	AND ($2 = '' OR u.role = $2)
 	AND ($3 = '' OR ($3 = 'active') = (u.deactivated_at IS NULL))`
 
-func scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
+func (s *Store) scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
 	var d DirectoryUser
 	var role string
+	var sealed *string
 	err := row.Scan(&d.ID, &d.Email, &d.Name, &role, &d.CreatedAt, &d.UpdatedAt, &d.PublishingWithdrawn,
-		&d.DeactivatedAt, &d.LastActiveAt)
+		&d.DeactivatedAt, &d.LastActiveAt, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DirectoryUser{}, ErrNotFound
 	}
 	d.Role = Role(role)
 	d.CanPublish = d.Has(CapEntriesPublishOwn)
+	d.TwoFactorUnreadable = sealed != nil && s.totpCipher != nil && !s.totpCipher.opens(*sealed)
 	return d, err
 }
 
@@ -110,7 +116,7 @@ func (s *Store) ListDirectory(ctx context.Context, f UserFilter) ([]DirectoryUse
 	if err != nil {
 		return nil, 0, err
 	}
-	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DirectoryUser, error) { return scanDirectoryUser(row) })
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DirectoryUser, error) { return s.scanDirectoryUser(row) })
 	if err != nil {
 		return nil, 0, err
 	}
@@ -159,7 +165,7 @@ func (s *Store) UpdateUser(ctx context.Context, id uuid.UUID, in UserChange) (Di
 		if _, err := updateUserTx(ctx, tx, id, in); err != nil {
 			return DirectoryUser{}, err
 		}
-		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
 	})
 }
 
@@ -168,6 +174,11 @@ func (s *Store) UpdateUser(ctx context.Context, id uuid.UUID, in UserChange) (Di
 func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (User, error) {
 	if in.Role != nil && !in.Role.Valid() {
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
+	}
+	if in.Role != nil && *in.Role == RoleAdministrator {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+promotionLockKey+`)`, id); err != nil {
+			return User{}, err
+		}
 	}
 	work, err := lockScheduledWorkTx(ctx, tx, id, false)
 	if err != nil {
@@ -231,13 +242,44 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	return u, nil
 }
 
+// promotionLockKey is the advisory lock on becoming an administrator, for user
+// $1. DeactivateUser holds it over both of its transactions, so the user has one
+// answer to "administrator?" in both. It is taken before any row lock.
+const promotionLockKey = `hashtextextended('user_promotion:' || $1::text, 0)`
+
+// deactivateLockTimeout bounds how long DeactivateUser waits for each lock.
+const deactivateLockTimeout = 5 * time.Second
+
+// errUserBusy reports a deactivation that gave up waiting for a lock.
+var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again")
+
+func limitDeactivateWaitTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, deactivateLockTimeout.String())
+	return err
+}
+
 // DeactivateUser stops a user from signing in and ends every session, API
-// token and OAuth grant they hold and any pending email change, in one
-// transaction. Their entries, media
+// token and OAuth grant they hold and any pending email change. It is a
+// conflict, with the user still active, when another write keeps their account,
+// a session or token of theirs, or their scheduled work locked. Their entries, media
 // and other work stay; what they scheduled, or wrote and could publish, no longer
 // goes live by itself, as when a user loses publishing. The last active administrator cannot be deactivated.
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return DirectoryUser{}, err
+	}
+	// The end of the session drops the lock that endAccess leaves held.
+	defer db.CloseSession(conn)
+	if err := endAccess(ctx, conn, id); db.IsLockTimeout(err) {
+		return DirectoryUser{}, errUserBusy
+	} else if err != nil {
+		return DirectoryUser{}, err
+	}
+	u, err := db.InTx(ctx, conn, func(tx pgx.Tx) (DirectoryUser, error) {
+		if err := limitDeactivateWaitTx(ctx, tx); err != nil {
+			return DirectoryUser{}, err
+		}
 		work, err := lockScheduledWorkTx(ctx, tx, id, false)
 		if err != nil {
 			return DirectoryUser{}, err
@@ -245,7 +287,7 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err := keepAnAdministrator(ctx, tx, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		// FOR UPDATE conflicts with the share lock a sign-in takes before it
+		// The lock conflicts with the share lock a sign-in takes before it
 		// inserts a session (insertLoginSession), so no session can appear after
 		// the deletes below.
 		was, err := lockUserTx(ctx, tx, id)
@@ -276,7 +318,34 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err := work.stopTx(ctx, tx, was, nil); err != nil {
 			return DirectoryUser{}, err
 		}
-		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+	})
+	if db.IsLockTimeout(err) {
+		return DirectoryUser{}, errUserBusy
+	}
+	return u, err
+}
+
+// endAccess ends the sessions and tokens of a user about to be deactivated, in a
+// transaction of its own that waits for no user lock. Requests that keep the
+// user's row locked then stop, so the deactivation that follows gets its turn. It
+// leaves administrators alone: which of them may go is decided under the lock of
+// keepAnAdministrator, and their access ends in the transaction that holds it.
+// conn keeps the lock of promotionLockKey after endAccess returns.
+func endAccess(ctx context.Context, conn *pgxpool.Conn, id uuid.UUID) error {
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if err := limitDeactivateWaitTx(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_lock(`+promotionLockKey+`)`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `WITH leaving AS (SELECT id FROM users WHERE id = $1 AND role <> 'administrator'),
+			api AS (DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM leaving)),
+			access AS (DELETE FROM oauth_access_tokens WHERE user_id IN (SELECT id FROM leaving)),
+			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id IN (SELECT id FROM leaving))
+			DELETE FROM admin_sessions WHERE user_id IN (SELECT id FROM leaving)`, id)
+		return err
 	})
 }
 
@@ -288,7 +357,7 @@ func (s *Store) ReactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			WHERE id = $1 AND deactivated_at IS NOT NULL`, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
 	})
 }
 

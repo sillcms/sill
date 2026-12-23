@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { freePort, waitForServer } from "./renderer-server";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -86,7 +87,7 @@ test("the blog list and a term archive carry a media tag for every cover they sh
   builder.stderr.on("data", (data) => (log += data));
   if ((await new Promise<number | null>((resolve) => builder.on("close", resolve))) !== 0) throw new Error(`server build failed\n${log}`);
 
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = await freePort();
   const renderer = spawn("node", [join(serverOut, "server", "entry.mjs")], {
     cwd: webRoot,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), CMS_API_URL: apiURL, SITE_URL: "https://tags.test/" },
@@ -94,17 +95,11 @@ test("the blog list and a term archive carry a media tag for every cover they sh
   });
   const tags: Record<string, string[]> = {};
   try {
+    await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     for (const path of ["/blog/", "/category/news/"]) {
-      let response: Response | undefined;
-      for (let attempt = 0; attempt < 100 && !response; attempt++) {
-        try {
-          response = await fetch(`http://127.0.0.1:${port}${path}`);
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-      }
-      expect(response?.status).toBe(200);
-      tags[path] = (response?.headers.get("X-Cache-Tags") ?? "").split(",").map((tag) => tag.trim());
+      const response = await fetch(`http://127.0.0.1:${port}${path}`);
+      expect(response.status).toBe(200);
+      tags[path] = (response.headers.get("X-Cache-Tags") ?? "").split(",").map((tag) => tag.trim());
     }
   } finally {
     renderer.kill();

@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers the live preview, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -35,5 +35,31 @@ The entry editor's Preview pane draws your unsaved edits with the active theme a
 - **The link is a bearer link.** The pane's address (`/preview/lp_…/`) shows the draft to anyone who holds it for as long as the session that sent it stays signed in, up to 30 minutes after the last send. The open pane sends again every few minutes, so it does not run out while you read. Do not paste the address elsewhere.
 - **Limits.** A draft over 512 KB is refused (`413`). One session holds at most 20 drafts, one editor's sessions together at most 8 MiB and the process at most 64 MiB. Past the draft limit that session's oldest drafts are dropped first; past a byte limit that editor's own oldest drafts are, from any of their sessions. Another editor's drafts are never dropped.
 - **Several API processes need sticky sessions.** Drafts are not shared between processes, so route the admin's `PUT .../live-preview` and the renderer's preview requests to the same process, or the frame shows "not found".
+- **Two tabs of one browser share one preview of the same entry.** The draft is keyed by the session and entry, not by the tab, so each pane can replace the fields the other one sent. The editor warns when it notices the entry open in another tab; use one tab for the live preview.
 - If you lose the right to edit the entry while the pane is open, the frame says so (`403`) instead of showing the draft.
 
+## View the admin as another user
+
+An administrator can see the admin with another user's permissions, for example to find out why an editor cannot see a button.
+
+1. Open **Users** and, on the **People** tab, open the user's row menu and choose **View as…**. The action is there only for active users who are not administrators.
+2. Enter a reason of at most 500 characters. The banner and the log show it.
+3. Choose **View as \<name\>**. Home opens with the user's permissions.
+
+Only the current browser session changes. The user is not signed out, and their login history and **Last active** time do not change. Anything you save or publish while viewing as them is real and is recorded under their name; publishing runs [name you as well](caching-and-publishing.md#who-a-run-is-credited-to), except deploy hook runs, which show only the user.
+
+Every admin screen shows a banner reading `Viewing as <name> (<reason>).` with an **Exit** button. **Exit** returns the session to your own account without signing in again. The session also returns to your account after 30 minutes, or when the user is deactivated, deleted or made an administrator. Signing out ends both the view and your own session.
+
+While viewing as someone, you cannot change their password, two-step verification, passkeys, API tokens, email, profile, sessions, preferences or notifications, approve access for a connected app, or start viewing as someone else. The API answers those requests with 403. Saved views and the entries list's columns are not blocked, so changes to them change what the user sees.
+
+### Read the View as log
+
+The **View as log** tab on **Users** lists active and past views, newest first, 50 to a page. Its columns are **Administrator**, **Viewed as**, **Reason**, **Started** and **Ended**. The **Ended** column shows one of these labels, with the time unless the view is still active:
+
+| Label | Meaning |
+| --- | --- |
+| **Active** | The administrator is still viewing as the user |
+| **Exited** | The administrator chose **Exit** |
+| **Signed out** | The administrator signed out, or their session was removed |
+| **Timed out** | 30 minutes passed |
+| **User deactivated** | The user was deactivated, deleted or made an administrator |

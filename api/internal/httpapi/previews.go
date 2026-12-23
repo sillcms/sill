@@ -76,7 +76,7 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 			}
 		}
 		u, _ := auth.UserFromContext(c)
-		link, token, err := d.Previews.Create(c.Context(), e.ID, u.ID, in.ExpiresAt)
+		link, token, err := d.Previews.Create(c.Context(), e.ID, u, in.ExpiresAt)
 		if err != nil {
 			return err
 		}

@@ -29,6 +29,7 @@ DELETE /api/v1/admin/terms/:id none=401 administrator=passed author=403 contribu
 DELETE /api/v1/admin/tokens/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
+DELETE /api/v1/admin/users/:id/two-factor none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/webhooks/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/agent-readiness none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/agents/preview none=401 administrator=passed author=403 contributor=403 editor=403
@@ -116,6 +117,7 @@ GET /api/v1/admin/security/two-factor-policy none=401 administrator=passed autho
 GET /api/v1/admin/seo-check none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/email-change none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/session/expiry none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/oidc none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/oidc/callback none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/oidc/start none=passed administrator=passed author=passed contributor=passed editor=passed

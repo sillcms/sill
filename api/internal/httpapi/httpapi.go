@@ -16,6 +16,7 @@ import (
 	"gocms/api/internal/analytics"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
+	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
@@ -91,6 +92,9 @@ type Deps struct {
 	SiteKey         string
 	AdminSearchRate int
 	EntrySaveRate   int
+	// entrySaves counts EntrySaveRate per user. New makes it, so that the admin
+	// routes and /mcp share it.
+	entrySaves *auth.RateLimiter
 	// TwoFactorEnabled exposes the two-step verification endpoints. The auth
 	// store is configured separately because its secrets are only needed then.
 	TwoFactorEnabled bool
@@ -117,6 +121,8 @@ type Deps struct {
 	// ReadinessLocal lets the readiness check run against a private
 	// or loopback SITE_URL, for local development.
 	ReadinessLocal bool
+	// SignedBots is the record the front door writes its verified bots to.
+	SignedBots *botauth.SeenStore
 	// ContentModel is the checked model from the types package.
 	ContentModel *model.Model
 }
@@ -128,6 +134,7 @@ func New(d Deps) *fiber.App {
 	if d.LivePreviews == nil {
 		d.LivePreviews = livepreview.NewStore()
 	}
+	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{
 		Immutable: true, // fasthttp reuses buffers; keep strings valid after the handler
 		BodyLimit: MaxRequestBody,
@@ -162,6 +169,7 @@ func New(d Deps) *fiber.App {
 		Menus:        d.Menus,
 		Terms:        d.Terms,
 		MaxBodyBytes: MaxRequestBody,
+		Writes:       d.entrySaves,
 	})))
 
 	app.Get("/api/v1/openapi.json", func(c fiber.Ctx) error {
@@ -180,6 +188,7 @@ func New(d Deps) *fiber.App {
 	registerOIDCRoutes(app, d)
 	secureCookie := strings.HasPrefix(d.SiteURL, "https://")
 	registerEventStreamRoute(app, d, secureCookie)
+	registerSessionExpiryRoute(app, d, secureCookie)
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}),
 		refuseDuringImpersonation)
 	registerSessionRoutes(adm, d)

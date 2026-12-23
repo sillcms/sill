@@ -1,0 +1,22 @@
+/* The countdown keeps its width as the digits change. */
+.session-countdown {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.session-signin {
+  display: grid;
+  gap: 12px;
+}
+
+.session-signin p {
+  margin: 0;
+}
+
+.session-signin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}

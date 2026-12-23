@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
 )
 
@@ -42,6 +43,9 @@ func NewCleanupWorker(pool *pgxpool.Pool, driver storage.Driver) *CleanupWorker 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArgs]) error {
 	var deleteErrs []error
 	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT id, storage_key FROM media WHERE status='pending' AND created_at < now() - interval '24 hours' ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED`)
 		if err != nil {
 			return err

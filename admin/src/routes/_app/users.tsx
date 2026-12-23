@@ -4,6 +4,7 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
+import { securityErrorText } from '../../account-security';
 import { sessionQuery } from '../../api';
 import { formatDate, formatDateTime } from '../../format';
 import { canViewAs, IMPERSONATIONS_PAGE_SIZE, impersonationsQuery } from '../../impersonation';
@@ -13,6 +14,7 @@ import { Avatar } from '../../ui/Avatar';
 import { Badge } from '../../ui/Badge';
 import { Button, IconButton } from '../../ui/Button';
 import { Menu, MenuItem } from '../../ui/Menu';
+import { Field, Input } from '../../ui/Field';
 import { Dialog, DialogClose } from '../../ui/Overlay';
 import { Card, EmptyState, LoadError, Page, PageHeader, PrevNext, SearchBox, SkeletonRows, Toolbar } from '../../ui/Page';
 import { Select } from '../../ui/Select';
@@ -34,6 +36,7 @@ import {
   ROLE_NAMES,
   ROLES,
   type Role,
+  resetTwoFactor,
   roleChangeSummary,
   sendPasswordReset,
   setUserRole,
@@ -67,6 +70,8 @@ export const Route = createFileRoute('/_app/users')({
   component: UsersPage,
 });
 
+type UserActionKind = 'deactivate' | 'reactivate' | 'delete' | 'unpublish' | 'reset-two-factor';
+
 const ROLE_OPTIONS = ROLE_NAMES.map((r) => ({ value: r, label: ROLES[r].label }));
 
 function UsersPage() {
@@ -95,7 +100,9 @@ function UsersPage() {
   });
   const [viewAs, setViewAs] = useState<DirectoryUser | null>(null);
   const [pending, setPending] = useState<{ user: DirectoryUser; role: Role } | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: 'deactivate' | 'reactivate' | 'delete' | 'unpublish'; user: DirectoryUser } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: UserActionKind; user: DirectoryUser } | null>(null);
+  const [proofPassword, setProofPassword] = useState('');
+  const [proofError, setProofError] = useState<string>();
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: userKeys.lists() });
   };
@@ -107,11 +114,17 @@ function UsersPage() {
     },
     onSettled: () => setPending(null),
   });
+  const closeConfirm = () => {
+    setConfirm(null);
+    setProofPassword('');
+    setProofError(undefined);
+  };
   const userAction = useMutation({
-    mutationFn: async ({ kind, user }: { kind: 'deactivate' | 'reactivate' | 'delete' | 'unpublish'; user: DirectoryUser }) => {
+    mutationFn: async ({ kind, user, password }: { kind: UserActionKind; user: DirectoryUser; password?: string }) => {
       if (kind === 'deactivate') await deactivateUser(user.id);
       else if (kind === 'reactivate') await reactivateUser(user.id);
       else if (kind === 'unpublish') await updateUser(user.id, { can_publish: false });
+      else if (kind === 'reset-two-factor') await resetTwoFactor(user.id, password);
       else await deleteUser(user.id);
     },
     onSuccess: (_r, { kind, user }) => {
@@ -119,11 +132,18 @@ function UsersPage() {
         kind === 'deactivate' ? `${user.name} can no longer sign in.`
           : kind === 'reactivate' ? `${user.name} can sign in again.`
           : kind === 'unpublish' ? `${user.name} can no longer publish.`
+          : kind === 'reset-two-factor' ? `Two-step verification was reset for ${user.name}.`
           : `${user.name} was removed.`,
       );
       refresh();
     },
-    onSettled: () => setConfirm(null),
+    onError: (err, action) => {
+      if (action.kind === 'reset-two-factor' && action.user.id === me.id) setProofError(securityErrorText(err));
+    },
+    onSettled: (_result, err, action) => {
+      if (err && action.kind === 'reset-two-factor' && action.user.id === me.id) return;
+      closeConfirm();
+    },
   });
   const publishOn = useMutation({
     mutationFn: (user: DirectoryUser) => updateUser(user.id, { can_publish: true }),
@@ -150,6 +170,10 @@ function UsersPage() {
   }
 
   const rows = data ?? [];
+  const selfTwoFactorReset = confirm?.kind === 'reset-two-factor' && confirm.user.id === me.id;
+  const runConfirmedAction = () => {
+    if (confirm) userAction.mutate({ ...confirm, ...(selfTwoFactorReset && { password: proofPassword }) });
+  };
   const activeCounts = tab === 'people' ? pendingQuery.data?.counts : invites.data?.counts;
   const inactiveCounts = tab === 'people' ? invites.data?.counts : pendingQuery.data?.counts;
   const counts = activeCounts ?? inactiveCounts;
@@ -287,13 +311,14 @@ function UsersPage() {
                       </td>
                       <td data-label="Status">
                         {user.deactivated_at ? <Badge tone="err">Deactivated</Badge> : <Badge tone="ok">Active</Badge>}
+                        {user.two_factor_unreadable && <span className="pg-sub">Two-step codes stopped working</span>}
                       </td>
                       <td data-label="Last active" className="pg-mut">
                         {user.last_active_at ? formatDateTime(user.last_active_at) : 'Never'}
                       </td>
                       <td className="ui-num pg-mut" data-label="Since">{formatDate(user.created_at)}</td>
                       <td className="ui-num">
-                        {user.id !== me.id && (
+                        {(user.id !== me.id || user.two_factor_unreadable) && (
                           <Menu
                             label={`Actions for ${user.name}`}
                             trigger={
@@ -302,21 +327,36 @@ function UsersPage() {
                               </IconButton>
                             }
                           >
-                            {canViewAs(me, user) && <MenuItem onClick={() => setViewAs(user)}>View as…</MenuItem>}
-                            {publishingIsWithdrawable(user.role) && !user.deactivated_at && (
-                              user.can_publish ? (
-                                <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
-                              ) : (
-                                <MenuItem onClick={() => publishOn.mutate(user)}>Restore publishing</MenuItem>
-                              )
+                            {user.two_factor_unreadable && (
+                              <MenuItem
+                                onClick={() => {
+                                  setProofPassword('');
+                                  setProofError(undefined);
+                                  setConfirm({ kind: 'reset-two-factor', user });
+                                }}
+                              >
+                                Reset two-step verification…
+                              </MenuItem>
                             )}
-                            {!user.deactivated_at && <MenuItem onClick={() => resetLink.mutate(user)}>Send password reset</MenuItem>}
-                            {user.deactivated_at ? (
-                              <MenuItem onClick={() => setConfirm({ kind: 'reactivate', user })}>Reactivate…</MenuItem>
-                            ) : (
-                              <MenuItem danger onClick={() => setConfirm({ kind: 'deactivate', user })}>Deactivate…</MenuItem>
+                            {user.id !== me.id && (
+                              <>
+                                {canViewAs(me, user) && <MenuItem onClick={() => setViewAs(user)}>View as…</MenuItem>}
+                                {publishingIsWithdrawable(user.role) && !user.deactivated_at && (
+                                  user.can_publish ? (
+                                    <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
+                                  ) : (
+                                    <MenuItem onClick={() => publishOn.mutate(user)}>Restore publishing</MenuItem>
+                                  )
+                                )}
+                                {!user.deactivated_at && <MenuItem onClick={() => resetLink.mutate(user)}>Send password reset</MenuItem>}
+                                {user.deactivated_at ? (
+                                  <MenuItem onClick={() => setConfirm({ kind: 'reactivate', user })}>Reactivate…</MenuItem>
+                                ) : (
+                                  <MenuItem danger onClick={() => setConfirm({ kind: 'deactivate', user })}>Deactivate…</MenuItem>
+                                )}
+                                <MenuItem danger onClick={() => setConfirm({ kind: 'delete', user })}>Delete user…</MenuItem>
+                              </>
                             )}
-                            <MenuItem danger onClick={() => setConfirm({ kind: 'delete', user })}>Delete user…</MenuItem>
                           </Menu>
                         )}
                       </td>
@@ -449,13 +489,15 @@ function UsersPage() {
       />
       <Dialog
         open={confirm !== null}
-        onOpenChange={(open) => !open && setConfirm(null)}
+        onOpenChange={(open) => !open && closeConfirm()}
         size="sm"
         role="alertdialog"
         title={
           confirm?.kind === 'deactivate' ? `Deactivate ${confirm.user.name}?`
             : confirm?.kind === 'reactivate' ? `Reactivate ${confirm.user.name}?`
             : confirm?.kind === 'unpublish' ? `Withdraw publishing from ${confirm.user.name}?`
+            : confirm?.kind === 'reset-two-factor' && confirm.user.id === me.id ? 'Reset your two-step verification?'
+            : confirm?.kind === 'reset-two-factor' ? `Reset two-step verification for ${confirm.user.name}?`
             : `Delete ${confirm?.user.name ?? 'this user'}?`
         }
         description={
@@ -465,25 +507,55 @@ function UsersPage() {
               ? 'They can sign in again. Their old sessions stay signed out.'
               : confirm?.kind === 'unpublish'
                 ? 'Their scheduled entries move back to draft. The role itself does not change.'
+                : confirm?.kind === 'reset-two-factor' && confirm.user.id === me.id
+                  ? 'Your authenticator app and recovery codes are removed, so your next sign-in needs only your password. If your role requires two-step verification, you must set it up again before you get in.'
+                  : confirm?.kind === 'reset-two-factor'
+                    ? 'Their authenticator app and recovery codes are removed, so their next sign-in needs only their password. If their role requires two-step verification, they must set it up again before they get in. Check with them first.'
                 : 'This removes the user. Their entries stay but lose the author link. This cannot be undone.'
         }
         footer={
           <>
-            <Button onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button onClick={closeConfirm}>Cancel</Button>
             <Button
               variant={confirm?.kind === 'reactivate' ? 'primary' : 'danger'}
               disabled={userAction.isPending}
-              onClick={() => confirm && userAction.mutate(confirm)}
+              type={selfTwoFactorReset ? 'submit' : 'button'}
+              form={selfTwoFactorReset ? 'reset-own-two-factor' : undefined}
+              onClick={selfTwoFactorReset ? undefined : runConfirmedAction}
             >
               {userAction.isPending ? 'Working…'
                 : confirm?.kind === 'deactivate' ? 'Deactivate'
                 : confirm?.kind === 'reactivate' ? 'Reactivate'
                 : confirm?.kind === 'unpublish' ? 'Withdraw publishing'
+                : confirm?.kind === 'reset-two-factor' ? 'Reset'
                 : 'Delete user'}
             </Button>
           </>
         }
-      />
+      >
+        {selfTwoFactorReset && confirm && (
+          <form
+            id="reset-own-two-factor"
+            onSubmit={(event) => {
+              event.preventDefault();
+              runConfirmedAction();
+            }}
+          >
+            <Field label="Password" error={proofError}>
+              <Input
+                type="password"
+                autoComplete="current-password"
+                required
+                value={proofPassword}
+                onChange={(event) => {
+                  setProofPassword(event.target.value);
+                  setProofError(undefined);
+                }}
+              />
+            </Field>
+          </form>
+        )}
+      </Dialog>
     </Page>
   );
 }

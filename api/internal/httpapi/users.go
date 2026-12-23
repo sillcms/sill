@@ -7,9 +7,11 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/logging"
 )
 
 func registerUserRoutes(adm fiber.Router, d Deps) {
+	twoFactorResetReauth := auth.NewRateLimiter(10, 15*time.Minute)
 	type roleInput struct {
 		Role string `json:"role"`
 	}
@@ -135,6 +137,41 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return c.SendStatus(fiber.StatusAccepted)
+	})
+	adm.Delete("/users/:id/two-factor", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		actor, _ := auth.UserFromContext(c)
+		if actor.ID == id {
+			// A token must not be able to test the password of the account it belongs to.
+			if _, err := sessionCookieUser(c); err != nil {
+				return err
+			}
+			type resetInput struct {
+				Password string `json:"password"`
+			}
+			var in resetInput
+			if len(c.Body()) != 0 {
+				var err error
+				if in, err = bindBody[resetInput](c); err != nil {
+					return err
+				}
+			}
+			if in.Password == "" {
+				return auth.ValidationError{Msg: "password is required", Field: "password"}
+			}
+			if err := verifyCurrentPassword(c, d, twoFactorResetReauth, id, in.Password); err != nil {
+				return err
+			}
+		}
+		if err := d.Auth.ResetUnreadableTwoFactor(c.Context(), id); err != nil {
+			return err
+		}
+		logging.FromContext(c.Context()).InfoContext(c.Context(), "two-step verification reset", "event", "auth.two_factor_reset",
+			"administrator_id", actor.ID, "target_id", id)
+		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Delete("/users/:id", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
@@ -310,6 +347,15 @@ func unscopedUser(c fiber.Ctx) (*auth.User, error) {
 func refuseScopedToken(c fiber.Ctx) error {
 	if u, _ := auth.UserFromContext(c); u.Scopes != nil {
 		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot give people accounts or roles")
+	}
+	return c.Next()
+}
+
+// refuseScopedSettings guards the routes that decide how people sign in, which
+// protect every account and not only what the token's scopes cover.
+func refuseScopedSettings(c fiber.Ctx) error {
+	if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change sign-in settings")
 	}
 	return c.Next()
 }

@@ -6,11 +6,12 @@ import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import { editable, isLivePreview } from "../lib/editable";
 import { isStaticOutput } from "../lib/mode";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, indexedObjects, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionEmpty, sectionId, sectionLabel, sectionStyle, text } from "../lib/sections";
+import { badgeOf, buttons, cardLinkLabel, columnBlocks, comparisonTable, comparisonWords, faqItems, href, indexedObjects, installCommands, isKnownSection, isObj, objects, sectionClasses, sectionEmpty, sectionId, sectionLabel, sectionStyle, text } from "../lib/sections";
 import { getTheme } from "../themes";
 import CmsImage from "./CmsImage.astro";
 import InstallCommands from "./InstallCommands.astro";
 import PortableText from "./PortableText.astro";
+import SectionButtons from "./SectionButtons.astro";
 import "./sections.css";
 
 interface Props {
@@ -42,14 +43,15 @@ if (chosen) classes.push(`cms-section-style-${chosen.key}`);
 const StyleComponent = chosen?.component;
 const styleKey = chosen?.key ?? "";
 const actions = buttons(block);
+const hasIntro = (type === "sectionCards" || type === "sectionFaq") && text(block.intro).trim() !== "";
 
 const heroImage = type === "sectionHero" ? await image(block.image) : null;
 if (heroImage) classes.push("cms-hero-has-image");
 const columns = type === "sectionColumns" ? objects(block.columns).map(columnBlocks) : [];
 const cards = type === "sectionCards"
-  ? await Promise.all(indexedObjects(block.cards).map(async ({ item: card, index }) => ({ index, title: text(card.title).trim(), text: text(card.text), href: href(card.href), image: await image(card.image) })))
+  ? await Promise.all(indexedObjects(block.cards).map(async ({ item: card, index }) => ({ index, title: text(card.title).trim(), text: text(card.text), href: href(card.href), linkLabel: cardLinkLabel(card), badge: badgeOf(card), image: await image(card.image) })))
   : [];
-const faq = type === "sectionFaq" ? faqItems(block).map((item) => ({ index: item.index, question: item.question, answer: toHTML(item.answer) })) : [];
+const faq = type === "sectionFaq" ? faqItems(block).map((item) => ({ index: item.index, question: item.question, badge: item.badge, answer: toHTML(item.answer) })) : [];
 const photo = type === "sectionQuote" ? await image(block.photo) : null;
 const logos = type === "sectionLogos"
   ? (await Promise.all(indexedObjects(block.logos).map(async ({ item: logo, index }) => ({ index, image: await image(logo), href: href(logo.href) })))).filter((logo) => logo.image)
@@ -76,11 +78,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
             {kicker && <p class="cms-section-label" {...editable("label")}>{kicker}</p>}
             <h2 id={headingId} {...editable("heading")}>{heading}</h2>
             {text(block.subheading).trim() && <p class="cms-hero-subheading" {...editable("subheading", { multiline: true })}>{text(block.subheading)}</p>}
-            {actions.length > 0 && (
-              <p class="cms-section-actions">
-                {actions.map((action, index) => <a class={index === 0 ? "cms-button" : "cms-button cms-button-secondary"} href={action.href} {...editable(`buttons.${action.index}.text`)}>{action.text}</a>)}
-              </p>
-            )}
+            <SectionButtons actions={actions} />
           </div>
           {heroImage && (
             <div class="cms-hero-media">
@@ -91,6 +89,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
       )}
       {!StyleComponent && type !== "sectionHero" && kicker && <p class="cms-section-label" {...editable("label")}>{kicker}</p>}
       {!StyleComponent && type !== "sectionHero" && type !== "sectionCta" && heading && <h2 id={headingId} {...editable("heading")}>{heading}</h2>}
+      {!StyleComponent && hasIntro && <p class="cms-section-intro" {...editable("intro", { multiline: true })}>{text(block.intro)}</p>}
       {!StyleComponent && type === "sectionColumns" && (
         <div class="cms-columns">
           {columns.map((blocks) => (
@@ -105,8 +104,10 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
           {cards.filter((card) => card.title).map((card) => (
             <li class="cms-card">
               {card.image && <CmsImage class="cms-card-image" src={card.image.src} alt={card.image.alt} display={card.image} original={card.image} placeholder={card.image} version={card.image.version} mark={editable(`cards.${card.index}.image.alt`)} />}
-              <h3 {...editable(`cards.${card.index}.title`)}>{card.href ? <a href={card.href}>{card.title}</a> : card.title}</h3>
+              {card.badge && <span class="cms-badge" {...editable(`cards.${card.index}.badge`)}>{card.badge}</span>}
+              <h3 {...editable(`cards.${card.index}.title`)}>{card.href && !card.linkLabel ? <a href={card.href}>{card.title}</a> : card.title}</h3>
               {card.text.trim() && <p {...editable(`cards.${card.index}.text`, { multiline: true })}>{card.text}</p>}
+              {card.linkLabel && <a class="cms-card-link" href={card.href} {...editable(`cards.${card.index}.linkLabel`)}>{card.linkLabel}</a>}
             </li>
           ))}
         </ul>
@@ -122,12 +123,15 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
         <div class="cms-faq">
           {faq.map((item) => (
             <details>
-              <summary {...editable(`items.${item.index}.question`)}>{item.question}</summary>
+              {item.badge
+                ? <summary><span {...editable(`items.${item.index}.question`)}>{item.question}</span> <span class="cms-badge" {...editable(`items.${item.index}.badge`)}>{item.badge}</span></summary>
+                : <summary {...editable(`items.${item.index}.question`)}>{item.question}</summary>}
               <div class="cms-faq-answer"><Fragment set:html={item.answer} /></div>
             </details>
           ))}
         </div>
       )}
+      {!StyleComponent && (type === "sectionCards" || type === "sectionFaq") && <SectionButtons actions={actions} />}
       {!StyleComponent && type === "sectionQuote" && (
         <figure class="cms-quote">
           <blockquote><p {...editable("quote", { multiline: true })}>{quote.text}</p></blockquote>

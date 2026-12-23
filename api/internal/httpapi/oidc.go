@@ -64,11 +64,17 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		fail := func(reason string) error {
 			return c.Redirect().Status(fiber.StatusSeeOther).To(loginURL + "?sso=" + url.QueryEscape(reason))
 		}
-		if c.Query("error") != "" {
+		providerError := c.Query("error")
+		if providerError == "access_denied" {
 			return fail("cancelled")
 		}
 		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
 			return fail("rate_limited")
+		}
+		if providerError != "" {
+			logging.FromContext(c.Context()).WarnContext(c.Context(), "single sign-on provider returned an error",
+				"event", "auth.oidc.provider_error", "code", providerError[:min(len(providerError), 100)])
+			return fail("failed")
 		}
 		result, err := d.Auth.FinishOIDCSignIn(c.Context(), c.Query("state"), binding, c.Query("code"), loginMetadata(c, d))
 		if err != nil {
@@ -134,7 +140,7 @@ func registerOIDCPolicyRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), OIDCPolicy: p})
 	})
-	adm.Put("/security/oidc-policy", auth.Require(auth.CapSettingsManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Put("/security/oidc-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		type oidcPolicyInput struct {
 			AllowedDomains    []string  `json:"allowed_domains"`
 			DefaultRole       auth.Role `json:"default_role"`

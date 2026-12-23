@@ -4,12 +4,9 @@
 
 const RESET_MS = 3000;
 
-/** The text a Copy button writes: the command without line breaks at either end. */
 export function commandText(raw: string): string {
   return raw.replace(/^[\r\n]+|[\r\n]+$/g, "");
 }
-
-let lastMessage = "";
 
 // VoiceOver skips a message equal to the last one from the same region, so a
 // repeat gets a no-break space, which is not read aloud.
@@ -31,6 +28,7 @@ function addButton(box: HTMLElement) {
   status.setAttribute("role", "status");
   box.append(button, status);
 
+  let lastMessage = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   const report = (message: string) => {
     clearTimeout(timer);

@@ -2,6 +2,7 @@ package botauth
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -23,10 +24,18 @@ const (
 	// A bot picks its own key ids, so everything not yet stored (the pending
 	// bots and the batch being written or waiting for a retry) is bounded.
 	maxUnsavedBots = 1000
-	// maxSeenRows bounds the table; the oldest last_seen goes first.
-	maxSeenRows    = 10000
+	// maxSeenRows bounds the table: bots seen once go first, then the oldest
+	// last_seen.
+	maxSeenRows = 10000
+	// maxHostBots bounds the bots of one directory host, unsaved and in the
+	// table, so one host that keeps changing keys cannot fill the record. A
+	// directory lists at most maxDirectoryKeys keys at a time.
+	// The totals already bound a registrable domain spread over many hosts, so the cap stays per host.
+	maxHostBots    = maxDirectoryKeys
 	seenRetention  = 30 * 24 * time.Hour
 	flushRetention = 24 * time.Hour
+	// idlePrune is how often a store with nothing to write still prunes.
+	idlePrune = time.Hour
 	// A failed batch is retried only this long after it was taken, well inside
 	// flushRetention, so its receipt still exists when a retry lands.
 	retryWindow  = time.Hour
@@ -67,7 +76,9 @@ type batch struct {
 type SeenStore struct {
 	pool    *pgxpool.Pool
 	now     func() time.Time
-	flushMu sync.Mutex // one flush at a time
+	flushMu sync.Mutex // one flush at a time; guards wrote and pruned
+	wrote   bool       // a write since the last complete prune
+	pruned  time.Time  // the last complete prune
 	mu      sync.Mutex // guards pending and inflight; held only for map work
 	pending map[botKey]pendingBot
 	// inflight is the batch last handed to the database. It stays until a
@@ -84,7 +95,8 @@ func NewSeenStore(pool *pgxpool.Pool) *SeenStore {
 
 // Record counts one request from a verified bot. It never blocks on the
 // database and never fails. A bot that is neither pending nor in flight and
-// arrives while 1,000 distinct bots are unsaved is dropped.
+// arrives while 1,000 distinct bots, or 16 of its directory host, are unsaved
+// is dropped.
 func (s *SeenStore) Record(bot Bot, treatment string) {
 	if bot.KeyID == "" || len(bot.KeyID) > maxSeenKeyID || bot.Agent == "" || len(bot.Agent) > maxSeenAgent {
 		return
@@ -99,7 +111,7 @@ func (s *SeenStore) Record(bot Bot, treatment string) {
 		if s.inflight != nil {
 			_, inFlight = s.inflight.items[k]
 		}
-		if !inFlight && s.unsavedLocked() >= maxUnsavedBots {
+		if !inFlight && (s.unsavedLocked() >= maxUnsavedBots || s.unsavedOfHostLocked(k.agent) >= maxHostBots) {
 			return
 		}
 		if inFlight {
@@ -127,8 +139,28 @@ func (s *SeenStore) unsavedLocked() int {
 	return n
 }
 
+// unsavedOfHostLocked counts the distinct bots of one directory host in pending
+// and inflight. s.mu must be held.
+func (s *SeenStore) unsavedOfHostLocked(agent string) int {
+	n := 0
+	for k := range s.pending {
+		if k.agent == agent {
+			n++
+		}
+	}
+	if s.inflight != nil {
+		for k := range s.inflight.items {
+			if _, both := s.pending[k]; k.agent == agent && !both {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // Flush adds the counted requests to signed_bots, then deletes rows not seen
-// for 30 days and rows past the table cap. A batch whose write failed is
+// for 30 days and rows past the host and table caps. With nothing to write it
+// prunes only once an hour. A batch whose write failed is
 // retried under the same id by the next flush; the database records the id
 // with the counts, so a write that did land is not added twice. The id is
 // kept for a day, so a batch still unsaved an hour after it was taken is
@@ -155,9 +187,18 @@ func (s *SeenStore) Flush(ctx context.Context) error {
 		if err := s.write(ctx, b); err != nil {
 			return err
 		}
+		s.wrote = true
 		s.clearInflight()
 	}
-	return s.prune(ctx)
+	now := s.now()
+	if !s.wrote && now.Sub(s.pruned) < idlePrune {
+		return nil
+	}
+	if err := s.prune(ctx, now); err != nil {
+		return err
+	}
+	s.wrote, s.pruned = false, now
+	return nil
 }
 
 func (s *SeenStore) clearInflight() {
@@ -206,20 +247,39 @@ func (s *SeenStore) write(ctx context.Context, b *batch) error {
 	return err
 }
 
-func (s *SeenStore) prune(ctx context.Context) error {
-	now := s.now()
-	if _, err := s.pool.Exec(ctx, `DELETE FROM signed_bots WHERE last_seen < $1`, now.Add(-seenRetention)); err != nil {
-		return err
+// prune runs every delete even when an earlier one fails.
+func (s *SeenStore) prune(ctx context.Context, now time.Time) error {
+	_, expired := s.pool.Exec(ctx, `DELETE FROM signed_bots WHERE last_seen < $1`, now.Add(-seenRetention))
+	// The next two deletes also match the last_seen they selected, so a row
+	// another front door refreshes meanwhile is rechecked against its new
+	// last_seen and kept.
+	_, perHost := s.pool.Exec(ctx, `DELETE FROM signed_bots b USING (
+			SELECT agent, key_id, last_seen, row_number() OVER (PARTITION BY agent ORDER BY last_seen DESC, key_id) AS n
+			FROM signed_bots) old
+			WHERE old.n > $1 AND b.agent = old.agent AND b.key_id = old.key_id AND b.last_seen = old.last_seen`, maxHostBots)
+	_, overCap := s.pool.Exec(ctx, `DELETE FROM signed_bots b USING (
+			SELECT agent, key_id, last_seen FROM signed_bots
+			ORDER BY (hits > 1) DESC, last_seen DESC, agent, key_id OFFSET $1) old
+			WHERE b.agent = old.agent AND b.key_id = old.key_id AND b.last_seen = old.last_seen`, maxSeenRows)
+	_, receipts := s.pool.Exec(ctx, `DELETE FROM signed_bot_flushes WHERE at < $1`, now.Add(-flushRetention))
+	return errors.Join(expired, perHost, overCap, receipts)
+}
+
+// Start runs Run in the background. The returned stop ends it and waits for the
+// last flush, so call it after the front door has drained. It ignores its
+// context: that flush has its own five seconds.
+func (s *SeenStore) Start(interval time.Duration, report func(error)) (stop func(context.Context) error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(ctx, interval, report)
+	}()
+	return func(context.Context) error {
+		cancel()
+		<-done
+		return nil
 	}
-	// The delete also matches the last_seen it selected, so a row another front
-	// door refreshes meanwhile is rechecked against its new last_seen and kept.
-	if _, err := s.pool.Exec(ctx, `DELETE FROM signed_bots b USING (
-			SELECT agent, key_id, last_seen FROM signed_bots ORDER BY last_seen DESC, agent, key_id OFFSET $1) old
-			WHERE b.agent = old.agent AND b.key_id = old.key_id AND b.last_seen = old.last_seen`, maxSeenRows); err != nil {
-		return err
-	}
-	_, err := s.pool.Exec(ctx, `DELETE FROM signed_bot_flushes WHERE at < $1`, now.Add(-flushRetention))
-	return err
 }
 
 // Run flushes every interval until ctx ends, then flushes once more. Errors go

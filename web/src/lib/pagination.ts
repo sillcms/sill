@@ -16,6 +16,10 @@ export function pageCount(total: number): number {
   return Math.max(1, Math.ceil(total / PAGE_SIZE));
 }
 
+export function pageExists(page: number, total: number): boolean {
+  return page <= pageCount(total);
+}
+
 export function pageOffset(page: number): number {
   return (page - 1) * PAGE_SIZE;
 }

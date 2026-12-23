@@ -29,6 +29,13 @@ test('a write changes only that field, and drops what the form drops when it is 
   expect(writePageText(table, 'rows.0.note', '')?.block).toEqual({ ...table, rows: [{ label: 'R', cells: table.rows[0]?.cells }] });
 });
 
+test('a badge and a link label typed on the page keep their limits and go when emptied', () => {
+  const block = { ...cards, cards: [{ title: 'A', href: '/a', badge: 'New', linkLabel: 'See' }] };
+  expect(writePageText(block, 'cards.0.badge', 'x'.repeat(40))?.text).toBe('x'.repeat(30));
+  expect(writePageText(block, 'cards.0.linkLabel', 'x'.repeat(90))?.text).toBe('x'.repeat(80));
+  expect(writePageText(block, 'cards.0.badge', '')?.block).toEqual({ ...cards, cards: [{ title: 'A', href: '/a', linkLabel: 'See' }] });
+});
+
 test('a single-line field takes no line breaks; a multi-line one keeps them', () => {
   expect(writePageText(cards, 'heading', 'a\r\nb')?.text).toBe('a b');
   expect(writePageText(cards, 'cards.0.text', 'a\r\nb')?.text).toBe('a\nb');
@@ -42,6 +49,26 @@ test('text past the limit is cut from what was inserted, counted in characters',
   // A text the form already let past the limit can only shrink.
   expect(at('b'.repeat(90), 'b'.repeat(89))).toBe('b'.repeat(89));
   expect(at('b'.repeat(90), 'b'.repeat(91))).toBe('b'.repeat(90));
+});
+
+test('spaces around a label, badge or link label do not count; those in a comparison cell do', () => {
+  const label = ` ${'a'.repeat(79)}`;
+  const at = (was: string, next: string) => writePageText({ ...cards, label: was }, 'label', next)?.text;
+  expect(at(label, `${label}b`)).toBe(`${label}b`);
+  expect(at(`${label}b`, `${label}bc`)).toBe(`${label}b`);
+  expect(at(label, `${label}bc  `)).toBe(`${label}b`);
+  const badge = { ...cards, cards: [{ title: 'A', badge: ` ${'a'.repeat(29)}` }] };
+  expect(writePageText(badge, 'cards.0.badge', ` ${'a'.repeat(29)}b`)?.text).toBe(` ${'a'.repeat(29)}b`);
+  expect(writePageText(table, 'rows.0.cells.0.text', ` ${'a'.repeat(120)}`)?.text).toBe(` ${'a'.repeat(119)}`);
+});
+
+test('a long run of spaces in a pasted label is cut without freezing the editor', () => {
+  const at = (next: string) => writePageText({ ...cards, label: '' }, 'label', next)?.text;
+  const spaces = ' '.repeat(50_000);
+  const started = performance.now();
+  expect(at('x'.repeat(81) + spaces)).toBe('x'.repeat(80));
+  expect(at(`x${spaces}y`)).toBe(`x${' '.repeat(79)}`);
+  expect(performance.now() - started).toBeLessThan(1000);
 });
 
 test('a change made on the text from before an undo is made on the restored text', () => {
