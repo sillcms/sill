@@ -67,14 +67,16 @@ type Link struct {
 	// the link may not share what it shows, which keeps it from opening. Only a
 	// list reports suspended.
 	Status string `json:"status"`
+
+	creatorScopes []string
 }
 
-const linkCols = `id, entry_id, release_id, created_by, created_at, expires_at, open_count, last_opened_at, revoked_at,
+const linkCols = `id, entry_id, release_id, created_by, created_at, expires_at, open_count, last_opened_at, revoked_at, creator_scopes,
 	CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at <= now() THEN 'expired' ELSE 'active' END`
 
 func scanLink(row pgx.Row) (Link, error) {
 	var l Link
-	err := row.Scan(&l.ID, &l.EntryID, &l.ReleaseID, &l.CreatedBy, &l.CreatedAt, &l.ExpiresAt, &l.OpenCount, &l.LastOpenedAt, &l.RevokedAt, &l.Status)
+	err := row.Scan(&l.ID, &l.EntryID, &l.ReleaseID, &l.CreatedBy, &l.CreatedAt, &l.ExpiresAt, &l.OpenCount, &l.LastOpenedAt, &l.RevokedAt, &l.creatorScopes, &l.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, ErrNotFound
 	}
@@ -96,10 +98,11 @@ func hashToken(token string) []byte {
 
 // Create makes a link to the entry and returns it with its plaintext token,
 // which cannot be read again. A nil expiresAt means DefaultLifetime from now;
-// one in the past or beyond MaxLifetime is a ValidationError. The caller
-// checks that createdBy may see the entry.
-func (s *Store) Create(ctx context.Context, entryID, createdBy uuid.UUID, expiresAt *time.Time) (Link, string, error) {
-	link, token, err := s.create(ctx, "entry_id", entryID, createdBy, expiresAt)
+// one in the past or beyond MaxLifetime is a ValidationError. The link keeps the
+// scopes of the token creator uses, if any, and never shows more than they
+// allow. The caller checks that creator may see the entry.
+func (s *Store) Create(ctx context.Context, entryID uuid.UUID, creator *auth.User, expiresAt *time.Time) (Link, string, error) {
+	link, token, err := s.create(ctx, "entry_id", entryID, creator, expiresAt)
 	if db.SQLState(err) == "23503" {
 		return Link{}, "", db.NotFound("entry not found")
 	}
@@ -107,9 +110,9 @@ func (s *Store) Create(ctx context.Context, entryID, createdBy uuid.UUID, expire
 }
 
 // CreateForRelease makes a link to the release, with the same lifetime rules
-// as Create. The caller checks that createdBy may preview every entry in it.
-func (s *Store) CreateForRelease(ctx context.Context, releaseID, createdBy uuid.UUID, expiresAt *time.Time) (Link, string, error) {
-	link, token, err := s.create(ctx, "release_id", releaseID, createdBy, expiresAt)
+// as Create. The caller checks that creator may preview every entry in it.
+func (s *Store) CreateForRelease(ctx context.Context, releaseID uuid.UUID, creator *auth.User, expiresAt *time.Time) (Link, string, error) {
+	link, token, err := s.create(ctx, "release_id", releaseID, creator, expiresAt)
 	if db.SQLState(err) == "23503" {
 		return Link{}, "", db.NotFound("release not found")
 	}
@@ -118,7 +121,7 @@ func (s *Store) CreateForRelease(ctx context.Context, releaseID, createdBy uuid.
 
 // create inserts a link to the row targetID in the column target, which is one
 // of the two fixed column names below, never input.
-func (s *Store) create(ctx context.Context, target string, targetID, createdBy uuid.UUID, expiresAt *time.Time) (Link, string, error) {
+func (s *Store) create(ctx context.Context, target string, targetID uuid.UUID, creator *auth.User, expiresAt *time.Time) (Link, string, error) {
 	if target != "entry_id" && target != "release_id" {
 		return Link{}, "", errors.New("unknown preview link target")
 	}
@@ -142,8 +145,17 @@ func (s *Store) create(ctx context.Context, target string, targetID, createdBy u
 	if err != nil {
 		return Link{}, "", err
 	}
-	link, err := scanLink(s.pool.QueryRow(ctx, `INSERT INTO preview_links (id, `+target+`, token_hash, created_by, expires_at)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+linkCols, id, targetID, hashToken(token), createdBy, expiry))
+	var scopes []string
+	if creator.Scopes != nil {
+		scopes = []string{}
+		for scope, granted := range creator.Scopes {
+			if granted {
+				scopes = append(scopes, string(scope))
+			}
+		}
+	}
+	link, err := scanLink(s.pool.QueryRow(ctx, `INSERT INTO preview_links (id, `+target+`, token_hash, created_by, expires_at, creator_scopes)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+linkCols, id, targetID, hashToken(token), creator.ID, expiry, scopes))
 	return link, token, err
 }
 
@@ -154,14 +166,15 @@ func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int, opens fu
 		WHERE entry_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, entryID, limit)
 }
 
-// ListForRelease is List for the release's links.
-func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit int, opens func(creator *auth.User) bool) ([]Link, error) {
+// ListForRelease is List for the release's links, skipping offset after the
+// newest first order. A non-nil only restricts it to links that user created.
+func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit, offset int, only *uuid.UUID, opens func(creator *auth.User) bool) ([]Link, error) {
 	return s.list(ctx, opens, `SELECT `+linkCols+` FROM preview_links
-		WHERE release_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, releaseID, limit)
+		WHERE release_id = $1 AND ($3::uuid IS NULL OR created_by = $3) ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $4`, releaseID, limit, only, offset)
 }
 
-func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, sql string, targetID uuid.UUID, limit int) ([]Link, error) {
-	rows, err := s.pool.Query(ctx, sql, targetID, limit)
+func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, sql string, args ...any) ([]Link, error) {
+	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -179,11 +192,10 @@ func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, s
 	if err != nil {
 		return nil, err
 	}
-	creators := map[uuid.UUID]*auth.User{}
+	creators := map[uuid.UUID]auth.User{}
 	var u auth.User
 	if _, err := pgx.ForEachRow(rows, []any{&u.ID, &u.Role, &u.PublishingWithdrawn}, func() error {
-		creator := u
-		creators[u.ID] = &creator
+		creators[u.ID] = u
 		return nil
 	}); err != nil {
 		return nil, err
@@ -191,7 +203,10 @@ func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, s
 	for i, l := range links {
 		var creator *auth.User
 		if l.CreatedBy != nil {
-			creator = creators[*l.CreatedBy]
+			if u, ok := creators[*l.CreatedBy]; ok {
+				u.Scopes = auth.StoredScopes(l.creatorScopes)
+				creator = &u
+			}
 		}
 		if l.Status == "active" && !opens(creator) {
 			links[i].Status = "suspended"
@@ -220,8 +235,9 @@ func (s *Store) Revoke(ctx context.Context, entryID, linkID uuid.UUID) (Link, er
 type Target struct {
 	EntryID   *uuid.UUID
 	ReleaseID *uuid.UUID
-	// Creator is the user who made the link, with the rights they have now, or
-	// nil once they are deactivated or deleted.
+	// Creator is the user who made the link, with the rights they have now
+	// narrowed by the scopes the link was made with, or nil once they are
+	// deactivated or deleted.
 	Creator *auth.User
 }
 
@@ -237,14 +253,15 @@ func (s *Store) Open(ctx context.Context, token string) (Target, error) {
 	var creator *uuid.UUID
 	var role string
 	var withdrawn bool
+	var scopes []string
 	err := s.pool.QueryRow(ctx, `WITH opened AS (
 			UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
-			WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id, created_by)
-		SELECT o.entry_id, o.release_id, u.id, COALESCE(u.role, ''), COALESCE(NOT u.can_publish, false)
+			WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id, release_id, created_by, creator_scopes)
+		SELECT o.entry_id, o.release_id, u.id, COALESCE(u.role, ''), COALESCE(NOT u.can_publish, false), o.creator_scopes
 		FROM opened o LEFT JOIN users u ON u.id = o.created_by AND u.deactivated_at IS NULL`, hash).
-		Scan(&t.EntryID, &t.ReleaseID, &creator, &role, &withdrawn)
+		Scan(&t.EntryID, &t.ReleaseID, &creator, &role, &withdrawn, &scopes)
 	if err == nil && creator != nil {
-		t.Creator = &auth.User{ID: *creator, Role: auth.Role(role), PublishingWithdrawn: withdrawn}
+		t.Creator = &auth.User{ID: *creator, Role: auth.Role(role), PublishingWithdrawn: withdrawn, Scopes: auth.StoredScopes(scopes)}
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return t, err

@@ -3309,7 +3309,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for a whole release
-         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened and within the scopes of the token that made the link, if any: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
          */
         post: operations["createReleasePreviewLink"];
         delete?: never;
@@ -3327,7 +3327,7 @@ export interface paths {
         };
         /**
          * List a release's preview share links, newest first
-         * @description Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.
+         * @description Needs entries:read. The release's owner, or a user who may edit any entry, sees all of its links; anyone else only the links they made. Tokens are not returned; they are shown only when a link is created.
          */
         get: operations["listReleasePreviewLinks"];
         put?: never;
@@ -13810,6 +13810,8 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Lists only releases in these statuses, separated by commas; an unknown one is a 422. counts still covers every release */
+                status?: ("open" | "scheduled" | "publishing" | "published" | "failed")[];
             };
             header?: never;
             path?: never;
@@ -13832,6 +13834,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -14134,6 +14137,7 @@ export interface operations {
             query?: {
                 /** @description Default 50, at most 100 */
                 limit?: number;
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path: {

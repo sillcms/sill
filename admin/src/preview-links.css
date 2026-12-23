@@ -1,0 +1,20 @@
+.plink-list {
+  display: grid;
+  gap: var(--sp-8);
+}
+.plink-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  border-block-start: 1px solid var(--line2);
+  padding-block-start: var(--sp-12);
+}
+.plink-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.plink-info small {
+  color: var(--mut);
+}
