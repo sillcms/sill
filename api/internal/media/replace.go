@@ -32,6 +32,8 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
 	mime := storage.Sniff(data)
+	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit)
+	defer cancel()
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
 			return Item{}, err

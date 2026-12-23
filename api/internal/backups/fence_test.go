@@ -61,8 +61,13 @@ func TestRecoverUndoesTheFenceOfACrashedRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM river_queue WHERE name = 'fence_test'`) })
-	id := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, maintenance_before) VALUES ($1, 'restore', 'running', false)`, id); err != nil {
+	// A restore records the backup it takes first before it replaces anything.
+	id, preID := uuid.New(), uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind, status) VALUES ($1, 'pre_restore', 'succeeded')`, preID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, maintenance_before, pre_restore_backup)
+		VALUES ($1, 'restore', 'running', false, $2)`, id, preID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := site.SetMaintenance(t.Context(), true); err != nil {

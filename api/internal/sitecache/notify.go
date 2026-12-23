@@ -373,6 +373,16 @@ func (l *NotifyListener) reconcileDurableWithRetry(ctx context.Context, applier 
 
 func (l *NotifyListener) reconcileDurable(ctx context.Context, applier purgeGenerationApplier) error {
 	failures := l.failureCount()
+	// The store only holds generations PostgreSQL has committed, so it is ahead
+	// only after the database was replaced by an older copy. Every cached page
+	// is then from before that.
+	seen, err := l.Store.Generation(ctx)
+	if err != nil {
+		return fmt.Errorf("read the store's purge generation: %w", err)
+	}
+	if err := deploy.RaisePurgeGeneration(ctx, l.Pool, seen, "site"); err != nil {
+		return err
+	}
 	generations, err := deploy.ReadPurgeGenerations(ctx, l.Pool)
 	if err != nil {
 		return err

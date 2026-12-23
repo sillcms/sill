@@ -453,7 +453,7 @@ func writeRestoreList(toc string) (string, error) {
 // off and everyone is signed out before the current site is backed up, so
 // nothing written after that backup is lost. pg_restore runs in one
 // transaction; a nonzero exit does not prove the transaction rolled back.
-func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool) error {
+func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool) (err error) {
 	if err := s.stage(ctx, id, "checking the backup", 5); err != nil {
 		return err
 	}
@@ -489,8 +489,13 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 		return err
 	}
 	defer func() {
-		if err := s.unfence(context.WithoutCancel(ctx), id); err != nil {
-			slog.ErrorContext(ctx, "restore fence not lifted", "event", "backups.unfence_failed", "run_id", id, "err", err)
+		uerr := s.unfence(context.WithoutCancel(ctx), id)
+		if uerr == nil {
+			return
+		}
+		slog.ErrorContext(ctx, "restore fence not lifted", "event", "backups.unfence_failed", "run_id", id, "err", uerr)
+		if err == nil {
+			err = stageError{"the backup was restored, but its last steps failed; the server tries them again every minute", uerr}
 		}
 	}()
 	if _, err := s.cfg.Maintenance.SetMaintenance(ctx, true); err != nil {
@@ -564,12 +569,6 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 		slog.WarnContext(ctx, "restored trash keeps the backup's clock until the next purge", "event", "backups.restore_trash_reset_failed", "err", err)
 	}
 
-	if err := s.stage(ctx, id, "signing everyone out", 95); err != nil {
-		return err
-	}
-	// The restored sessions table holds the sessions of the backup's time.
-	if _, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions`); err != nil {
-		return stageError{"the backup was restored, but signing everyone out failed", err}
-	}
-	return nil
+	// The deferred unfence signs everyone out.
+	return s.stage(ctx, id, "signing everyone out", 95)
 }
