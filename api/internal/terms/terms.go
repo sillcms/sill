@@ -666,6 +666,13 @@ func validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UUID, in Inpu
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+func checkSEOSize(seo json.RawMessage) error {
+	if content.StoredSize(seo) > content.MaxSEOBytes {
+		return ValidationError{Msg: fmt.Sprintf("seo is too large: at most %d KiB", content.MaxSEOBytes>>10), Field: "seo"}
+	}
+	return nil
+}
+
 func (in *Input) validate() error {
 	switch {
 	case in.Taxonomy != "category" && in.Taxonomy != "tag":
@@ -680,8 +687,8 @@ func (in *Input) validate() error {
 	if len(in.SEO) == 0 || string(in.SEO) == "null" {
 		in.SEO = json.RawMessage(`{}`)
 	}
-	if content.StoredSize(in.SEO) > content.MaxSEOBytes {
-		return ValidationError{Msg: fmt.Sprintf("seo is too large: at most %d KiB", content.MaxSEOBytes>>10), Field: "seo"}
+	if err := checkSEOSize(in.SEO); err != nil {
+		return err
 	}
 	var seo map[string]any
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {

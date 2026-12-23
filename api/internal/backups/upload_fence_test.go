@@ -103,6 +103,19 @@ func TestRestoreWaitsForAnAdmittedUpload(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- backups.Fence(s, t.Context(), id) }()
+	// The fence is up before it waits for admitted writes.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		fenced, err := s.Fenced(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fenced {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the fence did not go up")
+		}
+	}
 	select {
 	case err := <-done:
 		close(held.release)

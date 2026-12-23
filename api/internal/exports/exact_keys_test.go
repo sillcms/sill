@@ -1,7 +1,9 @@
 package exports
 
 import (
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"gocms/api/internal/content"
@@ -57,5 +59,40 @@ func TestExportMediaReadsOnlyExactBodyKeys(t *testing.T) {
 	}
 	if got := bodyImageKeys(body, "https://s.example"); !slices.Equal(got, want) {
 		t.Errorf("bodyImageKeys = %v, want %v", got, want)
+	}
+}
+
+// A field added to ptBlock without its key would be missing from every export.
+func TestExportKeysCoverEveryBlockField(t *testing.T) {
+	fields := map[string]bool{}
+	var walk func(reflect.Type)
+	walk = func(typ reflect.Type) {
+		switch typ.Kind() {
+		case reflect.Slice, reflect.Pointer:
+			walk(typ.Elem())
+		case reflect.Struct:
+			for i := range typ.NumField() {
+				f := typ.Field(i)
+				if !f.Anonymous {
+					name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+					fields[name] = true
+				}
+				walk(f.Type)
+			}
+		}
+	}
+	walk(reflect.TypeFor[ptBlock]())
+	for name := range fields {
+		if !ptKeys[name] {
+			t.Errorf("ptKeys lacks %q, which ptBlock reads", name)
+		}
+	}
+}
+
+// A body stored before the body rules may hold a number no float64 can.
+func TestExportKeepsABodyWithANumberItDoesNotRead(t *testing.T) {
+	body := []byte(`[{"_type":"block","children":[{"_type":"span","text":"keep"}],"old":1e400}]`)
+	if got, want := bodyHTML(body, "https://s.example"), `<p>keep</p>`; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

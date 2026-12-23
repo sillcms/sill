@@ -1,6 +1,7 @@
 package exports
 
 import (
+	"bytes"
 	"encoding/json"
 	"html"
 	"strconv"
@@ -347,8 +348,11 @@ var ptKeys = map[string]bool{
 // encoding/json alone also matches a key in any letter case, which the body
 // rules do not check.
 func decodeBlocks(raw json.RawMessage) ([]ptBlock, error) {
+	// A number under a key that is dropped may be too large for a float64.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var stored any
-	if err := json.Unmarshal(raw, &stored); err != nil {
+	if err := dec.Decode(&stored); err != nil {
 		return nil, err
 	}
 	exact, err := json.Marshal(exactKeys(stored))
