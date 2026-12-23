@@ -15,7 +15,7 @@ import {
   ToggleLeft,
   Type,
 } from 'lucide-react';
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { useController } from 'react-hook-form';
 import type { ContentField } from '../content-model';
@@ -97,13 +97,13 @@ export function CustomFields({
   fields: readonly ContentField[];
   readOnly?: boolean;
   lockShared?: boolean;
-  sharedNote?: React.ReactNode;
+  sharedNote?: ReactNode;
   // Opens the panel the rows are in, before focus moves to one of them.
   onReveal?: () => void;
 }) {
   if (fields.length === 0) return null;
   return (
-    <div className="ed-fgrid ed-cfs" id="entry-custom-fields">
+    <div className="ed-cfs" id="entry-custom-fields">
       {fields.map((field) => {
         const locked = lockShared && !field.translatable;
         return <Row key={field.key} field={field} disabled={readOnly || locked} note={locked ? sharedNote : undefined} onReveal={onReveal} />;
@@ -120,7 +120,7 @@ function Row({
 }: {
   field: ContentField;
   disabled: boolean;
-  note: React.ReactNode;
+  note: ReactNode;
   onReveal: (() => void) | undefined;
 }) {
   const {
@@ -151,7 +151,7 @@ function Row({
       error={field.kind === 'datetime' ? undefined : message}
       label={
         <>
-          <Icon size={16} aria-hidden />
+          <Icon size={16} className="ed-cf-icon" aria-hidden />
           <span>
             {field.label}
             {field.required && (

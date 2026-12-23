@@ -14,6 +14,7 @@ import {
   shellKeys,
   shellLanguage,
 } from './nav';
+import { EVENT_MODEL, EVENT_TYPE } from './test-content-model';
 
 const counts = { lang: 'en', pages: 12, posts: 48, assigned_to_me: null, open_comments: null };
 
@@ -93,6 +94,31 @@ describe('navGroups', () => {
   });
 });
 
+describe('declared content types', () => {
+  const groups = navGroups(holder('editor'), counts, EVENT_MODEL.types);
+  const items = groups.flatMap((g) => g.items).filter((i) => i.to === '/entries');
+
+  test('each type is listed by its label and icon, after pages and posts', () => {
+    expect(items.map((i) => [i.label, i.type, i.icon, i.lucide, i.count])).toEqual([
+      ['Pages', 'page', 'page', undefined, 12],
+      ['Posts', 'post', 'post', undefined, 48],
+      ['Events', 'event', 'page', 'calendar-days', undefined],
+      ['People', 'person', 'page', 'user-round', undefined],
+    ]);
+  });
+
+  test('a type the code no longer declares is not listed', () => {
+    const left = navGroups(holder('editor'), counts, [EVENT_TYPE]).flatMap((g) => g.items);
+    expect(left.filter((i) => i.to === '/entries').map((i) => i.label)).toEqual(['Events']);
+  });
+
+  test('its list, a new entry and an entry belong to its item', () => {
+    expect(activeItem(groups, '/entries', 'event')?.label).toBe('Events');
+    expect(crumbs(groups, '/entries/new', 'event')).toEqual([{ label: 'Events', to: '/entries?type=event' }, { label: 'New' }]);
+    expect(crumbs(groups, '/entries/abc', 'event', 'Meetup')).toEqual([{ label: 'Events', to: '/entries?type=event' }, { label: 'Meetup' }]);
+  });
+});
+
 describe('activeItem', () => {
   const groups = navGroups(holder('administrator'), counts);
 
@@ -169,6 +195,8 @@ describe('entryIdFromPath', () => {
     expect(entryIdFromPath('/entries/abc')).toBe('abc');
     expect(entryIdFromPath('/entries/abc/review')).toBe('abc');
     expect(entryIdFromPath('/entries')).toBeUndefined();
+    expect(entryIdFromPath('/entries/new')).toBeUndefined();
+    expect(entryIdFromPath('/entries/newer')).toBe('newer');
     expect(entryIdFromPath('/entries/abc/revisions')).toBeUndefined();
   });
 });

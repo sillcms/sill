@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
+import { z } from 'zod';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { explainRefusal } from './entry-save';
@@ -13,7 +14,8 @@ export type Revision = components['schemas']['Revision'];
 export const PAGE_SIZES = [25, 50, 100] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
 export const STATUSES: readonly EntryStatus[] = ['draft', 'scheduled', 'published', 'private', 'trash'];
-export const TYPES: readonly Entry['type'][] = ['post', 'page'];
+// The form of a content type's key; which keys exist is for the content model to say.
+export const EntryTypeKey = z.string().regex(/^[a-z][a-z0-9_]*$/);
 export const SORTS = [
   '-updated_at',
   'updated_at',

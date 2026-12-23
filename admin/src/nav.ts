@@ -2,6 +2,7 @@ import { type QueryClient, type QueryKey, queryOptions } from '@tanstack/react-q
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { can, type HasCapabilities } from './capabilities';
+import type { ContentType } from './content-model';
 import { publishingAccess } from './deploys';
 import { entryKeys } from './entries';
 import { settingsSections } from './settings-sections';
@@ -54,7 +55,10 @@ export type NavItem = {
     | '/releases'
     | '/integrations'
     | '/tools';
-  type?: 'page' | 'post';
+  // The content type a list of entries shows.
+  type?: string;
+  // The Lucide name of a declared type's icon, when it is none of the above.
+  lucide?: string;
   count?: number | undefined;
 };
 
@@ -64,8 +68,33 @@ export function navHref(item: Pick<NavItem, 'to' | 'type'>): string {
   return `${item.to}${item.type ? `?type=${item.type}` : ''}`;
 }
 
+const LUCIDE_ICONS: Record<string, NavIcon> = { 'file-text': 'page', newspaper: 'post' };
+
+// Pages and posts keep their place and their counts, and the other declared
+// types follow in the order of the code. Until the model has loaded, and when
+// it cannot be, the sidebar lists those two.
+function typeItems(types: readonly ContentType[] | undefined, counts: ShellCounts | undefined): NavItem[] {
+  const pages = { id: 'pages', label: 'Pages', icon: 'page', to: '/entries', type: 'page', count: counts?.pages } as const;
+  const posts = { id: 'posts', label: 'Posts', icon: 'post', to: '/entries', type: 'post', count: counts?.posts } as const;
+  if (!types) return [pages, posts];
+  const item = (t: ContentType): NavItem => {
+    const known = LUCIDE_ICONS[t.icon];
+    return {
+      id: `type-${t.key}`,
+      to: '/entries',
+      type: t.key,
+      ...[pages, posts].find((i) => i.type === t.key),
+      label: t.label,
+      icon: known ?? 'page',
+      ...(!known && { lucide: t.icon }),
+    };
+  };
+  const place = (t: ContentType) => (t.key === 'page' ? 0 : t.key === 'post' ? 1 : 2);
+  return [...types].sort((a, b) => place(a) - place(b)).map(item);
+}
+
 // Only screens that exist are listed; the boards' other items arrive with their screens.
-export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined): NavGroup[] {
+export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined, types?: readonly ContentType[]): NavGroup[] {
   const groups: Array<{ label: string; items: Array<NavItem & { show?: boolean }> }> = [
     {
       label: 'Content',
@@ -74,8 +103,7 @@ export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined)
         { id: 'board', label: 'Board', icon: 'board', to: '/board' },
         { id: 'calendar', label: 'Calendar', icon: 'calendar', to: '/calendar' },
         { id: 'releases', label: 'Releases', icon: 'release', to: '/releases' },
-        { id: 'pages', label: 'Pages', icon: 'page', to: '/entries', type: 'page', count: counts?.pages },
-        { id: 'posts', label: 'Posts', icon: 'post', to: '/entries', type: 'post', count: counts?.posts },
+        ...typeItems(types, counts),
         { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(who, 'media:upload') },
       ],
     },
@@ -117,7 +145,7 @@ function under(pathname: string, to: string): boolean {
   return to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
 }
 
-// The item for the current page: Pages and Posts share /entries and differ by ?type=.
+// The item for the current page: the content types share /entries and differ by ?type=.
 export function activeItem(groups: readonly NavGroup[], pathname: string, type: unknown): NavItem | undefined {
   let best: NavItem | undefined;
   for (const item of groups.flatMap((g) => g.items)) {
@@ -172,6 +200,7 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   const label = item?.label ?? SECTION_LABELS[section] ?? section;
   if (rest.length === 0) return [{ label }];
   const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;
+  if (section === 'entries' && rest[0] === 'new') return [{ label, to }, { label: 'New' }];
   if (section === 'entries' && rest[1] === 'review') {
     return [{ label, to }, { label: here || 'Edit', to: `/entries/${rest[0]}` }, { label: 'Review' }];
   }
@@ -180,7 +209,7 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
 
 // The entry editor and review URLs have no type, so the shell reads it from the loaded entry.
 export function entryIdFromPath(pathname: string): string | undefined {
-  return /^\/entries\/([^/]+)(?:\/review)?$/.exec(pathname)?.[1];
+  return /^\/entries\/(?!new$)([^/]+)(?:\/review)?$/.exec(pathname)?.[1];
 }
 
 export const shellKeys = {

@@ -1,0 +1,124 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link, useBlocker, useNavigate } from '@tanstack/react-router';
+import { FormProvider, useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { ApiError } from '../api';
+import type { ContentField, ContentType } from '../content-model';
+import { createEntry, type EntryInput, entryKeys } from '../entries';
+import { untitledSlug } from '../entry-list';
+import { applyServerErrors } from '../form-errors';
+import { invalidateEntryWrites } from '../nav';
+import { slugify } from '../slug';
+import { Button } from '../ui/Button';
+import { Field, FormAlert, Input } from '../ui/Field';
+import { Dialog } from '../ui/Overlay';
+import { Card, Page, PageHeader } from '../ui/Page';
+import { CustomFields } from './CustomFields';
+import { defaultFieldValues, fieldsSchema, missingFields, newFields } from './custom-fields';
+import { EntryFormSchema } from './form';
+
+const newEntrySchema = (fields: readonly ContentField[]) =>
+  z
+    .object({ title: EntryFormSchema.shape.title, fields: fieldsSchema(fields) })
+    // The API names one missing field per answer; a new entry often lacks several.
+    .superRefine((values, ctx) => {
+      for (const f of missingFields(fields, values.fields)) {
+        ctx.addIssue({ code: 'custom', path: ['fields', f.key], message: `${f.label} is required` });
+      }
+    });
+
+type NewEntryValues = z.infer<ReturnType<typeof newEntrySchema>>;
+
+// Two entries of a type and language cannot share a slug, but they may share a
+// title, as a monthly meetup does. The second one gets a random ending.
+async function createWithFreeSlug(input: EntryInput) {
+  try {
+    return await createEntry(input);
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 409)) throw err;
+    return createEntry({ ...input, slug: `${input.slug.slice(0, 180)}-${untitledSlug().slice('untitled-'.length)}` });
+  }
+}
+
+// The first save of an entry whose type has required fields: the API stores
+// none without them. The editor takes over from there.
+export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields: ContentField[]; lang: string | undefined }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const form = useForm<NewEntryValues>({
+    resolver: zodResolver(newEntrySchema(fields)),
+    defaultValues: { title: '', fields: defaultFieldValues(fields) },
+  });
+  const {
+    register,
+    handleSubmit,
+    setError,
+    formState: { errors, isDirty },
+  } = form;
+  const create = useMutation({
+    mutationFn: ({ values, language }: { values: NewEntryValues; language: string }) =>
+      createWithFreeSlug({
+        type: type.key,
+        lang: language,
+        slug: slugify(values.title) || untitledSlug(),
+        title: values.title,
+        body: [],
+        seo: {},
+        fields: newFields(fields, values.fields),
+      }),
+    meta: { errorToast: false },
+    onSuccess: (entry) => {
+      queryClient.setQueryData(entryKeys.detail(entry.id), entry);
+      invalidateEntryWrites(queryClient);
+      void navigate({ to: '/entries/$id', params: { id: entry.id }, replace: true, ignoreBlocker: true });
+    },
+    onError: (err) => applyServerErrors(err, setError, ['title', ...fields.map((f) => `fields.${f.key}` as const)]),
+  });
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => isDirty && next.pathname !== current.pathname,
+    enableBeforeUnload: () => isDirty,
+    withResolver: true,
+  });
+  return (
+    <Page className="ed-new">
+      <PageHeader title={`New ${type.singular}`} sub={<Link to="/entries" search={{ type: type.key }}>All {type.plural}</Link>} />
+      <FormProvider {...form}>
+        <form noValidate onSubmit={handleSubmit((values) => lang && create.mutate({ values, language: lang }))}>
+          <Card
+            footer={
+              <Button type="submit" variant="primary" disabled={!lang || create.isPending} aria-busy={create.isPending}>
+                {create.isPending ? 'Creating…' : `Create ${type.singular}`}
+              </Button>
+            }
+          >
+            <FormAlert errors={errors} />
+            <Field label="Title" error={errors.title?.message}>
+              <Input {...register('title')} aria-required />
+            </Field>
+            <CustomFields fields={fields} />
+          </Card>
+        </form>
+      </FormProvider>
+      <Dialog
+        open={blocker.status === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        size="sm"
+        role="alertdialog"
+        title="Leave without saving?"
+        footer={
+          <>
+            <Button variant="primary" onClick={() => blocker.reset?.()}>
+              Stay
+            </Button>
+            <Button onClick={() => blocker.proceed?.()}>Leave</Button>
+          </>
+        }
+      >
+        <p>This {type.singular} is not created yet.</p>
+      </Dialog>
+    </Page>
+  );
+}

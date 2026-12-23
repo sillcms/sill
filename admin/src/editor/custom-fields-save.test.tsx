@@ -12,7 +12,7 @@ import type { Entry } from '../entries';
 import { siteQuery } from '../nav';
 import { preferencesQuery } from '../preferences';
 import { SlotContext } from '../shell/Shell';
-import { capabilitiesFor, editsOwnPublished } from '../test-capabilities';
+import { capabilitiesFor, profileFor } from '../test-capabilities';
 import { EVENT_MODEL, EVENT_TYPE } from '../test-content-model';
 import type { TranslationProgress } from '../translations';
 import { EntryEditor } from './EntryEditor';
@@ -21,25 +21,6 @@ import { EntryEditor } from './EntryEditor';
 // answers as the real one does for a required field and a stale version.
 
 const realFetch = globalThis.fetch;
-const profile = (role: Profile['role']): Profile => ({
-  id: 'u1',
-  email: 'user@example.com',
-  name: 'User',
-  role,
-  created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
-  display_name: '',
-  time_zone: '',
-  theme: 'system',
-  avatar_media_id: null,
-  avatar_url: null,
-  email_managed_by: null,
-  password_change_due: false,
-  password_age_days: null,
-  can_publish: true,
-  capabilities: capabilitiesFor(role),
-  edits_own_published: editsOwnPublished(role),
-});
 
 const event: Entry = {
   id: 'e1',
@@ -107,7 +88,7 @@ const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout
 
 async function mount(entry: Entry = server, role: Profile['role'] = 'editor') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(sessionQuery.queryKey, profile(role));
+  client.setQueryData(sessionQuery.queryKey, profileFor(role));
   client.setQueryData(preferencesQuery.queryKey, {});
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
   client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr' }, { code: 'de', name: 'Deutsch', direction: 'ltr' }] });

@@ -9,7 +9,8 @@ import { z } from 'zod';
 import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
 import { Route as EntriesRoute } from './routes/_app/entries';
-import { ContentLanguage } from './shell/Shell';
+import { ContentLanguage, SlotContext } from './shell/Shell';
+import { EVENT_MODEL } from './test-content-model';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -60,7 +61,14 @@ function profile(role: Profile['role']): Profile {
 // A small server: views, a default, columns per content type, and a log of the
 // entry lists it was asked for.
 function backend(
-  over: { views?: ViewRow[]; defaultId?: string | null; canSave?: boolean; columns?: Record<string, unknown[]>; columnDelays?: number[] } = {},
+  over: {
+    capabilities?: Profile['capabilities'];
+    views?: ViewRow[];
+    defaultId?: string | null;
+    canSave?: boolean;
+    columns?: Record<string, unknown[]>;
+    columnDelays?: number[];
+  } = {},
 ) {
   const state = {
     views: over.views ?? [
@@ -82,7 +90,8 @@ function backend(
     async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost');
       const path = url.pathname.replace('/api/v1/admin', '');
-      if (path === '/session') return json({ data: profile('administrator') });
+      if (path === '/session') return json({ data: { ...profile('administrator'), ...(over.capabilities && { capabilities: over.capabilities }) } });
+      if (path === '/content-model') return json({ data: EVENT_MODEL });
       if (path === '/entries') {
         state.lists.push(url.searchParams);
         return json({
@@ -153,13 +162,16 @@ async function mount(initial: string) {
   const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: [initial] }) });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement('div');
-  document.body.append(host);
+  const action = document.createElement('div');
+  document.body.append(action, host);
   const reactRoot = createRoot(host);
   await act(async () => {
     reactRoot.render(
       <QueryClientProvider client={client}>
         <ContentLanguage.Provider value="en">
-          <RouterProvider router={router} />
+          <SlotContext.Provider value={{ action }}>
+            <RouterProvider router={router} />
+          </SlotContext.Provider>
         </ContentLanguage.Provider>
       </QueryClientProvider>,
     );
@@ -438,5 +450,28 @@ test('a view saved with Published, News and its own columns reopens exactly that
   await settle(() => lastList(server)?.get('status') === 'published' && lastList(server)?.get('category') === NEWS);
   await settle(() => !headers(page.host).includes('Author'));
   expect(headers(page.host)).toEqual(['Name', 'Stage', 'Updated by', 'Revision note', 'Updated']);
+  await page.unmount();
+});
+
+test('a declared type has its own list, whose New asks for the required fields first', async () => {
+  const server = backend();
+  const page = await mount('/entries?type=event');
+  await settle(() => lastList(server)?.get('type') === 'event');
+  await settle(() => page.host.querySelector('h1')?.textContent === 'Events');
+  // The API stores no saved view of a declared type.
+  expect(page.host.querySelector('.el-views-btn')).toBeNull();
+  const action = () => document.querySelector<HTMLButtonElement>('.el-new-full');
+  await settle(() => action()?.textContent === 'New event' && !action()?.disabled);
+  await act(async () => action()?.click());
+  await settle(() => page.router.state.location.pathname === '/entries/new');
+  expect(page.router.state.location.search).toMatchObject({ type: 'event' });
+  await page.unmount();
+});
+
+test('a user who may not create entries is offered no New', async () => {
+  const server = backend({ capabilities: ['entries:read'] });
+  const page = await mount('/entries?type=event');
+  await settle(() => lastList(server)?.get('type') === 'event' && page.host.querySelector('h1')?.textContent === 'Events');
+  expect(document.querySelector('.el-new-full')).toBeNull();
   await page.unmount();
 });

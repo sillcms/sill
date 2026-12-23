@@ -4,6 +4,7 @@
 // from the role name.
 export type Capability =
   | 'entries:read'
+  | 'entries:create'
   | 'entries:edit_own'
   | 'entries:edit_any'
   | 'entries:publish_any'

@@ -31,11 +31,12 @@ import {
   Users,
   UserRound,
 } from 'lucide-react';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, lazy, type ReactNode, Suspense, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminEvents, useAdminEventsLive } from '../admin-events';
 import { logout, type Profile } from '../api';
 import { leaveAfterSignOut } from '../auth';
+import { contentModelQuery } from '../content-model';
 import { notificationKeys } from '../notifications';
 import { entryQuery } from '../entries';
 import { releaseQuery } from '../releases';
@@ -49,6 +50,7 @@ import {
   markAllNotificationsRead,
   type NavGroup,
   type NavIcon,
+  type NavItem,
   navGroups,
   navHref,
   notificationPollInterval,
@@ -87,6 +89,20 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   integrations: Plug,
   tools: Wrench,
 };
+
+// Every Lucide icon by name, loaded only for a type whose icon is not above.
+const LucideIconByName = lazy(() => import('./LucideIconByName'));
+
+function ItemIcon({ item, className }: { item: NavItem; className?: string }) {
+  const Icon = ICONS[item.icon];
+  const known = <Icon size={16} className={className} aria-hidden />;
+  if (!item.lucide) return known;
+  return (
+    <Suspense fallback={known}>
+      <LucideIconByName name={item.lucide} fallback={known} {...(className && { className })} />
+    </Suspense>
+  );
+}
 
 const PHONE = '(max-width: 767px)';
 
@@ -141,7 +157,8 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
   const counts = useQuery({ ...countsQuery(requestedLang), enabled: !site.isPending });
   const lang = shellLanguage(storedLang, site.data, counts.data?.lang);
   const location = useRouterState({ select: (s) => s.location });
-  const groups = navGroups(user, counts.data);
+  const model = useQuery(contentModelQuery);
+  const groups = navGroups(user, counts.data, model.data?.types);
   const entryId = entryIdFromPath(location.pathname);
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
@@ -243,7 +260,6 @@ function Sidebar({
             {group.label}
           </div>
           {group.items.map((item) => {
-            const Icon = ICONS[item.icon];
             const link = (
               <Link
                 to={item.to}
@@ -253,7 +269,7 @@ function Sidebar({
                 aria-label={slim ? item.label : undefined}
                 activeOptions={{ exact: true }}
               >
-                <Icon size={16} className="shell-ic" aria-hidden />
+                <ItemIcon item={item} className="shell-ic" />
                 <span className="shell-ni-l">{item.label}</span>
                 {item.count !== undefined && <span className="shell-cnt">{item.count}</span>}
               </Link>
@@ -398,19 +414,16 @@ function Breadcrumbs({
               >
                 {groups.map((group) => (
                   <MenuGroup key={group.label} label={group.label}>
-                    {group.items.map((item) => {
-                      const Icon = ICONS[item.icon];
-                      return (
-                        <MenuItem
-                          key={item.id}
-                          icon={<Icon size={16} aria-hidden />}
-                          meta={activeItem(groups, pathname, type) === item ? <Check size={14} aria-label="Current section" /> : item.count}
-                          onClick={() => router.history.push(navHref(item))}
-                        >
-                          {item.label}
-                        </MenuItem>
-                      );
-                    })}
+                    {group.items.map((item) => (
+                      <MenuItem
+                        key={item.id}
+                        icon={<ItemIcon item={item} />}
+                        meta={activeItem(groups, pathname, type) === item ? <Check size={14} aria-label="Current section" /> : item.count}
+                        onClick={() => router.history.push(navHref(item))}
+                      >
+                        {item.label}
+                      </MenuItem>
+                    ))}
                   </MenuGroup>
                 ))}
               </Menu>

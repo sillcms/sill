@@ -34,6 +34,7 @@ import { Route as AppAccountSessionsRouteImport } from './routes/_app/account/se
 import { Route as AppAccountSignInRouteImport } from './routes/_app/account/sign-in'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
+import { Route as AppEntriesNewRouteImport } from './routes/_app/entries/new'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
 import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
 import { Route as AppReleasesIndexRouteImport } from './routes/_app/releases/index'
@@ -174,6 +175,11 @@ const AppEntriesIdRoute = AppEntriesIdRouteImport.update({
   path: '/entries/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppEntriesNewRoute = AppEntriesNewRouteImport.update({
+  id: '/entries/new',
+  path: '/entries/new',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppMenusIndexRoute = AppMenusIndexRouteImport.update({
   id: '/menus/',
   path: '/menus/',
@@ -273,6 +279,7 @@ export interface FileRoutesByFullPath {
   '/account/sessions': typeof AppAccountSessionsRoute
   '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
+  '/entries/new': typeof AppEntriesNewRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
   '/settings/agents': typeof AppSettingsAgentsRoute
@@ -314,6 +321,7 @@ export interface FileRoutesByTo {
   '/account/sessions': typeof AppAccountSessionsRoute
   '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
+  '/entries/new': typeof AppEntriesNewRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
   '/settings/agents': typeof AppSettingsAgentsRoute
@@ -357,6 +365,7 @@ export interface FileRoutesById {
   '/_app/account/sessions': typeof AppAccountSessionsRoute
   '/_app/account/sign-in': typeof AppAccountSignInRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
+  '/_app/entries/new': typeof AppEntriesNewRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
   '/_app/releases/$id': typeof AppReleasesIdRoute
   '/_app/settings/agents': typeof AppSettingsAgentsRoute
@@ -400,6 +409,7 @@ export interface FileRouteTypes {
     | '/account/sessions'
     | '/account/sign-in'
     | '/entries/$id'
+    | '/entries/new'
     | '/menus/$id'
     | '/releases/$id'
     | '/settings/agents'
@@ -441,6 +451,7 @@ export interface FileRouteTypes {
     | '/account/sessions'
     | '/account/sign-in'
     | '/entries/$id'
+    | '/entries/new'
     | '/menus/$id'
     | '/releases/$id'
     | '/settings/agents'
@@ -483,6 +494,7 @@ export interface FileRouteTypes {
     | '/_app/account/sessions'
     | '/_app/account/sign-in'
     | '/_app/entries/$id'
+    | '/_app/entries/new'
     | '/_app/menus/$id'
     | '/_app/releases/$id'
     | '/_app/settings/agents'
@@ -687,6 +699,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEntriesIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/entries/new': {
+      id: '/_app/entries/new'
+      path: '/entries/new'
+      fullPath: '/entries/new'
+      preLoaderRoute: typeof AppEntriesNewRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/menus/': {
       id: '/_app/menus/'
       path: '/menus'
@@ -814,6 +833,7 @@ interface AppRouteChildren {
   AppAccountSessionsRoute: typeof AppAccountSessionsRoute
   AppAccountSignInRoute: typeof AppAccountSignInRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
+  AppEntriesNewRoute: typeof AppEntriesNewRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
   AppReleasesIdRoute: typeof AppReleasesIdRoute
   AppSettingsAgentsRoute: typeof AppSettingsAgentsRoute
@@ -852,6 +872,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountSessionsRoute: AppAccountSessionsRoute,
   AppAccountSignInRoute: AppAccountSignInRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
+  AppEntriesNewRoute: AppEntriesNewRoute,
   AppMenusIdRoute: AppMenusIdRoute,
   AppReleasesIdRoute: AppReleasesIdRoute,
   AppSettingsAgentsRoute: AppSettingsAgentsRoute,

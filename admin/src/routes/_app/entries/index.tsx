@@ -5,6 +5,8 @@ import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } fro
 import { z } from 'zod';
 import { type Profile, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
+import { contentModelQuery, contentType, visibleFields } from '../../../content-model';
+import { defaultFieldValues, missingFields } from '../../../editor/custom-fields';
 import { canPickTags, reviewBadge } from '../../../editor/view';
 import {
   bulkEntries,
@@ -14,6 +16,7 @@ import {
   type Entry,
   entryKeys,
   entryListQuery,
+  EntryTypeKey,
   type EntryPage,
   type EntryStatus,
   PAGE_SIZES,
@@ -21,7 +24,6 @@ import {
   setStatus,
   SORTS,
   STATUSES,
-  TYPES,
 } from '../../../entries';
 import {
   clampPage,
@@ -80,7 +82,7 @@ import '../../../entry-list.css';
 
 const EntrySearch = z.object({
   page: z.number().int().positive().default(1).catch(1),
-  type: z.enum(TYPES).optional().catch(undefined),
+  type: EntryTypeKey.optional().catch(undefined),
   lang: z.string().min(1).optional().catch(undefined),
   status: z.enum(STATUSES).optional().catch(undefined),
   author: z.uuid().optional().catch(undefined),
@@ -330,7 +332,8 @@ function EntriesPage() {
 
   const page = list.data;
   const rows = page?.data ?? [];
-  const title = filters.type === 'page' ? 'Pages' : filters.type === 'post' ? 'Posts' : 'Entries';
+  const { data: model } = useQuery(contentModelQuery);
+  const title = contentType(model, filters.type)?.label ?? (filters.type === 'page' ? 'Pages' : filters.type === 'post' ? 'Posts' : 'Entries');
   const filtered = Boolean(filters.status || filters.author || filters.tag || filters.category || filters.q);
   const currentView: ViewConfig = { ...filters, columns };
   const shown = columns.filter((c) => c.shown);
@@ -361,12 +364,15 @@ function EntriesPage() {
           <TagFilter page={page} value={filters.tag} onChange={(tag) => setFilter({ tag })} />
         </div>
         <span className="el-grow" />
-        <EntryViewsMenu
-          activeId={search.view}
-          modified={Boolean(search.modified)}
-          current={currentView}
-          onOpen={openView}
-        />
+        {/* The API stores views for posts, pages and all entries only. */}
+        {(!filters.type || filters.type === scope) && (
+          <EntryViewsMenu
+            activeId={search.view}
+            modified={Boolean(search.modified)}
+            current={currentView}
+            onOpen={openView}
+          />
+        )}
         {!phone && (
           <ViewMenu
             sort={filters.sort}
@@ -663,6 +669,10 @@ function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (pe
 function NewEntryAction({ type, lang }: { type: Entry['type']; lang: string | undefined }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { data: session } = useQuery(sessionQuery);
+  const { data: model } = useQuery(contentModelQuery);
+  const declared = contentType(model, type);
+  const fields = visibleFields(declared, session);
   const create = useMutation({
     mutationFn: (language: string) => createEntry({ type, lang: language, slug: untitledSlug(), title: 'Untitled', body: [], seo: {} }),
     onSuccess: (entry) => {
@@ -671,10 +681,14 @@ function NewEntryAction({ type, lang }: { type: Entry['type']; lang: string | un
       void navigate({ to: '/entries/$id', params: { id: entry.id } });
     },
   });
-  const label = `New ${type}`;
+  const label = `New ${declared?.singular ?? type}`;
+  // The API stores no entry without its required fields, so those are asked for first.
+  const asksFirst = missingFields(fields, defaultFieldValues(fields)).length > 0;
   const start = () => {
-    if (lang) create.mutate(lang);
+    if (asksFirst) void navigate({ to: '/entries/new', search: { type } });
+    else if (lang) create.mutate(lang);
   };
+  if (!can(session, 'entries:create')) return null;
   return (
     <PageAction>
       <Button variant="primary" className="el-new-full" disabled={!lang || create.isPending} onClick={start}>
