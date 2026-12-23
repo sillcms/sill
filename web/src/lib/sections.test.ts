@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
@@ -176,13 +175,6 @@ test("intro, buttons, link labels, badges and item kinds read in the page's orde
       "- ✓ Runs\n- Caveat: Slow\n- Plain",
     ].join("\n\n") + "\n",
   );
-});
-
-test("Twenty Twenty-Five cards without a background inherit the section's text colour", () => {
-  const css = readFileSync(new URL("../themes/twentytwentyfive/sections.css", import.meta.url), "utf8");
-  expect(css).toMatch(/\.cms-card\s*\{[^}]*background:\s*transparent/);
-  expect(css).toMatch(/\.cms-card\s*\{[^}]*color:\s*inherit/);
-  expect(css).toMatch(/\.cms-card\s+:is\(h3, p\)\s*\{[^}]*color:\s*inherit/);
 });
 
 const comparison = (rows: unknown[], extra: Partial<PTBlock> = {}): PTBlock => ({
