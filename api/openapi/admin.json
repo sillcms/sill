@@ -20975,6 +20975,10 @@
           "agent_settings": {
             "$ref": "#/components/schemas/AgentSettings"
           },
+          "agent_settings_unreadable": {
+            "type": "boolean",
+            "description": "True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then empty, while the site keeps the last settings it read. Saving agent_settings replaces the stored value."
+          },
           "ai_policy_default": {
             "$ref": "#/components/schemas/AIPolicyDefault"
           },
@@ -21219,6 +21223,10 @@
         "properties": {
           "agent_settings": {
             "$ref": "#/components/schemas/AgentSettings"
+          },
+          "agent_settings_unreadable": {
+            "type": "boolean",
+            "description": "True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then left out, which does not mean that nothing is stored."
           },
           "analytics": {
             "anyOf": [

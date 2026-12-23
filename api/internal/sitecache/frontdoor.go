@@ -314,6 +314,15 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if metrics != nil {
 		app.Use(metrics.middleware())
 	}
+	if cfg.Noindex {
+		// The renderer reads its own SITE_NOINDEX, which can be unset, and
+		// cached and static pages do not reach it.
+		app.Use(func(c fiber.Ctx) error {
+			err := c.Next()
+			c.Set("X-Robots-Tag", "noindex, nofollow")
+			return err
+		})
+	}
 	app.Use(func(c fiber.Ctx) error {
 		bot := door.verifyBot(c)
 		err := c.Next()
@@ -598,7 +607,6 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	isRobots := c.Path() == "/robots.txt"
 	if isRobots && d.noindex && (method == http.MethodGet || method == http.MethodHead) {
-		c.Set("X-Robots-Tag", "noindex, nofollow")
 		return d.serveRobots(c, noindexRobotsTxt, method == http.MethodHead)
 	}
 	if d.siteBehavior != nil {

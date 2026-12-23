@@ -79,8 +79,11 @@ type Settings struct {
 	LanguageFallback       LanguageFallback            `json:"language_fallback"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	AgentSettings          AgentSettings               `json:"agent_settings"`
-	AIPolicyDefault        AIPolicyDefault             `json:"ai_policy_default"`
-	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
+	// AgentSettingsUnreadable is set when the stored agent settings do not
+	// decode. AgentSettings is then empty, which is not what the site follows.
+	AgentSettingsUnreadable bool            `json:"agent_settings_unreadable,omitempty"`
+	AIPolicyDefault         AIPolicyDefault `json:"ai_policy_default"`
+	UpdatedAt               *time.Time      `json:"updated_at,omitempty"`
 }
 
 // LanguageFallback says, per content type, what a language shows for an entry
@@ -183,6 +186,9 @@ type Public struct {
 	LanguageFallback       LanguageFallback          `json:"language_fallback"`
 	Languages              map[string]PublicLanguage `json:"languages"`
 	AgentSettings          *AgentSettings            `json:"agent_settings,omitempty"`
+	// AgentSettingsUnreadable tells the renderer that settings are stored but
+	// do not decode, so it must not take AgentSettings as unset.
+	AgentSettingsUnreadable bool `json:"agent_settings_unreadable,omitempty"`
 }
 
 type PublicLanguage struct {
@@ -442,6 +448,7 @@ type querier interface {
 func get(ctx context.Context, q querier) (Settings, error) {
 	out := Settings{Languages: map[string]LanguageSettings{}}
 	var google, bing *string
+	var rawAgents []byte
 	err := q.QueryRow(ctx, `SELECT
 			COALESCE((SELECT code FROM languages WHERE is_default), ''),
 			s.google_site_verification, s.bing_site_verification, COALESCE(s.timezone, $1),
@@ -468,12 +475,14 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
 			&out.DefaultShareImageID,
 			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.RenderMode,
-			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &out.AgentSettings, &out.UpdatedAt)
+			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
-	if out.AgentSettings.AICrawlers == nil {
+	// Failing here would also block the save that replaces the value.
+	if out.AgentSettings, err = decodeAgentSettings(rawAgents); err != nil {
 		out.AgentSettings.AICrawlers = map[string]string{}
+		out.AgentSettingsUnreadable = true
 	}
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
@@ -728,20 +737,14 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	} else if err != nil {
 		return out, err
 	} else {
-		var agents *AgentSettings
-		err := json.Unmarshal(rawAgents, &agents)
-		if err == nil && agents == nil {
-			err = errors.New("agent_settings is null")
-		}
+		agents, err := decodeAgentSettings(rawAgents)
 		if err != nil {
+			out.AgentSettingsUnreadable = true
 			s.agentSettingsWarned.Do(func() {
-				logging.FromContext(ctx).WarnContext(ctx, "stored agent settings ignored", "event", "settings.agent_settings_invalid", "err", err)
+				logging.FromContext(ctx).WarnContext(ctx, "stored agent settings unreadable", "event", "settings.agent_settings_invalid", "err", err)
 			})
 		} else {
-			if agents.AICrawlers == nil {
-				agents.AICrawlers = map[string]string{}
-			}
-			out.AgentSettings = agents
+			out.AgentSettings = &agents
 		}
 	}
 	out.RenderMode = s.renderMode(renderMode)

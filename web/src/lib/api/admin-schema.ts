@@ -6017,6 +6017,8 @@ export interface components {
         };
         SiteSettings: {
             agent_settings: components["schemas"]["AgentSettings"];
+            /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then empty, while the site keeps the last settings it read. Saving agent_settings replaces the stored value. */
+            agent_settings_unreadable?: boolean;
             ai_policy_default: components["schemas"]["AIPolicyDefault"];
             /**
              * Format: uuid
@@ -6116,6 +6118,8 @@ export interface components {
         };
         PublicSiteSettings: {
             agent_settings?: components["schemas"]["AgentSettings"];
+            /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then left out, which does not mean that nothing is stored. */
+            agent_settings_unreadable?: boolean;
             /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
             analytics: components["schemas"]["PublicAnalytics"] | null;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
