@@ -79,10 +79,9 @@ func registerImpersonationRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
-// refuseDuringImpersonation stops an administrator who is viewing as another
-// user from changing that user's sign-in: password, two-step, passkeys,
-// tokens, email, profile, sessions, preferences and notifications, and from starting a further
-// impersonation. Signing out (DELETE /session) still works and ends it.
+// refuseDuringImpersonation denies writes while viewing as another user
+// unless the allow list below explicitly permits them. Signing out and Exit
+// stay available; everything else needs a deliberate exception.
 func refuseDuringImpersonation(c fiber.Ctx) error {
 	sess, ok := auth.SessionFromContext(c)
 	if !ok || sess.Impersonation == nil || auth.SafeMethod(c.Method()) {
@@ -97,8 +96,8 @@ func refuseDuringImpersonation(c fiber.Ctx) error {
 var errViewingAs = fiber.NewError(fiber.StatusForbidden, "not allowed while viewing as another user")
 
 // writeRefusedDuringImpersonation refuses every write in the authenticated
-// admin surface that is not explicitly allowed while viewing as another user. Routing
-// ignores case and a trailing slash, so the check does too.
+// admin surface that is not explicitly allowed while viewing as another user.
+// Routing ignores case and a trailing slash, so the check does too.
 func writeRefusedDuringImpersonation(method, path string) bool {
 	p := strings.TrimSuffix(strings.ToLower(path), "/")
 	p, ok := strings.CutPrefix(p, "/api/v1/admin")
