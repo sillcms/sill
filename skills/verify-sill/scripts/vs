@@ -376,7 +376,7 @@ cmd_down() {
       printf -v "${name}_start" '%s' "$(bun -e 'console.log((await Bun.file(process.argv[1]).json()).started?.[process.argv[2]] ?? "")' "$run_json" "$name")"
     done
     stop_stack
-    [ -z "$unverified" ] || die "down: left pids$unverified running and kept $run_json and database $db. Check each with 'ps -p <pid>'; stop the ones that are this stack's servers with 'kill -TERM -- -<pid>', then run 'rm $run_json' and 'vs down' again"
+    [ -z "$unverified" ] || die "down: left pids$unverified running and kept $run_json and database $db. Check each with 'ps -p <pid> -o command='; stop the ones that are this stack's servers with 'pkill -TERM -P <pid>; kill -TERM <pid>', then run 'rm $run_json' and 'vs down' again"
   fi
   local dropped=1
   if db_exists; then drop_owned || dropped=0; fi
