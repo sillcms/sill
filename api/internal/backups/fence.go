@@ -7,7 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
 )
 
 // opsLockKey names the session advisory lock a backup, drill or restore holds
@@ -19,24 +20,9 @@ const opsLockKey int64 = 0x636d735f62616b
 // transactions to finish once writes are fenced off.
 const fenceWait = 5 * time.Minute
 
-// lockOps waits for the operations lock. release closes the session instead
-// of returning it to the pool, which drops the lock even if unlocking fails.
+// lockOps waits for the operations lock.
 func (s *Store) lockOps(ctx context.Context) (release func(), err error) {
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, opsLockKey); err != nil {
-		closeSession(conn)
-		return nil, err
-	}
-	return func() { closeSession(conn) }, nil
-}
-
-func closeSession(conn *pgxpool.Conn) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = conn.Hijack().Close(ctx) // closing the session is the unlock; nothing else to do on error
+	return db.LockSession(ctx, s.pool, opsLockKey)
 }
 
 // ErrFenced refuses a write while a restore runs.
@@ -170,7 +156,7 @@ func (s *Store) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer closeSession(conn)
+	defer db.CloseSession(conn)
 	var locked bool
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, opsLockKey).Scan(&locked); err != nil || !locked {
 		return err

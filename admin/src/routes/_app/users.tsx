@@ -34,6 +34,7 @@ import {
   ROLE_NAMES,
   ROLES,
   type Role,
+  resetTwoFactor,
   roleChangeSummary,
   sendPasswordReset,
   setUserRole,
@@ -67,6 +68,8 @@ export const Route = createFileRoute('/_app/users')({
   component: UsersPage,
 });
 
+type UserActionKind = 'deactivate' | 'reactivate' | 'delete' | 'unpublish' | 'reset-two-factor';
+
 const ROLE_OPTIONS = ROLE_NAMES.map((r) => ({ value: r, label: ROLES[r].label }));
 
 function UsersPage() {
@@ -95,7 +98,7 @@ function UsersPage() {
   });
   const [viewAs, setViewAs] = useState<DirectoryUser | null>(null);
   const [pending, setPending] = useState<{ user: DirectoryUser; role: Role } | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: 'deactivate' | 'reactivate' | 'delete' | 'unpublish'; user: DirectoryUser } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: UserActionKind; user: DirectoryUser } | null>(null);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: userKeys.lists() });
   };
@@ -108,10 +111,11 @@ function UsersPage() {
     onSettled: () => setPending(null),
   });
   const userAction = useMutation({
-    mutationFn: async ({ kind, user }: { kind: 'deactivate' | 'reactivate' | 'delete' | 'unpublish'; user: DirectoryUser }) => {
+    mutationFn: async ({ kind, user }: { kind: UserActionKind; user: DirectoryUser }) => {
       if (kind === 'deactivate') await deactivateUser(user.id);
       else if (kind === 'reactivate') await reactivateUser(user.id);
       else if (kind === 'unpublish') await updateUser(user.id, { can_publish: false });
+      else if (kind === 'reset-two-factor') await resetTwoFactor(user.id);
       else await deleteUser(user.id);
     },
     onSuccess: (_r, { kind, user }) => {
@@ -119,6 +123,7 @@ function UsersPage() {
         kind === 'deactivate' ? `${user.name} can no longer sign in.`
           : kind === 'reactivate' ? `${user.name} can sign in again.`
           : kind === 'unpublish' ? `${user.name} can no longer publish.`
+          : kind === 'reset-two-factor' ? `Two-step verification was reset for ${user.name}.`
           : `${user.name} was removed.`,
       );
       refresh();
@@ -287,13 +292,14 @@ function UsersPage() {
                       </td>
                       <td data-label="Status">
                         {user.deactivated_at ? <Badge tone="err">Deactivated</Badge> : <Badge tone="ok">Active</Badge>}
+                        {user.two_factor_unreadable && <span className="pg-sub">Two-step codes stopped working</span>}
                       </td>
                       <td data-label="Last active" className="pg-mut">
                         {user.last_active_at ? formatDateTime(user.last_active_at) : 'Never'}
                       </td>
                       <td className="ui-num pg-mut" data-label="Since">{formatDate(user.created_at)}</td>
                       <td className="ui-num">
-                        {user.id !== me.id && (
+                        {(user.id !== me.id || user.two_factor_unreadable) && (
                           <Menu
                             label={`Actions for ${user.name}`}
                             trigger={
@@ -302,21 +308,28 @@ function UsersPage() {
                               </IconButton>
                             }
                           >
-                            {canViewAs(me, user) && <MenuItem onClick={() => setViewAs(user)}>View as…</MenuItem>}
-                            {publishingIsWithdrawable(user.role) && !user.deactivated_at && (
-                              user.can_publish ? (
-                                <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
-                              ) : (
-                                <MenuItem onClick={() => publishOn.mutate(user)}>Restore publishing</MenuItem>
-                              )
+                            {user.two_factor_unreadable && (
+                              <MenuItem onClick={() => setConfirm({ kind: 'reset-two-factor', user })}>Reset two-step verification…</MenuItem>
                             )}
-                            {!user.deactivated_at && <MenuItem onClick={() => resetLink.mutate(user)}>Send password reset</MenuItem>}
-                            {user.deactivated_at ? (
-                              <MenuItem onClick={() => setConfirm({ kind: 'reactivate', user })}>Reactivate…</MenuItem>
-                            ) : (
-                              <MenuItem danger onClick={() => setConfirm({ kind: 'deactivate', user })}>Deactivate…</MenuItem>
+                            {user.id !== me.id && (
+                              <>
+                                {canViewAs(me, user) && <MenuItem onClick={() => setViewAs(user)}>View as…</MenuItem>}
+                                {publishingIsWithdrawable(user.role) && !user.deactivated_at && (
+                                  user.can_publish ? (
+                                    <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
+                                  ) : (
+                                    <MenuItem onClick={() => publishOn.mutate(user)}>Restore publishing</MenuItem>
+                                  )
+                                )}
+                                {!user.deactivated_at && <MenuItem onClick={() => resetLink.mutate(user)}>Send password reset</MenuItem>}
+                                {user.deactivated_at ? (
+                                  <MenuItem onClick={() => setConfirm({ kind: 'reactivate', user })}>Reactivate…</MenuItem>
+                                ) : (
+                                  <MenuItem danger onClick={() => setConfirm({ kind: 'deactivate', user })}>Deactivate…</MenuItem>
+                                )}
+                                <MenuItem danger onClick={() => setConfirm({ kind: 'delete', user })}>Delete user…</MenuItem>
+                              </>
                             )}
-                            <MenuItem danger onClick={() => setConfirm({ kind: 'delete', user })}>Delete user…</MenuItem>
                           </Menu>
                         )}
                       </td>
@@ -456,6 +469,7 @@ function UsersPage() {
           confirm?.kind === 'deactivate' ? `Deactivate ${confirm.user.name}?`
             : confirm?.kind === 'reactivate' ? `Reactivate ${confirm.user.name}?`
             : confirm?.kind === 'unpublish' ? `Withdraw publishing from ${confirm.user.name}?`
+            : confirm?.kind === 'reset-two-factor' ? `Reset two-step verification for ${confirm.user.name}?`
             : `Delete ${confirm?.user.name ?? 'this user'}?`
         }
         description={
@@ -465,6 +479,8 @@ function UsersPage() {
               ? 'They can sign in again. Their old sessions stay signed out.'
               : confirm?.kind === 'unpublish'
                 ? 'Their scheduled entries move back to draft. The role itself does not change.'
+                : confirm?.kind === 'reset-two-factor'
+                  ? 'Their authenticator app and recovery codes are removed, so their next sign-in needs only their password. If their role requires two-step verification, they must set it up again before they get in. Check with them first.'
                 : 'This removes the user. Their entries stay but lose the author link. This cannot be undone.'
         }
         footer={
@@ -479,6 +495,7 @@ function UsersPage() {
                 : confirm?.kind === 'deactivate' ? 'Deactivate'
                 : confirm?.kind === 'reactivate' ? 'Reactivate'
                 : confirm?.kind === 'unpublish' ? 'Withdraw publishing'
+                : confirm?.kind === 'reset-two-factor' ? 'Reset'
                 : 'Delete user'}
             </Button>
           </>

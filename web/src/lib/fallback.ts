@@ -14,8 +14,10 @@ export function fallbackLanguage(lang: string, type: Entry["type"], langs: Langu
   return fallback && fallback !== lang && fallsBack(settings, type) ? fallback : undefined;
 }
 
+export type ListedEntry = Pick<Entry, "type" | "lang" | "translation_group">;
+
 // The entries of one type that lang shows, in the order of all.
-export function shownIn(all: Entry[], type: Entry["type"], lang: string, langs: Language[], settings: SiteSettings | undefined): Entry[] {
+export function shownIn<T extends ListedEntry>(all: T[], type: Entry["type"], lang: string, langs: Language[], settings: SiteSettings | undefined): T[] {
   const fallback = fallbackLanguage(lang, type, langs, settings);
   const translated = new Set(all.filter((entry) => entry.lang === lang).map((entry) => entry.translation_group));
   return all.filter(

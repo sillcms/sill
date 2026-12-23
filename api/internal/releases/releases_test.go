@@ -751,3 +751,62 @@ func TestReleaseCarriesCustomFields(t *testing.T) {
 		t.Errorf("released entry = %s with %s, want published with the pinned venue", live.Status, live.Fields)
 	}
 }
+
+func TestReleasePinLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
+	f := newReleaseFixture(t)
+	declare := func(key string, fields ...model.Field) model.Type {
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+	}
+	m, err := model.New(declare("event", model.Text("venue"), model.Text("tier").AdminOnly()), declare("talk", model.Text("venue"), model.Text("tier")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.content.WithModel(m)
+	in := content.Input{Type: "event", Slug: "pinned-event", Lang: "en", Title: "Meetup", Fields: json.RawMessage(`{"venue":"Hall","tier":"goldsecret"}`)}
+	entry, err := f.content.Create(t.Context(), in, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Types", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	// The cleared tier leaves the pin as the only place that has it.
+	in.Type, in.Fields = "talk", json.RawMessage(`{"venue":"Barn","tier":null}`)
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string, fields json.RawMessage) {
+		t.Helper()
+		if !strings.Contains(string(fields), "Hall") || strings.Contains(string(fields), "goldsecret") {
+			t.Errorf("%s = %s, want the pinned venue without the hidden tier", what, fields)
+		}
+	}
+	c, err := f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("compared pin", c.Pinned.Fields)
+	if _, err := f.store.Use(t.Context(), release.ID, entry.ID, "pinned", f.editor); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := f.store.PreviewEntries(t.Context(), release.ID, f.editor)
+	if err != nil || len(preview) != 1 {
+		t.Fatalf("preview = %+v, %v, want the entry", preview, err)
+	}
+	check("previewed pin", preview[0].Fields)
+	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	live, err := f.content.Get(t.Context(), entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.Status != "published" || live.Type != "talk" {
+		t.Errorf("released entry = %s %s, want a published talk", live.Status, live.Type)
+	}
+	check("released fields", live.Fields)
+}

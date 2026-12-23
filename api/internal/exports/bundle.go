@@ -216,7 +216,7 @@ func mediaKeys(e content.Entry, site string) []string {
 		}
 	}
 	var seo seoFields
-	if err := json.Unmarshal(e.SEO, &seo); err == nil {
+	if err := json.Unmarshal(content.CheckedSEO(e.SEO), &seo); err == nil {
 		add(seo.OGImage)
 	}
 	return keys

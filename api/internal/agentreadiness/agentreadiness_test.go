@@ -264,7 +264,7 @@ func TestRunDoesNotFollowARedirectWithCredentials(t *testing.T) {
 	}
 }
 
-func TestAdmitRunsOnlyForAnAcceptedAddress(t *testing.T) {
+func TestAdmitRunsOnlyForAUsableBaseURL(t *testing.T) {
 	calls := 0
 	admit := func() error { calls++; return nil }
 	if _, err := NewRunner(true).Run(t.Context(), "ftp://x", admit); err == nil || calls != 0 {
@@ -469,5 +469,35 @@ func TestMessagesAreCapped(t *testing.T) {
 	c := byID(res, "x-robots-tag")
 	if c.Status != StatusFail || len(c.Message) > maxMessage || !utf8.ValidString(c.Message) {
 		t.Fatalf("message = %d bytes: %q", len(c.Message), c.Message)
+	}
+}
+
+func TestAdmitRunsBeforeTheHostIsLookedUp(t *testing.T) {
+	r := NewRunner(false)
+	lookups := 0
+	r.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		lookups++
+		return nil, errors.New("stub: no answer")
+	}
+	stop := errors.New("stop")
+	if _, err := r.Run(t.Context(), "http://some-name.example", func() error { return stop }); !errors.Is(err, stop) {
+		t.Fatalf("err = %v, want the refusal from admit", err)
+	}
+	if lookups != 0 {
+		t.Fatalf("%d lookups for a refused run, want none", lookups)
+	}
+}
+
+func TestRunAcceptsLowerCaseEscapes(t *testing.T) {
+	srv := site(t)
+	res, err := NewRunner(true).Run(t.Context(), srv.URL+"/caf%c3%a9/", nil)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Target != srv.URL+"/caf%C3%A9" {
+		t.Fatalf("target = %q", res.Target)
+	}
+	if _, err := NewRunner(true).Run(t.Context(), srv.URL+"/a%2fb", nil); !errors.Is(err, ErrSite) {
+		t.Fatalf("an escaped slash: err = %v, want ErrSite", err)
 	}
 }

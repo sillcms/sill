@@ -9,12 +9,13 @@ import Seo from "../components/Seo.astro";
 import { markdownCopiesHeader, surfaceOn } from "../lib/agentswitches";
 import { contentModel, entries, entriesPage, languages, publishedEntry, searchEntries, siteKeyHeader, siteSettings, termArchive, terms, type ContentModel, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, coverCacheTags, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
+import { staticTermPages, staticTypeArchivePages } from "../lib/archives";
 import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib/fallback";
 import { isStaticOutput } from "../lib/mode";
-import { entryListPath, entryPath, homePath, listableTypes, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
+import { entryListPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
 import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo } from "../lib/terms";
-import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
+import { PAGE_SIZE, listAlternates, pageExists, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
 import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
@@ -30,42 +31,28 @@ export const getStaticPaths = (async () => {
     params: { path: strip(path) || undefined },
     props: { langs, all, settings, model, resolution: { kind: "entry", type: entry.type, lang: entry.lang, slug: entry.slug } },
   }));
-  const archiveRoutes = langs.flatMap((lang) =>
-    listableTypes(model).flatMap((type) => {
-      const base = entryListPath(type.key, lang.code, langs, model);
-      const total = shownIn(all, type.key, lang.code, langs, settings).length;
-      return Array.from({ length: pageCount(total) }, (_, index) => ({
-        params: { path: strip(pagedPath(base, index + 1)) },
-        props: { langs, all, settings, model, resolution: { kind: "archive", type: type.key, lang: lang.code, page: index + 1 } },
-      }));
-    }),
-  );
+  const archiveRoutes = staticTypeArchivePages(all, langs, settings, model).map(({ path, type, lang, page }) => ({
+    params: { path: strip(path) },
+    props: { langs, all, settings, model, resolution: { kind: "archive", type, lang, page } },
+  }));
   const archivePages = await Promise.all(
-    allTerms
-      .filter((term) => langs.some((lang) => lang.code === term.lang))
-      .flatMap((term) =>
-        Array.from({ length: pageCount(term.count ?? 0) }, (_, index) =>
-          termArchive(term.taxonomy, term.lang, term.slug, PAGE_SIZE, pageOffset(index + 1)).then((archive) => ({ archive, page: index + 1 })),
-        ),
-      ),
+    staticTermPages(allTerms, langs).map(({ path, term, page }) =>
+      termArchive(term.taxonomy, term.lang, term.slug, PAGE_SIZE, pageOffset(page)).then((archive) => ({ archive, page, path })),
+    ),
   );
   const termRoutes = archivePages
-    .filter((item): item is { archive: TermArchive; page: number } => item.archive !== null && (item.page === 1 || item.archive.entries.length > 0))
-    .flatMap(({ archive, page }) => {
-      const base = termPath(archive.term, langs);
-      const route = {
-        params: { path: strip(pagedPath(base, page)) },
-        props: {
-          langs,
-          all,
-          settings,
-          model,
-          archive,
-          resolution: { kind: "term", taxonomy: archive.term.taxonomy, lang: archive.term.lang, slug: archive.term.slug, page },
-        },
-      };
-      return [route];
-    });
+    .filter((item): item is { archive: TermArchive; page: number; path: string } => item.archive !== null && (item.page === 1 || item.archive.entries.length > 0))
+    .map(({ archive, page, path }) => ({
+      params: { path: strip(path) },
+      props: {
+        langs,
+        all,
+        settings,
+        model,
+        archive,
+        resolution: { kind: "term", taxonomy: archive.term.taxonomy, lang: archive.term.lang, slug: archive.term.slug, page },
+      },
+    }));
   return [...entryRoutes, ...archiveRoutes, ...termRoutes];
 }) satisfies GetStaticPaths;
 
@@ -133,13 +120,13 @@ if (resolution.kind === "search") {
     posts = page.data;
     listCounts = page.counts;
   }
-  if (list.page > pageCount(listCounts[list.lang] ?? 0)) missing = true;
+  if (!pageExists(list.page, listCounts[list.lang] ?? 0)) missing = true;
 } else if (resolution.kind === "term") {
   const wanted = resolution as TermResolution;
   archive = isStaticOutput
     ? (staticProps.archive ?? null)
     : await termArchive(wanted.taxonomy, wanted.lang, wanted.slug, PAGE_SIZE, pageOffset(wanted.page));
-  if (!archive || wanted.page > pageCount(archive.term.count ?? 0)) missing = true;
+  if (!archive || !pageExists(wanted.page, archive.term.count ?? 0)) missing = true;
 } else if (resolution.kind === "redirect") {
   return Astro.redirect(resolution.location, 301);
 }

@@ -143,9 +143,16 @@ func (s *Store) Create(ctx context.Context, name string, u *auth.User) (Release,
 }
 
 // List returns releases newest first, with entry and readiness counts limited
-// to entries u may see, plus the number of releases in each status. A nil u is
-// an internal caller and sees every entry.
-func (s *Store) List(ctx context.Context, limit, offset int, u *auth.User) ([]Release, map[string]int64, error) {
+// to entries u may see, plus the number of releases in each status. A non-empty
+// only keeps the releases in those statuses and leaves the counts alone; an
+// unknown status is a ValidationError. A nil u is an internal caller and sees
+// every entry.
+func (s *Store) List(ctx context.Context, only []string, limit, offset int, u *auth.User) ([]Release, map[string]int64, error) {
+	for _, status := range only {
+		if !slices.Contains(statuses, status) {
+			return nil, nil, ValidationError{Msg: "status must be " + strings.Join(statuses, ", ") + ", or several of them separated by commas", Field: "status"}
+		}
+	}
 	if limit <= 0 {
 		limit = 50
 	}
@@ -160,7 +167,8 @@ func (s *Store) List(ctx context.Context, limit, offset int, u *auth.User) ([]Re
 			LEFT JOIN entry_drafts d ON d.entry_id = e.id
 			WHERE re.release_id = r.id AND ($3::uuid IS NULL OR e.author_id = $3) AND `+readyEntrySQL+`)
 		FROM releases r LEFT JOIN users u ON u.id = r.owner_id
-		ORDER BY r.created_at DESC, r.id LIMIT $1 OFFSET $2`, limit, offset, visibleAuthor)
+		WHERE coalesce(cardinality($4::text[]), 0) = 0 OR r.status = ANY($4)
+		ORDER BY r.created_at DESC, r.id LIMIT $1 OFFSET $2`, limit, offset, visibleAuthor, only)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -349,11 +357,11 @@ func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *a
 		// The insert itself decides created, so two concurrent adds cannot
 		// both report it.
 		err = tx.QueryRow(ctx, `INSERT INTO release_entries
-			(release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, cover_media_id, excerpt, added_by, release_status, fields)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			(release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, cover_media_id, excerpt, added_by, release_status, fields, fields_type)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 			ON CONFLICT (release_id, entry_id) DO NOTHING
 			RETURNING true`,
-			releaseID, entryID, kind, entry.Version, termsVersion, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, u.ID, status, entry.StoredFields()).Scan(&created)
+			releaseID, entryID, kind, entry.Version, termsVersion, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, u.ID, status, entry.StoredFields(), entry.Type).Scan(&created)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -562,7 +570,7 @@ func markPublishedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, skipped []Ski
 
 func pinnedEntriesTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]content.PinnedEntry, error) {
 	rows, err := tx.Query(ctx, `SELECT re.entry_id, re.pinned_version, re.pinned_terms_version, coalesce(d.type, e.type), coalesce(d.lang, e.lang),
-		re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.fields
+		re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.fields, re.fields_type
 		FROM release_entries re
 		JOIN entries e ON e.id = re.entry_id
 		LEFT JOIN entry_drafts d ON d.entry_id = e.id
@@ -576,7 +584,7 @@ func pinnedEntriesTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]con
 	for rows.Next() {
 		var pin content.PinnedEntry
 		var body, seo json.RawMessage
-		if err := rows.Scan(&pin.EntryID, &pin.PinnedVersion, &pin.PinnedTermsVersion, &pin.Type, &pin.Lang, &pin.Title, &pin.Slug, &body, &seo, &pin.CoverMediaID, &pin.Excerpt, &pin.Fields); err != nil {
+		if err := rows.Scan(&pin.EntryID, &pin.PinnedVersion, &pin.PinnedTermsVersion, &pin.Type, &pin.Lang, &pin.Title, &pin.Slug, &body, &seo, &pin.CoverMediaID, &pin.Excerpt, &pin.Fields, &pin.FieldsType); err != nil {
 			return nil, err
 		}
 		pin.Body, pin.SEO = body, seo

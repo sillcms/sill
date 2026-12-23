@@ -27,10 +27,18 @@ function runVs(...args: string[]) {
   return runVsEnv({}, ...args);
 }
 
+function fixtureEnv() {
+  return {
+    VS_TEST_BIN: join(t, "bin"),
+    VS_TEST_BUN: process.execPath,
+    VS_TEST_LISTENER: join(t, "bin", "listener.js"),
+  };
+}
+
 function runVsEnv(env: Record<string, string>, ...args: string[]) {
   const out = Bun.spawnSync(["bash", vs, ...args], {
     cwd: repo,
-    env: { ...process.env, PATH: `${join(t, "bin")}:${process.env.PATH}`, TMPDIR: tmp, ...env },
+    env: { ...process.env, ...fixtureEnv(), PATH: `${join(t, "bin")}:${process.env.PATH}`, TMPDIR: tmp, ...env },
   });
   return { code: out.exitCode, out: out.stdout.toString() + out.stderr.toString() };
 }
@@ -54,21 +62,29 @@ type Fake = { ready?: boolean; intruder?: "web" | "admin"; realCurl?: boolean };
 function fakeStack({ ready = true, intruder, realCurl = false }: Fake = {}) {
   const bin = join(t, "bin");
   const listen = join(bin, "listen");
-  script(
-    listen,
-    `exec ${JSON.stringify(process.execPath)} -e 'const status = process.argv.includes("intruder") ? 404 : 200; for (const a of process.argv.slice(1)) if (/^[0-9]+$/.test(a)) Bun.serve({ hostname: "127.0.0.1", port: Number(a), fetch: () => new Response("", { status }) }); setInterval(() => {}, 1 << 30)' "$@" ${JSON.stringify(bin)}`,
+  writeFileSync(
+    join(bin, "listener.js"),
+    `const status = process.argv.includes("listener-intruder") ? 404 : 200;
+for (const a of process.argv.slice(2)) if (/^[0-9]+$/.test(a)) Bun.serve({ hostname: "127.0.0.1", port: Number(a), fetch: () => new Response("", { status }) });
+setInterval(() => {}, 1 << 30);
+`,
   );
+  script(listen, `exec "$VS_TEST_BUN" "$VS_TEST_LISTENER" "$@"`);
   script(join(bin, "hold"), "while :; do sleep 1; done");
-  script(join(bin, "fake-server"), ready ? `exec ${listen} "\${LISTEN_ADDR##*:}" "\${SITE_LISTEN_ADDR##*:}"` : "exit 1");
-  script(join(bin, "go"), `while [ "$#" -gt 0 ]; do [ "$1" = -o ] && cp ${join(bin, "fake-server")} "$2"; shift; done`);
+  script(
+    join(bin, "fake-server"),
+    ready ? `exec "$VS_TEST_BIN/listen" listener-owned "\${LISTEN_ADDR##*:}" "\${SITE_LISTEN_ADDR##*:}"` : "exit 1",
+  );
+  script(join(bin, "go"), `while [ "$#" -gt 0 ]; do [ "$1" = -o ] && cp "$VS_TEST_BIN/fake-server" "$2"; shift; done`);
   const portArg = `while [ "$#" -gt 0 ]; do [ "$1" = --port ] && port=$2; shift; done`;
-  script(join(bin, "serve-dev"), `${portArg}\n${listen} "$port" &\nwait`);
-  const intrude = `${portArg}\nperl -e 'setpgrp(0, 0); exec @ARGV' ${listen} "$port" intruder &`;
-  script(join(bin, "intrude-web"), `${intrude}\nexec ${join(bin, "hold")}`);
+  script(join(bin, "serve-dev"), `${portArg}\n"$VS_TEST_BIN/listen" listener-owned "$port" &\nwait`);
+  const intrude = `${portArg}\nperl -e 'setpgrp(0, 0); exec @ARGV' "$VS_TEST_BIN/listen" listener-intruder "$port" &`;
+  script(join(bin, "intrude-web"), `${intrude}\nexec "$VS_TEST_BIN/hold"`);
   script(join(bin, "intrude-admin"), `${intrude}\nsleep 2\nexit 1`);
   for (const app of ["web", "admin"]) {
     mkdirSync(join(repo, app));
-    script(join(bin, `dev-${app}`), `exec ${join(bin, intruder === app ? `intrude-${app}` : "serve-dev")} "$@"`);
+    const server = intruder === app ? `intrude-${app}` : "serve-dev";
+    script(join(bin, `dev-${app}`), `exec "$VS_TEST_BIN/${server}" "$@"`);
     writeFileSync(join(repo, app, "package.json"), JSON.stringify({ name: app, private: true, scripts: { dev: join(bin, `dev-${app}`) } }));
   }
   const pw = join(tmp, "sill-verify", "tools", "node_modules", "playwright");
@@ -76,14 +92,14 @@ function fakeStack({ ready = true, intruder, realCurl = false }: Fake = {}) {
   writeFileSync(join(pw, "package.json"), JSON.stringify({ name: "playwright", main: "index.js" }));
   writeFileSync(join(pw, "cli.js"), "");
   writeFileSync(join(pw, "index.js"), `exports.chromium = { executablePath: () => ${JSON.stringify(join(bin, "chrome"))} };`);
-  script(join(bin, "chrome"), `for a; do case "$a" in --remote-debugging-port=*) port=\${a#*=} ;; esac; done\nexec ${listen} "$port"`);
+  script(join(bin, "chrome"), `for a; do case "$a" in --remote-debugging-port=*) port=\${a#*=} ;; esac; done\nexec "$VS_TEST_BIN/listen" listener-owned "$port"`);
   if (ready) {
     if (!realCurl) script(join(bin, "curl"), "exit 0");
     // Seeding needs a real API. bun run fails in a folder with a backslash in its path, so the dev
     // servers start directly. Every other bun call goes to the real bun.
     script(
       join(bin, "bun"),
-      `[ "\${2:-}" = seed ] && exit 0\nif [ "$1 $2" = "run dev" ]; then shift 2; exec ${bin}/dev-"\${PWD##*/}" "$@"; fi\nexec ${JSON.stringify(process.execPath)} "$@"`,
+      `[ "\${2:-}" = seed ] && exit 0\nif [ "$1 $2" = "run dev" ]; then shift 2; exec "$VS_TEST_BIN/dev-\${PWD##*/}" "$@"; fi\nexec "$VS_TEST_BUN" "$@"`,
     );
   }
 }
@@ -160,8 +176,9 @@ describe("vs up", () => {
     expect(r.code, r.out).not.toBe(0);
     expect(r.out).toMatch(/web: port \d+ is held by pid \d+/);
     expect(existsSync(join(base(), "stack"))).toBe(false);
-    // The intruder is not vs's to stop.
-    expect(running("intruder")).not.toBe("");
+    // The intruder is not vs's to stop; every listener vs started is.
+    expect(running("listener-intruder")).not.toBe("");
+    expect(running("listener-owned")).toBe("");
   }, 60_000);
 
   test("names the holder of a lost port when the server it started fails readiness", () => {
@@ -172,7 +189,8 @@ describe("vs up", () => {
     expect(r.code, r.out).not.toBe(0);
     expect(r.out).toMatch(/admin: port \d+ is held by pid \d+ \(.*intruder.*\), not by the process vs started \(admin not ready/);
     expect(existsSync(join(base(), "stack"))).toBe(false);
-    expect(running("intruder")).not.toBe("");
+    expect(running("listener-intruder")).not.toBe("");
+    expect(running("listener-owned")).toBe("");
   }, 60_000);
 });
 
@@ -217,6 +235,52 @@ describe("vs down after up in another time zone", () => {
 });
 
 describe("vs down with a run.json from an older vs", () => {
+  test("prints cleanup advice that stops a server outside its own process group", async () => {
+    fakeStack();
+    const legacy = join(t, "bin", "legacy-web");
+    script(legacy, `"$VS_TEST_BIN/listen" listener-owned 0 &\nwait`);
+    const server = Bun.spawn(["bash", legacy], {
+      env: { ...process.env, ...fixtureEnv() },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    const pid = server.pid;
+    let child = 0;
+    for (let i = 0; i < 20 && child === 0; i++) {
+      child = Number(Bun.spawnSync(["pgrep", "-P", String(pid)]).stdout.toString().trim().split("\n")[0] || 0);
+      if (child === 0) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+
+    try {
+      expect(child).not.toBe(0);
+      const pgid = Number(Bun.spawnSync(["ps", "-p", String(pid), "-o", "pgid="]).stdout.toString().trim());
+      expect(pgid).not.toBe(pid);
+      mkdirSync(join(base(), "stack"), { recursive: true });
+      const runPath = join(base(), "stack", "run.json");
+      writeFileSync(runPath, JSON.stringify({ pids: { web: pid } }));
+
+      const down = runVs("down");
+      expect(down.code, down.out).not.toBe(0);
+      expect(down.out).toContain("records no start time");
+      const advice = down.out.match(/stop the ones that are this stack's servers with '([^']+)'/)?.[1];
+      if (!advice) throw new Error(`no cleanup advice in:\n${down.out}`);
+      Bun.spawnSync(["bash", "-c", advice.replaceAll("<pid>", String(pid))]);
+      for (let i = 0; i < 20 && (alive(pid) || alive(child)); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(alive(pid), `parent alive after ${advice}`).toBe(false);
+      expect(alive(child), `child alive after ${advice}`).toBe(false);
+    } finally {
+      for (const p of [pid, child]) {
+        if (p) {
+          try {
+            process.kill(p);
+          } catch {
+            // The advice already stopped it.
+          }
+        }
+      }
+    }
+  }, 60_000);
+
   test("leaves its live servers, run.json and database alone and says how to clean up", () => {
     fakeStack();
     const up = runVs("up");

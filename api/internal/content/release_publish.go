@@ -33,11 +33,14 @@ type PinnedEntry struct {
 	SEO                json.RawMessage
 	CoverMediaID       *uuid.UUID
 	Excerpt            string
-	// Fields is the entry's StoredFields at the pin.
-	Fields json.RawMessage
+	// Fields is the entry's StoredFields at the pin, and FieldsType its type
+	// then. Type is its type now.
+	Fields     json.RawMessage
+	FieldsType string
 }
 
-func (p PinnedEntry) input() Input {
+func (s *Store) pinnedInput(p PinnedEntry) (Input, error) {
+	fields, err := s.carryFields(p.FieldsType, p.Type, p.Fields)
 	return Input{
 		Type:         p.Type,
 		Slug:         p.Slug,
@@ -47,8 +50,8 @@ func (p PinnedEntry) input() Input {
 		SEO:          p.SEO,
 		CoverMediaID: OptionalID{Set: true, ID: p.CoverMediaID},
 		Excerpt:      &p.Excerpt,
-		fields:       p.Fields,
-	}
+		fields:       fields,
+	}, err
 }
 
 // PublishBlocker is one entry that keeps a release from publishing. Reason is
@@ -214,7 +217,10 @@ func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedE
 }
 
 func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
-	in := pin.input()
+	in, err := s.pinnedInput(pin)
+	if err != nil {
+		return "", err
+	}
 	if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 		var invalid ValidationError
 		if errors.As(err, &invalid) {
@@ -252,7 +258,10 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 }
 
 func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, u *auth.User) (writeResult, error) {
-	in := pin.input()
+	in, err := s.pinnedInput(pin)
+	if err != nil {
+		return writeResult{}, err
+	}
 	pinned := in
 	if err := s.resolveFieldsTx(ctx, tx, &in, before.draftBase(in)); err != nil {
 		return writeResult{}, err

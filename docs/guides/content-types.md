@@ -141,7 +141,7 @@ Every kind also takes these:
 | `Searchable()` | The value is part of entry search |
 | `Unique()` | No two entries of the type in one language share a value |
 | `Was(oldKeys...)` | The keys the field had before it was renamed. See [When the model changes](#when-the-model-changes) |
-| `AdminOnly()` | The field stays out of everything the public can read |
+| `AdminOnly()` | The field stays out of everything the public can read. An API token without `entries:read` can neither read nor set it |
 
 An option on a kind that does not take it, such as `MaxLength` on a number, does not compile.
 
@@ -165,6 +165,9 @@ The API refuses a value its field does not take with `422` and names the field, 
 [Custom fields](../reference/api.md#custom-fields) for what a save keeps, clears and refuses.
 
 - **Drafts, revisions, releases and scheduled changes** carry the values like the title and body.
+- **Changing an entry's type** keeps the values of fields both types declare under the same key and drops the others. A value
+  that was admin-only stays behind too, unless the field is admin-only in the new type. To get dropped values back, change
+  the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
   stored as `null`.
 - **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that
@@ -173,7 +176,8 @@ The API refuses a value its field does not take with `422` and names the field, 
   back.
 - **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
   and copied to the other languages. When that entry is live, the copy is made when its draft is published. The change is
-  refused when it would take a translation's fields over the 256 KiB limit.
+  refused when it would take a translation's fields over the 256 KiB limit. The author of a translation therefore sees the
+  shared values of its source, admin-only ones included, even when they may not open the source entry.
 - **Numbers** are stored as they were sent. One whose value would change when a JSON client reads it as a 64-bit float,
   such as `9007199254740993` or `1e-400`, is refused. Up to 15 digits written without an exponent always fit; use a text
   field for longer ones.
@@ -181,7 +185,8 @@ The API refuses a value its field does not take with `422` and names the field, 
   entry whose type has a field that is both unique and required cannot be duplicated.
 - **`Searchable()`** adds text, numbers and option labels to entry search. An admin-only field is found by the admin search
   only. When the API starts, it updates the search text of stored entries to the declared fields. Until then, public search
-  leaves out an entry whose text is out of date, so a field that is admin-only or gone now is never found or shown.
+  leaves out an entry whose text is out of date, so a field that is admin-only or gone now is not found or shown. Search
+  answers cached with the old text are purged with the update.
 - **A file in a media field** counts as used in the media library.
 - **Export and import** keep the values. An import points a reference at the new id of an entry in the same file. A link to
   a file or entry the site does not have is left out and reported, unless the field is required; then the import is refused.
@@ -208,6 +213,7 @@ go run ./cmd/sill model lock    # writes a new snapshot
 | A field is required without a default, and is new or was optional | Add `Default`, or drop `Required` |
 | A smaller maximum, a larger minimum, a new pattern, fewer file types, a removed option | Keep the old limit or option |
 | A field becomes unique, or stops being translatable | Check the stored values first |
+| A field stops being admin-only | Add a field with another key. The stored values would become public |
 | `Was` loses a key | Keep the key |
 | `Was` puts the values of two fields into one | Keep both fields. An entry with both values would lose one |
 
@@ -239,3 +245,6 @@ sill model prune --yes   # removes the values from entries and working drafts
 ```
 
 `prune --yes` cannot be undone. It skips keys a field names in `Was`. Revisions keep the values they were saved with.
+
+Do not give the key of a removed admin-only field to a field everyone can read: values stored under it, in entries or in
+revisions, would show there.

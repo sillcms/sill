@@ -250,6 +250,24 @@ func canonicalIDs(value any) (any, error) {
 	return out, nil
 }
 
+// Carry is what an entry of this type keeps of values stored under type from:
+// a field both types declare. An admin-only value stays behind unless the field
+// is admin-only here too, and so does a value from does not declare, because
+// nothing says whether it was. A type from the model no longer has carries none.
+func (t TypeDef) Carry(from TypeDef, stored Values) Values {
+	out := Values{}
+	for _, f := range t.Fields {
+		before, ok := from.field(f.Key)
+		if !ok || before.AdminOnly && !f.AdminOnly {
+			continue
+		}
+		if raw, ok := before.stored(stored); ok {
+			out[f.Key] = raw
+		}
+	}
+	return out
+}
+
 // Merge lays changes over stored: a key changes leaves out keeps its value, or
 // takes the default when it has none, and null clears it. Keys the type does
 // not declare stay as they are stored, so a field that comes back to the code
@@ -424,7 +442,8 @@ func blank(value any) bool {
 }
 
 // valueProblem says why the field refuses value, or "". The text follows the
-// field's label or "the default".
+// field's label or "the default". It never quotes value, which can be a stored
+// admin-only one that the caller of a save may not read.
 func valueProblem(f FieldDef, value any) string {
 	switch v := value.(type) {
 	case float64:
@@ -460,10 +479,10 @@ func listProblem(f FieldDef, list []string) string {
 	}
 	for i, value := range list {
 		if f.Kind == KindMultiselect && !hasOption(f, value) {
-			return fmt.Sprintf("%q is not one of the options", value)
+			return "has a value that is not one of the options"
 		}
 		if slices.Contains(list[:i], value) {
-			return fmt.Sprintf("lists %q twice", value)
+			return "lists a value twice"
 		}
 	}
 	return ""
@@ -484,7 +503,7 @@ func textProblem(f FieldDef, v string) string {
 	switch f.Kind {
 	case KindSelect:
 		if !hasOption(f, v) {
-			return fmt.Sprintf("%q is not one of the options", v)
+			return "must be one of the options"
 		}
 		return ""
 	case KindDate:

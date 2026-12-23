@@ -439,6 +439,8 @@ export interface components {
         };
         PublicSiteSettings: {
             agent_settings?: components["schemas"]["AgentSettings"];
+            /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then left out, which does not mean that nothing is stored. */
+            agent_settings_unreadable?: boolean;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
             default_share_image?: string;
             google_site_verification?: string;

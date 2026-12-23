@@ -100,7 +100,7 @@ export const commentLine = (r: Redirect) =>
 
 // A list's first page lives at the list's own address. Server mode answers
 // page/1/ with a 301; a static host needs the same redirect written here.
-export const firstPageLines = (langs: Language[], allTerms: Term[], model?: ContentModel) =>
+export const firstPageLines = (langs: Language[], allTerms: Pick<Term, "taxonomy" | "slug" | "lang">[], model?: ContentModel) =>
   [
     ...langs.flatMap((lang) => listableTypes(model).map((type) => entryListPath(type.key, lang.code, langs, model))),
     ...allTerms.filter((term) => langs.some((lang) => lang.code === term.lang)).map((term) => termPath(term, langs)),

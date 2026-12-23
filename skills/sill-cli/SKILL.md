@@ -64,6 +64,10 @@ Creates a password-reset token for an existing user and prints a reset URL. `--a
 
 The email argument is required. Treat the printed `reset_link` as secret material.
 
+### `sill user reset-two-factor <email>`
+
+Removes a user's two-step verification, authenticator and recovery codes, so their password alone starts the next sign-in. It does not check whether the setup still works. Use it only for an administrator who cannot sign in and has no other administrator to reset them under **Users** in the admin, and confirm who is asking first.
+
 ### `sill users list`
 
 Lists users in a table with `ID`, `EMAIL`, `NAME`, `ROLE` and `CREATED_AT` columns. It has no flags and takes no arguments. Use it as the read check before importing users or changing a role.

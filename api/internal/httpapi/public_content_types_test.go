@@ -155,8 +155,11 @@ func TestPublicContentModelDropsAdminOnlyFields(t *testing.T) {
 	if !strings.Contains(string(raw), `"key":"venue"`) {
 		t.Fatalf("public content model = %s, want venue", raw)
 	}
-	if strings.Contains(string(raw), "cost_center") {
-		t.Fatalf("public content model = %s, want no admin-only field", raw)
+	for _, item := range payload["types"].([]any) {
+		// The talk type declares a public field with the same key.
+		if typ := item.(map[string]any); typ["key"] == "event" && strings.Contains(fmt.Sprint(typ), "cost_center") {
+			t.Fatalf("public event type = %v, want no admin-only field", typ)
+		}
 	}
 
 	status, raw, _ = get(`"` + hash + `"`)

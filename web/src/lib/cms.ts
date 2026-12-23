@@ -342,6 +342,8 @@ export type SiteSettings = {
   robots_txt?: string;
   languages: Record<string, LanguageSettings>;
   agent_settings?: AgentSettings;
+  /** Set when agent settings are stored but the API cannot decode them; agent_settings is then absent. */
+  agent_settings_unreadable?: boolean;
 };
 
 type SettingsRead = { read: number; settings: Promise<SiteSettings> };
@@ -354,7 +356,32 @@ const requestSettings = new AsyncLocalStorage<{ settings?: SettingsRead; aiPolic
 
 function startSettingsRead(): SettingsRead {
   const read = ++readsStarted;
-  return { read, settings: (async () => (await get<{ data: SiteSettings }>("/settings")).data)() };
+  return { read, settings: (async () => rememberSettings(read, (await get<{ data: SiteSettings }>("/settings")).data))() };
+}
+
+// Unreadable agent settings are not "nothing stored": they may reserve any use,
+// so every use counts as reserved. That holds without the last policy read,
+// which sitePolicy in api/internal/seocheck/seocheck.go cannot know. The
+// surface and JSON-LD switches stay as last read.
+function rememberSettings(read: number, settings: SiteSettings): SiteSettings {
+  if (read > lastSettingsRead) {
+    lastSettingsRead = read;
+    lastRobotsTxt = settings.robots_txt;
+  }
+  if (settings.agent_settings_unreadable) {
+    const reserved = { search: false, ai_input: false, ai_train: false };
+    return { ...settings, agent_settings: { ...lastAgentSettings, ai_policy: reserved, ai_crawlers: {} } };
+  }
+  if (read > lastAgentSettingsRead) {
+    lastAgentSettingsRead = read;
+    lastAgentSettings = settings.agent_settings;
+  }
+  return settings;
+}
+
+/** The custom robots.txt of the last settings read that succeeded, for an outage. */
+export function lastStoredRobotsTxt(): string | undefined {
+  return lastRobotsTxt;
 }
 
 function currentSettingsRead(): SettingsRead {
@@ -386,11 +413,19 @@ let lastStoredPolicy: AIPolicy | undefined;
 // may replace it, so a slow read from before a save can't restore the old policy.
 let readsStarted = 0;
 let lastStoredRead = 0;
+let lastSettingsRead = 0;
+let lastAgentSettingsRead = 0;
+let lastAgentSettings: AgentSettings | undefined;
+let lastRobotsTxt: string | undefined;
 
-/** Forgets the last stored policy, as at renderer start. For tests. */
+/** Forgets the last stored policy, agent settings and robots.txt, as at renderer start. For tests. */
 export function resetLastStoredAIPolicy(): void {
   lastStoredPolicy = undefined;
   lastStoredRead = 0;
+  lastSettingsRead = 0;
+  lastAgentSettingsRead = 0;
+  lastAgentSettings = undefined;
+  lastRobotsTxt = undefined;
 }
 
 // robots.txt and the AI signals never fail on a settings read: some crawlers
