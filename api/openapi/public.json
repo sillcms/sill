@@ -868,7 +868,7 @@
           },
           "url": {
             "type": "string",
-            "format": "uri"
+            "description": "Absolute URL of the entry's page. Empty when its content type has no pages."
           },
           "title": {
             "type": "string"
@@ -987,7 +987,7 @@
                 },
                 "url": {
                   "type": "string",
-                  "format": "uri"
+                  "description": "Absolute URL of the translation's page. Empty when its content type has no pages."
                 },
                 "slug": {
                   "type": "string"

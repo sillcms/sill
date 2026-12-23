@@ -128,12 +128,12 @@ prefers `text/markdown` gets the HTML page.
 
 ## Agent indexes
 
-`/llms.txt` summarizes the site and links each language's published pages and newest 50 posts at
-their markdown mirror URLs; its summary comes from `SITE_DESCRIPTION` or the home page's SEO
+`/llms.txt` summarizes the site and links each language's published pages and the newest 50 entries
+of every other type with pages at their markdown mirror URLs; its summary comes from `SITE_DESCRIPTION` or the home page's SEO
 description. `/llms-full.txt` contains every published entry as markdown, default language first, up
 to 5 MB. `/sitemap.md` lists every published entry's mirror URL as a markdown index. All three are
-generated in live and static mode and depend on `site` plus the `list:post:<lang>` and
-`list:page:<lang>` tags of every active language. Each of these files and `/AGENTS.md` has its own
+generated in live and static mode and depend on `site` plus the `list:<type>:<lang>` tags of
+every type in every active language. Each of these files and `/AGENTS.md` has its own
 switch in the stored agent settings; a file switched off answers `404`, and with markdown copies off
 `/llms.txt` and `/sitemap.md` link the HTML pages instead of the mirrors.
 
@@ -146,11 +146,11 @@ agent indexes.
 
 ## RSS feeds
 
-Each active language has an RSS 2.0 feed at `/rss-<lang>.xml` with its newest 20 indexable posts,
-absolute URLs and a `lastBuildDate` taken from the newest post update. Every page links its
+Each active language has an RSS 2.0 feed at `/rss-<lang>.xml` with its newest 20 indexable
+entries of every type with pages except `page`, absolute URLs and a `lastBuildDate` taken from the newest update among them. Every page links its
 language's feed with `<link rel="alternate" type="application/rss+xml">`. Feeds are generated in
-live and static mode; the front door caches them under `list:post:<lang>`, `lang:<lang>` and `site`,
-so publishing, unpublishing or retitling a post refreshes the feed.
+live and static mode; the front door caches them under `list:<type>:<lang>` of each of those types, `lang:<lang>` and
+`site`, so publishing, unpublishing or retitling an entry refreshes the feed.
 
 ## Tag publishing and publishers
 
@@ -161,7 +161,7 @@ also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an e
 to a published entry's title, body or SEO fields also records `list:<type>:<lang>`, because indexes
 display those fields.
 
-Redirect writes, including the automatic redirect for a moved published entry, record the `redirects` tag: the front door checks redirects before the page cache, so no cached page has to be purged. Term writes record `term:<id>`, and renaming or deleting a term also records `list:post:<lang>`; a write to a published entry also records `term:<id>` for every category and tag it was on, so their archives refresh. Menu writes record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag.
+Redirect writes, including the automatic redirect for a moved published entry, record the `redirects` tag: the front door checks redirects before the page cache, so no cached page has to be purged. Term writes record `term:<id>`, and renaming or deleting a term also records `list:post:<lang>`; a write to a published entry also records `term:<id>` for every category and tag it was on, so their archives refresh. Menu writes record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag. When the API starts with another [content model](content-types.md) than the site was last published under, it records `site` once.
 
 When the debounce settles, the worker atomically drains all pending tags and runs every driver in
 `PUBLISHERS` (comma-separated, default `cache`):
@@ -297,6 +297,7 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 | `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
 | `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
 | `list:page:<lang>` | the language sitemaps and the agent indexes |
+| `list:<type>:<lang>` of another type with pages | every page of the type's list, the RSS feed, the language sitemaps and the agent indexes |
 | `term:<id>` | every page of the term archive, the pages of its published entries and their markdown mirrors, and the language sitemaps |
 | `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
 | `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |

@@ -47,11 +47,14 @@ served through the API only.
 
    It also asks for a new lock file; see [When the model changes](#when-the-model-changes).
 
-4. Record the new model and commit `api/internal/model/model.lock.json` with your change:
+4. Record the new model:
 
    ```sh
    go run ./cmd/sill model lock
    ```
+
+   Commit the two files it writes with your change: the snapshot `api/internal/model/model.lock.json` and the theme helpers
+   in `web/src/lib/declared-fields.ts`.
 
 5. Build and restart the API. The manifest lists the type:
 
@@ -84,30 +87,56 @@ A type's `URLPattern` decides where its entries live. `/events/{slug}` gives eve
 but not on the site, so they are also left out of the sitemap, the feeds, llms.txt and the Markdown copies. The model
 check refuses a pattern under a path the server owns, such as `/api/` or `/media/`, and two types cannot share a pattern.
 
+A page cannot take the address of a type's list page, and a language cannot take the first part of a type's pattern as its
+URL prefix. Neither is checked when a new type arrives, so look for a page with that slug (`events`) or a language with
+that prefix before you deploy the type. Keep `/blog/{slug}` for posts and `/{slug}` for pages: the WordPress import
+expects them.
+
 The public site serves only published entries. A draft, scheduled, private or trashed entry is never on a page, in a
 feed, the sitemap, llms.txt, a Markdown copy or the public API, whatever its type. Changing a published entry's slug
-redirects its old address to the new one, for a custom type's pattern as for posts and pages.
+redirects its old address to the new one, for a custom type's pattern as for posts and pages. Changing a type's pattern
+does not: add a [redirect with a pattern](../reference/api.md#redirect-rules) from the old addresses.
 
 The public API and the site show only the fields a visitor may read: a field marked `AdminOnly()` is left out of the
 public manifest, the public entry's `fields`, the rendered page, its Markdown copy, llms-full.txt and every error text.
 The public manifest is `GET /api/public/v1/content-model`, the same shape as the admin's minus the admin-only fields;
-the site reads it when it renders, so a model change is a deploy, not a setting.
+the site reads it when it renders. When the API starts with a changed model, it publishes the whole site once: cached pages
+are purged and a static site is rebuilt, so none keeps a field that is admin-only now.
 
-A type with `Search` on takes part in public search; with it off its entries are never found.
+Public search finds the entries of a type that has `Search` on and a `URLPattern`. A result links to a page, so a type
+without pages is not searched.
 
 ### In a theme
 
 The bundled themes render every type the same way: the entry's body, then its public custom fields as a definition
-list, each with its label and a formatted value (yes or no for a boolean, a date in the entry's language, an option's
-value as written). Media and reference values are ids; a theme that wants them resolved renders the field itself.
+list, each with its label and a formatted value. A boolean shows as Yes or No, an option as its label, and a date in the
+entry's language. A time is shown in UTC, because every visitor gets the same cached page. A field without a value is left
+out, and so are media and reference fields: their values are ids.
 
 A theme that wants its own look for a type adds a template named `single-<type>.astro` or `archive-<type>.astro` (or
 `single-<type>-<slug>.astro` for one entry) beside its `singular.astro` and `archive.astro`. The lookup uses it for
 entries and lists of that type and falls back to the theme's default for every other, so a type works with no theme
-work. Templates receive the entry (or list), the content model and the type's own definition as `typeDef`. Two helpers
-share the default behavior: `web/src/components/EntryFields.astro` renders the field list, and `fieldValue(entry,
-typeDef, key, kind)` in `web/src/lib/entry-fields.ts` reads one value with its TypeScript type decided by the declared
-kind — both leave out admin-only fields, so a theme cannot print one by accident.
+work. Templates receive the entry (or list), the content model and the type's own definition as `typeDef`.
+
+`sill model lock` writes `declaredFields` in `web/src/lib/declared-fields.ts`, with one function per type that has public
+fields. It returns the entry's values by field key, each with the TypeScript type of its kind, or `undefined` when the
+entry has none. This `single-event.astro` shows the venue of an event that has one:
+
+```astro
+---
+import { declaredFields } from "../../lib/declared-fields";
+import type { EntryProps } from "..";
+
+type Props = EntryProps;
+const { entry, typeDef } = Astro.props;
+const { venue } = declaredFields.event(entry, typeDef);
+---
+<h1>{entry.title}</h1>
+{venue && <p>{venue}</p>}
+```
+
+`web/src/components/EntryFields.astro` renders the default field list. Both leave out admin-only fields, which the public
+API does not send either.
 
 ## Field kinds
 
@@ -203,11 +232,12 @@ The API refuses a value its field does not take with `422` and names the field, 
 ## When the model changes
 
 `api/internal/model/model.lock.json` is a snapshot of the declared types. Commit a new one with every model change, so the
-pull request shows what changed. Two commands work with it, from the `api` directory:
+pull request shows what changed. `web/src/lib/declared-fields.ts` is generated from the same declarations. Two commands
+work with them, from the `api` directory:
 
 ```sh
 go run ./cmd/sill model check   # compares the code with the snapshot
-go run ./cmd/sill model lock    # writes a new snapshot
+go run ./cmd/sill model lock    # writes a new snapshot and the theme helpers
 ```
 
 `model check` exits with an error and names the type and field when a change can hurt entries that are already stored:
@@ -224,7 +254,7 @@ go run ./cmd/sill model lock    # writes a new snapshot
 | `Was` puts the values of two fields into one | Keep both fields. An entry with both values would lose one |
 
 A new field that is optional or has a default, a wider limit and a new option pass. `go test ./internal/model/...`, and so
-`scripts/check.sh`, fails on the same changes and also when the snapshot is out of date. When a break is intended, run
+`scripts/check.sh`, fails on the same changes and also when either file is out of date. When a break is intended, run
 `sill model lock` and commit the new snapshot in the same pull request: the reviewer sees the break in its diff.
 
 ### Rename a field
