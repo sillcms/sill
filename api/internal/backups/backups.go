@@ -326,6 +326,9 @@ func (s *Store) queueBackup(ctx context.Context, tx pgx.Tx, kind string, userID 
 // queued or running backup, drill or restore cannot be deleted.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
+			return err
+		}
 		var status, key string
 		err := tx.QueryRow(ctx, `SELECT status, file_key FROM backups WHERE id = $1 FOR UPDATE`, id).Scan(&status, &key)
 		if errors.Is(err, pgx.ErrNoRows) {

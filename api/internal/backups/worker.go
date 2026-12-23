@@ -146,7 +146,7 @@ func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, []int64,
 	var counts map[string]int64
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		// This transaction sits idle while pg_dump runs.
-		if _, err := tx.Exec(ctx, `SET LOCAL idle_in_transaction_session_timeout = 0`); err != nil {
+		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
 			return err
 		}
 		var snapshot string

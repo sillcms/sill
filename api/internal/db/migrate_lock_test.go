@@ -57,18 +57,18 @@ func readEntries(t *testing.T, pool *pgxpool.Pool) (end func()) {
 	}
 	// t.Context is already cancelled when cleanups run.
 	end = func() { _ = reader.Rollback(context.Background()) }
-	t.Cleanup(end)
+	t.Cleanup(func() {
+		end()
+		if err := db.Migrate(context.Background(), pool); err != nil {
+			t.Errorf("restore migrations: %v", err)
+		}
+	})
 	if _, err := reader.Exec(t.Context(), `SELECT count(*) FROM entries`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `DELETE FROM goose_db_version WHERE version_id = $1`, altersEntries); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := db.Migrate(context.Background(), pool); err != nil {
-			t.Errorf("restore migrations: %v", err)
-		}
-	})
 	return end
 }
 
