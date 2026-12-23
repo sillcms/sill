@@ -206,6 +206,15 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 	lines := map[uuid.UUID]int{}
 	itemLines := []int{}
 	shared := map[string]json.RawMessage{}
+	repeatedUnique := func() error {
+		seen := map[string]int{}
+		for i, item := range items {
+			if err := checkUniqueInFile(seen, shared, item.Input, itemLines[i]); err != nil {
+				return fmt.Errorf("line %d: %w", itemLines[i], err)
+			}
+		}
+		return nil
+	}
 	for lineNumber := 1; ; lineNumber++ {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) != 0 {
@@ -220,6 +229,10 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 				err = noteSharedUniqueInFile(shared, item.Input)
 			}
 			if err != nil {
+				// The first invalid line is the one to name.
+				if earlier := repeatedUnique(); earlier != nil {
+					return items, nil, earlier
+				}
 				return items, nil, fmt.Errorf("line %d: %w", lineNumber, err)
 			}
 			items = append(items, item)
@@ -227,11 +240,8 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			lines[item.SourceID] = lineNumber
 		}
 		if errors.Is(readErr, io.EOF) {
-			unique := map[string]int{}
-			for i, item := range items {
-				if err := checkUniqueInFile(unique, shared, item.Input, itemLines[i]); err != nil {
-					return items, nil, fmt.Errorf("line %d: %w", itemLines[i], err)
-				}
+			if err := repeatedUnique(); err != nil {
+				return items, nil, err
 			}
 			if dryRun {
 				return items, nil, nil

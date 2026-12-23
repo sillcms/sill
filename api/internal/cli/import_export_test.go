@@ -227,6 +227,10 @@ func TestEntriesImportDryRunRefusesARepeatedUniqueValue(t *testing.T) {
 	if code, _, stderr := run(source + translation + other); code != 1 || !strings.Contains(stderr, "line 3: Code is already used on line 2") {
 		t.Errorf("dry run with an inherited repeated unique value = %d, %s, want line 3 refused", code, stderr)
 	}
+	early := line("one", "en", `{"code":"A1"}`, uuid.New()) + line("two", "en", `{"code":"A1"}`, uuid.New()) + "{\n"
+	if code, _, stderr := run(early); code != 1 || !strings.Contains(stderr, "line 2: Code is already used on line 1") {
+		t.Errorf("dry run with a repeated value before a broken line = %d, %s, want line 2 refused", code, stderr)
+	}
 	free := line("free", "de", `{"code":"B2"}`, uuid.New())
 	if code, stdout, stderr := run(translation + source + free); code != 0 || !strings.Contains(stdout, "validated 3 entries") {
 		t.Errorf("dry run with distinct unique values = %d, %s %s, want the file to pass", code, stdout, stderr)
