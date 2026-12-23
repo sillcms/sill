@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/testdb"
 )
 
@@ -154,7 +156,7 @@ func TestRestoreStopsPgRestoreWhenItLosesItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor("pg_restore", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-		WHERE datname = current_database() AND application_name = 'pg_restore' AND wait_event_type = 'Lock')`)
+		WHERE datname = current_database() AND application_name = '`+restoreSession+`' AND wait_event_type = 'Lock')`)
 	if _, err := pool.Exec(t.Context(), `SELECT `+endLockSession); err != nil {
 		t.Fatal(err)
 	}
@@ -229,6 +231,76 @@ func interruptedRestore(t *testing.T, s *Store, pool *pgxpool.Pool) {
 	}
 	if err := s.fence(t.Context(), id); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The interrupted restore's pg_restore can still run on another server.
+func TestRecoveryStopsARestoreStillRunning(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	interruptedRestore(t, s, pool)
+	cfg := pool.Config().ConnConfig.Copy()
+	cfg.RuntimeParams["application_name"] = restoreSession
+	conn, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	tx, err := conn.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if fenced, err := s.Fenced(t.Context()); err != nil || fenced {
+		t.Fatalf("fenced = %v, err %v after recovery", fenced, err)
+	}
+	if err := tx.Commit(t.Context()); err == nil {
+		t.Error("the old restore committed after the site opened again")
+	}
+}
+
+// The server that looked for abandoned runs loses the lock before it marks
+// them, and the next job starts.
+func TestRecoveryWithoutItsLockLeavesTheNextRunAlone(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind, status) VALUES ($1, 'manual', 'running')`, id); err != nil {
+		t.Fatal(err)
+	}
+	lost, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.CloseSession(lost)
+	if err := lost.Conn().Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.finishAbandoned(t.Context(), opsLock{lost}); err == nil {
+		t.Error("recovery went on without its lock")
+	}
+	var status string
+	if err := pool.QueryRow(t.Context(), `SELECT status FROM backups WHERE id = $1`, id).Scan(&status); err != nil || status != "running" {
+		t.Errorf("the next job's run = %q, err %v, want it still running", status, err)
+	}
+}
+
+// A crash after the fence came down leaves only the run's own status.
+func TestRunLeftRunningIsMarkedFailedLater(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, started_at) VALUES ($1, 'restore', 'running', now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	keepRecovering(t, s)
+	var status string
+	for deadline := time.Now().Add(5 * time.Second); status != "failed"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("status = %q, want failed", status)
+		}
+		if err := pool.QueryRow(t.Context(), `SELECT status FROM restore_drills WHERE id = $1`, id).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

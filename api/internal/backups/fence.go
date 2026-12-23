@@ -249,8 +249,12 @@ func (s *Store) liftFence(ctx context.Context, lock opsLock, id uuid.UUID) error
 // unfinishedRestore matches a run whose liftFence has not completed.
 const unfinishedRestore = `fenced OR maintenance_before IS NOT NULL OR cardinality(paused_queues) > 0`
 
-// KeepRecovering runs Recover every interval while a restore is unfinished,
-// until ctx ends. report gets the error of each attempt that failed.
+// restoreSession is the application name of the pg_restore that replaces the
+// site's database.
+const restoreSession = "cms-restore"
+
+// KeepRecovering runs Recover every interval while a restore is unfinished or
+// a run is marked running, until ctx ends. report gets the error of each attempt that failed.
 func (s *Store) KeepRecovering(ctx context.Context, interval time.Duration, report func(error)) {
 	for {
 		select {
@@ -268,7 +272,8 @@ func (s *Store) recoverUnfinished(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, recoverTimeout)
 	defer cancel()
 	var unfinished bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM restore_drills WHERE `+unfinishedRestore+`)`).
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM restore_drills WHERE status = 'running' OR `+unfinishedRestore+`)
+			OR EXISTS (SELECT 1 FROM backups WHERE status = 'running')`).
 		Scan(&unfinished); err != nil || !unfinished {
 		return err
 	}
@@ -302,11 +307,13 @@ func (s *Store) Recover(ctx context.Context) error {
 	return s.finishAbandoned(ctx, opsLock{conn})
 }
 
-// finishAbandoned lifts the fence of every unfinished restore and marks every
-// run still marked running as failed. The caller holds lock and has not marked
-// its own run as running yet.
+// finishAbandoned stops what an interrupted restore left running, lifts the
+// fence of every unfinished restore and marks every run still marked running as
+// failed. The caller holds lock and has not marked its own run as running yet.
+// Everything runs on the lock's session: a caller that lost the lock must not
+// touch the run of the job that has it now.
 func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
-	rows, err := s.pool.Query(ctx, `SELECT id FROM restore_drills WHERE `+unfinishedRestore)
+	rows, err := lock.conn.Query(ctx, `SELECT id FROM restore_drills WHERE `+unfinishedRestore)
 	if err != nil {
 		return err
 	}
@@ -314,20 +321,49 @@ func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
 	if err != nil {
 		return err
 	}
+	if len(ids) > 0 {
+		if err := stopRestores(ctx, lock); err != nil {
+			return err
+		}
+	}
 	for _, id := range ids {
 		if err := s.liftFence(ctx, lock, id); err != nil {
 			return err
 		}
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE restore_drills
-		SET status = 'failed', result = 'failed', error = 'the job stopped before it finished', finished_at = now()
-		WHERE status = 'running'`); err != nil {
+	return pgx.BeginFunc(ctx, lock.conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE restore_drills
+			SET status = 'failed', result = 'failed', error = 'the job stopped before it finished', finished_at = now()
+			WHERE status = 'running'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE backups
+			SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now()
+			WHERE status = 'running'`)
 		return err
+	})
+}
+
+// stopRestores ends the pg_restore of a restore that lost its lock and waits
+// until it is gone. Another server can still run it, and committed after the
+// fence is down it would overwrite new writes. The caller holds lock, so no
+// restore that may go on is running.
+func stopRestores(ctx context.Context, lock opsLock) error {
+	for {
+		var running int
+		if err := lock.conn.QueryRow(ctx, `SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+			WHERE datname = current_database() AND application_name = $1`, restoreSession).Scan(&running); err != nil {
+			return err
+		}
+		if running == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE backups
-		SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now()
-		WHERE status = 'running'`)
-	return err
 }
 
 // reportWaiting logs that a fenced site waits for the operations lock, unless a

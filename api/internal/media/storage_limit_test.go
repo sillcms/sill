@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 func stallingBucket(t *testing.T, object []byte) *storage.S3 {
 	t.Helper()
 	stop := make(chan struct{})
+	var stalled atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodHead, http.MethodGet:
@@ -40,12 +42,16 @@ func stallingBucket(t *testing.T, object []byte) *storage.S3 {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		stalled.Store(true)
 		select {
 		case <-stop:
 		case <-r.Context().Done():
 		}
 	}))
 	t.Cleanup(func() {
+		if !stalled.Load() {
+			t.Error("the work ended before it reached the stalled bucket")
+		}
 		close(stop)
 		server.CloseClientConnections()
 		server.Close()

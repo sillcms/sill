@@ -567,7 +567,7 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	if err := content.MarkRestore(ctx, s.pool); err != nil {
 		return stageError{"could not prepare the restore; nothing was restored", err}
 	}
-	env := append(pgEnv(s.pool, s.pool.Config().ConnConfig.Database), "PGOPTIONS=-c lock_timeout=60s")
+	env := append(pgEnv(s.pool, s.pool.Config().ConnConfig.Database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+restoreSession)
 	if _, err := runTool(ctx, env, "pg_restore", "--no-password", "--dbname="+s.pool.Config().ConnConfig.Database,
 		"--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
 		"--use-list="+listPath, path); err != nil {
