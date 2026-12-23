@@ -14,6 +14,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"strings"
 	"testing"
 
 	"golang.org/x/image/webp"
@@ -542,15 +543,31 @@ func TestWebPCanvasMustMatchItsFrame(t *testing.T) {
 	}
 }
 
+func fuzzMarkupUpload(data []byte) bool {
+	prefix := strings.ToLower(string(data[:min(len(data), 256)]))
+	prefix = strings.TrimSpace(prefix)
+	return strings.HasPrefix(prefix, "<svg") || strings.HasPrefix(prefix, "<html") ||
+		strings.HasPrefix(prefix, "<!doctype html") || strings.HasPrefix(prefix, "<script")
+}
+
 func FuzzSanitizeUpload(f *testing.F) {
 	t := &testing.T{}
-	for _, seed := range [][]byte{jpegWithMetadata(t), pngWithText(t), webpWithEXIF(t)} {
+	for _, seed := range [][]byte{jpegWithMetadata(t), pngWithText(t), webpWithEXIF(t), []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>`), []byte("<!doctype html><script>alert(1)</script>")} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		mime := storage.Sniff(data)
+		if fuzzMarkupUpload(data) {
+			if _, ok := allowed[mime]; ok {
+				t.Fatalf("markup upload sniffs as allowed type %q", mime)
+			}
+			return
+		}
+		if _, ok := allowed[mime]; !ok {
+			return
+		}
 		out, width, height, err := sanitizeUpload(data, mime)
-		if err != nil || mime == "image/gif" || width == 0 {
+		if err != nil {
 			return
 		}
 		if len(out) > len(data)+36 {
@@ -558,6 +575,9 @@ func FuzzSanitizeUpload(f *testing.F) {
 		}
 		if storage.Sniff(out) != mime {
 			t.Fatalf("output sniffs as %q, input as %q", storage.Sniff(out), mime)
+		}
+		if mime == "image/gif" || width == 0 {
+			return
 		}
 		if mime == "image/webp" {
 			if _, err := webp.DecodeConfig(bytes.NewReader(out)); err != nil {

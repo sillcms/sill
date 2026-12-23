@@ -18,7 +18,7 @@ func importMaxBytes(d Deps) int64 {
 }
 
 func registerImportRoutes(adm fiber.Router, d Deps) {
-	adm.Post("/imports/wordpress/wxr", auth.Require(auth.CapImportsManage), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/imports/wordpress/wxr", auth.Require(auth.CapImportsManage), receiveUpload(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		file, err := c.FormFile("file")
 		if err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "file is required")
