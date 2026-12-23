@@ -28,10 +28,8 @@ func sanitizeUpload(data []byte, mime string) ([]byte, int, int, error) {
 	case "image/webp":
 		cfg, err = webp.DecodeConfig(bytes.NewReader(data))
 	case "image/avif":
-		if err := checkAVIF(data); err != nil {
-			return nil, 0, 0, err
-		}
-		return data, 0, 0, nil
+		out, err := cleanAVIF(data)
+		return out, 0, 0, err
 	default:
 		return data, 0, 0, nil
 	}
@@ -55,8 +53,8 @@ func sanitizeUpload(data []byte, mime string) ([]byte, int, int, error) {
 		if err == nil && (frameWidth != cfg.Width || frameHeight != cfg.Height) {
 			err = errInvalidImage
 		}
-	default:
-		out = data
+	case "image/gif":
+		out, err = stripGIF(data)
 	}
 	if err != nil {
 		return nil, 0, 0, ValidationError{Msg: "invalid image", Field: "file"}
@@ -68,6 +66,8 @@ func tooLarge(width, height int) bool {
 	return width > maxImageSide || height > maxImageSide || width > maxImagePixels/height
 }
 
+// stripJPEG keeps the segments that decoding the picture and its colors needs,
+// and the orientation from EXIF. Every other segment is dropped.
 func stripJPEG(data []byte) ([]byte, error) {
 	if len(data) < 4 || data[0] != 0xff || data[1] != 0xd8 {
 		return nil, errInvalidImage
@@ -115,20 +115,37 @@ func stripJPEG(data []byte) ([]byte, error) {
 			pos = scanEnd
 			continue
 		}
-		drop := marker == 0xe1 || marker == 0xed || marker == 0xfe
-		if drop {
-			if marker == 0xe1 && !orientationWritten {
-				if orientation := jpegOrientation(payload); orientation != 0 && orientation != 1 {
-					out = append(out, jpegOrientationSegment(orientation)...)
-					orientationWritten = true
-				}
-			}
-		} else {
+		if marker == 0xe0 && bytes.HasPrefix(payload, []byte("JFIF\x00")) && len(payload) >= 14 {
+			// The thumbnail can still be the picture before it was cropped or redacted.
+			out = append(out, data[markerStart:pos]...)
+			out = append(out, 0, 16)
+			out = append(out, payload[:12]...)
+			out = append(out, 0, 0)
+		} else if jpegKeptSegment(marker, payload) {
 			out = append(out, data[markerStart:segmentEnd]...)
+		} else if marker == 0xe1 && !orientationWritten {
+			if orientation := jpegOrientation(payload); orientation != 0 && orientation != 1 {
+				out = append(out, jpegOrientationSegment(orientation)...)
+				orientationWritten = true
+			}
 		}
 		pos = segmentEnd
 	}
 	return out, nil
+}
+
+func jpegKeptSegment(marker byte, payload []byte) bool {
+	switch {
+	case marker >= 0xc0 && marker <= 0xcf, marker >= 0xdb && marker <= 0xdf:
+		// Frame headers, tables, restart interval and line count.
+		return true
+	case marker == 0xe2:
+		return bytes.HasPrefix(payload, []byte("ICC_PROFILE\x00"))
+	case marker == 0xee:
+		// Says how the color channels are encoded.
+		return bytes.HasPrefix(payload, []byte("Adobe"))
+	}
+	return false
 }
 
 func jpegStandalone(marker byte) bool {
@@ -230,7 +247,7 @@ func stripPNG(data []byte) ([]byte, error) {
 		}
 		end := int(chunkEnd)
 		kind := string(data[pos+4 : pos+8])
-		if !pngMetadataChunk(kind) {
+		if pngKeptChunk(kind) {
 			out = append(out, data[pos:end]...)
 		}
 		pos = end
@@ -241,17 +258,118 @@ func stripPNG(data []byte) ([]byte, error) {
 	return nil, errInvalidImage
 }
 
-func pngMetadataChunk(kind string) bool {
+// pngKeptChunk reports whether a chunk holds pixels, colors, pixel density or
+// animation frames.
+func pngKeptChunk(kind string) bool {
 	switch kind {
-	case "eXIf", "tEXt", "zTXt", "iTXt":
+	case "IHDR", "PLTE", "IDAT", "IEND", "tRNS",
+		"cHRM", "gAMA", "iCCP", "sBIT", "sRGB", "cICP", "mDCV", "cLLI", "bKGD", "pHYs",
+		"acTL", "fcTL", "fdAT":
 		return true
 	}
 	return false
 }
 
+// stripGIF keeps the screen, the frames with their timing and the loop count.
+// Text drawn over the frames is part of the picture. Comments and other
+// application blocks, such as XMP, are dropped, as is whatever follows the end
+// of the image.
+func stripGIF(data []byte) ([]byte, error) {
+	const header = 13
+	if len(data) < header {
+		return nil, errInvalidImage
+	}
+	pos := header + gifColorTable(data[10])
+	if pos > len(data) {
+		return nil, errInvalidImage
+	}
+	out := append(make([]byte, 0, len(data)), data[:pos]...)
+	// A graphic control block belongs to the block after it, so it is kept or
+	// dropped with that one.
+	var control []byte
+	for pos < len(data) {
+		start := pos
+		switch data[pos] {
+		case 0x3b:
+			return append(out, 0x3b), nil
+		case 0x2c:
+			if len(data)-pos < 11 {
+				return nil, errInvalidImage
+			}
+			// The descriptor, its color table and the LZW code size.
+			pos += 10 + gifColorTable(data[pos+9]) + 1
+			end, ok := gifSubBlocksEnd(data, pos)
+			if !ok {
+				return nil, errInvalidImage
+			}
+			out = append(append(out, control...), data[start:end]...)
+			control, pos = nil, end
+		case 0x21:
+			if len(data)-pos < 2 {
+				return nil, errInvalidImage
+			}
+			end, ok := gifSubBlocksEnd(data, pos+2)
+			if !ok {
+				return nil, errInvalidImage
+			}
+			block := data[start:end]
+			switch label := data[pos+1]; {
+			case label == 0xf9:
+				// Four bytes of timing and transparency; more is not part of the format.
+				if len(block) != 8 {
+					return nil, errInvalidImage
+				}
+				control = block
+			case label == 0x01:
+				// Twelve bytes of position and colors, then the text.
+				if block[2] != 12 {
+					return nil, errInvalidImage
+				}
+				out = append(append(out, control...), block...)
+				control = nil
+			case label == 0xff && gifLoopBlock(block):
+				out = append(append(out, block[:18]...), 0)
+			}
+			pos = end
+		default:
+			return nil, errInvalidImage
+		}
+	}
+	// Decoders accept a file that stops after a whole block without the trailer.
+	return append(out, 0x3b), nil
+}
+
+func gifColorTable(flags byte) int {
+	if flags&0x80 == 0 {
+		return 0
+	}
+	return 3 << (flags&7 + 1)
+}
+
+// gifSubBlocksEnd returns the position after the sub-blocks that start at pos,
+// or false when they do not end within data.
+func gifSubBlocksEnd(data []byte, pos int) (int, bool) {
+	for pos < len(data) {
+		size := int(data[pos])
+		pos++
+		if size == 0 {
+			return pos, true
+		}
+		pos += size
+	}
+	return 0, false
+}
+
+// gifLoopBlock reports whether an application block starts with a loop count,
+// which takes its first 18 bytes.
+func gifLoopBlock(block []byte) bool {
+	return len(block) >= 19 && block[2] == 11 && block[14] == 3 && block[15] == 1 &&
+		(string(block[3:14]) == "NETSCAPE2.0" || string(block[3:14]) == "ANIMEXTS1.0")
+}
+
 const (
-	webpEXIFFlag = 0x08
-	webpXMPFlag  = 0x04
+	webpICCFlag   = 0x20
+	webpAlphaFlag = 0x10
 )
 
 // stripWebP returns the container without metadata or bytes past the declared RIFF
@@ -285,7 +403,7 @@ func stripWebP(data []byte) ([]byte, int, int, error) {
 		payload := data[pos+8 : int(payloadEnd)]
 		switch kind {
 		case "VP8X":
-			if len(payload) < 10 || pos != 12 {
+			if len(payload) != 10 || pos != 12 {
 				return nil, 0, 0, errInvalidImage
 			}
 			canvasWidth = int(uint32(payload[4])|uint32(payload[5])<<8|uint32(payload[6])<<16) + 1
@@ -298,12 +416,14 @@ func stripWebP(data []byte) ([]byte, int, int, error) {
 			frameWidth, frameHeight = w, h
 			frames++
 		}
-		if kind != "EXIF" && kind != "XMP " {
+		switch kind {
+		case "VP8X":
 			chunkStart := len(out)
 			out = append(out, data[pos:end]...)
-			if kind == "VP8X" {
-				out[chunkStart+8] &^= webpEXIFFlag | webpXMPFlag
-			}
+			// The other flags announce chunks that are dropped.
+			out[chunkStart+8] &= webpICCFlag | webpAlphaFlag
+		case "VP8 ", "VP8L", "ALPH", "ICCP":
+			out = append(out, data[pos:end]...)
 		}
 		pos = end
 	}

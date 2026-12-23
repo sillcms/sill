@@ -3,7 +3,6 @@ import '../test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import {
   escapeUnused,
-  FOCUS_MODE_EVENT,
   focusModeEscapeOwned,
   installEditorKeys,
   latestValueWriter,
@@ -124,9 +123,6 @@ test('word count includes title and rich body text but not structural values', (
   expect(wordCount(['A short title', [{ _type: 'block', children: [{ _type: 'span', text: 'Three more words' }] }]])).toBe(6);
 });
 
-test('the command palette event name is stable', () => {
-  expect(FOCUS_MODE_EVENT).toBe('sill:focus-mode');
-});
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 

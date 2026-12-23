@@ -44,6 +44,7 @@ import { shellKeys, siteQuery } from '../nav';
 import { preferencesQuery, preferenceWriter } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
+import { registerShellCommand } from '../shell/commands';
 import { useSessionState } from '../SessionDialogs';
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
@@ -59,8 +60,8 @@ import { commentDrafts } from './comment-drafts';
 import { Details } from './Details';
 import { type EditorView, readView, writeView } from './editor-view';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
+import { installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { applyRestore, RestoreDraftNotice, savedForm, useKeepDraftOnSessionEnd } from './KeptDraft';
-import { FOCUS_MODE_EVENT, installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
@@ -374,11 +375,15 @@ export function EntryEditor({
   });
   useEffect(() => {
     const stopKeys = installEditorKeys({ focusMode: focusModeActive, toggleFocusMode: toggleFocusModeKey, save: saveFromKey });
-    const toggle = () => toggleFocusModeKey();
-    window.addEventListener(FOCUS_MODE_EVENT, toggle);
+    const unregister = registerShellCommand({
+      id: 'focus-mode',
+      label: 'Focus mode',
+      detail: 'Toggle distraction-free writing',
+      run: () => toggleFocusModeKey(),
+    });
     return () => {
       stopKeys();
-      window.removeEventListener(FOCUS_MODE_EVENT, toggle);
+      unregister();
     };
   }, []);
 
@@ -896,7 +901,7 @@ export function EntryEditor({
         className="ed"
         data-panel={(focusMode ? focusCommentsOpen : panelOpen) ? 'open' : 'closed'}
         data-embedded={embedded || undefined}
-        data-live={(livePreview && !visual) || undefined}
+        data-live={(paneOpen && !visual) || undefined}
         data-view={visual ? 'visual' : undefined}
         data-picked={selected !== null || undefined}
         data-focus={focusMode || undefined}
@@ -1011,6 +1016,8 @@ export function EntryEditor({
               key={restoredBody?.count ?? 0}
               ref={bodyEditorRef}
               initial={restoredBody?.body ?? (entry.body as EntryFormValues['body'])}
+              language={{ code: entry.lang, direction: site.data?.languages.find((language) => language.code === entry.lang)?.direction }}
+              defaultLanguage={site.data?.languages[0]}
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
               onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}
@@ -1154,8 +1161,8 @@ export function EntryEditor({
           markingUpToDate={alignTranslation.isPending || conflict}
         />
 
-        {focusMode && <div className="ed-focus-bar" data-visible={focusBar || undefined} onMouseLeave={() => setFocusBar(false)} role="status">
-          <span>{saveText}</span>
+        {focusMode && <div className="ed-focus-bar" data-visible={focusBar || undefined} onMouseLeave={() => setFocusBar(false)}>
+          <span role="status">{saveText}</span>
           <span>{wordCount([title, body])} words</span>
           <Button size="sm" onClick={() => toggleFocusMode(false)}>Exit focus</Button>
         </div>}

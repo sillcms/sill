@@ -234,14 +234,9 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 // Text search configurations lowercase every token, so case never changes the
 // result. An invalid limit is left for the API to refuse.
 func normalSearchQuery(c fiber.Ctx) (string, bool) {
-	// Mirrors publicSearchLimit in httpapi.
-	limit := 20
-	if raw := c.Query(publicapi.QueryLimit); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 {
-			return "", false
-		}
-		limit = min(n, 50)
+	limit, ok := publicapi.SearchRoute.Limit(c.Query(publicapi.QueryLimit))
+	if !ok {
+		return "", false
 	}
 	return publicapi.SearchRoute.EncodeQuery(map[string]string{
 		publicapi.QueryQ:     strings.ToLower(strings.Join(strings.Fields(c.Query(publicapi.QueryQ)), " ")),

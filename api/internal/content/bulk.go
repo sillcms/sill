@@ -310,7 +310,9 @@ func copyTitle(title string) string {
 func (s *Store) copySlug(ctx context.Context, src Entry) (string, error) {
 	// Room for "-copy-NNN" within the 200-character slug limit.
 	base := strings.TrimRight(src.Slug[:min(len(src.Slug), 190)], "-") + "-copy"
-	rows, err := s.pool.Query(ctx, `SELECT slug FROM entries WHERE type = $1 AND lang = $2 AND (slug = $3 OR slug LIKE $3 || '-%')`,
+	rows, err := s.pool.Query(ctx, `SELECT slug FROM (SELECT type, lang, slug FROM entries
+		UNION ALL SELECT type, lang, slug FROM `+reservedAddressesSQL+` r) a
+		WHERE type = $1 AND lang = $2 AND (slug = $3 OR slug LIKE $3 || '-%')`,
 		src.Type, src.Lang, base)
 	if err != nil {
 		return "", err

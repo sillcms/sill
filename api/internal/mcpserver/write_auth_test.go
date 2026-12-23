@@ -20,7 +20,7 @@ func TestWriteToolWithoutAPrincipalNeverReachesItsHandler(t *testing.T) {
 	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
 	var tools []toolMetadata
 	reached := false
-	addTool(server, &tools, "probe_write", "probe", map[string]any{"type": "object"}, &mcp.ToolAnnotations{},
+	addTool(server, nil, &tools, "probe_write", "probe", map[string]any{"type": "object"}, &mcp.ToolAnnotations{},
 		func(context.Context, *mcp.CallToolRequest, probeInput) (probeOutput, error) {
 			reached = true
 			return probeOutput{OK: true}, nil

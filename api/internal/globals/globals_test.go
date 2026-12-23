@@ -118,8 +118,8 @@ func TestUsageFindsBodiesAndDraftsThatInsertTheGlobal(t *testing.T) {
 	store := globals.NewStore(pool, &testdb.Notifier{})
 	key := uniqueKey("phone")
 	body := func(k string) string {
-		return `[{"_type":"block","_key":"b","markDefs":[{"_type":"global","_key":"g","key":"` + k + `"}],
-			"children":[{"_type":"span","text":"phone","marks":["g"]}]}]`
+		return `[{"_type":"block","_key":"b","markDefs":[],"children":[{"_type":"span","text":"phone","marks":[]},
+			{"_type":"global","_key":"g","key":"` + k + `"}]}]`
 	}
 	insert := func(slug, status, b string) uuid.UUID {
 		t.Helper()
@@ -133,6 +133,8 @@ func TestUsageFindsBodiesAndDraftsThatInsertTheGlobal(t *testing.T) {
 	uses := insert("uses-it", "published", body(key))
 	insert("other-key", "published", body(key+"x"))
 	insert("trashed", "trash", body(key))
+	insert("unused-definition", "published", `[{"_type":"block","_key":"b","markDefs":[{"_type":"global","_key":"g","key":"`+key+`"}],
+		"children":[{"_type":"span","text":"no reference","marks":[]}]}]`)
 	drafted := insert("draft-uses-it", "published", `[]`)
 	if _, err := pool.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body)
 		VALUES ($1, 'page', 'draft-uses-it', 'en', 'draft', $2)`, drafted, body(key)); err != nil {

@@ -72,12 +72,29 @@ func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time,
 		if db.IsUniqueViolation(err) {
 			return db.Conflict("an entry in the release is already in another open or scheduled release")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return reserveAddressesTx(ctx, tx, id)
 	})
 	if err != nil {
 		return Release{}, err
 	}
 	return s.Get(ctx, id, u)
+}
+
+// reserveAddressesTx is content.ReserveAddressesTx for every entry of a
+// scheduled release.
+func reserveAddressesTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	authors, err := entryAuthors(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	ids := make([]uuid.UUID, len(authors))
+	for i, a := range authors {
+		ids[i] = a.entryID
+	}
+	return content.ReserveAddressesTx(ctx, tx, ids...)
 }
 
 // Unschedule returns a scheduled release to open, under the same permission
