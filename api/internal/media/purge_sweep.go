@@ -21,9 +21,8 @@ type SweepDeletedArgs struct{}
 func (SweepDeletedArgs) Kind() string { return "sweep_deleted_media" }
 
 func (SweepDeletedArgs) InsertOpts() river.InsertOpts {
-	// Not the deploy queue: a long sweep there would hold up cache purges.
 	return river.InsertOpts{
-		Queue: river.QueueDefault, MaxAttempts: 5,
+		Queue: PurgeQueue, MaxAttempts: 5,
 		UniqueOpts: river.UniqueOpts{ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable,
 			rivertype.JobStateRunning, rivertype.JobStateScheduled,

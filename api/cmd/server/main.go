@@ -163,6 +163,7 @@ func main() {
 			river.QueueDefault: {MaxWorkers: 2},
 			"deploy":           {MaxWorkers: 1},
 			deploy.HookQueue:   {MaxWorkers: 1},
+			media.PurgeQueue:   {MaxWorkers: 2},
 			scheduler.Queue:    {MaxWorkers: 1},
 			"webhooks":         {MaxWorkers: 4},
 			exports.Queue:      {MaxWorkers: 1},

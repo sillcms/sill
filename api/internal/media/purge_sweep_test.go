@@ -48,7 +48,7 @@ func TestSweepDeletesTheObjectOfADiscardedDelete(t *testing.T) {
 	river.AddWorker(workers, NewPurgeWorker(pool, driver, &testdb.Notifier{}))
 	river.AddWorker(workers, NewDeletedSweepWorker(pool))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, "deploy": {MaxWorkers: 1}},
+		Queues:  map[string]river.QueueConfig{PurgeQueue: {MaxWorkers: 1}, "deploy": {MaxWorkers: 1}},
 		Workers: workers, Logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -220,5 +220,33 @@ func TestSweepKeepsOldDeletesAndRemovesOtherOldDiscardedJobs(t *testing.T) {
 	want := []string{"other_recent discarded", PurgeDeletedArgs{}.Kind() + " available"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("jobs after the sweep = %q, want %q", got, want)
+	}
+}
+
+func TestPurgeKeepsTheFileOfARestoredItem(t *testing.T) {
+	pool := testdb.Open(t)
+	const key = "2026/12/restored.png"
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256, uploaded_by)
+		VALUES ($1, $2, 'restored.png', 'image/png', 1, 'abc', $3)`, id, key, testdb.User(t, pool, "editor")); err != nil {
+		t.Fatal(err)
+	}
+	driver := &outageDriver{memoryDriver: memoryDriver{objects: map[string][]byte{key: {1}}}}
+	worker := NewPurgeWorker(pool, driver, &testdb.Notifier{})
+	job := &river.Job[PurgeDeletedArgs]{Args: PurgeDeletedArgs{ID: id, Key: key, Version: "0123abcd"}}
+	if err := worker.Work(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if !driver.stored(key) {
+		t.Fatal("the delete removed the file of an item a restore brought back")
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM media WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Work(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if driver.stored(key) {
+		t.Fatal("the file of a deleted item is still stored")
 	}
 }
