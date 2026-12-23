@@ -484,16 +484,15 @@ func (s *Store) replaceDatabase(ctx context.Context, id uuid.UUID, path, listPat
 	if err := sql.Start(); err != nil {
 		return err
 	}
-	dump := exec.CommandContext(ctx, "pg_restore", "--file=-", "--clean", "--if-exists",
+	// Without --single-transaction, pg_restore commits after large objects.
+	dump := exec.CommandContext(ctx, "pg_restore", "--file=-", "--single-transaction", "--clean", "--if-exists",
 		"--no-owner", "--no-privileges", "--use-list="+listPath, path)
 	dump.Stdout, dump.Stderr = in, &dumpErr
 	_, err = io.WriteString(in, holdRun)
 	if err == nil {
+		// pg_restore writes the COMMIT last. If it stops before that, psql's end
+		// rolls everything back.
 		err = dump.Run()
-	}
-	// Without the COMMIT, psql's end rolls everything back.
-	if err == nil {
-		_, err = io.WriteString(in, "COMMIT;\n")
 	}
 	_ = in.Close()
 	// psql's error comes first: when it stops, pg_restore only loses its reader.

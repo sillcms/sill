@@ -2,7 +2,7 @@
 
 A CMS backup has two parts: a PostgreSQL database dump and the uploaded media files. The database contains entries, terms, menus, users, API token hashes, redirects, media metadata, revisions, publish state and River job tables. Uploaded file bytes live outside the database: in `MEDIA_DIR` when `MEDIA_DRIVER=local`, or in the S3-compatible bucket when `MEDIA_DRIVER=s3`.
 
-The scripts use `pg_dump`, `pg_restore` and `psql`. Install PostgreSQL client tools of the same major version as the server or newer. The scripts read database URLs from the environment. Those URLs contain passwords, and the scripts never print them or put them on a command line, where they would be visible in the process list.
+The scripts use `pg_dump`, `pg_restore` and `psql`. Install PostgreSQL client tools of the same major version as the server or newer. Use a minor release from August 2025 or later (18, 17.6, 16.10, 15.14, 14.19 or 13.22): in older ones, a backup file that someone changed can run commands on the computer that restores it. The scripts read database URLs from the environment. Those URLs contain passwords, and the scripts never print them or put them on a command line, where they would be visible in the process list.
 
 ## Back up from the admin API
 

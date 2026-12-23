@@ -311,6 +311,73 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 	}
 }
 
+// pg_restore writes a COMMIT of its own around large objects. The restore here
+// fails after them, while it builds an index.
+func TestRestoreWithLargeObjectsIsOneTransaction(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DROP TABLE IF EXISTS test_late_index, test_stop_index;
+			DROP FUNCTION IF EXISTS test_index_value(int);
+			SELECT lo_unlink(oid) FROM pg_largeobject_metadata`); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pool.Exec(t.Context(), `
+		SELECT lo_from_bytea(0, 'large object');
+		CREATE FUNCTION test_index_value(v int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$
+		BEGIN
+			IF to_regclass('public.test_stop_index') IS NOT NULL THEN
+				RAISE EXCEPTION 'index stopped';
+			END IF;
+			RETURN v;
+		END $$;
+		CREATE TABLE test_late_index (v int);
+		INSERT INTO test_late_index VALUES (1);
+		CREATE INDEX ON test_late_index (test_index_value(v))`); err != nil {
+		t.Fatal(err)
+	}
+	backup := backUp(t, s, pool)
+	if _, err := pool.Exec(t.Context(), `CREATE TABLE test_stop_index ()`); err != nil {
+		t.Fatal(err)
+	}
+	written := testdb.User(t, pool, "editor")
+	id := interruptedRestore(t, s, pool)
+	_, path, err := s.fetch(t.Context(), backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	toc, err := runTool(t.Context(), os.Environ(), "pg_restore", "--list", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := writeRestoreList(toc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(list) }()
+	if err := s.replaceDatabase(t.Context(), id, path, list); err == nil || !strings.Contains(err.Error(), "index stopped") {
+		t.Fatalf("restore error = %v, want the stopped index", err)
+	}
+	var kept bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, written).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if !kept {
+		t.Error("the failed restore replaced the users table")
+	}
+	if _, err := pool.Exec(t.Context(), `DROP TABLE test_stop_index`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.replaceDatabase(t.Context(), id, path, list); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	var data string
+	if err := pool.QueryRow(t.Context(), `SELECT convert_from(lo_get(oid), 'UTF8') FROM pg_largeobject_metadata`).Scan(&data); err != nil || data != "large object" {
+		t.Errorf("large object = %q, err %v", data, err)
+	}
+}
+
 // The recovering server loses the lock while it marks an abandoned run failed.
 func TestRecoveryThatLosesItsLockMarksNothing(t *testing.T) {
 	s, pool, _ := newTestStore(t)
