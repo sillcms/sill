@@ -145,6 +145,7 @@ async function editEntryTerms(
   edit: (current: readonly Term[]) => string[] | undefined,
   fetcher?: Fetcher,
   typist?: string,
+  onUnanswered?: () => void,
 ): Promise<Term[]> {
   let unanswered: { version: string; err: unknown } | undefined;
   for (let writes = 0; ; writes++) {
@@ -158,17 +159,20 @@ async function editEntryTerms(
       const answered = err instanceof ApiError && err.status < 500;
       if (answered && (writes > 0 || err.status !== 409 || err.problem.code === 'user_changed')) throw err;
       unanswered = answered ? undefined : { version: current.version, err };
+      if (unanswered) onUnanswered?.();
     }
   }
 }
 
 // Adds the terms marked true to an entry, takes off those marked false and
-// keeps every other term it has.
+// keeps every other term it has. onUnanswered runs when a write may have been
+// stored without an answer.
 export function changeEntryTerms(
   entryId: string,
   changes: ReadonlyMap<string, boolean>,
   fetcher?: Fetcher,
   typist?: string,
+  onUnanswered?: () => void,
 ): Promise<Term[]> {
   return editEntryTerms(
     entryId,
@@ -179,6 +183,7 @@ export function changeEntryTerms(
     },
     fetcher,
     typist,
+    onUnanswered,
   );
 }
 

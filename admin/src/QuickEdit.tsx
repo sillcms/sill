@@ -195,16 +195,16 @@ function QuickEditForm({
   // The tags switched on (true) or off (false) here. Only these are saved, so a
   // tag someone else adds meanwhile stays.
   const [tagChanges, setTagChanges] = useState<ReadonlyMap<string, boolean>>(new Map());
-  // Once a tag save failed, the loaded tags may be behind the stored ones, so a
-  // tag set back to its loaded state still has to be saved.
-  const [tagSaveFailed, setTagSaveFailed] = useState(false);
+  // Tags whose save got no answer: the loaded tags may be behind the stored
+  // ones, so setting one back to its loaded state still has to be saved.
+  const [unansweredTags, setUnansweredTags] = useState<ReadonlySet<string>>(new Set());
   const chosenTagIds = withChanges(loadedTagIds, tagChanges);
   function chooseTags(ids: readonly string[]) {
     const next = new Map(tagChanges);
     for (const id of new Set([...chosenTagIds, ...ids])) {
       const on = ids.includes(id);
       if (on === chosenTagIds.includes(id)) continue;
-      if (on === loadedTagIds.includes(id) && !tagSaveFailed) next.delete(id);
+      if (on === loadedTagIds.includes(id) && !unansweredTags.has(id)) next.delete(id);
       else next.set(id, on);
     }
     setTagChanges(next);
@@ -222,7 +222,9 @@ function QuickEditForm({
       const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: baseVersion, autosave: false, typist });
       if (tagChanges.size > 0) {
         try {
-          await changeEntryTerms(entry.id, tagChanges, undefined, typist);
+          await changeEntryTerms(entry.id, tagChanges, undefined, typist, () =>
+            setUnansweredTags((ids) => new Set([...ids, ...tagChanges.keys()])),
+          );
         } catch (err) {
           throw new TagsNotSavedError(saved.version, err);
         }
@@ -242,7 +244,6 @@ function QuickEditForm({
     onError: (err) => {
       if (err instanceof TagsNotSavedError) {
         setBaseVersion(err.version);
-        setTagSaveFailed(true);
         setError('root.server', { message: err.message });
       } else if (err instanceof StaleVersionError) {
         setError('root.server', { message: `${err.message} Reload the entry and try again.` });

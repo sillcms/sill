@@ -257,6 +257,60 @@ test('a tag taken off and put back does not remove a tag someone else added', as
   }
 });
 
+test('after a refused tag save, a tag put on and taken off again is not saved', async () => {
+  const tags = ['Old', 'New'].map((name) => ({ id: name.toLowerCase(), taxonomy: 'tag', name }));
+  const [oldTag, newTag] = tags;
+  const termPuts: string[][] = [];
+  let refused = false;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname.endsWith('/entries/e1/terms')) {
+        if (init?.method === 'PUT') {
+          if (!refused) {
+            refused = true;
+            return Response.json({ detail: 'Not now.' }, { status: 403 });
+          }
+          const body: { term_ids: string[] } = JSON.parse(String(init.body));
+          termPuts.push(body.term_ids);
+          return Response.json({ data: [], version: 'v3' });
+        }
+        // Someone else adds New after this form's second save has started.
+        return Response.json({ data: entrySaves > 1 ? [oldTag, newTag] : [oldTag], version: 'v1' });
+      }
+      if (pathname.endsWith('/entries/e1')) {
+        if (init?.method === 'PUT') entrySaves += 1;
+        return Response.json({ data: { ...entry, version: 2 + entrySaves } });
+      }
+      if (pathname.endsWith('/terms')) return Response.json({ data: tags, total: 2 });
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  let entrySaves = 0;
+  const { mounted } = await renderDrawer();
+  try {
+    const remove = (name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${name}"]`);
+    const submit = () => act(async () => document.querySelector<HTMLFormElement>('#quick-edit')?.requestSubmit());
+    await settle(() => remove('Old') !== null);
+    await act(async () => remove('Old')?.click());
+    await submit();
+    await settle(() => document.querySelector('[role="alert"]')?.textContent?.includes('tags were not') ?? false);
+
+    await act(async () => document.querySelector('.ui-cbx')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    const option = () => [...document.querySelectorAll<HTMLElement>('.ui-mi')].find((row) => row.textContent === 'New');
+    await settle(() => option() !== undefined);
+    await act(async () => option()?.click());
+    await settle(() => remove('New') !== null);
+    await act(async () => remove('New')?.click());
+    await submit();
+    await settle(() => termPuts.length === 1);
+    expect(termPuts).toEqual([['new']]);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
 test('quick edit names its typist on the terms save, and says the entry was saved when that is refused', async () => {
   const tag = { id: 't1', taxonomy: 'tag', name: 'Old' };
   const typedBy: [string, string | null][] = [];
