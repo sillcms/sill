@@ -742,9 +742,9 @@ func TestDeployRetryRefusesASecondRetryWhileOneIsQueued(t *testing.T) {
 	}
 }
 
-// A server that stops right after the run is queued never saves the response
-// in the middleware. The triggers stand in for that stop: they let the key be
-// completed only by the transaction that queued the job.
+// The transaction that queues the run also stores the response, so the request
+// needs no write after it: a server that stops there, or a database that fails,
+// changes nothing. The triggers let only that transaction complete the key.
 func TestKeyedDeployIsAcceptedOnceWhenTheServerStopsAfterQueueing(t *testing.T) {
 	for _, name := range []string{"publish", "retry"} {
 		t.Run(name, func(t *testing.T) {
@@ -771,7 +771,9 @@ func TestKeyedDeployIsAcceptedOnceWhenTheServerStopsAfterQueueing(t *testing.T) 
 				t.Fatalf("create test triggers: %v", err)
 			}
 			header := http.Header{"Idempotency-Key": []string{"once"}}
-			_, _, _ = apiRequestHeader(t, app, http.MethodPost, path, tok, nil, header)
+			if status, raw, _ := apiRequestHeader(t, app, http.MethodPost, path, tok, nil, header); status != fiber.StatusAccepted {
+				t.Fatalf("request whose run is queued = %d %s, want 202", status, raw)
+			}
 			if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now(), unique_key = NULL`); err != nil {
 				t.Fatal(err)
 			}

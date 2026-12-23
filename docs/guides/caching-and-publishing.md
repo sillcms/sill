@@ -178,7 +178,7 @@ runs in that publish. Each run is its own retrying job, POSTs the same JSON body
 `reason`, `changed_at` and `tags`) and appears in deploy history as kind `hook`. Hooks have a job queue
 of their own, so a slow hook does not hold up cache purges. When another driver fails and the publish
 runs again, a hook that already has a delivery for the same changes is not called a second time,
-unless that delivery failed for good. A hook turned off after its run was queued is not called; its
+unless that delivery ended as `failed`. A hook turned off after its run was queued is not called; its
 run ends as `failed` with that reason. `webhook` remains
 accepted in `PUBLISHERS` so existing configurations start, but hook delivery no longer depends on
 it; new configurations can omit it.

@@ -1,6 +1,7 @@
 package sitecache
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -72,6 +73,19 @@ func execPurgeSQL(t *testing.T, pool *pgxpool.Pool, query string) {
 
 func TestPublicAPICacheAfterRecovery(t *testing.T) {
 	path := deploy.PathTag("/about")
+	// pruneContentTags records enough address purges for a prune to drop every
+	// content tag.
+	pruneContentTags := func(t *testing.T, pool *pgxpool.Pool) {
+		t.Helper()
+		paths := make([]string, deploy.PurgeGenerationsKept)
+		for i := range paths {
+			paths[i] = deploy.PathTag(fmt.Sprintf("/page-%d", i))
+		}
+		recordPurgedTags(t, pool, paths...)
+		if _, err := deploy.PrunePurgeGenerations(t.Context(), pool, deploy.PurgeGenerationsKept, deploy.PurgeGenerationsBatch); err != nil {
+			t.Fatal(err)
+		}
+	}
 	publish := func(t *testing.T, pool *pgxpool.Pool, event deploy.PublishEvent) {
 		t.Helper()
 		// Nobody listens on this channel: every server misses the broadcast.
@@ -134,10 +148,7 @@ func TestPublicAPICacheAfterRecovery(t *testing.T) {
 			name: "address purge keeps a response newer than the pruned rows",
 			before: func(t *testing.T, pool *pgxpool.Pool) {
 				recordPurgedTags(t, pool, "entry:1")
-				recordPurgedTags(t, pool, path)
-				if _, err := deploy.PrunePurgeGenerations(t.Context(), pool, 1, 100); err != nil {
-					t.Fatal(err)
-				}
+				pruneContentTags(t, pool)
 			},
 			change: func(t *testing.T, pool *pgxpool.Pool) { recordPurgedTags(t, pool, deploy.PathTag("/other")) },
 			cached: true,
@@ -146,11 +157,13 @@ func TestPublicAPICacheAfterRecovery(t *testing.T) {
 			name: "pruned content change clears it",
 			change: func(t *testing.T, pool *pgxpool.Pool) {
 				recordPurgedTags(t, pool, "entry:1")
-				recordPurgedTags(t, pool, path)
-				if _, err := deploy.PrunePurgeGenerations(t.Context(), pool, 1, 100); err != nil {
-					t.Fatal(err)
-				}
+				pruneContentTags(t, pool)
 			},
+		},
+		{
+			name:   "first address purge of a site that never published keeps it",
+			change: func(t *testing.T, pool *pgxpool.Pool) { recordPurgedTags(t, pool, path) },
+			cached: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

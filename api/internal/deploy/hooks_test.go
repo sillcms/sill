@@ -443,12 +443,20 @@ func TestHookDeliveriesDoNotShareTheDeployQueue(t *testing.T) {
 }
 
 func TestHookRunWaitsForAnUncommittedDisable(t *testing.T) {
+	for name, saved := range map[string]bool{"setting saved before": true, "first setting": false} {
+		t.Run(name, func(t *testing.T) { testHookRunWaitsForDisable(t, saved) })
+	}
+}
+
+func testHookRunWaitsForDisable(t *testing.T, saved bool) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	store := deploy.NewHookStore(pool, hookJobsClient(t, pool), hookConfigs("http://127.0.0.1:1/hook"))
-	on := true
-	if _, err := store.Update(ctx, "backup", deploy.HookInput{Enabled: &on}); err != nil {
-		t.Fatalf("enable backup: %v", err)
+	if saved {
+		on := true
+		if _, err := store.Update(ctx, "backup", deploy.HookInput{Enabled: &on}); err != nil {
+			t.Fatalf("enable backup: %v", err)
+		}
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -459,7 +467,8 @@ func TestHookRunWaitsForAnUncommittedDisable(t *testing.T) {
 	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE deploy_hook_settings SET enabled = false WHERE name = 'backup'`); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO deploy_hook_settings (name, enabled) VALUES ('backup', false)
+		ON CONFLICT (name) DO UPDATE SET enabled = false`); err != nil {
 		t.Fatalf("disable backup: %v", err)
 	}
 	done := make(chan error, 1)
@@ -552,6 +561,74 @@ func TestRetriedPublishDoesNotQueueTheSameHookDeliveryAgain(t *testing.T) {
 	if n := hookJobs(); n != 3 {
 		t.Fatalf("hook deliveries after a discarded one = %d, want 3", n)
 	}
+}
+
+func TestRetriedPublishCallsAHookThatWasOffForItsFirstDelivery(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer server.Close()
+	configs := []deploy.HookConfig{{Name: "backup", URL: logging.Secret(server.URL + "/hook")}}
+	store := deploy.NewHookStore(pool, hookJobsClient(t, pool), configs)
+	hookWorker := deploy.NewHookWorker(pool, configs, "", nil)
+	other := deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return errors.New("another publisher failed") })
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, store, other)
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return deploy.RecordPublicChangeTx(ctx, tx, []string{"entry:1"}, deploy.Change{Kind: deploy.KindPublish})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	publish := func() {
+		t.Helper()
+		job := &river.Job[deploy.StaticDeployArgs]{JobRow: &rivertype.JobRow{ID: 1001}, Args: deploy.StaticDeployArgs{Reason: "content_changed"}}
+		if err := worker.Work(ctx, job); err == nil {
+			t.Fatal("Work succeeded, want the other publisher's failure")
+		}
+	}
+	setEnabled := func(on bool) {
+		t.Helper()
+		if _, err := store.Update(ctx, "backup", deploy.HookInput{Enabled: &on}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// deliver runs the newest delivery and completes its job as River does
+	// when Work returns nil.
+	deliver := func() {
+		t.Helper()
+		if err := hookWorker.Work(ctx, hookJob(queuedHookRunID(t, pool, "backup"), "backup", 1)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'deploy_hook'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	publish()
+	setEnabled(false)
+	deliver()
+	setEnabled(true)
+	publish()
+	if n := deployCountOfHook(t, pool, "backup"); n != 2 {
+		t.Fatalf("hook deliveries after the hook was off for the first = %d, want 2", n)
+	}
+	deliver()
+	if hits.Load() != 1 {
+		t.Fatalf("hook calls = %d, want 1", hits.Load())
+	}
+	publish()
+	if n := deployCountOfHook(t, pool, "backup"); n != 2 {
+		t.Fatalf("hook deliveries after a delivered one = %d, want 2", n)
+	}
+}
+
+func deployCountOfHook(t *testing.T, pool *pgxpool.Pool, name string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM deploys WHERE hook_name = $1`, name).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func TestHookWorkerFinishesTheRunWhenTheLastAttemptCannotReadTheSetting(t *testing.T) {

@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/db"
 )
 
 // SweepDeletedArgs is the hourly job that revives discarded object deletes.
@@ -19,8 +21,9 @@ type SweepDeletedArgs struct{}
 func (SweepDeletedArgs) Kind() string { return "sweep_deleted_media" }
 
 func (SweepDeletedArgs) InsertOpts() river.InsertOpts {
+	// Not the deploy queue: a long sweep there would hold up cache purges.
 	return river.InsertOpts{
-		Queue: "deploy", MaxAttempts: 5,
+		Queue: river.QueueDefault, MaxAttempts: 5,
 		UniqueOpts: river.UniqueOpts{ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable,
 			rivertype.JobStateRunning, rivertype.JobStateScheduled,
@@ -28,14 +31,14 @@ func (SweepDeletedArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
-// deletedSweepLimit bounds one sweep; the next one takes the rest.
-const deletedSweepLimit = 1000
+// deletedSweepBatch is how many jobs one transaction of a sweep revives.
+const deletedSweepBatch = 1000
 
 // DeletedSweepWorker queues discarded purge_deleted_media jobs again. River
 // discards one after its last attempt, but the file it should remove stays
-// publicly readable until the object is gone. The sweep runs well inside the
-// seven days River keeps a discarded job, and every failed attempt starts that
-// time over, so no object delete is ever dropped.
+// publicly readable until the object is gone. Every sweep revives all of them,
+// well inside the seven days River keeps a discarded job, and every failed
+// attempt starts that time over, so no object delete is ever dropped.
 type DeletedSweepWorker struct {
 	river.WorkerDefaults[SweepDeletedArgs]
 	pool *pgxpool.Pool
@@ -45,30 +48,57 @@ func NewDeletedSweepWorker(pool *pgxpool.Pool) *DeletedSweepWorker {
 	return &DeletedSweepWorker{pool: pool}
 }
 
+// Timeout leaves room for a large backlog. Each batch commits on its own, the
+// oldest first, so a run that is cut short keeps what it did.
+func (w *DeletedSweepWorker) Timeout(*river.Job[SweepDeletedArgs]) time.Duration {
+	return 30 * time.Minute
+}
+
 func (w *DeletedSweepWorker) Work(ctx context.Context, _ *river.Job[SweepDeletedArgs]) error {
 	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
 	if err != nil {
 		return err
 	}
-	rows, err := w.pool.Query(ctx, `SELECT id FROM river_job WHERE kind = $1 AND state = 'discarded' ORDER BY finalized_at LIMIT $2`,
-		PurgeDeletedArgs{}.Kind(), deletedSweepLimit)
-	if err != nil {
-		return fmt.Errorf("list discarded media deletes: %w", err)
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return fmt.Errorf("list discarded media deletes: %w", err)
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	for _, id := range ids {
-		if _, err := client.JobRetry(ctx, id); err != nil && !errors.Is(err, rivertype.ErrNotFound) {
-			return fmt.Errorf("retry media delete job %d: %w", id, err)
+	// Jobs discarded after the start failed again during this sweep. Leaving
+	// them to the next one ends the run while the storage is still down.
+	started := time.Now()
+	total := 0
+	for {
+		count, err := w.retryBatch(ctx, client, started)
+		if err != nil {
+			return err
 		}
+		if count == 0 {
+			break
+		}
+		total += count
 	}
-	slog.WarnContext(ctx, "deleted media files are still in storage; deleting them again", "event", "media.object_delete_retried", "count", len(ids))
+	if total > 0 {
+		slog.WarnContext(ctx, "deleted media files are still in storage; deleting them again", "event", "media.object_delete_retried", "count", total)
+	}
 	return nil
+}
+
+// retryBatch revives up to deletedSweepBatch jobs discarded before the given
+// time and returns how many it found.
+func (w *DeletedSweepWorker) retryBatch(ctx context.Context, client *river.Client[pgx.Tx], before time.Time) (int, error) {
+	return db.InTx(ctx, w.pool, func(tx pgx.Tx) (int, error) {
+		rows, err := tx.Query(ctx, `SELECT id FROM river_job WHERE kind = $1 AND state = 'discarded' AND finalized_at < $2
+			ORDER BY finalized_at LIMIT $3`, PurgeDeletedArgs{}.Kind(), before, deletedSweepBatch)
+		if err != nil {
+			return 0, fmt.Errorf("list discarded media deletes: %w", err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return 0, fmt.Errorf("list discarded media deletes: %w", err)
+		}
+		for _, id := range ids {
+			if _, err := client.JobRetryTx(ctx, tx, id); err != nil && !errors.Is(err, rivertype.ErrNotFound) {
+				return 0, fmt.Errorf("retry media delete job %d: %w", id, err)
+			}
+		}
+		return len(ids), nil
+	})
 }
 
 func DeletedSweepPeriodicJob() *river.PeriodicJob {

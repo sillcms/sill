@@ -286,7 +286,9 @@ func purgesPublicAPI(tag string) bool {
 // purged. It reads every content tag's row, not only the public API's own: a
 // server of an older version records content changes without moving that row.
 // When address purges have pushed every such row out of the pruned table, the
-// oldest row left is the bound, since pruning drops the oldest rows first.
+// oldest row left is the bound, since pruning drops the oldest rows first. A
+// table smaller than a prune leaves has lost no row: without a content tag in
+// it, nothing has purged the public API yet and the result is zero.
 func publicAPIGeneration(generations []deploy.PurgeGeneration) uint64 {
 	var newest, oldest uint64
 	for _, generation := range generations {
@@ -297,7 +299,7 @@ func publicAPIGeneration(generations []deploy.PurgeGeneration) uint64 {
 			oldest = generation.Generation
 		}
 	}
-	if newest == 0 {
+	if newest == 0 && len(generations) >= deploy.PurgeGenerationsKept {
 		return oldest
 	}
 	return newest

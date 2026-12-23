@@ -110,3 +110,53 @@ func TestSweepDeletesTheObjectOfADiscardedDelete(t *testing.T) {
 		t.Fatal("the deleted file's object is still stored after the sweep")
 	}
 }
+
+func TestSweepRevivesEveryDiscardedDeleteInOneRun(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	workers := river.NewWorkers()
+	river.AddWorker(workers, NewDeletedSweepWorker(pool))
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
+		Queues:  map[string]river.QueueConfig{SweepDeletedArgs{}.InsertOpts().Queue: {MaxWorkers: 1}},
+		Workers: workers, Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	// Nothing works this queue, so a revived job stays available.
+	if _, err := pool.Exec(ctx, `INSERT INTO river_job (kind, args, queue, state, attempt, max_attempts, finalized_at)
+		SELECT $1, '{}', 'unworked', 'discarded', 25, 25, now() - interval '1 hour' FROM generate_series(1, 2500)`,
+		PurgeDeletedArgs{}.Kind()); err != nil {
+		t.Fatal(err)
+	}
+	done, cancel := jobs.Subscribe(river.EventKindJobCompleted, river.EventKindJobFailed)
+	defer cancel()
+	if err := jobs.Start(ctx); err != nil {
+		t.Fatalf("start river: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := jobs.Stop(stopCtx); err != nil {
+			t.Errorf("stop river: %v", err)
+		}
+	})
+	if _, err := jobs.Insert(ctx, SweepDeletedArgs{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-done:
+		if event.Kind != river.EventKindJobCompleted {
+			t.Fatalf("sweep failed: %v", event.Job.Errors)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the sweep did not finish")
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE state = 'discarded'`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("discarded deletes after one sweep = %d, want 0", left)
+	}
+}

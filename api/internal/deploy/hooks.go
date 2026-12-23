@@ -164,11 +164,15 @@ func (s *HookStore) Run(ctx context.Context, name string, actorID *uuid.UUID) er
 		return ErrHookNotFound
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// The share lock waits for a change to the setting that has not
-		// committed yet, so a run is never queued for a hook being turned off.
-		enabled := true
+		// Writing the default row and taking the share lock both wait for a
+		// change to the setting that has not committed yet, the hook's first
+		// one included, so a run is never queued for a hook being turned off.
+		if _, err := tx.Exec(ctx, `INSERT INTO deploy_hook_settings (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, name); err != nil {
+			return fmt.Errorf("save deploy hook %s default setting: %w", name, err)
+		}
+		var enabled bool
 		err := tx.QueryRow(ctx, `SELECT enabled FROM deploy_hook_settings WHERE name = $1 FOR SHARE`, name).Scan(&enabled)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
 			return fmt.Errorf("read deploy hook %s setting: %w", name, err)
 		}
 		if !enabled {
@@ -228,17 +232,21 @@ func (s *HookStore) Publish(ctx context.Context, event PublishEvent) error {
 }
 
 // hookBatchQueued reports whether an earlier attempt of event's publish job
-// queued a delivery that already covers everything the batch holds. A delivery
-// that failed for good does not count, so a publish that runs again calls the
-// hook again.
+// queued a delivery that already covers everything the batch holds. Only a
+// delivery that succeeded or can still run counts, so a publish that runs again
+// calls a hook its first delivery never reached. The deploys row tells: the job
+// of a hook that was turned off completes although nothing was sent.
 func hookBatchQueued(ctx context.Context, tx pgx.Tx, name string, event PublishEvent) (bool, error) {
 	if event.jobID == 0 {
 		return false, nil
 	}
 	var queued bool
 	// A batch without tags has no change time of its own, only the attempt's.
+	// The CASE keeps the cast away from other kinds, whose run_id is a uuid.
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job
-		WHERE kind = $1 AND state <> 'discarded' AND args->>'name' = $2
+		JOIN deploys ON deploys.id = CASE WHEN river_job.kind = $1 THEN (args->>'run_id')::bigint END
+		WHERE river_job.kind = $1 AND args->>'name' = $2
+		AND (deploys.status = 'succeeded' OR (deploys.status = 'running' AND river_job.state <> 'discarded'))
 		AND (args->>'publish_job')::bigint = $3
 		AND COALESCE((args->>'last_change')::bigint, 0) >= $4
 		AND ($5 OR (args->>'changed_at')::timestamptz >= $6))`,

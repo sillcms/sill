@@ -14,7 +14,11 @@ import (
 
 const Header = "Idempotency-Key"
 
-type claimKey struct{}
+type (
+	claimKey struct{}
+	// storedKey marks a request whose response CompleteTx has stored.
+	storedKey struct{}
+)
 
 // requestClaim is the key a keyed request holds while its handler runs.
 type requestClaim struct {
@@ -28,7 +32,8 @@ type requestClaim struct {
 // transaction, so a crash right after the commit cannot run the request again
 // once the lease expires. It does nothing for a request without a key, and
 // returns ErrInProgress when another request took the key over, so the
-// handler's transaction rolls back.
+// handler's transaction rolls back. The handler must return an error when its
+// transaction does not commit: on success the middleware stores nothing more.
 func CompleteTx(c fiber.Ctx, tx pgx.Tx) error {
 	claim, ok := c.Locals(claimKey{}).(requestClaim)
 	if !ok {
@@ -41,6 +46,7 @@ func CompleteTx(c fiber.Ctx, tx pgx.Tx) error {
 	if !held {
 		return ErrInProgress
 	}
+	c.Locals(storedKey{}, true)
 	return nil
 }
 
@@ -133,6 +139,10 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 			if err := release(); err != nil {
 				return err
 			}
+			finished = true
+			return nil
+		}
+		if c.Locals(storedKey{}) != nil {
 			finished = true
 			return nil
 		}
