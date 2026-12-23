@@ -192,6 +192,13 @@ When an administrator made that change while [viewing the admin as another
 user](admin.md#view-the-admin-as-another-user), both show
 `<user> (by <administrator>, viewing as)`. Deploy hook runs show only the user.
 
+### Who sees the history
+
+Editors and administrators see the Live site card and the Publishing history. Editors do not see the
+names of deploy hooks, and only administrators can run a past publish again. A caller without
+`entries:edit_any`, such as an API token scoped to `deploys:run`, gets the runs without their summaries
+or failed page, which can name an entry.
+
 ### Manual cache clear
 
 An administrator (`settings:manage`) can clear every cached public page from **Settings > Cache** in
@@ -204,7 +211,9 @@ cleared and by whom.
 An editor can clear single addresses instead, with `POST /api/v1/admin/cache/purge` and
 `{"paths": ["/about", "/blog/hello"]}` (up to 50). The front door files every cached page under a
 `path:<address>` tag as well as its content tags, so the purge records those tags and reaches every
-instance and the CDN the same way an edit does. A trailing slash is ignored, so `/about` also clears
+instance and the CDN the same way an edit does. Each call is its own **Cache purge** row in the
+Publishing history, with the addresses and who cleared them. The row says the clear was recorded; if the
+purge then fails, a second row, **Purged single addresses**, shows the failure. A trailing slash is ignored, so `/about` also clears
 `/about/`, and a page's markdown copy is filed under both its addresses, so purging `/blog/hello` or
 `/blog/hello.md` clears it. A batch of only address tags does not purge the public API or, in
 static mode, the whole CDN, and it runs no static build or deploy hook. When the CDN purges by tag,

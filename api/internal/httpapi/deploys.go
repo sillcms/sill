@@ -43,8 +43,33 @@ func registerDeployHookRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
+// mayReadRuns reports whether u may read the publishing history and the live
+// state: whoever may publish the site sees what it published.
+func mayReadRuns(u *auth.User) bool {
+	return u.Has(auth.CapDeploysRun) || u.Has(auth.CapDeploysManage)
+}
+
+// runFor returns r as u may see it. Hook names stay with deploys:manage, which
+// GET /deploy-hooks needs. A summary, or the page a build stopped on, can name
+// any entry and records neither the entry nor its author, so only a caller who
+// may open every entry gets them.
+func runFor(u *auth.User, r deploy.Run) deploy.Run {
+	manualHook := r.HookName != "" && r.Summary == deploy.ManualHookSummary(r.HookName)
+	if !u.Has(auth.CapEntriesEditAny) {
+		r.Summary, r.FailedPage = "", ""
+	}
+	if !u.Has(auth.CapDeploysManage) {
+		if manualHook {
+			r.Summary = ""
+		}
+		r.HookName = ""
+	}
+	return r
+}
+
 func registerDeployRoutes(adm fiber.Router, d Deps) {
-	adm.Get("/deploys", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+	read := auth.RequireAny(auth.CapDeploysRun, auth.CapDeploysManage)
+	adm.Get("/deploys", read, func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
 		if err != nil {
 			return err
@@ -53,17 +78,27 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		u, _ := auth.UserFromContext(c)
+		for i := range list {
+			list[i] = runFor(u, list[i])
+		}
 		return sendData(c, fiber.StatusOK, list)
 	})
 	// Registered before /deploys/:id, which would otherwise match "live".
-	adm.Get("/deploys/live", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+	adm.Get("/deploys/live", read, func(c fiber.Ctx) error {
 		state, err := deploy.Live(c.Context(), d.Pool)
 		if err != nil {
 			return err
 		}
+		u, _ := auth.UserFromContext(c)
+		for _, r := range []*deploy.Run{state.Live, state.LatestFailed} {
+			if r != nil {
+				*r = runFor(u, *r)
+			}
+		}
 		return sendData(c, fiber.StatusOK, state)
 	})
-	adm.Get("/deploys/:id", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+	adm.Get("/deploys/:id", read, func(c fiber.Ctx) error {
 		id, err := strconv.ParseInt(c.Params("id"), 10, 64)
 		if err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
@@ -75,7 +110,8 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, run)
+		u, _ := auth.UserFromContext(c)
+		return sendData(c, fiber.StatusOK, runFor(u, run))
 	})
 	adm.Post("/deploys/:id/retry", auth.Require(auth.CapDeploysManage), retryableRun(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		run := fiber.Locals[deploy.Run](c, retryRunKey{})

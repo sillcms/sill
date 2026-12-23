@@ -46,19 +46,19 @@ function run(over: Partial<DeployRun> = {}): DeployRun {
 const accepted = () => new Response('Accepted', { status: 202 });
 
 describe('publishingAccess', () => {
-  test('an editor republishes and clears addresses but sees no history, hooks or clear everything', () => {
+  test('an editor republishes and clears addresses but sees the history but no hooks or clear everything', () => {
     expect(publishingAccess(holder('editor'))).toEqual({
       page: true,
       republish: true,
       purge: true,
-      history: false,
+      history: true,
       hooks: false,
       clearAll: false,
     });
   });
 
   test.each([
-    ['deploys:run', { page: true, republish: true, purge: false, history: false, hooks: false, clearAll: false }],
+    ['deploys:run', { page: true, republish: true, purge: false, history: true, hooks: false, clearAll: false }],
     ['deploys:manage', { page: true, republish: true, purge: false, history: true, hooks: true, clearAll: false }],
     ['cache:purge_paths', { page: true, republish: false, purge: true, history: false, hooks: false, clearAll: false }],
     ['settings:manage', { page: true, republish: false, purge: false, history: false, hooks: false, clearAll: true }],

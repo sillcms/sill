@@ -248,7 +248,7 @@ export interface paths {
         };
         /**
          * Deploy history, newest first
-         * @description A cache_purge run repeats the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind a cache clear. The history lists one only when it failed.
+         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. Without deploys:manage, hook_name is empty; without entries:edit_any, summary and failed_page are empty, because either can name an entry the caller may not open.
          */
         get: operations["listDeploys"];
         put?: never;
@@ -272,7 +272,7 @@ export interface paths {
         };
         /**
          * The run visitors see
-         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it.
+         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it. Access and hidden fields are as in GET /api/v1/admin/deploys.
          */
         get: operations["getLiveDeploy"];
         put?: never;
@@ -292,7 +292,7 @@ export interface paths {
         };
         /**
          * One deploy run
-         * @description A non-numeric or unknown id is a 404.
+         * @description A non-numeric or unknown id is a 404. Access and hidden fields are as in GET /api/v1/admin/deploys.
          */
         get: operations["getDeploy"];
         put?: never;
@@ -1663,7 +1663,7 @@ export interface paths {
         put?: never;
         /**
          * Clear the cached copies of single addresses
-         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. The publishing history lists each call as a cache_purge run of its own, credited to the caller. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.
          */
         post: operations["purgeCachePaths"];
         delete?: never;
@@ -5624,7 +5624,7 @@ export interface components {
             impersonator?: components["schemas"]["DeployActor"] | null;
             /** @description Null for a system change, a write not named yet, or a user since deleted. */
             actor: components["schemas"]["DeployActor"] | null;
-            /** @description What changed in this run; empty on rows recorded before summaries were. */
+            /** @description What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names. */
             summary: string;
             /** Format: date-time */
             started_at: string;

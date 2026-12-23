@@ -162,7 +162,7 @@ func TestDeployHistoryAPI(t *testing.T) {
 		}
 		return tok
 	}
-	adminTok, editorTok := token(auth.RoleAdministrator), token(auth.RoleEditor)
+	adminTok, authorTok := token(auth.RoleAdministrator), token(auth.RoleAuthor)
 
 	// A row written the way the worker wrote them before kinds existed.
 	var legacyID int64
@@ -264,8 +264,8 @@ func TestDeployHistoryAPI(t *testing.T) {
 	}
 
 	for _, path := range []string{"/api/v1/admin/deploys", "/api/v1/admin/deploys/live", fmt.Sprintf("/api/v1/admin/deploys/%d", liveID)} {
-		if status, raw := apiRequest(t, app, http.MethodGet, path, editorTok, nil); status != fiber.StatusForbidden {
-			t.Fatalf("editor GET %s = %d %s, want 403", path, status, raw)
+		if status, raw := apiRequest(t, app, http.MethodGet, path, authorTok, nil); status != fiber.StatusForbidden {
+			t.Fatalf("author GET %s = %d %s, want 403", path, status, raw)
 		}
 	}
 }

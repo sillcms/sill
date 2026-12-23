@@ -238,7 +238,7 @@ func canReceiveEvent(u *auth.User, ev adminevents.Event) bool {
 	case adminevents.TypeJobChanged:
 		switch ev.Kind {
 		case adminevents.JobDeploy:
-			return u.Has(auth.CapDeploysManage)
+			return mayReadRuns(u)
 		case adminevents.JobImport:
 			return u.Has(auth.CapImportsManage)
 		case adminevents.JobExport:

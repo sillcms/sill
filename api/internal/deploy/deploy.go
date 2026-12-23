@@ -160,7 +160,7 @@ const KindTagsOnly = "tags_only"
 
 // KindRepurge, as the Kind of the Change a write passes, records a marker
 // that no run counts or names. A run that drains only markers repeats the
-// purge of a change an earlier run took, so the worker records it as
+// purge of a change that has a history row already, so the worker records it as
 // KindCachePurge, which history lists only when it fails. It is separate from
 // KindTagsOnly so a purge that has no earlier run to repeat, such as a cache
 // clear, still runs as a retryable publish: KindTagsOnly leaves a marker too,
@@ -832,6 +832,9 @@ func describeRun(reason string, changes []pendingChange, tags []payloadTag) Chan
 		}
 	}
 	if len(counted) == 0 && len(changes) != 0 && !tagsOnly && reason != "manual" {
+		if len(tags) != 0 && payloadTagsOnly(true, tags) {
+			return Change{Kind: KindCachePurge, Summary: "Purged single addresses"}
+		}
 		return Change{Kind: KindCachePurge, Summary: "Purged cached pages again"}
 	}
 	changes = counted
