@@ -177,9 +177,13 @@ func TestSweepKeepsOldDeletesAndRemovesOtherOldDiscardedJobs(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO river_job (kind, args, queue, state, attempt, max_attempts, finalized_at) VALUES
 		($1, '{}', 'unworked', 'discarded', 25, 25, now() - interval '30 days'),
-		('other_old', '{}', 'unworked', 'discarded', 25, 25, now() - interval '8 days'),
 		('other_recent', '{}', 'unworked', 'discarded', 25, 25, now() - interval '6 days')`,
 		PurgeDeletedArgs{}.Kind()); err != nil {
+		t.Fatal(err)
+	}
+	// More than one batch.
+	if _, err := pool.Exec(ctx, `INSERT INTO river_job (kind, args, queue, state, attempt, max_attempts, finalized_at)
+		SELECT 'other_old', '{}', 'unworked', 'discarded', 25, 25, now() - interval '8 days' FROM generate_series(1, 2500)`); err != nil {
 		t.Fatal(err)
 	}
 	done, cancel := jobs.Subscribe(river.EventKindJobCompleted, river.EventKindJobFailed)
