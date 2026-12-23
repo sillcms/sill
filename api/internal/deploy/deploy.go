@@ -30,6 +30,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/adminevents"
+	"gocms/api/internal/db"
 )
 
 type StaticDeployArgs struct {
@@ -48,7 +49,9 @@ type StaticDeployArgs struct {
 // its job rather than in pending_publish_changes, because the worker folds
 // every pending change into one run credited to the newest.
 type RetryRun struct {
-	ID      uuid.UUID  `json:"id"`
+	ID uuid.UUID `json:"id"`
+	// Of is the deploys row the caller asked to run again.
+	Of      int64      `json:"of,omitempty"`
 	Kind    string     `json:"kind"`
 	ActorID *uuid.UUID `json:"actor_id"`
 	Summary string     `json:"summary"`
@@ -369,10 +372,32 @@ func (n *Notifier) TriggerTx(ctx context.Context, tx pgx.Tx, change Change) erro
 	return err
 }
 
-// RetryTx queues change as a run of its own in tx. The worker records it as
-// one history row with exactly this kind, actor and summary.
-func (n *Notifier) RetryTx(ctx context.Context, tx pgx.Tx, change Change) error {
-	retry := &RetryRun{ID: uuid.New(), Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary, ImpersonatorID: change.ImpersonatorID}
+// ErrRetryQueued refuses a retry while another retry of the same run has not
+// finished.
+var ErrRetryQueued = db.Conflict("a retry of this deploy run is already queued")
+
+// RetryTx queues run runID again as change, a run of its own, in tx. The
+// worker records it as one history row with exactly this kind, actor and
+// summary. It returns ErrRetryQueued while an earlier retry of the run is
+// unfinished, or while the run is itself a retry River will still attempt
+// again.
+func (n *Notifier) RetryTx(ctx context.Context, tx pgx.Tx, runID int64, change Change) error {
+	// The row lock makes two retries of one run take turns.
+	var jobID *int64
+	if err := tx.QueryRow(ctx, `SELECT job_id FROM deploys WHERE id = $1 FOR UPDATE`, runID).Scan(&jobID); err != nil {
+		return fmt.Errorf("lock deploy run %d for a retry: %w", runID, err)
+	}
+	var queued bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job
+		WHERE kind = $1 AND state NOT IN ('completed', 'cancelled', 'discarded')
+		AND ((args->'retry'->>'of')::bigint = $2 OR (id = $3 AND args->'retry' IS NOT NULL)))`,
+		StaticDeployArgs{}.Kind(), runID, jobID).Scan(&queued); err != nil {
+		return fmt.Errorf("check queued retries of deploy run %d: %w", runID, err)
+	}
+	if queued {
+		return ErrRetryQueued
+	}
+	retry := &RetryRun{ID: uuid.New(), Of: runID, Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary, ImpersonatorID: change.ImpersonatorID}
 	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual", Retry: retry}, nil)
 	return err
 }
@@ -450,7 +475,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	}
 	slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", run.id)
 	if job.Args.Retry != nil {
-		// Pending work has its own job; snoozing would run the retry twice.
+		// Pending work runs in a job of its own; snoozing would run the retry
+		// twice. The retry has succeeded, so a failure here must not fail it.
+		if err := w.queuePending(ctx); err != nil {
+			slog.ErrorContext(ctx, "queue pending publish work after a retry", "event", "deploy.pending_queue_failed", "deploy_id", run.id, "err", err)
+		}
 		return nil
 	}
 
@@ -463,6 +492,32 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		return river.JobSnooze(w.settings.Debounce)
 	}
 	return nil
+}
+
+// queuePending queues an ordinary publish for work that is still pending.
+// While the job that recorded the work is alive the insert folds into it; when
+// that job has used up its attempts, nothing else would publish the work until
+// the next change.
+func (w *Worker) queuePending(ctx context.Context) error {
+	pending, err := pendingWork(ctx, w.pool)
+	if err != nil || !pending {
+		return err
+	}
+	rows, err := w.pool.Query(ctx, `SELECT tag FROM pending_publish_tags`)
+	if err != nil {
+		return err
+	}
+	tags, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		return err
+	}
+	_, err = client.Insert(ctx, StaticDeployArgs{Reason: "content_changed", AddressPurge: pathTagsOnly(tags)},
+		&river.InsertOpts{ScheduledAt: time.Now().Add(w.settings.Debounce)})
+	return err
 }
 
 func notifyDeploy(ctx context.Context, pool *pgxpool.Pool, id int64, status string) {

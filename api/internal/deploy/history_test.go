@@ -8,7 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
@@ -300,5 +304,68 @@ func TestWorkerRecordsARepurgeRunAsACachePurgeHistoryShowsOnlyOnFailure(t *testi
 	}
 	if run := lastRun(t, pool); run.Kind != deploy.KindCachePurge || run.Status != "failed" {
 		t.Fatalf("run = %+v, want a failed cache purge listed", run)
+	}
+}
+
+func TestSuccessfulRetryQueuesPendingWorkWhoseJobGaveUp(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	workers := river.NewWorkers()
+	river.AddWorker(workers, deploy.NewWorker(pool, deploy.Settings{Debounce: time.Hour}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return nil })))
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
+		Queues: map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}}, Workers: workers,
+	})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	if err := jobs.Start(ctx); err != nil {
+		t.Fatalf("start river: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := jobs.Stop(stopCtx); err != nil {
+			t.Errorf("stop river: %v", err)
+		}
+	})
+	retry := func() {
+		t.Helper()
+		inserted, err := jobs.Insert(ctx, deploy.StaticDeployArgs{Reason: "manual", Retry: &deploy.RetryRun{ID: uuid.New(), Kind: deploy.KindPublish, Summary: "Retried run 1"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for state := ""; state != "completed"; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("retry job is %q after 15 seconds, want completed", state)
+			}
+			if err := pool.QueryRow(ctx, `SELECT state FROM river_job WHERE id = $1`, inserted.Job.ID).Scan(&state); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ordinary := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy' AND state = 'scheduled'
+			AND args->'retry' IS NULL AND NOT (args->>'address_purge')::boolean`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	retry()
+	if n := ordinary(); n != 0 {
+		t.Fatalf("ordinary publishes after a retry without pending work = %d, want 0", n)
+	}
+	// Pending work with no job of its own, as an exhausted job leaves it.
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return deploy.RecordPublicChangeTx(ctx, tx, []string{"entry:1"}, deploy.Change{Kind: deploy.KindPublish, Summary: "Published A"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	retry()
+	retry()
+	if n := ordinary(); n != 1 {
+		t.Fatalf("ordinary publishes after two retries with pending work = %d, want 1", n)
 	}
 }

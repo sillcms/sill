@@ -6,11 +6,52 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 )
 
 const Header = "Idempotency-Key"
+
+type claimKey struct{}
+
+// requestClaim is the key a keyed request holds while its handler runs.
+type requestClaim struct {
+	userID     uuid.UUID
+	key        string
+	leaseToken uuid.UUID
+	replayable bool
+}
+
+// CompleteTx stores the response already written to c in the handler's own
+// transaction, so a crash right after the commit cannot run the request again
+// once the lease expires. It does nothing for a request without a key, and
+// returns ErrInProgress when another request took the key over, so the
+// handler's transaction rolls back.
+func CompleteTx(c fiber.Ctx, tx pgx.Tx) error {
+	claim, ok := c.Locals(claimKey{}).(requestClaim)
+	if !ok {
+		return nil
+	}
+	held, err := complete(c.Context(), tx, claim.userID, c.Method(), c.Path(), claim.key, claim.leaseToken, responseOf(c), claim.replayable)
+	if err != nil {
+		return err
+	}
+	if !held {
+		return ErrInProgress
+	}
+	return nil
+}
+
+func responseOf(c fiber.Ctx) StoredResponse {
+	return StoredResponse{
+		Status:      c.Response().StatusCode(),
+		ContentType: string(c.Response().Header.ContentType()),
+		Location:    string(c.Response().Header.Peek(fiber.HeaderLocation)),
+		Body:        append([]byte(nil), c.Response().Body()...),
+	}
+}
 
 // Middleware applies Idempotency-Key semantics to one admin create route.
 // noReplay reports whether the route's successful response carries a one-time
@@ -36,7 +77,7 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request body")
 		}
 		if errors.Is(err, ErrInProgress) {
-			return fiber.NewError(fiber.StatusConflict, "a request with this Idempotency-Key is still in progress")
+			return inProgressError()
 		}
 		if errors.Is(err, ErrNotReplayable) {
 			return fiber.NewError(fiber.StatusConflict, "the original response contains a one-time secret and cannot be replayed")
@@ -80,7 +121,11 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 			}
 		}()
 
+		c.Locals(claimKey{}, requestClaim{userID: u.ID, key: key, leaseToken: claim.LeaseToken, replayable: replayable})
 		handlerErr := c.Next()
+		if errors.Is(handlerErr, ErrInProgress) {
+			return inProgressError()
+		}
 		if handlerErr != nil {
 			return handlerErr
 		}
@@ -91,13 +136,7 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 			finished = true
 			return nil
 		}
-		stored := StoredResponse{
-			Status:      c.Response().StatusCode(),
-			ContentType: string(c.Response().Header.ContentType()),
-			Location:    string(c.Response().Header.Peek(fiber.HeaderLocation)),
-			Body:        append([]byte(nil), c.Response().Body()...),
-		}
-		held, err := store.Complete(c.Context(), u.ID, c.Method(), c.Path(), key, claim.LeaseToken, stored, replayable)
+		held, err := store.Complete(c.Context(), u.ID, c.Method(), c.Path(), key, claim.LeaseToken, responseOf(c), replayable)
 		if err != nil {
 			return err
 		}
@@ -107,4 +146,8 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 		finished = true
 		return nil
 	}
+}
+
+func inProgressError() error {
+	return fiber.NewError(fiber.StatusConflict, "a request with this Idempotency-Key is still in progress")
 }

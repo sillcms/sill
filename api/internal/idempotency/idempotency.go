@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -120,13 +121,22 @@ func (s *Store) Begin(ctx context.Context, userID uuid.UUID, method, path, key s
 // row is marked complete without the response body. The result is false when
 // the caller no longer holds the lease.
 func (s *Store) Complete(ctx context.Context, userID uuid.UUID, method, path, key string, leaseToken uuid.UUID, response StoredResponse, replayable bool) (bool, error) {
+	return complete(ctx, s.pool, userID, method, path, key, leaseToken, response, replayable)
+}
+
+// execer runs a statement on the pool or inside a caller's transaction.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func complete(ctx context.Context, q execer, userID uuid.UUID, method, path, key string, leaseToken uuid.UUID, response StoredResponse, replayable bool) (bool, error) {
 	body := response.Body
 	location := response.Location
 	if !replayable {
 		body = nil
 		location = ""
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE idempotency_keys SET status = $6, content_type = $7, response_body = $8, replayable = $9, location = $10
+	tag, err := q.Exec(ctx, `UPDATE idempotency_keys SET status = $6, content_type = $7, response_body = $8, replayable = $9, location = $10
 		WHERE user_id = $1 AND method = $2 AND path = $3 AND key = $4 AND lease_token = $5`,
 		userID, method, path, key, leaseToken, response.Status, response.ContentType, body, replayable, location)
 	if err != nil {
