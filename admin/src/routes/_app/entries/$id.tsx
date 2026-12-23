@@ -2,6 +2,7 @@ import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
 import { z } from 'zod';
+import { contentModelQuery } from '../../../content-model';
 import { EntryEditor } from '../../../editor/EntryEditor';
 import { type Entry, entryQuery } from '../../../entries';
 import { preferencesQuery } from '../../../preferences';
@@ -19,6 +20,7 @@ export const Route = createFileRoute('/_app/entries/$id')({
     Promise.all([
       context.queryClient.query({ ...entryQuery(params.id), staleTime: 'static' }),
       context.queryClient.query({ ...preferencesQuery, staleTime: 'static' }),
+      context.queryClient.query(contentModelQuery),
     ]),
   component: EntryPage,
 });

@@ -2,6 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
 import { useState } from 'react';
 import { useFormContext } from 'react-hook-form';
+import type { ContentField } from '../content-model';
 import type { Entry } from '../entries';
 import { ApiError } from '../api';
 import {
@@ -22,6 +23,7 @@ import { Avatar } from '../ui/Avatar';
 import { Chip } from '../ui/Badge';
 import { Popover } from '../ui/Overlay';
 import { LoadError } from '../ui/Page';
+import { EntryCustomFields } from './CustomFields';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { fileName, publishDateText } from './view';
@@ -36,6 +38,7 @@ export function Details({
   onSchedule,
   canPickTags,
   onCoverPick,
+  customFields = [],
 }: {
   entry: Entry;
   readOnly: boolean;
@@ -44,6 +47,7 @@ export function Details({
   onSchedule: (() => void) | undefined;
   canPickTags: boolean;
   onCoverPick?: (cover: { id: string; alt: string } | null) => void;
+  customFields?: readonly ContentField[];
 }) {
   const {
     register,
@@ -51,7 +55,8 @@ export function Details({
     watch,
     formState: { errors },
   } = useFormContext<EntryFormValues>();
-  const [open, setOpen] = useState(false);
+  // The type's own fields are what its entries are about, so a phone starts with them showing.
+  const [open, setOpen] = useState(customFields.length > 0);
   const [picking, setPicking] = useState(false);
   const coverId = watch('cover_media_id');
   // The picked image shows at once; the id goes out with the next save.
@@ -62,7 +67,7 @@ export function Details({
 
   return (
     <div className="ed-details" data-open={open || undefined}>
-      <button type="button" className="ed-details-toggle" aria-expanded={open} aria-controls="entry-details" onClick={() => setOpen(!open)}>
+      <button type="button" className="ed-details-toggle" aria-expanded={open} aria-controls={customFields.length > 0 ? 'entry-details entry-custom-fields' : 'entry-details'} onClick={() => setOpen(!open)}>
         <span className="ed-row">
           <SlidersHorizontal size={16} aria-hidden />
           Details: slug, date, author, terms
@@ -161,6 +166,7 @@ export function Details({
             )}
           </dd>
         </dl>
+        <EntryCustomFields entry={entry} fields={customFields} readOnly={readOnly} onReveal={() => setOpen(true)} />
       </fieldset>
       {errors.slug && (
         <p id="slug-error" className="ed-error" role="alert">

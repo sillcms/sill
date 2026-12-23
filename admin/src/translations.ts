@@ -11,7 +11,7 @@ export type TranslationAlignment = components['schemas']['TranslationAlignment']
 export type TranslationState = TranslationStatus | 'missing' | 'restricted' | 'source_changed' | 'draft';
 export type TranslationFilters = {
   page: number;
-  type?: Entry['type'] | undefined;
+  type?: 'post' | 'page' | undefined;
   missing?: string | undefined;
   source_changed?: boolean | undefined;
 };
@@ -109,6 +109,14 @@ export function sourceOf(entry: Pick<Entry, 'lang'>, translations: readonly Tran
   const source = translations[0];
   if (!source || source.lang === entry.lang) return undefined;
   return source.entry_id;
+}
+
+// The entry that a translation's shared custom fields follow: the
+// default-language member of the group, which the list starts with. Undefined
+// for that entry itself, and for a group without one: the API then decides.
+export function sharedSource(entry: Pick<Entry, 'lang'>, translations: readonly TranslationProgress[] | undefined): TranslationProgress | undefined {
+  const source = translations?.[0];
+  return source && source.lang !== entry.lang && source.entry_exists && source.status !== 'trash' ? source : undefined;
 }
 
 // A new translation starts as a draft copy of the source in the same group.

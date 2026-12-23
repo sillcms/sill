@@ -1,0 +1,39 @@
+/* The custom fields' rows: the label in the built-in details' first column,
+   the control with its help text or error in the second. */
+.ed-cfs {
+  margin-top: 8px;
+}
+
+.ed-cf {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 6px 12px;
+}
+
+.ed-cf > * {
+  grid-column: 2;
+}
+
+.ed-cf > .ui-label {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 0;
+  color: var(--mut);
+  font-weight: 400;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.ed-cf > .ui-label > svg {
+  flex: none;
+  margin-block: 2px;
+}
+
+.ed-cf-req {
+  color: var(--err);
+}

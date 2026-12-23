@@ -22,6 +22,8 @@ export function Combobox({
   createNoun = 'item',
   placeholder,
   emptyText = 'No matches.',
+  disabled = false,
+  hideLabel = false,
 }: {
   label: string;
   items: ComboItem[];
@@ -31,6 +33,9 @@ export function Combobox({
   createNoun?: string;
   placeholder?: string;
   emptyText?: string;
+  disabled?: boolean;
+  // A form row that shows the label itself keeps this one for screen readers.
+  hideLabel?: boolean;
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
@@ -41,6 +46,7 @@ export function Combobox({
     <BaseCombobox.Root<Row, true>
       items={rows}
       multiple
+      disabled={disabled}
       value={selected}
       onValueChange={(next) => {
         const created = next.find(isCreateRow);
@@ -55,7 +61,7 @@ export function Combobox({
       isItemEqualToValue={(a, b) => rowKey(a) === rowKey(b)}
     >
       <div className="ui-field">
-        <label className="ui-label" htmlFor={id}>
+        <label className={hideLabel ? 'ui-sr' : 'ui-label'} htmlFor={id}>
           {label}
         </label>
         <BaseCombobox.InputGroup className="ui-inp ui-cbx">

@@ -141,7 +141,8 @@ export async function setDefaultEntryView(id: string | null): Promise<void> {
 // null when they never chose any.
 export type ColumnScope = 'all' | 'post' | 'page';
 
-export const columnScope = (type: 'post' | 'page' | undefined): ColumnScope => type ?? 'all';
+// The API keeps choices for posts, pages and all entries; another type shares the last.
+export const columnScope = (type: string | undefined): ColumnScope => (type === 'post' || type === 'page' ? type : 'all');
 
 export const entryColumnsQuery = (scope: ColumnScope) =>
   queryOptions({

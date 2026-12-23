@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Entry, EntryInput } from '../entries';
 import type { PTObject } from '../pt/convert';
+import type { FieldValue } from './custom-fields';
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 // The server's checks for canonical and og_image: a site path or an absolute http(s) URL.
@@ -43,6 +44,8 @@ export const EntryFormSchema = z.object({
   translation_status: z.enum(['', 'in_progress', 'needs_review', 'done']),
   // Null has no cover; sending null clears a stored one.
   cover_media_id: z.string().nullable(),
+  // Custom fields by key; entry-form.ts adds the rules of the entry's type.
+  fields: z.record(z.string(), z.custom<FieldValue>()),
 });
 export type EntryFormValues = z.infer<typeof EntryFormSchema>;
 export const entryFields = ['title', 'slug', 'body', 'seo', 'translation_status', 'cover_media_id'] as const;
@@ -69,6 +72,7 @@ export function formValues(entry: Entry): EntryFormValues {
     },
     translation_status: '',
     cover_media_id: entry.cover_media_id ?? null,
+    fields: {},
   };
 }
 

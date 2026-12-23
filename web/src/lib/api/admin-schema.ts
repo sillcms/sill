@@ -4676,8 +4676,8 @@ export interface components {
         Entry: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            type: "post" | "page";
+            /** @description Key of a declared content type (see content-model), such as post or page. */
+            type: string;
             slug: string;
             lang: string;
             /** Format: uuid */
@@ -4874,8 +4874,8 @@ export interface components {
             };
         };
         EntryInput: {
-            /** @enum {string} */
-            type: "post" | "page";
+            /** @description Key of a declared content type (see content-model), such as post or page. */
+            type: string;
             slug: string;
             lang: string;
             /** Format: uuid */
@@ -6929,7 +6929,7 @@ export interface components {
         Limit: number;
         Offset: number;
         LangQuery: string;
-        TypeQuery: "post" | "page";
+        TypeQuery: string;
         TaxonomyQuery: "category" | "tag";
         TypePath: "post" | "page";
         LangPath: string;

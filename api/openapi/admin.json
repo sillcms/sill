@@ -15141,10 +15141,7 @@
         "in": "query",
         "schema": {
           "type": "string",
-          "enum": [
-            "post",
-            "page"
-          ]
+          "description": "Key of a declared content type (see content-model), such as post or page."
         }
       },
       "TaxonomyQuery": {
@@ -17477,10 +17474,7 @@
           },
           "type": {
             "type": "string",
-            "enum": [
-              "post",
-              "page"
-            ]
+            "description": "Key of a declared content type (see content-model), such as post or page."
           },
           "slug": {
             "type": "string"
@@ -17815,10 +17809,7 @@
         "properties": {
           "type": {
             "type": "string",
-            "enum": [
-              "post",
-              "page"
-            ]
+            "description": "Key of a declared content type (see content-model), such as post or page."
           },
           "slug": {
             "type": "string"
