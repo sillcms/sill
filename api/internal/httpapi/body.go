@@ -111,6 +111,11 @@ func receiveUpload(d Deps) fiber.Handler {
 			return errors.New("receiveUpload on a route that is not in uploadRoutes")
 		}
 		req := c.Request()
+		// The limit counts decoded bytes, so an encoded upload could send far
+		// more than it. Neither the admin nor the sill command encodes one.
+		if len(req.Header.ContentEncoding()) > 0 {
+			return fiber.NewError(fiber.StatusUnsupportedMediaType, "send the upload without Content-Encoding")
+		}
 		if err := c.RequestCtx().SetReadDeadline(time.Now().Add(uploadReadTimeout(limit))); err != nil {
 			return err
 		}
@@ -125,10 +130,9 @@ func receiveUpload(d Deps) fiber.Handler {
 			return errBodyUnreadable
 		}
 		// The idempotency check hashes c.Body(), which rebuilds a parsed form
-		// only when no raw or still encoded body is left beside it.
+		// only when no raw body is left beside it.
 		_ = req.CloseBodyStream()
 		req.SwapBody(nil)
-		req.Header.Del(fiber.HeaderContentEncoding)
 		return fence(c)
 	}
 }

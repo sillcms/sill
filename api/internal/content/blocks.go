@@ -1,12 +1,12 @@
 package content
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"gocms/api/internal/redirects"
@@ -67,23 +67,73 @@ const (
 	MaxBodyNodes  = 3000
 )
 
-// MaxBodyBytes is the largest body an entry may have, as JSON without the
-// spaces between its tokens. A body stored over it still loads; only saving
-// one is refused.
+// MaxBodyBytes is the largest body an entry may have, counted as storedSize
+// does. A body stored over it still loads; only saving one is refused.
 const MaxBodyBytes = 2 << 20
 
 // checkBodySize refuses a body over MaxBodyBytes before it is parsed.
 func checkBodySize(body json.RawMessage) error {
-	if len(body) <= MaxBodyBytes {
-		return nil
-	}
-	// PostgreSQL writes jsonb with spaces, so a stored body can come back, as
-	// it does when a revision is restored, longer than it was saved.
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, body); err == nil && compact.Len() <= MaxBodyBytes {
+	if storedSize(body) <= MaxBodyBytes {
 		return nil
 	}
 	return ValidationError{Msg: fmt.Sprintf("the content is too large: an entry body may be at most %d MiB; split it into several entries", MaxBodyBytes>>20), Field: "body"}
+}
+
+// storedSize is the length of body as jsonb gives it back, not counting the
+// spaces between tokens. A restored revision is saved again in that form, where
+// every number is written out: 1e6 comes back as 1000000. Strings never come
+// back longer.
+func storedSize(body []byte) int {
+	size := 0
+	for i := 0; i < len(body); {
+		end := i + 1
+		switch c := body[i]; {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case c == '"':
+			for end < len(body) && body[end] != '"' {
+				if body[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			end = min(end+1, len(body))
+			size += end - i
+		case c == '-' || c >= '0' && c <= '9':
+			for end < len(body) && strings.IndexByte("0123456789.eE+-", body[end]) >= 0 {
+				end++
+			}
+			size += plainLength(string(body[i:end]))
+		default:
+			size++
+		}
+		i = end
+	}
+	return size
+}
+
+// plainLength is the length of a JSON number as jsonb writes it: no exponent,
+// and no sign on zero.
+func plainLength(number string) int {
+	mantissa, exponent, _ := strings.Cut(strings.ToLower(number), "e")
+	// An exponent out of int's range parses as the nearest int, and any this
+	// large is over the limit anyway.
+	e, _ := strconv.Atoi(exponent)
+	e = max(-MaxBodyBytes-1, min(e, MaxBodyBytes+1))
+	mantissa, negative := strings.CutPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := whole + fraction
+	zeros := len(digits) - len(strings.TrimLeft(digits, "0"))
+	length := 1 // the integer part of zero
+	if zeros < len(digits) {
+		length = max(len(whole)+e-zeros, 1)
+		if negative {
+			length++
+		}
+	}
+	if scale := len(fraction) - e; scale > 0 {
+		length += 1 + scale
+	}
+	return length
 }
 
 func validateBody(blocks []map[string]any) error {

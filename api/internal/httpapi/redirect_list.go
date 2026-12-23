@@ -19,21 +19,29 @@ const (
 	// static build it queues (DEPLOY_DEBOUNCE), or the build could miss it.
 	redirectListTTL     = 5 * time.Second
 	redirectListTimeout = 10 * time.Second
+	// redirectListRetry is how long callers get a failed read's error before
+	// the table is read again.
+	redirectListRetry = time.Second
 )
 
 // redirectList holds the encoded answer of GET /redirects, so any number of
-// callers cost one read of the table every redirectListTTL.
+// callers cost one read of the table every redirectListTTL, or every
+// redirectListRetry while reads fail.
 type redirectList struct {
-	list func(context.Context) ([]redirects.Redirect, error)
-	ttl  time.Duration
+	list  func(context.Context) ([]redirects.Redirect, error)
+	ttl   time.Duration
+	retry time.Duration
 
 	turn chan struct{} // holds one value while a caller reads or refreshes body
 	body []byte
 	read time.Time
+
+	err    error // the last failed read's
+	failed time.Time
 }
 
 func newRedirectList(list func(context.Context) ([]redirects.Redirect, error)) *redirectList {
-	return &redirectList{list: list, ttl: redirectListTTL, turn: make(chan struct{}, 1)}
+	return &redirectList{list: list, ttl: redirectListTTL, retry: redirectListRetry, turn: make(chan struct{}, 1)}
 }
 
 // get returns the encoded list. Callers must not change it.
@@ -49,9 +57,13 @@ func (l *redirectList) get(ctx context.Context) ([]byte, error) {
 	if l.body != nil && time.Since(l.read) < l.ttl {
 		return l.body, nil
 	}
+	if l.err != nil && time.Since(l.failed) < l.retry {
+		return nil, l.err
+	}
 	read := time.Now()
 	list, err := l.list(ctx)
 	if err != nil {
+		l.err, l.failed = err, time.Now()
 		return nil, err
 	}
 	// The build needs only the rule; who added it and its hits stay in the admin API.
