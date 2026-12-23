@@ -1,4 +1,4 @@
-// Page sections in the body editor: the eight types the API accepts (see
+// Page sections in the body editor: the types the API accepts (see
 // "Page sections" in docs/reference/api.md), their starter content, and the
 // transactions that add, move, change, duplicate and remove one. A section is
 // one ptSection node holding its stored object, so the editor's own history
@@ -20,7 +20,6 @@ export type SectionType = {
 };
 
 let keySource = () => Math.random().toString(36).slice(2, 10);
-// Tests pin generated keys.
 export function setSectionKeySource(next: () => string) {
   keySource = next;
 }
@@ -115,8 +114,6 @@ export function sectionType(type: unknown): SectionType | undefined {
 }
 
 export const isSectionType = (type: unknown): boolean => sectionType(type) !== undefined;
-
-// ---- reading stored values without casts --------------------------------------
 
 export const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -235,7 +232,6 @@ export function sectionSummary(s: Json): string {
   return first ? `${label}: ${first}` : label;
 }
 
-// Fields that are not the section's content.
 const NOT_CONTENT = new Set(['_key', 'settings', 'collapsed']);
 
 function contentOf(s: Json): string {
@@ -269,8 +265,6 @@ export const MAX_BADGE = 30;
 // The API's limit on a comparison table's text cell, in characters.
 export const MAX_CELL_TEXT = 120;
 
-// ---- anchors --------------------------------------------------------------------
-
 const ANCHOR = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 export const validAnchor = (id: string) => ANCHOR.test(id);
 
@@ -296,8 +290,6 @@ export function duplicateSection(s: Json, taken: ReadonlySet<string>): Json {
   copy.settings = { ...settingsOf(copy), anchorId: uniqueAnchor(base, taken) };
   return copy;
 }
-
-// ---- the sections in a document ------------------------------------------------
 
 export type SectionAt = { pos: number; node: PMNode; block: Json };
 
@@ -437,8 +429,6 @@ export function duplicateAt(state: EditorState, pos: number): Transaction | null
   const copy = duplicateSection(node.attrs.block, anchorsIn(state.doc));
   return state.tr.insert(pos + node.nodeSize, sectionNode(state, copy));
 }
-
-// ---- screen reader text for moves ----------------------------------------------
 
 export const liftedText = (label: string, at: number, total: number) =>
   `${label} lifted, position ${at + 1} of ${total}. Arrow keys move it, Space drops it, Escape cancels.`;
