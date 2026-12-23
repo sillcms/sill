@@ -29,6 +29,9 @@ func TestValidateSEOFieldTypes(t *testing.T) {
 		{"og_image site path", `{"og_image":"/media/a.png"}`, true},
 		{"og_image data URL", `{"og_image":"data:image/png;base64,AAAA"}`, false},
 		{"og_image protocol-relative", `{"og_image":"//evil.example/a.png"}`, false},
+		{"mixed-case keys", `{"Canonical":"/blog/a/","og_imAge":"https://cdn.example.test/a.png"}`, true},
+		{"mixed-case canonical protocol-relative", `{"Canonical":"//evil.example/a/"}`, false},
+		{"mixed-case og_image data URL", `{"og_imAge":"data:image/png;base64,AAAA"}`, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
