@@ -131,7 +131,7 @@ test("pages carry a media tag for every image they show, and a share image's ver
     }
     expect(tags["/blog/shared/"]).toContain(`media:${shareID}`);
 
-    const copies = (path: string) => (pages[path] ?? "").replaceAll("&#38;", "&").replaceAll("&amp;", "&").match(new RegExp(`/_image/?\\?[^" ]*${shareID}[^" ]*`, "g")) ?? [];
+    const copies = (path: string) => (pages[path] ?? "").match(new RegExp(`/_image/?\\?[^" ]*${shareID}[^" ]*`, "g")) ?? [];
     // The starter's lists show no images, and Twenty Twenty-Five's posts show only a cover.
     const showing = { starter: ["/blog/shared/"], business: ["/blog/", "/category/news/", "/blog/shared/"], twentytwentyfive: ["/blog/", "/category/news/"] }[theme] ?? [];
     for (const path of showing) {
