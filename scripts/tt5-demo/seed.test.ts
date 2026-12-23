@@ -92,6 +92,25 @@ test("an unexpected list shape stops before the first write", async () => {
   }
 });
 
+test("an existing-content row without a field the reuse map reads stops before the first write", async () => {
+  const malformed: [string, unknown][] = [
+    ["/media", { filename: "northern-buttercups-flowers.webp" }],
+    ["/terms", { taxonomy: "category", slug: "markup" }],
+    ["/entries", { type: "page", slug: "home", status: "draft" }],
+  ];
+  for (const [endpoint, row] of malformed) {
+    const site = cms({}, (request) => {
+      const url = new URL(request.url);
+      const path = url.pathname.replace("/api/v1/admin", "");
+      if (request.method === "GET" && path === endpoint && url.searchParams.get("offset") === "0") return Response.json({ data: [row] });
+    });
+    const run = await seed(site.url, "--existing-content");
+    expect(run.code, endpoint).toBe(1);
+    expect(run.stderr, endpoint).toContain("unexpected response shape");
+    expect(site.writes(), endpoint).toEqual([]);
+  }
+});
+
 test("an entry that appears after the guard is not reused or published", async () => {
   const site = cms({}, async (request) => {
     const url = new URL(request.url);

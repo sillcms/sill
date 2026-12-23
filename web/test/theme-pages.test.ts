@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { freePort, waitForServer } from "./renderer-server";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -51,21 +52,15 @@ afterAll(async () => {
 });
 
 async function page(theme: string, path: string): Promise<string> {
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = await freePort();
   const renderer = spawn("node", [join(out, "server", "server", "entry.mjs")], {
     cwd: webRoot,
     env: { ...process.env, SITE_THEME: theme, HOST: "127.0.0.1", PORT: String(port), CMS_API_URL: apiURL, SITE_URL: "https://themes.test/" },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      try {
-        return await (await fetch(`http://127.0.0.1:${port}${path}`)).text();
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-    }
-    throw new Error("the renderer did not start");
+    await waitForServer(`http://127.0.0.1:${port}/`, renderer);
+    return await (await fetch(`http://127.0.0.1:${port}${path}`)).text();
   } finally {
     renderer.kill();
   }

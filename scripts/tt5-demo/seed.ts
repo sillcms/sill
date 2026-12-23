@@ -32,23 +32,32 @@ async function send<T>(method: string, path: string, body: BodyInit, headers: Re
 const call = <T>(method: string, path: string, body: unknown) =>
   send<T>(method, path, JSON.stringify(body), { "content-type": "application/json" });
 
-// Reads one admin list page, whose data must be an array.
-async function readList<T>(path: string): Promise<T[]> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Reads one admin list page, whose data must be an array; a reused row must
+// have the string fields its reuse map reads.
+async function readList<T>(path: string, fields: readonly string[] = []): Promise<T[]> {
   const res = await request(path);
   if (!res.ok) throw new HttpError("GET", path, res.status, await res.text());
   const body: unknown = await res.json();
   if (typeof body !== "object" || body === null || !("data" in body) || !Array.isArray(body.data)) {
     throw new Error(`GET ${path}: unexpected response shape; expected data to be an array`);
   }
+  if (body.data.some((item) => !isRecord(item) || fields.some((field) => typeof item[field] !== "string"))) {
+    const rows = fields.length ? `rows with string fields ${fields.join(", ")}` : "object rows";
+    throw new Error(`GET ${path}: unexpected response shape; expected ${rows}`);
+  }
   return body.data;
 }
 
 // Reads every page of an admin list.
-async function listAll<T>(path: string): Promise<T[]> {
+async function listAll<T>(path: string, fields: readonly string[]): Promise<T[]> {
   const all: T[] = [];
   for (let offset = 0; ; ) {
     const sep = path.includes("?") ? "&" : "?";
-    const page = await readList<T>(`${path}${sep}limit=100&offset=${offset}`);
+    const page = await readList<T>(`${path}${sep}limit=100&offset=${offset}`, fields);
     all.push(...page);
     offset += page.length;
     if (page.length === 0) return all;
@@ -82,9 +91,9 @@ const existingMedia = new Map<string, string>();
 const existingTerms = new Map<string, Created & { taxonomy: string; slug: string }>();
 const existingEntries = new Map<string, Created & { type: string; slug: string; status: string }>();
 if (existingContentAllowed) {
-  for (const item of await listAll<{ id: string; filename: string }>("/media")) existingMedia.set(item.filename, item.id);
-  for (const item of await listAll<Created & { taxonomy: string; slug: string }>("/terms?lang=en")) existingTerms.set(`${item.taxonomy}/${item.slug}`, item);
-  for (const item of await listAll<Created & { type: string; slug: string; status: string }>("/entries?lang=en")) existingEntries.set(`${item.type}/${item.slug}`, item);
+  for (const item of await listAll<{ id: string; filename: string }>("/media", ["id", "filename"])) existingMedia.set(item.filename, item.id);
+  for (const item of await listAll<Created & { taxonomy: string; slug: string }>("/terms?lang=en", ["id", "taxonomy", "slug"])) existingTerms.set(`${item.taxonomy}/${item.slug}`, item);
+  for (const item of await listAll<Created & { type: string; slug: string; status: string }>("/entries?lang=en", ["id", "type", "slug", "status"])) existingEntries.set(`${item.type}/${item.slug}`, item);
 }
 let created = 0;
 

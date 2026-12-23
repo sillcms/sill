@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { installDialogStateSync, runDialogCommand, supportsInvokers, syncDialogButtons } from "./dialog-buttons";
+import { closeForSamePageFragment, installDialogStateSync, moveOpenFallbackToDialog, runDialogCommand, supportsInvokers, syncDialogButtons } from "./dialog-buttons";
 
 function fakeDialog(open: boolean) {
   const calls: string[] = [];
@@ -71,6 +71,35 @@ test("dialog open and close events update the opener's expanded state", () => {
   dialog.open = false;
   listeners.get("close")?.();
   expect(attributes.get("aria-expanded")).toBe("false");
+});
+
+test("a same-page fragment navigation closes the dialog, and other navigation does not", () => {
+  for (const href of ["/#contact", "#contact"]) {
+    const fragment = fakeDialog(true);
+    expect(closeForSamePageFragment({ href }, fragment.dialog, "https://example.test/")).toBe(true);
+    expect(fragment.calls).toEqual(["close"]);
+  }
+
+  for (const href of ["/about/#contact", "https://other.test/#contact", "/", "/?filter=on#contact"]) {
+    const other = fakeDialog(true);
+    expect(closeForSamePageFragment({ href }, other.dialog, "https://example.test/")).toBe(false);
+    expect(other.calls).toEqual([]);
+  }
+});
+
+test("an open plain menu moves its open state and focus to the dialog", () => {
+  const fallback = { open: true };
+  const enhanced = fakeDialog(false);
+  let focused = 0;
+  expect(moveOpenFallbackToDialog(fallback, enhanced.dialog, { focus: () => void focused++ })).toBe(true);
+  expect(fallback.open).toBe(false);
+  expect(enhanced.calls).toEqual(["showModal"]);
+  expect(focused).toBe(1);
+
+  const closedFallback = { open: false };
+  const closedDialog = fakeDialog(false);
+  expect(moveOpenFallbackToDialog(closedFallback, closedDialog.dialog, null)).toBe(false);
+  expect(closedDialog.calls).toEqual([]);
 });
 
 test("invoker support is detected on the button prototype", () => {
