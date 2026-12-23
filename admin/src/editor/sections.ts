@@ -262,7 +262,7 @@ export const MAX_SECTION_LABEL = 80;
 // The API's limits on a card's link label and on a badge, in characters after trimming.
 export const MAX_LINK_LABEL = 80;
 export const MAX_BADGE = 30;
-// The API's limit on a comparison table's text cell, in characters.
+
 export const MAX_CELL_TEXT = 120;
 
 const ANCHOR = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;

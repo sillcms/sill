@@ -700,13 +700,38 @@ test('Add section lists Comparison table; a column and a row go in, and the save
   for (const row of rows) expect(row.cells).toHaveLength(3);
 });
 
+test('moving a comparison column in the editor moves its cells in every row', async () => {
+  const cell = (text: string) => ({ value: 'text', text });
+  const table = section('sectionComparison', 'c', {
+    columns: [{ heading: 'A' }, { heading: 'B', highlighted: true }, { heading: 'C' }],
+    rows: [
+      { label: 'One', cells: [cell('a1'), cell('b1'), cell('c1')] },
+      { label: 'Two', cells: [cell('a2'), cell('b2'), cell('c2')] },
+    ],
+  });
+  const { host, changes } = await mount([table]);
+  await click(button(host, 'Move column 1 down'));
+  expect(changes.at(-1)?.[0]).toMatchObject({
+    columns: [{ heading: 'B', highlighted: true }, { heading: 'A' }, { heading: 'C' }],
+    rows: [{ cells: [cell('b1'), cell('a1'), cell('c1')] }, { cells: [cell('b2'), cell('a2'), cell('c2')] }],
+  });
+});
+
 test('a reader without edit rights sees the comparison content and no edit controls', async () => {
   const table = section('sectionComparison', 'c', {
     heading: 'Sill vs others',
     rows: [{ label: 'Free to use', cells: [{ value: 'yes' }, { value: 'text', text: 'Paid plans' }] }],
   });
-  const { host, setEditable } = await mount([table]);
+  const { host, changes, setEditable } = await mount([table]);
   await setEditable(false);
+  const controls = [...host.querySelectorAll<HTMLElement>('.sec-cell .ui-field button, .sec-card [role="switch"]')];
+  expect(controls).toHaveLength(4);
+  for (const control of controls) {
+    expect(control.hasAttribute('disabled') || control.getAttribute('aria-disabled') === 'true').toBe(true);
+    await click(control);
+  }
+  expect(document.querySelector('[role="listbox"][data-open], [role="option"]')).toBeNull();
+  expect(changes).toHaveLength(0);
   const values = [...host.querySelectorAll<HTMLInputElement>('.sec-card input')].map((i) => i.value);
   expect(values).toEqual(expect.arrayContaining(['Sill vs others', 'Us', 'Them', 'Free to use', 'Paid plans']));
   expect([...host.querySelectorAll<HTMLInputElement>('.sec-card input')].every((i) => i.readOnly || i.disabled)).toBe(true);

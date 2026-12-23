@@ -166,28 +166,38 @@ func validateBody(blocks []map[string]any) error {
 	return nil
 }
 
-// blockNodes counts b, a block of type t, and the items its section arrays
-// hold. b has already passed its schema, so a section holds only the arrays
-// its type defines.
+// blockNodes counts b, a block of type t, and the items its section holds. A
+// section keeps fields its type does not define, and those do not count.
 func blockNodes(t string, b map[string]any) int {
+	count := func(obj map[string]any, key string) int {
+		items, _ := obj[key].([]any)
+		return len(items)
+	}
 	n := 1
-	if !IsSection(t) {
-		return n
-	}
-	for _, key := range []string{"buttons", "cards", "logos", "commands", "rows"} {
-		items, _ := b[key].([]any)
-		n += len(items)
-	}
-	if _, ok := b["button"].(map[string]any); ok {
-		n++
-	}
-	for _, column := range objects(b["columns"]) {
-		blocks, _ := column["blocks"].([]any)
-		n += len(blocks)
-	}
-	for _, item := range objects(b["items"]) {
-		answer, _ := item["answer"].([]any)
-		n += 1 + len(answer)
+	switch t {
+	case "sectionHero":
+		n += count(b, "buttons")
+	case "sectionCards":
+		n += count(b, "cards") + count(b, "buttons")
+	case "sectionCta":
+		if _, ok := b["button"].(map[string]any); ok {
+			n++
+		}
+	case "sectionColumns":
+		for _, column := range objects(b["columns"]) {
+			n += count(column, "blocks")
+		}
+	case "sectionFaq":
+		n += count(b, "buttons")
+		for _, item := range objects(b["items"]) {
+			n += 1 + count(item, "answer")
+		}
+	case "sectionLogos":
+		n += count(b, "logos")
+	case "sectionInstall":
+		n += count(b, "commands")
+	case "sectionComparison":
+		n += count(b, "rows")
 	}
 	return n
 }

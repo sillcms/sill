@@ -1806,7 +1806,6 @@ button.ed-seo-check:focus-visible {
   gap: 12px;
 }
 
-/* A comparison row's cells, one per column, as many across as fit. */
 .sec-cells {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));

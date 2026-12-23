@@ -283,6 +283,26 @@ func TestBodyNodeLimit(t *testing.T) {
 	}
 }
 
+// Every section type counts its own items and none of the fields it keeps
+// without defining them.
+func TestBlockNodesCountsOnlyTheTypesOwnItems(t *testing.T) {
+	all := func() map[string]any {
+		two := []any{map[string]any{"blocks": []any{1, 2}, "answer": []any{1, 2, 3}}, map[string]any{}}
+		return map[string]any{
+			"buttons": two[:1], "cards": two, "logos": []any{1, 2, 3}, "commands": []any{1, 2, 3, 4},
+			"rows": []any{1, 2, 3, 4, 5}, "button": map[string]any{}, "columns": two, "items": two,
+		}
+	}
+	for typ, want := range map[string]int{
+		"sectionHero": 2, "sectionCards": 4, "sectionCta": 2, "sectionColumns": 3, "sectionFaq": 7,
+		"sectionQuote": 1, "sectionLogos": 4, "sectionInstall": 5, "sectionComparison": 6, "block": 1,
+	} {
+		if got := blockNodes(typ, all()); got != want {
+			t.Errorf("blockNodes(%s) = %d, want %d", typ, got, want)
+		}
+	}
+}
+
 func TestIsSection(t *testing.T) {
 	for typ, want := range map[string]bool{
 		"sectionHero": true, "sectionColumns": true, "sectionCards": true, "sectionCta": true,
