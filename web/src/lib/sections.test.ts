@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { bodiesInOneDocument, buttons, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks } from "./sections";
+import { badgeOf, bodiesInOneDocument, buttons, cardLinkLabel, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -181,6 +181,15 @@ test("intro, buttons, link labels, badges and item kinds read in the page's orde
       "- ✓ Runs\n- Caveat: Slow\n- Plain",
     ].join("\n\n") + "\n",
   );
+});
+
+test("a badge or link label of only Unicode spaces is empty, as the API and the editor count it", () => {
+  // U+0085 is white space to Go's strings.TrimSpace but not to JavaScript's trim.
+  expect(cardLinkLabel({ href: "/a/", linkLabel: "\u0085" })).toBe("");
+  expect(badgeOf({ badge: "\u0085" })).toBe("");
+  expect(cardLinkLabel({ href: "/a/", linkLabel: "\u0085Read\u0085\u0085more\u0085" })).toBe("Read more");
+  const card = { title: "T", href: "/a/", linkLabel: "\u0085", badge: "\u0085" };
+  expect(portableTextMarkdown([{ _type: "sectionCards", cards: [card] }])).toBe("### [T](/a/)\n");
 });
 
 const comparison = (rows: unknown[], extra: Partial<PTBlock> = {}): PTBlock => ({

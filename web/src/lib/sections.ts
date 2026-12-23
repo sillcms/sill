@@ -121,14 +121,20 @@ export function sectionLabel(block: PTBlock): string {
   return text(block.label).replace(/\s+/g, " ").trim();
 }
 
+// Spaces are Unicode White_Space, as the API and the editor count them;
+// JavaScript's \s and trim() miss U+0085.
+function shortText(value: unknown): string {
+  return text(value).replace(/\p{White_Space}+/gu, " ").replace(/^ | $/g, "");
+}
+
 /** The short word on a card or an FAQ item, such as "New", or "". */
 export function badgeOf(item: { badge?: unknown }): string {
-  return text(item.badge).replace(/\s+/g, " ").trim();
+  return shortText(item.badge);
 }
 
 /** The words of a card's own link, or "" when its title is the link or it has none. */
 export function cardLinkLabel(card: Obj): string {
-  return href(card.href) ? text(card.linkLabel).replace(/\s+/g, " ").trim() : "";
+  return href(card.href) ? shortText(card.linkLabel) : "";
 }
 
 /** The section's id: its anchor id when valid, else one made from its key or position. */

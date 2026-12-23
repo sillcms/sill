@@ -207,12 +207,16 @@ async function open(theme: string): Promise<Bun.WebView> {
   return view;
 }
 
+// Listed here, not read off the page, so a theme that loses dark mode fails.
+// Twenty Twenty-Five has none.
+const colorSchemes: Record<string, string[]> = { starter: ["light", "dark"], business: ["light", "dark"], twentytwentyfive: ["light"] };
+
 for (const theme of Object.keys(themes)) {
   test(`${theme}: every section has the text and background colours of its background setting`, async () => {
     await using view = await open(theme);
-    const declared = String(await view.evaluate(`document.querySelector('meta[name="color-scheme"]').content`));
-    expect(declared).toStartWith("light");
-    for (const scheme of declared.split(" ")) {
+    const schemes = colorSchemes[theme] ?? [];
+    expect(await view.evaluate(`document.querySelector('meta[name="color-scheme"]').content`)).toBe(schemes.join(" "));
+    for (const scheme of schemes) {
       expect({ scheme, problems: await problemsOf(view, checksFor(theme), scheme) }).toEqual({ scheme, problems: [] });
     }
   }, 30_000);

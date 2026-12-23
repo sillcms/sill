@@ -388,7 +388,7 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 
 | `_type` | Shape |
 |---|---|
-| `block` | Paragraph, heading, quote or list item: `style`? string, `listItem`? string, `level`? number, `itemKind`? one of `check`, `caveat`, marking a list item so a theme can show the right icon. The renderers draw `normal`, `h2`, `h3`, `h4` and `blockquote` styles and `bullet` and `number` list items, and show any other value as plain text |
+| `block` | Paragraph, heading, quote or list item: `style`? string, `listItem`? string, `level`? number, `itemKind`? one of `check`, `caveat`, marking a list item so a theme can show the right icon. Any other value is refused, except one that a save repeats from a body already stored for the entry or its translations, which is kept and ignored. The renderers draw `normal`, `h2`, `h3`, `h4` and `blockquote` styles and `bullet` and `number` list items, and show any other value as plain text |
 | `image` | See below |
 | `video` | Video embed: `url` absolute `https` URL; `title`? and `caption`? strings |
 | `gallery` | `images`: non-empty array of image objects with the image block's fields; `caption`? string |
