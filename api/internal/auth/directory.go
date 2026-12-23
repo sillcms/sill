@@ -169,7 +169,7 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	if in.Role != nil && !in.Role.Valid() {
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
-	work, err := lockScheduledWorkTx(ctx, tx, id)
+	work, err := lockScheduledWorkTx(ctx, tx, id, false)
 	if err != nil {
 		return User{}, err
 	}
@@ -178,8 +178,12 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 			return User{}, err
 		}
 	}
+	was, err := lockUserTx(ctx, tx, id)
+	if err != nil {
+		return User{}, err
+	}
 	var previous Role
-	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	} else if err != nil {
 		return User{}, err
@@ -206,7 +210,7 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 			return User{}, err
 		}
 	}
-	if err := work.stopTx(ctx, tx, &u); err != nil {
+	if err := work.stopTx(ctx, tx, was, &u); err != nil {
 		return User{}, err
 	}
 	if previous == RoleAdministrator && role != RoleAdministrator {
@@ -230,11 +234,11 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 // DeactivateUser stops a user from signing in and ends every session, API
 // token and OAuth grant they hold and any pending email change, in one
 // transaction. Their entries, media
-// and other work stay; what they wrote or scheduled no longer goes live by
-// itself, as when a user loses publishing. The last active administrator cannot be deactivated.
+// and other work stay; what they scheduled, or wrote and could publish, no longer
+// goes live by itself, as when a user loses publishing. The last active administrator cannot be deactivated.
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
-		work, err := lockScheduledWorkTx(ctx, tx, id)
+		work, err := lockScheduledWorkTx(ctx, tx, id, false)
 		if err != nil {
 			return DirectoryUser{}, err
 		}
@@ -244,8 +248,12 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		// FOR UPDATE conflicts with the share lock a sign-in takes before it
 		// inserts a session (insertLoginSession), so no session can appear after
 		// the deletes below.
+		was, err := lockUserTx(ctx, tx, id)
+		if err != nil {
+			return DirectoryUser{}, err
+		}
 		var exists bool
-		err = tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&exists)
+		err = tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1`, id).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return DirectoryUser{}, ErrNotFound
 		}
@@ -265,7 +273,7 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			WHERE id = $1`, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		if err := work.stopTx(ctx, tx, nil); err != nil {
+		if err := work.stopTx(ctx, tx, was, nil); err != nil {
 			return DirectoryUser{}, err
 		}
 		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))

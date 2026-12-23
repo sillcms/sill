@@ -188,15 +188,19 @@ func roleRank(role Role) int {
 
 func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		work, err := lockScheduledWorkTx(ctx, tx, id)
+		work, err := lockScheduledWorkTx(ctx, tx, id, true)
 		if err != nil {
 			return err
 		}
 		if err := keepAnAdministrator(ctx, tx, id); err != nil {
 			return err
 		}
+		was, err := lockUserTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		// Before the delete, which clears the author and who scheduled what.
-		if err := work.stopTx(ctx, tx, nil); err != nil {
+		if err := work.stopTx(ctx, tx, was, nil); err != nil {
 			return err
 		}
 		// Before the delete, which sets invited_by to NULL: a link must not

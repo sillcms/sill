@@ -102,21 +102,43 @@ func TestLosingTheRightToPublishStopsWhatTheUserScheduled(t *testing.T) {
 		_, err := s.UpdateUserRole(ctx, id, auth.RoleAuthor)
 		return err
 	}
+	contributor := func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
+		_, err := s.UpdateUserRole(ctx, id, auth.RoleContributor)
+		return err
+	}
+	const deactivated = `UPDATE users SET deactivated_at = now() WHERE id = $1`
 	for _, tc := range []struct {
-		name   string
+		name string
+		role string
+		// first changes the row directly, as something that happened before the
+		// work was scheduled.
+		first  string
 		change func(context.Context, *auth.Store, uuid.UUID) error
-		// ownStops is false when the user may still publish their own work.
-		ownStops bool
+		// What stops: own work the user scheduled, own work an editor scheduled,
+		// and work the user scheduled for someone else.
+		own, byOther, forOther bool
 	}{
-		{"deleted", remove, true},
-		{"deactivated", deactivate, true},
-		{"publishing withdrawn", withdraw, true},
-		{"editor to author", toAuthor, false},
+		{"editor deleted", "editor", "", remove, true, true, true},
+		{"editor deactivated", "editor", "", deactivate, true, true, true},
+		{"editor's publishing withdrawn", "editor", "", withdraw, true, true, true},
+		{"editor to author", "editor", "", toAuthor, false, false, true},
+		{"author to contributor", "author", "", contributor, true, true, false},
+		{"author's role saved unchanged", "author", "", toAuthor, false, false, false},
+		// They could never publish, so an editor's schedule of their entry does
+		// not rest on them. What they are on record for scheduling themselves
+		// has lost its user.
+		{"contributor's role saved unchanged", "contributor", "", contributor, false, false, false},
+		{"contributor's publishing withdrawn", "contributor", "", withdraw, false, false, false},
+		{"contributor deactivated", "contributor", "", deactivate, true, false, true},
+		{"contributor deleted", "contributor", "", remove, true, false, true},
+		{"withdrawn author deactivated", "author", `UPDATE users SET can_publish = false WHERE id = $1`, deactivate, true, false, true},
+		{"deactivated author deactivated again", "author", deactivated, deactivate, true, false, true},
+		{"deactivated author to contributor", "author", deactivated, contributor, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, pool := testPool(t)
 			store := auth.NewStore(pool)
-			user, other := testdb.User(t, pool, "editor"), testdb.User(t, pool, "editor")
+			user, other := testdb.User(t, pool, tc.role), testdb.User(t, pool, "editor")
 			testdb.User(t, pool, "administrator")
 
 			exec := func(sql string, args ...any) {
@@ -162,22 +184,25 @@ func TestLosingTheRightToPublishStopsWhatTheUserScheduled(t *testing.T) {
 				id   uuid.UUID
 				want bool
 			}
+			if tc.first != "" {
+				exec(tc.first, user)
+			}
 			ownRelease, _ := release("own-release", user, user)
 			forOther, _ := release("release-for-other", other, user)
 			byOther, _ := release("release-by-other", user, other)
 			neither, _ := release("release-neither", other, other)
 			rows := []row{
-				{"own entry", "entry", entry("own", user, user), tc.ownStops},
-				{"entry scheduled for another", "entry", entry("for-other", other, user), true},
-				{"own entry scheduled by another", "entry", entry("by-other", user, other), tc.ownStops},
+				{"own entry", "entry", entry("own", user, user), tc.own},
+				{"entry scheduled for another", "entry", entry("for-other", other, user), tc.forOther},
+				{"own entry scheduled by another", "entry", entry("by-other", user, other), tc.byOther},
 				{"another's entry", "entry", entry("neither", other, other), false},
-				{"own change", "draft", draft("own-draft", user, user), tc.ownStops},
-				{"change scheduled for another", "draft", draft("draft-for-other", other, user), true},
-				{"own change scheduled by another", "draft", draft("draft-by-other", user, other), tc.ownStops},
+				{"own change", "draft", draft("own-draft", user, user), tc.own},
+				{"change scheduled for another", "draft", draft("draft-for-other", other, user), tc.forOther},
+				{"own change scheduled by another", "draft", draft("draft-by-other", user, other), tc.byOther},
 				{"another's change", "draft", draft("draft-neither", other, other), false},
-				{"own release", "release", ownRelease, tc.ownStops},
-				{"release scheduled for another", "release", forOther, true},
-				{"release of another holding own entry", "release", byOther, tc.ownStops},
+				{"own release", "release", ownRelease, tc.own},
+				{"release scheduled for another", "release", forOther, tc.forOther},
+				{"release of another holding own entry", "release", byOther, tc.byOther},
 				{"another's release", "release", neither, false},
 			}
 			if err := tc.change(ctx, store, user); err != nil {
@@ -260,4 +285,22 @@ func TestDemotionLocksAdministratorsByID(t *testing.T) {
 		_, err := store.UpdateUserRole(ctx, b, auth.RoleEditor)
 		return err
 	}, lockUser, a, lockUser, b)
+}
+
+// Deleting a user clears their name on entries they only edited, so those are
+// locked with the scheduled ones, by id.
+func TestUserDeletionLocksEveryEntryThatNamesThem(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	testdb.User(t, pool, "administrator")
+	user, other := testdb.User(t, pool, "editor"), testdb.User(t, pool, "editor")
+	edited, scheduled := insertEntry(t, ctx, pool, "first", "draft", other), insertEntry(t, ctx, pool, "second", "draft", other)
+	if edited.String() > scheduled.String() {
+		edited, scheduled = scheduled, edited
+	}
+	if _, err := pool.Exec(ctx, `UPDATE entries SET updated_by = $1, status = CASE WHEN id = $2 THEN 'scheduled' ELSE status END,
+		scheduled_by = CASE WHEN id = $2 THEN $1::uuid END WHERE id IN ($2, $3)`, user, scheduled, edited); err != nil {
+		t.Fatal(err)
+	}
+	testdb.LocksInOrder(t, pool, func() error { return store.DeleteUser(ctx, user) }, lockEntry, edited, lockEntry, scheduled)
 }
