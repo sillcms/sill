@@ -197,6 +197,9 @@ func main() {
 	if err := contentStore.RefreshSearchText(ctx); err != nil {
 		slog.Warn("search text refresh", "event", "content.search_text_refresh_failed", "err", err)
 	}
+	if err := contentStore.SyncMediaFields(ctx); err != nil {
+		fatal("media fields", err)
+	}
 	if err := contentStore.PublishModelChange(ctx); err != nil {
 		slog.Warn("publish after a content model change", "event", "content.model_change_publish_failed", "err", err)
 	}

@@ -744,7 +744,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
-		if err := s.resolveFieldsTx(ctx, tx, &in, before.fieldsBase(in)); err != nil {
+		if err := s.resolveFieldsTx(ctx, tx, &in, before.fieldsBase(in, editor)); err != nil {
 			return Entry{}, err
 		}
 		text, adminText := s.fieldsText(in.Type, in.fields)
@@ -1408,9 +1408,9 @@ func (in *Input) fill(cur Entry) {
 	}
 }
 
-// fieldsBase is where a save of in starts for e's custom fields.
-func (e Entry) fieldsBase(in Input) fieldsBase {
-	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, restore: in.restore}
+// fieldsBase is where editor's save of in starts for e's custom fields.
+func (e Entry) fieldsBase(in Input, editor *auth.User) fieldsBase {
+	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, editor: editor, restore: in.restore}
 }
 
 // checkReassign refuses a change of author unless the editor may edit any

@@ -150,7 +150,8 @@ func (s *Store) MediaFieldIDs(e Entry) []uuid.UUID {
 // ValidateFor is Validate plus the content model: the type is declared, the
 // custom fields are ones it takes, and a new entry with them lacks no required
 // one. It cannot see the database, so it does not check that a linked file or
-// entry exists.
+// entry exists, and an entry in a translation group may lack a required field
+// that the group shares: its source can have the value.
 func (in *Input) ValidateFor(m *model.Model) error {
 	if err := in.validate(); err != nil {
 		return err
@@ -158,6 +159,12 @@ func (in *Input) ValidateFor(m *model.Model) error {
 	t, changes, err := in.checkFields(m)
 	if err != nil {
 		return err
+	}
+	if in.TranslationGroup != nil {
+		t.Fields = slices.Clone(t.Fields)
+		for i := range t.Fields {
+			t.Fields[i].Required = t.Fields[i].Required && t.Fields[i].Translatable
+		}
 	}
 	_, err = t.Resolve(t.Merge(nil, changes))
 	return fieldError(err)
@@ -230,6 +237,8 @@ type fieldsBase struct {
 	stored json.RawMessage
 	// typ is the entry's type when stored was saved.
 	typ string
+	// editor is who makes the save, nil for an internal caller.
+	editor *auth.User
 	// restore takes the shared fields of a translation from its source
 	// instead of refusing other values.
 	restore bool
@@ -247,6 +256,9 @@ func (b fieldsBase) isNew() bool { return b.id == uuid.Nil || b.imported != nil 
 func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base fieldsBase) error {
 	t, changes, err := in.checkFields(s.model)
 	if err != nil {
+		return err
+	}
+	if err := s.checkTypeChange(base, t); err != nil {
 		return err
 	}
 	carried, err := s.carryFields(base.typ, t.Key, base.stored)
@@ -301,6 +313,23 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	return nil
 }
 
+// checkTypeChange refuses a new type that drops an admin-only field, from a
+// caller who may not read entries: they cannot clear such a field directly
+// either. It looks at the types only, so the answer does not tell whether the
+// entry has a value.
+func (s *Store) checkTypeChange(base fieldsBase, to model.TypeDef) error {
+	if base.typ == to.Key || base.editor == nil || base.editor.Has(auth.CapEntriesRead) {
+		return nil
+	}
+	from, _ := s.model.Type(base.typ)
+	for _, f := range from.Fields {
+		if f.AdminOnly && !slices.ContainsFunc(to.Fields, func(k model.FieldDef) bool { return k.Key == f.Key && k.AdminOnly }) {
+			return ValidationError{Msg: "the new type drops " + f.Label + ", which is admin-only: changing the type needs the right to read entries (entries:read)", Field: "type"}
+		}
+	}
+	return nil
+}
+
 // sharedSourceTx returns the live values of the entry that the shared fields
 // of its translations follow: the group's default-language entry, or its oldest
 // when there is none. It reports false when that is the entry in base itself.
@@ -329,12 +358,13 @@ func sharedSourceTx(ctx context.Context, tx pgx.Tx, base fieldsBase, typ string)
 
 // checkShared refuses a new value for a shared field on a translation. The
 // value it already shows is fine even when the source has another by now: the
-// client only sent back what it read. A new entry shows none yet.
+// client only sent back what it read. shown is nil for a new entry, where a
+// cleared value is one the client chose.
 func checkShared(t model.TypeDef, changes, shown, source model.Values) error {
 	want := t.Visible(source)
 	for _, f := range t.Shared() {
 		change, ok := changes[f.Key]
-		if ok && !sameValue(change, want[f.Key]) && !sameValue(change, shown[f.Key]) {
+		if ok && !sameValue(change, want[f.Key]) && (shown == nil || !sameValue(change, shown[f.Key])) {
 			return refuseField(f, "is the same in every language; change it on the entry this one translates")
 		}
 	}
@@ -373,17 +403,21 @@ func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, va
 				}
 			}
 		case model.KindReference:
-			found, err := entriesOfTypeTx(ctx, tx, ids, f.TargetType)
+			types, err := entryTypesTx(ctx, tx, ids)
 			if err != nil {
 				return err
 			}
-			if slices.ContainsFunc(ids, func(id uuid.UUID) bool { return !found[id] }) {
-				target, _ := s.model.Type(f.TargetType)
-				return refuseField(f, "must link to an existing "+target.Singular)
+			if slices.ContainsFunc(ids, func(id uuid.UUID) bool { return types[id] != f.TargetType }) {
+				return s.refuseTarget(f)
 			}
 		}
 	}
 	return nil
+}
+
+func (s *Store) refuseTarget(f model.FieldDef) error {
+	target, _ := s.model.Type(f.TargetType)
+	return refuseField(f, "must link to an existing "+target.Singular)
 }
 
 func liveMediaTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
@@ -401,15 +435,17 @@ func liveMediaTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID
 	return out, err
 }
 
-func entriesOfTypeTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, typ string) (map[uuid.UUID]bool, error) {
-	rows, err := tx.Query(ctx, `SELECT id FROM entries WHERE id = ANY($1) AND type = $2`, ids, typ)
+// entryTypesTx returns the type of each entry in ids that exists.
+func entryTypesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id, type FROM entries WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[uuid.UUID]bool, len(ids))
+	out := make(map[uuid.UUID]string, len(ids))
 	var id uuid.UUID
-	_, err = pgx.ForEachRow(rows, []any{&id}, func() error {
-		out[id] = true
+	var typ string
+	_, err = pgx.ForEachRow(rows, []any{&id, &typ}, func() error {
+		out[id] = typ
 		return nil
 	})
 	return out, err
@@ -535,6 +571,39 @@ func (s *Store) PublishModelChange(ctx context.Context) error {
 	})
 }
 
+// SyncMediaFields writes the keys of the model's media fields to the database,
+// where the trigger that records which entries use a file reads them, and
+// records the uses again for a type whose keys changed.
+func (s *Store) SyncMediaFields(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		for _, t := range s.model.Manifest().Types {
+			keys := []string{}
+			for _, f := range t.Fields {
+				if f.Kind == model.KindMedia {
+					keys = append(append(keys, f.Key), f.Was...)
+				}
+			}
+			tag, err := tx.Exec(ctx, `INSERT INTO media_field_keys (type, keys) VALUES ($1, $2)
+				ON CONFLICT (type) DO UPDATE SET keys = EXCLUDED.keys WHERE media_field_keys.keys <> EXCLUDED.keys`, t.Key, keys)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				continue
+			}
+			for _, refresh := range []string{
+				`SELECT media_references_refresh_fields(id, false, type, fields) FROM entries WHERE type = $1 AND fields <> '{}'`,
+				`SELECT media_references_refresh_fields(entry_id, true, type, fields) FROM entry_drafts WHERE type = $1 AND fields <> '{}'`,
+			} {
+				if _, err := tx.Exec(ctx, refresh, t.Key); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
 // fieldsText is the searchable text of stored custom fields.
 func (s *Store) fieldsText(typ string, stored json.RawMessage) (public, adminOnly string) {
 	t, _ := s.model.Type(typ)
@@ -620,7 +689,7 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 		if err != nil {
 			return nil, err
 		}
-		changed, rowFields, draftFields, err := sharedChangesTx(ctx, tx, t, before, values)
+		changed, rowFields, draftFields, draftLang, err := sharedChangesTx(ctx, tx, t, before, values)
 		if err != nil {
 			return nil, err
 		}
@@ -639,12 +708,15 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 			return nil, refuseField(changed[0], fmt.Sprintf("is shared with a translation whose fields would then take more than %d KiB together", MaxFieldsBytes>>10))
 		}
 		for _, f := range changed {
-			for _, raw := range []json.RawMessage{rowFields, draftFields} {
-				v, err := model.ParseValues(raw)
+			for _, version := range []struct {
+				fields json.RawMessage
+				lang   string
+			}{{rowFields, before.Lang}, {draftFields, draftLang}} {
+				v, err := model.ParseValues(version.fields)
 				if err != nil {
 					return nil, err
 				}
-				if err := checkUniqueTx(ctx, tx, t.Key, f, v, before.Lang, before.ID); err != nil {
+				if err := checkUniqueTx(ctx, tx, t.Key, f, v, version.lang, before.ID); err != nil {
 					return nil, err
 				}
 			}
@@ -676,9 +748,9 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 }
 
 // sharedChangesTx works out what the shared values of source change on the
-// translation e: the fields, the row's new values, and its working draft's when
-// it has one.
-func sharedChangesTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, e Entry, source model.Values) (changed []model.FieldDef, row, inDraft json.RawMessage, err error) {
+// translation e: the fields, the row's new values, and its working draft's with
+// the draft's language when it has one.
+func sharedChangesTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, e Entry, source model.Values) (changed []model.FieldDef, row, inDraft json.RawMessage, draftLang string, err error) {
 	follow := func(raw json.RawMessage) (json.RawMessage, error) {
 		stored, err := model.ParseValues(raw)
 		if err != nil {
@@ -694,35 +766,45 @@ func sharedChangesTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, e Entry, s
 		return values.JSON()
 	}
 	if row, err = follow(e.fields); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, "", err
 	}
 	d, ok, err := draftTx(ctx, tx, e.ID, "FOR UPDATE")
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, "", err
 	}
 	if ok && d.in.Type == t.Key {
 		inDraft, err = follow(d.in.fields)
 	}
-	return changed, row, inDraft, err
+	return changed, row, inDraft, d.in.Lang, err
 }
 
-// restoredFields is a revision's custom fields as a save that brings them all
-// back: a field the revision has no value for is cleared. A required one is
-// left alone instead, since the revision can only lack it because it is older
-// than the field.
-func restoredFields(t model.TypeDef, stored json.RawMessage) (json.RawMessage, error) {
-	values, err := model.ParseValues(stored)
+// restoredFields is r's custom fields as a save that brings them all back to an
+// entry of type t: a field r has no value for takes its default or is cleared.
+// A required one is left alone instead, since r can only lack it because it is
+// older than the field.
+func (s *Store) restoredFields(r Revision, t model.TypeDef) (json.RawMessage, error) {
+	was, _ := s.model.Type(r.fieldsType)
+	own, err := model.ParseValues(r.fields)
 	if err != nil {
 		return nil, fmt.Errorf("decode revision fields: %w", err)
 	}
-	visible := t.Visible(values)
+	raw, err := s.carryFields(r.fieldsType, t.Key, r.fields)
+	if err != nil {
+		return nil, err
+	}
+	carried, err := model.ParseValues(raw)
+	if err != nil {
+		return nil, err
+	}
+	visible := t.Visible(carried)
 	for _, f := range t.Fields {
-		if !visible.Has(f.Key) {
-			if f.Required {
-				delete(visible, f.Key)
-			} else {
-				visible[f.Key] = json.RawMessage("null")
-			}
+		switch {
+		// Carrying a value from another type fills in that type's default, so
+		// the revision's own values are asked too.
+		case f.Required && (!was.Holds(own, f.Key) || !t.Holds(carried, f.Key)):
+			delete(visible, f.Key)
+		case !visible.Has(f.Key):
+			visible[f.Key] = json.RawMessage("null")
 		}
 	}
 	return visible.JSON()
@@ -731,7 +813,8 @@ func restoredFields(t model.TypeDef, stored json.RawMessage) (json.RawMessage, e
 // importLinksTx prepares an imported entry's links for this site. A reference
 // to an entry in the same import follows it to its new id. A file or entry this
 // site does not have is left out and named in dropped, or refuses the import
-// when the field is required.
+// when the field is required. A reference to an entry of another type refuses
+// it always, as in a save.
 func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, imported map[uuid.UUID]importedEntry) (dropped []string, err error) {
 	t, changes, err := in.checkFields(s.model)
 	if err != nil {
@@ -752,15 +835,25 @@ func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, importe
 			}
 			known = func(id uuid.UUID) (uuid.UUID, bool) { _, ok := found[id]; return id, ok }
 		case model.KindReference:
-			found, err := entriesOfTypeTx(ctx, tx, ids, f.TargetType)
+			types, err := entryTypesTx(ctx, tx, ids)
 			if err != nil {
 				return nil, err
 			}
+			for _, id := range ids {
+				typ, exists := types[id]
+				if e, ok := imported[id]; ok {
+					typ, exists = e.typ, true
+				}
+				if exists && typ != f.TargetType {
+					return nil, s.refuseTarget(f)
+				}
+			}
 			known = func(id uuid.UUID) (uuid.UUID, bool) {
 				if e, ok := imported[id]; ok {
-					return e.id, e.typ == f.TargetType
+					return e.id, true
 				}
-				return id, found[id]
+				_, ok := types[id]
+				return id, ok
 			}
 		default:
 			continue
@@ -791,10 +884,12 @@ func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, importe
 	return dropped, err
 }
 
-// importedEntry is the new id and the type of an entry an import creates.
+// importedEntry is the new id and the type of an entry an import creates, and
+// its index in the import.
 type importedEntry struct {
-	id  uuid.UUID
-	typ string
+	id   uuid.UUID
+	typ  string
+	item int
 }
 
 // finishImportTx puts the custom fields of an imported entry through the checks

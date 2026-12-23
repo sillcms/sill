@@ -98,13 +98,29 @@ func (t TypeDef) field(key string) (FieldDef, bool) {
 	return t.Fields[i], true
 }
 
-// stored returns the value v holds for f, under its key or one it had before,
-// or its default when v has none.
-func (f FieldDef) stored(v Values) (json.RawMessage, bool) {
+// held returns the value v itself holds for f, under its key or one it had
+// before.
+func (f FieldDef) held(v Values) (json.RawMessage, bool) {
 	for _, key := range append([]string{f.Key}, f.Was...) {
 		if raw, ok := v[key]; ok {
 			return raw, true
 		}
+	}
+	return nil, false
+}
+
+// Holds reports whether v itself has a value for the field with this key. A
+// cleared value is none, and neither is a default.
+func (t TypeDef) Holds(v Values, key string) bool {
+	f, ok := t.field(key)
+	raw, held := f.held(v)
+	return ok && held && !isNull(raw)
+}
+
+// stored is what held returns, or f's default when v has nothing for it.
+func (f FieldDef) stored(v Values) (json.RawMessage, bool) {
+	if raw, ok := f.held(v); ok {
+		return raw, true
 	}
 	if f.Default == nil {
 		return nil, false

@@ -173,6 +173,9 @@ func checkField(f FieldDef, report func(format string, args ...any)) {
 			report(`allowed MIME type %q must look like "image/png" or "image/*"`, m)
 		}
 	}
+	if f.Unique && f.Default != nil {
+		report("a unique field cannot have a default: two entries would share it")
+	}
 	if f.Default != nil {
 		if msg := defaultProblem(f); msg != "" {
 			report("the default %s", msg)

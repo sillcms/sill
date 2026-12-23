@@ -295,8 +295,7 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 	}
 }
 
-// copiedFields is src's custom fields for a copy, with the unique ones cleared:
-// left out, one would take its default.
+// copiedFields is src's custom fields for a copy, without the unique ones.
 func (s *Store) copiedFields(src Entry) (json.RawMessage, error) {
 	t, _ := s.model.Type(src.Type)
 	stored, err := model.ParseValues(src.fields)
@@ -309,7 +308,7 @@ func (s *Store) copiedFields(src Entry) (json.RawMessage, error) {
 			return nil, refuseField(f, "must be unique and is required, so this entry cannot be duplicated")
 		}
 		if f.Unique {
-			values[f.Key] = json.RawMessage("null")
+			delete(values, f.Key)
 		}
 	}
 	return values.JSON()

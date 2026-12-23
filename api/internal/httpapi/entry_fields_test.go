@@ -118,10 +118,10 @@ func TestEntryFieldsOverHTTP(t *testing.T) {
 		t.Errorf("public entry = %d %s, want 200 with public fields only", status, raw)
 	}
 
-	// The talk type shows the field to everyone.
+	// The talk type shows the field to everyone, so the change would clear it.
 	version++ // Publishing moved it.
 	status, saved = put(`{"type":"talk","slug":"meetup","lang":"en","title":"Meetup"}`)
-	if status != http.StatusOK || !strings.Contains(saved, `"type":"talk"`) || strings.Contains(saved, "C-7") {
-		t.Errorf("type change by a token without entries:read = %d %s, want 200 without the admin-only value", status, saved)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(saved, `"field":"type"`) || strings.Contains(saved, "C-7") {
+		t.Errorf("type change by a token without entries:read = %d %s, want 422 on type without the value", status, saved)
 	}
 }
