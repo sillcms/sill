@@ -113,7 +113,8 @@ func receiveUpload(d Deps) fiber.Handler {
 		req := c.Request()
 		// The limit counts decoded bytes, so an encoded upload could send far
 		// more than it. Neither the admin nor the sill command encodes one.
-		if len(req.Header.ContentEncoding()) > 0 {
+		// ContentEncoding returns only the first header, which may be empty.
+		if len(req.Header.PeekAll(fiber.HeaderContentEncoding)) > 0 {
 			return fiber.NewError(fiber.StatusUnsupportedMediaType, "send the upload without Content-Encoding")
 		}
 		if err := c.RequestCtx().SetReadDeadline(time.Now().Add(uploadReadTimeout(limit))); err != nil {

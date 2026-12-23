@@ -46,13 +46,13 @@ func newRedirectList(list func(context.Context) ([]redirects.Redirect, error)) *
 
 // get returns the encoded list. Callers must not change it.
 func (l *redirectList) get(ctx context.Context) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, redirectListTimeout)
+	wait, cancel := context.WithTimeout(ctx, redirectListTimeout)
 	defer cancel()
 	select {
 	case l.turn <- struct{}{}:
 		defer func() { <-l.turn }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	case <-wait.Done():
+		return nil, wait.Err()
 	}
 	if l.body != nil && time.Since(l.read) < l.ttl {
 		return l.body, nil
@@ -61,9 +61,15 @@ func (l *redirectList) get(ctx context.Context) ([]byte, error) {
 		return nil, l.err
 	}
 	read := time.Now()
-	list, err := l.list(ctx)
+	// The read has its own timeout, so the wait for a turn does not shorten it.
+	reading, done := context.WithTimeout(ctx, redirectListTimeout)
+	defer done()
+	list, err := l.list(reading)
 	if err != nil {
-		l.err, l.failed = err, time.Now()
+		// A caller that gave up says nothing about the table.
+		if ctx.Err() == nil {
+			l.err, l.failed = err, time.Now()
+		}
 		return nil, err
 	}
 	// The build needs only the rule; who added it and its hits stay in the admin API.
