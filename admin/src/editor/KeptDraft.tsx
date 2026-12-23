@@ -4,7 +4,7 @@ import type { Entry } from '../entries';
 import { sessionState } from '../session-expiry';
 import { Button } from '../ui/Button';
 import { type CommentDrafts, commentDrafts } from './comment-drafts';
-import { browserStorage, DRAFT_TTL_MS, draftKey, type KeptCopy, newCopyId, planRestore, readDrafts, removeDraft, saveDraft, typedSince, withoutFields } from './draft-store';
+import { browserStorage, DRAFT_TTL_MS, draftKey, type KeptCopy, newCopyId, planRestore, readDraftCopy, readDrafts, removeDraft, saveDraft, typedSince, withoutFields } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 
 export type Unsaved = { base: EntryFormValues; baseVersion: number | undefined; values: EntryFormValues | null };
@@ -102,12 +102,14 @@ function KeptCopyNotice({ copy, entry, form, onRestore, onDone }: Omit<NoticePro
 
   const named = [...new Set([...kept.conflicts, ...asked])];
   const restore = (replace: boolean) => {
-    // A computer that slept past the deadline has not run the timer yet.
-    if (Date.now() - draft.savedAt > DRAFT_TTL_MS) return close();
-    const typed = typedOver(opened);
+    const stored = readDraftCopy(browserStorage(), key);
+    const freshPlan = stored && planRestore(savedForm(entry), stored, entry.version);
+    if (!freshPlan) return close();
+    const typed = typedSince(opened, current(form, entry), freshPlan.replaceNewer);
+    if (freshPlan.comments && commentDrafts.typedOver(entry.id, freshPlan.comments)) typed.push(COMMENTS);
     if (typed.some((label) => !named.includes(label))) return setAsked([...asked, ...typed]);
-    if (replace) onRestore(kept.replaceNewer, kept.comments);
-    else onRestore(withoutFields(kept.keepNewer, named), kept.comments && commentDrafts.keepTyped(entry.id, kept.comments));
+    if (replace) onRestore(freshPlan.replaceNewer, freshPlan.comments);
+    else onRestore(withoutFields(freshPlan.keepNewer, named), freshPlan.comments && commentDrafts.keepTyped(entry.id, freshPlan.comments));
     close();
   };
   return (

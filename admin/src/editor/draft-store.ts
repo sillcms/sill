@@ -89,6 +89,16 @@ export function readDrafts(storage: Storage | null, userId: string, entryId: str
   return copies.sort((a, b) => Number(b.own) - Number(a.own) || b.draft.savedAt - a.draft.savedAt);
 }
 
+// The copy behind one key, read again when it is used: another tab may have
+// discarded it since this tab read the list.
+export function readDraftCopy(storage: Storage | null, key: string, now = Date.now()): StoredDraft | null {
+  try {
+    return parseDraft(storage?.getItem(key), now);
+  } catch {
+    return null;
+  }
+}
+
 export function removeDraft(storage: Storage | null, key: string) {
   try {
     storage?.removeItem(key);
@@ -129,7 +139,9 @@ const Typed = z.looseObject({ _type: z.string() });
 const Block = z.union([
   z.looseObject({
     _type: z.literal('block'),
-    children: z.array(z.union([z.looseObject({ _type: z.literal('span'), text: z.string() }), Typed.refine((c) => c._type !== 'span')])).optional(),
+    children: z.array(
+      z.union([z.looseObject({ _type: z.literal('span'), text: z.string(), marks: z.array(z.string()).optional() }), Typed.refine((c) => c._type !== 'span')]),
+    ).optional(),
     markDefs: z.array(Typed).optional(),
   }),
   Typed.refine((b) => b._type !== 'block'),

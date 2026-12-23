@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { useForm } from 'react-hook-form';
 import type { Entry } from '../entries';
 import { type CommentDrafts, commentDrafts } from './comment-drafts';
-import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, readDrafts, saveDraft } from './draft-store';
+import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftKey, readDrafts, removeDraft, saveDraft } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 import { applyRestore, RestoreDraftNotice, savedForm } from './KeptDraft';
 
@@ -160,6 +160,14 @@ test('kept comment text alone is handed back', async () => {
   const m = await mount({ values: savedForm(entry), comments: { replies: { t1: 'Kept one' } } });
   await press(m, 'Restore');
   expect(m.comments()).toEqual({ replies: { t1: 'Kept one' } });
+});
+
+test('a copy discarded in another tab restores nothing here', async () => {
+  const m = await mount();
+  removeDraft(localStorage, draftKey('u1', 'e1', 'p1-1'));
+  await press(m, 'Restore');
+  expect(m.values().title).toBe('Winter menu');
+  expect(m.host.textContent).toBe('');
 });
 
 test('Restore pressed after the draft passed its day restores nothing', async () => {

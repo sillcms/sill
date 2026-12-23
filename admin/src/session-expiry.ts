@@ -89,10 +89,13 @@ function update(change: Partial<SharedSession>, storage: Storage | null = store(
   }
 }
 
-export function recordExpiry(expiresAt: string, now = Date.now(), storage = store(), userId?: string) {
+export function recordExpiry(expiresAt: string, now = Date.now(), storage = store(), userId?: string, requestStartedAt = now) {
   const at = Date.parse(expiresAt);
   if (!Number.isFinite(at)) return;
   const before = readShared(storage);
+  // The answer belongs to the session that made the request, not one that
+  // began after that session ended.
+  if (before.endedAt > requestStartedAt) return;
   // Another session, or more time than the warning needs: warn as usual again.
   const usual = before.endedAt > before.checkedAt || at - now > WARN_MS;
   update({ expiresAt: at, checkedAt: now, ...(userId && { userId }), ...(usual && { warnAt: WARN_MS, fixed: false }) }, storage);
@@ -110,6 +113,13 @@ export function noteStayed(before: SharedSession, now = Date.now(), storage = st
   if (left <= LAST_WARN_MS) warnAt = fixed ? 0 : left / 2;
   update({ warnAt, fixed }, storage);
   return { endsAt: expiresAt, fixed };
+}
+
+// A warning the person chose to close does not depend on Stay reaching the
+// server: without an answer it behaves like a session that gained no time.
+export function noteWarningClosed(now = Date.now(), storage = store()) {
+  const { expiresAt } = readShared(storage);
+  update({ warnAt: expiresAt - now > LAST_WARN_MS ? LAST_WARN_MS : 0 }, storage);
 }
 
 export function noteActivity(now = Date.now(), storage = store()) {
@@ -190,9 +200,10 @@ export function announcement(remainingMs: number): string {
 // Whether this tab is signed out. page counts the users this tab has shown:
 // the shell remounts its page when it moves, so nothing one user typed is left
 // for the next. signedOut: the session ended because someone signed out, so
-// the browser keeps nothing of this tab's unsaved text.
-type State = { ended: boolean; signedOut: boolean; page: number };
-let state: State = { ended: false, signedOut: false, page: 0 };
+// the browser keeps nothing of this tab's unsaved text. savesStopped holds back
+// every entry save while the browser may already be another user.
+type State = { ended: boolean; signedOut: boolean; page: number; savesStopped: boolean };
+let state: State = { ended: false, signedOut: false, page: 0, savesStopped: false };
 const listeners = new Set<() => void>();
 function set(next: State) {
   state = next;
@@ -209,7 +220,12 @@ export const sessionState = {
     if (state.ended) return;
     if (signedOut) noteSignedOut();
     else noteEnded();
-    set({ ...state, ended: true, signedOut });
+    set({ ...state, ended: true, signedOut, savesStopped: true });
+  },
+  // Another user's session is already in the browser: nothing this page was
+  // about to save may go out under it, even before its own user answer arrives.
+  stopSaves() {
+    if (!state.savesStopped) set({ ...state, savesStopped: true });
   },
   // Acts once on a sign-out the shared state records: clears the kept drafts
   // and marks this tab signed out, also when a 401 already ended it as an
@@ -224,12 +240,12 @@ export const sessionState = {
   },
   // The same user is signed in again: the page goes on where it was.
   signedIn() {
-    if (state.ended) set({ ...state, ended: false, signedOut: false });
+    if (state.ended || state.savesStopped) set({ ...state, ended: false, signedOut: false, savesStopped: false });
   },
   // Someone else is signed in now. A page that never saw the session end
   // first gets to keep its text for the user who typed it.
   userChanged(signedOut: boolean) {
-    if (!state.ended) set({ ...state, ended: true, signedOut });
-    set({ ended: false, signedOut: false, page: state.page + 1 });
+    if (!state.ended) set({ ...state, ended: true, signedOut, savesStopped: true });
+    set({ ended: false, signedOut: false, page: state.page + 1, savesStopped: false });
   },
 };

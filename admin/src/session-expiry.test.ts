@@ -1,7 +1,8 @@
 /// <reference types="bun" />
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import { FullStorage } from './storage-fakes';
 import { announcement, CheckBackoff, countdown, noteActivity, noteEnded, noteSignedOut, noteStayed, phase, readShared, recordExpiry, resetOwnSession, RETRY_MAX_MS, sessionState, WARN_MS, warningRemaining } from './session-expiry';
+import { checkSessionExpiry } from './api';
 import { clearAllDrafts, readDrafts, saveDraft } from './editor/draft-store';
 import type { EntryFormValues } from './editor/form';
 
@@ -51,6 +52,32 @@ test('at the expiry time the server decides, and a sign-out in another tab ends 
   // Signing in again anywhere records a newer check.
   recordExpiry(new Date(t0 + 12 * minute).toISOString(), t0 + 2 * minute, s);
   expect(phase(readShared(s), t0 + 2 * minute).kind).toBe('active');
+});
+
+test('an expiry answer whose request began before a sign-out is ignored', async () => {
+  const s = fresh();
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, s);
+  const realFetch = globalThis.fetch;
+  let respond: (response: Response) => void = () => {};
+  globalThis.fetch = Object.assign(
+    async () =>
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      }),
+    { preconnect: realFetch.preconnect },
+  );
+  try {
+    setSystemTime(t0);
+    const checking = checkSessionExpiry();
+    noteSignedOut(t0 + 1000, s);
+    setSystemTime(t0 + 2000);
+    respond(Response.json({ data: { expires_at: new Date(t0 + 12 * minute).toISOString() } }));
+    await checking;
+    expect(phase(readShared(s), t0 + 2000).kind).toBe('ended');
+  } finally {
+    globalThis.fetch = realFetch;
+    setSystemTime();
+  }
 });
 
 test('the countdown is announced at 60 and 10 seconds only', () => {

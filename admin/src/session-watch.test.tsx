@@ -19,7 +19,7 @@ const realSetInterval = window.setInterval;
 let now = t0;
 let ticks: (() => void)[] = [];
 let asked: string[] = [];
-let answer: () => Response = () => new Response(null, { status: 503 });
+let answer: () => Response | Promise<Response> = () => new Response(null, { status: 503 });
 const cleanups: (() => Promise<void>)[] = [];
 
 beforeEach(() => {
@@ -220,6 +220,51 @@ test('a tab that slept through a sign-out and the sign-in of someone else starts
   expect(field()).not.toBe(mine);
   expect(client.getQueryData(sessionQuery.queryKey)?.id).toBe('u2');
   expect(client.getQueryData<string>(['entries'])).toBeUndefined();
+});
+
+test('seeing another user stops saves before the session answer arrives', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  let answerSession: (() => void) | undefined;
+  answer = () =>
+    new Promise<Response>((resolve) => {
+      answerSession = () => resolve(Response.json({ data: profile('u2', t0 + 90 * minute) }));
+    });
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u2' });
+  await second();
+  expect(sessionState.get().savesStopped).toBe(true);
+  answerSession?.();
+  await second();
+});
+
+test('the sign-in dialog can check the session again without a sign-in in shared storage', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  const mine = field();
+  mine.value = 'typed';
+  await act(async () => sessionState.end());
+  answer = () => Response.json({ data: profile('u1', now + 60 * minute) });
+  const check = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Check sign-in again');
+  expect(check).toBeDefined();
+  await act(async () => check?.click());
+  await second();
+  expect(dialog()).toBeNull();
+  expect(field()).toBe(mine);
+  expect(field().value).toBe('typed');
+});
+
+test('Stay closes the warning even when the session request cannot reach the server', async () => {
+  recordExpiry(iso(t0 + 4 * minute));
+  await mount();
+  expect(dialog()).not.toBeNull();
+  answer = () => {
+    throw new TypeError('network down');
+  };
+  await act(async () => {
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Stay signed in')?.click();
+  });
+  await second();
+  expect(dialog()).toBeNull();
 });
 
 test('the same user signing in again keeps the form as typed and marks the data under it old', async () => {

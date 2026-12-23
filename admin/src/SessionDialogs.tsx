@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { ApiError, checkSessionExpiry, errorText, login, logout, sessionQuery } from './api';
 import { leaveAfterSignOut } from './auth';
 import { AuthError, PasswordInput } from './auth-ui';
-import { announcement, CheckBackoff, countdown, noteEnded, noteStayed, phase, readShared, sessionState, warningRemaining } from './session-expiry';
+import { announcement, CheckBackoff, countdown, noteEnded, noteStayed, noteWarningClosed, phase, readShared, sessionState, warningRemaining } from './session-expiry';
 import { browserStorage, clearAllDrafts, pruneDrafts } from './editor/draft-store';
 import { formatTime } from './format';
 import { showToast } from './toast';
@@ -85,7 +85,9 @@ export function SessionWatch() {
       }
       if (p.kind === 'ended') sessionState.end();
       const { userId, endedAt } = page.current;
-      const another = sessionState.get().ended || shared.endedAt > endedAt || (shared.userId !== '' && shared.userId !== userId);
+      const userMismatch = shared.userId !== '' && shared.userId !== userId;
+      if (userMismatch) sessionState.stopSaves();
+      const another = sessionState.get().ended || shared.endedAt > endedAt || userMismatch;
       if (p.kind !== 'ended' && shared.checkedAt > 0 && another && !checking.current && backoff.current.due(Date.now())) {
         checking.current = true;
         void followSession(queryClient, router, page)
@@ -127,10 +129,16 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
   const stay = useMutation({
     mutationFn: async () => {
       const before = readShared();
-      await queryClient.fetchQuery({ ...sessionQuery, staleTime: 0 });
+      try {
+        await queryClient.fetchQuery({ ...sessionQuery, staleTime: 0 });
+      } catch (err) {
+        noteWarningClosed();
+        throw err;
+      }
       return noteStayed(before);
     },
     meta: { errorToast: false },
+    onError: (err) => showToast(`Stay signed in failed: ${errorText(err)}`),
     onSuccess: (short) => {
       if (!short) return;
       const until = formatTime(new Date(short.endsAt));
@@ -178,7 +186,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
       <p className="visually-hidden" aria-live="assertive">
         {announcement(remainingMs)}
       </p>
-      {(stay.error || signOut.error) && <AuthError>{errorText(stay.error ?? signOut.error)}</AuthError>}
+      {signOut.error && <AuthError>{errorText(signOut.error)}</AuthError>}
     </Dialog>
   );
 }
@@ -207,7 +215,9 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
     meta: { errorToast: false },
     onSuccess: (result) => ('user' in result ? onSignedIn() : setTwoStep(true)),
   });
-  const serverError = signIn.error ? errorText(signIn.error) : '';
+  const checkAgain = useMutation({ mutationFn: () => onSignedIn(), meta: { errorToast: false } });
+  const failed = signIn.error ?? checkAgain.error;
+  const serverError = failed ? errorText(failed) : '';
   // Nobody can sign in as the user they were viewing as.
   const description =
     user && !user.impersonation
@@ -217,16 +227,21 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   return (
     // The session is over: nothing but signing in closes this dialog.
     <Dialog open onOpenChange={() => {}} role="alertdialog" size="sm" title="Your session ended" description={description}>
+      <div role="alert">{serverError && <AuthError id="session-signin-error">{serverError}</AuthError>}</div>
       {twoStep ? (
         <div className="session-signin">
           <p>This account needs a second step. Finish signing in on the sign-in page, then come back to this tab.</p>
-          <Link to="/login" target="_blank" className="ui-btn ui-btn-primary">
-            Open the sign-in page in a new tab
-          </Link>
+          <div className="session-signin-actions">
+            <Link to="/login" target="_blank" className="ui-btn ui-btn-primary">
+              Open the sign-in page in a new tab
+            </Link>
+            <Button type="button" onClick={() => checkAgain.mutate()} disabled={checkAgain.isPending}>
+              Check sign-in again
+            </Button>
+          </div>
         </div>
       ) : (
         <form className="session-signin" noValidate onSubmit={handleSubmit((values) => signIn.mutate(values))}>
-          <div role="alert">{serverError && <AuthError id="session-signin-error">{serverError}</AuthError>}</div>
           <div className="ui-field">
             <label className="ui-label" htmlFor="session-email">
               Email
@@ -260,6 +275,9 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
             <Link to="/login" target="_blank" className="ui-btn ui-btn-ghost">
               Use the sign-in page in a new tab
             </Link>
+            <Button type="button" onClick={() => checkAgain.mutate()} disabled={checkAgain.isPending}>
+              Check sign-in again
+            </Button>
             <Button type="submit" variant="primary" disabled={signIn.isPending}>
               {signIn.isPending ? 'Signing in…' : 'Sign in'}
             </Button>

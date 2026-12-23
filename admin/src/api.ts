@@ -94,8 +94,9 @@ export type Profile = components['schemas']['Profile'];
 export const sessionQuery = queryOptions({
   queryKey: ['session'],
   queryFn: async () => {
+    const startedAt = Date.now();
     const { data } = await api<{ data: Profile }>('/session');
-    if (data.session_expires_at) recordExpiry(data.session_expires_at, undefined, undefined, data.id);
+    if (data.session_expires_at) recordExpiry(data.session_expires_at, undefined, undefined, data.id, startedAt);
     return data;
   },
   retry: false,
@@ -105,8 +106,9 @@ export const sessionQuery = queryOptions({
 // Asks when the session ends without counting as activity, so checking does
 // not keep an idle session alive.
 export async function checkSessionExpiry(): Promise<void> {
+  const startedAt = Date.now();
   const { data } = await api<operations['getSessionExpiry']['responses'][200]['content']['application/json']>('/session/expiry');
-  recordExpiry(data.expires_at);
+  recordExpiry(data.expires_at, undefined, undefined, undefined, startedAt);
 }
 
 export const passwordRequirementsQuery = queryOptions({

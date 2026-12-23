@@ -138,6 +138,7 @@ test('a stored draft with a missing or wrong field is not offered, and pruning d
     { ...good, values: { ...edited, body: ['text'] } },
     { ...good, values: { ...edited, body: [{ _type: 'block', children: 'invalid' }] } },
     { ...good, values: { ...edited, body: [{ _type: 'block', children: [{ _type: 'span' }] }] } },
+    { ...good, values: { ...edited, body: [{ _type: 'block', children: [{ _type: 'span', text: 'Hello', marks: 42 }] }] } },
     { ...good, values: { ...edited, body: [{ _type: 'block', markDefs: [null] }] } },
     { ...good, comments: {} },
   ];
