@@ -18,7 +18,7 @@ import (
 // ReasonSchedulerCannotPublish is the failure reason of a scheduled run whose
 // scheduling user was removed, was deactivated or may no longer publish an
 // entry in the release.
-const ReasonSchedulerCannotPublish = "the user who scheduled it can no longer publish"
+const ReasonSchedulerCannotPublish = auth.ReasonSchedulerCannotPublish
 
 const reasonEntriesBlocked = "some entries cannot be published"
 
@@ -43,8 +43,9 @@ func entryReason(reason string) string {
 // Schedule sets the time a release publishes. u needs permission to publish
 // every entry in it, as Publish does, and the run publishes as u.
 // Scheduling a scheduled release again moves its time; scheduling a failed
-// one clears its failure.
-func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time, u *auth.User) (Release, error) {
+// one clears its failure. seen is the UpdatedAt u last read, when given: a
+// release whose entries or versions changed since is refused.
+func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time, seen *time.Time, u *auth.User) (Release, error) {
 	if u == nil {
 		return Release{}, content.ErrForbidden
 	}
@@ -59,9 +60,13 @@ func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time,
 		if status != "open" && status != "scheduled" && status != "failed" {
 			return db.Conflict("only an open, scheduled or failed release can be scheduled")
 		}
-		if _, err := tx.Exec(ctx, `UPDATE releases SET status = 'scheduled', publish_at = $2, scheduled_by = $3,
-			failure_reason = '', updated_at = now() WHERE id = $1`, id, publishAt, u.ID); err != nil {
+		tag, err := tx.Exec(ctx, `UPDATE releases SET status = 'scheduled', publish_at = $2, scheduled_by = $3,
+			failure_reason = '', updated_at = now() WHERE id = $1 AND ($4::timestamptz IS NULL OR updated_at = $4)`, id, publishAt, u.ID, seen)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return db.Conflict("the release changed since you opened it; check its entries and schedule it again")
 		}
 		_, err = tx.Exec(ctx, `UPDATE release_entries SET release_status = 'scheduled', failure_reason = '' WHERE release_id = $1`, id)
 		if db.IsUniqueViolation(err) {
@@ -102,8 +107,8 @@ func (s *Store) Unschedule(ctx context.Context, id uuid.UUID, u *auth.User) (Rel
 	return s.Get(ctx, id, u)
 }
 
-// lockForPublisherTx locks the release and returns its status once u may
-// publish every entry in it. An empty release cannot be scheduled.
+// lockForPublisherTx locks the release and its entries and returns its status
+// once u may publish every one. An empty release cannot be scheduled.
 func (s *Store) lockForPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) (string, error) {
 	var status string
 	err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status)
@@ -111,6 +116,12 @@ func (s *Store) lockForPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID,
 		return "", ErrNotFound
 	}
 	if err != nil {
+		return "", err
+	}
+	// Holding the entries makes a save that is under way finish first, and a
+	// later one see the release's new status.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM release_entries WHERE release_id = $1)
+		ORDER BY id FOR NO KEY UPDATE`, id); err != nil {
 		return "", err
 	}
 	authors, err := entryAuthors(ctx, tx, id)
@@ -202,7 +213,7 @@ func (s *Store) publishScheduled(ctx context.Context, id uuid.UUID) error {
 		if len(pins) == 0 {
 			return markFailedTx(ctx, tx, id, "the release has no entries", nil)
 		}
-		u, err := activeUserTx(ctx, tx, scheduledBy)
+		u, err := auth.ActiveUserTx(ctx, tx, scheduledBy)
 		if err != nil {
 			return err
 		}
@@ -271,25 +282,4 @@ func markFailedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, reason string, e
 		}
 	}
 	return nil
-}
-
-// activeUserTx loads the user with the rights they have now, or nil when the
-// user is gone or deactivated. FOR SHARE holds a deactivation or role change
-// until the run commits.
-func activeUserTx(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (*auth.User, error) {
-	if id == nil {
-		return nil, nil
-	}
-	var u auth.User
-	var role string
-	err := tx.QueryRow(ctx, `SELECT id, email, name, role, NOT can_publish FROM users
-		WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, *id).Scan(&u.ID, &u.Email, &u.Name, &role, &u.PublishingWithdrawn)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	u.Role = auth.Role(role)
-	return &u, nil
 }

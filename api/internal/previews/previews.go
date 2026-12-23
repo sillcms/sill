@@ -63,7 +63,9 @@ type Link struct {
 	OpenCount    int        `json:"open_count"`
 	LastOpenedAt *time.Time `json:"last_opened_at"`
 	RevokedAt    *time.Time `json:"revoked_at"`
-	// Status is active, expired or revoked.
+	// Status is active, expired or revoked, or suspended while the user who made
+	// the link may not share what it shows, which keeps it from opening. Only a
+	// list reports suspended.
 	Status string `json:"status"`
 }
 
@@ -145,24 +147,57 @@ func (s *Store) create(ctx context.Context, target string, targetID, createdBy u
 	return link, token, err
 }
 
-// List returns the entry's links, newest first, at most limit of them.
-func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int) ([]Link, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+linkCols+` FROM preview_links
+// List returns the entry's links, newest first, at most limit of them. opens
+// says whether a link made by the given user still opens.
+func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int, opens func(creator *auth.User) bool) ([]Link, error) {
+	return s.list(ctx, opens, `SELECT `+linkCols+` FROM preview_links
 		WHERE entry_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, entryID, limit)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
 }
 
-// ListForRelease returns the release's links, newest first, at most limit of them.
-func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit int) ([]Link, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+linkCols+` FROM preview_links
+// ListForRelease is List for the release's links.
+func (s *Store) ListForRelease(ctx context.Context, releaseID uuid.UUID, limit int, opens func(creator *auth.User) bool) ([]Link, error) {
+	return s.list(ctx, opens, `SELECT `+linkCols+` FROM preview_links
 		WHERE release_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, releaseID, limit)
+}
+
+func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, sql string, targetID uuid.UUID, limit int) ([]Link, error) {
+	rows, err := s.pool.Query(ctx, sql, targetID, limit)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
+	links, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
+	if err != nil {
+		return nil, err
+	}
+	var ids []uuid.UUID
+	for _, l := range links {
+		if l.CreatedBy != nil {
+			ids = append(ids, *l.CreatedBy)
+		}
+	}
+	rows, err = s.pool.Query(ctx, `SELECT id, role, NOT can_publish FROM users WHERE id = ANY($1) AND deactivated_at IS NULL`, ids)
+	if err != nil {
+		return nil, err
+	}
+	creators := map[uuid.UUID]*auth.User{}
+	var u auth.User
+	if _, err := pgx.ForEachRow(rows, []any{&u.ID, &u.Role, &u.PublishingWithdrawn}, func() error {
+		creator := u
+		creators[u.ID] = &creator
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for i, l := range links {
+		var creator *auth.User
+		if l.CreatedBy != nil {
+			creator = creators[*l.CreatedBy]
+		}
+		if l.Status == "active" && !opens(creator) {
+			links[i].Status = "suspended"
+		}
+	}
+	return links, nil
 }
 
 // RevokeForRelease turns the release's link off and returns it, as Revoke does

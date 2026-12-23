@@ -22,6 +22,9 @@ type ImportEntry struct {
 	PublishedAt *time.Time
 	CreatedAt   *time.Time
 	UpdatedAt   *time.Time
+	// ScheduledBy is the user a scheduled entry publishes as. Without one the
+	// entry goes back to draft when it is due.
+	ScheduledBy *uuid.UUID
 }
 
 // ImportEntries creates every item in one transaction, so a failure writes no
@@ -159,12 +162,12 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 		return Entry{}, false, err
 	}
 	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt, author_id, created_at, updated_at)
+		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt, author_id, created_at, updated_at, scheduled_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13, $14,
-			coalesce($15, now()), coalesce($16, now()))
+			coalesce($15, now()), coalesce($16, now()), CASE WHEN $6 = 'scheduled' THEN $17::uuid END)
 		RETURNING `+EntryCols,
 		id, in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
-		in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, item.CreatedAt, item.UpdatedAt))
+		in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, item.CreatedAt, item.UpdatedAt, item.ScheduledBy))
 	return e, dropped, mapErr(err)
 }

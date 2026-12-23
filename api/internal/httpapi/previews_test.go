@@ -225,11 +225,12 @@ func TestCreatingPreviewLinkFollowsTokenScopes(t *testing.T) {
 }
 
 // A share link shows every later edit, so it must not outlive its creator's
-// right to share the entry.
+// right to share the entry. The lists say so.
 func TestPreviewLinkEndsWithItsCreatorsAccess(t *testing.T) {
 	app, pool := testApp(t)
 	store := auth.NewStore(pool)
 	testdb.User(t, pool, "administrator")
+	reader := tokenFor(t, pool, "administrator")
 	tests := []struct {
 		name string
 		role auth.Role
@@ -286,6 +287,29 @@ func TestPreviewLinkEndsWithItsCreatorsAccess(t *testing.T) {
 			}
 			if status, body := open(); status != tt.want {
 				t.Errorf("open after: %d %s, want %d", status, body, tt.want)
+			}
+
+			release := uuid.New()
+			for _, sql := range []string{
+				`INSERT INTO releases (id, name) VALUES ($1, 'Release')`,
+				`INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, release_status)
+					SELECT $1, id, 'new', version, 1, title, slug, body, seo, 'open' FROM entries WHERE id = '` + entry.String() + `'`,
+				`INSERT INTO preview_links (id, release_id, token_hash, created_by, expires_at)
+					SELECT gen_random_uuid(), $1::uuid, decode(md5($1::uuid::text), 'hex'), created_by, expires_at FROM preview_links WHERE entry_id = '` + entry.String() + `'`,
+			} {
+				if _, err := pool.Exec(t.Context(), sql, release); err != nil {
+					t.Fatal(err)
+				}
+			}
+			listed := map[int]string{http.StatusOK: "active", http.StatusNotFound: "suspended"}[tt.want]
+			for _, path := range []string{"/api/v1/admin/entries/" + entry.String(), "/api/v1/admin/releases/" + release.String()} {
+				status, raw := apiRequest(t, app, http.MethodGet, path+"/preview-links", reader, nil)
+				if status != http.StatusOK {
+					t.Fatalf("list links: %d %s", status, raw)
+				}
+				if links := decodeData[[]previews.Link](t, raw); len(links) != 1 || links[0].Status != listed {
+					t.Errorf("%s links = %+v, want one listed as %s", path, links, listed)
+				}
 			}
 		})
 	}

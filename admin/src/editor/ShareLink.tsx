@@ -17,6 +17,7 @@ import { LoadError } from '../ui/Page';
 function statusLabel(link: PreviewLink): { tone: 'ok' | 'warn' | 'default'; label: string } {
   if (link.status === 'active') return { tone: 'ok', label: 'On' };
   if (link.status === 'expired') return { tone: 'warn', label: 'Expired' };
+  if (link.status === 'suspended') return { tone: 'warn', label: 'Paused' };
   return { tone: 'default', label: 'Off' };
 }
 
@@ -108,9 +109,10 @@ export function SharePreviewDialog({
                   <small>
                     Expires {formatDateTime(link.expires_at)} · Opened {link.open_count} {link.open_count === 1 ? 'time' : 'times'}
                     {link.last_opened_at ? ` · last ${formatDateTime(link.last_opened_at)}` : ''}
+                    {link.status === 'suspended' && ' · Doesn’t open: the person who made it can no longer share this entry'}
                   </small>
                 </div>
-                {link.status === 'active' && (
+                {(link.status === 'active' || link.status === 'suspended') && (
                   <Button size="sm" disabled={revoke.isPending} onClick={() => setRevoking(link)}>Turn off…</Button>
                 )}
               </div>

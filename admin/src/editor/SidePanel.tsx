@@ -52,6 +52,7 @@ export function panelOpenChange(phone: boolean, onClose: () => void) {
 export function SidePanel({
   entry,
   readOnly,
+  statusReadOnly,
   tab,
   onTab,
   open,
@@ -74,6 +75,9 @@ export function SidePanel({
 }: {
   entry: Entry;
   readOnly: boolean;
+  // Whether the translation status is locked too: it stays open on a scheduled
+  // entry the user may edit but not publish.
+  statusReadOnly: boolean;
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
   open: boolean;
@@ -129,7 +133,7 @@ export function SidePanel({
                     <CommentsPanel entryId={entry.id} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
                   </TabPanel>
                   <TabPanel value="language">
-                    <LanguagePanel entry={entry} readOnly={readOnly} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
+                    <LanguagePanel entry={entry} readOnly={statusReadOnly} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
                   </TabPanel>
                 </div>
               </Tabs>

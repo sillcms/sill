@@ -404,11 +404,17 @@ function ScheduleReleaseDialog({ release, onDone, onClose }: { release: Release;
   const { zone, phrase } = useReleaseZone();
   const [when, setWhen] = useState(() => (release.publish_at ? localInput(new Date(release.publish_at), zone) : ''));
   const [problem, setProblem] = useState('');
+  // A refetch behind the dialog must not vouch for entries the user has not seen.
+  const [seen] = useState(release.updated_at);
+  const queryClient = useQueryClient();
   const schedule = useMutation({
-    mutationFn: (at: string) => scheduleRelease(release.id, at),
+    mutationFn: (at: string) => scheduleRelease(release.id, at, seen),
     meta: { errorToast: false },
     onSuccess: onDone,
-    onError: (err) => setProblem(errorText(err)),
+    onError: (err) => {
+      setProblem(errorText(err));
+      void queryClient.invalidateQueries({ queryKey: releaseKeys.detail(release.id) });
+    },
   });
   const title = release.status === 'open' ? 'Schedule release' : 'Change publish time';
   return (

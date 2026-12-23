@@ -128,12 +128,12 @@ func TestImportEntriesDryRunStopsOnFirstErrorWithLineNumber(t *testing.T) {
 		`{"type":"post","slug":"bad slug","lang":"en","title":"Bad"}`,
 		`not json`,
 	}, "\n") + "\n"
-	count, _, err := importEntries(t.Context(), nil, strings.NewReader(input), true)
+	items, _, err := importEntries(t.Context(), nil, strings.NewReader(input), true)
 	if err == nil {
 		t.Fatal("importEntries dry run error = nil, want invalid line")
 	}
-	if count != 1 {
-		t.Errorf("importEntries dry run count = %d, want 1 valid line before the error", count)
+	if len(items) != 1 {
+		t.Errorf("importEntries dry run count = %d, want 1 valid line before the error", len(items))
 	}
 	if !strings.Contains(err.Error(), "line 2:") {
 		t.Errorf("importEntries dry run error = %q, want line 2", err)

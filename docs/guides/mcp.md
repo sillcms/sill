@@ -110,4 +110,4 @@ for (const { id } of posts) {
 await client.close();
 ```
 
-On a published entry `update_entry` saves to the working draft; chain `publish_entry_draft` with the returned `version` to make it live. On a scheduled entry `update_entry`, `set_entry_terms` and `restore_revision` answer `forbidden` unless the token may also publish the entry, because it goes live without another check.
+On a published entry `update_entry` saves to the working draft; chain `publish_entry_draft` with the returned `version` to make it live. On an entry [that goes live later](../reference/api.md#entries-that-go-live-later) `update_entry`, `set_entry_terms` and `restore_revision` answer `forbidden` unless the token may also publish the entry. Changing only `translation_status` needs just the right to edit.

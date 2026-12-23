@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
@@ -85,11 +86,21 @@ func checkAssigneeTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, field, ro
 const resetReviewSet = `state = 'draft', note = '', approved_version = NULL, approved_terms_version = NULL,
 	decided_by = NULL, decided_at = NULL, reset_by = $3, reset_at = now(), updated_at = now()`
 
+// checkResetTx refuses a change of reviewer that ended a review round when by
+// may not save the entry; the caller's transaction then rolls back.
+func checkResetTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, by *auth.User, reset pgconn.CommandTag) error {
+	if reset.RowsAffected() == 0 {
+		return nil
+	}
+	return CheckSaveTx(ctx, tx, entryID, by)
+}
+
 // Assign sets the entry's editor, reviewer and due date, replacing any
 // earlier assignment. The caller and each assignee must be users who may edit
 // the entry. Setting, changing or clearing the reviewer of an entry with an
 // open review round, decided or not, returns it to draft and drops the
-// decision, recording by as who ended the round.
+// decision, recording by as who ended the round. That stops a scheduled entry
+// from going out, so by must then be able to publish it.
 func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInput, by *auth.User) (Assignment, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Assignment, error) {
 		authorID, status, err := lockAssignableEntryTx(ctx, tx, entryID, by)
@@ -110,10 +121,14 @@ func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInpu
 		}
 		// A new reviewer means the old one's call, or pending call, is not
 		// wanted, so their approval must not open the publish gate.
-		if _, err := tx.Exec(ctx, `UPDATE entry_reviews r SET `+resetReviewSet+`
+		reset, err := tx.Exec(ctx, `UPDATE entry_reviews r SET `+resetReviewSet+`
 			WHERE r.entry_id = $1 AND r.state <> 'draft'
 				AND (SELECT a.reviewer_id FROM entry_assignments a WHERE a.entry_id = $1) IS DISTINCT FROM $2::uuid`,
-			entryID, in.ReviewerID, by.ID); err != nil {
+			entryID, in.ReviewerID, by.ID)
+		if err != nil {
+			return Assignment{}, err
+		}
+		if err := checkResetTx(ctx, tx, entryID, by, reset); err != nil {
 			return Assignment{}, err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO entry_assignments (entry_id, editor_id, reviewer_id, due_at, assigned_by)
@@ -135,9 +150,13 @@ func (s *Store) Unassign(ctx context.Context, entryID, userID uuid.UUID, by *aut
 		if _, _, err := lockAssignableEntryTx(ctx, tx, entryID, by); err != nil {
 			return Assignment{}, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE entry_reviews r SET `+resetReviewSet+`
+		reset, err := tx.Exec(ctx, `UPDATE entry_reviews r SET `+resetReviewSet+`
 			FROM entry_assignments a
-			WHERE r.entry_id = $1 AND a.entry_id = $1 AND a.reviewer_id = $2 AND r.state <> 'draft'`, entryID, userID, by.ID); err != nil {
+			WHERE r.entry_id = $1 AND a.entry_id = $1 AND a.reviewer_id = $2 AND r.state <> 'draft'`, entryID, userID, by.ID)
+		if err != nil {
+			return Assignment{}, err
+		}
+		if err := checkResetTx(ctx, tx, entryID, by, reset); err != nil {
 			return Assignment{}, err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE entry_assignments

@@ -43,6 +43,9 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return MergeResult{}, err
 		}
+		if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
+			return MergeResult{}, err
+		}
 		locked, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
 			WHERE id = ANY($1) ORDER BY id FOR UPDATE`, []uuid.UUID{id, intoID}))
 		if err != nil {
@@ -134,6 +137,15 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 		}
 		return MergeResult{Term: after, EntriesMoved: moved, Redirect: redirect}, nil
 	})
+}
+
+// lockTaggedEntriesTx locks the entries tagged with ids, on the entry or on its
+// working draft. Removing a term changes them, so they come before the terms, in
+// the order db.InTx gives.
+func lockTaggedEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM entry_terms WHERE term_id = ANY($1)
+		UNION SELECT entry_id FROM entry_draft_terms WHERE term_id = ANY($1)) ORDER BY id FOR NO KEY UPDATE`, ids)
+	return err
 }
 
 // recordMoveTx records redirects from from's archive address to to's, owned by

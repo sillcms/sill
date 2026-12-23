@@ -62,10 +62,9 @@ func (s *Store) Bulk(ctx context.Context, in BulkInput, u *auth.User) ([]BulkRes
 		if err := checkStatus(in.Status, in.PublishAt); err != nil {
 			return nil, err
 		}
-		allowed := func(before Entry) bool { return auth.CanPublishEntry(u, before.AuthorID) }
 		apply = func(id uuid.UUID) error {
 			// Bulk never overrides the approval gate.
-			_, err := s.setStatus(ctx, id, in.Status, in.PublishAt, u, allowed, false)
+			_, err := s.setStatus(ctx, id, in.Status, in.PublishAt, u, false)
 			return err
 		}
 	case BulkAddTag:
@@ -146,8 +145,10 @@ func checkAuthor(ctx context.Context, q interface {
 }
 
 func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.User) error {
-	allowed := func(before Entry) bool { return auth.CanSaveEntry(u, before.AuthorID, before.Status) }
-	_, err := s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
+	_, err := s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+		if err := CheckSaveTx(ctx, tx, id, u); err != nil {
+			return Entry{}, err
+		}
 		// The request checked the author up front; check again under a row
 		// lock, since the user may have been deactivated since.
 		if err := checkAuthor(ctx, tx, &authorID, "FOR SHARE"); err != nil {
@@ -167,7 +168,6 @@ func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.U
 // already has the tag is left as it is. Where TermsInDraftTx says so, the tag
 // goes to the working draft and the public site is left alone.
 func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) error {
-	allowed := func(before Entry) bool { return auth.CanSaveEntry(u, before.AuthorID, before.Status) }
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
@@ -176,12 +176,15 @@ func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) 
 		if err != nil {
 			return err
 		}
+		if err := CheckSaveTx(ctx, tx, id, u); err != nil {
+			return err
+		}
 		inDraft, err := TermsInDraftTx(ctx, tx, id, before.Status)
 		if err != nil {
 			return err
 		}
 		if !inDraft {
-			_, err := s.writeLockedTx(ctx, tx, before, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
+			_, err := s.writeLockedTx(ctx, tx, before, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
 				if err := checkTagTx(ctx, tx, termID, before.Lang); err != nil {
 					return Entry{}, err
 				}
@@ -192,9 +195,6 @@ func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) 
 				return before, tagAddedTx(ctx, tx, id, u)
 			})
 			return err
-		}
-		if !allowed(before) {
-			return ErrForbidden
 		}
 		lang, err := EditedLangTx(ctx, tx, id, before.Lang)
 		if err != nil {

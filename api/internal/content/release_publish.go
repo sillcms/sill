@@ -87,6 +87,13 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 		return err
 	}
+	ids := make([]uuid.UUID, len(pins))
+	for i, pin := range pins {
+		ids[i] = pin.EntryID
+	}
+	if err := lockTranslationsTx(ctx, tx, ids...); err != nil {
+		return err
+	}
 	before := make([]Entry, 0, len(pins))
 	for _, pin := range pins {
 		e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, pin.EntryID))
