@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -700,5 +701,89 @@ func TestFailedRunOfAClearBatchedWithARepurgeRetriesAndPurgesTheAddressesAgain(t
 	}
 	if !found {
 		t.Fatalf("purged = %v, want the cleared address %s purged again", purged, about)
+	}
+}
+
+func TestDeployRetryRefusesASecondRetryWhileOneIsQueued(t *testing.T) {
+	app, pool, authStore := newDeployRetryApp(t)
+	_, adminTok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+	runID, otherID := insertDeployRun(t, pool, "succeeded", deploy.KindPublish), insertDeployRun(t, pool, "failed", deploy.KindPublish)
+	retry := func(id int64) (int, []byte) {
+		t.Helper()
+		return apiRequest(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", id), adminTok, nil)
+	}
+	if status, raw := retry(runID); status != fiber.StatusAccepted {
+		t.Fatalf("first retry = %d %s, want 202", status, raw)
+	}
+	status, raw := retry(runID)
+	if status != fiber.StatusConflict || !strings.Contains(string(raw), "already queued") {
+		t.Fatalf("second retry while the first is queued = %d %s, want 409", status, raw)
+	}
+	if status, raw := retry(otherID); status != fiber.StatusAccepted {
+		t.Fatalf("retry of another run = %d %s, want 202", status, raw)
+	}
+
+	// The queued retry failed once and River will attempt it again; its own
+	// history row is no way around the limit.
+	var retryRunID int64
+	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, summary, finished_at, job_id)
+		SELECT 'failed', 'publish', 'Retried', now(), id FROM river_job WHERE (args->'retry'->>'of')::bigint = $1 RETURNING id`, runID).Scan(&retryRunID); err != nil {
+		t.Fatalf("record the failed retry: %v", err)
+	}
+	if status, raw := retry(retryRunID); status != fiber.StatusConflict {
+		t.Fatalf("retry of an unfinished retry = %d %s, want 409", status, raw)
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := retry(runID); status != fiber.StatusAccepted {
+		t.Fatalf("retry after the first finished = %d %s, want 202", status, raw)
+	}
+}
+
+// The transaction that queues the run also stores the response, so the request
+// needs no write after it: a server that stops there, or a database that fails,
+// changes nothing. The triggers let only that transaction complete the key.
+func TestKeyedDeployIsAcceptedOnceWhenTheServerStopsAfterQueueing(t *testing.T) {
+	for _, name := range []string{"publish", "retry"} {
+		t.Run(name, func(t *testing.T) {
+			app, pool, authStore := newDeployRetryApp(t)
+			_, tok := deployRetryToken(t, authStore, auth.RoleAdministrator, nil)
+			path := "/api/v1/admin/deploys"
+			if name == "retry" {
+				path = fmt.Sprintf("/api/v1/admin/deploys/%d/retry", insertDeployRun(t, pool, "failed", deploy.KindPublish))
+			}
+			t.Cleanup(func() {
+				if _, err := pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS test_job_queued ON river_job;
+					DROP TRIGGER IF EXISTS test_key_saved ON idempotency_keys;
+					DROP FUNCTION IF EXISTS test_job_queued(); DROP FUNCTION IF EXISTS test_key_saved()`); err != nil {
+					t.Errorf("drop test triggers: %v", err)
+				}
+			})
+			if _, err := pool.Exec(t.Context(), `
+				CREATE FUNCTION test_job_queued() RETURNS trigger LANGUAGE plpgsql AS
+					$$BEGIN PERFORM set_config('test.job_queued', '1', true); RETURN NEW; END$$;
+				CREATE FUNCTION test_key_saved() RETURNS trigger LANGUAGE plpgsql AS
+					$$BEGIN IF COALESCE(current_setting('test.job_queued', true), '') <> '1' THEN RAISE EXCEPTION 'stopped'; END IF; RETURN NEW; END$$;
+				CREATE TRIGGER test_job_queued BEFORE INSERT ON river_job FOR EACH ROW EXECUTE FUNCTION test_job_queued();
+				CREATE TRIGGER test_key_saved BEFORE UPDATE ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION test_key_saved()`); err != nil {
+				t.Fatalf("create test triggers: %v", err)
+			}
+			header := http.Header{"Idempotency-Key": []string{"once"}}
+			if status, raw, _ := apiRequestHeader(t, app, http.MethodPost, path, tok, nil, header); status != fiber.StatusAccepted {
+				t.Fatalf("request whose run is queued = %d %s, want 202", status, raw)
+			}
+			if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now(), unique_key = NULL`); err != nil {
+				t.Fatal(err)
+			}
+			status, raw, _ := apiRequestHeader(t, app, http.MethodPost, path, tok, nil, header)
+			if jobs := countRows(t, pool, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`); jobs != 1 {
+				t.Fatalf("deploy jobs after the repeated request = %d, want 1", jobs)
+			}
+			if status != fiber.StatusAccepted {
+				t.Fatalf("repeated request = %d %s, want the stored 202", status, raw)
+			}
+		})
 	}
 }
