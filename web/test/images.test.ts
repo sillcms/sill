@@ -248,7 +248,9 @@ test("a server build asks the image endpoint only for listed widths at quality 8
   let homeHTML = "";
   try {
     await waitForServer(`http://127.0.0.1:${port}/blog/hello/`, renderer);
-    html = await (await fetch(`http://127.0.0.1:${port}/blog/hello/`)).text();
+    const page = await fetch(`http://127.0.0.1:${port}/blog/hello/`);
+    expect(page.status).toBe(200);
+    html = await page.text();
     homeHTML = await (await fetch(`http://127.0.0.1:${port}/`)).text();
     const [first] = srcset(imageTag(html, "Cover photo"));
     const copy = new Uint8Array(await (await fetch(`http://127.0.0.1:${port}${first?.url}`)).arrayBuffer());
