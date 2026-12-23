@@ -1,3 +1,4 @@
+import type { Profile } from '../api';
 import type { CommentDrafts } from './comment-drafts';
 import type { EntryFormValues } from './form';
 
@@ -77,8 +78,11 @@ export function removeDraft(storage: Storage | null, userId: string, entryId: st
 }
 
 // Drops drafts older than a day, and every other user's drafts once this user
-// is signed in here: the browser may be shared.
-export function pruneDrafts(storage: Storage | null, userId: string, now = Date.now()) {
+// is signed in here: the browser may be shared. An administrator viewing as
+// someone else is not that user signing in, and finds their own drafts on exit.
+export function pruneDrafts(storage: Storage | null, user: Pick<Profile, 'id' | 'impersonation'>, now = Date.now()) {
+  if (user.impersonation) return;
+  const userId = user.id;
   for (const key of [...memory.keys()]) if (!key.startsWith(`${PREFIX}${userId}.`)) memory.delete(key);
   if (!storage) return;
   try {

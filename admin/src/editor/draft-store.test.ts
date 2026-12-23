@@ -2,6 +2,7 @@
 import { expect, test } from 'bun:test';
 import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff, planRestore, pruneDrafts, readDraft, removeDraft, saveDraft } from './draft-store';
 import { BlockedStorage, FullStorage } from '../storage-fakes';
+import type { Profile } from '../api';
 import type { EntryFormValues } from './form';
 
 const values: EntryFormValues = {
@@ -12,6 +13,7 @@ const values: EntryFormValues = {
   translation_status: '',
   cover_media_id: null,
 };
+const u1 = { id: 'u1', impersonation: null };
 const now = Date.parse('2026-12-20T10:00:00Z');
 
 const kept = (v: EntryFormValues = values, base: EntryFormValues = values): DraftInput => ({ base, values: v });
@@ -45,7 +47,7 @@ test("signing in drops other users' drafts and expired ones, and keeps the rest"
   saveDraft(s, 'u1', 'e2', kept(), now - DRAFT_TTL_MS - 1);
   saveDraft(s, 'u2', 'e1', kept(), now);
   s.setItem('sill.editor.panel', 'open');
-  pruneDrafts(s, 'u1', now);
+  pruneDrafts(s, u1, now);
   expect(readDraft(s, 'u1', 'e1', now)).not.toBeNull();
   expect(readDraft(s, 'u1', 'e2', now)).toBeNull();
   expect(readDraft(s, 'u2', 'e1', now)).toBeNull();
@@ -107,7 +109,7 @@ test('a newer draft whose write failed wins over an older stored copy', () => {
 
 test('blocked storage does not throw while pruning or clearing', () => {
   const blocked = new BlockedStorage();
-  expect(() => pruneDrafts(blocked, 'u1', now)).not.toThrow();
+  expect(() => pruneDrafts(blocked, u1, now)).not.toThrow();
   expect(() => clearAllDrafts(blocked)).not.toThrow();
 });
 
@@ -133,4 +135,24 @@ test('a draft made at the revision still saved has no conflicts', () => {
   const plan = planRestore(values, draftOf({ baseVersion: 4 }), 4);
   expect(plan?.conflicts).toEqual([]);
   expect(plan?.keepNewer).toEqual({ title: 'My title' });
+});
+
+test("viewing as another user keeps the administrator's own drafts", () => {
+  const s = storage();
+  saveDraft(s, 'admin', 'e1', kept(edited), now);
+  const impersonation: NonNullable<Profile['impersonation']> = {
+    id: 'i1',
+    administrator_id: 'admin',
+    administrator_name: 'Admin',
+    target_id: 'u1',
+    target_name: 'Erin',
+    reason: 'help',
+    started_at: '2026-12-20T10:00:00Z',
+    expires_at: '2026-12-20T10:30:00Z',
+    ended_at: null,
+    end_cause: '',
+    active: true,
+  };
+  pruneDrafts(s, { id: 'u1', impersonation }, now);
+  expect(readDraft(s, 'admin', 'e1', now)?.values.title).toBe('My title');
 });

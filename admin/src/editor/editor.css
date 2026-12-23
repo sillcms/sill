@@ -74,7 +74,7 @@
   max-width: 720px;
 }
 
-.ed[data-focus] .ed-doc > :not(.ed-title, .body-editor, .visually-hidden) {
+.ed[data-focus] .ed-doc > :not(.ed-title, .body-editor, .ed-kept, .visually-hidden) {
   display: none;
 }
 
@@ -2209,7 +2209,7 @@ button.ed-seo-check:focus-visible {
   gap: 12px;
 }
 
-.ed[data-view='visual'] .ed-doc > :not(.ed-visual-head, .body-editor, .ed-error, .visually-hidden),
+.ed[data-view='visual'] .ed-doc > :not(.ed-visual-head, .body-editor, .ed-kept, .ed-error, .visually-hidden),
 .ed[data-view='visual'] .body-editor :is(.toolbar, .hint, .sec-inserter),
 .ed[data-view='visual'] .pt-editor > :not(.sec-host[data-selected]),
 .ed[data-view='visual'] .ed-side {
@@ -2266,11 +2266,11 @@ button.ed-seo-check:focus-visible {
 
   /* The page ends above the open sheet, so all of it, the last add-section
      line included, scrolls into reach. */
-  .ed[data-view='visual'][data-picked] .ed-live {
+  .ed[data-view='visual']:is([data-picked], :has(.ed-kept)) .ed-live {
     block-size: calc(45dvh - 95px);
   }
 
-  .ed[data-view='visual']:not([data-picked]) .ed-main {
+  .ed[data-view='visual']:not([data-picked]) .ed-main:not(:has(.ed-kept)) {
     display: none;
   }
 }

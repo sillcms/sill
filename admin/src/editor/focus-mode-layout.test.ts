@@ -52,3 +52,26 @@ test('the comments panel is hidden by default in focus mode and becomes reachabl
   style.remove();
   document.body.replaceChildren();
 });
+
+test('the offer to restore kept edits shows in focus mode and in Visual', async () => {
+  const css = await Bun.file(new URL('editor.css', import.meta.url)).text();
+  const style = document.createElement('style');
+  style.textContent = css;
+  document.head.append(style);
+  const shown = (attrs: string) => {
+    document.body.innerHTML = `<div class="ed" ${attrs}><form class="ed-main"><div class="ed-doc"><div class="ed-tabs"></div><section class="ed-kept"></section></div></form></div>`;
+    const display = (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) throw new Error(`missing ${sel}`);
+      return getComputedStyle(el).display;
+    };
+    return { kept: display('.ed-kept'), other: display('.ed-tabs') };
+  };
+  try {
+    expect(shown('data-focus')).toEqual({ kept: 'grid', other: 'none' });
+    expect(shown('data-view="visual"')).toEqual({ kept: 'grid', other: 'none' });
+  } finally {
+    style.remove();
+    document.body.replaceChildren();
+  }
+});
