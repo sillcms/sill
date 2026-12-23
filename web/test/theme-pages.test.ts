@@ -91,4 +91,3 @@ test("Twenty Twenty-Five's phone menu is a named modal dialog opened and closed 
   expect(dialog).toMatch(/<button[^>]* commandfor="tt5-menu" command="close"[^>]* autofocus/);
   expect(html.replace(dialog, "")).toMatch(/<button[^>]* commandfor="tt5-menu" command="show-modal"[^>]* aria-controls="tt5-menu"[^>]* aria-expanded="false"/);
 }, 60_000);
-
