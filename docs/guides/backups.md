@@ -14,13 +14,13 @@ When several API servers run, stop all but one before restoring. The server runn
 
 ## Production: point-in-time recovery
 
-The admin backups and `scripts/backup.sh` are logical snapshots: each holds the database as it was when the dump started. With `BACKUP_INTERVAL=24h`, a disk failure can lose up to a day of edits. Point-in-time recovery closes that gap. PostgreSQL's write-ahead log (WAL) is archived continuously next to a physical base backup, and you can restore to any moment the archive covers, such as just before a mistaken delete.
+The admin backups and `scripts/backup.sh` are logical snapshots: each holds the database as it was when the dump started. With `BACKUP_INTERVAL=24h` and every dump copied to another host, a disk failure can lose about a day of edits. The compose file keeps `BACKUP_DIR` in a volume on the same machine as the database, so without that copy the same failure can take the backups too. Point-in-time recovery closes that gap. PostgreSQL's write-ahead log (WAL) is archived continuously next to a physical base backup, and you can restore to any moment the archive covers, such as just before a mistaken delete.
 
 Use both in production:
 
 - **Managed PostgreSQL:** find out whether your provider and plan include point-in-time recovery, whether it is on, and how far back it reaches. Do one trial restore.
 - **Self-hosted PostgreSQL:** archive WAL to storage off the database host with a tool made for it, such as pgBackRest or WAL-G. The compose file does not set this up: `archive_mode` is off. A `pg_dump` file can't serve as the base backup.
-- **Logical dumps:** keep taking them. They restore into another server or PostgreSQL version, and Sill can drill them.
+- **Logical dumps:** keep taking them, and copy them off the database host. They restore into another server or PostgreSQL version, and Sill can drill them.
 
 Recover into a new database server rather than over the old one, stop the API, point `DATABASE_URL` at the recovered server and start the API again. Uploaded media are not in the WAL, so recover `MEDIA_DIR` or the bucket to the same moment.
 
