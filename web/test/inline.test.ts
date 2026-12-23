@@ -598,7 +598,9 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     expect(readFileSync(join(staticOut, "events", "index.html"), "utf8")).toContain('href="/events/launch/"');
     expect(readFileSync(join(staticOut, "events", "launch.md"), "utf8")).toContain("- **Venue:** Vitus");
     expect(eventArchiveHTML).toContain("<title>Events</title>");
+    expect(eventArchiveHTML).toContain(">Events</h1>");
     expect(blogHTML).toContain("<title>Blog</title>");
+    expect(blogHTML).toContain(">Blog</h1>");
     // Server and static output list the event, and never the talk, which has no page, or the admin-only value.
     for (const [path, text] of Object.entries(eventListings)) {
       for (const output of [text, readFileSync(join(staticOut, path), "utf8")]) {

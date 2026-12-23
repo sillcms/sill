@@ -1,5 +1,5 @@
 ---
-import type { ContentModel, Entry, Language, SiteSettings } from "../../lib/cms";
+import type { ContentModel, ContentType, Entry, Language, SiteSettings } from "../../lib/cms";
 import { heroImageSrc, mediaAvailable, mediaOrigin } from "../../lib/media";
 import CmsImage from "../../components/CmsImage.astro";
 import { isStaticOutput } from "../../lib/mode";
@@ -9,6 +9,7 @@ import { textSpans } from "../../lib/pt-spans";
 
 interface Props {
   posts: Entry[];
+  typeDef?: ContentType | undefined;
   langs: Language[];
   model: ContentModel;
   settings: SiteSettings;
@@ -22,6 +23,7 @@ interface Props {
 }
 const {
   posts,
+  typeDef,
   langs,
   settings,
   model,
@@ -33,6 +35,7 @@ const {
   prev,
   next,
 } = Astro.props;
+const plural = typeDef?.plural ?? "posts";
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 function excerpt(entry: Entry): string {
   if (entry.excerpt?.trim()) return entry.excerpt;
@@ -78,8 +81,8 @@ const cards = await Promise.all(posts.map(async (post) => {
   )}
   {(prev || next) && (
     <nav class="business-pagination" aria-label="Pagination">
-      {prev && <a rel="prev" href={prev}>Newer posts</a>}
-      {next && <a rel="next" href={next}>Older posts</a>}
+      {prev && <a rel="prev" href={prev}>Newer {plural}</a>}
+      {next && <a rel="next" href={next}>Older {plural}</a>}
     </nav>
   )}
 </section>

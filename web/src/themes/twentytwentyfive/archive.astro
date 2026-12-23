@@ -57,7 +57,7 @@ const items = await Promise.all(posts.map(async (post) => {
 ---
 <section class="tt5-list">
   <header class="tt5-content tt5-list-heading">
-    <h1>{eyebrow ? `${eyebrow}: ${title}` : title}</h1>
+    <h1>{eyebrow && eyebrow !== title ? `${eyebrow}: ${title}` : title}</h1>
     {description && <p>{description}</p>}
   </header>
   {items.length === 0 ? (
