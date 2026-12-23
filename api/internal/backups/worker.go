@@ -449,6 +449,16 @@ func writeRestoreList(toc string) (string, error) {
 	return path, nil
 }
 
+// replaceDatabase runs pg_restore over the site's database in one transaction.
+func (s *Store) replaceDatabase(ctx context.Context, path, listPath string) error {
+	database := s.pool.Config().ConnConfig.Database
+	env := append(pgEnv(s.pool, database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+restoreSession)
+	_, err := runTool(ctx, env, "pg_restore", "--no-password", "--dbname="+database,
+		"--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
+		"--use-list="+listPath, path)
+	return err
+}
+
 // restore replaces the site's database with the backup. Writes are fenced
 // off and everyone is signed out before the current site is backed up, so
 // nothing written after that backup is lost. pg_restore runs in one
@@ -459,6 +469,9 @@ func writeRestoreList(toc string) (string, error) {
 func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUID, force bool) (err error) {
 	s.restoring.Store(true)
 	defer s.restoring.Store(false)
+	if _, err := lock.conn.Exec(ctx, `DROP VIEW IF EXISTS `+restoreGuard); err != nil {
+		return err
+	}
 	ctx, stopWatching := lock.watch(ctx)
 	defer stopWatching()
 	if err := s.stage(ctx, id, "checking the backup", 5); err != nil {
@@ -567,10 +580,7 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	if err := content.MarkRestore(ctx, s.pool); err != nil {
 		return stageError{"could not prepare the restore; nothing was restored", err}
 	}
-	env := append(pgEnv(s.pool, s.pool.Config().ConnConfig.Database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+restoreSession)
-	if _, err := runTool(ctx, env, "pg_restore", "--no-password", "--dbname="+s.pool.Config().ConnConfig.Database,
-		"--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
-		"--use-list="+listPath, path); err != nil {
+	if err := s.replaceDatabase(ctx, path, listPath); err != nil {
 		// The marker stays: a nonzero exit does not prove the restore rolled
 		// back (the COMMIT acknowledgment can be lost), and the marker may
 		// predate this restore. The next purge resets the clock and clears

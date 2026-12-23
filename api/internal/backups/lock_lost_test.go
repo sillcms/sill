@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +19,6 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/auth"
-	"gocms/api/internal/db"
 	"gocms/api/internal/testdb"
 )
 
@@ -260,28 +260,68 @@ func TestRecoveryStopsARestoreStillRunning(t *testing.T) {
 	}
 }
 
-// The server that looked for abandoned runs loses the lock before it marks
-// them, and the next job starts.
-func TestRecoveryWithoutItsLockLeavesTheNextRunAlone(t *testing.T) {
+// The interrupted restore's server can start pg_restore just after recovery.
+func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	backup := backUp(t, s, pool)
+	interruptedRestore(t, s, pool)
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	written := testdb.User(t, pool, "editor")
+	_, path, err := s.fetch(t.Context(), backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	toc, err := runTool(t.Context(), os.Environ(), "pg_restore", "--list", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := writeRestoreList(toc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(list) }()
+	if err := s.replaceDatabase(t.Context(), path, list); err == nil {
+		t.Error("the old restore replaced the database after the site opened again")
+	}
+	userExists := func() (ok bool) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, written).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !userExists() {
+		t.Error("a user added after recovery is gone")
+	}
+
+	// A new restore still works, also from a backup made meanwhile.
+	backup = backUp(t, s, pool)
+	written = testdb.User(t, pool, "editor")
+	if _, err := runRestore(t, s, pool, backup); err != nil {
+		t.Fatal(err)
+	}
+	if userExists() {
+		t.Error("the new restore did not replace the database")
+	}
+}
+
+// The recovering server loses the lock while it marks an abandoned run failed.
+func TestRecoveryThatLosesItsLockMarksNothing(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	id := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind, status) VALUES ($1, 'manual', 'running')`, id); err != nil {
 		t.Fatal(err)
 	}
-	lost, err := pool.Acquire(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.CloseSession(lost)
-	if err := lost.Conn().Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.finishAbandoned(t.Context(), opsLock{lost}); err == nil {
+	endLockSessionWhen(t, pool, "backups", "NEW.status = 'failed'")
+	if err := s.Recover(t.Context()); err == nil {
 		t.Error("recovery went on without its lock")
 	}
 	var status string
 	if err := pool.QueryRow(t.Context(), `SELECT status FROM backups WHERE id = $1`, id).Scan(&status); err != nil || status != "running" {
-		t.Errorf("the next job's run = %q, err %v, want it still running", status, err)
+		t.Errorf("run = %q, err %v, want it still running", status, err)
 	}
 }
 

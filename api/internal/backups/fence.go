@@ -253,6 +253,13 @@ const unfinishedRestore = `fenced OR maintenance_before IS NOT NULL OR cardinali
 // site's database.
 const restoreSession = "cms-restore"
 
+// restoreGuard is a view on a table every restore replaces. pg_restore cannot
+// drop that table while the view is there, so its transaction fails: recovery
+// creates the view before the fence comes down, which stops an interrupted
+// restore that connects late, and only the next restore removes it. A backup
+// that holds the view restores without it, see skippedOnRestore.
+const restoreGuard = "restore_drills_guard"
+
 // KeepRecovering runs Recover every interval while a restore is unfinished or
 // a run is marked running, until ctx ends. report gets the error of each attempt that failed.
 func (s *Store) KeepRecovering(ctx context.Context, interval time.Duration, report func(error)) {
@@ -325,6 +332,9 @@ func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
 		if err := stopRestores(ctx, lock); err != nil {
 			return err
 		}
+		if _, err := lock.conn.Exec(ctx, `CREATE OR REPLACE VIEW `+restoreGuard+` AS SELECT 1 AS guard FROM site_settings`); err != nil {
+			return err
+		}
 	}
 	for _, id := range ids {
 		if err := s.liftFence(ctx, lock, id); err != nil {
@@ -346,7 +356,8 @@ func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
 
 // stopRestores ends the pg_restore of a restore that lost its lock and waits
 // until it is gone. Another server can still run it, and committed after the
-// fence is down it would overwrite new writes. The caller holds lock, so no
+// fence is down it would overwrite new writes. restoreGuard stops one that has
+// not connected yet. The caller holds lock, so no
 // restore that may go on is running.
 func stopRestores(ctx context.Context, lock opsLock) error {
 	for {

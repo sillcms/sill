@@ -22,6 +22,10 @@ import (
 func newTestStore(t *testing.T) (*Store, *pgxpool.Pool, *settings.Store) {
 	t.Helper()
 	pool := testdb.Open(t)
+	// testdb keeps views between tests.
+	if _, err := pool.Exec(t.Context(), `DROP VIEW IF EXISTS `+restoreGuard); err != nil {
+		t.Fatal(err)
+	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
 	if err != nil {
 		t.Fatal(err)

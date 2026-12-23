@@ -187,7 +187,12 @@ fi
 # first. The use-list filter keeps a hand-made dump from dropping that marker
 # or restoring an old one. Same statements as MarkRestore and FinishRestore in
 # api/internal/content/trash_purge.go.
+#
+# The view is what recovery from an interrupted restore in the admin leaves: it
+# stops pg_restore from replacing the table it reads.
 pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 \
+  -c "SET client_min_messages = warning" \
+  -c "DROP VIEW IF EXISTS restore_drills_guard" \
   -c "CREATE TABLE IF NOT EXISTS trash_restore_marker (one boolean PRIMARY KEY DEFAULT true CHECK (one), created_at timestamptz NOT NULL DEFAULT now())" \
   -c "INSERT INTO trash_restore_marker DEFAULT VALUES ON CONFLICT DO NOTHING"
 
