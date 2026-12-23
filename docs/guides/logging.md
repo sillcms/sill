@@ -51,6 +51,8 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `deploy.succeeded` / `deploy.failed` | info / error | A publish run finished |
 | `deploy.hook_succeeded` / `deploy.hook_failed` | info / error | A deploy hook delivery finished; the hook is named, never its URL |
 | `deploy.queue_failed` | error | The initial static build could not be queued |
+| `deploy.pending_queue_failed` | error | A retried publish succeeded, but the publish of the changes still waiting could not be queued |
+| `media.object_delete_retried` | warn | Deleted media files are still in storage because their delete ran out of attempts; they are being deleted again, and `count` says how many |
 | `cache.purge_listener_stopped` | error | The front door stopped hearing purges, so cached pages may go stale |
 | `cache.redirect_reload_failed` | warn | The redirect or site settings cache could not reload |
 | `redirects.hit_flush_failed` | warn | Redirect hit counts could not be written; they are kept for the next try |
