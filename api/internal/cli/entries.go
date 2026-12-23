@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -26,9 +27,9 @@ type entriesListOptions struct {
 }
 
 func parseEntriesListArgs(args []string, stderr io.Writer) (entriesListOptions, error) {
-	flags := newFlagSet("sill entries list", "usage: sill entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]", stderr)
+	flags := newFlagSet("sill entries list", "usage: sill entries list [--type <type>] [--lang <code>] [--status <status>] [--limit <n>]", stderr)
 	var opts entriesListOptions
-	flags.StringVar(&opts.typ, "type", "", "post or page")
+	flags.StringVar(&opts.typ, "type", "", "a declared content type, such as post or page")
 	flags.StringVar(&opts.lang, "lang", "", "language code")
 	flags.StringVar(&opts.status, "status", "", "draft, scheduled, published, private or trash")
 	flags.IntVar(&opts.limit, "limit", 0, "maximum entries, clamped to 100")
@@ -160,16 +161,26 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer pool.Close()
-	items, coverless, err := importEntries(ctx, store, file, false)
+	items, dropped, err := importEntries(ctx, store, file, false)
 	if err != nil {
 		return err
 	}
+	// ImportEntries names a lost link after the entry: "post/en/a fields.speaker".
+	links := slices.DeleteFunc(slices.Clone(dropped), func(d string) bool { return !strings.Contains(d, " ") })
+	coverless := slices.DeleteFunc(dropped, func(d string) bool { return strings.Contains(d, " ") })
 	if len(coverless) > 0 {
 		if err := writef(stderr, "%d entries imported without their cover image, which is not in this media library: %s\n",
 			len(coverless), strings.Join(coverless, ", ")); err != nil {
 			return fmt.Errorf("write output: %w", err)
 		}
 	}
+	if len(links) > 0 {
+		if err := writef(stderr, "%d custom field links left out, because this site does not have the file or entry: %s\n",
+			len(links), strings.Join(links, ", ")); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+	}
+
 	scheduled := 0
 	for _, item := range items {
 		if item.Status == "scheduled" {
@@ -207,11 +218,11 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			if dryRun {
 				return items, nil, nil
 			}
-			coverless, err := store.ImportEntries(ctx, items)
+			dropped, err := store.ImportEntries(ctx, items)
 			if err != nil {
 				return nil, nil, err
 			}
-			return items, coverless, nil
+			return items, dropped, nil
 		}
 		if readErr != nil {
 			return items, nil, fmt.Errorf("read import: %w", readErr)
@@ -241,11 +252,12 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 		PublishAt:    entry.PublishAt,
 		CoverMediaID: content.OptionalID{Set: true, ID: entry.CoverMediaID},
 		Excerpt:      &entry.Excerpt,
+		Fields:       entry.Fields,
 	}
 	if entry.TranslationGroup != uuid.Nil {
 		in.TranslationGroup = &entry.TranslationGroup
 	}
-	if err := in.Validate(); err != nil {
+	if err := in.ValidateFor(content.DeclaredModel()); err != nil {
 		return content.ImportEntry{}, err
 	}
 	status := entry.Status
@@ -263,5 +275,5 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 			return content.ImportEntry{}, errors.New("publish_at must be in the future when status is scheduled")
 		}
 	}
-	return content.ImportEntry{Input: in, Status: status, PublishedAt: entry.PublishedAt}, nil
+	return content.ImportEntry{Input: in, Status: status, PublishedAt: entry.PublishedAt, SourceID: entry.ID}, nil
 }

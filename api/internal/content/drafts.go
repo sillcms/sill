@@ -37,15 +37,17 @@ type draft struct {
 // GetForEdit returns an entry as the admin edits it: a published entry's
 // working draft, when there is one, overlaid on the entry.
 func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+	e, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
 		return getForEditTx(ctx, tx, id, "", "")
 	})
+	return s.show(e), err
 }
 
 // GetForEditTx is GetForEdit inside the caller's transaction, locking the
 // entry and its working draft.
 func (s *Store) GetForEditTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) {
-	return getForEditTx(ctx, tx, id, "FOR UPDATE", "FOR UPDATE")
+	e, err := getForEditTx(ctx, tx, id, "FOR UPDATE", "FOR UPDATE")
+	return s.show(e), err
 }
 
 func getForEditTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, entryLock, draftLock string) (Entry, error) {
@@ -60,7 +62,7 @@ func getForEditTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, entryLock, draft
 	return overlay(e, d), nil
 }
 
-const draftCols = `type, slug, lang, title, body, seo, cover_media_id, excerpt, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`
+const draftCols = `type, slug, lang, title, body, seo, cover_media_id, excerpt, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason, fields`
 
 func draftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock string) (draft, bool, error) {
 	return scanDraft(tx.QueryRow(ctx, `SELECT `+draftCols+` FROM entry_drafts WHERE entry_id = $1 `+lock, id))
@@ -72,7 +74,7 @@ func scanDraft(row pgx.Row) (draft, bool, error) {
 	d.in.CoverMediaID.Set = true
 	d.in.Excerpt = &excerpt
 	err := row.Scan(&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.in.CoverMediaID.ID, d.in.Excerpt,
-		&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason)
+		&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason, &d.in.fields)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, false, nil
 	}
@@ -87,9 +89,12 @@ func overlay(e Entry, d draft) Entry {
 		SEO:          e.SEO,
 		CoverMediaID: e.CoverMediaID,
 		Excerpt:      e.Excerpt,
+		typ:          e.Type,
+		fields:       e.fields,
 	}
 	e.Type, e.Slug, e.Lang, e.Title, e.Body, e.SEO = d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO
 	e.CoverMediaID, e.Excerpt = d.in.CoverMediaID.ID, *d.in.Excerpt
+	e.fields = d.in.fields
 	e.HasDraft = true
 	e.DraftUpdatedAt = &d.updatedAt
 	e.DraftPublishAt = d.publishAt
@@ -127,7 +132,7 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			return Entry{}, err
 		}
 		if in.TranslationStatus != "" {
-			if e, err := saveTranslationStatusTx(ctx, tx, before, in, editor, opts); !errors.Is(err, errChangesContent) {
+			if e, err := s.saveTranslationStatusTx(ctx, tx, before, in, editor, opts); !errors.Is(err, errChangesContent) {
 				return e, err
 			}
 		}
@@ -170,6 +175,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
+		if err := s.resolveFieldsTx(ctx, tx, &in, working.fieldsBase(in)); err != nil {
+			return Entry{}, err
+		}
 		// The author is not part of the draft: the public site does not show it.
 		if in.AuthorID != nil && !sameID(before.AuthorID, in.AuthorID) {
 			if _, err := tx.Exec(ctx, `UPDATE entries SET author_id = $2 WHERE id = $1`, id, *in.AuthorID); err != nil {
@@ -202,11 +210,11 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				return Entry{}, err
 			}
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt, fields)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12)
 			ON CONFLICT (entry_id) DO UPDATE SET type = EXCLUDED.type, slug = EXCLUDED.slug, lang = EXCLUDED.lang,
 				title = EXCLUDED.title, body = EXCLUDED.body, seo = EXCLUDED.seo,
-				cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt,
+				cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt, fields = EXCLUDED.fields,
 				updated_at = now(), updated_by = EXCLUDED.updated_by,
 				needs_review = entry_drafts.publish_at IS NOT NULL,
 				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NULL THEN NULL
@@ -214,7 +222,7 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 					ELSE 'the draft changed after it was scheduled' END
 			RETURNING updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID, in.CoverMediaID.ID, *in.Excerpt,
-			ErrApprovalRequired.Error()).Scan(
+			ErrApprovalRequired.Error(), in.fields).Scan(
 			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
 		}
@@ -305,10 +313,13 @@ func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 				return Entry{}, err
 			}
 		}
+		if err := s.resolveFieldsTx(ctx, tx, &d.in, before.draftBase(d.in)); err != nil {
+			return Entry{}, err
+		}
 		if err := s.saveRevisionTx(ctx, tx, before, d.in, u); err != nil {
 			return Entry{}, err
 		}
-		e, err := applyTx(ctx, tx, id, d.in)
+		e, err := s.applyTx(ctx, tx, id, d.in)
 		if err != nil {
 			return Entry{}, err
 		}
@@ -348,7 +359,7 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if err != nil {
 			return Entry{}, err
 		}
-		return e, publishEntryChangedTx(ctx, tx, e, u)
+		return s.show(e), publishEntryChangedTx(ctx, tx, e, u)
 	})
 }
 
@@ -366,18 +377,26 @@ func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *aut
 	if err := s.saveRevisionTx(ctx, tx, e, d.in, editor); err != nil {
 		return Entry{}, err
 	}
-	return applyTx(ctx, tx, e.ID, d.in)
+	return s.applyTx(ctx, tx, e.ID, d.in)
 }
 
 func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, error) {
 	return scanDraft(tx.QueryRow(ctx, `DELETE FROM entry_drafts WHERE entry_id = $1 RETURNING `+draftCols, id))
 }
 
-func applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {
+// draftBase is where publishing the working draft or pin in starts for e's
+// custom fields: the values in holds already.
+func (e Entry) draftBase(in Input) fieldsBase {
+	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: in.fields}
+}
+
+func (s *Store) applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {
+	text, adminText := s.fieldsText(in.Type, in.fields)
 	return ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
-		body = $6, seo = $7, cover_media_id = $8, excerpt = $9, version = version + 1, updated_at = now()
+		body = $6, seo = $7, cover_media_id = $8, excerpt = $9, fields = $10, fields_text = $11, fields_admin_text = $12,
+		version = version + 1, updated_at = now()
 		WHERE id = $1 RETURNING `+EntryCols,
-		id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt))
+		id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt, in.fields, text, adminText))
 }
 
 // draftFlags marks the entries in list that have a working draft.

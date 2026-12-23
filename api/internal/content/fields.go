@@ -1,0 +1,695 @@
+package content
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/model"
+	"gocms/api/internal/model/types"
+)
+
+// MaxFieldsBytes is the most an entry's custom fields may take together,
+// counted as StoredSize does.
+const MaxFieldsBytes = 256 << 10
+
+// DeclaredModel is the model of the types package. A wrong declaration fails
+// that package's own test and stops the server before any store exists.
+var DeclaredModel = sync.OnceValue(func() *model.Model {
+	m, err := model.New(types.All()...)
+	if err != nil {
+		panic(err)
+	}
+	return m
+})
+
+// WithModel replaces the declared content model the store checks entries
+// against.
+func (s *Store) WithModel(m *model.Model) *Store {
+	s.model = m
+	return s
+}
+
+// StoredFields is e's custom field values as they are stored, including values
+// of fields the model no longer declares. Clients get Fields instead.
+func (e Entry) StoredFields() json.RawMessage { return e.fields }
+
+// WithStoredFields is e with the custom fields another version of it stored,
+// as StoredFields returned them.
+func (s *Store) WithStoredFields(e Entry, stored json.RawMessage) Entry {
+	e.fields = stored
+	return s.show(e)
+}
+
+// show sets the custom fields a client may see on an entry the store read.
+func (s *Store) show(e Entry) Entry {
+	e.Fields, e.openFields = s.visibleFields(e.Type, e.fields)
+	if e.Live != nil {
+		live := *e.Live
+		live.Fields, live.openFields = s.visibleFields(live.typ, live.fields)
+		e.Live = &live
+	}
+	return e
+}
+
+func (s *Store) showAll(list []Entry) []Entry {
+	for i := range list {
+		list[i] = s.show(list[i])
+	}
+	return list
+}
+
+// visibleFields is what stored values show, and the same without admin-only
+// fields.
+func (s *Store) visibleFields(typ string, stored json.RawMessage) (all, open json.RawMessage) {
+	all = s.projectFields(typ, stored, model.TypeDef.Visible)
+	return all, s.projectFields(typ, all, model.TypeDef.WithoutAdminOnly)
+}
+
+func (s *Store) projectFields(typ string, raw json.RawMessage, project func(model.TypeDef, model.Values) model.Values) json.RawMessage {
+	t, _ := s.model.Type(typ)
+	values, err := model.ParseValues(raw)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	out, err := project(t, values).JSON()
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return out
+}
+
+// ForReader is e as u may see it. A write answers with the entry it changed,
+// so a token that may write but not read entries gets no admin-only field.
+func (e Entry) ForReader(u *auth.User) Entry {
+	if u.Has(auth.CapEntriesRead) {
+		return e
+	}
+	e.Fields = e.openFields
+	if e.Live != nil {
+		live := *e.Live
+		live.Fields = live.openFields
+		e.Live = &live
+	}
+	return e
+}
+
+// MediaFieldIDs returns the media items e's custom fields name.
+func (s *Store) MediaFieldIDs(e Entry) []uuid.UUID {
+	t, _ := s.model.Type(e.Type)
+	values, err := model.ParseValues(e.fields)
+	if err != nil {
+		return nil
+	}
+	var ids []uuid.UUID
+	for _, f := range t.Fields {
+		if f.Kind == model.KindMedia {
+			ids = append(ids, f.IDs(values)...)
+		}
+	}
+	return ids
+}
+
+// ValidateFor is Validate plus the content model: the type is declared, the
+// custom fields are ones it takes, and a new entry with them lacks no required
+// one. It cannot see the database, so it does not check that a linked file or
+// entry exists.
+func (in *Input) ValidateFor(m *model.Model) error {
+	if err := in.validate(); err != nil {
+		return err
+	}
+	t, changes, err := in.checkFields(m)
+	if err != nil {
+		return err
+	}
+	_, err = t.Resolve(t.Merge(nil, changes))
+	return fieldError(err)
+}
+
+// validate is Input.validate plus the type and the values the caller sent.
+func (s *Store) validate(in *Input) error {
+	if err := in.validate(); err != nil {
+		return err
+	}
+	_, _, err := in.checkFields(s.model)
+	return err
+}
+
+func checkType(m *model.Model, typ string) (model.TypeDef, error) {
+	t, ok := m.Type(typ)
+	if !ok {
+		return t, ValidationError{Msg: "type must be one of " + strings.Join(m.TypeKeys(), ", "), Field: "type"}
+	}
+	return t, nil
+}
+
+func (in *Input) checkFields(m *model.Model) (model.TypeDef, model.Values, error) {
+	t, err := checkType(m, in.Type)
+	if err != nil {
+		return t, nil, err
+	}
+	if StoredSize(in.Fields) > MaxFieldsBytes {
+		return t, nil, fieldsTooLarge()
+	}
+	values, err := model.ParseValues(in.Fields)
+	if err != nil {
+		return t, nil, ValidationError{Msg: "fields must be an object", Field: "fields"}
+	}
+	changes, err := t.Check(values)
+	return t, changes, fieldError(err)
+}
+
+func fieldsTooLarge() error {
+	return ValidationError{Msg: fmt.Sprintf("fields are too large: at most %d KiB together", MaxFieldsBytes>>10), Field: "fields"}
+}
+
+func fieldError(err error) error {
+	if ve, ok := errors.AsType[model.ValueError](err); ok {
+		return ValidationError{Msg: ve.Msg, Field: "fields." + ve.Key}
+	}
+	return err
+}
+
+func refuseField(f model.FieldDef, problem string) error {
+	return ValidationError{Msg: f.Label + " " + problem, Field: "fields." + f.Key}
+}
+
+// fieldsBase is what a save's custom fields start from: the values stored
+// until now, and the entry they belong to. id is nil for a new entry.
+type fieldsBase struct {
+	id     uuid.UUID
+	group  uuid.UUID
+	stored json.RawMessage
+	// restore takes the shared fields of a translation from its source
+	// instead of refusing other values.
+	restore bool
+	// imported leaves the shared fields to followSourcesTx and the links to
+	// importLinksTx: the source or a linked entry may come later in the import.
+	imported bool
+}
+
+// resolveFieldsTx works out the custom fields a save stores, from the values
+// the entry has and the ones in brings, and refuses a result the model does
+// not allow. Every write of an entry's fields goes through it, except taking
+// an entry off the public site, which must always work.
+func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base fieldsBase) error {
+	t, changes, err := in.checkFields(s.model)
+	if err != nil {
+		return err
+	}
+	stored, err := model.ParseValues(base.stored)
+	if err != nil {
+		return fmt.Errorf("decode stored fields: %w", err)
+	}
+	if len(t.Fields) == 0 {
+		in.fields, err = stored.JSON()
+		return err
+	}
+	merged := t.Merge(stored, changes)
+	if len(t.Shared()) > 0 && !base.imported {
+		source, ok, err := sharedSourceTx(ctx, tx, base, t.Key)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if !base.restore {
+				if err := checkShared(t, changes, stored, source); err != nil {
+					return err
+				}
+			}
+			merged = t.WithShared(merged, source)
+		}
+	}
+	values, err := t.Resolve(merged)
+	if err != nil {
+		return fieldError(err)
+	}
+	if !base.imported {
+		if err := s.checkLinksTx(ctx, tx, t, values); err != nil {
+			return err
+		}
+	}
+	for _, f := range t.Fields {
+		if err := checkUniqueTx(ctx, tx, t.Key, f, values, in.Lang, base.id); err != nil {
+			return err
+		}
+	}
+	if in.fields, err = values.JSON(); err != nil {
+		return err
+	}
+	if StoredSize(in.fields) > MaxFieldsBytes {
+		return fieldsTooLarge()
+	}
+	return nil
+}
+
+// sharedSourceTx returns the live values of the entry that the shared fields
+// of its translations follow: the group's default-language entry, or its oldest
+// when there is none. It reports false when that is the entry in base itself.
+// For a new entry it locks the source, so a change to the shared values either
+// is seen here or waits and then reaches the new entry.
+func sharedSourceTx(ctx context.Context, tx pgx.Tx, base fieldsBase, typ string) (model.Values, bool, error) {
+	lock := ""
+	if base.id == uuid.Nil {
+		lock = " FOR SHARE"
+	}
+	var id uuid.UUID
+	var raw json.RawMessage
+	err := tx.QueryRow(ctx, `SELECT id, fields FROM entries WHERE translation_group = $1 AND type = $2
+		AND (status <> 'trash' OR id = $3)
+		ORDER BY lang = (SELECT code FROM languages WHERE is_default) DESC, created_at, id LIMIT 1`+lock,
+		base.group, typ, base.id).Scan(&id, &raw)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && id == base.id {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	values, err := model.ParseValues(raw)
+	return values, err == nil, err
+}
+
+// checkShared refuses a new value for a shared field on a translation. The
+// value it already shows is fine even when the source has another by now: the
+// client only sent back what it read.
+func checkShared(t model.TypeDef, changes, stored, source model.Values) error {
+	want, had := t.Visible(source), t.Visible(stored)
+	for _, f := range t.Shared() {
+		change, ok := changes[f.Key]
+		if ok && !sameValue(change, want[f.Key]) && !sameValue(change, had[f.Key]) {
+			return refuseField(f, "is the same in every language; change it on the entry this one translates")
+		}
+	}
+	return nil
+}
+
+func sameValue(a, b json.RawMessage) bool {
+	empty := func(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
+	if empty(a) || empty(b) {
+		return empty(a) && empty(b)
+	}
+	return jsonEqual(a, b)
+}
+
+// checkLinksTx refuses a media field that does not name a live file of an
+// allowed type, and a reference to an entry of another type or to none.
+func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, values model.Values) error {
+	for _, f := range t.Fields {
+		ids := f.IDs(values)
+		if len(ids) == 0 {
+			continue
+		}
+		switch f.Kind {
+		case model.KindMedia:
+			found, err := liveMediaTx(ctx, tx, ids)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				mime, ok := found[id]
+				if !ok {
+					return refuseField(f, "must be a file in the media library")
+				}
+				if !allowedMIME(f.AllowedMIMETypes, mime) {
+					return refuseField(f, "must be a file of type "+strings.Join(f.AllowedMIMETypes, " or "))
+				}
+			}
+		case model.KindReference:
+			found, err := entriesOfTypeTx(ctx, tx, ids, f.TargetType)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(ids, func(id uuid.UUID) bool { return !found[id] }) {
+				target, _ := s.model.Type(f.TargetType)
+				return refuseField(f, "must link to an existing "+target.Singular)
+			}
+		}
+	}
+	return nil
+}
+
+func liveMediaTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id, mime FROM media WHERE id = ANY($1) AND status = 'live'`, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]string, len(ids))
+	var id uuid.UUID
+	var mime string
+	_, err = pgx.ForEachRow(rows, []any{&id, &mime}, func() error {
+		out[id] = mime
+		return nil
+	})
+	return out, err
+}
+
+func entriesOfTypeTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, typ string) (map[uuid.UUID]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT id FROM entries WHERE id = ANY($1) AND type = $2`, ids, typ)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]bool, len(ids))
+	var id uuid.UUID
+	_, err = pgx.ForEachRow(rows, []any{&id}, func() error {
+		out[id] = true
+		return nil
+	})
+	return out, err
+}
+
+func allowedMIME(allowed []string, mime string) bool {
+	return len(allowed) == 0 || slices.ContainsFunc(allowed, func(a string) bool {
+		family, any := strings.CutSuffix(a, "*")
+		return a == mime || any && strings.HasPrefix(mime, family)
+	})
+}
+
+// checkUniqueTx refuses a unique field's value that another entry of the type
+// has in the same language, live or in its working draft. The lock is held
+// until tx ends, so of two saves that race for one value the second sees the
+// first.
+func checkUniqueTx(ctx context.Context, tx pgx.Tx, typ string, f model.FieldDef, values model.Values, lang string, id uuid.UUID) error {
+	if !f.Unique || !values.Has(f.Key) {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"entry-field:"+typ+":"+lang+":"+f.Key); err != nil {
+		return err
+	}
+	var taken bool
+	// @> can use the index on entries.fields; for a list it also matches a
+	// longer one, so the equality decides.
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries WHERE id <> $1 AND type = $2 AND lang = $3
+			AND fields @> jsonb_build_object($4::text, $5::jsonb) AND fields -> $4 = $5::jsonb)
+		OR EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id <> $1 AND type = $2 AND lang = $3
+			AND fields -> $4 = $5::jsonb)`, id, typ, lang, f.Key, values[f.Key]).Scan(&taken)
+	if err != nil {
+		return err
+	}
+	if taken {
+		return refuseField(f, "is already used by another entry in this language")
+	}
+	return nil
+}
+
+// fieldsText is the searchable text of stored custom fields.
+func (s *Store) fieldsText(typ string, stored json.RawMessage) (public, adminOnly string) {
+	t, _ := s.model.Type(typ)
+	values, err := model.ParseValues(stored)
+	if err != nil {
+		return "", ""
+	}
+	return t.SearchText(values)
+}
+
+// fieldsEqual compares two stored fields objects.
+func fieldsEqual(a, b json.RawMessage) bool {
+	empty := func(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "{}" }
+	return empty(a) && empty(b) || jsonEqual(a, b)
+}
+
+// changesFields reports whether a save of in would change a custom field that
+// e shows.
+func (s *Store) changesFields(in Input, e Entry) bool {
+	t, changes, err := in.checkFields(s.model)
+	if err != nil {
+		return true
+	}
+	stored, err := model.ParseValues(e.fields)
+	if err != nil {
+		return true
+	}
+	shown := t.Visible(stored)
+	for key, change := range changes {
+		if !sameValue(change, shown[key]) {
+			return true
+		}
+	}
+	return false
+}
+
+// translatableFieldsChanged reports a change to a custom field that each
+// language has its own value for.
+func (s *Store) translatableFieldsChanged(before, after Entry) bool {
+	return !fieldsEqual(s.projectFields(before.Type, before.fields, model.TypeDef.Translatable),
+		s.projectFields(after.Type, after.fields, model.TypeDef.Translatable))
+}
+
+// shareFieldsTx copies the shared fields of source, which editor just changed,
+// to its translations and their working drafts, and returns the live ones that
+// changed. A caller holds the whole group locked. Until source is live itself,
+// changing it must not change a translation that is live or goes live later
+// for someone who may not publish that translation, or past the approval the
+// site requires.
+func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, editor *auth.User) ([]Entry, error) {
+	t, _ := s.model.Type(source.Type)
+	if len(t.Shared()) == 0 {
+		return nil, nil
+	}
+	if _, follows, err := sharedSourceTx(ctx, tx, fieldsBase{id: source.ID, group: source.TranslationGroup}, t.Key); err != nil || follows {
+		return nil, err
+	}
+	values, err := model.ParseValues(source.fields)
+	if err != nil {
+		return nil, err
+	}
+	var gated bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT require_approval FROM site_settings), false)`).Scan(&gated); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT e.id, e.status = 'published' OR `+goesLiveLaterSQL+` FROM entries e
+		WHERE e.translation_group = $1 AND e.id <> $2 AND e.type = $3 ORDER BY e.id`, source.TranslationGroup, source.ID, source.Type)
+	if err != nil {
+		return nil, err
+	}
+	type translation struct {
+		ID     uuid.UUID
+		Public bool
+	}
+	translations, err := pgx.CollectRows(rows, pgx.RowToStructByPos[translation])
+	if err != nil {
+		return nil, err
+	}
+	isLive := source.Status == "published"
+	var live []Entry
+	for _, tr := range translations {
+		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, tr.ID))
+		if err != nil {
+			return nil, err
+		}
+		changed, rowFields, draftFields, err := sharedChangesTx(ctx, tx, t, before, values)
+		if err != nil {
+			return nil, err
+		}
+		if len(changed) == 0 {
+			continue
+		}
+		if tr.Public && !isLive {
+			if editor != nil && !auth.CanPublishEntry(editor, before.AuthorID) {
+				return nil, refuseField(changed[0], "also shows on a translation that is live or scheduled, so only someone who may publish that translation can change it")
+			}
+			if gated {
+				return nil, refuseField(changed[0], "also shows on a translation that is live or scheduled; the site requires approval, so publish this entry first and change it there")
+			}
+		}
+		for _, f := range changed {
+			for _, raw := range []json.RawMessage{rowFields, draftFields} {
+				v, err := model.ParseValues(raw)
+				if err != nil {
+					return nil, err
+				}
+				if err := checkUniqueTx(ctx, tx, t.Key, f, v, before.Lang, before.ID); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if draftFields != nil {
+			if _, err := tx.Exec(ctx, `UPDATE entry_drafts SET fields = $2 WHERE entry_id = $1`, before.ID, draftFields); err != nil {
+				return nil, err
+			}
+		}
+		text, adminText := s.fieldsText(before.Type, rowFields)
+		after, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET fields = $2, fields_text = $3, fields_admin_text = $4,
+			version = version + 1, updated_at = now() WHERE id = $1 RETURNING `+EntryCols, before.ID, rowFields, text, adminText))
+		if err != nil {
+			return nil, err
+		}
+		if isLive || !gated {
+			if err := keepScheduleTx(ctx, tx, before.ID); err != nil {
+				return nil, err
+			}
+		}
+		if err := publishEntryChangedTx(ctx, tx, after, editor); err != nil {
+			return nil, err
+		}
+		if after.Status == "published" && !fieldsEqual(before.fields, after.fields) {
+			live = append(live, after)
+		}
+	}
+	return live, nil
+}
+
+// sharedChangesTx works out what the shared values of source change on the
+// translation e: the fields, the row's new values, and its working draft's when
+// it has one.
+func sharedChangesTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, e Entry, source model.Values) (changed []model.FieldDef, row, inDraft json.RawMessage, err error) {
+	follow := func(raw json.RawMessage) (json.RawMessage, error) {
+		stored, err := model.ParseValues(raw)
+		if err != nil {
+			return nil, err
+		}
+		values := t.WithShared(stored, source)
+		before, after := t.Visible(stored), t.Visible(values)
+		for _, f := range t.Shared() {
+			if !sameValue(before[f.Key], after[f.Key]) && !slices.ContainsFunc(changed, func(c model.FieldDef) bool { return c.Key == f.Key }) {
+				changed = append(changed, f)
+			}
+		}
+		return values.JSON()
+	}
+	if row, err = follow(e.fields); err != nil {
+		return nil, nil, nil, err
+	}
+	d, ok, err := draftTx(ctx, tx, e.ID, "FOR UPDATE")
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if ok && d.in.Type == t.Key {
+		inDraft, err = follow(d.in.fields)
+	}
+	return changed, row, inDraft, err
+}
+
+// restoredFields is a revision's custom fields as a save that brings them all
+// back: a field the revision has no value for is cleared. A required one is
+// left alone instead, since the revision can only lack it because it is older
+// than the field.
+func restoredFields(t model.TypeDef, stored json.RawMessage) (json.RawMessage, error) {
+	values, err := model.ParseValues(stored)
+	if err != nil {
+		return nil, fmt.Errorf("decode revision fields: %w", err)
+	}
+	visible := t.Visible(values)
+	for _, f := range t.Fields {
+		if !visible.Has(f.Key) {
+			if f.Required {
+				delete(visible, f.Key)
+			} else {
+				visible[f.Key] = json.RawMessage("null")
+			}
+		}
+	}
+	return visible.JSON()
+}
+
+// importLinksTx prepares an imported entry's links for this site. A reference
+// to an entry in the same import follows it to its new id. A file or entry this
+// site does not have is left out and named in dropped, unless the field is
+// required; the import is then refused by the checks that follow.
+func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, imported map[uuid.UUID]importedEntry) (dropped []string, err error) {
+	t, changes, err := in.checkFields(s.model)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range t.Fields {
+		ids := f.IDs(changes)
+		if len(ids) == 0 {
+			continue
+		}
+		kept := make([]string, 0, len(ids))
+		var known func(id uuid.UUID) (uuid.UUID, bool)
+		if f.Kind == model.KindMedia {
+			found, err := liveMediaTx(ctx, tx, ids)
+			if err != nil {
+				return nil, err
+			}
+			known = func(id uuid.UUID) (uuid.UUID, bool) { _, ok := found[id]; return id, ok }
+		} else if f.Kind == model.KindReference {
+			found, err := entriesOfTypeTx(ctx, tx, ids, f.TargetType)
+			if err != nil {
+				return nil, err
+			}
+			known = func(id uuid.UUID) (uuid.UUID, bool) {
+				if e, ok := imported[id]; ok {
+					return e.id, e.typ == f.TargetType
+				}
+				return id, found[id]
+			}
+		} else {
+			continue
+		}
+		for _, id := range ids {
+			if to, ok := known(id); ok {
+				kept = append(kept, to.String())
+			}
+		}
+		if len(kept) < len(ids) && f.Required && len(kept) == 0 {
+			return nil, refuseField(f, "is required, but this site does not have the file or entry it names")
+		}
+		if len(kept) < len(ids) {
+			dropped = append(dropped, f.Key)
+		}
+		var value any = kept
+		switch {
+		case len(kept) == 0:
+			value = nil
+		case !f.Multiple:
+			value = kept[0]
+		}
+		if changes[f.Key], err = json.Marshal(value); err != nil {
+			return nil, err
+		}
+	}
+	in.Fields, err = changes.JSON()
+	return dropped, err
+}
+
+// importedEntry is the new id and the type of an entry an import creates.
+type importedEntry struct {
+	id  uuid.UUID
+	typ string
+}
+
+// followSourcesTx gives each imported translation the shared values of its
+// group's source, which a group that was partly on the site already can have
+// different.
+func (s *Store) followSourcesTx(ctx context.Context, tx pgx.Tx, entries []Entry) error {
+	for _, e := range entries {
+		t, _ := s.model.Type(e.Type)
+		if len(t.Shared()) == 0 {
+			continue
+		}
+		source, ok, err := sharedSourceTx(ctx, tx, fieldsBase{id: e.ID, group: e.TranslationGroup}, e.Type)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		stored, err := model.ParseValues(e.fields)
+		if err != nil {
+			return err
+		}
+		raw, err := t.WithShared(stored, source).JSON()
+		if err != nil {
+			return err
+		}
+		if fieldsEqual(raw, e.fields) {
+			continue
+		}
+		text, adminText := s.fieldsText(e.Type, raw)
+		if _, err := tx.Exec(ctx, `UPDATE entries SET fields = $2, fields_text = $3, fields_admin_text = $4 WHERE id = $1`,
+			e.ID, raw, text, adminText); err != nil {
+			return err
+		}
+	}
+	return nil
+}

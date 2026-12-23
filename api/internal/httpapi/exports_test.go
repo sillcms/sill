@@ -109,7 +109,7 @@ func TestExportRunLifecycle(t *testing.T) {
 
 	for _, tc := range []struct{ body, want string }{
 		{`{"format":"csv"}`, "format must be json or wxr"},
-		{`{"format":"json","types":["product"]}`, "types must be post or page"},
+		{`{"format":"json","types":["product"]}`, "types must be one of post, page"},
 		{`{"format":"json","langs":["xx"]}`, "langs must list known languages"},
 		{`{"format":"json","types":["page"],"langs":["sv"]}`, "nothing to export"},
 	} {

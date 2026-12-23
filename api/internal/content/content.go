@@ -1,4 +1,5 @@
-// Package content stores entries (posts and pages) and their translations.
+// Package content stores entries of the declared content types and their
+// translations.
 package content
 
 import (
@@ -20,6 +21,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -77,8 +79,11 @@ type Entry struct {
 	SEO               json.RawMessage `json:"seo"`
 	CoverMediaID      *uuid.UUID      `json:"cover_media_id,omitempty"`
 	Excerpt           string          `json:"excerpt"`
-	PublishedAt       *time.Time      `json:"published_at,omitempty"`
-	PublishAt         *time.Time      `json:"publish_at,omitempty"`
+	// Fields holds the custom fields the entry's type declares, by key. It is
+	// set on admin reads and exports only.
+	Fields      json.RawMessage `json:"fields,omitempty"`
+	PublishedAt *time.Time      `json:"published_at,omitempty"`
+	PublishAt   *time.Time      `json:"publish_at,omitempty"`
 	// TrashedAt is when the entry went into the trash, and PurgeAt when the
 	// trash purge deletes it for good; both are nil outside the trash.
 	TrashedAt *time.Time `json:"trashed_at,omitempty"`
@@ -144,6 +149,10 @@ type Entry struct {
 	// "new" for a scheduled entry, "change" for a live entry whose working
 	// draft is scheduled.
 	ScheduledKind string `json:"scheduled_kind,omitempty"`
+	// fields is what the row stores. It stays unexported so that no response
+	// carries a field the model no longer declares; see StoredFields.
+	// openFields is Fields without the admin-only ones; see ForReader.
+	fields, openFields json.RawMessage
 }
 
 // EntryLive holds the published content fields a working draft replaces, so
@@ -155,7 +164,11 @@ type EntryLive struct {
 	SEO          json.RawMessage `json:"seo"`
 	CoverMediaID *uuid.UUID      `json:"cover_media_id,omitempty"`
 	Excerpt      string          `json:"excerpt"`
+	Fields       json.RawMessage `json:"fields,omitempty"`
 	Cover        *Cover          `json:"cover,omitempty"`
+
+	typ                string
+	fields, openFields json.RawMessage
 }
 
 // Cover is the media item an entry uses as its cover image.
@@ -219,6 +232,13 @@ type Input struct {
 	// RevisionNote says what this save changed. A save without one clears the
 	// note the previous save left; an autosave keeps it.
 	RevisionNote *string `json:"revision_note,omitempty"`
+	// Fields holds custom fields by key. A field left out keeps its stored
+	// value, or takes its default when it has none, and null clears it.
+	Fields json.RawMessage `json:"fields,omitempty"`
+	// fields is what resolveFieldsTx made of Fields, as the row stores it, and
+	// restore is set by RestoreRevision; see fieldsBase.
+	fields  json.RawMessage
+	restore bool
 }
 
 // OptionalID is a JSON uuid field that tells an omitted value from null: Set
@@ -259,10 +279,11 @@ type Store struct {
 	pool   *pgxpool.Pool
 	notify deploy.PublicChangeNotifier
 	events EntryEventNotifier
+	model  *model.Model
 }
 
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
-	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
+	return &Store{pool: pool, notify: deploy.RequireNotifier(notify), model: DeclaredModel()}
 }
 
 // WithEntryEvents makes the store report public entry changes to n.
@@ -293,13 +314,13 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 // EntryCols lists the entries columns ScanEntry reads, in order. They are
 // unqualified, so a query using them must have entries as its only source of
 // these column names.
-const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, trashed_at`
+const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, trashed_at, fields`
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
 	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -364,7 +385,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.Cover, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields, &e.Cover, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -504,9 +525,12 @@ const MaxListQuery = 200
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
+	if f.Type != "" {
+		if _, err := checkType(s.model, f.Type); err != nil {
+			return err
+		}
+	}
 	switch {
-	case f.Type != "" && f.Type != "post" && f.Type != "page":
-		return ValidationError{Msg: "type must be post or page", Field: "type"}
 	case f.Status != "" && !ValidStatus(f.Status):
 		return ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	case utf8.RuneCountInString(f.Q) > MaxListQuery:
@@ -573,7 +597,8 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
-	return ScanEntry(s.pool.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
+	e, err := ScanEntry(s.pool.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
+	return s.show(e), err
 }
 
 func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry, error) {
@@ -582,7 +607,7 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 
 // create is Create with after, when set, run in the insert's transaction.
 func (s *Store) create(ctx context.Context, in Input, author *auth.User, after func(tx pgx.Tx, e Entry) error) (Entry, error) {
-	if err := in.validate(); err != nil {
+	if err := s.validate(&in); err != nil {
 		return Entry{}, err
 	}
 	if author == nil {
@@ -624,14 +649,18 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
+		if err := s.resolveFieldsTx(ctx, tx, &in, fieldsBase{group: group}); err != nil {
+			return Entry{}, err
+		}
+		text, adminText := s.fieldsText(in.Type, in.fields)
 		id, err := db.NewID()
 		if err != nil {
 			return Entry{}, err
 		}
-		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING `+EntryCols,
+		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, created_by, fields, fields_text, fields_admin_text)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING `+EntryCols,
 			id, in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
-			in.CoverMediaID.ID, *in.Excerpt, author.ID))
+			in.CoverMediaID.ID, *in.Excerpt, author.ID, in.fields, text, adminText))
 		if err != nil {
 			return e, mapErr(err)
 		}
@@ -682,7 +711,7 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 }
 
 func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
-	if err := in.validate(); err != nil {
+	if err := s.validate(&in); err != nil {
 		return Entry{}, err
 	}
 	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
@@ -714,6 +743,10 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
+		if err := s.resolveFieldsTx(ctx, tx, &in, before.fieldsBase(in)); err != nil {
+			return Entry{}, err
+		}
+		text, adminText := s.fieldsText(in.Type, in.fields)
 		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
 			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
@@ -724,10 +757,11 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			cover_media_id = $11, excerpt = $12, author_id = coalesce($13, author_id),
 			scheduled_by = CASE WHEN status = 'scheduled' AND $8::timestamptz IS DISTINCT FROM publish_at
 				AND $8::timestamptz IS NOT NULL THEN $14 ELSE scheduled_by END,
+			fields = $15, fields_text = $16, fields_admin_text = $17,
 			version = version + 1, updated_at = now()
 			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion, in.TranslationStatus,
-			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor)))
+			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor), in.fields, text, adminText))
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
 		}
@@ -929,20 +963,27 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 			return Entry{}, fmt.Errorf("queue publish: %w", err)
 		}
 	}
-	if result.event != "" && s.events != nil {
-		if err := s.events.EntryEventTx(ctx, tx, result.event, result.entry); err != nil {
-			return Entry{}, fmt.Errorf("queue webhooks: %w", err)
+	if s.events != nil {
+		for _, ev := range result.events {
+			if err := s.events.EntryEventTx(ctx, tx, ev.name, ev.entry); err != nil {
+				return Entry{}, fmt.Errorf("queue webhooks: %w", err)
+			}
 		}
 	}
-	return result.entry, nil
+	return s.show(result.entry), nil
 }
 
 type writeResult struct {
-	entry Entry
-	tags  []string
-	event string
+	entry  Entry
+	tags   []string
+	events []entryEvent
 	// change names the write for the deploy history.
 	change deploy.Change
+}
+
+type entryEvent struct {
+	name  string
+	entry Entry
 }
 
 // writeLockedResultTx runs a locked entry write and returns the public effect
@@ -968,7 +1009,7 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 	if err != nil {
 		return writeResult{}, mapErr(err)
 	}
-	if listContentChanged(before, e) {
+	if contentChanged(before, e) || s.translatableFieldsChanged(before, e) {
 		if err := markTranslationsOutdatedTx(ctx, tx, before, editor); err != nil {
 			return writeResult{}, fmt.Errorf("mark translations outdated: %w", err)
 		}
@@ -988,6 +1029,12 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 		newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
 		if err := redirects.RecordEntryMoveTx(ctx, tx, id, oldRef, newRef, manageRedirects); err != nil {
 			return writeResult{}, fmt.Errorf("record entry redirect: %w", err)
+		}
+	}
+	var shared []Entry
+	if !deleted && !fieldsEqual(before.fields, e.fields) {
+		if shared, err = s.shareFieldsTx(ctx, tx, e, editor); err != nil {
+			return writeResult{}, err
 		}
 	}
 	var tags []string
@@ -1016,7 +1063,21 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 	if err := publishEntryChangedTx(ctx, tx, emit, editor); err != nil {
 		return writeResult{}, err
 	}
-	return writeResult{entry: e, tags: tags, event: EntryEventFor(before, e, deleted), change: publishChange(before, e, deleted, editor)}, nil
+	result := writeResult{entry: e, change: publishChange(before, e, deleted, editor)}
+	if name := EntryEventFor(before, e, deleted); name != "" {
+		result.events = append(result.events, entryEvent{name: name, entry: e})
+	}
+	for _, t := range shared {
+		sharedTags, err := entryTermTagsTx(ctx, tx, t.ID)
+		if err != nil {
+			return writeResult{}, err
+		}
+		tags = append(tags, "entry:"+t.ID.String(), "group:"+t.TranslationGroup.String(), "list:"+t.Type+":"+t.Lang)
+		tags = append(tags, sharedTags...)
+		result.events = append(result.events, entryEvent{name: EventUpdated, entry: t})
+	}
+	result.tags = tags
+	return result, nil
 }
 
 // publishChange names the entry and what happened to it, for the deploy
@@ -1029,6 +1090,9 @@ func publishChange(before, after Entry, deleted bool, editor *auth.User) deploy.
 	switch {
 	case deleted:
 		c.Summary = fmt.Sprintf("Deleted '%s'", before.Title)
+	case before.Status != "published" && after.Status != "published":
+		// Only its translations are live: it changed a field they share.
+		c.Summary = fmt.Sprintf("Updated '%s'", after.Title)
 	case before.Status != "published":
 		c.Summary = fmt.Sprintf("Published '%s'", after.Title)
 	case after.Status != "published":
@@ -1122,6 +1186,11 @@ func navigationChanged(before, after Entry, deleted bool) bool {
 }
 
 func listContentChanged(before, after Entry) bool {
+	return contentChanged(before, after) || !fieldsEqual(before.fields, after.fields)
+}
+
+// contentChanged reports a change to what every entry has, whatever its type.
+func contentChanged(before, after Entry) bool {
 	return before.Title != after.Title || !bytes.Equal(before.Body, after.Body) || !bytes.Equal(before.SEO, after.SEO) ||
 		before.Excerpt != after.Excerpt || !sameID(before.CoverMediaID, after.CoverMediaID)
 }
@@ -1153,15 +1222,16 @@ func checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// Validate checks the input and fills empty Body and SEO with their defaults.
+// Validate checks what does not depend on the content model, and fills empty
+// Body and SEO with their defaults. See ValidateFor.
 func (in *Input) Validate() error {
 	return in.validate()
 }
 
 func (in *Input) validate() error {
 	switch {
-	case in.Type != "post" && in.Type != "page":
-		return ValidationError{Msg: "type must be post or page", Field: "type"}
+	case in.Type == "":
+		return ValidationError{Msg: "type is required", Field: "type"}
 	case !slugRe.MatchString(in.Slug) || len(in.Slug) > 200:
 		return ValidationError{Msg: "slug must be lowercase letters, digits and single dashes", Field: "slug"}
 	case in.Lang == "":
@@ -1298,6 +1368,11 @@ func (in *Input) fill(cur Entry) {
 	}
 }
 
+// fieldsBase is where a save of in starts for e's custom fields.
+func (e Entry) fieldsBase(in Input) fieldsBase {
+	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, restore: in.restore}
+}
+
 // checkReassign refuses a change of author unless the editor may edit any
 // entry. A nil editor is an internal caller.
 func checkReassign(before Entry, in Input, editor *auth.User) error {
@@ -1349,6 +1424,7 @@ func (s *Store) WithDetails(ctx context.Context, e Entry) (Entry, error) {
 }
 
 func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) {
+	list = s.showAll(list)
 	if err := s.reviewFields(ctx, list); err != nil {
 		return nil, err
 	}

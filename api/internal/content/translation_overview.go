@@ -32,8 +32,10 @@ type TranslationGroupOverview struct {
 // returns a ValidationError for an unknown type or a missing language that is
 // not active.
 func (s *Store) TranslationOverview(ctx context.Context, f OverviewFilter) ([]TranslationGroupOverview, error) {
-	if f.Type != "" && f.Type != "post" && f.Type != "page" {
-		return nil, ValidationError{Msg: "type must be post or page", Field: "type"}
+	if f.Type != "" {
+		if _, err := checkType(s.model, f.Type); err != nil {
+			return nil, err
+		}
 	}
 	if f.Missing != "" {
 		var active bool

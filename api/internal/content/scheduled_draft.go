@@ -82,7 +82,7 @@ func (s *Store) CancelScheduledDraft(ctx context.Context, id uuid.UUID, u *auth.
 
 func (s *Store) inScheduleTx(ctx context.Context, id uuid.UUID, u *auth.User,
 	fn func(pgx.Tx, Entry, draft) (Entry, error)) (Entry, error) {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+	e, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
@@ -106,6 +106,7 @@ func (s *Store) inScheduleTx(ctx context.Context, id uuid.UUID, u *auth.User,
 		}
 		return e, publishEntryChangedTx(ctx, tx, e, u)
 	})
+	return s.show(e), err
 }
 
 // ApplyDueDraft applies one scheduled working draft whose time has passed. A
@@ -166,6 +167,9 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 			return markNeedsReview("the user who scheduled the change can no longer publish this entry")
 		}
 		_, err = s.writeLockedTx(ctx, tx, before, scheduler, false, nil, scheduler.Has(auth.CapRedirectsManage), func(tx pgx.Tx) (Entry, error) {
+			if err := s.resolveFieldsTx(ctx, tx, &d.in, before.draftBase(d.in)); err != nil {
+				return Entry{}, err
+			}
 			if err := s.saveRevisionTx(ctx, tx, before, d.in, scheduler); err != nil {
 				return Entry{}, err
 			}
@@ -177,7 +181,7 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 			} else if !ok {
 				return Entry{}, ErrNoDraft
 			}
-			e, err := applyTx(ctx, tx, id, d.in)
+			e, err := s.applyTx(ctx, tx, id, d.in)
 			if err != nil {
 				return Entry{}, err
 			}

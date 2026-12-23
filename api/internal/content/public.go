@@ -108,7 +108,7 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 		rows, err := tx.Query(ctx, `WITH q AS (
 				SELECT entry_search_config($1) AS cfg, websearch_to_tsquery(entry_search_config($1), $2) AS query
 			), hits AS (
-				SELECT e.type, e.slug, e.title, e.body, e.published_at, e.id, ts_rank(e.search, q.query) AS rank
+				SELECT e.type, e.slug, e.title, e.body, e.fields_text, e.published_at, e.id, ts_rank(e.search, q.query) AS rank
 				FROM entries e, q
 				WHERE e.status = 'published' AND e.lang = $1 AND e.search @@ q.query
 				  AND strpos(lower(coalesce(e.seo->>'robots', '')), 'noindex') = 0
@@ -116,7 +116,8 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 				LIMIT $3
 			)
 			SELECT h.type, h.slug, h.title,
-				ts_headline(q.cfg, entry_plain_text(h.body), q.query,
+				ts_headline(q.cfg, entry_plain_text(h.body)
+					|| CASE WHEN h.fields_text <> '' THEN ' ' || h.fields_text ELSE '' END, q.query,
 					'StartSel="",StopSel="",MaxWords=35,MinWords=15,MaxFragments=1'),
 				h.rank, h.published_at
 			FROM hits h, q

@@ -136,7 +136,8 @@ func (w *Worker) copyMedia(ctx context.Context, out io.Writer, key string) error
 }
 
 // usedMedia returns the live media the exported entries show: covers, images
-// and galleries in bodies, and SEO share images, oldest first.
+// and galleries in bodies, custom media fields and SEO share images, oldest
+// first.
 func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) ([]media.Item, error) {
 	ids := map[uuid.UUID]bool{}
 	keys := map[string]bool{}
@@ -147,6 +148,9 @@ func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) (
 			}
 			if e.CoverMediaID != nil {
 				ids[*e.CoverMediaID] = true
+			}
+			for _, id := range w.content.MediaFieldIDs(e) {
+				ids[id] = true
 			}
 			for _, k := range mediaKeys(e, w.siteURL) {
 				keys[k] = true

@@ -80,7 +80,7 @@ export function focalText(point: FocalPoint): string {
   return isCentre(point) ? 'Centre' : `${Math.round(point.x * 100)}% across, ${Math.round(point.y * 100)}% down`;
 }
 
-const slotWords: Record<MediaUse['slot'], string> = { cover: 'Cover image', body: 'In the text', 'share image': 'Share image' };
+const slotWords: Record<MediaUse['slot'], string> = { cover: 'Cover image', body: 'In the text', 'share image': 'Share image', field: 'Custom field' };
 
 export function slotLabel(slot: MediaUse['slot']): string {
   return slotWords[slot];

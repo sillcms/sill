@@ -4,8 +4,9 @@ Content types and their custom fields are declared in Go, one file per type in `
 the declarations when it starts and serves them, read-only, at `GET /api/v1/admin/content-model`. A change to the model is
 a code change: no screen, route or table edits it.
 
-Entries are still limited to the types `post` and `page`, and do not store custom field values yet. A new type or field
-appears in the manifest, but no entry can use it until [#770](https://github.com/sillcms/sill/issues/770) lands.
+An entry of a declared type stores its custom field values and returns them as `fields` in the admin API. The admin
+screens for them, the public API and the site's templates follow in
+[#772](https://github.com/sillcms/sill/issues/772) to [#774](https://github.com/sillcms/sill/issues/774).
 
 ## Add a type
 
@@ -107,3 +108,34 @@ An option on a kind that does not take it, such as `MaxLength` on a number, does
 A type or field key is ASCII snake_case, starts with a letter and has at most 63 characters. Names an entry already uses
 are reserved: its columns (`id`, `type`, `slug`, `title`, `body`, `status` and the rest), `fields`, the built-in list
 columns above and `all`.
+
+## How entries store values
+
+An entry write sends the values as `fields`, an object keyed by field key:
+
+```sh
+curl -X POST http://localhost:8795/api/v1/admin/entries \
+  -H "Authorization: Bearer $CMS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"type":"event","slug":"meetup","lang":"en","title":"Meetup","fields":{"venue":"Town hall","starts_on":"2027-01-31"}}'
+```
+
+The API refuses a value its field does not take with `422` and names the field, such as `fields.venue`. See
+[Custom fields](../reference/api.md#custom-fields) for what a save keeps, clears and refuses.
+
+- **Drafts, revisions, releases and scheduled changes** carry the values like the title and body.
+- **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
+  stored as `null`.
+- **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that
+  sends or publishes its fields checks them against the new declaration.
+- **A field that leaves the code** is no longer returned, but its stored values stay, so adding the field back brings them
+  back.
+- **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
+  and copied to the other languages. When that entry is live, the copy is made when its draft is published.
+- **`Unique()`** counts working drafts and trashed entries as well. Duplicating an entry leaves unique fields empty, so an
+  entry whose type has a field that is both unique and required cannot be duplicated.
+- **`Searchable()`** adds text, numbers and option labels to entry search. An admin-only field is found by the admin search
+  only. After you add or remove the option, an entry's search text changes when it is next saved.
+- **A file in a media field** counts as used in the media library.
+- **Export and import** keep the values. An import points a reference at the new id of an entry in the same file. A link to
+  a file or entry the site does not have is left out and reported, unless the field is required; then the import is refused.
+  A WordPress (WXR) export has no custom fields.

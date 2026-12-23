@@ -188,7 +188,7 @@ func main() {
 	river.AddWorker(workers, media.NewPurgeWorker(pool, mediaDriver, notifier))
 	mediaStore := media.NewStore(pool, mediaDriver, notifier, jobs)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
-	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents)
+	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents).WithModel(contentModel)
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))

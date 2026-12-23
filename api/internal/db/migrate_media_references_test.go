@@ -43,9 +43,11 @@ func TestMigration083MatchesTheBodyScan(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DROP TABLE media_references;
 		DROP TRIGGER media_references_entry_sync ON entries;
 		DROP TRIGGER media_references_draft_sync ON entry_drafts;
+		DROP TRIGGER media_references_entry_fields_sync ON entries;
+		DROP TRIGGER media_references_draft_fields_sync ON entry_drafts;
 		DROP FUNCTION media_references_entry_sync(), media_references_draft_sync(),
 			media_references_refresh(uuid, boolean, uuid, jsonb, jsonb), media_reference_keys(text);
-		DELETE FROM goose_db_version WHERE version_id = 83`); err != nil {
+		DELETE FROM goose_db_version WHERE version_id IN (83, 130)`); err != nil {
 		t.Fatalf("return to main's schema: %v", err)
 	}
 

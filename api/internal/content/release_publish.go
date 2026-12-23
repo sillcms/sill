@@ -33,6 +33,8 @@ type PinnedEntry struct {
 	SEO                json.RawMessage
 	CoverMediaID       *uuid.UUID
 	Excerpt            string
+	// Fields is the entry's StoredFields at the pin.
+	Fields json.RawMessage
 }
 
 func (p PinnedEntry) input() Input {
@@ -45,6 +47,7 @@ func (p PinnedEntry) input() Input {
 		SEO:          p.SEO,
 		CoverMediaID: OptionalID{Set: true, ID: p.CoverMediaID},
 		Excerpt:      &p.Excerpt,
+		fields:       p.Fields,
 	}
 }
 
@@ -113,7 +116,7 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	if err != nil {
 		return err
 	}
-	blockers, err := publishBlockersTx(ctx, tx, pins, before, termsVersions)
+	blockers, err := s.publishBlockersTx(ctx, tx, pins, before, termsVersions)
 	if err != nil {
 		return err
 	}
@@ -122,20 +125,14 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	}
 
 	tags := []string{}
-	type eventEffect struct {
-		name  string
-		entry Entry
-	}
-	events := []eventEffect{}
+	events := []entryEvent{}
 	for i, pin := range pins {
 		result, err := s.publishPinnedEntryTx(ctx, tx, pin, before[i], u)
 		if err != nil {
 			return fmt.Errorf("%q cannot be published: %w", pin.Title, err)
 		}
 		tags = append(tags, result.tags...)
-		if result.event != "" {
-			events = append(events, eventEffect{name: result.event, entry: result.entry})
-		}
+		events = append(events, result.events...)
 	}
 	change := deploy.Change{Kind: deploy.KindPublish, Summary: fmt.Sprintf("Published release '%s'", releaseName)}
 	if u != nil {
@@ -176,7 +173,7 @@ func entryTermsVersionsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry) (m
 	return versions, rows.Err()
 }
 
-func publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) ([]PublishBlocker, error) {
+func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) ([]PublishBlocker, error) {
 	blockers := []PublishBlocker{}
 	for i, pin := range pins {
 		e := before[i]
@@ -207,7 +204,7 @@ func publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, befor
 		if !approved {
 			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "needs approval"})
 		}
-		if reason, err := unpublishableReasonTx(ctx, tx, pin, e); err != nil {
+		if reason, err := s.unpublishableReasonTx(ctx, tx, pin, e); err != nil {
 			return nil, err
 		} else if reason != "" {
 			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: reason})
@@ -216,7 +213,7 @@ func publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, befor
 	return blockers, nil
 }
 
-func unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
+func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
 	in := pin.input()
 	if err := checkReservedPathTx(ctx, tx, in); err != nil {
 		var invalid ValidationError
@@ -244,11 +241,22 @@ func unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, befo
 		}
 		return "", err
 	}
+	if err := s.resolveFieldsTx(ctx, tx, &in, before.draftBase(in)); err != nil {
+		var invalid ValidationError
+		if errors.As(err, &invalid) {
+			return "cannot go live: " + invalid.Msg, nil
+		}
+		return "", err
+	}
 	return "", nil
 }
 
 func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, u *auth.User) (writeResult, error) {
 	in := pin.input()
+	pinned := in
+	if err := s.resolveFieldsTx(ctx, tx, &in, before.draftBase(in)); err != nil {
+		return writeResult{}, err
+	}
 	if before.Status == "published" {
 		manageRedirects := u == nil || u.Has(auth.CapRedirectsManage)
 		return s.writeLockedResultTx(ctx, tx, before, u, false, nil, manageRedirects, func(tx pgx.Tx) (Entry, error) {
@@ -265,13 +273,13 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 			if err := s.saveRevisionTx(ctx, tx, before, in, u); err != nil {
 				return Entry{}, err
 			}
-			e, err := applyTx(ctx, tx, before.ID, in)
+			e, err := s.applyTx(ctx, tx, before.ID, in)
 			if err != nil {
 				return Entry{}, err
 			}
 			// The editor kept the pin while the draft moved on: the pin goes
 			// live and the newer draft stays as the working draft.
-			if !sameContent(in, taken.in) {
+			if !sameContent(pinned, taken.in) {
 				if err := restoreDraftTx(ctx, tx, before.ID, taken, u); err != nil {
 					return Entry{}, err
 				}
@@ -283,11 +291,13 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 		})
 	}
 	return s.writeLockedResultTx(ctx, tx, before, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+		text, adminText := s.fieldsText(in.Type, in.fields)
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
 			body = $6, seo = $7, cover_media_id = $8, excerpt = $9, status = 'published',
-			published_at = coalesce(published_at, now()), published_by = $10, version = version + 1, updated_at = now()
+			published_at = coalesce(published_at, now()), published_by = $10, version = version + 1, updated_at = now(),
+			fields = $11, fields_text = $12, fields_admin_text = $13
 			WHERE id = $1 RETURNING `+EntryCols,
-			before.ID, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt, editorID(u)))
+			before.ID, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt, editorID(u), in.fields, text, adminText))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -295,7 +305,7 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 		// is about to be overwritten: it goes live as the pin and the newer
 		// content stays as the working draft.
 		current := entryInput(before)
-		if !sameContent(in, current) {
+		if !sameContent(pinned, current) {
 			if err := restoreDraftTx(ctx, tx, before.ID, draft{in: current, updatedAt: before.UpdatedAt}, u); err != nil {
 				return Entry{}, err
 			}
@@ -318,6 +328,7 @@ func entryInput(e Entry) Input {
 		SEO:          e.SEO,
 		CoverMediaID: OptionalID{Set: true, ID: e.CoverMediaID},
 		Excerpt:      &e.Excerpt,
+		fields:       e.fields,
 	}
 }
 
@@ -325,15 +336,15 @@ func entryInput(e Entry) Input {
 func sameContent(a, b Input) bool {
 	return a.Type == b.Type && a.Slug == b.Slug && a.Lang == b.Lang && a.Title == b.Title &&
 		*a.Excerpt == *b.Excerpt && sameID(a.CoverMediaID.ID, b.CoverMediaID.ID) &&
-		bytes.Equal(a.Body, b.Body) && bytes.Equal(a.SEO, b.SEO)
+		bytes.Equal(a.Body, b.Body) && bytes.Equal(a.SEO, b.SEO) && fieldsEqual(a.fields, b.fields)
 }
 
 // restoreDraftTx puts a draft that publishing took back as the entry's working
 // draft. Its schedule is not kept: the draft is no longer the one that was
 // scheduled once its base went live.
 func restoreDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, d draft, u *auth.User) error {
-	_, err := tx.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		id, d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO, editorID(u), d.in.CoverMediaID.ID, *d.in.Excerpt, d.updatedAt)
+	_, err := tx.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt, updated_at, fields)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		id, d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO, editorID(u), d.in.CoverMediaID.ID, *d.in.Excerpt, d.updatedAt, d.in.fields)
 	return err
 }

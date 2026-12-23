@@ -1,0 +1,451 @@
+package content_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
+	"gocms/api/internal/model"
+	"gocms/api/internal/testdb"
+)
+
+// fieldsModel declares the types the custom field tests store: an event with a
+// field for each storage rule, a person it links to, and the built-in post.
+func fieldsModel(t *testing.T) *model.Model {
+	t.Helper()
+	declare := func(key string, fields ...model.Field) model.Type {
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+	}
+	m, err := model.New(
+		declare("post"),
+		declare("person"),
+		declare("event",
+			model.Text("venue").Required().MaxLength(120).Searchable(),
+			model.Date("starts_on").NotTranslatable(),
+			model.Select("level", model.Option{Value: "low", Label: "Beginner"}, model.Option{Value: "high", Label: "Expert"}).Default("low"),
+			model.Text("code").Unique(),
+			model.Text("cost_center").AdminOnly().Searchable(),
+			model.Media("poster").AllowedMIMETypes("image/*"),
+			model.References("speakers", "person"),
+		),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+type fieldsFixture struct {
+	*content.Store
+	pool   *pgxpool.Pool
+	notify *testdb.Notifier
+	editor *auth.User
+}
+
+func newFieldsFixture(t *testing.T) fieldsFixture {
+	t.Helper()
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	return fieldsFixture{
+		Store: content.NewStore(pool, notify).WithModel(fieldsModel(t)), pool: pool, notify: notify,
+		editor: &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor},
+	}
+}
+
+func (f fieldsFixture) german(t *testing.T) {
+	t.Helper()
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func event(slug, lang, fields string) content.Input {
+	in := validInput(slug, lang)
+	in.Type = "event"
+	if fields != "" {
+		in.Fields = json.RawMessage(fields)
+	}
+	return in
+}
+
+func (f fieldsFixture) create(t *testing.T, in content.Input) content.Entry {
+	t.Helper()
+	e, err := f.Create(t.Context(), in, f.editor)
+	if err != nil {
+		t.Fatalf("create %s/%s: %v", in.Type, in.Slug, err)
+	}
+	return e
+}
+
+func (f fieldsFixture) publish(t *testing.T, e content.Entry) content.Entry {
+	t.Helper()
+	e, err := f.SetStatus(t.Context(), e.ID, "published")
+	if err != nil {
+		t.Fatalf("publish %s: %v", e.Slug, err)
+	}
+	return e
+}
+
+func (f fieldsFixture) save(t *testing.T, id uuid.UUID, in content.Input) content.Entry {
+	t.Helper()
+	e, err := f.Save(t.Context(), id, in, f.editor, content.SaveOptions{})
+	if err != nil {
+		t.Fatalf("save %s: %v", in.Slug, err)
+	}
+	return e
+}
+
+func (f fieldsFixture) media(t *testing.T, mime string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status)
+		VALUES ($1, $2, 'file', $3, 1, '', 'live')`, id, "fields/"+id.String(), mime); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func wantFields(t *testing.T, what string, got json.RawMessage, want string) {
+	t.Helper()
+	if !sameJSONValue(t, got, json.RawMessage(want)) {
+		t.Errorf("%s = %s, want %s", what, got, want)
+	}
+}
+
+func wantRefused(t *testing.T, what string, err error, field, message string) {
+	t.Helper()
+	var ve content.ValidationError
+	if !errors.As(err, &ve) || ve.Field != field || !strings.Contains(ve.Msg, message) {
+		t.Errorf("%s error = %#v, want a refusal of %s saying %q", what, err, field, message)
+	}
+}
+
+func TestCreateChecksFields(t *testing.T) {
+	f := newFieldsFixture(t)
+	post := f.create(t, validInput("a-post", "en"))
+	pdf := f.media(t, "application/pdf")
+	for _, tc := range []struct{ name, fields, field, message string }{
+		{"no fields at all", "", "fields.venue", "is required"},
+		{"required missing", `{"starts_on":"2027-01-31"}`, "fields.venue", "is required"},
+		{"too long", `{"venue":"` + strings.Repeat("a", 121) + `"}`, "fields.venue", "at most 120 characters"},
+		{"unknown key", `{"venue":"Hall","colour":"red"}`, "fields.colour", `"colour" is not a field`},
+		{"outside the options", `{"venue":"Hall","level":"mid"}`, "fields.level", "not one of the options"},
+		{"reference to another type", `{"venue":"Hall","speakers":["` + post.ID.String() + `"]}`, "fields.speakers", "existing person"},
+		{"reference to no entry", `{"venue":"Hall","speakers":["` + uuid.NewString() + `"]}`, "fields.speakers", "existing person"},
+		{"media that is not there", `{"venue":"Hall","poster":"` + uuid.NewString() + `"}`, "fields.poster", "media library"},
+		{"media of another type", `{"venue":"Hall","poster":"` + pdf.String() + `"}`, "fields.poster", "image/*"},
+		{"not an object", `["Hall"]`, "fields", "must be an object"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := f.Create(t.Context(), event("refused", "en", tc.fields), f.editor)
+			wantRefused(t, "create", err, tc.field, tc.message)
+		})
+	}
+	in := validInput("undeclared", "en")
+	in.Type = "recipe"
+	_, err := f.Create(t.Context(), in, f.editor)
+	wantRefused(t, "undeclared type", err, "type", "must be one of post, person, event")
+
+	person := f.create(t, content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"})
+	poster := f.media(t, "image/png")
+	fields := `{"venue":"Hall","starts_on":"2027-01-31","level":"high","speakers":["` + person.ID.String() + `"],"poster":"` + poster.String() + `"}`
+	e := f.create(t, event("accepted", "en", fields))
+	wantFields(t, "created fields", e.Fields, fields)
+	var used int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM media_references WHERE media_id = $1 AND slot = 'field'`, poster).Scan(&used); err != nil {
+		t.Fatal(err)
+	}
+	if used != 1 {
+		t.Errorf("media_references rows for the poster = %d, want 1", used)
+	}
+}
+
+func TestFieldsThroughDraftPublishAndRestore(t *testing.T) {
+	f := newFieldsFixture(t)
+	first := event("lifecycle", "en", `{"venue":"Hall","code":"A1"}`)
+	live := f.publish(t, f.create(t, first))
+	wantFields(t, "published fields", live.Fields, `{"venue":"Hall","code":"A1","level":"low"}`)
+
+	edit := first
+	edit.Title, edit.Fields = "Edited", json.RawMessage(`{"venue":"Barn","level":null}`)
+	draft := f.save(t, live.ID, edit)
+	wantFields(t, "draft fields", draft.Fields, `{"venue":"Barn","code":"A1","level":null}`)
+	if draft.Live == nil {
+		t.Fatal("saving a published entry kept no live version")
+	}
+	wantFields(t, "live fields beside the draft", draft.Live.Fields, `{"venue":"Hall","code":"A1","level":"low"}`)
+
+	published, err := f.PublishDraft(t.Context(), live.ID, draft.Version, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "fields after publishing the draft", published.Fields, `{"venue":"Barn","code":"A1","level":null}`)
+
+	// A save that leaves fields out, as every client did before them, keeps them.
+	edit.Title, edit.Fields = "Title only", nil
+	draft = f.save(t, live.ID, edit)
+	wantFields(t, "fields after a save without them", draft.Fields, `{"venue":"Barn","code":"A1","level":null}`)
+	if _, err := f.PublishDraft(t.Context(), live.ID, draft.Version, f.editor); err != nil {
+		t.Fatal(err)
+	}
+
+	revisions, err := f.ListRevisions(t.Context(), live.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldest := revisions[len(revisions)-1]
+	rev, err := f.GetRevision(t.Context(), live.ID, oldest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "revision fields", rev.Fields, `{"venue":"Hall","code":"A1","level":"low"}`)
+	restored, err := f.RestoreRevision(t.Context(), live.ID, oldest.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "restored fields", restored.Fields, `{"venue":"Hall","code":"A1","level":"low"}`)
+}
+
+func TestScheduledDraftCarriesFields(t *testing.T) {
+	f := newFieldsFixture(t)
+	in := event("due", "en", `{"venue":"Hall"}`)
+	live := f.publish(t, f.create(t, in))
+	in.Fields = json.RawMessage(`{"venue":"Barn"}`)
+	f.save(t, live.ID, in)
+	if _, err := f.ScheduleDraft(t.Context(), live.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, live.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ApplyDueDraft(t.Context(), live.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.GetForEdit(t.Context(), live.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "fields after the schedule ran", got.Fields, `{"venue":"Barn","level":"low"}`)
+	if got.HasDraft {
+		t.Error("the applied draft is still there")
+	}
+}
+
+func TestDuplicateLeavesOutUniqueFields(t *testing.T) {
+	f := newFieldsFixture(t)
+	e := f.create(t, event("copied", "en", `{"venue":"Hall","code":"A1"}`))
+	dup, err := f.Duplicate(t.Context(), e.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "copy's fields", dup.Fields, `{"venue":"Hall","level":"low"}`)
+}
+
+func TestUniqueField(t *testing.T) {
+	f := newFieldsFixture(t)
+	f.german(t)
+	live := f.publish(t, f.create(t, event("first", "en", `{"venue":"Hall","code":"A1"}`)))
+	_, err := f.Create(t.Context(), event("second", "en", `{"venue":"Hall","code":"A1"}`), f.editor)
+	wantRefused(t, "same code", err, "fields.code", "already used")
+	f.create(t, event("zweite", "de", `{"venue":"Halle","code":"A1"}`))
+
+	// A code that waits in a working draft is taken too, or publishing the
+	// draft would fail.
+	f.save(t, live.ID, event("first", "en", `{"code":"B2"}`))
+	_, err = f.Create(t.Context(), event("third", "en", `{"venue":"Hall","code":"B2"}`), f.editor)
+	wantRefused(t, "code in a draft", err, "fields.code", "already used")
+
+	const savers = 6
+	errs := make(chan error, savers)
+	for i := range savers {
+		go func() {
+			_, err := f.Create(t.Context(), event("race-"+string(rune('a'+i)), "en", `{"venue":"Hall","code":"RACE"}`), f.editor)
+			errs <- err
+		}()
+	}
+	created := 0
+	for range savers {
+		if err := <-errs; err == nil {
+			created++
+		} else {
+			wantRefused(t, "racing save", err, "fields.code", "already used")
+		}
+	}
+	if created != 1 {
+		t.Errorf("%d of %d racing saves stored the same code, want 1", created, savers)
+	}
+}
+
+func TestSharedFieldsFollowTheSource(t *testing.T) {
+	f := newFieldsFixture(t)
+	f.german(t)
+	source := f.create(t, event("shared", "en", `{"venue":"Hall","starts_on":"2027-01-31"}`))
+	in := event("geteilt", "de", `{"venue":"Halle"}`)
+	in.TranslationGroup = &source.TranslationGroup
+	translation := f.publish(t, f.create(t, in))
+	wantFields(t, "new translation", translation.Fields, `{"venue":"Halle","starts_on":"2027-01-31","level":"low"}`)
+
+	in.Fields = json.RawMessage(`{"starts_on":"2027-03-01"}`)
+	_, err := f.Save(t.Context(), translation.ID, in, f.editor, content.SaveOptions{})
+	wantRefused(t, "shared field on a translation", err, "fields.starts_on", "same in every language")
+
+	change := event("shared", "en", `{"venue":"Barn","starts_on":"2027-02-28"}`)
+	contributor := &auth.User{ID: testdb.User(t, f.pool, "contributor"), Role: auth.RoleContributor}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET author_id = $2 WHERE id = $1`, source.ID, contributor.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.Save(t.Context(), source.ID, change, contributor, content.SaveOptions{})
+	wantRefused(t, "contributor's change to a live translation", err, "fields.starts_on", "may publish that translation")
+
+	f.notify.Reset()
+	f.save(t, source.ID, change)
+	got, err := f.GetForEdit(t.Context(), translation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "translation after the source changed", got.Fields, `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
+	if len(f.notify.Calls()) != 1 {
+		t.Errorf("the deploy notifier ran %d times, want 1 for the live translation", len(f.notify.Calls()))
+	}
+
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO site_settings (id, require_approval) VALUES (true, true)
+		ON CONFLICT (id) DO UPDATE SET require_approval = true`); err != nil {
+		t.Fatal(err)
+	}
+	change.Fields = json.RawMessage(`{"starts_on":"2027-06-01"}`)
+	_, err = f.Save(t.Context(), source.ID, change, f.editor, content.SaveOptions{})
+	wantRefused(t, "change past the required approval", err, "fields.starts_on", "requires approval")
+}
+
+func TestSharedFieldsOfALiveSourceWaitForPublish(t *testing.T) {
+	f := newFieldsFixture(t)
+	f.german(t)
+	source := f.publish(t, f.create(t, event("live-source", "en", `{"venue":"Hall","starts_on":"2027-01-31"}`)))
+	in := event("live-quelle", "de", `{"venue":"Halle"}`)
+	in.TranslationGroup = &source.TranslationGroup
+	translation := f.publish(t, f.create(t, in))
+
+	draft := f.save(t, source.ID, event("live-source", "en", `{"starts_on":"2027-02-28"}`))
+	get := func() json.RawMessage {
+		e, err := f.Get(t.Context(), translation.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.Fields
+	}
+	wantFields(t, "translation while the change is a draft", get(), `{"venue":"Halle","starts_on":"2027-01-31","level":"low"}`)
+	if _, err := f.PublishDraft(t.Context(), source.ID, draft.Version, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "translation after the draft is published", get(), `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
+}
+
+func TestTranslationStatusNamesUntranslatedFields(t *testing.T) {
+	f := newFieldsFixture(t)
+	f.german(t)
+	source := f.create(t, event("status-source", "en", `{"venue":"Hall","code":"A1","starts_on":"2027-01-31"}`))
+	in := event("status-ziel", "de", `{"venue":"Halle"}`)
+	in.TranslationGroup = &source.TranslationGroup
+	f.create(t, in)
+	list, err := f.TranslationStatuses(t.Context(), source.TranslationGroup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range list {
+		want := ""
+		if p.Lang == "de" {
+			want = "code"
+		}
+		if p.EntryID != nil && strings.Join(p.UntranslatedFields, ",") != want {
+			t.Errorf("%s untranslated fields = %v, want %q", p.Lang, p.UntranslatedFields, want)
+		}
+	}
+}
+
+func TestFieldsInSearch(t *testing.T) {
+	f := newFieldsFixture(t)
+	e := f.publish(t, f.create(t, event("searched", "en", `{"venue":"Zanzibar","cost_center":"Quixotic"}`)))
+	for word, wantPublic := range map[string]int{"Zanzibar": 1, "Quixotic": 0} {
+		admin, err := f.SearchEntries(t.Context(), content.SearchQuery{Query: word, Lang: "en", Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(admin) != 1 || admin[0].ID != e.ID {
+			t.Errorf("admin search for %s = %+v, want the event", word, admin)
+		}
+		public, err := f.SearchPublished(t.Context(), "en", word, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(public) != wantPublic {
+			t.Errorf("public search for %s = %d hits, want %d", word, len(public), wantPublic)
+		}
+	}
+}
+
+func TestExportImportRoundTripsFields(t *testing.T) {
+	f := newFieldsFixture(t)
+	person := f.create(t, content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"})
+	poster := f.media(t, "image/png")
+	f.create(t, event("round", "en", `{"venue":"Hall","starts_on":"2027-01-31","level":null,"poster":"`+poster.String()+`","speakers":["`+person.ID.String()+`"]}`))
+	var out bytes.Buffer
+	if _, err := f.ExportJSONL(t.Context(), "", &out, func(content.Entry) bool { return true }, func(int) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `DELETE FROM entries`); err != nil {
+		t.Fatal(err)
+	}
+	var items []content.ImportEntry
+	for line := range strings.Lines(out.String()) {
+		var e content.Entry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		in := content.Input{Type: e.Type, Slug: e.Slug, Lang: e.Lang, Title: e.Title, Body: e.Body, SEO: e.SEO, Fields: e.Fields}
+		// The person comes last, so its new id must be known before the event is stored.
+		items = append([]content.ImportEntry{{Input: in, SourceID: e.ID}}, items...)
+	}
+	lost := event("lost", "en", `{"venue":"Hall","poster":"`+uuid.NewString()+`"}`)
+	dropped, err := f.ImportEntries(t.Context(), append(items, content.ImportEntry{Input: lost}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(dropped, ",") != "event/en/lost fields.poster" {
+		t.Errorf("dropped = %v, want the poster of the lost event", dropped)
+	}
+	list, err := f.ListAll(t.Context(), content.ListFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySlug := map[string]content.Entry{}
+	for _, e := range list {
+		bySlug[e.Slug] = e
+	}
+	if bySlug["ada"].ID == person.ID {
+		t.Fatal("the imported person kept its id, so the link proves nothing")
+	}
+	wantFields(t, "imported fields", bySlug["round"].Fields, `{"venue":"Hall","starts_on":"2027-01-31","level":null,"poster":"`+
+		poster.String()+`","speakers":["`+bySlug["ada"].ID.String()+`"]}`)
+	wantFields(t, "fields without the lost link", bySlug["lost"].Fields, `{"venue":"Hall","level":"low"}`)
+}
+
+func TestForReaderHidesAdminOnlyFields(t *testing.T) {
+	f := newFieldsFixture(t)
+	in := event("hidden", "en", `{"venue":"Hall","cost_center":"C-7"}`)
+	live := f.publish(t, f.create(t, in))
+	in.Fields = json.RawMessage(`{"venue":"Barn","cost_center":"C-8"}`)
+	draft := f.save(t, live.ID, in)
+	wantFields(t, "fields for an editor", draft.ForReader(f.editor).Fields, `{"venue":"Barn","cost_center":"C-8","level":"low"}`)
+	writeOnly := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesCreate: true}}
+	seen := draft.ForReader(writeOnly)
+	wantFields(t, "fields for a write-only token", seen.Fields, `{"venue":"Barn","level":"low"}`)
+	wantFields(t, "live fields for a write-only token", seen.Live.Fields, `{"venue":"Hall","level":"low"}`)
+}

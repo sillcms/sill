@@ -349,11 +349,11 @@ func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *a
 		// The insert itself decides created, so two concurrent adds cannot
 		// both report it.
 		err = tx.QueryRow(ctx, `INSERT INTO release_entries
-			(release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, cover_media_id, excerpt, added_by, release_status)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			(release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, cover_media_id, excerpt, added_by, release_status, fields)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 			ON CONFLICT (release_id, entry_id) DO NOTHING
 			RETURNING true`,
-			releaseID, entryID, kind, entry.Version, termsVersion, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, u.ID, status).Scan(&created)
+			releaseID, entryID, kind, entry.Version, termsVersion, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, u.ID, status, entry.StoredFields()).Scan(&created)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -562,7 +562,7 @@ func markPublishedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, skipped []Ski
 
 func pinnedEntriesTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]content.PinnedEntry, error) {
 	rows, err := tx.Query(ctx, `SELECT re.entry_id, re.pinned_version, re.pinned_terms_version, coalesce(d.type, e.type), coalesce(d.lang, e.lang),
-		re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt
+		re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.fields
 		FROM release_entries re
 		JOIN entries e ON e.id = re.entry_id
 		LEFT JOIN entry_drafts d ON d.entry_id = e.id
@@ -576,7 +576,7 @@ func pinnedEntriesTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]con
 	for rows.Next() {
 		var pin content.PinnedEntry
 		var body, seo json.RawMessage
-		if err := rows.Scan(&pin.EntryID, &pin.PinnedVersion, &pin.PinnedTermsVersion, &pin.Type, &pin.Lang, &pin.Title, &pin.Slug, &body, &seo, &pin.CoverMediaID, &pin.Excerpt); err != nil {
+		if err := rows.Scan(&pin.EntryID, &pin.PinnedVersion, &pin.PinnedTermsVersion, &pin.Type, &pin.Lang, &pin.Title, &pin.Slug, &body, &seo, &pin.CoverMediaID, &pin.Excerpt, &pin.Fields); err != nil {
 			return nil, err
 		}
 		pin.Body, pin.SEO = body, seo

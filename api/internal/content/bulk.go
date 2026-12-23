@@ -2,6 +2,7 @@ package content
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -261,7 +263,11 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 		return Entry{}, ErrForbidden
 	}
 	excerpt := src.Excerpt
-	in := Input{Type: src.Type, Lang: src.Lang, Title: copyTitle(src.Title), Body: src.Body, SEO: src.SEO,
+	fields, err := s.copiedFields(src)
+	if err != nil {
+		return Entry{}, err
+	}
+	in := Input{Type: src.Type, Fields: fields, Lang: src.Lang, Title: copyTitle(src.Title), Body: src.Body, SEO: src.SEO,
 		CoverMediaID: OptionalID{Set: true, ID: src.CoverMediaID}, Excerpt: &excerpt}
 	// A concurrent create can take the chosen slug before the insert; pick
 	// again a few times before passing the conflict on.
@@ -287,6 +293,25 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 		}
 		return e, err
 	}
+}
+
+// copiedFields is src's custom fields for a copy, without the unique ones.
+func (s *Store) copiedFields(src Entry) (json.RawMessage, error) {
+	t, _ := s.model.Type(src.Type)
+	stored, err := model.ParseValues(src.fields)
+	if err != nil {
+		return nil, fmt.Errorf("decode stored fields: %w", err)
+	}
+	values := t.Visible(stored)
+	for _, f := range t.Fields {
+		if f.Unique && f.Required {
+			return nil, refuseField(f, "must be unique and is required, so this entry cannot be duplicated")
+		}
+		if f.Unique {
+			delete(values, f.Key)
+		}
+	}
+	return values.JSON()
 }
 
 // copySuffix is what Duplicate appends to the source's title.

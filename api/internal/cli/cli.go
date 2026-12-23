@@ -105,7 +105,7 @@ Commands:
   users list
   users import <wp-users.json>
   user set-role <email> <role>
-  entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]
+  entries list [--type <type>] [--lang <code>] [--status <status>] [--limit <n>]
   entries export [--lang <code>]
   entries import [--dry-run] <file.jsonl>`)
 }

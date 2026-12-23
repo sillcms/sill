@@ -2,6 +2,7 @@ package releases_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/model"
 	"gocms/api/internal/releases"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
@@ -701,5 +703,51 @@ func TestCanPublishCoversEntriesTheCallerCannotSee(t *testing.T) {
 	}
 	if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Hour), nil, author); !errors.Is(err, content.ErrForbidden) {
 		t.Fatalf("author schedule error = %v, want forbidden", err)
+	}
+}
+
+func TestReleaseCarriesCustomFields(t *testing.T) {
+	f := newReleaseFixture(t)
+	m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box",
+		ListColumns: []string{"title"}, Fields: []model.Field{model.Text("venue").Required()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.content.WithModel(m)
+	in := content.Input{Type: "event", Slug: "in-a-release", Lang: "en", Title: "Meetup", Fields: json.RawMessage(`{"venue":"Hall"}`)}
+	entry, err := f.content.Create(t.Context(), in, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Fields", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	in.Fields = json.RawMessage(`{"venue":"Barn"}`)
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.FieldsChanged || c.TitleChanged || !strings.Contains(string(c.Pinned.Fields), "Hall") || !strings.Contains(string(c.Latest.Fields), "Barn") {
+		t.Errorf("comparison = %+v, want only the fields changed, from Hall to Barn", c)
+	}
+	if _, err := f.store.Use(t.Context(), release.ID, entry.ID, "pinned", f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	live, err := f.content.Get(t.Context(), entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.Status != "published" || !strings.Contains(string(live.Fields), "Hall") {
+		t.Errorf("released entry = %s with %s, want published with the pinned venue", live.Status, live.Fields)
 	}
 }

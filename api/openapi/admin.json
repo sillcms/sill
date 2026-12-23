@@ -17506,6 +17506,22 @@
           "seo": {
             "$ref": "#/components/schemas/Seo"
           },
+          "fields": {
+            "type": "object",
+            "description": "Admin reads and write responses only: the values of the custom fields the entry's type declares (see content-model), by field key. A field without a value is absent, and one whose default was cleared is null. A write response to a token without entries:read leaves out admin-only fields.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
+          },
           "published_at": {
             "type": "string",
             "format": "date-time"
@@ -17754,6 +17770,22 @@
             "description": "The live entry's cover image; absent when it has none."
           },
           "excerpt": {"type": "string"},
+          "fields": {
+            "type": "object",
+            "description": "The live entry's custom field values, by field key.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
+          },
           "cover": {
             "type": "object",
             "description": "Admin reads only, present when the live entry has a cover image.",
@@ -17799,6 +17831,22 @@
           },
           "seo": {
             "$ref": "#/components/schemas/Seo"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
           },
           "publish_at": {
             "type": "string",
@@ -18065,7 +18113,7 @@
       },
       "TranslationAlignment": {
         "type": "object",
-        "required": ["source_entry_id", "source_version", "paragraphs_total", "paragraphs_translated", "recorded_source_version", "title_changed", "seo_changed", "excerpt_changed", "cover_changed", "changed_blocks"],
+        "required": ["source_entry_id", "source_version", "paragraphs_total", "paragraphs_translated", "recorded_source_version", "title_changed", "seo_changed", "excerpt_changed", "cover_changed", "fields_changed", "changed_blocks"],
         "properties": {
           "source_entry_id": {"type": "string", "format": "uuid", "description": "The default-language entry in the translation group."},
           "source_version": {"type": "integer", "description": "The source entry's version now."},
@@ -18076,6 +18124,10 @@
           "seo_changed": {"type": "boolean", "description": "The source SEO fields differ from the recorded ones; false when none was recorded."},
           "excerpt_changed": {"type": "boolean", "description": "The source excerpt differs from the recorded one; false when none was recorded."},
           "cover_changed": {"type": "boolean", "description": "The source cover differs from the recorded one; false when none was recorded."},
+          "fields_changed": {
+            "type": "boolean",
+            "description": "A translatable custom field of the source differs from the recorded one; false when none was recorded."
+          },
           "changed_blocks": {
             "type": ["array", "null"],
             "description": "Places where the source body differs from the recorded one; null when none was recorded.",
@@ -18118,6 +18170,13 @@
             "type": "string",
             "enum": ["draft", "scheduled", "published", "private", "trash"],
             "description": "The entry's publication status; present with entry_id."
+          },
+          "untranslated_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the translatable custom fields that are empty here while the default-language entry has a value. Absent when there are none."
           },
           "updated_at": {
             "type": "string",
@@ -18317,6 +18376,22 @@
           "seo": {
             "$ref": "#/components/schemas/Seo"
           },
+          "fields": {
+            "type": "object",
+            "description": "The version's custom field values that the entry's type declares today, by field key.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
+          },
           "author_id": {
             "type": "string",
             "format": "uuid"
@@ -18354,7 +18429,7 @@
           "note",
           "actor_type"
         ],
-        "description": "List responses omit body and seo"
+        "description": "List responses omit body, seo and fields"
       },
       "EntryActor": {
         "type": "object",
@@ -19433,7 +19508,7 @@
           },
           "slot": {
             "type": "string",
-            "enum": ["cover", "body", "share image"]
+            "enum": ["cover", "body", "share image", "field"]
           },
           "updated_at": {
             "type": "string",
@@ -22699,7 +22774,7 @@
         "required": [
           "title",
           "excerpt",
-          "body"
+          "body", "fields"
         ],
         "properties": {
           "title": {
@@ -22707,6 +22782,22 @@
           },
           "excerpt": {
             "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Custom field values by field key.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
           },
           "body": {
             "description": "The entry body blocks"
@@ -22722,7 +22813,7 @@
           "latest",
           "title_changed",
           "excerpt_changed",
-          "body_changed"
+          "body_changed", "fields_changed"
         ],
         "properties": {
           "entry_id": {
@@ -22745,6 +22836,10 @@
           "excerpt_changed": {
             "type": "boolean",
             "description": "The pinned and latest excerpts differ."
+          },
+          "fields_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest custom fields differ."
           },
           "body_changed": {
             "type": "boolean",

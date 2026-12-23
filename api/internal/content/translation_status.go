@@ -2,6 +2,7 @@ package content
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -61,6 +63,9 @@ type TranslationProgress struct {
 	// is nil when that change had no user.
 	SourceChangedAt *time.Time `json:"source_changed_at,omitempty"`
 	SourceChangedBy *Author    `json:"source_changed_by,omitempty"`
+	// UntranslatedFields lists the translatable custom fields that are empty
+	// here while the default-language entry has a value.
+	UntranslatedFields []string `json:"untranslated_fields,omitempty"`
 }
 
 // TranslationStatuses returns every active site language's state in one
@@ -80,7 +85,8 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 			e.translation_status, COALESCE(e.source_changed, false), GREATEST(e.updated_at, d.updated_at),
 			tu.id, CASE WHEN tu.display_name <> '' THEN tu.display_name ELSE tu.name END,
 			CASE WHEN e.source_changed THEN e.source_changed_at END,
-			su.id, CASE WHEN su.display_name <> '' THEN su.display_name ELSE su.name END
+			su.id, CASE WHEN su.display_name <> '' THEN su.display_name ELSE su.name END,
+			l.is_default, COALESCE(d.type, e.type, ''), COALESCE(d.fields, e.fields)
 		FROM unnest($1::uuid[]) AS g(grp)
 		CROSS JOIN languages l
 		LEFT JOIN entries e ON e.translation_group = g.grp AND e.lang = l.code
@@ -99,14 +105,18 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 	for _, g := range groups {
 		out[g] = []TranslationProgress{}
 	}
+	sources := map[uuid.UUID]model.Values{}
 	for rows.Next() {
 		var group uuid.UUID
+		var isDefault bool
+		var typ string
+		var fields json.RawMessage
 		var item TranslationProgress
 		var title, status, translationStatus, translatorName, changerName *string
 		var translatorID, changerID *uuid.UUID
 		if err := rows.Scan(&group, &item.Lang, &item.Name, &item.EntryID, &item.AuthorID, &title, &status,
 			&translationStatus, &item.SourceChanged, &item.UpdatedAt, &translatorID, &translatorName,
-			&item.SourceChangedAt, &changerID, &changerName); err != nil {
+			&item.SourceChangedAt, &changerID, &changerName, &isDefault, &typ, &fields); err != nil {
 			return nil, err
 		}
 		if translationStatus == nil {
@@ -120,9 +130,32 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 		if changerID != nil {
 			item.SourceChangedBy = &Author{ID: *changerID, Name: *changerName}
 		}
+		if item.EntryID != nil {
+			values, err := model.ParseValues(fields)
+			if err != nil {
+				return nil, err
+			}
+			t, _ := s.model.Type(typ)
+			// The default language comes first in each group.
+			if isDefault {
+				sources[group] = t.Visible(values)
+			} else {
+				item.UntranslatedFields = untranslatedFields(t, sources[group], t.Visible(values))
+			}
+		}
 		out[group] = append(out[group], item)
 	}
 	return out, rows.Err()
+}
+
+func untranslatedFields(t model.TypeDef, source, translation model.Values) []string {
+	var keys []string
+	for _, f := range t.Fields {
+		if f.Translatable && source.Has(f.Key) && !translation.Has(f.Key) {
+			keys = append(keys, f.Key)
+		}
+	}
+	return keys
 }
 
 // errChangesContent sends a save that changes more than the translation status
@@ -133,7 +166,7 @@ var errChangesContent = errors.New("the save changes more than the translation s
 // before, or returns errChangesContent when in would change any other field. The
 // status is work tracking that never reaches the public site, so the entry's
 // schedule and approval stand and editor may still decide its review.
-func saveTranslationStatusTx(ctx context.Context, tx pgx.Tx, before Entry, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
+func (s *Store) saveTranslationStatusTx(ctx context.Context, tx pgx.Tx, before Entry, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	d, hasDraft, err := draftTx(ctx, tx, before.ID, "FOR UPDATE")
 	if err != nil {
 		return Entry{}, err
@@ -146,10 +179,10 @@ func saveTranslationStatusTx(ctx context.Context, tx pgx.Tx, before Entry, in In
 	if (in.AuthorID != nil && !sameID(in.AuthorID, before.AuthorID)) ||
 		(in.PublishAt != nil && (before.PublishAt == nil || !in.PublishAt.Equal(*before.PublishAt))) ||
 		(in.TranslationGroup != nil && *in.TranslationGroup != before.TranslationGroup) ||
-		!jsonEqual(in.Body, working.Body) || !jsonEqual(in.SEO, working.SEO) {
+		!jsonEqual(in.Body, working.Body) || !jsonEqual(in.SEO, working.SEO) || s.changesFields(in, working) {
 		return Entry{}, errChangesContent
 	}
-	in.Body, in.SEO = working.Body, working.SEO
+	in.Body, in.SEO, in.fields = working.Body, working.SEO, working.fields
 	if !sameContent(in, entryInput(working)) {
 		return Entry{}, errChangesContent
 	}
@@ -191,7 +224,7 @@ func saveTranslationStatusTx(ctx context.Context, tx pgx.Tx, before Entry, in In
 // ErrForbidden when u may not edit it, and a ValidationError when the entry is
 // in the default language, since that makes it the group's source.
 func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+	e, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
 		// Language changes take this lock too, so the default language cannot
 		// move between the check below and the update.
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
@@ -228,6 +261,7 @@ func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID, u *au
 		}
 		return e, keepScheduleTx(ctx, tx, id)
 	})
+	return s.show(e), err
 }
 
 // lockTranslationsTx locks the entries in ids and every translation of them by

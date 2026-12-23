@@ -88,11 +88,11 @@ A role change signs the user out of the admin. A demotion also deletes their OAu
 
 ## Entry commands
 
-### `sill entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]`
+### `sill entries list [--type <type>] [--lang <code>] [--status <status>] [--limit <n>]`
 
 Lists entries in a table with `ID`, `TYPE`, `LANG`, `STATUS`, `SLUG`, `TITLE` and `UPDATED_AT` columns. Every flag is optional:
 
-- `--type`: `post` or `page`.
+- `--type`: a declared content type, such as `post` or `page`.
 - `--lang`: a configured language code.
 - `--status`: `draft`, `scheduled`, `published`, `private` or `trash`.
 - `--limit`: maximum rows. Zero and negative values use the default 50; values above 100 are clamped to 100.
@@ -115,6 +115,6 @@ Imports the JSON Lines format written by `entries export`; each line must contai
 
 `--dry-run` validates the file and prints `validated <n> entries` without opening the database. It catches malformed JSON, unknown top-level entry fields, invalid values that do not depend on the target database, and the first invalid line's line number. It does not catch database-dependent problems.
 
-Without `--dry-run`, the command creates every entry in one transaction. If any line fails, no entries are written. Imported entries receive new ids and no author. Their type, language, slug, translation group, title, body, SEO fields, excerpt, cover reference, status, `published_at` and `publish_at` are preserved where valid. A cover reference whose media id is absent from the target library is dropped, with the affected entries listed on stderr. An existing entry with the same type, language and slug conflicts and fails the import. A line without `status` imports as a draft, and a `scheduled` line needs a `publish_at` in the future, so an older export whose schedules have passed fails the dry run. A schedule publishes as the user who made it, and an imported one has none: it goes back to draft when it is due unless someone schedules the entry again in the admin. The number of these entries is written to stderr.
+Without `--dry-run`, the command creates every entry in one transaction. If any line fails, no entries are written. Imported entries receive new ids and no author. Their type, language, slug, translation group, title, body, SEO fields, excerpt, cover reference, status, `published_at` and `publish_at` are preserved where valid. A cover reference whose media id is absent from the target library is dropped, with the affected entries listed on stderr. Custom field values (`fields`) are checked against the content model in the binary. A reference to an entry in the same file follows it to its new id; an optional link to a file or entry the target lacks is dropped and listed on stderr as `type/lang/slug fields.key`. An existing entry with the same type, language and slug conflicts and fails the import. A line without `status` imports as a draft, and a `scheduled` line needs a `publish_at` in the future, so an older export whose schedules have passed fails the dry run. A schedule publishes as the user who made it, and an imported one has none: it goes back to draft when it is due unless someone schedules the entry again in the admin. The number of these entries is written to stderr.
 
 A published import has site effects: the publish notification and outgoing `entry.published` webhooks are queued in the database for the server to process. If the site requires editorial approval, published entries cannot be imported; import them as drafts or turn `require_approval` off for the import.

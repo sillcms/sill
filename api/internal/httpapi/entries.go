@@ -25,6 +25,8 @@ type translationProgressResponse struct {
 	Translator        *content.Author `json:"translator,omitempty"`
 	SourceChangedAt   *time.Time      `json:"source_changed_at,omitempty"`
 	SourceChangedBy   *content.Author `json:"source_changed_by,omitempty"`
+	// UntranslatedFields is content.TranslationProgress's.
+	UntranslatedFields []string `json:"untranslated_fields,omitempty"`
 }
 
 func redactTranslationProgress(u *auth.User, list []content.TranslationProgress) []translationProgressResponse {
@@ -42,6 +44,7 @@ func redactTranslationProgress(u *auth.User, list []content.TranslationProgress)
 			progress.Translator = item.Translator
 			progress.SourceChangedAt = item.SourceChangedAt
 			progress.SourceChangedBy = item.SourceChangedBy
+			progress.UntranslatedFields = item.UntranslatedFields
 		}
 		out = append(out, progress)
 	}
@@ -246,7 +249,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusCreated, e)
+		return sendEntry(c, fiber.StatusCreated, e)
 	})
 	adm.Post("/entries/bulk", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny,
 		auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
@@ -271,7 +274,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusCreated, e)
+		return sendEntry(c, fiber.StatusCreated, e)
 	})
 	adm.Put("/entries/:id", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), saveLimit, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
@@ -327,7 +330,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, e)
+		return sendEntry(c, fiber.StatusOK, e)
 	})
 	adm.Put("/entries/:id/assignees", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
 		id, err := assignableEntryID(c, d)

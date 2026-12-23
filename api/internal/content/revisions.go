@@ -16,13 +16,16 @@ import (
 )
 
 type Revision struct {
-	ID        uuid.UUID       `json:"id"`
-	EntryID   uuid.UUID       `json:"entry_id"`
-	Title     string          `json:"title"`
-	Slug      string          `json:"slug"`
-	Status    string          `json:"status"`
-	Body      json.RawMessage `json:"body,omitempty"`
-	SEO       json.RawMessage `json:"seo,omitempty"`
+	ID      uuid.UUID       `json:"id"`
+	EntryID uuid.UUID       `json:"entry_id"`
+	Title   string          `json:"title"`
+	Slug    string          `json:"slug"`
+	Status  string          `json:"status"`
+	Body    json.RawMessage `json:"body,omitempty"`
+	SEO     json.RawMessage `json:"seo,omitempty"`
+	// Fields holds the custom fields the entry's type declares today, set with
+	// Body and SEO.
+	Fields    json.RawMessage `json:"fields,omitempty"`
 	AuthorID  *uuid.UUID      `json:"author_id,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
 	// AuthorName, Note and ActorType describe the save that replaced this
@@ -34,6 +37,8 @@ type Revision struct {
 	// Impersonator is the administrator who made the save while viewing the
 	// admin as its author, or null.
 	Impersonator *Impersonator `json:"impersonator,omitempty"`
+
+	fields json.RawMessage
 }
 
 // Actor types a revision records.
@@ -66,7 +71,8 @@ func dropEmptyImpersonator(r *Revision) {
 }
 
 func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in Input, editor *auth.User) error {
-	if before.Title == in.Title && before.Slug == in.Slug && jsonEqual(before.Body, in.Body) && jsonEqual(before.SEO, in.SEO) {
+	if before.Title == in.Title && before.Slug == in.Slug && jsonEqual(before.Body, in.Body) && jsonEqual(before.SEO, in.SEO) &&
+		fieldsEqual(before.fields, in.fields) {
 		return nil
 	}
 	var authorID *uuid.UUID
@@ -82,10 +88,10 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO entry_revisions
-		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type, impersonator_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, id, before.ID, before.Title,
+		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type, impersonator_id, fields)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, id, before.ID, before.Title,
 		before.Slug, before.Status, before.Body, before.SEO, authorID, *in.revisionNote(false), actorType,
-		deploy.ImpersonatorFrom(ctx)); err != nil {
+		deploy.ImpersonatorFrom(ctx), before.fields); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM entry_revisions WHERE id IN (
@@ -121,13 +127,16 @@ func (s *Store) ListRevisions(ctx context.Context, entryID uuid.UUID) ([]Revisio
 
 func (s *Store) GetRevision(ctx context.Context, entryID, revisionID uuid.UUID) (Revision, error) {
 	var r Revision
-	err := s.pool.QueryRow(ctx, `SELECT `+revisionCols+`, r.body, r.seo`+revisionFrom+`
+	var typ string
+	err := s.pool.QueryRow(ctx, `SELECT `+revisionCols+`, r.body, r.seo, r.fields,
+		(SELECT type FROM entries WHERE id = r.entry_id)`+revisionFrom+`
 		WHERE r.entry_id = $1 AND r.id = $2`, entryID, revisionID).Scan(
-		append(scanRevisionFields(&r), &r.Body, &r.SEO)...)
+		append(scanRevisionFields(&r), &r.Body, &r.SEO, &r.fields, &typ)...)
 	dropEmptyImpersonator(&r)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}
+	r.Fields, _ = s.visibleFields(typ, r.fields)
 	return r, err
 }
 
@@ -140,7 +149,15 @@ func (s *Store) RestoreRevision(ctx context.Context, entryID, revisionID uuid.UU
 	if err != nil {
 		return Entry{}, err
 	}
+	t, err := checkType(s.model, current.Type)
+	if err != nil {
+		return Entry{}, err
+	}
+	fields, err := restoredFields(t, r.fields)
+	if err != nil {
+		return Entry{}, err
+	}
 	group := current.TranslationGroup
 	return s.Update(ctx, entryID, Input{Type: current.Type, Slug: r.Slug, Lang: current.Lang,
-		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO}, editor)
+		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO, Fields: fields, restore: true}, editor)
 }

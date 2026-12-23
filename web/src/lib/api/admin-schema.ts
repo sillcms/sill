@@ -4681,6 +4681,10 @@ export interface components {
             title: string;
             body: components["schemas"]["Body"];
             seo: components["schemas"]["Seo"];
+            /** @description Admin reads and write responses only: the values of the custom fields the entry's type declares (see content-model), by field key. A field without a value is absent, and one whose default was cleared is null. A write response to a token without entries:read leaves out admin-only fields. */
+            fields?: {
+                [key: string]: string | number | boolean | string[] | null;
+            };
             /** Format: date-time */
             published_at?: string;
             /** Format: date-time */
@@ -4845,6 +4849,10 @@ export interface components {
              */
             cover_media_id?: string;
             excerpt: string;
+            /** @description The live entry's custom field values, by field key. */
+            fields?: {
+                [key: string]: string | number | boolean | string[] | null;
+            };
             /** @description Admin reads only, present when the live entry has a cover image. */
             cover?: {
                 /** Format: uuid */
@@ -4868,6 +4876,10 @@ export interface components {
             /** @description The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. A body stored before these limits still loads */
             body?: components["schemas"]["Body"];
             seo?: components["schemas"]["Seo"];
+            /** @description Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. */
+            fields?: {
+                [key: string]: string | number | boolean | string[] | null;
+            };
             /** Format: date-time */
             publish_at?: string;
             /**
@@ -5033,6 +5045,8 @@ export interface components {
             excerpt_changed: boolean;
             /** @description The source cover differs from the recorded one; false when none was recorded. */
             cover_changed: boolean;
+            /** @description A translatable custom field of the source differs from the recorded one; false when none was recorded. */
+            fields_changed: boolean;
             /** @description Places where the source body differs from the recorded one; null when none was recorded. */
             changed_blocks: {
                 /** @enum {string} */
@@ -5061,6 +5075,8 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** @description Keys of the translatable custom fields that are empty here while the default-language entry has a value. Absent when there are none. */
+            untranslated_fields?: string[];
             /**
              * Format: date-time
              * @description Present with entry_id; the later of the entry's and its working draft's update time.
@@ -5142,7 +5158,7 @@ export interface components {
             id: string | null;
             name: string;
         };
-        /** @description List responses omit body and seo */
+        /** @description List responses omit body, seo and fields */
         Revision: {
             /** Format: uuid */
             id: string;
@@ -5153,6 +5169,10 @@ export interface components {
             status: string;
             body?: components["schemas"]["Body"];
             seo?: components["schemas"]["Seo"];
+            /** @description The version's custom field values that the entry's type declares today, by field key. */
+            fields?: {
+                [key: string]: string | number | boolean | string[] | null;
+            };
             /** Format: uuid */
             author_id?: string;
             /** Format: date-time */
@@ -5520,7 +5540,7 @@ export interface components {
             /** @enum {string} */
             status: "draft" | "scheduled" | "published" | "private" | "trash";
             /** @enum {string} */
-            slot: "cover" | "body" | "share image";
+            slot: "cover" | "body" | "share image" | "field";
             /** Format: date-time */
             updated_at: string;
         };
@@ -6651,6 +6671,10 @@ export interface components {
         ReleaseVersion: {
             title: string;
             excerpt: string;
+            /** @description Custom field values by field key. */
+            fields: {
+                [key: string]: string | number | boolean | string[] | null;
+            };
             /** @description The entry body blocks */
             body: unknown;
         };
@@ -6664,6 +6688,8 @@ export interface components {
             title_changed: boolean;
             /** @description The pinned and latest excerpts differ. */
             excerpt_changed: boolean;
+            /** @description The pinned and latest custom fields differ. */
+            fields_changed: boolean;
             /** @description The pinned and latest bodies differ. */
             body_changed: boolean;
         };
