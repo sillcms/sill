@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3/lock"
@@ -163,18 +164,20 @@ func TestMigrateWithinAConnectionLimit(t *testing.T) {
 		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			// The limit does not count for the superuser the tests connect as, so
 			// log in as another role and switch to it.
-			role := fmt.Sprintf("sill_test_limit_%d", limit)
-			drop := func() {
-				if _, err := admin.Exec(context.Background(), `DROP ROLE IF EXISTS `+role); err != nil {
+			role := fmt.Sprintf("sill_test_limit_%d_%s", limit, uuid.NewString())
+			roleID := pgx.Identifier{role}.Sanitize()
+			owner := pgx.Identifier{admin.Config().ConnConfig.User}.Sanitize()
+			createRole := fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD 'limited' CONNECTION LIMIT %d IN ROLE %s`, roleID, limit, owner)
+			if _, err := admin.Exec(t.Context(), createRole); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if _, err := admin.Exec(context.Background(), `DROP ROLE `+roleID); err != nil {
 					t.Errorf("drop role: %v", err)
 				}
-			}
-			drop()
-			t.Cleanup(drop)
-			owner := pgx.Identifier{admin.Config().ConnConfig.User}.Sanitize()
+			})
 			for _, sql := range []string{
-				fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD 'limited' CONNECTION LIMIT %d IN ROLE %s`, role, limit, owner),
-				fmt.Sprintf(`ALTER ROLE %s SET role = %s`, role, owner),
+				fmt.Sprintf(`ALTER ROLE %s SET role = %s`, roleID, owner),
 				fmt.Sprintf(`DELETE FROM goose_db_version WHERE version_id = %d`, altersEntries),
 			} {
 				if _, err := admin.Exec(t.Context(), sql); err != nil {
@@ -254,17 +257,16 @@ func TestMigrateLogsWhatRanBeforeALockTimeout(t *testing.T) {
 
 func TestMigrateLogsEveryMigrationOfAnEmptyDatabase(t *testing.T) {
 	admin := testdb.Open(t)
-	const name = "sill_test_empty"
-	drop := func() {
-		if _, err := admin.Exec(context.Background(), `DROP DATABASE IF EXISTS `+name+` WITH (FORCE)`); err != nil {
-			t.Errorf("drop database: %v", err)
-		}
-	}
-	drop()
-	t.Cleanup(drop)
-	if _, err := admin.Exec(t.Context(), `CREATE DATABASE `+name); err != nil {
+	name := "sill_test_empty_" + uuid.NewString()
+	nameID := pgx.Identifier{name}.Sanitize()
+	if _, err := admin.Exec(t.Context(), `CREATE DATABASE `+nameID); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), `DROP DATABASE `+nameID+` WITH (FORCE)`); err != nil {
+			t.Errorf("drop database: %v", err)
+		}
+	})
 	u, err := url.Parse(admin.Config().ConnString())
 	if err != nil {
 		t.Fatal("parse test database URL")
@@ -294,8 +296,8 @@ func TestMigrateLogsEveryMigrationOfAnEmptyDatabase(t *testing.T) {
 }
 
 // unindexedForeignKeys lists the foreign keys of schema that no index serves.
-// An index serves a key when its first columns are the key's, in any order, and
-// it covers every row a lookup by the key can match.
+// An index serves a key when its first search-key columns are the key's, in
+// any order, and it covers every row a lookup by the key can match.
 func unindexedForeignKeys(t *testing.T, q interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }, schema string) []string {
@@ -307,6 +309,7 @@ func unindexedForeignKeys(t *testing.T, q interface {
 				JOIN pg_class x ON x.oid = i.indexrelid
 				JOIN pg_am am ON am.oid = x.relam
 				WHERE i.indrelid = c.conrelid AND am.amname = 'btree' AND i.indisvalid
+					AND i.indnkeyatts >= cardinality(c.conkey)
 					-- indkey counts from 0.
 					AND (i.indkey::int2[])[0:cardinality(c.conkey) - 1] @> c.conkey
 					AND (i.indpred IS NULL OR pg_get_expr(i.indpred, i.indrelid) IN (
@@ -340,6 +343,8 @@ func TestUnindexedForeignKeysSeesUnusableIndexes(t *testing.T) {
 		CREATE TABLE target (a int, b int, PRIMARY KEY (a, b), UNIQUE (a));
 		CREATE TABLE first_column_only (a int, b int, FOREIGN KEY (a, b) REFERENCES target);
 		CREATE INDEX ON first_column_only (a);
+		CREATE TABLE included_payload (a int, b int, FOREIGN KEY (a, b) REFERENCES target);
+		CREATE INDEX ON included_payload (a) INCLUDE (b);
 		CREATE TABLE some_rows (a int REFERENCES target (a), b int);
 		CREATE INDEX ON some_rows (a) WHERE b = 1;
 		CREATE TABLE invalid (a int REFERENCES target (a));
@@ -353,6 +358,7 @@ func TestUnindexedForeignKeysSeesUnusableIndexes(t *testing.T) {
 	}
 	want := []string{
 		"first_column_only FOREIGN KEY (a, b) REFERENCES target(a, b)",
+		"included_payload FOREIGN KEY (a, b) REFERENCES target(a, b)",
 		"invalid FOREIGN KEY (a) REFERENCES target(a)",
 		"some_rows FOREIGN KEY (a) REFERENCES target(a)",
 	}
