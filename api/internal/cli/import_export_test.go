@@ -13,6 +13,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/testdb"
 )
 
@@ -135,5 +136,57 @@ func TestEntriesImportNamesSchedulesWithoutAUser(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "1 scheduled entries were imported without a user") {
 		t.Errorf("stderr = %q, want the schedule named", stderr.String())
+	}
+}
+
+// A required field that all translations share can come from the entry a line
+// translates, which only the database or the rest of the file has.
+func TestEntriesImportTakesRequiredSharedFieldFromTheSource(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	m := eventModel(t, model.Text("venue").Required(), model.Text("code").Required().NotTranslatable())
+	declared := content.DeclaredModel
+	content.DeclaredModel = func() *model.Model { return m }
+	t.Cleanup(func() { content.DeclaredModel = declared })
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de'), ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	run := func(lines string, flags ...string) (int, string) {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "entries.jsonl")
+		if err := os.WriteFile(file, []byte(lines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		code := Run(append(append([]string{"entries", "import"}, flags...), file), &stdout, &stderr)
+		return code, stderr.String()
+	}
+	line := func(lang, fields string, group uuid.UUID) string {
+		return `{"type":"event","slug":"meetup","lang":"` + lang + `","title":"Meetup","translation_group":"` + group.String() + `","fields":` + fields + "}\n"
+	}
+	group := uuid.New()
+	inOneFile := line("de", `{"venue":"Halle"}`, group) + line("en", `{"venue":"Hall","code":"A1"}`, group)
+	for _, flags := range [][]string{{"--dry-run"}, nil} {
+		if code, stderr := run(inOneFile, flags...); code != 0 {
+			t.Fatalf("import %v with the source in the file = %d, %s", flags, code, stderr)
+		}
+	}
+	if code, stderr := run(line("fr", `{"venue":"Salle"}`, group)); code != 0 {
+		t.Fatalf("import with the source on the site = %d, %s", code, stderr)
+	}
+	var codes string
+	if err := pool.QueryRow(t.Context(), `SELECT string_agg(lang || ':' || (fields ->> 'code'), ' ' ORDER BY lang) FROM entries`).Scan(&codes); err != nil {
+		t.Fatal(err)
+	}
+	if codes != "de:A1 en:A1 fr:A1" {
+		t.Errorf("imported codes = %q, want the source's for each language", codes)
+	}
+
+	if code, stderr := run(line("de", `{"code":"B2"}`, uuid.New()), "--dry-run"); code != 1 || !strings.Contains(stderr, "line 1: Venue is required") {
+		t.Errorf("dry run without a required translatable field = %d, %s, want line 1 refused", code, stderr)
+	}
+	alone := strings.Replace(line("de", `{"venue":"Halle"}`, uuid.New()), "meetup", "alone", 1)
+	if code, stderr := run(alone); code != 1 || !strings.Contains(stderr, "Code is required") {
+		t.Errorf("import of a translation without its source = %d, %s, want the code to be required", code, stderr)
 	}
 }

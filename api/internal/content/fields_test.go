@@ -585,6 +585,31 @@ func TestImportChecksLinksLikeASave(t *testing.T) {
 		event("partial", "en", `{"speakers":["`+person+`","`+uuid.NewString()+`"]}`))
 }
 
+func TestImportRefusesLinkToAnotherType(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Reference("speaker", "person"))
+	here := f.create(t, event("here", "en", ""))
+	source := uuid.New()
+	for name, items := range map[string][]content.ImportEntry{
+		"entry on this site": {{Input: event("linked-here", "en", `{"speaker":"`+here.ID.String()+`"}`)}},
+		"entry in the import": {{Input: event("linked", "en", `{"speaker":"`+source.String()+`"}`)},
+			{Input: event("target", "en", ""), SourceID: source}},
+	} {
+		_, err := f.ImportEntries(t.Context(), items)
+		wantRefused(t, "link to an event, "+name, err, "fields.speaker", "existing person")
+	}
+}
+
+func TestImportRefusesRepeatedSourceID(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Reference("speaker", "person"))
+	source := uuid.New()
+	person := func(slug string) content.ImportEntry {
+		return content.ImportEntry{Input: content.Input{Type: "person", Slug: slug, Lang: "en", Title: slug}, SourceID: source}
+	}
+	_, err := f.ImportEntries(t.Context(), []content.ImportEntry{person("ada"), person("grace"),
+		{Input: event("linked", "en", `{"speaker":"`+source.String()+`"}`)}})
+	wantRefused(t, "two entries with one id", err, "id", "entry 1")
+}
+
 func TestImportKeepsSharedFieldsEqual(t *testing.T) {
 	f := newFieldsFixture(t).declaring(t, model.Text("code").Unique().NotTranslatable(), model.Select("level",
 		model.Option{Value: "low", Label: "Low"}, model.Option{Value: "high", Label: "High"}).Default("low").NotTranslatable())
@@ -600,6 +625,8 @@ func TestImportKeepsSharedFieldsEqual(t *testing.T) {
 		in("quelle", "de", `{"code":"B"}`, source.TranslationGroup))
 	f.importRefused(t, "translation with the default its source left", "fields.level", "same in every language",
 		in("quelle", "de", `{"level":"low"}`, source.TranslationGroup))
+	f.importRefused(t, "translation that clears a value its source has", "fields.level", "same in every language",
+		in("quelle", "de", `{"level":null}`, source.TranslationGroup))
 	f.importRefused(t, "shared value another entry has", "fields.code", "already used",
 		in("quelle", "de", `{}`, source.TranslationGroup))
 
@@ -614,6 +641,35 @@ func TestImportKeepsSharedFieldsEqual(t *testing.T) {
 	}
 	wantFields(t, "imported source without a value", f.stored(t, "english"), `{"code":"C","level":"low"}`)
 	wantFields(t, "entry that was here first", f.stored(t, "nur-deutsch"), `{"code":"C","level":"low"}`)
+}
+
+// A working draft can wait in another language than its live entry, and its
+// shared value has to be free there.
+func TestSharedUniqueFieldIsCheckedInTheDraftsLanguage(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Text("code").Unique().NotTranslatable())
+	f.german(t)
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	source := f.create(t, event("source", "en", `{"code":"A"}`))
+	in := event("quelle", "de", "")
+	in.TranslationGroup = &source.TranslationGroup
+	translation := f.publish(t, f.create(t, in))
+	in.Lang = "fr"
+	f.save(t, translation.ID, in)
+	f.create(t, event("autre", "fr", `{"code":"B"}`))
+	f.create(t, event("andere", "de", `{"code":"C"}`))
+
+	for code, lang := range map[string]string{"B": "the draft's", "C": "the live entry's"} {
+		_, err := f.Save(t.Context(), source.ID, event("source", "en", `{"code":"`+code+`"}`), f.editor, content.SaveOptions{})
+		wantRefused(t, "shared code taken in "+lang+" language", err, "fields.code", "already used")
+	}
+	f.save(t, source.ID, event("source", "en", `{"code":"D"}`))
+	draft, err := f.GetForEdit(t.Context(), translation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "draft after a free code", draft.Fields, `{"code":"D"}`)
 }
 
 func TestSharedFieldsKeepTranslationsUnderTheLimit(t *testing.T) {
@@ -636,15 +692,6 @@ func TestSharedFieldsKeepTranslationsUnderTheLimit(t *testing.T) {
 	f.save(t, translation.ID, in)
 	_, err = f.Save(t.Context(), live.ID, event("big-live", "en", terms), f.editor, content.SaveOptions{})
 	wantRefused(t, "shared value too large for the translation's draft", err, "fields.terms", "more than 256 KiB")
-}
-
-func TestDuplicateClearsUniqueFieldWithDefault(t *testing.T) {
-	f := newFieldsFixture(t).declaring(t, model.Text("code").Unique().Default("A1"))
-	dup, err := f.Duplicate(t.Context(), f.create(t, event("copied", "en", "")).ID, f.editor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantFields(t, "copy's fields", dup.Fields, `{"code":null}`)
 }
 
 // hidingModel declares "event", whose tier only the admin shows, "talk", which
@@ -734,6 +781,54 @@ func TestRestoreLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
 	wantFields(t, "event restored as an event", restoreOldest().Fields, `{"venue":"Hall","tier":"Zanzibar"}`)
 }
 
+// A revision from before a required field existed shows the field's default, but
+// has no value to bring back.
+func TestRestoreKeepsRequiredFieldTheRevisionLacks(t *testing.T) {
+	low, high := model.Option{Value: "low", Label: "Low"}, model.Option{Value: "high", Label: "High"}
+	declare := func(key string, fields ...model.Field) model.Type {
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+	}
+	level := func() *model.SelectField { return model.Select("level", low, high).Default("low") }
+	for name, tc := range map[string]struct {
+		revisionType string
+		field        *model.SelectField
+		want         string
+	}{
+		"required":                       {"event", level().Required(), `{"venue":"Hall","level":"high"}`},
+		"required, from another type":    {"talk", level().Required(), `{"venue":"Hall","level":"high"}`},
+		"optional, so its default comes": {"event", level(), `{"venue":"Hall","level":"low"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFieldsFixture(t)
+			with := func(types ...model.Type) fieldsFixture {
+				m, err := model.New(types...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := f
+				out.Store = content.NewStore(f.pool, f.notify).WithModel(m)
+				return out
+			}
+			before := with(declare("event", model.Text("venue")), declare("talk", model.Text("venue")))
+			after := with(declare("event", model.Text("venue"), tc.field), declare("talk", model.Text("venue"), level()))
+			in := event("older", "en", `{"venue":"Hall"}`)
+			in.Type = tc.revisionType
+			e := before.create(t, in)
+			in.Type, in.Fields = "event", json.RawMessage(`{"venue":"Barn","level":"high"}`)
+			after.save(t, e.ID, in)
+			revisions, err := after.ListRevisions(t.Context(), e.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored, err := after.RestoreRevision(t.Context(), e.ID, revisions[len(revisions)-1].ID, f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantFields(t, "restored fields", restored.Fields, tc.want)
+		})
+	}
+}
+
 func TestRefusalDoesNotQuoteAStoredValue(t *testing.T) {
 	f := newFieldsFixture(t)
 	gold, silver := model.Option{Value: "Zanzibar", Label: "Gold"}, model.Option{Value: "silver", Label: "Silver"}
@@ -783,4 +878,77 @@ func TestAdminOnlyFieldNeedsReadAccess(t *testing.T) {
 		t.Fatalf("restore, which sends no values = %v, want it accepted", err)
 	}
 	wantFields(t, "restored fields", restored.Fields, `{"code":"right","budget":"right"}`)
+}
+
+// A type change that drops an admin-only field clears it, which such a caller
+// may not do by sending null either.
+func TestTypeChangeThatDropsAdminOnlyFieldNeedsReadAccess(t *testing.T) {
+	f := newFieldsFixture(t).hidingModel(t)
+	writer := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesEditAny: true}}
+	for _, live := range []bool{false, true} {
+		in := event(fmt.Sprintf("kept-%t", live), "en", `{"venue":"Hall","tier":"gold"}`)
+		e := f.create(t, in)
+		if live {
+			e = f.publish(t, e)
+		}
+		in.Fields = nil
+		for _, typ := range []string{"post", "talk"} {
+			in.Type = typ
+			_, err := f.Save(t.Context(), e.ID, in, writer, content.SaveOptions{Autosave: true})
+			wantRefused(t, "change to "+typ, err, "type", "entries:read")
+		}
+		// The refusal must not tell whether the field has a value.
+		in.Type, in.Slug = "event", in.Slug+"-empty"
+		empty := f.create(t, in)
+		in.Type = "talk"
+		_, err := f.Save(t.Context(), empty.ID, in, writer, content.SaveOptions{})
+		wantRefused(t, "change of an entry without a value", err, "type", "entries:read")
+		if e, err = f.Save(t.Context(), empty.ID, in, f.editor, content.SaveOptions{}); err != nil || e.Type != "talk" {
+			t.Errorf("change by an editor who may read = %s, %v, want a talk", e.Type, err)
+		}
+	}
+}
+
+func TestMediaUsageCountsMediaFieldsOnly(t *testing.T) {
+	f := newFieldsFixture(t)
+	file := f.media(t, "image/png")
+	memo, poster := event("memo", "en", `{"memo":"`+file.String()+`"}`), event("poster", "en", `{"poster":"`+file.String()+`"}`)
+	used := func() string {
+		t.Helper()
+		var slugs string
+		if err := f.pool.QueryRow(t.Context(), `SELECT coalesce(string_agg(DISTINCT e.slug || CASE WHEN r.in_draft THEN ' draft' ELSE '' END, ', '), '')
+			FROM media_references r JOIN entries e ON e.id = r.entry_id WHERE r.media_id = $1 AND r.slot = 'field'`, file).Scan(&slugs); err != nil {
+			t.Fatal(err)
+		}
+		return slugs
+	}
+	sync := func(f fieldsFixture) {
+		t.Helper()
+		if err := f.SyncMediaFields(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := f.declaring(t, model.Text("memo"))
+	sync(before)
+	before.publish(t, before.create(t, memo))
+	if got := used(); got != "" {
+		t.Errorf("uses with the id in a text field = %q, want none", got)
+	}
+
+	after := f.declaring(t, model.Text("memo"), model.Media("poster"))
+	sync(after)
+	after.save(t, after.publish(t, after.create(t, poster)).ID, poster)
+	if got, want := used(), "poster, poster draft"; got != want {
+		t.Errorf("uses = %q, want %q", got, want)
+	}
+
+	renamed := f.declaring(t, model.Text("memo"), model.Media("picture").Was("poster"))
+	sync(renamed)
+	if got, want := used(), "poster, poster draft"; got != want {
+		t.Errorf("uses after the field was renamed = %q, want %q", got, want)
+	}
+	sync(f.declaring(t, model.Media("memo")))
+	if got, want := used(), "memo"; got != want {
+		t.Errorf("uses after the media field moved = %q, want %q", got, want)
+	}
 }

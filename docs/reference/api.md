@@ -491,14 +491,16 @@ Create, update, autosave, the MCP entry tools and `sill entries import` take `fi
   type has in the same language, in its working draft or the trash included. A number keeps the digits you send; one with
   more digits than a float64 holds exactly is refused.
 - A field that is not translatable has one value for the whole translation group. Send a new value to the
-  default-language entry, or to the group's oldest entry when there is none; sent to another translation it is a `422`.
+  default-language entry, or to the group's oldest entry when there is none; sent to another translation it is a `422`. So is
+  a new translation that sends another value than its source has, `null` included.
   While that entry is not live, a change that would show on a live or scheduled translation needs the right to publish that
   translation, and is refused when the site requires approval. It is also refused when it would take a translation or its
   working draft over the size limit below.
 - All values together may take 256 KiB of JSON, counted like an entry's `body`; more is a `422` on `fields`.
 
 A field marked admin-only is left out of a write response when the token lacks `entries:read`. Such a token cannot set one
-either: a save that sends it is a `422` on the field, whatever the value.
+either: a save that sends it is a `422` on the field, whatever the value. Nor can it change an entry to a type that drops an
+admin-only field: that is a `422` on `type`, whether or not the entry has a value for it.
 
 A save that changes the entry's `type` keeps the values of fields both types declare under the same key. The rest are
 dropped, and so is a value that was admin-only in the old type and would not be in the new one. Restoring a revision and

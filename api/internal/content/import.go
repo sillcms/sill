@@ -26,7 +26,8 @@ type ImportEntry struct {
 	// entry goes back to draft when it is due.
 	ScheduledBy *uuid.UUID
 	// SourceID is the entry's id where it was exported, so that a reference
-	// to it from another item follows it to its new id.
+	// to it from another item follows it to its new id. No two items may have
+	// the same one.
 	SourceID uuid.UUID
 }
 
@@ -80,7 +81,13 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 			return nil, nil, err
 		}
 		if item.SourceID != uuid.Nil {
-			imported[item.SourceID] = importedEntry{id: ids[i], typ: item.Input.Type}
+			// A reference to a repeated id could mean either entry.
+			if first, repeated := imported[item.SourceID]; repeated {
+				in := item.Input
+				return nil, nil, fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, in.Type, in.Lang, in.Slug,
+					ValidationError{Msg: fmt.Sprintf("the id is already used by entry %d of this import", first.item+1), Field: "id"})
+			}
+			imported[item.SourceID] = importedEntry{id: ids[i], typ: item.Input.Type, item: i}
 		}
 	}
 	for i, item := range items {

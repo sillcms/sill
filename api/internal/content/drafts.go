@@ -175,7 +175,7 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
-		if err := s.resolveFieldsTx(ctx, tx, &in, working.fieldsBase(in)); err != nil {
+		if err := s.resolveFieldsTx(ctx, tx, &in, working.fieldsBase(in, editor)); err != nil {
 			return Entry{}, err
 		}
 		// The author is not part of the draft: the public site does not show it.

@@ -159,11 +159,7 @@ func (s *Store) RestoreRevision(ctx context.Context, entryID, revisionID uuid.UU
 	if err != nil {
 		return Entry{}, err
 	}
-	carried, err := s.carryFields(r.fieldsType, t.Key, r.fields)
-	if err != nil {
-		return Entry{}, err
-	}
-	fields, err := restoredFields(t, carried)
+	fields, err := s.restoredFields(r, t)
 	if err != nil {
 		return Entry{}, err
 	}

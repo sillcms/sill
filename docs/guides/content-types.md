@@ -106,7 +106,7 @@ Every kind also takes these:
 | `Required()` | An entry needs a value |
 | `NotTranslatable()` | All translations of an entry share one value. Without it each language has its own |
 | `Searchable()` | The value is part of entry search |
-| `Unique()` | No two entries of the type in one language share a value |
+| `Unique()` | No two entries of the type in one language share a value. Cannot go with `Default` |
 | `Was(oldKeys...)` | The keys the field had before it was renamed. See [When the model changes](#when-the-model-changes) |
 | `AdminOnly()` | The field stays out of everything the public can read. An API token without `entries:read` can neither read nor set it |
 
@@ -134,7 +134,8 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **Drafts, revisions, releases and scheduled changes** carry the values like the title and body.
 - **Changing an entry's type** keeps the values of fields both types declare under the same key and drops the others. A value
   that was admin-only stays behind too, unless the field is admin-only in the new type. To get dropped values back, change
-  the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save.
+  the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save. An API token
+  without `entries:read` cannot change to a type that drops an admin-only field.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
   stored as `null`.
 - **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that
@@ -149,16 +150,21 @@ The API refuses a value its field does not take with `422` and names the field, 
   such as `9007199254740993` or `1e-400`, is refused. Up to 15 digits written without an exponent always fit; use a text
   field for longer ones.
 - **`Unique()`** counts working drafts and trashed entries as well. Duplicating an entry leaves unique fields empty, so an
-  entry whose type has a field that is both unique and required cannot be duplicated.
+  entry whose type has a field that is both unique and required cannot be duplicated. A value in use is refused, so
+  whoever may set the field can find out that some entry has a value, also an entry they cannot open. This goes for
+  admin-only fields too.
 - **`Searchable()`** adds text, numbers and option labels to entry search. An admin-only field is found by the admin search
   only. When the API starts, it updates the search text of stored entries to the declared fields. Until then, public search
   leaves out an entry whose text is out of date, so a field that is admin-only or gone now is not found or shown. Search
   answers cached with the old text are purged with the update.
-- **A file in a media field** counts as used in the media library.
+- **A file in a media field** counts as used in the media library. After a change to a type's media fields, the API updates
+  these counts when it starts.
 - **Export and import** keep the values. An import points a reference at the new id of an entry in the same file. A link to
   a file or entry the site does not have is left out and reported, unless the field is required; then the import is refused.
-  Everything else is checked as in a save: a file of a type the field does not allow, a unique value that is taken, or a
-  shared value that differs between languages refuses the import. An entry already on the site keeps its shared values.
+  Everything else is checked as in a save: a file of a type the field does not allow, a link to an entry of another type, a
+  unique value that is taken, or a shared value that differs between languages refuses the import. A translation may leave
+  out a required shared field that its source has, but not clear it. Two entries in one file cannot have the same `id`. An
+  entry already on the site keeps its shared values.
   A WordPress (WXR) export has no custom fields.
 
 ## When the model changes
@@ -177,7 +183,7 @@ go run ./cmd/sill model lock    # writes a new snapshot
 | --- | --- |
 | A field or type is removed | For a renamed field, declare `Was("old_key")`. Move or delete a type's entries first |
 | A field's kind, target type or single/list form changes | Add a field with another key |
-| A field is required without a default, and is new or was optional | Add `Default`, or drop `Required` |
+| A field is required without a default, and is new or was optional | Add `Default`, or drop `Required`. A unique field takes no default, so drop `Required` |
 | A smaller maximum, a larger minimum, a new pattern, fewer file types, a removed option | Keep the old limit or option |
 | A field becomes unique, or stops being translatable | Check the stored values first |
 | A field stops being admin-only | Add a field with another key. The stored values would become public |
