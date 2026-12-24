@@ -1,4 +1,4 @@
-import { api, ApiError } from './api';
+import { api, ApiError, type Profile } from './api';
 import type { Entry, EntryInput } from './entries';
 
 // The entry version contract (#22): every entry response carries `version`,
@@ -36,13 +36,21 @@ export function explainRefusal(err: unknown): unknown {
   return new ApiError(err.status, SAVE_REFUSED, err.field, err.errors, err.problem, err.retryAfter);
 }
 
-export type SaveOptions = { version: number | undefined; autosave: boolean };
+// Whose typing a page holds, as X-CMS-User sends it: the user, and the
+// administrator when one is viewing as that user. The server refuses a save
+// whose session belongs to anyone else, because another tab can change the
+// session under an open editor.
+export function typistOf(me: Pick<Profile, 'id' | 'impersonation'>): string {
+  return me.impersonation ? `${me.id}/${me.impersonation.administrator_id}` : me.id;
+}
+
+export type SaveOptions = { version: number | undefined; autosave: boolean; typist: string | undefined };
 
 export function supportsVersions(entry: Entry): boolean {
   return typeof entry.version === 'number';
 }
 
-export async function saveEntry(id: string, input: EntryInput, { version, autosave }: SaveOptions): Promise<Entry> {
+export async function saveEntry(id: string, input: EntryInput, { version, autosave, typist }: SaveOptions): Promise<Entry> {
   checkBodySize(input.body);
   const versioned = typeof version === 'number';
   const path = versioned && autosave ? `/entries/${id}?autosave=1` : `/entries/${id}`;
@@ -50,7 +58,7 @@ export async function saveEntry(id: string, input: EntryInput, { version, autosa
     const { data } = await api<{ data: Entry }>(path, {
       method: 'PUT',
       body: JSON.stringify(input),
-      headers: versioned ? { 'If-Match': `"${version}"` } : {},
+      headers: { ...(versioned && { 'If-Match': `"${version}"` }), ...(typist && { 'X-CMS-User': typist }) },
     });
     return data;
   } catch (err) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -856,5 +857,111 @@ func TestReleaseKeepsSharedEditWhenTheSourceChanges(t *testing.T) {
 	var conflict content.PublishConflictError
 	if !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || !strings.Contains(conflict.Blockers[0].Reason, "Room was changed here") {
 		t.Errorf("publish = %v %+v, want the release refused naming the field", err, conflict.Blockers)
+	}
+}
+
+// The pins are applied one by one, and a link has to hold once all of them are,
+// whichever comes first.
+func TestReleaseChecksLinksAgainstItsOwnTypeChanges(t *testing.T) {
+	for _, targetFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("target first %t", targetFirst), func(t *testing.T) {
+			f := newReleaseFixture(t)
+			declare := func(key string, fields ...model.Field) model.Type {
+				return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+			}
+			m, err := model.New(declare("post"), declare("person"), declare("event", model.Reference("speaker", "person")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.content.WithModel(m)
+			create := func(in content.Input) content.Entry {
+				t.Helper()
+				e, err := f.content.Create(t.Context(), in, f.editor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return e
+			}
+			person := content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"}
+			event := content.Input{Type: "event", Slug: "meetup", Lang: "en", Title: "Meetup"}
+			// Pins are applied in the order of the entries' ids, which is the order
+			// they were created in.
+			var target, link content.Entry
+			if targetFirst {
+				target, link = create(person), create(event)
+			} else {
+				link, target = create(event), create(person)
+			}
+			event.Fields = json.RawMessage(`{"speaker":"` + target.ID.String() + `"}`)
+			if link, err = f.content.Save(t.Context(), link.ID, event, f.editor, content.SaveOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if target, err = f.content.SetStatus(t.Context(), target.ID, "published"); err != nil {
+				t.Fatal(err)
+			}
+			person.Type = "post"
+			if _, err := f.content.Save(t.Context(), target.ID, person, f.editor, content.SaveOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			release, err := f.store.Create(t.Context(), "Types", f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []uuid.UUID{link.ID, target.ID} {
+				if _, _, err := f.store.AddEntry(t.Context(), release.ID, id, f.editor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
+			var conflict content.PublishConflictError
+			if !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || conflict.Blockers[0].EntryID != link.ID ||
+				!strings.Contains(conflict.Blockers[0].Reason, "must link to an existing person") {
+				t.Errorf("publish = %v, want the event refused for its link", err)
+			}
+		})
+	}
+}
+
+// Two pins can hold one unique value once their working drafts have moved on.
+// Whichever is applied second sees the first, so no order lets both go live.
+func TestReleaseRefusesOneUniqueValueInTwoPins(t *testing.T) {
+	f := newReleaseFixture(t)
+	m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box",
+		ListColumns: []string{"title"}, Fields: []model.Field{model.Text("code").Unique()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.content.WithModel(m)
+	release, err := f.store.Create(t.Context(), "Codes", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"first", "second"} {
+		in := content.Input{Type: "event", Slug: slug, Lang: "en", Title: slug}
+		e, err := f.content.Create(t.Context(), in, f.editor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.content.SetStatus(t.Context(), e.ID, "published"); err != nil {
+			t.Fatal(err)
+		}
+		save := func(code string) {
+			t.Helper()
+			in.Fields = json.RawMessage(`{"code":"` + code + `"}`)
+			if _, err := f.content.Save(t.Context(), e.ID, in, f.editor, content.SaveOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save("same")
+		if _, _, err := f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
+			t.Fatal(err)
+		}
+		save("later-" + slug)
+		if _, err := f.store.Use(t.Context(), release.ID, e.ID, "pinned", f.editor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = f.store.Publish(t.Context(), release.ID, nil, f.editor); err == nil || !strings.Contains(err.Error(), "Code is already used") {
+		t.Errorf("publish = %v, want the second pin refused for its code", err)
 	}
 }

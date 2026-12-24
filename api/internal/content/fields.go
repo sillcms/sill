@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
@@ -242,6 +243,9 @@ type fieldsBase struct {
 	// imported holds the ids an import created, the entry's own included. An
 	// entry the site had before them is the source of its translation group.
 	imported []uuid.UUID
+	// types holds the type each entry of a release ends up with. The release
+	// applies its entries one by one, so the database can still have the old one.
+	types map[uuid.UUID]string
 }
 
 func (b fieldsBase) isNew() bool { return b.id == uuid.Nil || b.imported != nil }
@@ -249,7 +253,7 @@ func (b fieldsBase) isNew() bool { return b.id == uuid.Nil || b.imported != nil 
 // resolveFieldsTx works out the custom fields a save stores, from the values
 // the entry has and the ones in brings, and refuses a result the model does
 // not allow. Every write of an entry's fields goes through it, except taking
-// an entry off the public site, which must always work.
+// an entry off the public site, which must always work (shareFoldedTx).
 func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base fieldsBase) error {
 	t, changes, err := in.checkFields(s.model)
 	if err != nil {
@@ -272,7 +276,7 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	}
 	merged := t.Merge(stored, changes)
 	if len(t.Shared()) > 0 {
-		source, ok, err := sharedSourceTx(ctx, tx, base, t.Key)
+		source, ok, err := sharedSourceTx(ctx, tx, base, t.Key, in.Lang)
 		if err != nil {
 			return err
 		}
@@ -296,7 +300,7 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	if err != nil {
 		return fieldError(err)
 	}
-	if err := s.checkLinksTx(ctx, tx, t, base.id, values); err != nil {
+	if err := s.checkLinksTx(ctx, tx, t, base, values); err != nil {
 		return err
 	}
 	for _, f := range t.Fields {
@@ -332,10 +336,11 @@ func (s *Store) checkTypeChange(base fieldsBase, to model.TypeDef) error {
 
 // sharedSourceTx returns the live values of the entry that the shared fields
 // of its translations follow: the group's default-language entry, or its oldest
-// when there is none. It reports false when that is the entry in base itself.
+// when there is none. It reports false when that is the entry in base itself,
+// which counts as an entry in lang, the language it is being saved in.
 // For a new entry it locks the source, so a change to the shared values either
 // is seen here or waits and then reaches the new entry.
-func sharedSourceTx(ctx context.Context, tx pgx.Tx, base fieldsBase, typ string) (model.Values, bool, error) {
+func sharedSourceTx(ctx context.Context, tx pgx.Tx, base fieldsBase, typ, lang string) (model.Values, bool, error) {
 	lock := ""
 	if base.isNew() {
 		lock = " FOR SHARE"
@@ -344,8 +349,9 @@ func sharedSourceTx(ctx context.Context, tx pgx.Tx, base fieldsBase, typ string)
 	var raw json.RawMessage
 	err := tx.QueryRow(ctx, `SELECT id, fields FROM entries WHERE translation_group = $1 AND type = $2
 		AND (status <> 'trash' OR id = $3)
-		ORDER BY id = ANY($4), lang = (SELECT code FROM languages WHERE is_default) DESC, created_at, id LIMIT 1`+lock,
-		base.group, typ, base.id, base.imported).Scan(&id, &raw)
+		ORDER BY id = ANY($4), CASE WHEN id = $3 THEN $5 ELSE lang END = (SELECT code FROM languages WHERE is_default) DESC,
+			created_at, id LIMIT 1`+lock,
+		base.group, typ, base.id, base.imported, lang).Scan(&id, &raw)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && id == base.id {
 		return nil, false, nil
 	}
@@ -405,9 +411,9 @@ func sameValue(a, b json.RawMessage) bool {
 }
 
 // checkLinksTx refuses a media field that does not name a live file of an
-// allowed type, and a reference to an entry of another type or to none. id is
-// the entry being saved, which counts as the type t it is being saved as.
-func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, id uuid.UUID, values model.Values) error {
+// allowed type, and a reference to an entry of another type or to none. The
+// entry being saved counts as the type t it is being saved as.
+func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, base fieldsBase, values model.Values) error {
 	for _, f := range t.Fields {
 		ids := f.IDs(values)
 		if len(ids) == 0 {
@@ -433,8 +439,9 @@ func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, id
 			if err != nil {
 				return err
 			}
-			if _, ok := types[id]; ok {
-				types[id] = t.Key
+			maps.Copy(types, base.types)
+			if _, ok := types[base.id]; ok {
+				types[base.id] = t.Key
 			}
 			if slices.ContainsFunc(ids, func(id uuid.UUID) bool { return types[id] != f.TargetType }) {
 				return s.refuseTarget(f)
@@ -573,8 +580,18 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 
 // SyncMediaFields writes the keys of the model's media fields to the database,
 // where the trigger that records which entries use a file reads them, and
-// records the uses again for a type whose keys changed.
+// records the uses again for a type whose keys changed. A running save or
+// publish can make it give up its locks, and then it tries again.
 func (s *Store) SyncMediaFields(ctx context.Context) error {
+	for try := 1; ; try++ {
+		err := s.syncMediaFields(ctx)
+		if try == 5 || !db.IsDeadlock(err) && !db.IsLockTimeout(err) {
+			return err
+		}
+	}
+}
+
+func (s *Store) syncMediaFields(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, t := range s.model.Manifest().Types {
 			keys := []string{}
@@ -667,7 +684,7 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 	if len(t.Shared()) == 0 {
 		return nil, nil
 	}
-	if _, follows, err := sharedSourceTx(ctx, tx, fieldsBase{id: source.ID, group: source.TranslationGroup}, t.Key); err != nil || follows {
+	if _, follows, err := sharedSourceTx(ctx, tx, fieldsBase{id: source.ID, group: source.TranslationGroup}, t.Key, source.Lang); err != nil || follows {
 		return nil, err
 	}
 	values, err := model.ParseValues(source.fields)
@@ -754,6 +771,57 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 		}
 	}
 	return live, nil
+}
+
+// shareFoldedTx is shareFieldsTx for e, which just left the public site and took
+// its working draft in. That must work whatever the draft holds. So a shared
+// value that is not the source's, or that may not reach the translations, gives
+// way to the one the other languages have, and a revision keeps the draft's.
+func (s *Store) shareFoldedTx(ctx context.Context, tx pgx.Tx, before, e Entry, editor *auth.User) (Entry, []Entry, error) {
+	t, _ := s.model.Type(e.Type)
+	shared, follows, err := sharedSourceTx(ctx, tx, fieldsBase{id: e.ID, group: e.TranslationGroup}, t.Key, e.Lang)
+	if err != nil {
+		return e, nil, err
+	}
+	if !follows {
+		// Sharing can be refused with some translations changed already, so it
+		// has a savepoint to go back to.
+		var live []Entry
+		err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) (err error) {
+			live, err = s.shareFieldsTx(ctx, tx, e, editor)
+			return err
+		})
+		if _, refused := errors.AsType[ValidationError](err); !refused {
+			return e, live, err
+		}
+		carried, err := s.carryFields(before.Type, e.Type, before.fields)
+		if err != nil {
+			return e, nil, err
+		}
+		if shared, err = model.ParseValues(carried); err != nil {
+			return e, nil, err
+		}
+	}
+	own, err := model.ParseValues(e.fields)
+	if err != nil {
+		return e, nil, err
+	}
+	in, note := entryInput(e), "Taken off the site: shared fields kept the value the other languages have"
+	in.RevisionNote = &note
+	if in.fields, err = t.WithShared(own, shared).JSON(); err != nil {
+		return e, nil, err
+	}
+	kept, _ := s.visibleFields(e.Type, in.fields)
+	if draft, _ := s.visibleFields(e.Type, e.fields); fieldsEqual(kept, draft) {
+		return e, nil, nil
+	}
+	if err := s.saveRevisionTx(ctx, tx, e, in, editor); err != nil {
+		return e, nil, err
+	}
+	text, adminText := s.fieldsText(e.Type, in.fields)
+	e, err = ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET fields = $2, fields_text = $3, fields_admin_text = $4
+		WHERE id = $1 RETURNING `+EntryCols, e.ID, in.fields, text, adminText))
+	return e, nil, err
 }
 
 // sharedChangesTx works out what the shared values of source change on the

@@ -490,23 +490,37 @@ type oidcIdentity struct {
 	claims                 oidcClaims
 }
 
-// oidcDomainAllowed reports whether the domain rule admits id. Google verifies
-// a personal account's work address once and keeps vouching for it after the
-// person leaves, so outside Gmail an address counts only with the hosted
-// domain claim. The claim need not equal the email's domain, because an
-// organization can own several.
+// issuers lists every spelling id's account may be stored under, the one new
+// rows use first. Google's tokens may name it with or without the scheme.
+func (id oidcIdentity) issuers() []string {
+	if id.issuer == googleIssuer || id.issuer == googleIssuerHost {
+		return []string{googleIssuer, googleIssuerHost}
+	}
+	return []string{id.issuer}
+}
+
+// managesEmail reports whether the provider manages id's address now. Google
+// verifies a personal account's work address once and keeps vouching for it
+// after the person leaves, so outside Gmail an address counts only with the
+// hosted domain claim. The claim need not equal the email's domain, because an
+// organization can own several. Any other provider is taken at its word.
 // https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
+func (id oidcIdentity) managesEmail() bool {
+	if id.issuers()[0] != googleIssuer {
+		return true
+	}
+	_, domain, _ := strings.Cut(id.email, "@")
+	hosted, _ := id.claims.HostedDomain.(string)
+	return domain == "gmail.com" || domain == "googlemail.com" || hosted != ""
+}
+
+// oidcDomainAllowed reports whether the domain rule admits id.
 func oidcDomainAllowed(allowed []string, id oidcIdentity) bool {
 	if len(allowed) == 0 {
 		return true
 	}
 	_, domain, _ := strings.Cut(id.email, "@")
-	if !slices.Contains(allowed, domain) {
-		return false
-	}
-	hosted, _ := id.claims.HostedDomain.(string)
-	google := id.issuer == googleIssuer || id.issuer == googleIssuerHost
-	return !google || domain == "gmail.com" || domain == "googlemail.com" || hosted != ""
+	return slices.Contains(allowed, domain) && id.managesEmail()
 }
 
 // signInWithOIDC signs id in. With an inviteID the sign-in accepts that
@@ -550,7 +564,7 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 		if inviteID != nil {
 			userID, err = oidcInviteUser(ctx, tx, o.cfg.Name, id, *inviteID, inviteHash)
 		} else {
-			userID, err = oidcUser(ctx, tx, o.cfg.Name, id.issuer, id.subject, email, id.claims.Name, policy)
+			userID, err = oidcUser(ctx, tx, o.cfg.Name, id, policy)
 		}
 		if err != nil {
 			return outcome{}, err
@@ -602,17 +616,21 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 // oidcUser finds the account a provider identity signs in to, and refuses a
 // deactivated one. A known identity signs in to its account. Otherwise an
 // account with the same email is linked only when the policy trusts the
-// provider's verified emails, since a provider that does not own the mailbox
-// could otherwise take the account over. An administrator's account is never
-// linked by email, whatever the policy. Without an account, one is created
-// unless the policy is invite-only.
+// provider's verified emails and the provider manages this one, since a
+// provider that does not own the mailbox could otherwise take the account over.
+// An administrator's account is never linked by email, whatever the policy.
+// Without an account, one is created unless the policy is invite-only.
 //
 // The user's row is locked before the identity row is touched, the order
 // revokeSignIns uses, so the two cannot deadlock.
-func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, name string, policy OIDCPolicy) (uuid.UUID, error) {
-	var userID uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE issuer = $1 AND subject = $2`,
-		issuer, subject).Scan(&userID)
+func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, policy OIDCPolicy) (uuid.UUID, error) {
+	email := id.email
+	issuers := id.issuers()
+	var linkID, userID uuid.UUID
+	// Both Google spellings can be linked, to different accounts, so the one
+	// the token is spelled with wins.
+	err := tx.QueryRow(ctx, `SELECT id, user_id FROM user_identities WHERE issuer = ANY($1) AND subject = $2
+		ORDER BY issuer <> $3 LIMIT 1`, issuers, id.subject, id.issuer).Scan(&linkID, &userID)
 	if err == nil {
 		var active bool
 		if err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL FROM users WHERE id = $1 FOR SHARE`, userID).Scan(&active); err != nil {
@@ -623,8 +641,8 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 		}
 		// A password change or reset may have removed the identity while
 		// this transaction waited for the row lock.
-		tag, err := tx.Exec(ctx, `UPDATE user_identities SET email = $3, last_sign_in_at = now()
-			WHERE issuer = $1 AND subject = $2 AND user_id = $4`, issuer, subject, email, userID)
+		tag, err := tx.Exec(ctx, `UPDATE user_identities SET email = $2, last_sign_in_at = now()
+			WHERE id = $1`, linkID, email)
 		if err != nil {
 			return uuid.Nil, err
 		}
@@ -639,7 +657,7 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, email).Scan(&userID)
 	switch {
 	case err == nil:
-		if !policy.LinkVerifiedEmail {
+		if !policy.LinkVerifiedEmail || !id.managesEmail() {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
 		}
 		var active bool
@@ -659,7 +677,7 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 		if policy.InviteOnly {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotInvited}
 		}
-		name = oidcDisplayName(name, email)
+		name := oidcDisplayName(id.claims.Name, email)
 		if err := validateUserInput(email, name, policy.DefaultRole); err != nil {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 		}
@@ -678,7 +696,7 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 		return uuid.Nil, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, issuer, subject, email)
+		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, issuers[0], id.subject, email)
 	return userID, mapErr(err)
 }
 
@@ -709,8 +727,8 @@ func oidcInviteUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIden
 	// An identity already linked to an account, or an account that took the
 	// email since the invite was sent, means the invitee already has a way in.
 	var linked bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_identities WHERE issuer = $1 AND subject = $2)`,
-		id.issuer, id.subject).Scan(&linked); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_identities WHERE issuer = ANY($1) AND subject = $2)`,
+		id.issuers(), id.subject).Scan(&linked); err != nil {
 		return uuid.Nil, err
 	}
 	if linked {
@@ -740,7 +758,7 @@ func oidcInviteUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIden
 		return uuid.Nil, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, id.issuer, id.subject, email)
+		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, id.issuers()[0], id.subject, email)
 	return userID, mapErr(err)
 }
 

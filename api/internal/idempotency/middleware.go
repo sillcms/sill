@@ -1,6 +1,7 @@
 package idempotency
 
 import (
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"strings"
@@ -78,9 +79,14 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 		}
 		bodyHash := requestBodyHash(c.Body(), c.Get(fiber.HeaderContentType))
+		if !u.Has(auth.CapEntriesRead) {
+			// Keys belong to the user, and a token that may not read entries must
+			// not get the stored answer of one that may.
+			bodyHash = sha256.Sum256(append(bodyHash[:], "without entries:read"...))
+		}
 		claim, err := store.Begin(c.Context(), u.ID, c.Method(), c.Path(), key, bodyHash[:])
 		if errors.Is(err, ErrBodyMismatch) {
-			return fiber.NewError(fiber.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request body")
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request body or by a token with other rights")
 		}
 		if errors.Is(err, ErrInProgress) {
 			return inProgressError()

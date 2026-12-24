@@ -25,14 +25,14 @@
   --tt5-x-large: clamp(1.75rem, 1.65rem + 0.4vw, 2rem);
   --tt5-xx-large: clamp(2.15rem, 1.85rem + 1.3vw, 3rem);
   --tt5-gap: 1.2rem;
-  --tt5-space-30: 20px;
-  --tt5-space-40: 30px;
-  --tt5-space-50: clamp(30px, 5vw, 50px);
-  --tt5-space-60: clamp(30px, 7vw, 70px);
-  --tt5-space-70: clamp(50px, 7vw, 90px);
-  --tt5-space-80: clamp(70px, 10vw, 140px);
-  --tt5-content: 645px;
-  --tt5-wide-size: 1340px;
+  --tt5-space-30: 1.25rem;
+  --tt5-space-40: 1.875rem;
+  --tt5-space-50: clamp(1.875rem, 5vw, 3.125rem);
+  --tt5-space-60: clamp(1.875rem, 7vw, 4.375rem);
+  --tt5-space-70: clamp(3.125rem, 7vw, 5.625rem);
+  --tt5-space-80: clamp(4.375rem, 10vw, 8.75rem);
+  --tt5-content: 40.3125rem;
+  --tt5-wide-size: 83.75rem;
 
   &:root {
     color-scheme: light;
@@ -55,7 +55,7 @@
     font-family: var(--tt5-font);
     font-size: var(--tt5-large);
     font-weight: 300;
-    letter-spacing: -0.1px;
+    letter-spacing: -0.00625rem;
     line-height: 1.4;
     -webkit-font-smoothing: antialiased;
   }
@@ -72,9 +72,9 @@
   h1, h2, h3, h4, h5, h6 {
     margin-block: 0 var(--tt5-gap);
     font-weight: 400;
-    letter-spacing: -0.1px;
+    letter-spacing: -0.00625rem;
     line-height: 1.125;
-    text-wrap: pretty;
+    text-wrap: balance;
     overflow-wrap: break-word;
   }
 
@@ -82,8 +82,8 @@
   h2 { font-size: var(--tt5-x-large); }
   h3 { font-size: var(--tt5-large); }
   h4 { font-size: var(--tt5-medium); }
-  h5 { font-size: var(--tt5-small); letter-spacing: 0.5px; }
-  h6 { font-size: var(--tt5-small); font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; }
+  h5 { font-size: var(--tt5-small); letter-spacing: 0.03125rem; }
+  h6 { font-size: var(--tt5-small); font-weight: 700; letter-spacing: 0.0875rem; text-transform: uppercase; }
 
   p, ul, ol, blockquote, pre, figure {
     margin-block: 0 var(--tt5-gap);
@@ -155,7 +155,7 @@
   .tt5-site-title,
   .tt5-footer-title {
     font-weight: 700;
-    letter-spacing: -0.5px;
+    letter-spacing: -0.03125rem;
     text-decoration: none;
   }
 
@@ -222,6 +222,27 @@
     display: block;
   }
 
+  .tt5-menu-button {
+    display: grid;
+    place-items: center;
+    min-inline-size: 2.5rem;
+    min-block-size: 2.5rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .tt5-menu-open {
+    display: none;
+  }
+
+  .tt5-menu-open[hidden],
+  .tt5-nav-overlay[hidden] {
+    display: none;
+  }
+
   .tt5-nav-overlay {
     display: none;
   }
@@ -229,10 +250,6 @@
   .tt5-nav-overlay summary {
     position: relative;
     z-index: 21;
-    display: grid;
-    place-items: center;
-    inline-size: 2.5rem;
-    block-size: 2.5rem;
     cursor: pointer;
     list-style: none;
   }
@@ -250,13 +267,39 @@
     display: block;
   }
 
-  .tt5-nav-panel {
+  .tt5-nav-overlay .tt5-nav-panel {
     position: fixed;
     inset: 0;
     z-index: 20;
     overflow-y: auto;
     background: var(--color-bg);
     padding: calc(var(--tt5-space-30) + 4rem) var(--tt5-space-50) var(--tt5-space-50);
+  }
+
+  /* The phone menu opens as a modal dialog where script is available, so the
+     browser handles Escape, focus and the page behind it. The details element
+     above is the same menu where script is not. */
+  .tt5-menu {
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: 100dvh;
+    max-block-size: none;
+    margin: 0;
+    border: 0;
+    background: var(--color-bg);
+    color: inherit;
+    padding: 0 0 var(--tt5-space-50);
+    overscroll-behavior: contain;
+  }
+
+  .tt5-menu::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  /* Puts the close button where the menu button was. */
+  .tt5-menu-top {
+    justify-content: flex-end;
   }
 
   .tt5-nav-panel ul {
@@ -270,9 +313,13 @@
   }
 
   /* The source theme's navigation block collapses to an overlay below 600px. */
-  @media (max-width: 599px) {
+  @media (max-width: 37.4375em) {
     .tt5-nav {
       display: none;
+    }
+
+    .tt5-menu-open {
+      display: grid;
     }
 
     .tt5-nav-overlay {
@@ -318,7 +365,7 @@
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 10px;
+    gap: 0.625rem;
     font-size: var(--tt5-small);
   }
 

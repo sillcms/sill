@@ -91,8 +91,10 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 		return err
 	}
 	ids := make([]uuid.UUID, len(pins))
+	types := make(map[uuid.UUID]string, len(pins))
 	for i, pin := range pins {
 		ids[i] = pin.EntryID
+		types[pin.EntryID] = pin.Type
 	}
 	if err := lockTranslationsTx(ctx, tx, ids...); err != nil {
 		return err
@@ -116,7 +118,7 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	if err != nil {
 		return err
 	}
-	blockers, err := s.publishBlockersTx(ctx, tx, pins, before, termsVersions)
+	blockers, err := s.publishBlockersTx(ctx, tx, pins, before, termsVersions, types)
 	if err != nil {
 		return err
 	}
@@ -127,7 +129,7 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	tags := []string{}
 	events := []entryEvent{}
 	for i, pin := range pins {
-		result, err := s.publishPinnedEntryTx(ctx, tx, pin, before[i], u)
+		result, err := s.publishPinnedEntryTx(ctx, tx, pin, before[i], types, u)
 		if err != nil {
 			return fmt.Errorf("%q cannot be published: %w", pin.Title, err)
 		}
@@ -173,7 +175,8 @@ func entryTermsVersionsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry) (m
 	return versions, rows.Err()
 }
 
-func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) ([]PublishBlocker, error) {
+func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int,
+	types map[uuid.UUID]string) ([]PublishBlocker, error) {
 	blockers := []PublishBlocker{}
 	for i, pin := range pins {
 		e := before[i]
@@ -204,7 +207,7 @@ func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedE
 		if !approved {
 			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "needs approval"})
 		}
-		if reason, err := s.unpublishableReasonTx(ctx, tx, pin, e); err != nil {
+		if reason, err := s.unpublishableReasonTx(ctx, tx, pin, e, types); err != nil {
 			return nil, err
 		} else if reason != "" {
 			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: reason})
@@ -213,7 +216,7 @@ func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedE
 	return blockers, nil
 }
 
-func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
+func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, types map[uuid.UUID]string) (string, error) {
 	in := pin.input()
 	if err := checkReservedPathTx(ctx, tx, in); err != nil {
 		var invalid ValidationError
@@ -241,7 +244,9 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 		}
 		return "", err
 	}
-	if err := s.resolveFieldsTx(ctx, tx, &in, before.draftBase(in)); err != nil {
+	base := before.draftBase(in)
+	base.types = types
+	if err := s.resolveFieldsTx(ctx, tx, &in, base); err != nil {
 		var invalid ValidationError
 		if errors.As(err, &invalid) {
 			return "cannot go live: " + invalid.Msg, nil
@@ -251,10 +256,12 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 	return "", nil
 }
 
-func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, u *auth.User) (writeResult, error) {
+func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, types map[uuid.UUID]string, u *auth.User) (writeResult, error) {
 	in := pin.input()
 	pinned := in
-	if err := s.resolveFieldsTx(ctx, tx, &in, before.draftBase(in)); err != nil {
+	base := before.draftBase(in)
+	base.types = types
+	if err := s.resolveFieldsTx(ctx, tx, &in, base); err != nil {
 		return writeResult{}, err
 	}
 	if before.Status == "published" {

@@ -6085,7 +6085,7 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required" | "gone" | "approval_required";
+            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "user_changed" | "precondition_required" | "gone" | "approval_required";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {
@@ -6601,7 +6601,7 @@ export interface components {
             total: number;
             /** @description The default view itself, whichever page it sits on */
             default_view: components["schemas"]["EntryView"] | null;
-            /** @description The caller may write personal views (preferences:manage_own) */
+            /** @description The caller may write personal views (preferences:manage_own). False while an administrator views the admin as another user. */
             can_save: boolean;
             /** @description The caller may also write shared views (settings:manage) */
             can_share: boolean;
@@ -7735,6 +7735,8 @@ export interface operations {
             header: {
                 /** @description The entry version the edit is based on, as one strong quoted entity tag, e.g. "3". Anything else (unquoted, weak W/"3", a list, *) is refused with 400; a missing header gets 428. */
                 "If-Match": string;
+                /** @description Who typed the changes: a user id, followed by / and the administrator's id when typed while viewing as that user. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
             };
             path: {
                 id: components["parameters"]["Id"];
@@ -7764,7 +7766,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The slug is taken (code conflict), or the entry changed since it was loaded (code stale_version, with current_version) */
+            /** @description The slug is taken (code conflict), the entry changed since it was loaded (code stale_version, with current_version), or X-CMS-User names someone other than the caller (code user_changed) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8557,7 +8559,10 @@ export interface operations {
     setEntryTerms: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Who typed the changes, as on PUT /entries/{id}. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -8590,7 +8595,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description The terms changed since version was read (code conflict), or X-CMS-User names someone other than the caller (code user_changed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

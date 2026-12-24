@@ -1,41 +1,100 @@
 // Seeds demo content for the twentytwentyfive theme through the admin API: a hand-built subset of
 // the WordPress theme unit test posts and pages, enough to fill every template the theme ports.
-// usage: CMS_API_URL=... CMS_ADMIN_TOKEN=... bun scripts/tt5-demo/seed.ts
-// Run it against a disposable database. A second run finds the fixtures by filename or slug and
-// reuses them, so it creates nothing new.
+// usage: CMS_API_URL=... CMS_ADMIN_TOKEN=... bun scripts/tt5-demo/seed.ts [--existing-content]
+// Run it against a disposable database. It stops when the site has an entry or a menu, unless
+// --existing-content is given: then it finds the fixtures by filename or slug and reuses them,
+// publishes the ones that are drafts, and overwrites the main and footer menus.
 const api = process.env.CMS_API_URL;
 const token = process.env.CMS_ADMIN_TOKEN;
 if (!api || !token) throw new Error("CMS_API_URL and CMS_ADMIN_TOKEN are required");
+const existingContentAllowed = process.argv.slice(2).includes("--existing-content");
+
+// Every request carries the admin token, so a redirect, which could name another host, is an error.
+const request = (path: string, init: RequestInit = {}) =>
+  fetch(`${api}/api/v1/admin${path}`, { ...init, headers: { authorization: `Bearer ${token}`, ...init.headers }, redirect: "error" });
+
+class HttpError extends Error {
+  constructor(
+    readonly method: string,
+    readonly path: string,
+    readonly status: number,
+    body: string,
+  ) {
+    super(`${method} ${path}: ${status} ${body}`);
+  }
+}
 
 async function send<T>(method: string, path: string, body: BodyInit, headers: Record<string, string> = {}): Promise<T> {
-  const res = await fetch(`${api}/api/v1/admin${path}`, { method, headers: { authorization: `Bearer ${token}`, ...headers }, body });
-  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+  const res = await request(path, { method, headers, body });
+  if (!res.ok) throw new HttpError(method, path, res.status, await res.text());
   return ((await res.json()) as { data: T }).data;
 }
 const call = <T>(method: string, path: string, body: unknown) =>
   send<T>(method, path, JSON.stringify(body), { "content-type": "application/json" });
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Reads one admin list page, whose data must be an array; a reused row must
+// have the string fields its reuse map reads.
+async function readList<T>(path: string, fields: readonly string[] = []): Promise<T[]> {
+  const res = await request(path);
+  if (!res.ok) throw new HttpError("GET", path, res.status, await res.text());
+  const body: unknown = await res.json();
+  if (typeof body !== "object" || body === null || !("data" in body) || !Array.isArray(body.data)) {
+    throw new Error(`GET ${path}: unexpected response shape; expected data to be an array`);
+  }
+  if (body.data.some((item) => !isRecord(item) || fields.some((field) => typeof item[field] !== "string"))) {
+    const rows = fields.length ? `rows with string fields ${fields.join(", ")}` : "object rows";
+    throw new Error(`GET ${path}: unexpected response shape; expected ${rows}`);
+  }
+  return body.data;
+}
+
 // Reads every page of an admin list.
-async function listAll<T>(path: string): Promise<T[]> {
+async function listAll<T>(path: string, fields: readonly string[]): Promise<T[]> {
   const all: T[] = [];
   for (let offset = 0; ; ) {
     const sep = path.includes("?") ? "&" : "?";
-    const res = await fetch(`${api}/api/v1/admin${path}${sep}limit=100&offset=${offset}`, { headers: { authorization: `Bearer ${token}` } });
-    if (!res.ok) throw new Error(`GET ${path}: ${res.status} ${await res.text()}`);
-    const page = ((await res.json()) as { data: T[] | null }).data ?? [];
+    const page = await readList<T>(`${path}${sep}limit=100&offset=${offset}`, fields);
     all.push(...page);
     offset += page.length;
     if (page.length === 0) return all;
   }
 }
 
-const existingMedia = new Map((await listAll<{ id: string; filename: string }>("/media")).map((m) => [m.filename, m.id]));
-const existingTerms = new Map(
-  (await listAll<Created & { taxonomy: string; slug: string }>("/terms?lang=en")).map((t) => [`${t.taxonomy}/${t.slug}`, t]),
-);
-const existingEntries = new Map(
-  (await listAll<Created & { type: string; slug: string; status: string }>("/entries?lang=en")).map((e) => [`${e.type}/${e.slug}`, e]),
-);
+if (!existingContentAllowed) {
+  const [entries, menus] = await Promise.all([readList<unknown>("/entries?limit=1"), readList<unknown>("/menus")]);
+  if (entries.length > 0 || menus.length > 0) {
+    console.error(
+      "This site already has entries or menus, so nothing was changed. The seed publishes entries whose slug matches a demo page or post and overwrites the main and footer menus. Use an empty database, or pass --existing-content to accept that.",
+    );
+    process.exit(1);
+  }
+}
+
+async function createOnly<T>(create: () => Promise<T>, object: string): Promise<T> {
+  try {
+    return await create();
+  } catch (error) {
+    if (!existingContentAllowed && error instanceof HttpError && error.status === 409) {
+      throw new Error(
+        `A conflicting ${object} already exists. The seed stopped instead of reusing or overwriting it. Use an empty database, or pass --existing-content to accept reuse and overwrites.`,
+      );
+    }
+    throw error;
+  }
+}
+
+const existingMedia = new Map<string, string>();
+const existingTerms = new Map<string, Created & { taxonomy: string; slug: string }>();
+const existingEntries = new Map<string, Created & { type: string; slug: string; status: string }>();
+if (existingContentAllowed) {
+  for (const item of await listAll<{ id: string; filename: string }>("/media", ["id", "filename"])) existingMedia.set(item.filename, item.id);
+  for (const item of await listAll<Created & { taxonomy: string; slug: string }>("/terms?lang=en", ["id", "taxonomy", "slug"])) existingTerms.set(`${item.taxonomy}/${item.slug}`, item);
+  for (const item of await listAll<Created & { type: string; slug: string; status: string }>("/entries?lang=en", ["id", "type", "slug", "status"])) existingEntries.set(`${item.type}/${item.slug}`, item);
+}
 let created = 0;
 
 type Created = { id: string; translation_group: string };
@@ -61,7 +120,7 @@ async function upload(file: string, alt: string): Promise<string> {
   form.append("file", Bun.file(new URL(`./${file}`, import.meta.url)), file);
   form.append("alt", alt);
   created++;
-  return (await send<{ id: string }>("POST", "/media", form)).id;
+  return (await createOnly(() => send<{ id: string }>("POST", "/media", form), `media file ${file}`)).id;
 }
 
 async function publish(input: { type: "post" | "page"; slug: string; title: string; body: unknown[]; excerpt?: string; cover?: string }) {
@@ -71,16 +130,20 @@ async function publish(input: { type: "post" | "page"; slug: string; title: stri
     return found;
   }
   created++;
-  const entry = await call<Created>("POST", "/entries", {
-    type: input.type,
-    lang: "en",
-    slug: input.slug,
-    title: input.title,
-    body: input.body,
-    seo: {},
-    ...(input.excerpt ? { excerpt: input.excerpt } : {}),
-    ...(input.cover ? { cover_media_id: input.cover } : {}),
-  });
+  const entry = await createOnly(
+    () =>
+      call<Created>("POST", "/entries", {
+        type: input.type,
+        lang: "en",
+        slug: input.slug,
+        title: input.title,
+        body: input.body,
+        seo: {},
+        ...(input.excerpt ? { excerpt: input.excerpt } : {}),
+        ...(input.cover ? { cover_media_id: input.cover } : {}),
+      }),
+    `entry ${input.type}/${input.slug}`,
+  );
   await call("POST", `/entries/${entry.id}/status`, { status: "published" });
   return entry;
 }
@@ -89,7 +152,10 @@ async function term(taxonomy: "category" | "tag", slug: string, name: string, de
   const found = existingTerms.get(`${taxonomy}/${slug}`);
   if (found) return found;
   created++;
-  return call<Created>("POST", "/terms", { taxonomy, lang: "en", slug, name, ...(description ? { description } : {}) });
+  return createOnly(
+    () => call<Created>("POST", "/terms", { taxonomy, lang: "en", slug, name, ...(description ? { description } : {}) }),
+    `term ${taxonomy}/${slug}`,
+  );
 }
 
 const buttercups = await upload("northern-buttercups-flowers.webp", "Yellow buttercup flowers in a botanical drawing");
@@ -233,14 +299,17 @@ const about = await publish({
   ],
 });
 
-await call("PUT", "/menus/main/en", {
+const mainMenu = {
   name: "Main",
   items: [
     { position: 0, label: "Blog", url: "/blog/", children: [] },
     { position: 1, label: "About", entry_id: about.id, children: [] },
   ],
-});
-await call("PUT", "/menus/footer/en", {
+};
+if (existingContentAllowed) await call("PUT", "/menus/main/en", mainMenu);
+else await createOnly(() => call("POST", "/menus/main/en", mainMenu), "menu main/en");
+
+const footerMenu = {
   name: "Footer",
   items: [
     { position: 0, label: "Blog", url: "/blog/", children: [] },
@@ -248,6 +317,8 @@ await call("PUT", "/menus/footer/en", {
     { position: 2, label: "Markup", url: "/category/markup/", children: [] },
     { position: 3, label: "Edge cases", url: "/category/edge-case/", children: [] },
   ],
-});
+};
+if (existingContentAllowed) await call("PUT", "/menus/footer/en", footerMenu);
+else await createOnly(() => call("POST", "/menus/footer/en", footerMenu), "menu footer/en");
 
 console.log(`fixture: ${posts.length} posts, 2 pages, ${Object.keys(tags).length + 1} tags, 4 categories, 3 images; created ${created} objects`);

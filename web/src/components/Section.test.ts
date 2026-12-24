@@ -67,6 +67,21 @@ test("entries shown in one document share no section ids", async () => {
   expect(new Set(ids).size).toBe(ids.length);
 });
 
+test("a comparison table's scroll landmark has a name distinct from its section", async () => {
+  const html = await render({ _type: "sectionComparison", heading: "Compare plans", columns: [{ heading: "Sill" }], rows: [{ label: "Free", cells: [{ value: "yes" }] }] });
+  expect(html).toContain(">Compare plans table</caption>");
+  expect(html).not.toContain(">Compare plans</caption>");
+});
+
+test("comparison sections without headings render nothing, so they make no duplicate scroll landmarks", async () => {
+  const comparison = { columns: [{ heading: "Sill" }], rows: [{ label: "Free", cells: [{ value: "yes" }] }] };
+  const html = await container.renderToString(portableText, {
+    props: { blocks: [{ _type: "sectionComparison", ...comparison }, { _type: "sectionComparison", ...comparison }] },
+  });
+  expect(html).not.toContain("cms-comparison-scroll");
+  expect(html).not.toContain("<table");
+});
+
 test("a quote shows a role even without a name or photo", async () => {
   const html = await render({ _type: "sectionQuote", quote: "Great", role: "Engineer" });
   expect(html).toContain("<figcaption>");
