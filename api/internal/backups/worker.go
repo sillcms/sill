@@ -126,7 +126,11 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 		notifyBackup(context.WithoutCancel(ctx), s.pool, id, "failed")
 		return stageError{reason, err}
 	}
-	tag, err = s.pool.Exec(ctx, `UPDATE backups
+	// The file is stored and complete. A job that is told to stop now still
+	// records it, or no row would name the file.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoverTimeout)
+	defer cancel()
+	tag, err = s.pool.Exec(recordCtx, `UPDATE backups
 		SET status = 'succeeded', progress = 100, file_key = $2, size_bytes = $3, schema_versions = $4,
 			schema_version = coalesce((SELECT max(v) FROM unnest($4::bigint[]) v), 0), table_counts = $5,
 			finished_at = now(), expires_at = now() + make_interval(secs => $6)
@@ -140,7 +144,7 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 		notifyBackup(context.WithoutCancel(ctx), s.pool, id, "failed")
 		return errLockLost
 	}
-	notifyBackup(ctx, s.pool, id, "succeeded")
+	notifyBackup(recordCtx, s.pool, id, "succeeded")
 	return nil
 }
 

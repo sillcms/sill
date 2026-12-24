@@ -43,7 +43,14 @@ func workRun(ctx context.Context, s *Store, id uuid.UUID) error {
 	return NewRunWorker(s).Work(ctx, &river.Job[RunArgs]{JobRow: &rivertype.JobRow{}, Args: RunArgs{RunID: id}})
 }
 
+func pingLockOften(t *testing.T) {
+	ping := lockPing
+	lockPing = 200 * time.Millisecond
+	t.Cleanup(func() { lockPing = ping })
+}
+
 func TestLosingTheLockStopsTheTool(t *testing.T) {
+	pingLockOften(t)
 	const lostLock = " stopped because it lost its lock on the database"
 	for _, tc := range []struct {
 		kind, tool, table string
@@ -149,6 +156,7 @@ func loseLock(t *testing.T, s *Store, pool *pgxpool.Pool, recovered, noticed boo
 }
 
 func TestBackupWithoutItsLockKeepsRecoverysStatus(t *testing.T) {
+	pingLockOften(t)
 	for _, tc := range []struct {
 		name    string
 		noticed bool
@@ -178,8 +186,38 @@ func TestBackupWithoutItsLockKeepsRecoverysStatus(t *testing.T) {
 	}
 }
 
+type stoppedAfterPut struct {
+	storage.Driver
+	stop func()
+}
+
+func (d stoppedAfterPut) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	err := d.Driver.Put(ctx, key, r, size, mime)
+	d.stop()
+	return err
+}
+
+func TestBackupStoppedAfterItsFileIsStoredNamesTheFile(t *testing.T) {
+	requireTools(t)
+	s, pool, _ := newTestStore(t)
+	ctx, stop := context.WithCancel(t.Context())
+	s.driver = stoppedAfterPut{s.driver, stop}
+	id := queueBackupRow(t, pool)
+	if err := s.runBackup(ctx, id); err != nil {
+		t.Error(err)
+	}
+	var status, key string
+	if err := pool.QueryRow(t.Context(), `SELECT status, file_key FROM backups WHERE id = $1`, id).Scan(&status, &key); err != nil {
+		t.Fatal(err)
+	}
+	if status != "succeeded" || key == "" {
+		t.Errorf("backup = %q with file %q, want succeeded and the stored file", status, key)
+	}
+}
+
 // The drill loses its lock while it reads the one media file, which is there.
 func TestDrillWithoutItsLockReportsNoProblems(t *testing.T) {
+	pingLockOften(t)
 	for _, tc := range []struct {
 		name, reason string
 		recovered    bool
