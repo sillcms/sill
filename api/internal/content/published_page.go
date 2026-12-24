@@ -1,11 +1,18 @@
 package content
 
-import "context"
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/db"
+)
 
 // PublishedCounts returns how many entries of a type are published in each
-// language. It spans languages on purpose: list pages use it to tell which
-// languages have the same page number. With fb, each language also counts the
-// default language's entries it lacks, as ListPublishedKeyset lists them.
+// active language. It spans languages on purpose: list pages use it to tell
+// which languages have the same page number. With fb, each language also counts
+// the default language's entries it lacks, as ListPublishedKeyset lists them. A
+// read past ListTimeout is db.ErrTimeout.
 func (s *Store) PublishedCounts(ctx context.Context, typ string, fb Fallback) (map[string]int64, error) {
 	if typ != "" {
 		if _, ok := s.model.Type(typ); !ok {
@@ -14,6 +21,7 @@ func (s *Store) PublishedCounts(ctx context.Context, typ string, fb Fallback) (m
 	}
 	query, args := `SELECT lang, count(*) FROM entries
 		WHERE status = 'published' AND (type = $1 OR ($1 = '' AND type = ANY($2::text[])))
+			AND lang IN (SELECT code FROM languages WHERE active)
 		GROUP BY lang`, []any{typ, s.model.TypeKeys()}
 	if fb.Lang != "" && len(fb.Types) > 0 {
 		// Own entries, plus every entry the default language lends, minus the lent
@@ -34,23 +42,22 @@ func (s *Store) PublishedCounts(ctx context.Context, typ string, fb Fallback) (m
 				SELECT l.code, coalesce(own.n, 0) + CASE WHEN l.code = $3 THEN 0
 					ELSE coalesce((SELECT max(lent) FROM own), 0) - coalesce(translated.n, 0) END AS n
 				FROM languages l LEFT JOIN own ON own.lang = l.code LEFT JOIN translated ON translated.lang = l.code
+				WHERE l.active
 			)
 			SELECT code, n FROM shown WHERE n > 0`
 		args = append(args, fb.Lang, fb.Types)
 	}
-	rows, err := s.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]int64{}
-	for rows.Next() {
-		var lang string
-		var n int64
-		if err := rows.Scan(&lang, &n); err != nil {
+	return db.ReadWithin(ctx, s.pool, ListTimeout, func(rows pgx.Rows, err error) (map[string]int64, error) {
+		if err != nil {
 			return nil, err
 		}
-		out[lang] = n
-	}
-	return out, rows.Err()
+		out := map[string]int64{}
+		var lang string
+		var n int64
+		_, err = pgx.ForEachRow(rows, []any{&lang, &n}, func() error {
+			out[lang] = n
+			return nil
+		})
+		return out, err
+	}, query, args...)
 }

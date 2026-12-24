@@ -4,8 +4,10 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 	"gocms/api/internal/model"
 )
 
@@ -21,7 +23,7 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit, 
 		id = cursor.ID
 	}
 	// The inner query skips ids alone, as in content.Store.ListPublishedKeyset.
-	out, err := content.CollectPublicEntries(s.pool.Query(ctx, `SELECT `+content.PublicEntryCols+` FROM entries
+	out, err := db.ReadWithin(ctx, s.pool, content.ListTimeout, content.CollectPublicEntries, `SELECT `+content.PublicEntryCols+` FROM entries
 		WHERE id = ANY(ARRAY(SELECT e.id FROM terms t
 			JOIN entry_terms et ON et.term_id = t.id
 			JOIN entries e ON e.id = et.entry_id AND e.lang = t.lang
@@ -30,7 +32,7 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit, 
 			AND ($2::timestamptz IS NULL OR (e.published_at, e.id) < ($2::timestamptz, $3::uuid))
 			ORDER BY e.published_at DESC, e.id DESC
 			LIMIT $4 OFFSET $7))
-		ORDER BY published_at DESC, id DESC`, termID, publishedAt, id, limit+1, s.model.PageTypeKeys(), s.model.TaxonomyTypes(), offset))
+		ORDER BY published_at DESC, id DESC`, termID, publishedAt, id, limit+1, s.model.PageTypeKeys(), s.model.TaxonomyTypes(), offset)
 	if err != nil {
 		return nil, false, err
 	}
@@ -74,7 +76,20 @@ func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, lim
 		nameAfter = cursor.Name
 		idAfter = cursor.ID
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+tcols+`, count(e.id)::bigint
+	out, err := db.ReadWithin(ctx, s.pool, content.ListTimeout, func(rows pgx.Rows, err error) ([]CountedTerm, error) {
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (CountedTerm, error) {
+			var term CountedTerm
+			err := row.Scan(&term.ID, &term.Taxonomy, &term.Lang, &term.Slug, &term.Name, &term.Description,
+				&term.SEO, &term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count)
+			if !s.nested(term.Taxonomy) {
+				term.ParentID = nil
+			}
+			return term, err
+		})
+	}, `SELECT `+tcols+`, count(e.id)::bigint
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
 		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
@@ -86,22 +101,6 @@ func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, lim
 		LIMIT $6`, lang, taxonomy, taxonomyAfter, nameAfter, idAfter, limit+1, s.model.PageTypeKeys(),
 		s.model.TaxonomyTypes(), s.TaxonomyKeys())
 	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	out := []CountedTerm{}
-	for rows.Next() {
-		var term CountedTerm
-		if err := rows.Scan(&term.ID, &term.Taxonomy, &term.Lang, &term.Slug, &term.Name, &term.Description,
-			&term.SEO, &term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count); err != nil {
-			return nil, false, err
-		}
-		if !s.nested(term.Taxonomy) {
-			term.ParentID = nil
-		}
-		out = append(out, term)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
 	more := len(out) > limit
@@ -151,28 +150,25 @@ type Translation struct {
 }
 
 // Translations returns the other terms of the same taxonomy in the term's
-// translation group. It deliberately spans languages.
+// translation group. It deliberately spans the active languages.
 func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT t.id, t.lang, t.slug, count(e.id)::bigint,
+	return db.ReadWithin(ctx, s.pool, content.ListTimeout, func(rows pgx.Rows, err error) ([]Translation, error) {
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Translation, error) {
+			var t Translation
+			err := row.Scan(&t.ID, &t.Lang, &t.Slug, &t.Count, &t.Robots)
+			return t, err
+		})
+	}, `SELECT t.id, t.lang, t.slug, count(e.id)::bigint,
 			CASE WHEN jsonb_typeof(t.seo->'robots') = 'string' THEN t.seo->>'robots' ELSE '' END
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
 		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
 			AND e.type = ANY($4::text[]) AND `+model.TermCounts("t.taxonomy", "e.type", "$5")+`
 		WHERE t.translation_group = $1 AND t.taxonomy = $2 AND t.id <> $3
+			AND t.lang IN (SELECT code FROM languages WHERE active)
 		GROUP BY t.id
 		ORDER BY t.lang`, term.TranslationGroup, term.Taxonomy, term.ID, s.model.PageTypeKeys(), s.model.TaxonomyTypes())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Translation{}
-	for rows.Next() {
-		var t Translation
-		if err := rows.Scan(&t.ID, &t.Lang, &t.Slug, &t.Count, &t.Robots); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
 }

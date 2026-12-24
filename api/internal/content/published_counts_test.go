@@ -15,11 +15,14 @@ import (
 func TestPublishedCountsMatchTheListsOfEveryLanguage(t *testing.T) {
 	f := newFieldsFixture(t)
 	f.Store = f.WithModel(siteModel(t))
-	const none = "xq"
-	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('de', 'de', true), ($1, $1, true) ON CONFLICT DO NOTHING`, none); err != nil {
+	const none, off = "xq", "xo"
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('de', 'de', true), ($1, $1, true), ($2, $2, false) ON CONFLICT DO NOTHING`, none, off); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = f.pool.Exec(context.Background(), `DELETE FROM languages WHERE code = $1`, none) })
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM entries WHERE lang = $1`, off)
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM languages WHERE code = ANY($1::text[])`, []string{none, off})
+	})
 	insert := func(typ, lang, status string, group uuid.UUID) {
 		t.Helper()
 		if _, err := f.pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, title, status, published_at)
@@ -40,6 +43,7 @@ func TestPublishedCountsMatchTheListsOfEveryLanguage(t *testing.T) {
 		}
 		insert(typ, "en", "draft", uuid.New())
 		insert(typ, "de", "published", uuid.New())
+		insert(typ, off, "published", uuid.New())
 	}
 	for _, fb := range []content.Fallback{{}, {Lang: "en"}, {Lang: "en", Types: []string{"post"}}, {Lang: "en", Types: []string{"post", "event"}}} {
 		for _, typ := range []string{"", "post", "page", "event"} {
@@ -64,6 +68,9 @@ func TestPublishedCountsMatchTheListsOfEveryLanguage(t *testing.T) {
 			}
 			if _, counted := counts[none]; counted && want[none] == 0 {
 				t.Errorf("type %q, fallback %v: %s is counted as %d with an empty list", typ, fb, none, counts[none])
+			}
+			if n, counted := counts[off]; counted {
+				t.Errorf("type %q, fallback %v: %s is switched off and counted as %d", typ, fb, off, n)
 			}
 		}
 	}

@@ -235,7 +235,7 @@ export interface components {
             data: components["schemas"]["PublicEntry"][];
             /** @description Pass this opaque value as cursor to read the next page */
             next_cursor: string | null;
-            /** @description Published entry counts of the requested type by language, spanning all active languages */
+            /** @description Published entry counts of the requested type for each active language that has any */
             counts: {
                 [key: string]: number;
             };
@@ -481,6 +481,7 @@ export interface components {
             /** @description Pass this opaque value as cursor to read the next page */
             next_cursor: string | null;
             term: components["schemas"]["CountedTerm"];
+            /** @description The term's translations in the other active languages */
             translations: components["schemas"]["TermTranslation"][];
         };
         /** @description What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version */
@@ -614,6 +615,17 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description A query of the list ran past its 3 second time limit; retry after the Retry-After header */
+        ListTimeout: {
+            headers: {
+                /** @description Seconds to wait */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Rate limited; retry after the Retry-After header */
         TooManyRequests: {
             headers: {
@@ -682,6 +694,7 @@ export interface operations {
             };
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ListTimeout"];
         };
     };
     getEntry: {
@@ -882,6 +895,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ListTimeout"];
         };
     };
     getTerm: {
@@ -944,6 +958,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ListTimeout"];
         };
     };
     getPublicSiteSettings: {
