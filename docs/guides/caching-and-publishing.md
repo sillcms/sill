@@ -98,6 +98,29 @@ Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. I
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`
 carries the same date.
 
+### Hit rate
+
+The **Metrics** card on Home shows which share of page requests the page cache answered in the last 7
+days, next to the 7 days before. `GET /api/v1/admin/cache/stats` returns the same numbers for any
+period up to 14 days, such as `?hours=24`.
+
+A hit is a page served from the cache, and a miss is one the renderer had to make first. These count
+as neither:
+
+- requests that are never cached: media, stylesheets and other files, redirects, previews, and pages
+  that are not found;
+- an old copy served because the renderer failed;
+- public API requests and resized images;
+- pages that a CDN in front of the site answers itself. Sill never sees those requests, so behind a CDN
+  the rate describes only the rest and is usually lower than what visitors get.
+
+In static mode the front door serves built files without the page cache, so there is nothing to count.
+
+Each server process counts in memory and writes its counts to PostgreSQL once a minute and when it
+shuts down, so serving a page never waits for the database, and a process that is killed loses at most
+the last minute. While the database is down the counts wait in memory and go to the hour it comes back
+in. Hours are kept for 35 days.
+
 ## Web Bot Auth
 
 With `CMS_SIGNING_KEY` set, the front door serves the CMS's public Ed25519 key at

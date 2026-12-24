@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"sync/atomic"
+	"slices"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -15,48 +15,55 @@ import (
 	"gocms/api/internal/logging"
 )
 
-var requestMetricStatuses = [...]string{"hit", "miss", "bypass", "stale"}
+// Positions in requestMetricStatuses.
+const (
+	statusHit = iota
+	statusMiss
+	statusBypass
+	statusStale
+)
+
+var requestMetricStatuses = [...]string{statusHit: "hit", statusMiss: "miss", statusBypass: "bypass", statusStale: "stale"}
 var requestMetricLanes = [...]string{"pages", "queries", "searches"}
 
 type frontDoorMetrics struct {
+	counts *requestCounts
+	// renderDuration is nil without a meter provider.
 	renderDuration metric.Float64Histogram
-	requestCounts  [len(requestMetricStatuses) * len(requestMetricLanes)]atomic.Int64
-	requestIndexes map[requestMetricLabels]int
-	observeOptions []metric.ObserveOption
 }
 
-type requestMetricLabels struct {
-	status string
-	lane   string
-}
-
-func newFrontDoorMetrics(provider metric.MeterProvider) (*frontDoorMetrics, error) {
-	if provider == nil {
+// newFrontDoorMetrics counts requests in counter and reports them to provider.
+// Either may be nil; with neither it returns nil.
+func newFrontDoorMetrics(provider metric.MeterProvider, counter *HitCounter) (*frontDoorMetrics, error) {
+	if provider == nil && counter == nil {
 		return nil, nil
 	}
-	meter := provider.Meter("gocms/api/internal/sitecache")
-	m := &frontDoorMetrics{
-		requestIndexes: make(map[requestMetricLabels]int, len(requestMetricStatuses)*len(requestMetricLanes)),
+	m := &frontDoorMetrics{counts: &requestCounts{}}
+	if counter != nil {
+		m.counts = &counter.counts
 	}
-	for _, status := range requestMetricStatuses {
-		for _, lane := range requestMetricLanes {
-			index := len(m.observeOptions)
-			attributes := attribute.NewSet(
-				attribute.String("cache_status", status),
-				attribute.String("lane", lane),
-			)
-			m.requestIndexes[requestMetricLabels{status: status, lane: lane}] = index
-			m.observeOptions = append(m.observeOptions, metric.WithAttributeSet(attributes))
+	if provider == nil {
+		return m, nil
+	}
+	var observeOptions [len(requestMetricLanes)][len(requestMetricStatuses)]metric.ObserveOption
+	for lane := range observeOptions {
+		for status := range observeOptions[lane] {
+			observeOptions[lane][status] = metric.WithAttributeSet(attribute.NewSet(
+				attribute.String("cache_status", requestMetricStatuses[status]),
+				attribute.String("lane", requestMetricLanes[lane]),
+			))
 		}
 	}
+	meter := provider.Meter("gocms/api/internal/sitecache")
 	if _, err := meter.Int64ObservableCounter("cms.frontdoor.requests",
 		metric.WithDescription("Front-door requests by cache status and cache lane"),
 		metric.WithUnit("{request}"),
 		metric.WithInt64Callback(func(_ context.Context, observer metric.Int64Observer) error {
-			for index := range m.requestCounts {
-				count := m.requestCounts[index].Load()
-				if count != 0 {
-					observer.Observe(count, m.observeOptions[index])
+			for lane, counts := range m.counts.load() {
+				for status, count := range counts {
+					if count != 0 {
+						observer.Observe(count, observeOptions[lane][status])
+					}
 				}
 			}
 			return nil
@@ -86,9 +93,9 @@ func (m *frontDoorMetrics) middleware() fiber.Handler {
 }
 
 func (m *frontDoorMetrics) recordRequest(status, lane string) {
-	index, ok := m.requestIndexes[requestMetricLabels{status: status, lane: lane}]
-	if ok {
-		m.requestCounts[index].Add(1)
+	l, s := slices.Index(requestMetricLanes[:], lane), slices.Index(requestMetricStatuses[:], status)
+	if l >= 0 && s >= 0 {
+		m.counts[l][s].Add(1)
 	}
 }
 
