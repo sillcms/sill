@@ -57,6 +57,7 @@
     font-weight: 300;
     letter-spacing: -0.00625rem;
     line-height: 1.4;
+    overflow-wrap: break-word;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -450,6 +451,7 @@
   /* Shared by the list, search and not-found templates. */
   .tt5-search {
     display: flex;
+    flex-wrap: wrap;
     gap: 1.125rem;
     margin-block-end: var(--tt5-gap);
     font-size: var(--tt5-medium);
@@ -457,9 +459,9 @@
   }
 
   .tt5-search input {
-    flex: 1;
+    flex: 1 1 8rem;
     min-inline-size: 0;
-    border: 1px solid var(--color-border);
+    border: 1px solid var(--color-muted);
     border-radius: 3.125rem;
     background: var(--color-bg);
     color: inherit;
@@ -467,8 +469,9 @@
     padding: 0.8rem 1.5625rem;
   }
 
+  /* The clear border shows in forced colors, which drop the fill. */
   .tt5-button {
-    border: 0;
+    border: 1px solid transparent;
     border-radius: 3.125rem;
     background: var(--color-text);
     color: var(--color-bg);

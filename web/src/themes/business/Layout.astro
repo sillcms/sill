@@ -30,10 +30,10 @@ const links = languageLinks ?? langs.map((item) => ({
 }));
 const [headerMenu, footerMenu, globals] = await Promise.all([loadMenu(HEADER_MENU, lang), loadMenu(FOOTER_MENU, lang), loadGlobals(lang, Astro.locals)]);
 const headerLinks = navLinks(headerMenu, [
-  { label: "Home", href: homePath(lang, langs), newTab: false, children: [] },
-  { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [] },
+  { label: "Home", href: homePath(lang, langs), newTab: false, children: [], lang: "en" },
+  { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [], lang: "en" },
 ]);
-const searchNavLink = { label: "Search", href: searchPath(lang, langs), newTab: false, children: [] };
+const searchNavLink = { label: "Search", href: searchPath(lang, langs), newTab: false, children: [], lang: "en" };
 const hasNavHref = (links: NavLink[], href: string): boolean =>
   links.some((link) => link.href === href || hasNavHref(link.children, href));
 if (!isStaticOutput && !hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
@@ -53,18 +53,18 @@ const footerLinks = navLinks(footerMenu, []);
     <slot name="head" />
   </head>
   <body>
-    <a class="skip-link" href="#content">Skip to content</a>
+    <a class="skip-link" href="#content" lang="en">Skip to content</a>
     <header class="business-header">
       <div class="business-header-inner">
         <a class="business-brand" href={homePath(lang, langs)}>
           <span class="business-brand-mark" aria-hidden="true"></span>
           <span>{siteName}</span>
         </a>
-        <nav class="business-nav-desktop" aria-label="Primary navigation">
-          <MenuList links={headerLinks} />
+        <nav class="business-nav-desktop" aria-label="Primary navigation" lang="en" data-submenus>
+          <MenuList links={headerLinks} lang={lang} dropdown />
         </nav>
         <div class="business-header-actions">
-          <button class="theme-toggle" type="button" data-theme-toggle>
+          <button class="theme-toggle" type="button" lang="en" data-theme-toggle>
             <svg class="theme-icon theme-icon-light" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20">
               <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2" />
               <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
@@ -75,15 +75,15 @@ const footerLinks = navLinks(footerMenu, []);
             <span class="visually-hidden theme-action theme-action-dark">Switch to dark theme</span>
             <span class="visually-hidden theme-action theme-action-light">Switch to light theme</span>
           </button>
-          <details class="business-nav-disclosure">
+          <details class="business-nav-disclosure" data-menu-disclosure>
             <summary>
-              <span>Menu</span>
+              <span lang="en">Menu</span>
               <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16">
                 <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </summary>
-            <nav class="business-nav-mobile" aria-label="Primary navigation">
-              <MenuList links={headerLinks} />
+            <nav class="business-nav-mobile" aria-label="Primary navigation" lang="en">
+              <MenuList links={headerLinks} lang={lang} />
             </nav>
           </details>
         </div>
@@ -95,11 +95,11 @@ const footerLinks = navLinks(footerMenu, []);
         <div class="business-footer-brand">
           <a class="business-footer-name" href={homePath(lang, langs)}>{siteName}</a>
           {tagline && <p>{tagline}</p>}
-          <GlobalsFooter globals={globals} />
+          <GlobalsFooter globals={globals} lang={lang} />
         </div>
         {footerLinks.length > 0 && (
-          <nav class="business-footer-nav" aria-label="Footer navigation">
-            <MenuList links={footerLinks} />
+          <nav class="business-footer-nav" aria-label="Footer navigation" lang="en">
+            <MenuList links={footerLinks} lang={lang} />
           </nav>
         )}
         <div class="business-footer-language">
@@ -108,7 +108,10 @@ const footerLinks = navLinks(footerMenu, []);
       </div>
     </footer>
     <script>
+      import { initMenuDisclosures, initSubmenus } from "../../scripts/header-menus";
       import { initThemeToggles } from "../../scripts/theme-toggle";
+      initSubmenus();
+      initMenuDisclosures();
       initThemeToggles();
     </script>
   </body>

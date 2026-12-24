@@ -54,6 +54,12 @@
   border-image: conic-gradient(var(--cms-section-bg) 0 0) fill 0 / 0 / 0 100vw;
 }
 
+/* Forced colors replace every background but keep a border-image's own colors.
+   The minifier empties "border-image: none", so this names the longhand. */
+@media (forced-colors: active) {
+  .cms-section { border-image-source: none !important; }
+}
+
 .cms-section-inner > :first-child { margin-block-start: 0; }
 .cms-section-inner > :last-child { margin-block-end: 0; }
 
@@ -80,9 +86,11 @@
   line-height: 1.6;
 }
 
+/* A filled button's text color can match the section behind it, so its ring
+   takes the fill's color instead. */
 .cms-section a:focus-visible,
 .cms-section summary:focus-visible {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--cms-button-fill, currentColor);
   outline-offset: 3px;
 }
 
@@ -99,29 +107,28 @@
   align-items: center;
   min-block-size: 2.75rem;
   padding: var(--space-2) var(--space-5);
-  border: 1px solid var(--color-accent);
+  --cms-button-fill: var(--color-accent);
+  border: 1px solid var(--cms-button-fill);
   border-radius: var(--radius-1);
-  background: var(--color-accent);
+  background: var(--cms-button-fill);
   color: var(--color-on-accent);
   font-weight: 600;
   text-decoration: none;
 }
 
 .cms-section .cms-button-secondary {
-  border-color: currentColor;
+  --cms-button-fill: currentColor;
   background: transparent;
   color: inherit;
 }
 
 .cms-section:is(.cms-section-bg-accent, .cms-cta-accent) .cms-button:not(.cms-button-secondary) {
-  border-color: var(--color-on-accent);
-  background: var(--color-on-accent);
+  --cms-button-fill: var(--color-on-accent);
   color: var(--color-accent);
 }
 
 .cms-section-bg-dark .cms-button:not(.cms-button-secondary) {
-  border-color: var(--color-bg-light);
-  background: var(--color-bg-light);
+  --cms-button-fill: var(--color-bg-light);
   color: var(--color-text-light);
 }
 
@@ -129,6 +136,7 @@
 
 .cms-section-hero .cms-section-inner {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
   align-items: center;
 }
@@ -164,6 +172,7 @@
 /* Columns: stacked until each column has room for a line of text. */
 .cms-columns {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
 }
 
@@ -212,13 +221,14 @@ ol > .cms-item-caveat { list-style-type: cms-number-caveat; }
   color: var(--color-text);
 }
 
-.cms-card h3 {
+/* Outweighs a theme's own h2 and h3 sizes: a title is an h2 when the section has no heading. */
+.cms-section .cms-card :is(h2, h3) {
   margin: 0;
   font-size: 1.2rem;
-  color: var(--color-text);
+  color: inherit;
 }
 
-.cms-card h3 a { color: inherit; }
+.cms-card :is(h2, h3) a { color: inherit; }
 .cms-card .cms-badge { align-self: flex-start; }
 /* At the bottom, so the links of cards in one row line up. */
 .cms-card .cms-card-link { align-self: flex-start; margin-block-start: auto; color: inherit; font-weight: 600; }
@@ -320,6 +330,7 @@ ol > .cms-item-caveat { list-style-type: cms-number-caveat; }
 
 .cms-install-commands {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   margin: 0;
   padding: 0;
