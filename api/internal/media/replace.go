@@ -33,8 +33,9 @@ import (
 // A file that changed since then is not overwritten: the replace is a conflict.
 //
 // When the storage or the database fails after the new bytes may be stored, the
-// old file is put back. An UnsettledReplaceError says that this failed too, and
-// that the cleanup job tries it again.
+// old file is put back, or the new one deleted when the old one was missing. An
+// UnsettledReplaceError says that this failed too, and that the cleanup job tries
+// it again.
 func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.Reader, max int64, user *auth.User) (Item, error) {
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
@@ -124,6 +125,10 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 // pendingKeyPrefix so that it is never served.
 const replaceKeyPrefix = pendingKeyPrefix + "replace/"
 
+// missingMarker is what a replace keeps when the old file is missing from storage.
+// It is no image and no PDF, so it can't be mistaken for a file somebody uploaded.
+const missingMarker = "The file was missing before this replace.\n"
+
 // keptKey names the copy of the old file that a replace keeps. The name tells the
 // cleanup job which file it was, also when its row is gone. It is one path segment,
 // because local storage would keep the directories of a longer one; a key that
@@ -144,8 +149,8 @@ func keptFor(kept string) (PurgeDeletedArgs, bool) {
 }
 
 // UnsettledReplaceError reports a failed replace after which the file's address
-// may serve the old bytes or the new ones. The old file is at Kept, unless it
-// was missing before the replace, and the cleanup job works from there.
+// may serve the old bytes or the new ones. At Kept is the old file, or the marker
+// that it was missing before the replace, and the cleanup job works from there.
 type UnsettledReplaceError struct {
 	Kept string
 	Err  error
@@ -171,9 +176,9 @@ func (s *Store) StoredFile(ctx context.Context, id uuid.UUID) (StoredFile, error
 	return f, err
 }
 
-// replace copies the old bytes to kept and has store write the new ones under
-// the file's key, if the row still stands for was: an import can have brought
-// another file back under the id.
+// replace copies the old bytes to kept, or missingMarker when there are none, and
+// has store write the new ones under the file's key, if the row still stands for
+// was: an import can have brought another file back under the id.
 func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, upload UploadMetadata, kept string, store func(key string) error, user *auth.User) (Item, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
@@ -218,8 +223,12 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 			return Item{}, err
 		}
 		// Copied under the lock: before it, the key can hold the bytes of another
-		// replace that is about to fail. A file that is missing has nothing to keep.
-		if err := s.copyObject(ctx, was.key, kept, upload.MIME); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		// replace that is about to fail.
+		err = s.copyObject(ctx, was.key, kept, upload.MIME)
+		if errors.Is(err, storage.ErrNotFound) {
+			err = s.driver.Put(ctx, kept, strings.NewReader(missingMarker), int64(len(missingMarker)), "text/plain")
+		}
+		if err != nil {
 			return Item{}, err
 		}
 		if err := store(was.key); err != nil {
@@ -247,6 +256,9 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 // the cleanup job calls this again. The purge is due also when the bytes match
 // already: another call can have put the file back and failed to commit.
 //
+// When the replace kept missingMarker, there is nothing to put back: the file it
+// left at the key is deleted, and the row's file is missing as before.
+//
 // The item is the row's, or the zero value when no row names the file any more.
 func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept string, user *auth.User) (Item, error) {
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
@@ -272,15 +284,25 @@ func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept st
 		if fileErr := s.checkSum(ctx, item.StorageKey, item.SHA256); fileErr != nil {
 			// What a replace keeps can be the bytes of an earlier one that is not
 			// settled either. The row's file is then what the earlier one kept.
-			if err := s.checkSum(ctx, kept, item.SHA256); err != nil {
-				return Item{}, errors.Join(fileErr, err)
-			}
-			if err := s.copyObject(ctx, kept, item.StorageKey, item.MIME); err != nil {
-				if sumErr := s.checkSum(ctx, item.StorageKey, item.SHA256); sumErr != nil {
-					return Item{}, errors.Join(err, sumErr)
+			keptErr := s.checkSum(ctx, kept, item.SHA256)
+			_, wasRead := errors.AsType[otherSumError](fileErr)
+			switch {
+			case keptErr == nil:
+				if err := s.copyObject(ctx, kept, item.StorageKey, item.MIME); err != nil {
+					if sumErr := s.checkSum(ctx, item.StorageKey, item.SHA256); sumErr != nil {
+						return Item{}, errors.Join(err, sumErr)
+					}
 				}
+				change = mediaChange(ctx, user, "Put back file '"+item.Filename+"' after a failed replace")
+			// A file that can't be read stays: after a commit it is the row's own.
+			case isMissingMarker(keptErr) && (wasRead || errors.Is(fileErr, storage.ErrNotFound)):
+				if err := s.driver.Delete(ctx, item.StorageKey); err != nil && !errors.Is(err, storage.ErrNotFound) {
+					return Item{}, err
+				}
+				change = mediaChange(ctx, user, "Removed the new file of '"+item.Filename+"' after a failed replace: the old one was missing")
+			default:
+				return Item{}, errors.Join(fileErr, keptErr)
 			}
-			change = mediaChange(ctx, user, "Put back file '"+item.Filename+"' after a failed replace")
 		}
 		return item, s.notify.PublicContentChangedTx(ctx, tx, fileTags(item.ID, item.StorageKey, fileVersion(item.SHA256)), change)
 	})
@@ -313,16 +335,32 @@ func (s *Store) copyObject(ctx context.Context, from, to, mime string) error {
 	return s.driver.Put(ctx, to, r, -1, mime)
 }
 
-// checkSum returns an error unless the bytes at key have the sha256 want.
+// otherSumError reports a file that was read to its end and has other bytes than
+// the ones wanted.
+type otherSumError struct{ key, sum, want string }
+
+func (e otherSumError) Error() string {
+	return fmt.Sprintf("%s has sha256 %s, want %s", e.key, e.sum, e.want)
+}
+
+// checkSum returns an error unless the bytes at key have the sha256 want: an
+// otherSumError when they have another one.
 func (s *Store) checkSum(ctx context.Context, key, want string) error {
 	sum, err := s.storedSum(ctx, key)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", key, err)
 	}
 	if sum != want {
-		return fmt.Errorf("%s has sha256 %s, want %s", key, sum, want)
+		return otherSumError{key: key, sum: sum, want: want}
 	}
 	return nil
+}
+
+// isMissingMarker reports whether checkSum returned err for missingMarker.
+func isMissingMarker(err error) bool {
+	other, ok := errors.AsType[otherSumError](err)
+	marker := sha256.Sum256([]byte(missingMarker))
+	return ok && other.sum == hex.EncodeToString(marker[:])
 }
 
 // storedSum returns the sha256 of the bytes at key. An ETag would not do: a

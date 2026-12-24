@@ -431,7 +431,7 @@ func stopReplace(t *testing.T, f replaceFixture, item Item, file []byte, afterTh
 	}()
 	<-stopped
 	if files := storedFiles(t, f.root); len(files) != 2 {
-		t.Fatalf("stored files = %v, want the file and the old one", files)
+		t.Errorf("stored files = %v, want the file and what the replace kept", files)
 	}
 }
 
@@ -535,6 +535,155 @@ func TestReplaceBringsBackAMissingFile(t *testing.T) {
 		if sum := storedSum(t, f.driver, item.StorageKey); sum != got.SHA256 {
 			t.Errorf("bucket = %v: stored bytes hash %.8s, row says %.8s", bucket, sum, got.SHA256)
 		}
+	}
+}
+
+// expectMissing checks that item has no file, as before a replace that failed,
+// and that nothing else of that replace is left.
+func expectMissing(t *testing.T, f replaceFixture, item Item) {
+	t.Helper()
+	row, err := f.store.Get(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.SHA256 != item.SHA256 {
+		t.Errorf("row sha256 %.8s, want %.8s as before", row.SHA256, item.SHA256)
+	}
+	if files := storedFiles(t, f.root); len(files) != 0 {
+		t.Errorf("stored files = %v, want none", files)
+	}
+	if !purged(t, f.pool, item) {
+		t.Error("no purge of the file is committed")
+	}
+}
+
+func TestAFailedReplaceOfAMissingFileTakesTheNewOneAway(t *testing.T) {
+	for _, bucket := range []bool{false, true} {
+		name := "local"
+		if bucket {
+			name = "bucket"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, flaky, item := flakyFixture(t, bucket, func(*flakyDriver) {})
+			if err := f.driver.Delete(t.Context(), item.StorageKey); err != nil {
+				t.Fatal(err)
+			}
+			refuseWrites(t, f.pool, "media", false)
+			_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
+			if _, unsettled := errors.AsType[*UnsettledReplaceError](err); err == nil || unsettled {
+				t.Errorf("Replace = %v, want the database's refusal", err)
+			}
+			if flaky.writes != 1 {
+				t.Fatalf("%d writes to the file's key, want the replace's own", flaky.writes)
+			}
+			expectMissing(t, f, item)
+		})
+	}
+}
+
+func TestTheCleanupJobSettlesAReplaceOfAMissingFile(t *testing.T) {
+	file := pngOf(t, 12, 6, 200)
+	upload, err := PrepareUpload(bytes.NewReader(file), 10<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func(t *testing.T, afterTheCommit bool) (replaceFixture, Item) {
+		t.Helper()
+		f := newReplaceFixture(t, nil)
+		item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+		if err := f.driver.Delete(t.Context(), item.StorageKey); err != nil {
+			t.Fatal(err)
+		}
+		stopReplace(t, f, item, file, afterTheCommit)
+		return f, item
+	}
+	t.Run("stopped before the commit", func(t *testing.T) {
+		f, item := stop(t, false)
+		if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
+			t.Errorf("the cleanup job: %v", err)
+		}
+		expectMissing(t, f, item)
+	})
+	t.Run("stopped after the commit", func(t *testing.T) {
+		f, item := stop(t, true)
+		expectSettled(t, f, item, upload.SHA256)
+	})
+}
+
+// keepsNothing refuses to store what a replace keeps.
+type keepsNothing struct{ storage.Driver }
+
+func (d keepsNothing) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	if strings.HasPrefix(key, replaceKeyPrefix) {
+		return errors.New("the storage refused the write")
+	}
+	return d.Driver.Put(ctx, key, r, size, mime)
+}
+
+func TestAReplaceOfAMissingFileStopsWhenItCannotLeaveAMarker(t *testing.T) {
+	for _, bucket := range []bool{false, true} {
+		f, flaky, item := flakyFixture(t, bucket, func(d *flakyDriver) { d.Driver = keepsNothing{d.Driver} })
+		if err := f.driver.Delete(t.Context(), item.StorageKey); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
+		if _, unsettled := errors.AsType[*UnsettledReplaceError](err); err == nil || unsettled {
+			t.Errorf("Replace, bucket = %v: %v, want the storage's refusal", bucket, err)
+		}
+		if files := storedFiles(t, f.root); flaky.writes != 0 || len(files) != 0 {
+			t.Errorf("bucket = %v: %d writes to the file's key, stored files = %v; want none", bucket, flaky.writes, files)
+		}
+	}
+}
+
+// Only a marker that was read, next to a file that was read too, says that the
+// file at the key can go.
+func TestARecoveryDeletesNothingWithoutAMarker(t *testing.T) {
+	put := func(content string) func(*testing.T, replaceFixture, *flakyDriver, string) {
+		return func(t *testing.T, f replaceFixture, _ *flakyDriver, kept string) {
+			t.Helper()
+			if err := f.driver.Put(t.Context(), kept, strings.NewReader(content), -1, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		set  func(t *testing.T, f replaceFixture, flaky *flakyDriver, kept string)
+	}{
+		{"the kept copy is gone", func(t *testing.T, f replaceFixture, _ *flakyDriver, kept string) {
+			if err := f.driver.Delete(t.Context(), kept); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"the kept copy is empty", put("")},
+		{"the kept copy is another file", put("another file")},
+		{"the kept copy only starts like a marker", put(missingMarker + "more")},
+		{"the kept copy cannot be read", func(t *testing.T, f replaceFixture, flaky *flakyDriver, kept string) {
+			put(missingMarker)(t, f, flaky, kept)
+			flaky.key, flaky.unreadable, flaky.writes = kept, true, 1
+		}},
+		{"the file cannot be read", func(t *testing.T, f replaceFixture, flaky *flakyDriver, kept string) {
+			put(missingMarker)(t, f, flaky, kept)
+			flaky.unreadable, flaky.writes = true, 1
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
+			kept := f.keep(t, item)
+			tc.set(t, f, flaky, kept)
+			before := storedFiles(t, f.root)
+			old, _ := keptFor(kept)
+			if _, err := f.store.settleReplace(t.Context(), old, kept, nil); err == nil {
+				t.Error("settleReplace reported no error")
+			}
+			if files := storedFiles(t, f.root); !slices.Equal(files, before) || !slices.Contains(files, item.StorageKey) {
+				t.Errorf("stored files = %v, want %v as before", files, before)
+			}
+			if purged(t, f.pool, item) {
+				t.Error("a purge of the file is committed")
+			}
+		})
 	}
 }
 
