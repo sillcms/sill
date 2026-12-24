@@ -334,6 +334,7 @@ func main() {
 		NotFound:       redirectStore,
 		CacheTTL:       cfg.PageCacheTTL,
 		CDNTagHeader:   cdnTagHeader(cfg),
+		CDNPurgesByURL: slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
 		Media:          mediaDriver,
 		Noindex:        cfg.SiteNoindex,
 		PublicAPIRate:  cfg.PublicAPIRate,

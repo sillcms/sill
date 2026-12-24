@@ -64,6 +64,7 @@ type TypeDef struct {
 // Model is a checked set of content types.
 type Model struct {
 	manifest Manifest
+	public   Manifest
 }
 
 // New checks the types and returns their model. The error joins every problem
@@ -86,22 +87,38 @@ func New(types ...Type) (*Model, error) {
 	if err := check(defs); err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(defs)
+	manifest, err := hashed(defs)
 	if err != nil {
-		return nil, fmt.Errorf("encode content model: %w", err)
+		return nil, err
+	}
+	public, err := hashed(publicTypes(defs))
+	if err != nil {
+		return nil, err
+	}
+	return &Model{manifest: manifest, public: public}, nil
+}
+
+func hashed(types []TypeDef) (Manifest, error) {
+	raw, err := json.Marshal(types)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("encode content model: %w", err)
 	}
 	sum := sha256.Sum256(raw)
-	return &Model{manifest: Manifest{ModelHash: hex.EncodeToString(sum[:]), Types: defs}}, nil
+	return Manifest{ModelHash: hex.EncodeToString(sum[:]), Types: types}, nil
 }
 
 // Manifest returns the model for API clients. Callers must not change it.
 func (m *Model) Manifest() Manifest { return m.manifest }
 
 // PublicManifest returns the manifest visitors and the public site may read:
-// the same types and model hash, without fields marked admin-only.
-func (m *Model) PublicManifest() Manifest {
-	out := Manifest{ModelHash: m.manifest.ModelHash, Types: make([]TypeDef, 0, len(m.manifest.Types))}
-	for _, t := range m.manifest.Types {
+// the same types, without fields marked admin-only and without help texts,
+// which are written for editors. Its hash covers only what it shows, so it
+// says nothing about a hidden field. Callers must not change it.
+func (m *Model) PublicManifest() Manifest { return m.public }
+
+func publicTypes(types []TypeDef) []TypeDef {
+	out := make([]TypeDef, 0, len(types))
+	for _, t := range types {
 		copyType := t
 		copyType.ListColumns = make([]string, 0, len(t.ListColumns))
 		for _, column := range t.ListColumns {
@@ -112,10 +129,11 @@ func (m *Model) PublicManifest() Manifest {
 		copyType.Fields = make([]FieldDef, 0, len(t.Fields))
 		for _, f := range t.Fields {
 			if !f.AdminOnly {
+				f.Help = ""
 				copyType.Fields = append(copyType.Fields, f)
 			}
 		}
-		out.Types = append(out.Types, copyType)
+		out = append(out, copyType)
 	}
 	return out
 }

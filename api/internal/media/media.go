@@ -411,9 +411,10 @@ const deleteLockTimeout = time.Second
 // errFileBusy reports a delete that gave up waiting for a lock.
 var errFileBusy = db.Conflict("the file or an entry that uses it is being changed; try again")
 
-// errScheduledCover reports a file that scheduled work shows as its cover and
-// that a user without the right to publish that work wants to change.
-var errScheduledCover = db.Conflict("the file is the cover of scheduled work you may not publish")
+// errScheduledCover reports a file that scheduled work uses, as its cover or
+// elsewhere, and that a user without the right to publish that work wants to
+// change.
+var errScheduledCover = db.Conflict("the file is used in scheduled work you may not publish")
 
 // errNewCover reports an entry that got the file as its cover while Delete or
 // Replace waited for its locks.
@@ -427,8 +428,8 @@ const coveredEntries = `SELECT id FROM entries WHERE cover_media_id = $1
 
 // Delete removes a file and clears it as a cover. It is ErrForbidden unless
 // user may manage the file, and a conflict, with nothing changed, when the file
-// stays in use by other writes or is the cover of scheduled work that user may
-// not publish.
+// stays in use by other writes or is used in scheduled work that user may not
+// publish.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
 	var err error
 	for range 5 {
@@ -520,15 +521,21 @@ func checkManageTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User
 	return nil
 }
 
-// checkScheduledCoverTx refuses a change to a file that is the cover of work due
-// to go live, unless user may publish that work: the change would alter or stop
-// what someone else scheduled.
+// checkScheduledCoverTx refuses a change to a file that work due to go live
+// uses, as its cover, in its body, as its share image or in a media field,
+// unless user may publish that work: the change would alter or stop what someone
+// else scheduled. media_references has no rows for releases, so their few
+// scheduled entries are read here.
 func checkScheduledCoverTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User) error {
-	rows, err := tx.Query(ctx, `SELECT author_id FROM entries WHERE status = 'scheduled' AND cover_media_id = $1
-		UNION SELECT e.author_id FROM entry_drafts d JOIN entries e ON e.id = d.entry_id
-			WHERE d.publish_at IS NOT NULL AND d.cover_media_id = $1
-		UNION SELECT e.author_id FROM release_entries m JOIN entries e ON e.id = m.entry_id
-			WHERE m.release_status = 'scheduled' AND m.cover_media_id = $1`, id)
+	rows, err := tx.Query(ctx, `SELECT e.author_id FROM media_references r JOIN entries e ON e.id = r.entry_id
+			LEFT JOIN entry_drafts d ON d.entry_id = e.id
+			WHERE r.media_id = $1 AND CASE WHEN r.in_draft THEN d.publish_at IS NOT NULL ELSE e.status = 'scheduled' END
+		UNION SELECT e.author_id FROM release_entries p JOIN entries e ON e.id = p.entry_id JOIN media m ON m.id = $1
+			LEFT JOIN media_field_keys k ON k.type = p.type
+			WHERE p.release_status = 'scheduled' AND (p.cover_media_id = m.id
+				OR m.storage_key = ANY (media_reference_keys(p.body::text))
+				OR m.storage_key = ANY (media_reference_keys(COALESCE(p.seo->>'og_image', '')))
+				OR EXISTS (SELECT 1 FROM jsonb_each_text(p.fields) f WHERE f.value = m.id::text AND (k.keys IS NULL OR f.key = ANY (k.keys))))`, id)
 	if err != nil {
 		return err
 	}

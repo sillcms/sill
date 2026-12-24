@@ -183,6 +183,9 @@ func (s *S3) put(ctx context.Context, key string, r io.Reader, size int64, mime 
 	}
 	if onlyNew {
 		opts.SetMatchETagExcept("*")
+		// The client leaves If-None-Match out of the request that finishes a
+		// multipart upload, so that upload would replace an object.
+		opts.DisableMultipart = true
 	}
 	_, err = s.client.PutObject(ctx, s.bucket, object, r, size, opts)
 	return err

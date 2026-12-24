@@ -51,6 +51,13 @@ func IsUniqueViolation(err error) bool     { return SQLState(err) == "23505" }
 func IsForeignKeyViolation(err error) bool { return SQLState(err) == "23503" }
 func IsCheckViolation(err error) bool      { return SQLState(err) == "23514" }
 
+// IsUnstorableText reports whether PostgreSQL refused a value because it holds
+// a NUL character or bytes that are not UTF-8, which text and jsonb can't store.
+func IsUnstorableText(err error) bool {
+	state := SQLState(err)
+	return state == "22021" || state == "22P05"
+}
+
 // IsDeadlock reports whether PostgreSQL ended a transaction to break a deadlock.
 func IsDeadlock(err error) bool { return SQLState(err) == "40P01" }
 

@@ -7,6 +7,8 @@ import (
 	"io"
 
 	"github.com/google/uuid"
+
+	"gocms/api/internal/model"
 )
 
 // ExportPage returns up to limit entries (clamped to 1..100, default 50) in
@@ -31,6 +33,14 @@ func (s *Store) ExportPage(ctx context.Context, lang string, after uuid.UUID, li
 	return s.draftFlags(ctx, s.showAll(list))
 }
 
+// ExportedEntry is one line of an entries export.
+type ExportedEntry struct {
+	Entry
+	// AdminOnlyFields names the values in Fields that this site shows only in
+	// the admin, so that an import can refuse to make one public.
+	AdminOnlyFields []string `json:"admin_only_fields,omitempty"`
+}
+
 // ExportJSONL writes entries in lang, or all languages when lang is "", to w
 // as one JSON object per line in id order: the format `sill entries import`
 // reads. keep, when not nil, skips the entries it returns false for.
@@ -48,7 +58,7 @@ func (s *Store) ExportJSONL(ctx context.Context, lang string, w io.Writer, keep 
 			if keep != nil && !keep(e) {
 				continue
 			}
-			if err := encoder.Encode(e); err != nil {
+			if err := encoder.Encode(ExportedEntry{e, s.adminOnlyKeys(e)}); err != nil {
 				return written, fmt.Errorf("write export: %w", err)
 			}
 			written++
@@ -63,4 +73,17 @@ func (s *Store) ExportJSONL(ctx context.Context, lang string, w io.Writer, keep 
 		}
 		after = batch[len(batch)-1].ID
 	}
+}
+
+// adminOnlyKeys returns the keys of e's admin-only fields that have a value.
+func (s *Store) adminOnlyKeys(e Entry) []string {
+	t, _ := s.model.Type(e.Type)
+	values, _ := model.ParseValues(e.Fields) // the store wrote them just before
+	var keys []string
+	for _, f := range t.Fields {
+		if _, ok := values[f.Key]; ok && f.AdminOnly {
+			keys = append(keys, f.Key)
+		}
+	}
+	return keys
 }

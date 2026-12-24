@@ -255,6 +255,51 @@ func TestUnpublishDoesNotTakeAReservedAddress(t *testing.T) {
 	}
 }
 
+// Publishing by hand moves an entry to its working draft's or pin's address,
+// which another entry's schedule may have reserved after the draft was saved.
+func TestPublishByHandDoesNotTakeAReservedAddress(t *testing.T) {
+	for _, form := range []string{"scheduled change", "scheduled release"} {
+		t.Run(form, func(t *testing.T) {
+			f := newScheduledFixture(t)
+			ctx := t.Context()
+			_, slug, schedule, stop := f.moving(t, form)
+			older := func(form string) content.Entry {
+				t.Helper()
+				e, _, _, _ := f.moving(t, form)
+				return e
+			}
+			drafted, pinned := older("scheduled change"), older("scheduled release")
+			for _, e := range []content.Entry{drafted, pinned} {
+				if _, err := f.pool.Exec(ctx, `UPDATE entry_drafts SET slug = $2 WHERE entry_id = $1`, e.ID, slug); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var releaseID uuid.UUID
+			if err := f.pool.QueryRow(ctx, `SELECT release_id FROM release_entries WHERE entry_id = $1`, pinned.ID).Scan(&releaseID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.releases.Use(ctx, releaseID, pinned.ID, "latest", f.editor); err != nil {
+				t.Fatal(err)
+			}
+			if err := schedule(); err != nil {
+				t.Fatal(err)
+			}
+
+			var conflict content.PublishConflictError
+			if _, err := f.releases.Publish(ctx, releaseID, nil, f.editor); !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || conflict.Blockers[0].EntryID != pinned.ID {
+				t.Errorf("publish a release with the reserved address = %v, want a blocker for its entry", err)
+			}
+			if _, err := f.store.PublishDraft(ctx, drafted.ID, f.version(t, drafted.ID), f.editor); !errors.Is(err, content.ErrAddressReserved) {
+				t.Errorf("publish a draft with the reserved address = %v, want ErrAddressReserved", err)
+			}
+			stop()
+			if got, err := f.store.PublishDraft(ctx, drafted.ID, f.version(t, drafted.ID), f.editor); err != nil || got.Slug != slug {
+				t.Errorf("publish after the schedule was called off = %q (%v), want %q", got.Slug, err, slug)
+			}
+		})
+	}
+}
+
 // A release reserves the address its pin publishes, not one a later working
 // draft moves the entry to.
 func TestScheduledReleaseReservesThePinnedAddress(t *testing.T) {
