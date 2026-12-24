@@ -127,25 +127,51 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 		return stageError{reason, err}
 	}
 	// The file is stored and complete. A job that is told to stop now still
-	// records it, or no row would name the file.
+	// records it, unless it stops because it lost the lock.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoverTimeout)
 	defer cancel()
-	tag, err = s.pool.Exec(recordCtx, `UPDATE backups
-		SET status = 'succeeded', progress = 100, file_key = $2, size_bytes = $3, schema_versions = $4,
-			schema_version = coalesce((SELECT max(v) FROM unnest($4::bigint[]) v), 0), table_counts = $5,
-			finished_at = now(), expires_at = now() + make_interval(secs => $6)
-		WHERE id = $1 AND status = 'running'`, id, key, size, versions, counts, s.cfg.Retention.Seconds())
-	if err != nil {
-		return err
+	err = nameLostLock(ctx, "backup", ctx.Err())
+	if !errors.Is(err, errLockLost) {
+		tag, err = s.pool.Exec(recordCtx, `UPDATE backups
+			SET status = 'succeeded', progress = 100, file_key = $2, size_bytes = $3, schema_versions = $4,
+				schema_version = coalesce((SELECT max(v) FROM unnest($4::bigint[]) v), 0), table_counts = $5,
+				finished_at = now(), expires_at = now() + make_interval(secs => $6)
+			WHERE id = $1 AND status = 'running'`, id, key, size, versions, counts, s.cfg.Retention.Seconds())
+		if err == nil && tag.RowsAffected() == 0 {
+			err = errLockLost
+		}
 	}
-	if tag.RowsAffected() == 0 {
-		// No row names the file, so nothing else would delete it.
-		_ = s.driver.Delete(context.WithoutCancel(ctx), key)
-		notifyBackup(context.WithoutCancel(ctx), s.pool, id, "failed")
-		return errLockLost
+	if err != nil {
+		return s.dropUnrecorded(ctx, id, key, err)
 	}
 	notifyBackup(recordCtx, s.pool, id, "succeeded")
 	return nil
+}
+
+// dropUnrecorded deletes the stored file of a backup that cause kept from being
+// recorded, because no row names the file. The database can have recorded the
+// backup although cause says otherwise, so the row decides: marking it failed
+// first keeps a late update from naming a deleted file.
+func (s *Store) dropUnrecorded(ctx context.Context, id uuid.UUID, key string, cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoverTimeout)
+	defer cancel()
+	reason := reasonFor(cause, "backup failed")
+	if _, err := s.pool.Exec(ctx, `UPDATE backups SET status = 'failed', error = $2, finished_at = now()
+		WHERE id = $1 AND status = 'running'`, id, reason); err != nil {
+		return fmt.Errorf("record backup failure: %w (after %w)", err, cause)
+	}
+	var status string
+	if err := s.pool.QueryRow(ctx, `SELECT status FROM backups WHERE id = $1`, id).Scan(&status); err != nil {
+		return fmt.Errorf("check backup: %w (after %w)", err, cause)
+	}
+	notifyBackup(ctx, s.pool, id, status)
+	if status == "succeeded" {
+		return nil
+	}
+	if err := s.driver.Delete(ctx, key); err != nil {
+		cause = errors.Join(cause, err)
+	}
+	return stageError{reason, cause}
 }
 
 // dump runs pg_dump on a snapshot it also counts rows in, so a drill can

@@ -186,14 +186,15 @@ func TestBackupWithoutItsLockKeepsRecoverysStatus(t *testing.T) {
 	}
 }
 
+// stoppedAfterPut calls stop once the file is stored.
 type stoppedAfterPut struct {
 	storage.Driver
-	stop func()
+	stop func(context.Context)
 }
 
 func (d stoppedAfterPut) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
 	err := d.Driver.Put(ctx, key, r, size, mime)
-	d.stop()
+	d.stop(ctx)
 	return err
 }
 
@@ -201,7 +202,7 @@ func TestBackupStoppedAfterItsFileIsStoredNamesTheFile(t *testing.T) {
 	requireTools(t)
 	s, pool, _ := newTestStore(t)
 	ctx, stop := context.WithCancel(t.Context())
-	s.driver = stoppedAfterPut{s.driver, stop}
+	s.driver = stoppedAfterPut{s.driver, func(context.Context) { stop() }}
 	id := queueBackupRow(t, pool)
 	if err := s.runBackup(ctx, id); err != nil {
 		t.Error(err)
@@ -212,6 +213,47 @@ func TestBackupStoppedAfterItsFileIsStoredNamesTheFile(t *testing.T) {
 	}
 	if status != "succeeded" || key == "" {
 		t.Errorf("backup = %q with file %q, want succeeded and the stored file", status, key)
+	}
+}
+
+func TestBackupThatIsNotRecordedLeavesNoFile(t *testing.T) {
+	pingLockOften(t)
+	for _, tc := range []struct {
+		name, reason string
+		prepare      func(*testing.T, *Store, *pgxpool.Pool)
+	}{
+		{"the lock is lost and recovery has not run", "the backup stopped because it lost its lock on the database", func(t *testing.T, s *Store, pool *pgxpool.Pool) {
+			s.driver = stoppedAfterPut{s.driver, loseLock(t, s, pool, false, true)}
+		}},
+		{"the database refuses the update", "backup failed", func(t *testing.T, _ *Store, pool *pgxpool.Pool) {
+			if _, err := pool.Exec(t.Context(), `ALTER TABLE backups ADD CONSTRAINT refuse_success CHECK (status <> 'succeeded')`); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if _, err := pool.Exec(context.Background(), `ALTER TABLE backups DROP CONSTRAINT refuse_success`); err != nil {
+					t.Error(err)
+				}
+			})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireTools(t)
+			s, pool, _ := newTestStore(t)
+			files := s.driver
+			tc.prepare(t, s, pool)
+			id := queueBackupRow(t, pool)
+			if err := workBackup(t.Context(), s, id); err == nil {
+				t.Error("the backup job succeeded")
+			}
+			b, err := s.Get(t.Context(), id)
+			if err != nil || b.Status != "failed" || b.Error != tc.reason {
+				t.Errorf("backup = %q, %q, err %v; want failed, %q", b.Status, b.Error, err, tc.reason)
+			}
+			if f, err := files.Open(t.Context(), "backups/"+id.String()+".dump"); err == nil {
+				_ = f.Close()
+				t.Error("the failed backup left a file that no row names")
+			}
+		})
 	}
 }
 
