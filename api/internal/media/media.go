@@ -522,7 +522,7 @@ func checkManageTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User
 }
 
 // checkScheduledCoverTx refuses a change to a file that work due to go live
-// uses, as its cover, in its body, as its share image or in a custom field,
+// uses, as its cover, in its body, as its share image or in a media field,
 // unless user may publish that work: the change would alter or stop what someone
 // else scheduled. media_references has no rows for releases, so their few
 // scheduled entries are read here.
@@ -531,10 +531,11 @@ func checkScheduledCoverTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *a
 			LEFT JOIN entry_drafts d ON d.entry_id = e.id
 			WHERE r.media_id = $1 AND CASE WHEN r.in_draft THEN d.publish_at IS NOT NULL ELSE e.status = 'scheduled' END
 		UNION SELECT e.author_id FROM release_entries p JOIN entries e ON e.id = p.entry_id JOIN media m ON m.id = $1
+			LEFT JOIN media_field_keys k ON k.type = p.type
 			WHERE p.release_status = 'scheduled' AND (p.cover_media_id = m.id
 				OR m.storage_key = ANY (media_reference_keys(p.body::text))
 				OR m.storage_key = ANY (media_reference_keys(COALESCE(p.seo->>'og_image', '')))
-				OR EXISTS (SELECT 1 FROM jsonb_each_text(p.fields) f WHERE f.value = m.id::text))`, id)
+				OR EXISTS (SELECT 1 FROM jsonb_each_text(p.fields) f WHERE f.value = m.id::text AND (k.keys IS NULL OR f.key = ANY (k.keys))))`, id)
 	if err != nil {
 		return err
 	}

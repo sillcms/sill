@@ -31,7 +31,14 @@ func TestUnstorableTextIsNotAServerError(t *testing.T) {
 	check := func(path, name string) {
 		t.Helper()
 		for _, text := range []string{"%ff", "a%00b"} {
-			if status, body := request(t, app, http.MethodGet, strings.Replace(path, "{text}", text, 1), adminToken, ""); status >= http.StatusInternalServerError {
+			status, body := request(t, app, http.MethodGet, strings.Replace(path, "{text}", text, 1), adminToken, "")
+			// A menu location is read from the path as written, escapes and all,
+			// so it is ordinary text that no menu has.
+			if strings.HasPrefix(path, "/api/public/v1/menus/{text}/") && status == http.StatusOK &&
+				strings.Contains(strings.ToLower(string(body)), `"location":"`+text+`"`) {
+				continue
+			}
+			if status < http.StatusBadRequest || status >= http.StatusInternalServerError {
 				t.Errorf("GET %s with %s=%s = %d %s, want a 4xx", path, name, text, status, body)
 			}
 		}

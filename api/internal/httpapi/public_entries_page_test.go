@@ -128,7 +128,7 @@ func TestMadeUpCursorIsNotCacheable(t *testing.T) {
 	encode := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 	entryMadeUp := func(real string) []string {
 		at, id, _ := strings.Cut(real, "|")
-		return []string{at + "|" + uuid.NewString(), "2026-02-01T00:00:00Z|" + id, strings.Replace(at, "Z", "000Z", 1) + "|" + id, at + "|" + strings.ToUpper(id)}
+		return []string{at + "|" + uuid.NewString(), "2026-02-01T00:00:00Z|" + id, strings.Replace(at, "Z", "000Z", 1) + "|" + id, strings.Replace(at, "Z", "001Z", 1) + "|" + id, at + "|" + strings.ToUpper(id)}
 	}
 	for path, madeUp := range map[string]func(string) []string{
 		"/api/public/v1/entries?type=post&limit=1&lang=" + lang:        entryMadeUp,

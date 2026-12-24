@@ -130,6 +130,13 @@ func TestPublicManifestHashCoversOnlyWhatItShows(t *testing.T) {
 	if got := public(model.Text("venue").MaxLength(9)); got.ModelHash == base.ModelHash {
 		t.Error("the public model_hash did not change with a public field")
 	}
+	plain, err := model.New(event(model.Text("venue")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.PublicManifest().ModelHash != plain.Manifest().ModelHash {
+		t.Error("with nothing to leave out, the public and admin model_hash differ")
+	}
 }
 
 func TestTypesWithoutPages(t *testing.T) {

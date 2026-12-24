@@ -109,6 +109,11 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 
 // HasPublishedCursor reports whether cursor is the position of a published entry.
 func (s *Store) HasPublishedCursor(ctx context.Context, cursor PublishedCursor) (bool, error) {
+	// PostgreSQL keeps microseconds, so a finer time would compare equal to one
+	// it was never issued for.
+	if cursor.PublishedAt.Nanosecond()%1000 != 0 {
+		return false, nil
+	}
 	var ok bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND published_at = $2 AND status = 'published')`,
 		cursor.ID, cursor.PublishedAt).Scan(&ok)

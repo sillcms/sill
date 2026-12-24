@@ -99,6 +99,23 @@ func TestFileInScheduledWorkNeedsThePublishRight(t *testing.T) {
 	}
 }
 
+// A field that is not declared a media field only mentions the file, even when
+// its value is the file's id.
+func TestFileIDInAnotherFieldOfAScheduledReleaseDoesNotHoldTheFile(t *testing.T) {
+	f := newCoverFixture(t)
+	f.exec(t, `UPDATE entries SET cover_media_id = NULL WHERE id = $1`, f.entry)
+	f.exec(t, `INSERT INTO media_field_keys (type, keys) VALUES ('post', '{poster}')`)
+	f.exec(t, `INSERT INTO releases (id, name, status, publish_at) VALUES ($1, 'Launch', 'scheduled', now() + interval '1 day')`, f.entry)
+	f.exec(t, `INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, type, lang, title, slug, body, seo, fields, release_status)
+		VALUES ($1, $1, 'new', 1, 0, 'post', 'en', 'Covered', 'covered', '[]', '{}', jsonb_build_object('note', $2::text), 'scheduled')`, f.entry, f.file)
+	if _, err := f.store.Replace(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); err != nil {
+		t.Errorf("replace by the uploader: %v", err)
+	}
+	if err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
+		t.Errorf("delete by the uploader: %v", err)
+	}
+}
+
 func TestCoverOfUnscheduledWorkStaysWithItsUploader(t *testing.T) {
 	f := newCoverFixture(t)
 	if _, err := f.store.Replace(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); err != nil {

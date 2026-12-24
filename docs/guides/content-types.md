@@ -108,7 +108,7 @@ pattern.
 The public API and the site show only the fields a visitor may read: a field marked `AdminOnly()` is left out of the
 public manifest, the public entry's `fields`, the rendered page, its Markdown copy, llms-full.txt and every error text.
 The public manifest is `GET /api/public/v1/content-model`, the same shape as the admin's minus the admin-only fields and
-the `Help` texts, with a `model_hash` of its own; the site reads it when it renders. When the API starts with a changed
+the `Help` texts, with a `model_hash` of what it shows; the site reads it when it renders. When the API starts with a changed
 model, it publishes the whole site once: cached pages are purged and a static site is rebuilt, so none keeps a field that
 is admin-only now.
 
