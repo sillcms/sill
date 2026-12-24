@@ -21,7 +21,16 @@ section.
 **Cards** and **FAQ** sections also take an **Intro** under the heading, up to two **Buttons** below the items, and a
 **Badge** of at most 30 characters on each card or question, such as "New" or "Coming soon". A card with a link can
 have a **Link label**, at most 80 characters: the link then shows under the card's text with those words, instead of on
-the title. In a **Columns** section, with the cursor in a list item, the item kind dropdown marks it as a **Check** or a
+the title.
+
+Each column of a **Columns** section holds the blocks the body editor adds: paragraphs, headings, quotes, lists and images.
+Type `/` at the start of an empty block in the column, or use the block type dropdown above it. The arrow keys choose
+from the list, Enter adds the block and Escape closes the list. After an image is added, edited or cancelled, the cursor is
+back in the column. With an image selected, **Edit image** changes its address, alternative text and size, and Backspace
+removes it. A column cannot hold another section. A video, table or other block that came from an import or the API shows
+as a box and is saved back unchanged.
+
+With the cursor in a list item of a column, the item kind dropdown marks it as a **Check** or a
 **Caveat**. A numbered item keeps its number and shows the mark after it. A new item made with Enter keeps the kind.
 
 A **Comparison table** card edits its columns and rows like cards: add, move and remove each with its own buttons.
