@@ -1,12 +1,14 @@
 package importer
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	mysql "github.com/go-sql-driver/mysql"
@@ -72,6 +74,69 @@ func (l *recordingMySQLLogger) Print(v ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lines = append(l.lines, fmt.Sprint(v...))
+}
+
+// serveWordPressMySQL hands every connection to serve and returns the address
+// for SnapshotWordPressDatabase.
+func serveWordPressMySQL(t *testing.T, serve func(net.Conn)) logging.Secret {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			serve(conn)
+			_ = conn.Close()
+		}
+	}()
+	return logging.Secret("user:pass@tcp(" + listener.Addr().String() + ")/wordpress")
+}
+
+func TestSnapshotWordPressDatabaseSurvivesAShortGreeting(t *testing.T) {
+	dsn := serveWordPressMySQL(t, func(conn net.Conn) { _, _ = conn.Write([]byte{1, 0, 0, 0, 10}) })
+	if _, err := SnapshotWordPressDatabase(t.Context(), dsn, "wp_"); err == nil {
+		t.Fatal("snapshot from a server with a broken greeting must fail")
+	}
+}
+
+func TestSnapshotWordPressDatabaseStopsAnEndlessPacket(t *testing.T) {
+	const limit = 4 * MaxWXRBytes
+	var sent atomic.Int64
+	dsn := serveWordPressMySQL(t, func(conn net.Conn) {
+		// A packet of the largest size says that another one continues it.
+		part := make([]byte, 4+1<<24-1)
+		part[0], part[1], part[2] = 0xff, 0xff, 0xff
+		for seq := byte(0); sent.Load() < limit; seq++ {
+			part[3] = seq
+			n, err := conn.Write(part)
+			sent.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	})
+	if _, err := SnapshotWordPressDatabase(t.Context(), dsn, "wp_"); !errors.Is(err, errWordPressDatabaseSize) {
+		t.Errorf("err = %v, want %v", err, errWordPressDatabaseSize)
+	}
+	if got := sent.Load(); got >= limit {
+		t.Errorf("the server could send %d MiB", got>>20)
+	}
+}
+
+func TestWordPressDatabaseAddressCannotAllowFileReads(t *testing.T) {
+	cfg, err := wordpressDatabaseConfig("user:pass@tcp(127.0.0.1:3306)/wordpress?allowAllFiles=true", &wordpressReceived{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AllowAllFiles {
+		t.Error("the server can ask for any local file")
+	}
 }
 
 func TestSnapshotWordPressDatabaseKeepsTheDriverQuiet(t *testing.T) {

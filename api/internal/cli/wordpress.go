@@ -145,6 +145,9 @@ func openImportStore(ctx context.Context) (*pgxpool.Pool, *importer.Store, error
 	if err != nil {
 		return nil, nil, fmt.Errorf("config: %w", err)
 	}
+	if err := cfg.CheckExportDir(importer.KeyPrefix); err != nil {
+		return nil, nil, fmt.Errorf("export storage: %w", err)
+	}
 	pool, err := openPool(ctx)
 	if err != nil {
 		return nil, nil, err

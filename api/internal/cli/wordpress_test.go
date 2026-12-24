@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -53,10 +54,24 @@ func TestWordPressImportArgumentValidation(t *testing.T) {
 	}
 }
 
+// The front door serves MEDIA_DIR to anyone.
+func TestWordPressScanRefusesAPublicExportDirectory(t *testing.T) {
+	media := t.TempDir()
+	t.Setenv("DATABASE_URL", "postgres://127.0.0.1:1/none")
+	t.Setenv("WORDPRESS_DATABASE_URL", "user:pass@tcp(127.0.0.1:1)/wordpress")
+	t.Setenv("MEDIA_DIR", media)
+	t.Setenv("EXPORT_DIR", filepath.Join(media, "exports"))
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"wordpress", "scan"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "MEDIA_DIR") {
+		t.Errorf("exit = %d, stderr %q, want a refusal that names MEDIA_DIR", code, stderr.String())
+	}
+}
+
 func TestWordPressCommandsNeverPrintTheDSN(t *testing.T) {
 	testdb.Open(t)
 	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
 	t.Setenv("EXPORT_DIR", t.TempDir())
+	t.Setenv("MEDIA_DIR", t.TempDir())
 	for _, tt := range []struct {
 		name, dsn, want string
 	}{
@@ -168,6 +183,7 @@ func TestWordPressScanCommandEndToEnd(t *testing.T) {
 	t.Setenv("DATABASE_URL", pgURL)
 	t.Setenv("WORDPRESS_DATABASE_URL", mysqlDSN)
 	t.Setenv("EXPORT_DIR", exportDir)
+	t.Setenv("MEDIA_DIR", t.TempDir())
 
 	var stdout, stderr lockedBuffer
 	done := make(chan int, 1)

@@ -56,6 +56,7 @@ export WORDPRESS_DATABASE_URL='user:password@tcp(host:3306)/wordpress'
 ```
 
 - `WORDPRESS_DATABASE_URL` is a MySQL DSN in the go-sql-driver form. Pass it through the deployment's secret mechanism as an environment variable: never as a command argument, where the process list would show it, and never in a file inside the repository. The address and password never reach a log line, the scan run row or the stored snapshot.
+- When the database is on another machine, add `?tls=true` to the address or go through an SSH tunnel: without either, the content and user data cross the network unencrypted.
 - Use a database user with only the `SELECT` privilege. The reader opens one read-only transaction with a consistent snapshot and never writes.
 - `--table-prefix` defaults to `wp_`; letters, numbers and underscores only.
 - The command prints the scan run's id as `RUN_ID` and waits for the server to finish the scan. The scan counts posts, pages, terms, authors, media, menus and the comments and custom post types it does not import, exactly like the WXR scan, and writes no content. Everything after the scan — reading the report, starting the import, retries — is the shared pipeline in steps 3 and 4, and `sill wordpress import <scan-run-id>` starts the import without the admin API (add `--create-accounts` for the same author account creation a browser session starts).

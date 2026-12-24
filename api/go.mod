@@ -6,7 +6,7 @@ toolchain go1.26.12
 
 require (
 	github.com/coreos/go-oidc/v3 v3.20.0
-	github.com/go-sql-driver/mysql v1.10.1
+	github.com/go-sql-driver/mysql v1.10.2
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/google/jsonschema-go v0.4.3

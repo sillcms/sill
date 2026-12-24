@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"net/url"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	mysql "github.com/go-sql-driver/mysql"
@@ -35,6 +37,16 @@ var (
 // so its posts are read.
 const wordpressExportedPosts = `post_type NOT IN ('revision', 'customize_changeset', 'oembed_cache', 'user_request')
 	AND post_status <> 'auto-draft'`
+
+// The post meta the import and the scan report use: importMeta and the file name
+// of an attachment, and the keys detectBuilders looks for, whose values are not
+// read. The rest can hold private data, such as a shop's orders.
+const (
+	wordpressImportedMeta = `(pm.meta_key IN ('_wp_attached_file', '_thumbnail_id', '_wp_attachment_image_alt')
+		OR LEFT(pm.meta_key, 11) = '_menu_item_')`
+	wordpressBuilderMeta = `(LEFT(pm.meta_key, 11) = '_elementor_' OR LEFT(pm.meta_key, 7) = '_et_pb_'
+		OR LEFT(pm.meta_key, 8) = '_wpb_vc_')`
+)
 
 // wordpressReadBudget is the text a snapshot may still hold in memory. Every
 // read spends from it row by row, so an oversized database stops the read
@@ -187,7 +199,7 @@ func wordpressRowsError(err error) error {
 // one read-only transaction with a consistent snapshot and normalizes them to
 // the document shape the importer already uses. dsn is the go-sql-driver MySQL
 // DSN read by the CLI; it never enters the snapshot, a run row or an error.
-func SnapshotWordPressDatabase(ctx context.Context, dsn logging.Secret, tablePrefix string) (DatabaseSnapshot, error) {
+func SnapshotWordPressDatabase(ctx context.Context, dsn logging.Secret, tablePrefix string) (_ DatabaseSnapshot, err error) {
 	tables, err := wordpressTableNames(tablePrefix)
 	if err != nil {
 		return DatabaseSnapshot{}, err
@@ -195,20 +207,15 @@ func SnapshotWordPressDatabase(ctx context.Context, dsn logging.Secret, tablePre
 	if strings.TrimSpace(string(dsn)) == "" {
 		return DatabaseSnapshot{}, ValidationError{Msg: "WORDPRESS_DATABASE_URL is required", Field: "WORDPRESS_DATABASE_URL"}
 	}
-	cfg, err := mysql.ParseDSN(string(dsn))
+	received := &wordpressReceived{}
+	defer func() {
+		if err != nil && received.bytes.Load() > wordpressReceiveLimit {
+			err = errWordPressDatabaseSize
+		}
+	}()
+	cfg, err := wordpressDatabaseConfig(dsn, received)
 	if err != nil {
-		return DatabaseSnapshot{}, ValidationError{Msg: "WORDPRESS_DATABASE_URL is not a valid MySQL DSN", Field: "WORDPRESS_DATABASE_URL"}
-	}
-	cfg.ParseTime = true
-	cfg.Logger = &mysql.NopLogger{}
-	if cfg.Timeout == 0 {
-		cfg.Timeout = 10 * time.Second
-	}
-	if cfg.ReadTimeout == 0 {
-		cfg.ReadTimeout = time.Minute
-	}
-	if cfg.WriteTimeout == 0 {
-		cfg.WriteTimeout = time.Minute
+		return DatabaseSnapshot{}, err
 	}
 	// The DSN form has no logger, so sql.Open would log to stderr.
 	connector, err := mysql.NewConnector(cfg)
@@ -269,6 +276,54 @@ func SnapshotWordPressDatabase(ctx context.Context, dsn logging.Secret, tablePre
 	}
 	committed = true
 	return buildWordPressDatabaseSnapshot(options, users, terms, posts, meta, relationships, comments), nil
+}
+
+// wordpressReceiveLimit stops a server that sends more than any database
+// within the read budget needs: the driver holds a whole packet in memory
+// before the budget sees it.
+const wordpressReceiveLimit = 2 * MaxWXRBytes
+
+type wordpressReceived struct{ bytes atomic.Int64 }
+
+type wordpressConn struct {
+	net.Conn
+	received *wordpressReceived
+}
+
+func (c wordpressConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if c.received.bytes.Add(int64(n)) > wordpressReceiveLimit {
+		return 0, errWordPressDatabaseSize
+	}
+	return n, err
+}
+
+func wordpressDatabaseConfig(dsn logging.Secret, received *wordpressReceived) (*mysql.Config, error) {
+	cfg, err := mysql.ParseDSN(string(dsn))
+	if err != nil {
+		return nil, ValidationError{Msg: "WORDPRESS_DATABASE_URL is not a valid MySQL DSN", Field: "WORDPRESS_DATABASE_URL"}
+	}
+	cfg.ParseTime = true
+	cfg.Logger = &mysql.NopLogger{}
+	// A server could ask for any file this process can read.
+	cfg.AllowAllFiles = false
+	if cfg.Timeout == 0 {
+		cfg.Timeout = 10 * time.Second
+	}
+	if cfg.ReadTimeout == 0 {
+		cfg.ReadTimeout = time.Minute
+	}
+	if cfg.WriteTimeout == 0 {
+		cfg.WriteTimeout = time.Minute
+	}
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{Timeout: cfg.Timeout}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return wordpressConn{Conn: conn, received: received}, nil
+	}
+	return cfg, nil
 }
 
 // beginWordPressSnapshot starts the transaction all reads share. MySQL ignores
@@ -382,10 +437,10 @@ func readWordPressPosts(ctx context.Context, conn *sql.Conn, tables wordpressTab
 }
 
 func readWordPressPostmeta(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) ([]wordpressPostmetaRow, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT pm.post_id, pm.meta_key, LEFT(pm.meta_value, ?)
+	rows, err := conn.QueryContext(ctx, `SELECT pm.post_id, pm.meta_key, IF(`+wordpressImportedMeta+`, LEFT(pm.meta_value, ?), '')
 		FROM `+tables.postmeta+` pm
 		JOIN `+tables.posts+` p ON p.ID = pm.post_id
-		WHERE pm.meta_key <> '' AND `+wordpressExportedPosts+`
+		WHERE (`+wordpressImportedMeta+` OR `+wordpressBuilderMeta+`) AND `+wordpressExportedPosts+`
 		ORDER BY pm.post_id, pm.meta_id`, wordpressLongTextLimit)
 	if err != nil {
 		return nil, wordpressRowsError(err)

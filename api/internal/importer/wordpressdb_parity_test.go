@@ -634,6 +634,36 @@ func TestSnapshotWordPressDatabaseStopsAtTheSizeLimit(t *testing.T) {
 	}
 }
 
+func TestSnapshotWordPressDatabaseLeavesOtherMetaBehind(t *testing.T) {
+	adminDSN := wordpressMySQLDSN(t)
+	readOnly := setupParityMySQL(t, adminDSN)
+	admin := parityMySQLAdmin(t, adminDSN)
+	var post int64
+	if err := admin.QueryRowContext(t.Context(), `SELECT min(ID) FROM wp_posts WHERE post_type = 'post' AND post_status = 'publish'`).Scan(&post); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"_billing_email": "buyer@example.com", "_elementor_data": "layout"} {
+		mustExecMySQL(t, admin, `INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (?, ?, ?)`, post, key, value)
+	}
+	snapshot, err := SnapshotWordPressDatabase(t.Context(), readOnly, "wp_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range snapshot.document.items {
+		if item.fields["post_id"] != fmt.Sprint(post) {
+			continue
+		}
+		if value, ok := item.meta["_billing_email"]; ok {
+			t.Errorf("the snapshot holds a shop's order detail %q", value)
+		}
+		if value, ok := item.meta["_elementor_data"]; !ok || value != "" {
+			t.Errorf("page builder key = %q, %v, want it without its value", value, ok)
+		}
+		return
+	}
+	t.Fatal("post not found")
+}
+
 // Rows of posts the export leaves out, or that are gone, do not count.
 func TestSnapshotWordPressDatabaseIgnoresRowsWithoutAnExportedPost(t *testing.T) {
 	adminDSN := wordpressMySQLDSN(t)
