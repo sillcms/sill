@@ -40,6 +40,7 @@ var uploadRoutes = []struct {
 	{fiber.MethodPost, "/api/v1/admin/media", func(d Deps) int64 { return d.MediaMaxBytes }},
 	{fiber.MethodPut, "/api/v1/admin/media/:id/file", func(d Deps) int64 { return d.MediaMaxBytes }},
 	{fiber.MethodPost, "/api/v1/admin/imports/wordpress/wxr", importMaxBytes},
+	{fiber.MethodPost, "/api/v1/admin/entries/import", func(Deps) int64 { return content.MaxMarkdownFile }},
 }
 
 // uploadLimit is the most bytes the body of an upload to c's route may have;

@@ -1,6 +1,6 @@
 # Entries list
 
-The entries list shows posts and pages in the admin. This page covers choosing its columns, and saving a set of filters as a named view that you can reopen, share or open by default.
+The entries list shows posts and pages in the admin. This page covers choosing its columns, saving a set of filters as a named view that you can reopen, share or open by default, and moving entries as Markdown files.
 
 ## Choose columns
 
@@ -50,5 +50,56 @@ Administrators can choose **Share with everyone** when they save a view. Everyon
 | Save, overwrite, rename and delete shared views | No | Yes |
 
 The admin never lists another user's personal views, not even for administrators. An administrator who [views the admin as that user](admin.md#view-the-admin-as-another-user) does see them. A user can have at most 50 personal views, and the site at most 100 shared views.
+
+## Move entries as Markdown files
+
+- **Download one entry.** Open the row's actions menu and choose **Download as Markdown**. For a published entry with unpublished changes, the file holds the changed version.
+- **Download several.** Select them and choose **Export selected** to get a zip with one file per entry. Selecting rows needs a screen at least 768 px wide. You can make 6 zips a minute.
+- **Import a file.** Choose **Import Markdown** and pick a `.md` file of at most 1 MB. Sill creates a draft in your name and opens it. A message lists what the draft lacks or holds in another form. Importing needs the right to create entries.
+
+The file starts with YAML front matter:
+
+```markdown
+---
+title: Winter trip
+slug: winter-trip
+lang: en
+type: post
+excerpt: What to pack.
+seo:
+  title: Winter trip packing list
+  description: Clothes and tools for a week of snow.
+fields:
+  distance: 12
+---
+
+## What to pack
+
+- A **warm** coat
+```
+
+An import requires only `title`. Without the other keys, the type is `post`, the language is the site's default and the slug comes from the title. When the slug is taken, the draft's slug ends in `-copy`, `-copy-2` and so on. An import never changes an existing entry.
+
+`fields` holds the [custom fields](content-types.md) of the type. `admin_only_fields` names those that the exporting site shows only in the admin; an import refuses the file when this site would make one of them public. An optional field that must be unique is left out when another entry has its value.
+
+### What the body keeps
+
+Paragraphs with bold, italic, inline code and links, headings, lists, quotes, code blocks, images and horizontal rules are written as Markdown. Underlined text uses `<u>`. Any other block, such as a page section or a video, is written as an HTML comment that starts with `<!-- sill:block` and holds the block's JSON. Leave these comments as they are: an import turns each one back into the same block, after the checks a save in the editor makes.
+
+An import changes Markdown that Sill has no block for:
+
+| In the file | In the draft |
+| --- | --- |
+| `#` heading | Heading 2, because the entry's title is the page's heading 1 |
+| `#####` and `######` headings | Heading 4 |
+| Image that is not in the media library | Link to the image |
+| Link to anything but `https://`, `http://`, `mailto:`, `tel:` or an address on the site | Its text |
+| Block of HTML | A block kept for you to rewrite, which the site does not show |
+| HTML tag inside a paragraph | Its text, except for tags such as `<strong>`, `<em>` and `<u>`, which become formatting |
+| Table | Plain text |
+
+The file does not hold the cover image, categories, tags, author, status, dates or the other SEO settings, and image files are not in it. To move a whole site, use the exports under **Tools**.
+
+## API
 
 The routes and the capabilities they need are in the [API reference](../reference/api.md).

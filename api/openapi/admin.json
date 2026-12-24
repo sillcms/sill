@@ -1963,6 +1963,206 @@
         "description": "Needs entries:create, entries:read and access to the source. Copies the type, language, title with \" (copy)\" added (the title is shortened to fit the 500-byte limit), body, SEO, cover, excerpt and terms; for a published entry with a working draft it copies the draft. The copy is a draft owned by the caller, outside the source's translation group, with the first free slug of <slug>-copy, <slug>-copy-2, <slug>-copy-3 and so on."
       }
     },
+    "/api/v1/admin/entries/{id}/export": {
+      "get": {
+        "operationId": "exportEntryMarkdown",
+        "summary": "Download an entry as Markdown",
+        "tags": [
+          "entries"
+        ],
+        "description": "Needs entries:read and access to the entry. The file is <slug>.md: YAML front matter with title, slug, lang, type, excerpt, seo (title and description), fields and admin_only_fields, then the body. An entry with a working draft is exported with the draft's content. A block Markdown has no form for is an HTML comment with the block's JSON, which an import reads back unchanged. At most 60 a minute per user.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Markdown file as an attachment",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entries/export": {
+      "post": {
+        "operationId": "exportEntriesMarkdown",
+        "summary": "Download several entries as Markdown files in a zip",
+        "tags": [
+          "entries"
+        ],
+        "description": "Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the files together are over 64 MiB. At most 6 a minute per user.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The zip file as an attachment",
+            "headers": {
+              "X-Skipped-Count": {
+                "description": "How many of the ids are not in the zip. Absent when every entry is in it.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entries/import": {
+      "post": {
+        "operationId": "importEntryMarkdown",
+        "summary": "Create a draft from a Markdown file",
+        "tags": [
+          "entries"
+        ],
+        "description": "Needs entries:create. Creates a draft owned by the caller from a UTF-8 Markdown file with the front matter of GET /entries/{id}/export. Only title is required: without them, type is post, lang the default language and slug comes from the title. A taken slug becomes <slug>-copy, <slug>-copy-2 and so on. The body and the custom fields pass the checks of POST /entries. Counts toward the save rate limit.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "text/markdown",
+                    "description": "The file, at most 1 MiB"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "notes"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Entry"
+                    },
+                    "notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What the import changed or left out, for a person to read. Empty when nothing was."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/{id}/status": {
       "post": {
         "operationId": "setEntryStatus",

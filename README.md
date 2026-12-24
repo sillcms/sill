@@ -149,7 +149,7 @@ The API listener answers two probes. `GET /healthz` only proves the process is a
 | [Public API](docs/reference/public-api.md) | The read API the site and other clients use |
 | [Configuration](docs/reference/configuration.md) | Environment variables |
 | [Admin app](docs/guides/admin.md) | Return path after sign-in, route errors, reload after a deploy, viewing as another user |
-| [Entries list](docs/guides/entries.md) | Columns, saved views, sharing and the default view |
+| [Entries list](docs/guides/entries.md) | Columns, saved views, sharing, the default view and Markdown files |
 | [Define a content type](docs/guides/content-types.md) | Content types and fields declared in Go, and the manifest clients read |
 | [Connect agents over MCP](docs/guides/mcp.md) | Claude Code, Codex and other MCP clients |
 | [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |

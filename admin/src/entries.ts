@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
-import { api, storedIdSegment } from './api';
+import { api, apiFile, storedIdSegment } from './api';
 import { explainRefusal } from './entry-save';
 
 // version arrives with the autosave API (#22); until then it is absent.
@@ -200,6 +200,28 @@ export function restoreRevision(id: string, rev: string) {
 // entry's working draft, and makes the caller its author.
 export function duplicateEntry(id: string) {
   return api<{ data: Entry }>(`/entries/${id}/duplicate`, { method: 'POST' }).then((r) => r.data);
+}
+
+export function exportEntry(id: string) {
+  return apiFile(`/entries/${id}/export`);
+}
+
+// Up to 100 entries as Markdown files in a zip. Those the caller may no longer
+// open are left out of it, and skipped counts them.
+export function exportEntries(ids: string[]) {
+  const body: paths['/api/v1/admin/entries/export']['post']['requestBody']['content']['application/json'] = { ids };
+  return apiFile('/entries/export', { method: 'POST', body: JSON.stringify(body) }).then(({ headers, ...zip }) => ({
+    ...zip,
+    skipped: Number(headers.get('X-Skipped-Count') ?? 0),
+  }));
+}
+
+// Creates a draft from a Markdown file. The notes say, in sentences, what the
+// import changed or left out.
+export function importMarkdown(file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  return api<paths['/api/v1/admin/entries/import']['post']['responses'][201]['content']['application/json']>('/entries/import', { method: 'POST', body });
 }
 
 export type BulkInput = paths['/api/v1/admin/entries/bulk']['post']['requestBody']['content']['application/json'];

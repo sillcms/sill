@@ -416,22 +416,6 @@ func jsonbForm(raw json.RawMessage) string {
 	return string(raw)
 }
 
-// checkAdminOnly refuses a value that the exporting site shows only in the
-// admin and this site would show to everyone.
-func checkAdminOnly(entry content.ExportedEntry) error {
-	t, _ := content.DeclaredModel().Type(entry.Type)
-	values, err := model.ParseValues(entry.Fields)
-	if err != nil {
-		return err
-	}
-	for _, f := range t.Fields {
-		if _, sent := values[f.Key]; sent && !f.AdminOnly && slices.Contains(entry.AdminOnlyFields, f.Key) {
-			return fmt.Errorf("fields.%s is admin-only on the site that made the export and public on this one: mark the field AdminOnly() here, or take the value out of the file", f.Key)
-		}
-	}
-	return nil
-}
-
 func readImportEntry(line []byte) (content.ImportEntry, error) {
 	decoder := json.NewDecoder(bytes.NewReader(line))
 	decoder.DisallowUnknownFields()
@@ -462,7 +446,7 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 	if err := in.ValidateFor(content.DeclaredModel()); err != nil {
 		return content.ImportEntry{}, err
 	}
-	if err := checkAdminOnly(entry); err != nil {
+	if err := entry.CheckAdminOnly(content.DeclaredModel()); err != nil {
 		return content.ImportEntry{}, err
 	}
 	status := entry.Status
