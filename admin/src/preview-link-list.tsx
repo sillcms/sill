@@ -12,12 +12,13 @@ import './preview-links.css';
 function statusLabel(link: PreviewLink): { tone: 'ok' | 'warn' | 'default'; label: string } {
   if (link.status === 'active') return { tone: 'ok', label: 'On' };
   if (link.status === 'expired') return { tone: 'warn', label: 'Expired' };
-  if (link.status === 'suspended') return { tone: 'warn', label: 'Ended' };
+  if (link.status === 'suspended') return { tone: 'warn', label: 'Not working' };
   return { tone: 'default', label: 'Off' };
 }
 
 // The share links of an entry or a release. Without revoke the list is
-// read-only. suspended says why an ended link doesn't open.
+// read-only. suspended says what its maker lost when a link stopped working; the
+// API does not say whether it was that or the token or app the link was made with.
 export function PreviewLinkList({
   links,
   revoke,
@@ -57,7 +58,8 @@ export function PreviewLinkList({
               <small>
                 ID <span className="pg-mono">{link.id}</span> · Created {formatDateTime(link.created_at)} · Expires {formatDateTime(link.expires_at)} · Opened {link.open_count} {link.open_count === 1 ? 'time' : 'times'}
                 {link.last_opened_at ? ` · last ${formatDateTime(link.last_opened_at)}` : ''}
-                {link.status === 'suspended' && ` · Doesn’t open: ${suspended}`}
+                {link.status === 'suspended' &&
+                  ` · Doesn’t open: ${suspended}, or the API token or app that made it lost its access. It opens again if the person gets that right back. A token or app that stopped working does not come back: make a new link.`}
               </small>
             </div>
             {revoke && (link.status === 'active' || link.status === 'suspended') && (

@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
@@ -15,7 +15,13 @@ class SilentEventSource {
   addEventListener() {}
   close() {}
 }
-Object.assign(globalThis, { EventSource: SilentEventSource });
+const realEventSource = globalThis.EventSource;
+beforeAll(() => {
+  Object.assign(globalThis, { EventSource: SilentEventSource });
+});
+afterAll(() => {
+  Object.assign(globalThis, { EventSource: realEventSource });
+});
 
 const editor: Profile = {
   id: 'u1',

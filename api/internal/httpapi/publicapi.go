@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 	"gocms/api/internal/model"
 	"gocms/api/internal/publicapi"
 	"gocms/api/internal/redirects"
@@ -419,26 +420,14 @@ func publicAPICursor(raw string) (*content.PublishedCursor, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	decoded, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil {
+	var cursor db.Cursor
+	if err := cursor.UnmarshalText([]byte(raw)); err != nil {
 		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
 	}
-	published, idText, ok := strings.Cut(string(decoded), "|")
-	if !ok {
-		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
-	}
-	publishedAt, err := time.Parse(time.RFC3339Nano, published)
-	if err != nil {
-		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
-	}
-	id, err := uuid.Parse(idText)
-	if err != nil {
-		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
-	}
-	return &content.PublishedCursor{PublishedAt: publishedAt, ID: id}, nil
+	return &content.PublishedCursor{PublishedAt: cursor.At, ID: cursor.ID}, nil
 }
 
-func nextCursor(entries []content.Entry, more bool) *string {
+func nextCursor(entries []content.Entry, more bool) *db.Cursor {
 	if !more || len(entries) == 0 {
 		return nil
 	}
@@ -446,12 +435,12 @@ func nextCursor(entries []content.Entry, more bool) *string {
 	if last.PublishedAt == nil {
 		return nil
 	}
-	encoded := encodeCursor(content.PublishedCursor{PublishedAt: *last.PublishedAt, ID: last.ID})
-	return &encoded
+	return &db.Cursor{At: *last.PublishedAt, ID: last.ID}
 }
 
 func encodeCursor(cursor content.PublishedCursor) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(cursor.PublishedAt.UTC().Format(time.RFC3339Nano) + "|" + cursor.ID.String()))
+	encoded, _ := db.Cursor{At: cursor.PublishedAt, ID: cursor.ID}.MarshalText() // a time and an id always encode
+	return string(encoded)
 }
 
 // storeKnownCursor keeps a page out of shared caches unless its cursor is

@@ -909,13 +909,23 @@ textarea.ui-inp {
   transition: opacity var(--dur-dialog-in) var(--ease-emph);
 }
 
-.ui-scrim-opaque {
-  background: var(--bg);
-}
-
 .ui-scrim[data-starting-style],
 .ui-scrim[data-ending-style] {
   opacity: 0;
+}
+
+/* Hides the page from its first frame, messages and an open phone menu too, so
+   there is no fade and it lies above every other layer portaled to <body>. */
+.ui-scrim-opaque,
+.ui-scrim-opaque ~ .ui-dlg {
+  z-index: 60;
+}
+
+.ui-scrim-opaque,
+.ui-scrim-opaque[data-starting-style] {
+  background: var(--bg);
+  opacity: 1;
+  transition: none;
 }
 
 .ui-dlg {

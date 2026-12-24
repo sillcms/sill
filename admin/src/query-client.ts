@@ -32,7 +32,10 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
       if (error instanceof ApiError && error.status === 401 && query.state.data !== undefined) onSignedOut();
       return;
     }
-    if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) return;
+    if (!(error instanceof ApiError)) return;
+    // user_changed: another tab signed someone else in, and the answer to the
+    // session query is what tells this tab (see SessionWatch).
+    if (error.status !== 401 && error.status !== 403 && error.problem.code !== 'user_changed') return;
     // A window focus refetches every query on screen and each 401 lands here:
     // join a session fetch already running instead of restarting it, and skip
     // a 401 once the session itself answered 401. After "Stay" on the unsaved
@@ -44,10 +47,13 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
 
   // A screen that swaps itself for an error message would unmount a form with
   // unsaved text while the sign-in dialog is open, so a 401 leaves an answer
-  // already on screen as it is; signing in again refetches it.
+  // already on screen as it is; signing in again refetches it. A 403 is
+  // different: what the query read before may be closed to this person now,
+  // and no later failure may bring it back.
   function onQueryError(error: Error, query: Query<unknown, unknown, unknown>) {
     recheckSession(error, query);
     if (query.queryHash === hashKey(sessionQuery.queryKey) || query.state.data === undefined) return;
+    if (error instanceof ApiError && error.status === 403) query.setState({ data: undefined, dataUpdatedAt: 0 });
     if (error instanceof ApiError && error.status === 401) query.setState({ status: 'success', error: null });
   }
 

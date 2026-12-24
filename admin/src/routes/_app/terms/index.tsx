@@ -5,9 +5,11 @@ import { ArrowDown, ArrowUp, GitMerge, Languages, MoreHorizontal, Pencil, Trash2
 import { useEffect, useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { whileOwnedBy } from '../../../api';
 import { applyServerErrors } from '../../../form-errors';
 import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
 import { siteQuery } from '../../../nav';
+import { pageOwner } from '../../../session-expiry';
 import { slugify } from '../../../slug';
 import {
   type AdminTerm,
@@ -115,7 +117,8 @@ function TermsPage() {
 
   const move = useMutation({
     mutationFn: async ({ id, direction, lang }: { id: string; direction: 'up' | 'down'; lang: string }) => {
-      const every = await queryClient.fetchQuery({ ...everyTermQuery(search.taxonomy, lang), staleTime: 0 });
+      const owner = pageOwner.get();
+      const every = await queryClient.fetchQuery({ ...everyTermQuery(search.taxonomy, lang), staleTime: 0 }).finally(() => whileOwnedBy(owner));
       const order = reorderTerms(every, id, direction);
       if (order) await moveTerms(order);
     },

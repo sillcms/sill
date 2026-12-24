@@ -1,6 +1,7 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
-import { api, ApiError, storedIdSegment, type Fetcher } from './api';
+import { api, ApiError, storedIdSegment, type Fetcher, whileOwnedBy } from './api';
+import { pageOwner } from './session-expiry';
 
 export type Media = components['schemas']['Media'];
 export type MediaDetail = components['schemas']['MediaDetail'];
@@ -63,6 +64,16 @@ export const mediaListQuery = (filters: MediaFilters, fetcher: Fetcher = fetch) 
     queryFn: ({ signal }) => api<MediaPage>(mediaListPath(filters), { signal }, fetcher),
   });
 
+// The same list read page after page, newest first, for a picker that keeps the pages it has.
+export const mediaPagesQuery = (filters: Omit<MediaFilters, 'page' | 'sort'>, fetcher: Fetcher = fetch) =>
+  infiniteQueryOptions({
+    queryKey: [...mediaKeys.lists(), 'pages', filters] as const,
+    queryFn: ({ signal, pageParam }) =>
+      api<MediaPage>(`${mediaListPath({ ...filters, page: 1 })}${pageParam && `&cursor=${encodeURIComponent(pageParam)}`}`, { signal }, fetcher),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next_cursor,
+  });
+
 // mediaFoldersQuery lists every folder directly under parentId, or the
 // top-level folders when parentId is null. The API caps a page at 100, so it
 // reads pages until it has them all.
@@ -103,6 +114,7 @@ export const mediaTextQuery = (id: string, lang: string, fetcher: Fetcher = fetc
 // With S3 storage the browser sends the bytes straight to the bucket; local
 // storage answers the grant request with 501 and takes a multipart upload.
 export async function uploadMedia(file: File, fetcher: Fetcher = fetch): Promise<Media> {
+  const owner = pageOwner.get();
   let grant: SignedUpload;
   try {
     grant = await api<SignedUpload>(
@@ -116,7 +128,7 @@ export async function uploadMedia(file: File, fetcher: Fetcher = fetch): Promise
     form.append('file', file);
     return (await api<{ data: Media }>('/media', { method: 'POST', body: form }, fetcher)).data;
   }
-  const put = await fetcher(grant.upload_url, { method: grant.method, headers: grant.headers, body: file });
+  const put = await fetcher(grant.upload_url, { method: grant.method, headers: grant.headers, body: file }).finally(() => whileOwnedBy(owner));
   if (!put.ok) throw new ApiError(put.status, 'The file could not be sent to storage. Please try again.');
   return (await api<{ data: Media }>(`/media/uploads/${grant.id}/complete`, { method: 'POST' }, fetcher)).data;
 }

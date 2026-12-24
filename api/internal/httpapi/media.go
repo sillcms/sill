@@ -110,6 +110,10 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		after, err := listCursor(c)
+		if err != nil {
+			return err
+		}
 		inFolder, folderID, err := folderQuery(c, "folder_id")
 		if err != nil {
 			return err
@@ -130,7 +134,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if raw := c.Query("mime"); raw != "" {
 			mimes = strings.Split(raw, ",")
 		}
-		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Kind: c.Query("type"), MIME: mimes, MissingAlt: missingAlt, Unused: unused, Sort: c.Query("sort"), Limit: limit, Offset: offset})
+		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Kind: c.Query("type"), MIME: mimes, MissingAlt: missingAlt, Unused: unused, Sort: c.Query("sort"), Limit: limit, Offset: offset, After: after})
 		if err != nil {
 			return err
 		}

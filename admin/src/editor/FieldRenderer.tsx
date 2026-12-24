@@ -155,10 +155,13 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
   const mediaId = text(value);
   const mayRead = can(session, 'media:upload');
   const file = useQuery({ ...mediaDetailQuery(mediaId), enabled: mayRead && mediaId !== '' });
-  // A query that fails keeps the file it read before, a deleted one too.
-  const media = file.error instanceof ApiError && file.error.status === 404 ? undefined : file.data;
+  // A query that fails or is switched off keeps the file it read before, which
+  // is deleted or which this person may no longer see.
+  const gone = file.error instanceof ApiError && file.error.status === 404;
+  const refused = file.error instanceof ApiError && file.error.status === 403;
+  const media = !mayRead || gone || refused ? undefined : file.data;
   const [picking, setPicking] = useState(false);
-  const name = media?.filename ?? (mayRead && file.isPending ? 'Loading…' : file.isError ? 'File not found' : 'File chosen');
+  const name = media?.filename ?? (mayRead && file.isPending ? 'Loading…' : refused ? "File you can't see" : file.isError ? 'File not found' : 'File chosen');
   const locked = disabled || !mayRead;
   const choose = () => setPicking(true);
   return (
@@ -188,7 +191,7 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
       </div>
       {!mayRead && !disabled && <p className="ui-help">You can't choose files. Ask an editor or administrator to change this one.</p>}
       <MediaPicker
-        open={picking}
+        open={picking && !locked}
         onOpenChange={setPicking}
         title={field.label}
         accept={field.allowed_mime_types ?? []}

@@ -1,5 +1,5 @@
 import type { ContentField } from './content-model';
-import type { Entry, EntryPage } from './entries';
+import type { Entry, EntryPage, LinkedEntry } from './entries';
 
 type Stored = NonNullable<Entry['fields']>[string];
 
@@ -38,10 +38,11 @@ function own<T>(from: Record<string, T> | undefined, key: string): T | undefined
   return from && Object.hasOwn(from, key) ? from[key] : undefined;
 }
 
+export const linkedTitle = (link: LinkedEntry) => (link.restricted ? "Entry you can't open" : link.title || 'Untitled');
+
 function linkTitle(id: string, links: EntryPage['links']): string {
   const link = own(links, id);
-  if (!link) return 'Missing';
-  return link.restricted ? "Entry you can't open" : link.title || 'Untitled';
+  return link ? linkedTitle(link) : 'Missing';
 }
 
 // A custom field's value as the entries list shows it, empty for no value. A

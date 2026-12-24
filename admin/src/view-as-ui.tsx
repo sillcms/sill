@@ -12,6 +12,7 @@ import {
   ViewAsSchema,
   type ViewAsValues,
 } from './impersonation';
+import { pageOwner } from './session-expiry';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { Field, FormAlert, Textarea } from './ui/Field';
@@ -35,6 +36,8 @@ export function ViewAsDialog({ user, onDone }: { user: { id: string; name: strin
     onSuccess: async () => {
       // Every cached answer was made with the administrator's permissions.
       queryClient.clear();
+      // No write goes out until SessionWatch opens the page for whoever it is now.
+      pageOwner.change();
       await navigate({ to: '/' });
     },
     onError: (err) => applyServerErrors(err, setError, viewAsFields),

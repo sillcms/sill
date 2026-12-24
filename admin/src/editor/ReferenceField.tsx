@@ -1,9 +1,12 @@
 import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { ApiError } from '../api';
+import { sessionQuery } from '../api';
+import { can } from '../capabilities';
 import { type ContentField, contentModelQuery, contentType } from '../content-model';
-import { type Entry, entryPagesQuery, entryQuery } from '../entries';
+import { entryPagesQuery, linkedEntryQuery } from '../entries';
+import { linkedTitle } from '../entry-field-text';
+import { isRefused } from '../refused';
 import { STAGES } from '../entry-list';
 import { IconButton } from '../ui/Button';
 import { Combobox } from '../ui/Combobox';
@@ -11,18 +14,6 @@ import { isList } from './custom-fields';
 
 // Matches asked of the server at a time.
 const CHOICES = 25;
-
-const titleOf = (entry: Entry) => entry.title || 'Untitled';
-
-// No entry has this id: it was deleted, or the text stored here is not an id at all.
-const isGone = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 400);
-
-const isRefused = (error: unknown) => error instanceof ApiError && error.status === 403;
-
-function unread(error: unknown): string {
-  if (isGone(error)) return 'Missing';
-  return isRefused(error) ? "Entry you can't open" : 'Could not load this entry';
-}
 
 // The entries a reference field links to, in their stored order, over a search
 // for more of its type. A field that takes one entry holds one row, and a new
@@ -42,6 +33,9 @@ export function ReferenceField({
   disabled: boolean;
 }) {
   const many = isList(field);
+  const { data: session } = useQuery(sessionQuery);
+  const mayRead = can(session, 'entries:read');
+  const locked = disabled || !mayRead;
   const { data: model } = useQuery(contentModelQuery);
   const target = contentType(model, field.target_type);
   const singular = target?.singular ?? 'entry';
@@ -58,31 +52,27 @@ export function ReferenceField({
 
   const choices = useInfiniteQuery({
     ...entryPagesQuery({ perPage: CHOICES, type: field.target_type, q: q || undefined, inTrash: false }),
-    enabled: !disabled,
+    enabled: !locked,
     placeholderData: keepPreviousData,
   });
-  // An entry created between two pages moves another one onto both.
-  const found = [...new Map(choices.data?.pages.flatMap((page) => page.data).map((entry) => [entry.id, entry])).values()];
+  // A query that fails or is switched off keeps what it read before, which this
+  // person may no longer see.
+  const found = !mayRead || isRefused(choices.error) ? [] : (choices.data?.pages.flatMap((page) => page.data) ?? []);
   const waiting = choices.isPending || choices.isPlaceholderData || q !== term;
   // Matches of an earlier search are only good for the title of an entry just picked.
   const offered = waiting ? [] : found;
   const linked = useQueries({
-    queries: ids.map((one) => ({ ...entryQuery(one), placeholderData: () => found.find((entry) => entry.id === one) })),
+    queries: ids.map((one) => ({ ...linkedEntryQuery(one), enabled: mayRead, placeholderData: () => found.find((entry) => entry.id === one) })),
   });
   const rows = ids.map((one, i) => {
     const { data, error } = linked[i] ?? {};
-    const missing = isGone(error);
-    // A query that fails keeps the entry it read before, which this person may no longer open.
-    const entry = missing || isRefused(error) ? undefined : data;
-    return { id: one, entry, title: entry ? titleOf(entry) : error ? unread(error) : 'Loading…', missing };
+    const hidden = !mayRead || isRefused(error);
+    const entry = hidden ? undefined : data;
+    const missing = entry === null;
+    const title = entry ? linkedTitle(entry) : hidden ? "Entry you can't open" : missing ? 'Missing' : error ? 'Could not load this entry' : 'Loading…';
+    return { id: one, entry, title, missing };
   });
 
-  // A match that is gone since the first page moves the later ones up, past the
-  // place where the next page starts, so all pages are read again.
-  const loadMore = async () => {
-    const { isSuccess, refetch } = await choices.fetchNextPage();
-    if (isSuccess) await refetch();
-  };
   const pick = (next: string[]) => {
     const added = next.filter((one) => !ids.includes(one));
     // The search reports only what it offers, so a link outside it stays.
@@ -113,14 +103,14 @@ export function ReferenceField({
                 <span className="ed-ref-title" dir="auto" lang={entry?.lang}>
                   {title}
                 </span>
-                {entry && (
+                {entry?.status && (
                   <span className="ed-ref-facts">
                     <span className={`ui-stage ui-stage-${STAGES[entry.status].tone}`}>{STAGES[entry.status].label}</span>
-                    <span className="ed-muted">{entry.lang.toUpperCase()}</span>
+                    <span className="ed-muted">{entry.lang?.toUpperCase()}</span>
                   </span>
                 )}
               </span>
-              {!disabled && (
+              {!locked && (
                 <span className="ed-ref-acts">
                   {many && ids.length > 1 && (
                     <>
@@ -141,7 +131,7 @@ export function ReferenceField({
           ))}
         </ol>
       )}
-      {disabled ? (
+      {locked ? (
         rows.length === 0 && <span className="ed-cf-box ed-muted">None</span>
       ) : (
         <>
@@ -154,7 +144,7 @@ export function ReferenceField({
             hideChips
             items={offered.map((entry) => ({
               value: entry.id,
-              label: titleOf(entry),
+              label: linkedTitle(entry),
               meta: `${STAGES[entry.status].label} · ${entry.lang.toUpperCase()}`,
             }))}
             value={ids}
@@ -170,9 +160,9 @@ export function ReferenceField({
                 ? undefined
                 : {
                     label: choices.isFetchingNextPage ? 'Loading…' : choices.isFetchNextPageError ? 'Could not load more. Try again' : 'Load more',
-                    meta: `${(choices.data?.pages.at(-1)?.total ?? 0) - offered.length} left`,
+                    meta: `${choices.data?.pages.at(-1)?.remaining ?? 0} left`,
                     onPick: () => {
-                      if (!choices.isFetchingNextPage) void loadMore();
+                      if (!choices.isFetchingNextPage) void choices.fetchNextPage();
                     },
                   }
             }

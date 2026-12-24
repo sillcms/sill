@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
-import { noteActivity, recordExpiry } from './session-expiry';
+import { noteActivity, type PageOwner, pageOwner, recordExpiry } from './session-expiry';
 
 export type PasswordRequirements = components['schemas']['PasswordRequirements'];
 
@@ -52,11 +52,52 @@ export function errorText(err: unknown): string {
   return err instanceof ApiError ? err.message : 'Could not reach the server.';
 }
 
-// Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
-// writes without it.
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
+// Signing in and out is about whoever's session the browser holds, not about
+// the page's user. The profile lives under /session too, and its writes are
+// about that user.
+const changesSession = (path: string, method: string) =>
+  path === '/session' ? method === 'POST' || method === 'DELETE' : /^\/session\/(two-factor|passkey)(\/|$)/.test(path);
+
+// Starting or ending a view as another user.
+const changesView = (path: string) => /^\/(impersonation|users\/[^/]+\/impersonate)$/.test(path);
+
+const never = () => new Promise<never>(() => {});
+
+// Settles while the page still belongs to owner, and never once it does not. A
+// change that waits for anything but a write of its own, such as a read or an
+// upload to storage, takes the owner before that step and ends the step with
+// this, so its next write is not sent as the next user.
+export async function whileOwnedBy(owner: PageOwner): Promise<void> {
+  // A page without a user has nobody to protect.
+  if (owner.typist === undefined && !owner.changing) return;
+  await owner.held;
+  if (pageOwner.get() !== owner) await never();
+}
+
+// Every write names the user its page was opened for. Once that page is over,
+// after a sign-out or for another user, its answer reaches nobody: the promise
+// never settles, so no message appears, nothing goes back into the cache and
+// the next step of a longer change is not sent as the next user. While another
+// tab's sign-out covers the page, the answer waits for the same user. A write
+// asked for while the page changes hands is not sent: it could only belong to
+// the page that is going away.
 export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetcher = fetch): Promise<T> {
+  const owner = pageOwner.get();
+  if (!init.method || init.method === 'GET' || changesSession(path, init.method)) return request(path, init, fetcher);
+  if (owner.changing && !changesView(path)) return never();
+  if (owner.typist === undefined) return request(path, init, fetcher);
+  try {
+    return await request(path, { ...init, headers: { 'X-CMS-User': owner.typist, ...init.headers } }, fetcher);
+  } finally {
+    await whileOwnedBy(owner);
+  }
+}
+
+// Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
+// writes without it.
+async function request<T>(path: string, init: RequestInit, fetcher: Fetcher): Promise<T> {
   const res = await fetcher(`/api/v1/admin${path}`, {
     ...init,
     credentials: 'same-origin',

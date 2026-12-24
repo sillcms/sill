@@ -9,7 +9,7 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { type Profile, sessionQuery } from '../api';
 import { type ContentField, contentModelQuery } from '../content-model';
-import { type Entry, entryQuery } from '../entries';
+import { type Entry, linkedEntryQuery } from '../entries';
 import { mediaDetailQuery } from '../media';
 import { siteQuery } from '../nav';
 import { profileFor } from '../test-capabilities';
@@ -18,9 +18,19 @@ import { CustomFields } from './CustomFields';
 import { changedFields, type FieldValues, fieldsSchema, fieldValues } from './custom-fields';
 
 const realFetch = globalThis.fetch;
-const person = (id: string, title: string, over = {}) => ({ id, type: 'person', title, slug: id, lang: 'en', status: 'draft', ...over });
+// A short name as the id of an entry.
+const uid = (name: string) => `00000000-0000-4000-8000-${Buffer.from(name).toString('hex').padStart(12, '0')}`;
+const person = (name: string, title: string, over = {}) => ({ id: uid(name), type: 'person', title, slug: name, lang: 'en', status: 'draft', ...over });
 const PEOPLE = [person('p1', 'Ada'), person('p2', 'Grace', { lang: 'de', status: 'published' }), person('p3', 'Linus'), person('zed', 'Zed'), person('old', 'Old friend')];
 const image = (id: string) => ({ id, filename: `${id}.png`, mime: 'image/png', url: `/${id}.png` });
+// A list as the server pages it: from an offset, or after the item a cursor names.
+function pageOf(list: { id: string }[], asked: URLSearchParams) {
+  const cursor = asked.get('cursor');
+  const from = cursor ? list.findIndex((one) => one.id === cursor) + 1 : Number(asked.get('offset'));
+  const data = list.slice(from, from + Number(asked.get('limit')));
+  const remaining = list.length - from - data.length;
+  return Response.json({ data, total: list.length, ...(remaining > 0 && { next_cursor: data.at(-1)?.id, remaining }) });
+}
 let requested: string[] = [];
 beforeEach(() => {
   requested = [];
@@ -32,19 +42,22 @@ beforeEach(() => {
       if (url.pathname.endsWith('/entries')) {
         const term = url.searchParams.get('q')?.toLowerCase();
         const found = PEOPLE.filter((p) => p.title.toLowerCase().includes(term ?? ''));
-        return Response.json(term ? { data: found, total: found.length } : { data: PEOPLE.slice(0, 3), total: 1000 });
+        return Response.json(term ? { data: found, total: found.length } : { data: PEOPLE.slice(0, 3), total: 1000, next_cursor: 'c', remaining: 997 });
       }
-      const one = /\/entries\/(\w+)$/.exec(url.pathname)?.[1];
-      if (one === 'gone') return Response.json({ detail: 'not found' }, { status: 404 });
-      if (one === 'shut') return Response.json({ detail: 'forbidden' }, { status: 403 });
-      if (one === 'down') return Response.json({ detail: 'down' }, { status: 500 });
-      if (one) return Response.json({ data: PEOPLE.find((p) => p.id === one) ?? person(one, 'Lee') });
-      if (/\/(entries|media)\/[^/]+$/.test(url.pathname)) {
+      if (url.pathname.endsWith('/entries/links')) {
+        const ids = url.searchParams.get('ids')?.split(',') ?? [];
+        if (ids.includes(uid('deny'))) return Response.json({ detail: 'forbidden' }, { status: 403 });
+        if (ids.includes(uid('down'))) return Response.json({ detail: 'down' }, { status: 500 });
+        const links = ids.flatMap((id) => (id === uid('gone') ? [] : [[id, id === uid('shut') ? { restricted: true } : (PEOPLE.find((p) => p.id === id) ?? person('', 'Lee'))]]));
+        return Response.json({ data: Object.fromEntries(links) });
+      }
+      if (/\/media\/[^/]+$/.test(url.pathname)) {
         const file = /\/media\/(m\d)$/.exec(url.pathname)?.[1];
         if (!file) return Response.json({ detail: 'invalid id' }, { status: 400 });
         if (file === 'm0') return Response.json({ detail: 'not found' }, { status: 404 });
       }
       const file = /\/media\/(m\d)$/.exec(url.pathname)?.[1];
+      if (file === 'm7') return Response.json({ detail: 'forbidden' }, { status: 403 });
       if (file === 'm9') return Response.json({ data: { id: file, filename: 'handout.pdf', mime: 'application/pdf', url: '/handout.pdf' } });
       if (file) return Response.json({ data: image(file) });
       if (url.pathname.endsWith('/media')) {
@@ -164,6 +177,8 @@ test('every field shows its label, its help text and whether it is required', as
     const label = q(`#${venue.getAttribute('aria-labelledby')}`);
     expect(label.textContent).toContain('(required)');
     expect(row('directions').textContent).not.toContain('(required)');
+    // Only the field the site never shows says so.
+    expect(EVENT_FIELDS.map((f) => f.key).filter((key) => row(key).textContent?.includes(' Not public'))).toEqual(['budget_note']);
     expect(q(`#${venue.getAttribute('aria-describedby')}`).textContent).toBe('The name on the door.');
   } finally {
     await page.unmount();
@@ -371,7 +386,7 @@ function answerLists(answer: (asked: URLSearchParams) => Response | Promise<Resp
 }
 
 test('a reference shows each linked entry by title, status and language, and never an id', async () => {
-  const page = await mount({ host: 'old', speakers: ['p2', 'gone', 'shut'] });
+  const page = await mount({ host: uid('old'), speakers: [uid('p2'), uid('gone'), uid('shut')] });
   try {
     expect(linkRows('host')).toEqual(['Old friendDraftEN']);
     expect(linkRows('speakers')).toEqual(['GracePublishedDE', 'Missing', "Entry you can't open"]);
@@ -381,14 +396,14 @@ test('a reference shows each linked entry by title, status and language, and nev
 });
 
 test('a link to a deleted entry stays until it is removed', async () => {
-  const page = await mount({ speakers: ['p2', 'gone'] });
+  const page = await mount({ speakers: [uid('p2'), uid('gone')] });
   try {
     expect(row('speakers').textContent).toContain('Remove the missing link');
     await press(q('#field-speakers input'));
     await press(option('Linus'));
-    expect(page.changed()).toEqual({ speakers: ['p2', 'gone', 'p3'] });
+    expect(page.changed()).toEqual({ speakers: [uid('p2'), uid('gone'), uid('p3')] });
     await click(q('#field-speakers [aria-label="Remove Missing"]'));
-    expect(page.changed()).toEqual({ speakers: ['p2', 'p3'] });
+    expect(page.changed()).toEqual({ speakers: [uid('p2'), uid('p3')] });
     expect(row('speakers').textContent).not.toContain('Remove the missing link');
     expect(q('#field-speakers [role="status"].visually-hidden').textContent).toBe('Missing removed');
     expect(document.activeElement).toBe(q('#field-speakers input'));
@@ -398,7 +413,7 @@ test('a link to a deleted entry stays until it is removed', async () => {
 });
 
 test('the reference search asks the server for entries of the type outside the trash', async () => {
-  const page = await mount({ speakers: ['p2'] }, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
+  const page = await mount({ speakers: [uid('p2')] }, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
   try {
     const lists = () => requested.flatMap((path) => (path.includes('/entries?') ? [new URLSearchParams(path.split('?')[1])] : []));
     expect(lists().map((l) => [l.get('type'), l.get('in_trash'), l.get('q')])).toEqual([['person', 'false', null]]);
@@ -411,7 +426,7 @@ test('the reference search asks the server for entries of the type outside the t
     expect(offered()).toEqual(['ZedDraft · EN']);
     await press(option('Zed'));
     // The entry already linked is not among the matches and stays.
-    expect(page.changed()).toEqual({ speakers: ['p2', 'zed'] });
+    expect(page.changed()).toEqual({ speakers: [uid('p2'), uid('zed')] });
     expect(linkRows('speakers')).toEqual(['GracePublishedDE', 'ZedDraftEN']);
   } finally {
     await page.unmount();
@@ -422,10 +437,10 @@ test('matches of an earlier search cannot be chosen, by mouse or keyboard, until
   const zed = Promise.withResolvers<void>();
   answerLists(async (asked) => {
     if (asked.get('q') === 'zed') await zed.promise;
-    const found = PEOPLE.filter((p) => (asked.get('q') === 'zed' ? p.id === 'zed' : p.id !== 'zed'));
+    const found = PEOPLE.filter((p) => ((p.slug === 'zed') === (asked.get('q') === 'zed')));
     return Response.json({ data: found, total: found.length });
   });
-  const page = await mount({ host: 'p2' });
+  const page = await mount({ host: uid('p2') });
   try {
     for (const asked of [false, true]) {
       await press(q('#field-host input'));
@@ -445,31 +460,28 @@ test('matches of an earlier search cannot be chosen, by mouse or keyboard, until
     expect(offered()).toEqual(['ZedDraft · EN']);
     await key('#field-host input', 'ArrowDown');
     await key('#field-host input', 'Enter');
-    expect(page.changed()).toEqual({ host: 'zed' });
+    expect(page.changed()).toEqual({ host: uid('zed') });
   } finally {
     await page.unmount();
   }
 });
 
-test('every match can be reached, also when one is edited meanwhile: the last row loads the next ones and keeps the search', async () => {
-  const lees = Array.from({ length: 60 }, (_, i) => person(`lee${i}`, 'Lee', { slug: i === 59 ? 'lee' : `lee-${i}` }));
+const loadMore = async () => {
+  const row = moreRow();
+  if (!row) throw new Error('no row that loads more');
+  await press(row);
+};
+
+test('every match can be reached: the last row loads the next ones, reads none twice and keeps the search', async () => {
+  const lees = Array.from({ length: 60 }, (_, i) => person(`lee${i}`, `Lee ${i}`));
   const asked: string[] = [];
   let down = false;
   answerLists((params) => {
     if (params.get('q') !== 'lee') return Response.json({ data: PEOPLE.slice(0, 3), total: 3 });
-    const from = Number(params.get('offset'));
-    asked.push(`${params.get('limit')} from ${from}`);
-    if (down) return Response.json({ detail: 'down' }, { status: 500 });
-    const edited = lees[30];
-    const list = from > 0 && edited && params.get('sort') !== '-created_at' ? [edited, ...lees.filter((lee) => lee !== edited)] : lees;
-    return Response.json({ data: list.slice(from, from + 25), total: 60 });
+    asked.push(params.get('cursor') ?? 'the first page');
+    return down ? Response.json({ detail: 'down' }, { status: 500 }) : pageOf(lees, params);
   });
-  const page = await mount({ speakers: ['p2'] }, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
-  const more = async () => {
-    const row = moreRow();
-    if (!row) throw new Error('no row that loads more');
-    await press(row);
-  };
+  const page = await mount({ speakers: [uid('p2')] }, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
   try {
     await press(q('#field-speakers input'));
     expect(moreRow()).toBeUndefined();
@@ -478,71 +490,61 @@ test('every match can be reached, also when one is edited meanwhile: the last ro
     expect(offered()).toHaveLength(25);
     expect(moreRow()?.textContent).toBe('Load more35 left');
     down = true;
-    await more();
+    await loadMore();
     expect(moreRow()?.textContent).toBe('Could not load more. Try again35 left');
     down = false;
-    await more();
+    await loadMore();
     expect(offered()).toHaveLength(50);
+    expect(moreRow()?.textContent).toBe('Load more10 left');
     for (let i = 0; i < 60 && !moreRow()?.hasAttribute('data-highlighted'); i++) await key('#field-speakers input', 'ArrowDown');
     await key('#field-speakers input', 'Enter');
     await settle();
     expect(offered()).toHaveLength(60);
     expect(moreRow()).toBeUndefined();
-    const again = (pages: number) => Array.from({ length: pages }, (_, i) => `25 from ${i * 25}`);
-    expect(asked).toEqual(['25 from 0', '25 from 25', '25 from 25', ...again(2), '25 from 50', ...again(3)]);
+    expect(asked).toEqual(['the first page', uid('lee24'), uid('lee24'), uid('lee49')]);
     expect(q<HTMLInputElement>('#field-speakers input').value).toBe('lee');
     expect(page.changed()).toEqual({});
     const last = options().at(-1);
     if (last) await press(last);
-    expect(page.changed()).toEqual({ speakers: ['p2', 'lee59'] });
+    expect(page.changed()).toEqual({ speakers: [uid('p2'), uid('lee59')] });
   } finally {
     await page.unmount();
   }
 });
 
-test('a match that is gone between two pages hides no other one, also when another one came', async () => {
-  for (const came of [[], [person('older', 'Lee', { slug: 'older' })]]) {
-    await loadsTheLastMatch(came);
-    document.body.innerHTML = '';
+test('matches that go away or arrive while more are read hide no other one', async () => {
+  for (const came of [[], [person('new', 'Lee new')]]) {
+    const lees = Array.from({ length: 28 }, (_, i) => person(`lee${i}`, `Lee ${i}`));
+    let reads = 0;
+    answerLists((params) => {
+      // Before every later read somebody deletes the newest match, and may create another.
+      if (reads++ > 0) lees.splice(0, 1, ...came);
+      return pageOf(lees, params);
+    });
+    const page = await mount({}, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
+    try {
+      await press(q('#field-speakers input'));
+      await loadMore();
+      expect(offered().slice(-3)).toEqual(['Lee 25Draft · EN', 'Lee 26Draft · EN', 'Lee 27Draft · EN']);
+      expect(moreRow()).toBeUndefined();
+    } finally {
+      await page.unmount();
+      document.body.innerHTML = '';
+    }
   }
 });
 
-async function loadsTheLastMatch(came: ReturnType<typeof person>[]) {
-  const lees = Array.from({ length: 26 }, (_, i) => person(`lee${i}`, 'Lee', { slug: `lee-${i}` }));
-  answerLists((params) => {
-    const from = Number(params.get('offset'));
-    if (from > 0 && lees[0]?.id === 'lee0') {
-      lees.shift();
-      lees.push(...came);
-    }
-    return Response.json({ data: lees.slice(from, from + 25), total: lees.length });
-  });
-  const page = await mount({}, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
-  try {
-    await press(q('#field-speakers input'));
-    const row = moreRow();
-    if (!row) throw new Error('no row that loads more');
-    await press(row);
-    await settle();
-    expect(offered()).toHaveLength(25 + came.length);
-    const last = options()[24];
-    if (last) await press(last);
-    expect(page.changed()).toEqual({ speakers: ['lee25'] });
-  } finally {
-    await page.unmount();
+const readBefore = (client: QueryClient) => {
+  for (const [name, title] of [['gone', 'Farewell'], ['shut', 'Closed'], ['down', 'Kept']] as const) {
+    client.setQueryData(linkedEntryQuery(uid(name)).queryKey, { title, status: 'draft', lang: 'en' });
   }
-}
+  client.setQueryData<unknown>(mediaDetailQuery('m0').queryKey, image('m0'));
+};
 
-test('an entry deleted or closed to the reader since it was last read shows no title, and another failure keeps it', async () => {
-  const seed = (client: QueryClient) => {
-    for (const [id, title] of [['gone', 'Farewell'], ['shut', 'Closed'], ['down', 'Kept']] as const) {
-      client.setQueryData<unknown>(entryQuery(id).queryKey, person(id, title));
-    }
-    client.setQueryData<unknown>(mediaDetailQuery('m0').queryKey, image('m0'));
-  };
-  const page = await mount({ speakers: ['gone', 'shut', 'down'], poster: 'm0' }, { seed });
+test('an entry deleted or closed to the reader since it was last read shows no title', async () => {
+  const page = await mount({ speakers: [uid('gone'), uid('shut')], poster: 'm0' }, { seed: readBefore });
   try {
-    expect(linkRows('speakers')).toEqual(['Missing', "Entry you can't open", 'KeptDraftEN']);
+    expect(linkRows('speakers')).toEqual(['Missing', "Entry you can't open"]);
     expect(row('speakers').textContent).toContain('Remove the missing link');
     expect(row('poster').textContent).toContain('File not found');
     expect(row('poster').querySelector('img')).toBeNull();
@@ -551,10 +553,119 @@ test('an entry deleted or closed to the reader since it was last read shows no t
   }
 });
 
-test('dots left in a field that became a reference or a file ask for no list and read as missing', async () => {
-  const page = await mount({ host: '.', poster: '..' });
+test('links that could not be read keep the titles read before', async () => {
+  const page = await mount({ speakers: [uid('down'), uid('p1')] }, { seed: readBefore });
+  try {
+    expect(linkRows('speakers')).toEqual(['KeptDraftEN', 'Could not load this entry']);
+    expect(row('speakers').textContent).not.toContain('Remove the missing link');
+  } finally {
+    await page.unmount();
+  }
+});
+
+const linksAsked = () => requested.flatMap((path) => (path.includes('/entries/') ? [new URL(path, 'http://localhost').searchParams.get('ids')?.split(',')] : []));
+
+test('the links of every field are read in one request, 50 at most, and a new one alone', async () => {
+  const page = await mount({ host: uid('old'), speakers: [uid('p2'), uid('p3')] });
+  try {
+    expect(linksAsked()).toEqual([[uid('old'), uid('p2'), uid('p3')]]);
+    await press(q('#field-speakers input'));
+    await press(option('Ada'));
+    expect(linksAsked().slice(1)).toEqual([[uid('p1')]]);
+    expect(linkRows('speakers')).toEqual(['GracePublishedDE', 'LinusDraftEN', 'AdaDraftEN']);
+  } finally {
+    await page.unmount();
+  }
+  requested = [];
+  const many = await mount({ speakers: Array.from({ length: 60 }, (_, i) => uid(`lee${i}`)) });
+  try {
+    expect(linksAsked().map((ids) => ids?.length)).toEqual([50, 10]);
+    expect(linkRows('speakers')).toEqual(Array.from({ length: 60 }, () => 'LeeDraftEN'));
+  } finally {
+    await many.unmount();
+  }
+});
+
+test('a file closed to the reader since it was last read shows neither its name nor its picture', async () => {
+  const seed = (client: QueryClient) => client.setQueryData<unknown>(mediaDetailQuery('m7').queryKey, image('m7'));
+  const page = await mount({ poster: 'm7' }, { seed });
+  try {
+    expect(row('poster').textContent).toContain("File you can't see");
+    expect(row('poster').textContent).not.toContain('m7.png');
+    expect(row('poster').querySelector('img')).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('titles read before go when the server refuses to read the links again', async () => {
+  const seed = (client: QueryClient) => client.setQueryData<unknown>(linkedEntryQuery(uid('deny')).queryKey, person('deny', 'Secret plans'));
+  const page = await mount({ speakers: [uid('deny')] }, { seed });
+  try {
+    expect(linkRows('speakers')).toEqual(["Entry you can't open"]);
+    expect(row('speakers').textContent).not.toContain('Secret plans');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a permission taken away hides the pictures and titles already on screen', async () => {
+  let client: QueryClient | undefined;
+  const page = await mount({ host: uid('p1'), poster: 'm2' }, { seed: (made) => (client = made) });
+  try {
+    expect(row('poster').querySelector('img')).not.toBeNull();
+    expect(linkRows('host')).toEqual(['AdaDraftEN']);
+    const profile = profileFor('editor');
+    await act(async () => client?.setQueryData(sessionQuery.queryKey, { ...profile, capabilities: profile.capabilities.filter((c) => c !== 'media:upload' && c !== 'entries:read') }));
+    await settle();
+    expect(row('poster').querySelector('img')).toBeNull();
+    expect(row('poster').textContent).not.toContain('m2.png');
+    expect(row('poster').textContent).toContain('File chosen');
+    expect(linkRows('host')).toEqual(["Entry you can't open"]);
+    expect(document.querySelector('#field-host input')).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a refused Load more leaves no title or picture of the pages before it', async () => {
+  const files = Array.from({ length: 60 }, (_, i) => image(`f${i}`));
+  const server = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.searchParams.has('cursor')) return Response.json({ detail: 'forbidden' }, { status: 403 });
+      return url.pathname.endsWith('/media') ? pageOf(files, url.searchParams) : server(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount({ host: uid('old'), poster: 'm1' });
+  const more = (within: string) => [...document.querySelectorAll<HTMLElement>(within)].find((el) => / left/.test(el.textContent ?? ''));
+  try {
+    await press(q('#field-host input'));
+    expect(document.querySelectorAll('[role="option"]').length).toBeGreaterThan(1);
+    const next = more('[role="option"]');
+    if (!next) throw new Error('no Load more among the entries');
+    await press(next);
+    await settle();
+    expect(document.body.textContent).not.toContain('Grace');
+    await act(async () => q('#field-host input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await click(q('#field-poster'));
+    expect(document.querySelectorAll('.ed-media-item').length).toBe(50);
+    const button = more('[role="dialog"] button');
+    if (!button) throw new Error('no Load more among the files');
+    await click(button);
+    expect(document.querySelectorAll('.ed-media-item').length).toBe(0);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('dots left in a field that became a reference or a file ask for no list, read as missing and spoil no other link', async () => {
+  const page = await mount({ host: '.', speakers: [uid('p2')], poster: '..' });
   try {
     expect(linkRows('host')).toEqual(['Missing']);
+    expect(linkRows('speakers')).toEqual(['GracePublishedDE']);
     expect(row('poster').textContent).toContain('File not found');
   } finally {
     await page.unmount();
@@ -599,12 +710,110 @@ test('the media picker offers no file of an earlier search', async () => {
   }
 });
 
+test('the media picker reaches every file that matches: Load more adds the next ones and focuses the first of them', async () => {
+  const files = Array.from({ length: 60 }, (_, i) => image(`f${i}`));
+  const asked: string[] = [];
+  let down = false;
+  const server = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (!url.pathname.endsWith('/media')) return server(input, init);
+      asked.push(url.searchParams.get('cursor') ?? 'the first page');
+      return down ? Response.json({ detail: 'down' }, { status: 500 }) : pageOf(files, url.searchParams);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount({ poster: 'm1' });
+  const items = () => [...document.querySelectorAll<HTMLElement>('.ed-media-item')];
+  const more = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((el) => / left\)$/.test(el.textContent ?? ''));
+  const press = async () => {
+    const button = more();
+    if (!button) throw new Error('no Load more');
+    button.focus();
+    await click(button);
+  };
+  try {
+    await click(q('#field-poster'));
+    expect([items().length, more()?.textContent]).toEqual([50, 'Load more (10 left)']);
+    down = true;
+    await press();
+    expect([items().length, more()?.textContent]).toEqual([50, 'Could not load more. Try again (10 left)']);
+    down = false;
+    await press();
+    expect([items().length, more()]).toEqual([60, undefined]);
+    expect(asked).toEqual(['the first page', 'f49', 'f49']);
+    expect(document.activeElement).toBe(items()[50] ?? null);
+    const last = items().at(-1);
+    if (last) await click(last);
+    expect(page.changed()).toEqual({ poster: 'f59' });
+  } finally {
+    await page.unmount();
+  }
+});
+
+const moreFiles = () => {
+  const button = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((el) => / left\)$/.test(el.textContent ?? ''));
+  if (!button) throw new Error('no Load more');
+  return button;
+};
+const pickerSearch = () => q<HTMLInputElement>('[role="dialog"] input');
+for (const [how, meanwhile, focused] of [
+  ['stays in the search when it went there before the next files came', async () => act(async () => pickerSearch().focus()), pickerSearch],
+  [
+    'stays where it is when the picker was closed and opened again meanwhile',
+    async () => {
+      await act(async () => q('[role="dialog"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      await settle();
+      expect(document.querySelector('.ed-media-item')).toBeNull();
+      await click(q('#field-poster'));
+      await act(async () => pickerSearch().focus());
+    },
+    pickerSearch,
+  ],
+  [
+    'moves on when it came back to Load more in time',
+    async () => {
+      await act(async () => pickerSearch().focus());
+      await act(async () => moreFiles().focus());
+    },
+    () => document.querySelectorAll('.ed-media-item')[50],
+  ],
+] as const) {
+  test(`focus in the media picker ${how}`, async () => {
+    const files = Array.from({ length: 60 }, (_, i) => image(`f${i}`));
+    const next = Promise.withResolvers<void>();
+    const server = globalThis.fetch;
+    globalThis.fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (!url.pathname.endsWith('/media')) return server(input, init);
+        if (url.searchParams.get('cursor')) await next.promise;
+        return pageOf(files, url.searchParams);
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    const page = await mount({ poster: 'm1' });
+    try {
+      await click(q('#field-poster'));
+      await click(moreFiles());
+      await meanwhile();
+      next.resolve();
+      await settle();
+      expect(document.querySelectorAll('.ed-media-item')).toHaveLength(60);
+      expect(document.activeElement).toBe(focused() ?? null);
+    } finally {
+      await page.unmount();
+    }
+  });
+}
+
 test('a field that takes one entry replaces it with the next choice', async () => {
-  const page = await mount({ host: 'old' });
+  const page = await mount({ host: uid('old') });
   try {
     await press(q('#field-host input'));
     await press(option('Ada'));
-    expect(page.changed()).toEqual({ host: 'p1' });
+    expect(page.changed()).toEqual({ host: uid('p1') });
     expect(document.querySelector('[role="option"]')).toBeNull();
     expect(row('host').querySelector('[aria-label^="Move"]')).toBeNull();
     await click(q('#field-host [aria-label="Remove Ada"]'));
@@ -615,7 +824,7 @@ test('a field that takes one entry replaces it with the next choice', async () =
 });
 
 test('several links keep their stored order and move with the buttons, which keep focus', async () => {
-  const page = await mount({ speakers: ['p2', 'p1', 'p3'] });
+  const page = await mount({ speakers: [uid('p2'), uid('p1'), uid('p3')] });
   try {
     const titles = () => [...row('speakers').querySelectorAll('.ed-ref-title')].map((el) => el.textContent);
     expect(titles()).toEqual(['Grace', 'Ada', 'Linus']);
@@ -628,14 +837,14 @@ test('several links keep their stored order and move with the buttons, which kee
     expect(up.getAttribute('aria-disabled')).toBe('true');
     expect(q('#field-speakers [role="status"].visually-hidden').textContent).toBe('Linus, 1 of 3');
     await click(up);
-    expect(page.changed()).toEqual({ speakers: ['p3', 'p2', 'p1'] });
+    expect(page.changed()).toEqual({ speakers: [uid('p3'), uid('p2'), uid('p1')] });
   } finally {
     await page.unmount();
   }
 });
 
 test('Escape in a closed picker keeps what is chosen', async () => {
-  const page = await mount({ topics: ['go'], speakers: ['p2', 'p1'] });
+  const page = await mount({ topics: ['go'], speakers: [uid('p2'), uid('p1')] });
   try {
     for (const key of ['topics', 'speakers']) {
       const input = q(`#field-${key} input`);
@@ -669,7 +878,7 @@ test('a media field offers the files of its own types, documents included', asyn
 });
 
 test('read-only fields show their values and cannot be changed', async () => {
-  const page = await mount({ venue: 'Hall', level: 'expert', topics: ['go'], free: true, poster: 'm1', host: 'p1', doors_open: '2027-01-31T08:00:00Z' }, { readOnly: true });
+  const page = await mount({ venue: 'Hall', level: 'expert', topics: ['go'], free: true, poster: 'm1', host: uid('p1'), doors_open: '2027-01-31T08:00:00Z' }, { readOnly: true });
   try {
     expect(q<HTMLInputElement>('#field-venue').value).toBe('Hall');
     expect(row('level').textContent).toContain('Expert');

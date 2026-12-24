@@ -13,7 +13,8 @@ const PREFIX = 'sill.draft.';
 export const DRAFT_TTL_MS = 24 * 3600_000;
 
 // base is the saved form the edits started from and baseVersion its revision,
-// so a restore can tell which fields someone else saved since.
+// so a restore can tell which fields someone else saved since. Both hold only
+// the custom fields that differ between them.
 export type StoredDraft = {
   savedAt: number;
   baseVersion?: number;
@@ -59,8 +60,16 @@ function draftKeys(storage: Storage): string[] {
   return keys;
 }
 
+// The copy with the custom fields the editor changed and no others: it stays in
+// the browser for up to a day, and an entry can hold values of admin-only fields.
+function withChangedFieldsOnly({ base, values, ...rest }: DraftInput): DraftInput {
+  const changed = Object.keys({ ...base.fields, ...values.fields }).filter((key) => !same(base.fields[key], values.fields[key]));
+  const only = (fields: EntryFormValues['fields']) => Object.fromEntries(Object.entries(fields).filter(([key]) => changed.includes(key)));
+  return { ...rest, base: { ...base, fields: only(base.fields) }, values: { ...values, fields: only(values.fields) } };
+}
+
 export function saveDraft(storage: Storage | null, userId: string, entryId: string, copyId: string, draft: DraftInput, now = Date.now()) {
-  const stored: StoredDraft = { ...draft, savedAt: now };
+  const stored: StoredDraft = { ...withChangedFieldsOnly(draft), savedAt: now };
   try {
     storage?.setItem(draftKey(userId, entryId, copyId), JSON.stringify(stored));
     globalThis.sessionStorage.setItem(TAB_KEY, copyId.split('-')[0] ?? '');

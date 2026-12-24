@@ -102,6 +102,7 @@ GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries/counts 2
 GET /api/v1/admin/me/assignments 2
 GET /api/v1/admin/entries 2
+GET /api/v1/admin/entries/links 2
 GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/entries/:id/releases 2

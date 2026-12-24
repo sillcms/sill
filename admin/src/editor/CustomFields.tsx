@@ -22,6 +22,7 @@ import type { ContentField } from '../content-model';
 import type { Entry } from '../entries';
 import { siteQuery } from '../nav';
 import { entryTranslationsQuery, sharedSource } from '../translations';
+import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Field } from '../ui/Field';
 import type { FieldValues } from './custom-fields';
@@ -181,6 +182,12 @@ function Row({
           <span>
             {field.label}
             {field.required && <RequiredMark />}
+            {field.admin_only && (
+              <>
+                {' '}
+                <Badge>Not public</Badge>
+              </>
+            )}
           </span>
         </>
       }

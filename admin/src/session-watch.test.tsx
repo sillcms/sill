@@ -3,22 +3,30 @@ import './test-dom';
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { noteActivity, recordExpiry, resetOwnSession, sessionState } from './session-expiry';
-import { type Profile, sessionQuery } from './api';
+import { noteActivity, pageOwner, recordExpiry, resetOwnSession, sessionState } from './session-expiry';
+import { api, type Profile, sessionQuery } from './api';
+import { requireSession } from './auth';
+import { ImpersonationBanner } from './shell/ImpersonationBanner';
+import { entryTermsWrite } from './terms';
 import { SessionWatch, useSessionState } from './SessionDialogs';
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import { showToast } from './toast';
+import { Toasts } from './Toasts';
+import { ViewAsDialog } from './view-as-ui';
 
 const t0 = Date.parse('2026-12-20T10:00:00Z');
 const minute = 60_000;
 const iso = (at: number) => new Date(at).toISOString();
 const realFetch = globalThis.fetch;
 const realSetInterval = window.setInterval;
+const realClearInterval = window.clearInterval;
 
 let now = t0;
 let ticks: (() => void)[] = [];
 let asked: string[] = [];
+let sent: Request[] = [];
 let answer: () => Response | Promise<Response> = () => new Response(null, { status: 503 });
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -27,18 +35,26 @@ beforeEach(() => {
   setSystemTime(now);
   ticks = [];
   asked = [];
+  sent = [];
   localStorage.clear();
   resetOwnSession();
   // The watcher's own one-second timer, run by hand; every other timer stays real.
   const fake = (fn: () => void, ms: number) => {
     if (ms !== 1000) return realSetInterval(fn, ms);
     ticks.push(fn);
-    return 0;
+    return fn;
   };
-  Object.assign(window, { setInterval: fake });
+  // The watcher of an unmounted page stops, as in a browser.
+  const clear = (id: unknown) => {
+    if (typeof id !== 'function') return realClearInterval(Number(id));
+    ticks = ticks.filter((tick) => tick !== id);
+  };
+  Object.assign(window, { setInterval: fake, clearInterval: clear });
   globalThis.fetch = Object.assign(
-    async (input: Parameters<typeof fetch>[0]) => {
-      asked.push(new URL(String(input), 'http://localhost').pathname.replace('/api/v1/admin', ''));
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      asked.push(url.pathname.replace('/api/v1/admin', ''));
+      sent.push(new Request(url, init));
       return answer();
     },
     { preconnect: realFetch.preconnect },
@@ -47,8 +63,9 @@ beforeEach(() => {
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
   sessionState.signedIn();
+  pageOwner.leave();
   globalThis.fetch = realFetch;
-  Object.assign(window, { setInterval: realSetInterval });
+  Object.assign(window, { setInterval: realSetInterval, clearInterval: realClearInterval });
   setSystemTime();
   localStorage.clear();
   resetOwnSession();
@@ -79,8 +96,8 @@ function Shell() {
   );
 }
 
-async function mount(userId = 'u1', impersonationId?: string) {
-  const root = createRootRoute({ component: Shell });
+async function mount(userId = 'u1', impersonationId?: string, beside?: ReactNode) {
+  const root = createRootRoute({ component: () => [<Shell key="shell" />, <div key="beside">{beside}</div>] });
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
   await router.load();
   const host = document.body.appendChild(document.createElement('div'));
@@ -92,6 +109,7 @@ async function mount(userId = 'u1', impersonationId?: string) {
     mounted.render(
       <QueryClientProvider client={client}>
         <RouterProvider router={router} />
+        <Toasts />
       </QueryClientProvider>,
     ),
   );
@@ -257,6 +275,289 @@ test('another impersonation of the same user starts the page over', async () => 
   expect(field()).not.toBe(mine);
 });
 
+// Holds the answer of every request until it is let go.
+function hold() {
+  const waiting: ((res: Response) => void)[] = [];
+  answer = () => new Promise<Response>((resolve) => waiting.push(resolve));
+  return (body: object) => act(async () => waiting.splice(0).forEach((resolve) => resolve(Response.json(body))));
+}
+// Someone else signs in from another tab, and this one notices.
+async function switchTo(userId: string) {
+  answer = () => Response.json({ data: profile(userId, t0 + 90 * minute) });
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId });
+  await second();
+  await second();
+}
+
+test('a write names the user the page was opened for, also while the tab has not noticed the next one', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  answer = () => Response.json({ data: {} });
+  await api('/menus/m1', { method: 'PUT', body: '{}' });
+  // The session query answers for the next user before the watcher acts on it.
+  client.setQueryData<Profile>(sessionQuery.queryKey, profile('u2'));
+  await api('/menus/m1', { method: 'PUT', body: '{}' });
+  await api('/menus');
+  await api('/session', { method: 'DELETE' });
+  await switchTo('u2');
+  await api('/menus/m1', { method: 'PUT', body: '{}' });
+  const writes = sent.filter((r) => r.url.endsWith('/menus/m1')).map((r) => r.headers.get('X-CMS-User'));
+  expect(writes).toEqual(['u1', 'u1', 'u2']);
+  expect(sent.filter((r) => !r.url.endsWith('/menus/m1')).map((r) => r.headers.get('X-CMS-User'))).toEqual([null, null, null]);
+});
+
+test('the answer to a write that arrives after another user signed in reaches nobody', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  const letGo = hold();
+  let settled = false;
+  void api<{ data: { id: string } }>('/entries/e1/status', { method: 'POST', body: '{}' })
+    .then(({ data }) => {
+      client.setQueryData(['entries', 'detail', data.id], data);
+      showToast('Published “Secret plans”.');
+    })
+    .finally(() => {
+      settled = true;
+    });
+  await switchTo('u2');
+  await letGo({ data: { id: 'e1', title: 'Secret plans' } });
+  await second();
+  expect(settled).toBe(false);
+  expect(client.getQueryData<object>(['entries', 'detail', 'e1'])).toBeUndefined();
+  expect(document.body.textContent).not.toContain('Secret plans');
+});
+
+for (const [who, userId, settles] of [['another user', 'u2', false], ['the same user', 'u1', true]] as const) {
+  test(`an answer that arrives while the tab still asks who is signed in waits, and ${who} ${settles ? 'gets it' : 'never sees it'}`, async () => {
+    recordExpiry(iso(t0 + 60 * minute));
+    await mount('u1');
+    const answerWrite = hold();
+    let settled = false;
+    void api('/menus/m1', { method: 'PUT', body: '{}' }).then(() => {
+      settled = true;
+    });
+    let letGoSession = (_: Response) => {};
+    answer = () => new Promise<Response>((resolve) => (letGoSession = resolve));
+    stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u2' });
+    await second();
+    await answerWrite({ data: {} });
+    await second();
+    expect(settled).toBe(false);
+    await act(async () => letGoSession(Response.json({ data: profile(userId, t0 + 90 * minute) })));
+    await second();
+    expect(settled).toBe(settles);
+  });
+}
+
+test('the answer to a write from a replaced impersonation reaches nobody', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1', 'imp1');
+  const letGo = hold();
+  let settled = false;
+  void api<{ data: { id: string } }>('/entries/e1/status', { method: 'POST', body: '{}' })
+    .then(({ data }) => client.setQueryData(['entries', 'detail', data.id], data))
+    .finally(() => {
+      settled = true;
+    });
+  answer = () => Response.json({ data: profile('u1', t0 + 90 * minute, 'imp2') });
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u1', impersonationId: 'imp2' });
+  await second();
+  await second();
+  await letGo({ data: { id: 'e1', title: 'Secret plans' } });
+  await second();
+  expect(settled).toBe(false);
+  expect(client.getQueryData<object>(['entries', 'detail', 'e1'])).toBeUndefined();
+});
+
+const named = (method: string, path: string) =>
+  sent.filter((r) => r.method === method && r.url.endsWith(path)).map((r) => r.headers.get('X-CMS-User'));
+const press = (name: string) => act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === name)?.click());
+// The browser session changes hands, but no answer says yet who has it.
+async function changeHands(how: 'start' | 'end') {
+  recordExpiry(iso(t0 + 60 * minute));
+  const beside = how === 'start' ? <ViewAsDialog user={{ id: 'u2', name: 'Una' }} onDone={() => {}} /> : <ImpersonationBanner impersonation={impersonation('imp1')} />;
+  const client = await mount('u1', how === 'end' ? 'imp1' : undefined, beside);
+  let letGo = (_: Response) => {};
+  answer = () => {
+    if (sent.at(-1)?.method !== 'GET') return Response.json({ data: impersonation('imp1') });
+    return new Promise<Response>((resolve) => (letGo = resolve));
+  };
+  if (how === 'start') {
+    const reason = document.querySelector('textarea');
+    if (!reason) throw new Error('no reason field');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(reason, 'check');
+      reason.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press('View as Una');
+  } else await press('Exit');
+  for (let i = 0; i < 20 && pageOwner.get().typist; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(pageOwner.get().typist).toBeUndefined();
+  return { client, session: (user: Profile) => act(async () => letGo(Response.json({ data: user }))) };
+}
+
+for (const [how, next, name] of [
+  ['start', profile('u2', t0 + 90 * minute, 'imp1'), 'u2/a1'],
+  ['end', profile('a1', t0 + 90 * minute), 'a1'],
+] as const) {
+  test(`a write asked for at the ${how} of a view as another user never goes out, and the next one names the new user`, async () => {
+    const { session } = await changeHands(how);
+    let settled = false;
+    for (const [method, path] of [['PUT', '/menus/m1'], ['PATCH', '/session']] as const) {
+      void api(path, { method, body: '{}' }).finally(() => {
+        settled = true;
+      });
+    }
+    await second();
+    await session(next);
+    await second();
+    expect(named('PUT', '/menus/m1')).toEqual([]);
+    expect(named('PATCH', '/session')).toEqual([]);
+    expect(settled).toBe(false);
+    answer = () => Response.json({ data: {} });
+    await api('/menus/m1', { method: 'PUT', body: '{}' });
+    expect(named('PUT', '/menus/m1')).toEqual([name]);
+  });
+}
+
+test('a view ended before this tab saw it start opens the page again for the same user', async () => {
+  const { session } = await changeHands('start');
+  const mine = field();
+  await api('/impersonation', { method: 'DELETE' });
+  await second();
+  await session(profile('u1', t0 + 90 * minute));
+  await second();
+  expect(field()).not.toBe(mine);
+  answer = () => Response.json({ data: {} });
+  void api('/menus/m1', { method: 'PUT', body: '{}' });
+  await second();
+  expect(named('PUT', '/menus/m1')).toEqual(['u1']);
+});
+
+test('a watcher that comes back during the change still starts the page over', async () => {
+  const { session } = await changeHands('end');
+  for (const c of cleanups.splice(0)) await c();
+  await mount('a1');
+  const mine = field();
+  await session(profile('a1', t0 + 90 * minute));
+  await second();
+  expect(field()).not.toBe(mine);
+  answer = () => Response.json({ data: {} });
+  await api('/menus/m1', { method: 'PUT', body: '{}' });
+  expect(named('PUT', '/menus/m1')).toEqual(['a1']);
+});
+
+test('an error screen during the change keeps writes back, and the sign-in pages may write', async () => {
+  const { client } = await changeHands('start');
+  for (const c of cleanups.splice(0)) await c();
+  answer = () => Response.json({ detail: 'unauthorized' }, { status: 401 });
+  void api('/menus/m1', { method: 'PUT', body: '{}' }).catch(() => {});
+  await api('/session', { method: 'DELETE' }).catch(() => {});
+  expect(named('PUT', '/menus/m1')).toEqual([]);
+  expect(named('DELETE', '/session')).toEqual([null]);
+  await expect(requireSession(client, '/')).rejects.toBeDefined();
+  void api('/password-reset', { method: 'POST', body: '{}' }).catch(() => {});
+  expect(named('POST', '/password-reset')).toEqual([null]);
+});
+
+test('a profile change names the user of its page', async () => {
+  await mount('u1');
+  answer = () => Response.json({ data: {} });
+  await api('/session', { method: 'PATCH', body: '{}' });
+  await api('/session/avatar', { method: 'PUT', body: '{}' });
+  expect([...named('PATCH', '/session'), ...named('PUT', '/session/avatar')]).toEqual(['u1', 'u1']);
+});
+
+test('a tag change the last user left unfinished does not hold back the next one', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  answer = () => (sent.at(-1)?.method === 'PUT' ? new Promise(() => {}) : Response.json({ data: [], version: 'v1' }));
+  await act(async () => void client.getMutationCache().build(client, entryTermsWrite('e1')).execute({ add: 't1' }));
+  await switchTo('u2');
+  answer = () => Response.json({ data: [], version: 'v1' });
+  await act(async () => client.getMutationCache().build(client, entryTermsWrite('e1')).execute({ add: 't2' }));
+  const put = sent.filter((r) => r.method === 'PUT');
+  expect(put.map((r) => r.headers.get('X-CMS-User'))).toEqual(['u1', 'u2']);
+});
+
+for (const [when, leave] of [
+  ['someone else signs in', () => switchTo('u2')],
+  [
+    'another tab signs out',
+    async () => {
+      stored({ endedAt: now, signedOutAt: now });
+      await second();
+    },
+  ],
+] as const) {
+  test(`messages close when ${when}`, async () => {
+    recordExpiry(iso(t0 + 60 * minute));
+    await mount('u1');
+    await act(async () => showToast('Created “Secret plans” as a draft.', { label: 'Open', onClick: () => {} }, { id: 'created:e1' }));
+    expect(document.querySelector('.ui-toast')?.textContent).toContain('Secret plans');
+    await leave();
+    for (let i = 0; i < 20 && document.querySelector('.ui-toast'); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(document.querySelector('.ui-toast')).toBeNull();
+  });
+}
+
+test('a write still running when another tab signs out shows nothing until the same user is back', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  let finish: (() => void) | undefined;
+  answer = () =>
+    new Promise<Response>((resolve) => {
+      finish = () => resolve(Response.json({ title: 'Secret plans' }));
+    });
+  void api<{ title: string }>('/entries', { method: 'POST' }).then(({ title }) => {
+    client.setQueryData(['entries'], title);
+    showToast(`Created “${title}” as a draft.`);
+  });
+  now += 5000;
+  setSystemTime(now);
+  stored({ endedAt: now, signedOutAt: now, userId: '' });
+  await second();
+  await act(async () => finish?.());
+  await second();
+  expect(client.getQueryData<string>(['entries'])).toBe('old answer');
+  expect(document.querySelector('.ui-toast')).toBeNull();
+  // The same user signs in again: the page they kept learns how its write went.
+  now += 5000;
+  setSystemTime(now);
+  answer = () => Response.json({ data: profile('u1', now + 60 * minute) });
+  stored({ checkedAt: now, expiresAt: now + 60 * minute, userId: 'u1' });
+  await second();
+  await second();
+  expect(document.querySelector('.ui-toast')?.textContent).toContain('Secret plans');
+});
+
+test('a write left by a remote sign-out stays unanswered when someone else signs in', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  let finish: (() => void) | undefined;
+  answer = () =>
+    new Promise<Response>((resolve) => {
+      finish = () => resolve(Response.json({ title: 'Secret plans' }));
+    });
+  let settled = false;
+  void api('/entries', { method: 'POST' }).finally(() => {
+    settled = true;
+  });
+  now += 5000;
+  setSystemTime(now);
+  stored({ endedAt: now, signedOutAt: now, userId: '' });
+  await second();
+  await act(async () => finish?.());
+  now += 5000;
+  setSystemTime(now);
+  answer = () => Response.json({ data: profile('u2', now + 60 * minute) });
+  stored({ checkedAt: now, expiresAt: now + 60 * minute, userId: 'u2' });
+  await second();
+  await second();
+  expect(client.getQueryData(sessionQuery.queryKey)?.id).toBe('u2');
+  expect(settled).toBe(false);
+});
+
 test('seeing another user stops saves before the session answer arrives', async () => {
   recordExpiry(iso(t0 + 60 * minute));
   await mount('u1');
@@ -359,4 +660,18 @@ test('the same user signing in again keeps the form as typed and marks the data 
   expect(field()).toBe(mine);
   expect(field().value).toBe('typed');
   expect(client.getQueryState(['entries'])?.isInvalidated).toBe(true);
+});
+
+test('a write left behind by an error screen does not hold up the next one of its kind', async () => {
+  const client = await mount('u1');
+  let ran = false;
+  const write = (mutationFn: () => Promise<unknown>) =>
+    void client.getMutationCache().build(client, { scope: { id: 'terms-e1' }, mutationFn }).execute(undefined);
+  write(() => new Promise(() => {}));
+  for (const c of cleanups.splice(0)) await c();
+  write(async () => {
+    ran = true;
+  });
+  await second();
+  expect(ran).toBe(true);
 });

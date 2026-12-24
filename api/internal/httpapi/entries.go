@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -81,15 +83,23 @@ func assignableEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
 	return id, nil
 }
 
+// maxLinkIDs keeps the address of GET /entries/links well under Fiber's 4096
+// bytes for a request line and headers.
+const maxLinkIDs = 50
+
 func registerEntryRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
 		if err != nil {
 			return err
 		}
+		after, err := listCursor(c)
+		if err != nil {
+			return err
+		}
 		u, _ := auth.UserFromContext(c)
 		f := content.ListFilter{Type: c.Query("type"), Lang: c.Query("lang"), Status: c.Query("status"), Q: c.Query("q"),
-			Sort: c.Query("sort"), Limit: limit, Offset: offset}
+			Sort: c.Query("sort"), Limit: limit, Offset: offset, After: after}
 		if raw := c.Query("translation_group"); raw != "" {
 			group, err := uuid.Parse(raw)
 			if err != nil {
@@ -180,6 +190,25 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return c.JSON(page)
+	})
+	adm.Get("/entries/links", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		raw := strings.Split(c.Query("ids"), ",")
+		if len(raw) > maxLinkIDs {
+			return content.ValidationError{Msg: fmt.Sprintf("ids takes at most %d entry ids", maxLinkIDs), Field: "ids"}
+		}
+		ids := make([]uuid.UUID, len(raw))
+		for i, one := range raw {
+			var err error
+			if ids[i], err = uuid.Parse(one); err != nil {
+				return content.ValidationError{Msg: "ids must be entry ids separated by commas", Field: "ids"}
+			}
+		}
+		u, _ := auth.UserFromContext(c)
+		links, err := d.Store.LinkedEntries(c.Context(), ids, ownEntriesOnly(u))
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, links)
 	})
 	adm.Get("/entries/:id", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
