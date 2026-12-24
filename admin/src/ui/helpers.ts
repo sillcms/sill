@@ -17,6 +17,12 @@ export function charCount(length: number, max: number, unit = 'characters'): str
   return `${length} of ${max} ${unit}`;
 }
 
+// Whether a dialog or a popover is open. A message has the dialog role too, but
+// it leaves the page in use.
+export function dialogIsOpen(): boolean {
+  return document.querySelector(':is([role="dialog"], [role="alertdialog"]):not(.ui-toast)') !== null;
+}
+
 export type PageItem = number | 'gap';
 
 // First, last, and the current page with one neighbour each side; a gap stands for

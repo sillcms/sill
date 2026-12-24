@@ -1,10 +1,17 @@
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import type { ReactElement, ReactNode, RefObject } from 'react';
+import { type ReactElement, type ReactNode, type RefObject, useEffect } from 'react';
+import { closePlainToasts } from '../toast';
 import { cx } from './cx';
 
 export type DialogSize = 'sm' | 'md' | 'lg';
+
+// Mounted with the popup, so it runs each time a dialog opens.
+function ClosePlainToasts() {
+  useEffect(() => closePlainToasts(), []);
+  return null;
+}
 
 // sm 400 px for confirms, md 520 px for forms, lg 720 px for pickers and compare.
 export function Dialog({
@@ -20,6 +27,7 @@ export function Dialog({
   footer,
   finalFocus,
   opaqueBackdrop = false,
+  keepMessages = false,
   children,
 }: {
   open?: boolean;
@@ -33,6 +41,8 @@ export function Dialog({
   role?: 'dialog' | 'alertdialog';
   // True when what is under the dialog must not be visible at all.
   opaqueBackdrop?: boolean;
+  // For a dialog that opens by itself, when a message may not have been read yet.
+  keepMessages?: boolean;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -55,6 +65,7 @@ export function Dialog({
           onSubmit={(e) => e.stopPropagation()}
           {...(finalFocus && { finalFocus })}
         >
+          {!keepMessages && <ClosePlainToasts />}
           <div className="ui-dlg-top">
             <div className="ui-dlg-h">
               <BaseDialog.Title className="ui-dlg-title">{title}</BaseDialog.Title>

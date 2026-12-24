@@ -7,6 +7,7 @@ import { contentModelQuery } from '../content-model';
 import type { NavGroup } from '../nav';
 import { Badge, Kbd, StageBadge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
+import { dialogIsOpen } from '../ui/helpers';
 import { Dialog, DialogClose } from '../ui/Overlay';
 import { LoadError } from '../ui/Page';
 import { type ShellCommand, useShellCommands } from './commands';
@@ -22,7 +23,7 @@ export function CommandPalette({ groups, lang }: { groups: NavGroup[]; lang: str
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return;
-      if (!open && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (!open && dialogIsOpen()) return;
       event.preventDefault();
       setOpen((current) => !current);
     }
