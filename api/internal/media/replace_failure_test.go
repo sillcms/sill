@@ -687,6 +687,99 @@ func TestARecoveryDeletesNothingWithoutAMarker(t *testing.T) {
 	}
 }
 
+// openHook calls before ahead of the first Open of key.
+type openHook struct {
+	storage.Driver
+	key    string
+	before func()
+}
+
+func (d *openHook) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if before := d.before; key == d.key && before != nil {
+		d.before = nil
+		before()
+	}
+	return d.Driver.Open(ctx, key)
+}
+
+// dropTransaction ends the one database session that is in a transaction, as when
+// its connection breaks.
+func dropTransaction(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	var ended int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE pg_terminate_backend(pid, 5000)) FROM pg_stat_activity
+		WHERE datname = current_database() AND state = 'idle in transaction'`).Scan(&ended); err != nil || ended != 1 {
+		t.Errorf("ended %d sessions, %v; want the one in a transaction", ended, err)
+	}
+}
+
+func TestARecoveryThatLostItsLockLeavesTheNextFileAlone(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		name := "before it puts the old file back"
+		if missing {
+			name = "before it deletes the new file"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newReplaceFixture(t, nil)
+			item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+			kept := f.keep(t, item)
+			if missing {
+				if err := f.driver.Put(t.Context(), kept, strings.NewReader(missingMarker), -1, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var next Item
+			hook := &openHook{Driver: f.driver, key: kept, before: func() {
+				dropTransaction(t, f.pool)
+				var err error
+				if next, err = f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 16, 6, 90)), 10<<20, f.owner); err != nil {
+					t.Errorf("the next replace: %v", err)
+				}
+			}}
+			old, _ := keptFor(kept)
+			if _, err := NewStore(f.pool, hook, f.notify, nil).settleReplace(t.Context(), old, kept, nil); err == nil {
+				t.Error("settleReplace reported no error")
+			}
+			if sum := storedSum(t, f.driver, item.StorageKey); sum != next.SHA256 {
+				t.Errorf("stored bytes hash %.8s, want the next file %.8s", sum, next.SHA256)
+			}
+		})
+	}
+}
+
+// staleDisk says that key is not there, as a shared network disk can for a while.
+type staleDisk struct {
+	storage.Driver
+	key string
+}
+
+func (d staleDisk) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if key == d.key {
+		return nil, storage.ErrNotFound
+	}
+	return d.Driver.Open(ctx, key)
+}
+
+func TestARecoveryDeletesNoFileThatTheStorageSaysIsNotThere(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+	old := PurgeDeletedArgs{ID: item.ID, Key: item.StorageKey, Version: fileVersion(item.SHA256)}
+	kept := keptKey(old, uuid.New())
+	if err := f.driver.Put(t.Context(), kept, strings.NewReader(missingMarker), -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(f.pool, staleDisk{Driver: f.driver, key: item.StorageKey}, f.notify, nil)
+	if _, err := store.settleReplace(t.Context(), old, kept, nil); err != nil {
+		t.Errorf("settleReplace: %v", err)
+	}
+	if files := storedFiles(t, f.root); !slices.Equal(files, []string{item.StorageKey}) {
+		t.Errorf("stored files = %v, want only %s", files, item.StorageKey)
+	}
+	if !purged(t, f.pool, item) {
+		t.Error("no purge of the file is committed")
+	}
+}
+
 // A delete that got the row between the failed replace and its repair has the
 // file: nothing is put back, and nothing of the replace stays, also when the
 // storage finishes the replace's write after the delete's job.
