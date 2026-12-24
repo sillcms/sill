@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
-import { noteActivity, recordExpiry } from './session-expiry';
+import { noteActivity, pageOwner, recordExpiry } from './session-expiry';
 
 export type PasswordRequirements = components['schemas']['PasswordRequirements'];
 
@@ -52,11 +52,29 @@ export function errorText(err: unknown): string {
   return err instanceof ApiError ? err.message : 'Could not reach the server.';
 }
 
-// Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
-// writes without it.
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
+// Signing in and out is about whoever's session the browser holds, not about
+// the page's user.
+const changesSession = (path: string) => /^\/session(\/|$)/.test(path);
+
+// Every write names the user its page was opened for. Once that page is over,
+// after a sign-out or for another user, its answer reaches nobody: the promise
+// never settles, so no message appears, nothing goes back into the cache and
+// the next step of a longer change is not sent as the next user.
 export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetcher = fetch): Promise<T> {
+  const owner = pageOwner.get();
+  if (!init.method || init.method === 'GET' || owner.typist === undefined || changesSession(path)) return request(path, init, fetcher);
+  try {
+    return await request(path, { ...init, headers: { 'X-CMS-User': owner.typist, ...init.headers } }, fetcher);
+  } finally {
+    if (pageOwner.get() !== owner) await new Promise<never>(() => {});
+  }
+}
+
+// Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
+// writes without it.
+async function request<T>(path: string, init: RequestInit, fetcher: Fetcher): Promise<T> {
   const res = await fetcher(`/api/v1/admin${path}`, {
     ...init,
     credentials: 'same-origin',

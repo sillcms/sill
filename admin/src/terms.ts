@@ -3,6 +3,7 @@ import type { components } from '../../web/src/lib/api/admin-schema';
 import { ApiError, api, type Fetcher } from './api';
 import { entryKeys } from './entries';
 import { explainRefusal } from './entry-save';
+import { pageOwner } from './session-expiry';
 import { slugify } from './slug';
 
 export type AdminTerm = components['schemas']['AdminTerm'];
@@ -144,7 +145,8 @@ async function editEntryTerms(
   entryId: string,
   edit: (current: readonly Term[]) => string[] | undefined,
   fetcher?: Fetcher,
-  typist?: string,
+  // Named before the first read, so the write after it names the same person.
+  typist = pageOwner.get().typist,
   onUnanswered?: () => void,
 ): Promise<Term[]> {
   let unanswered: { version: string; err: unknown } | undefined;

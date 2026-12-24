@@ -31,9 +31,11 @@ function AppShell() {
     [user],
   );
   return (
-    <Shell user={user}>
-      <Outlet key={page} />
+    <>
+      <Shell key={page} user={user}>
+        <Outlet />
+      </Shell>
       <SessionWatch />
-    </Shell>
+    </>
   );
 }

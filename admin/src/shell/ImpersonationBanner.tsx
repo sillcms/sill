@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { type Impersonation, endImpersonation } from '../impersonation';
+import { pageOwner } from '../session-expiry';
 import { Button } from '../ui/Button';
 import './impersonation.css';
 
@@ -15,6 +16,8 @@ export function ImpersonationBanner({ impersonation }: { impersonation: Imperson
     onSuccess: async () => {
       // Every cached answer was made with the other user's permissions.
       queryClient.clear();
+      // So a write before SessionWatch notices the change is not named as the old user's.
+      pageOwner.leave();
       await navigate({ to: '/users' });
     },
   });

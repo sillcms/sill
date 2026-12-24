@@ -7,10 +7,11 @@ import { z } from 'zod';
 import { ApiError, checkSessionExpiry, errorText, login, logout, sessionQuery } from './api';
 import { leaveAfterSignOut } from './auth';
 import { AuthError, PasswordInput } from './auth-ui';
-import { announcement, CheckBackoff, countdown, noteEnded, noteStayed, noteWarningClosed, phase, readShared, sessionState, warningRemaining } from './session-expiry';
+import { announcement, CheckBackoff, countdown, noteEnded, noteStayed, noteWarningClosed, pageOwner, phase, readShared, sessionState, warningRemaining } from './session-expiry';
 import { browserStorage, clearAllDrafts, pruneDrafts } from './editor/draft-store';
+import { typistOf } from './entry-save';
 import { formatTime } from './format';
-import { showToast } from './toast';
+import { closeToasts, showToast } from './toast';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Overlay';
 import './session.css';
@@ -38,8 +39,13 @@ async function followSession(queryClient: ReturnType<typeof useQueryClient>, rou
     void queryClient.invalidateQueries({ predicate });
     return;
   }
+  pageOwner.open(typistOf(user));
   sessionState.userChanged(signedOutAt > was.endedAt);
   pruneDrafts(browserStorage(), user);
+  closeToasts();
+  // Writes of the old page never finish (see api), and those of one scope wait
+  // for each other.
+  queryClient.getMutationCache().clear();
   // Reset, not remove: the shell's own observers stay on these queries.
   void queryClient.resetQueries({ predicate });
   await router.invalidate();
@@ -58,6 +64,8 @@ export function SessionWatch() {
   useEffect(() => {
     const user = queryClient.getQueryData(sessionQuery.queryKey);
     page.current = { userId: user?.id, impersonationId: user?.impersonation?.id ?? '', endedAt: readShared().endedAt };
+    if (user) pageOwner.open(typistOf(user));
+    return () => pageOwner.leave();
   }, [queryClient]);
   useEffect(() => {
     const recheck = () => {
@@ -84,7 +92,11 @@ export function SessionWatch() {
       const p = phase(shared, Date.now());
       // Signed out in another tab: the browser keeps no draft. This tab's text
       // stays on its page, for the same user signing in again here.
-      if (p.kind === 'ended' && sessionState.followSignOut(shared, () => clearAllDrafts(browserStorage()))) {
+      const forget = () => {
+        clearAllDrafts(browserStorage());
+        closeToasts();
+      };
+      if (p.kind === 'ended' && sessionState.followSignOut(shared, forget)) {
         showing.current = false;
         setRemaining(null);
         return;

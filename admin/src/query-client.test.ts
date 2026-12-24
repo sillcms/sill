@@ -91,6 +91,26 @@ test('a 403 inside the shell refetches the session and keeps the editor signed i
   expect(signedOut).toBe(0);
 });
 
+test('a write refused because someone else is signed in asks who that is', async () => {
+  let sessionRequests = 0;
+  globalThis.fetch = Object.assign(
+    async (input: string | URL | Request) => {
+      if (!String(input).endsWith('/session')) return Response.json({ detail: 'This was typed as another user, so it was not saved.', code: 'user_changed' }, { status: 409 });
+      sessionRequests++;
+      return Response.json({ data: { ...user, id: 'u2' } });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const queryClient = createQueryClient();
+  queryClient.setQueryData(sessionQuery.queryKey, user);
+  const unsubscribe = new QueryObserver(queryClient, sessionQuery).subscribe(() => {});
+  await queryClient.getMutationCache().build(queryClient, { mutationFn: () => api('/menus/m1', { method: 'PUT', body: '{}' }) }).execute(undefined).catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  unsubscribe();
+  expect(sessionRequests).toBe(1);
+  expect(queryClient.getQueryData(sessionQuery.queryKey)?.id).toBe('u2');
+});
+
 test('once the session answered 401, a later 401 elsewhere does not refetch it', async () => {
   const { sessionRequests } = fakeSignedOut();
   let signedOut = 0;

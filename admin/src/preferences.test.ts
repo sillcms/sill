@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, expect, test } from 'bun:test';
 import { focusModeWriter, preferencesQuery, type UserPreferences } from './preferences';
+import { pageOwner } from './session-expiry';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -43,6 +44,22 @@ test('each signed-in user gets their own writer', () => {
   const save = async (enabled: boolean): Promise<UserPreferences> => ({ editor_focus_mode: enabled });
   expect(focusModeWriter(queryClient, 'u1', save)).toBe(focusModeWriter(queryClient, 'u1', save));
   expect(focusModeWriter(queryClient, 'u1', save)).not.toBe(focusModeWriter(queryClient, 'u2', save));
+});
+
+test('a write a finished page left behind does not hold back the same user on a new page', async () => {
+  const queryClient = new QueryClient();
+  const stored: boolean[] = [];
+  pageOwner.open('u1');
+  focusModeWriter(queryClient, 'u1', () => new Promise(() => {}))(true);
+  pageOwner.leave();
+  pageOwner.open('u1');
+  focusModeWriter(queryClient, 'u1', async (enabled) => {
+    stored.push(enabled);
+    return { editor_focus_mode: enabled };
+  })(false);
+  await flush();
+  pageOwner.leave();
+  expect(stored).toEqual([false]);
 });
 
 test('a focus mode toggle keeps a language another tab saved after this one loaded', async () => {

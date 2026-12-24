@@ -32,7 +32,10 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
       if (error instanceof ApiError && error.status === 401 && query.state.data !== undefined) onSignedOut();
       return;
     }
-    if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) return;
+    if (!(error instanceof ApiError)) return;
+    // user_changed: another tab signed someone else in, and the answer to the
+    // session query is what tells this tab (see SessionWatch).
+    if (error.status !== 401 && error.status !== 403 && error.problem.code !== 'user_changed') return;
     // A window focus refetches every query on screen and each 401 lands here:
     // join a session fetch already running instead of restarting it, and skip
     // a 401 once the session itself answered 401. After "Stay" on the unsaved

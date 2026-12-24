@@ -2,6 +2,7 @@ import { MutationObserver, type QueryClient, queryOptions } from '@tanstack/reac
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { latestValueWriter } from './editor/focus-mode';
+import { type PageOwner, pageOwner } from './session-expiry';
 
 export type UserPreferences = components['schemas']['UserPreferences'];
 
@@ -23,21 +24,21 @@ export async function saveFocusMode(enabled: boolean): Promise<UserPreferences> 
 
 type FocusModeWriter = (enabled: boolean) => void;
 
-const focusModeWriters = new WeakMap<QueryClient, Map<string, FocusModeWriter>>();
+const focusModeWriters = new WeakMap<QueryClient, { page: PageOwner; byUser: Map<string, FocusModeWriter> }>();
 
 // One writer per signed-in user, shared by every editor mount: a write left
 // running by an editor the user navigated away from still goes before the next
-// editor's writes, so the last toggle is the stored one.
+// editor's writes, so the last toggle is the stored one. A page that starts over
+// gets new ones: a write of the page before never finishes.
 export function focusModeWriter(
   queryClient: QueryClient,
   userId: string,
   save: (enabled: boolean) => Promise<UserPreferences> = saveFocusMode,
 ): FocusModeWriter {
-  let byUser = focusModeWriters.get(queryClient);
-  if (!byUser) {
-    byUser = new Map();
-    focusModeWriters.set(queryClient, byUser);
-  }
+  const page = pageOwner.get();
+  const kept = focusModeWriters.get(queryClient);
+  const byUser = kept?.page === page ? kept.byUser : new Map<string, FocusModeWriter>();
+  if (kept?.byUser !== byUser) focusModeWriters.set(queryClient, { page, byUser });
   let writer = byUser.get(userId);
   if (!writer) {
     const observer = new MutationObserver(queryClient, {

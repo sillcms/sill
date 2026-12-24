@@ -5,7 +5,8 @@ import { ApiError, completeTwoFactorLogin, sessionQuery, startTwoFactorEnrollmen
 import { DEFAULT_RETURN_PATH, loginSearch } from './return-path';
 import { commentDrafts } from './editor/comment-drafts';
 import { browserStorage, clearAllDrafts } from './editor/draft-store';
-import { noteSignedOut, sessionState } from './session-expiry';
+import { noteSignedOut, pageOwner, sessionState } from './session-expiry';
+import { closeToasts } from './toast';
 
 // requireSession is the session guard in routes/_app.tsx. Signed out, it
 // sends the editor to /login with href as the page to come back to.
@@ -101,8 +102,10 @@ type LoginNavigate = (opts: { to: '/login'; ignoreBlocker: true }) => Promise<vo
 // admin signed out on a screen whose next request fails.
 export async function leaveAfterSignOut(navigate: LoginNavigate, clear: () => void): Promise<void> {
   noteSignedOut();
+  pageOwner.leave();
   clearAllDrafts(browserStorage());
   commentDrafts.clearAll();
+  closeToasts();
   await navigate({ to: '/login', ignoreBlocker: true });
   clear();
 }

@@ -5,10 +5,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { noteActivity, recordExpiry, resetOwnSession, sessionState } from './session-expiry';
-import { type Profile, sessionQuery } from './api';
+import { noteActivity, pageOwner, recordExpiry, resetOwnSession, sessionState } from './session-expiry';
+import { api, type Profile, sessionQuery } from './api';
+import { entryTermsWrite } from './terms';
 import { SessionWatch, useSessionState } from './SessionDialogs';
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import { showToast } from './toast';
+import { Toasts } from './Toasts';
 
 const t0 = Date.parse('2026-12-20T10:00:00Z');
 const minute = 60_000;
@@ -19,6 +22,7 @@ const realSetInterval = window.setInterval;
 let now = t0;
 let ticks: (() => void)[] = [];
 let asked: string[] = [];
+let sent: Request[] = [];
 let answer: () => Response | Promise<Response> = () => new Response(null, { status: 503 });
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -27,6 +31,7 @@ beforeEach(() => {
   setSystemTime(now);
   ticks = [];
   asked = [];
+  sent = [];
   localStorage.clear();
   resetOwnSession();
   // The watcher's own one-second timer, run by hand; every other timer stays real.
@@ -37,8 +42,10 @@ beforeEach(() => {
   };
   Object.assign(window, { setInterval: fake });
   globalThis.fetch = Object.assign(
-    async (input: Parameters<typeof fetch>[0]) => {
-      asked.push(new URL(String(input), 'http://localhost').pathname.replace('/api/v1/admin', ''));
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      asked.push(url.pathname.replace('/api/v1/admin', ''));
+      sent.push(new Request(url, init));
       return answer();
     },
     { preconnect: realFetch.preconnect },
@@ -47,6 +54,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
   sessionState.signedIn();
+  pageOwner.leave();
   globalThis.fetch = realFetch;
   Object.assign(window, { setInterval: realSetInterval });
   setSystemTime();
@@ -92,6 +100,7 @@ async function mount(userId = 'u1', impersonationId?: string) {
     mounted.render(
       <QueryClientProvider client={client}>
         <RouterProvider router={router} />
+        <Toasts />
       </QueryClientProvider>,
     ),
   );
@@ -256,6 +265,91 @@ test('another impersonation of the same user starts the page over', async () => 
   await second();
   expect(field()).not.toBe(mine);
 });
+
+// Holds the answer of every request until it is let go.
+function hold() {
+  const waiting: ((res: Response) => void)[] = [];
+  answer = () => new Promise<Response>((resolve) => waiting.push(resolve));
+  return (body: object) => act(async () => waiting.splice(0).forEach((resolve) => resolve(Response.json(body))));
+}
+// Someone else signs in from another tab, and this one notices.
+async function switchTo(userId: string) {
+  answer = () => Response.json({ data: profile(userId, t0 + 90 * minute) });
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId });
+  await second();
+  await second();
+}
+
+test('a write names the user the page was opened for, also while the tab has not noticed the next one', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  answer = () => Response.json({ data: {} });
+  await api('/menus/m1', { method: 'PUT', body: '{}' });
+  // The session query answers for the next user before the watcher acts on it.
+  client.setQueryData<Profile>(sessionQuery.queryKey, profile('u2'));
+  await api('/menus/m1', { method: 'PUT', body: '{}' });
+  await api('/menus');
+  await api('/session', { method: 'DELETE' });
+  await switchTo('u2');
+  await api('/menus/m1', { method: 'PUT', body: '{}' });
+  const writes = sent.filter((r) => r.url.endsWith('/menus/m1')).map((r) => r.headers.get('X-CMS-User'));
+  expect(writes).toEqual(['u1', 'u1', 'u2']);
+  expect(sent.filter((r) => !r.url.endsWith('/menus/m1')).map((r) => r.headers.get('X-CMS-User'))).toEqual([null, null, null]);
+});
+
+test('the answer to a write that arrives after another user signed in reaches nobody', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  const letGo = hold();
+  let settled = false;
+  void api<{ data: { id: string } }>('/entries/e1/status', { method: 'POST', body: '{}' })
+    .then(({ data }) => {
+      client.setQueryData(['entries', 'detail', data.id], data);
+      showToast('Published “Secret plans”.');
+    })
+    .finally(() => {
+      settled = true;
+    });
+  await switchTo('u2');
+  await letGo({ data: { id: 'e1', title: 'Secret plans' } });
+  await second();
+  expect(settled).toBe(false);
+  expect(client.getQueryData<object>(['entries', 'detail', 'e1'])).toBeUndefined();
+  expect(document.body.textContent).not.toContain('Secret plans');
+});
+
+test('a tag change the last user left unfinished does not hold back the next one', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  answer = () => (sent.at(-1)?.method === 'PUT' ? new Promise(() => {}) : Response.json({ data: [], version: 'v1' }));
+  await act(async () => void client.getMutationCache().build(client, entryTermsWrite('e1')).execute({ add: 't1' }));
+  await switchTo('u2');
+  answer = () => Response.json({ data: [], version: 'v1' });
+  await act(async () => client.getMutationCache().build(client, entryTermsWrite('e1')).execute({ add: 't2' }));
+  const put = sent.filter((r) => r.method === 'PUT');
+  expect(put.map((r) => r.headers.get('X-CMS-User'))).toEqual(['u1', 'u2']);
+});
+
+for (const [when, leave] of [
+  ['someone else signs in', () => switchTo('u2')],
+  [
+    'another tab signs out',
+    async () => {
+      stored({ endedAt: now, signedOutAt: now });
+      await second();
+    },
+  ],
+] as const) {
+  test(`messages close when ${when}`, async () => {
+    recordExpiry(iso(t0 + 60 * minute));
+    await mount('u1');
+    await act(async () => showToast('Created “Secret plans” as a draft.', { label: 'Open', onClick: () => {} }, { id: 'created:e1' }));
+    expect(document.querySelector('.ui-toast')?.textContent).toContain('Secret plans');
+    await leave();
+    for (let i = 0; i < 20 && document.querySelector('.ui-toast'); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(document.querySelector('.ui-toast')).toBeNull();
+  });
+}
 
 test('seeing another user stops saves before the session answer arrives', async () => {
   recordExpiry(iso(t0 + 60 * minute));

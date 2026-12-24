@@ -1,8 +1,9 @@
 /// <reference types="bun" />
 import { afterEach, expect, test } from 'bun:test';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
-import { logout } from './api';
+import { api, logout } from './api';
 import { leaveAfterSignOut } from './auth';
+import { pageOwner } from './session-expiry';
 
 const realFetch = globalThis.fetch;
 const realDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -84,4 +85,32 @@ test('signing out removes the kept drafts and comment text of this browser', asy
   await leaveAfterSignOut(async () => {}, () => {});
   expect(readDrafts(localStorage, 'u1', 'e1')).toEqual([]);
   expect(commentDrafts.snapshot('e1')).toBeNull();
+});
+
+test('an answer that arrives after signing out reaches nobody, and the next page names its own user', async () => {
+  const waiting: ((res: Response) => void)[] = [];
+  const typists: (string | null)[] = [];
+  globalThis.fetch = Object.assign(
+    (_: RequestInfo | URL, init?: RequestInit) => {
+      typists.push(new Headers(init?.headers).get('X-CMS-User'));
+      return new Promise<Response>((resolve) => waiting.push(resolve));
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  pageOwner.open('u1');
+  let settled = false;
+  const done = () => {
+    settled = true;
+  };
+  api('/entries', { method: 'POST', body: '{}' }).then(done, done);
+  await leaveAfterSignOut(async () => {}, () => {});
+  pageOwner.open('u2');
+  waiting.splice(0).forEach((resolve) => resolve(Response.json({ data: { title: 'Secret plans' } })));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(settled).toBe(false);
+  const next = api('/entries', { method: 'POST', body: '{}' });
+  waiting.splice(0).forEach((resolve) => resolve(Response.json({ data: { title: 'Mine' } })));
+  expect(await next).toEqual({ data: { title: 'Mine' } });
+  expect(typists).toEqual(['u1', 'u2']);
+  pageOwner.leave();
 });

@@ -255,3 +255,21 @@ export const sessionState = {
     set({ ended: false, signedOut: false, page: state.page + 1, savesStopped: false });
   },
 };
+
+// Who the page in this tab was opened for, as X-CMS-User names them (see
+// typistOf). Another tab can change the session under an open page, so this
+// changes only when the page itself ends or starts over. Each page has an
+// object of its own: a write that finds another one when its answer arrives
+// belongs to a page that is gone.
+export type PageOwner = { readonly typist: string | undefined };
+let owner: PageOwner = { typist: undefined };
+
+export const pageOwner = {
+  get: (): PageOwner => owner,
+  open(typist: string) {
+    if (owner.typist !== typist) owner = { typist };
+  },
+  leave() {
+    owner = { typist: undefined };
+  },
+};

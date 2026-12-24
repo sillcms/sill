@@ -12,6 +12,7 @@ import {
   ViewAsSchema,
   type ViewAsValues,
 } from './impersonation';
+import { pageOwner } from './session-expiry';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { Field, FormAlert, Textarea } from './ui/Field';
@@ -35,6 +36,8 @@ export function ViewAsDialog({ user, onDone }: { user: { id: string; name: strin
     onSuccess: async () => {
       // Every cached answer was made with the administrator's permissions.
       queryClient.clear();
+      // So a write before SessionWatch notices the change is not named as the old user's.
+      pageOwner.leave();
       await navigate({ to: '/' });
     },
     onError: (err) => applyServerErrors(err, setError, viewAsFields),
