@@ -2,17 +2,23 @@ package backups
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/storage"
 )
 
 // opsLockKey names the session advisory lock a backup, drill or restore holds
@@ -91,9 +97,9 @@ func (l opsLock) watch(ctx context.Context) (watched context.Context, stop func(
 }
 
 // nameLostLock returns err with the lost operations lock as its reason when
-// that is what ended ctx, a context from watch.
+// that is what caused err or ended ctx, a context from watch.
 func nameLostLock(ctx context.Context, kind string, err error) error {
-	if lost := context.Cause(ctx); err != nil && errors.Is(lost, errLockLost) {
+	if lost := context.Cause(ctx); err != nil && (errors.Is(lost, errLockLost) || errors.Is(err, errLockLost)) {
 		return stageError{"the " + kind + " stopped because it lost its lock on the database", errors.Join(lost, err)}
 	}
 	return err
@@ -102,7 +108,8 @@ func nameLostLock(ctx context.Context, kind string, err error) error {
 // lockOps waits for the operations lock and then finishes an interrupted
 // restore, which would otherwise keep the site stopped for as long as the job
 // that asks for the lock runs. The order matters: the restore can be
-// interrupted while this waits. The job does not start when that fails.
+// interrupted while this waits. The job does not start when the lock is lost
+// meanwhile.
 func (s *Store) lockOps(ctx context.Context) (opsLock, error) {
 	conn, err := db.LockSession(ctx, s.pool, opsLockKey)
 	if err != nil {
@@ -155,7 +162,8 @@ func (s *Store) Fenced(ctx context.Context) (bool, error) {
 
 // fence stops writes before a restore: the API refuses them while the run is
 // fenced, every other River queue is paused, and fence then waits until no
-// job on those queues runs and no transaction older than the fence is open.
+// job on those queues runs and no transaction older than the fence is open. It
+// returns errLockLost for a run that recovery has marked failed.
 func (s *Store) fence(ctx context.Context, id uuid.UUID) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, serverMembershipLockKey); err != nil {
@@ -174,7 +182,11 @@ func (s *Store) fence(ctx context.Context, id uuid.UUID) error {
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE restore_drills SET fenced = true, paused_queues = $2 WHERE id = $1`, id, names)
+		tag, err := tx.Exec(ctx, `UPDATE restore_drills SET fenced = true, paused_queues = $2
+			WHERE id = $1 AND status = 'running'`, id, names)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = errLockLost
+		}
 		return err
 	})
 	if err != nil {
@@ -226,47 +238,71 @@ func (s *Store) fence(ctx context.Context, id uuid.UUID) error {
 // site: it resumes the queues it paused, lifts the fence and puts maintenance
 // mode back.
 //
-// The transaction that lifts the fence runs on the session that holds the
-// operations lock, so a run that lost its lock cannot lift one. Once the
-// restore may have replaced the database, the same transaction signs everyone
-// out, so the fence stays up until that has worked. Each step can run again,
-// so a failure part way leaves the rest for Recover.
+// All of it is one transaction on the session that holds the operations lock,
+// so a run that lost its lock changes nothing. Once the restore may have
+// replaced the database, the same transaction signs everyone out, so the fence
+// stays up until that has worked. A failure leaves everything for Recover.
 func (s *Store) liftFence(ctx context.Context, lock opsLock, id uuid.UUID) error {
 	// Another server can still run a restore that lost its lock. The caller has
 	// the lock and its own replaceDatabase, if any, has ended.
 	if err := endRestoreSessions(ctx, lock.conn, restoreSession); err != nil {
 		return err
 	}
-	var maintenanceBefore *bool
-	err := pgx.BeginFunc(ctx, lock.conn, func(tx pgx.Tx) error {
-		// The backup's sessions are in the table. auth refuses sessions under
-		// the same condition, so none of them works before it is deleted.
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE EXISTS (SELECT 1 FROM restore_drills
-			WHERE id = $1 AND fenced AND pre_restore_backup IS NOT NULL)`, id); err != nil {
+	return pgx.BeginFunc(ctx, lock.conn, func(tx pgx.Tx) error {
+		// The session has no lock limit of its own, and ending the wait with ctx
+		// would end the session.
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '10s'`); err != nil {
 			return err
 		}
+		var signOut bool
 		var paused []string
-		if err := tx.QueryRow(ctx, `SELECT paused_queues, maintenance_before FROM restore_drills WHERE id = $1 FOR UPDATE`, id).
-			Scan(&paused, &maintenanceBefore); err != nil {
+		var maintenanceBefore *bool
+		if err := tx.QueryRow(ctx, `SELECT fenced AND pre_restore_backup IS NOT NULL, paused_queues, maintenance_before
+			FROM restore_drills WHERE id = $1 FOR UPDATE`, id).Scan(&signOut, &paused, &maintenanceBefore); err != nil {
 			return err
 		}
-		for _, name := range paused {
-			// River deletes the row of a queue no server works on any more.
-			if err := s.jobs.QueueResumeTx(ctx, tx, name, nil); err != nil && !errors.Is(err, rivertype.ErrNotFound) {
+		if signOut {
+			// The backup's sessions are in the table. auth refuses sessions under
+			// the same condition, so none of them works before it is deleted.
+			if _, err := tx.Exec(ctx, signOutSQL); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `UPDATE restore_drills SET fenced = false, paused_queues = '{}' WHERE id = $1`, id)
+		// Another restore that is unfinished keeps the site stopped and puts it
+		// back later. The older of the two knows the site from before both. It can
+		// have stopped before it raised a fence, so it gets this one's.
+		handedOver, err := tx.Exec(ctx, `UPDATE restore_drills o SET fenced = o.fenced OR r.fenced,
+				paused_queues = o.paused_queues || r.paused_queues,
+				maintenance_before = CASE WHEN r.created_at < o.created_at
+					THEN coalesce(r.maintenance_before, o.maintenance_before)
+					ELSE coalesce(o.maintenance_before, r.maintenance_before) END
+			FROM restore_drills r WHERE r.id = $1 AND o.id = (SELECT id FROM restore_drills
+				WHERE id <> $1 AND (`+unfinishedRestore+`) ORDER BY created_at LIMIT 1)`, id)
+		if err != nil {
+			return err
+		}
+		if handedOver.RowsAffected() > 0 {
+			// The setting can be the restored backup's.
+			if err := s.cfg.Maintenance.SetMaintenanceTx(ctx, tx, true); err != nil {
+				return err
+			}
+		} else {
+			for _, name := range paused {
+				// River deletes the row of a queue no server works on any more.
+				if err := s.jobs.QueueResumeTx(ctx, tx, name, nil); err != nil && !errors.Is(err, rivertype.ErrNotFound) {
+					return err
+				}
+			}
+			if maintenanceBefore != nil {
+				if err := s.cfg.Maintenance.SetMaintenanceTx(ctx, tx, *maintenanceBefore); err != nil {
+					return err
+				}
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE restore_drills SET fenced = false, paused_queues = '{}', maintenance_before = NULL
+			WHERE id = $1`, id)
 		return err
 	})
-	if err != nil || maintenanceBefore == nil {
-		return err
-	}
-	if _, err := s.cfg.Maintenance.SetMaintenance(ctx, *maintenanceBefore); err != nil {
-		return err
-	}
-	_, err = s.pool.Exec(ctx, `UPDATE restore_drills SET maintenance_before = NULL WHERE id = $1`, id)
-	return err
 }
 
 // unfinishedRestore matches a run whose liftFence has not completed.
@@ -306,7 +342,8 @@ func (s *Store) recoverUnfinished(ctx context.Context) error {
 // Recover cleans up after runs whose server stopped mid-run, and finishes a
 // restore whose liftFence failed. It changes nothing while any backup, drill or
 // restore holds the operations lock, or while this server still runs a restore;
-// otherwise every run still marked running was abandoned.
+// otherwise every run still marked running was abandoned. A restore it cannot
+// finish, or a leftover it cannot delete, is logged, not returned.
 func (s *Store) Recover(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, recoverTimeout)
 	defer cancel()
@@ -327,15 +364,62 @@ func (s *Store) Recover(ctx context.Context) error {
 	if !locked {
 		return s.reportWaiting(ctx)
 	}
-	return s.finishAbandoned(ctx, opsLock{conn: conn})
+	if err := s.finishAbandoned(ctx, opsLock{conn: conn}); err != nil {
+		return err
+	}
+	deleteUnfinishedDumps(ctx, s.cfg.Dir)
+	return dropScratchDatabases(ctx, conn)
 }
 
-// finishAbandoned lifts the fence of every unfinished restore and marks every
-// run still marked running as failed. The caller holds lock and has not marked
-// its own run as running yet. Everything runs on the lock's session: a caller that lost the lock must not
-// touch the run of the job that has it now.
+// finishAbandoned marks every run still marked running as failed and lifts the
+// fence of every unfinished restore. One whose fence cannot be lifted keeps the
+// site stopped, but nothing else waits for it. The caller holds lock and has not
+// marked its own run as running yet. Everything runs on the lock's session: a
+// caller that lost the lock must not touch the run of the job that has it now.
 func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
-	rows, err := lock.conn.Query(ctx, `SELECT id FROM restore_drills WHERE `+unfinishedRestore)
+	// A restore that still replaces the database holds its run's row.
+	if err := endRestoreSessions(ctx, lock.conn, restoreSession); err != nil {
+		return err
+	}
+	// Marked before the fence comes down: a restore that lost its lock and is
+	// still stopping can raise it only while its run is marked running.
+	if err := pgx.BeginFunc(ctx, lock.conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE restore_drills
+			SET status = 'failed', result = 'failed', error = 'the job stopped before it finished', finished_at = now()
+			WHERE status = 'running'`); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `UPDATE backups
+			SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now()
+			WHERE status = 'running' RETURNING id`)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			f, err := s.driver.Open(ctx, backupKey(id))
+			if errors.Is(err, storage.ErrNotFound) {
+				continue
+			}
+			if err == nil {
+				_ = f.Close()
+			}
+			// A stored file is complete, and in a recovered or copied database it
+			// can be a good backup of the site this one was taken from. It stays as
+			// long as any other, also when it could not be opened.
+			if _, err := tx.Exec(ctx, `UPDATE backups SET file_key = $2, expires_at = now() + make_interval(secs => $3)
+				WHERE id = $1`, id, backupKey(id), s.cfg.Retention.Seconds()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	rows, err := lock.conn.Query(ctx, `SELECT id FROM restore_drills WHERE `+unfinishedRestore+` ORDER BY created_at`)
 	if err != nil {
 		return err
 	}
@@ -345,20 +429,121 @@ func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
 	}
 	for _, id := range ids {
 		if err := s.liftFence(ctx, lock, id); err != nil {
-			return err
+			if lock.conn.Conn().IsClosed() {
+				return err
+			}
+			logFenceNotLifted(ctx, id, err)
 		}
 	}
-	return pgx.BeginFunc(ctx, lock.conn, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE restore_drills
-			SET status = 'failed', result = 'failed', error = 'the job stopped before it finished', finished_at = now()
-			WHERE status = 'running'`); err != nil {
+	return nil
+}
+
+func logFenceNotLifted(ctx context.Context, id uuid.UUID, err error) {
+	slog.ErrorContext(ctx, "restore fence not lifted", "event", "backups.unfence_failed", "run_id", id, "err", err)
+}
+
+// scratchDatabase names the database drill id restores into.
+func scratchDatabase(id uuid.UUID) string { return "cms_drill_" + hex.EncodeToString(id[:8]) }
+
+// scratchMark is the SQL for the comment on every database that this site's
+// drills create. The record is on the database, not on the drill's row, because
+// a row can be lost while the database stays. Another site on the same server
+// has another oid.
+const scratchMark = `'Sill restore drill of database ' || (SELECT oid FROM pg_database WHERE datname = current_database())`
+
+// createScratchDatabase creates a drill's database with scratchMark on it.
+// CREATE DATABASE cannot be part of a transaction. Sent as one batch, the server
+// runs both statements even if this process dies in between.
+func (s *Store) createScratchDatabase(ctx context.Context, name string) error {
+	return s.pool.AcquireFunc(ctx, func(conn *pgxpool.Conn) error {
+		var mark string
+		if err := conn.QueryRow(ctx, `SELECT `+scratchMark).Scan(&mark); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE backups
-			SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now()
-			WHERE status = 'running'`)
+		database := pgx.Identifier{name}.Sanitize()
+		var batch pgconn.Batch
+		batch.ExecParams(`CREATE DATABASE `+database, nil, nil, nil, nil)
+		// COMMENT takes no parameters; mark is fixed text and a number.
+		batch.ExecParams(`COMMENT ON DATABASE `+database+` IS '`+mark+`'`, nil, nil, nil, nil)
+		_, err := conn.Conn().PgConn().ExecBatch(ctx, &batch).ReadAll()
 		return err
 	})
+}
+
+// dropScratchDatabases drops the databases that this site's drills created and
+// left behind, when their server stopped or the drop failed. conn holds the
+// operations lock, so no drill is running. Without FORCE, a database that is
+// still in use stays until the next recovery.
+func dropScratchDatabases(ctx context.Context, conn *pgxpool.Conn) error {
+	rows, err := conn.Query(ctx, `SELECT datname FROM pg_database
+		WHERE starts_with(datname, 'cms_drill_') AND shobj_description(oid, 'pg_database') = `+scratchMark)
+	if err != nil {
+		return err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if _, err := conn.Exec(ctx, `DROP DATABASE IF EXISTS `+pgx.Identifier{name}.Sanitize()); err != nil {
+			logScratchNotDropped(ctx, name, err)
+		}
+	}
+	return nil
+}
+
+func logScratchNotDropped(ctx context.Context, name string, err error) {
+	slog.ErrorContext(ctx, "drop drill database failed", "event", "backups.drill_drop_failed", "database", name, "err", err)
+}
+
+// unfinishedDump is the os.CreateTemp pattern for a dump outside the backup
+// storage. deleteUnfinishedDumps deletes by this name, so it is one that nobody
+// gives a file of their own.
+const unfinishedDump = ".sill-unfinished-*.dump"
+
+var (
+	unfinishedDumpName = regexp.MustCompile(`^\.sill-unfinished-[0-9]+\.dump$`)
+	// storage.Local writes a file under such a name until it is complete.
+	unfinishedUploadName = regexp.MustCompile(`^\.upload-[0-9]+$`)
+)
+
+// deleteUnfinishedDumps deletes the copies of the database that a killed server
+// left in the temporary directory and in backupDir. The caller holds the
+// operations lock. A job that lost it can still be writing, so files younger
+// than any job can run stay.
+func deleteUnfinishedDumps(ctx context.Context, backupDir string) {
+	// Both can be the same directory.
+	for _, left := range []struct {
+		dir  string
+		name *regexp.Regexp
+	}{
+		{os.TempDir(), unfinishedDumpName},
+		{filepath.Dir(filepath.Join(backupDir, backupKey(uuid.Nil))), unfinishedUploadName},
+	} {
+		files, err := os.ReadDir(left.dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			logDumpNotDeleted(ctx, left.dir, err)
+		}
+		for _, f := range files {
+			if !left.name.MatchString(f.Name()) {
+				continue
+			}
+			info, err := f.Info()
+			if err == nil && (!info.Mode().IsRegular() || time.Since(info.ModTime()) < abandonedAfter) {
+				continue
+			}
+			if err == nil {
+				err = os.Remove(filepath.Join(left.dir, f.Name()))
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				logDumpNotDeleted(ctx, left.dir, err)
+			}
+		}
+	}
+}
+
+func logDumpNotDeleted(ctx context.Context, dir string, err error) {
+	slog.ErrorContext(ctx, "delete unfinished dump failed", "event", "backups.unfinished_dump_delete_failed", "dir", dir, "err", err)
 }
 
 // endRestoreSessions ends the sessions of replaceDatabase whose application

@@ -141,7 +141,8 @@ func loseLock(t *testing.T, s *Store, pool *pgxpool.Pool, recovered, noticed boo
 			if _, err := pool.Exec(t.Context(), `SELECT pg_advisory_xact_lock($1)`, opsLockKey); err != nil {
 				t.Error(err)
 			}
-			if err := s.Recover(t.Context()); err != nil {
+			// Another server recovers, with the storage that no test interrupts.
+			if err := NewStore(pool, s.jobs, s.cfg.Media, s.cfg).Recover(t.Context()); err != nil {
 				t.Error(err)
 			}
 		}
