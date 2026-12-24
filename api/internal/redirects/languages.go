@@ -198,19 +198,44 @@ func checkMovesLoopFree(ctx context.Context, tx pgx.Tx, moves []addressMove) err
 	return nil
 }
 
-func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, after []Language, newHomes map[string]string, m *model.Model) ([]addressMove, error) {
-	published := map[[2]string]int64{}
-	rows, err := tx.Query(ctx, `SELECT type, lang, count(*)::bigint FROM entries
-		WHERE status = 'published' AND lang = ANY($1) GROUP BY type, lang`, changed)
+// listedCounts returns how many entries the list of each type and language in
+// codes shows, keyed by type and language. Where the type falls back, that
+// includes the default language's entries without a published translation, as
+// content.Store.PublishedCounts and shownIn in web/src/lib/fallback.ts count
+// them.
+func listedCounts(ctx context.Context, tx pgx.Tx, codes []string, langs []Language) (map[[2]string]int64, error) {
+	defaultLang := ""
+	for _, l := range langs {
+		if l.IsDefault {
+			defaultLang = l.Code
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT e.type, l.code, count(*)::bigint
+		FROM unnest($1::text[]) AS l(code)
+		JOIN entries e ON e.status = 'published' AND (e.lang = l.code OR (e.lang = $2 AND l.code <> $2
+			AND EXISTS (SELECT 1 FROM site_settings s
+				WHERE CASE e.type WHEN 'post' THEN s.post_language_fallback WHEN 'page' THEN s.page_language_fallback END = 'default')
+			AND NOT EXISTS (SELECT 1 FROM entries t
+				WHERE t.translation_group = e.translation_group AND t.lang = l.code AND t.status = 'published')))
+		GROUP BY e.type, l.code`, codes, defaultLang)
 	if err != nil {
 		return nil, err
 	}
+	out := map[[2]string]int64{}
 	var typ, lang string
 	var count int64
-	if _, err := pgx.ForEachRow(rows, []any{&typ, &lang, &count}, func() error {
-		published[[2]string{typ, lang}] = count
+	_, err = pgx.ForEachRow(rows, []any{&typ, &lang, &count}, func() error {
+		out[[2]string{typ, lang}] = count
 		return nil
-	}); err != nil {
+	})
+	return out, err
+}
+
+func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, after []Language, newHomes map[string]string, m *model.Model) ([]addressMove, error) {
+	// Counted with the languages after the move, so no redirect points at a
+	// list page the move leaves empty.
+	listed, err := listedCounts(ctx, tx, changed, after)
+	if err != nil {
 		return nil, err
 	}
 	moves := []addressMove{}
@@ -222,12 +247,12 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 		moves = append(moves, withMirror(addressMove{from: from, to: to})...)
 		for _, t := range m.Manifest().Types {
 			if list := EntryListPathForModel(t.Key, code, before, m); list != "" {
-				moves = append(moves, archiveMoves(list, EntryListPathForModel(t.Key, code, after, m), published[[2]string{t.Key, code}], nil)...)
+				moves = append(moves, archiveMoves(list, EntryListPathForModel(t.Key, code, after, m), listed[[2]string{t.Key, code}], nil)...)
 			}
 		}
 	}
 
-	rows, err = tx.Query(ctx, `SELECT id, type, slug, lang FROM entries
+	rows, err := tx.Query(ctx, `SELECT id, type, slug, lang FROM entries
 		WHERE status = 'published' AND lang = ANY($1) AND NOT (type = 'page' AND slug = 'home')`, changed)
 	if err != nil {
 		return nil, err
@@ -253,6 +278,7 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 		return nil, err
 	}
 	var t TermRef
+	var count int64
 	if _, err := pgx.ForEachRow(rows, []any{&id, &t.Taxonomy, &t.Slug, &t.Lang, &count}, func() error {
 		termID := id
 		moves = append(moves, archiveMoves(TermPath(t, before), TermPath(t, after), count, &termID)...)

@@ -66,7 +66,7 @@ func agentPreviewHandler(d Deps) fiber.Handler {
 }
 
 // previewPath returns the public path to fetch. It comes only from the
-// entry's stored type, slug and language, or the fixed /llms.txt.
+// entry's stored type, slug, language and place as homepage, or the fixed /llms.txt.
 func previewPath(ctx context.Context, pool *pgxpool.Pool, kind, entry, lang string) (string, error) {
 	switch kind {
 	case previewJSONLD, previewMarkdown:
@@ -98,7 +98,8 @@ func previewPath(ctx context.Context, pool *pgxpool.Pool, kind, entry, lang stri
 	}
 	var ref redirects.EntryRef
 	var status string
-	err = pool.QueryRow(ctx, `SELECT type, slug, lang, status FROM entries WHERE id = $1`, id).Scan(&ref.Type, &ref.Slug, &ref.Lang, &status)
+	err = pool.QueryRow(ctx, `SELECT type, slug, lang, status, `+redirects.IsHomepage+` FROM entries WHERE id = $1`, id).
+		Scan(&ref.Type, &ref.Slug, &ref.Lang, &status, &ref.Homepage)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", fiber.NewError(fiber.StatusNotFound, "entry not found")
 	}

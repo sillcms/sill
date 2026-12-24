@@ -14,7 +14,8 @@ test("shared site path cases match the web path rules", () => {
   expect(PAGE_SIZE).toBe(cases.page_size);
   for (const c of cases.entries) {
     const type = c.type === "post" ? "post" : "page";
-    expect(entryPath({ type, slug: c.slug, lang: c.lang }, langs, undefined)).toBe(c.path);
+    const settings = c.homepage ? { languages: { [c.lang]: { home: { type, slug: c.slug } } } } : undefined;
+    expect(entryPath({ type, slug: c.slug, lang: c.lang }, langs, settings)).toBe(c.path);
   }
   for (const c of cases.terms) expect(termPath(c, langs)).toBe(c.path);
   for (const c of cases.homes) expect(homePath(c.lang, langs)).toBe(c.path);

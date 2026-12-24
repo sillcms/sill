@@ -12,6 +12,7 @@ type pathCase struct {
 	Type     string `json:"type"`
 	Slug     string `json:"slug"`
 	Lang     string `json:"lang"`
+	Homepage bool   `json:"homepage"`
 	Taxonomy string `json:"taxonomy"`
 	Base     string `json:"base"`
 	Page     int    `json:"page"`
@@ -52,7 +53,7 @@ func TestSitePathsMatchWebCases(t *testing.T) {
 		}
 	}
 	for _, c := range cases.Entries {
-		check("EntryPath", c, EntryPath(EntryRef{Type: c.Type, Slug: c.Slug, Lang: c.Lang}, langs), c.Path)
+		check("EntryPath", c, EntryPath(EntryRef{Type: c.Type, Slug: c.Slug, Lang: c.Lang, Homepage: c.Homepage}, langs), c.Path)
 	}
 	for _, c := range cases.Terms {
 		check("TermPath", c, TermPath(TermRef{Taxonomy: c.Taxonomy, Slug: c.Slug, Lang: c.Lang}, langs), c.Path)

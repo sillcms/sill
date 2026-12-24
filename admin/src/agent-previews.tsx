@@ -90,7 +90,10 @@ export function AgentPreviews({
                 // address waits for it rather than showing a path without one.
                 let path = 'Loading address…';
                 if (languages.isError) path = 'Address unavailable';
-                else if (languages.data) path = searchResultPath(site.data?.site_url, entryPublicPath(e, languages.data));
+                else if (languages.data) {
+                  const homepage = settings.languages[e.lang]?.home_entry_id === e.id;
+                  path = searchResultPath(site.data?.site_url, entryPublicPath(e, languages.data, homepage));
+                }
                 return (
                   <>
                     <span className="ui-label" id="ag-serp-label">Search result</span>

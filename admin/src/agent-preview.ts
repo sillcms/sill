@@ -82,10 +82,11 @@ export function socialCard(entry: Entry, settings: Pick<SiteSettings, 'languages
 // The path the public site serves an entry at, as web/src/lib/cms.ts entryPath
 // and the API's redirects.EntryPath build it: language prefix (not for the
 // default language), "blog/" for a post, a trailing slash, "/" for the home page.
-export function entryPublicPath(entry: Pick<Entry, 'type' | 'slug' | 'lang'>, languages: readonly AdminLanguage[]): string {
+// homepage is true for the entry the settings choose as its language's homepage.
+export function entryPublicPath(entry: Pick<Entry, 'type' | 'slug' | 'lang'>, languages: readonly AdminLanguage[], homepage = false): string {
   const lang = languages.find((l) => l.code === entry.lang);
   const prefix = lang && !lang.is_default && lang.url_prefix ? `${lang.url_prefix}/` : '';
-  if (entry.type === 'page' && entry.slug === 'home') return `/${prefix}`;
+  if (homepage || (entry.type === 'page' && entry.slug === 'home')) return `/${prefix}`;
   if (entry.type === 'post') return `/${prefix}blog/${entry.slug}/`;
   return `/${prefix}${entry.slug}/`;
 }

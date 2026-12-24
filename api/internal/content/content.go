@@ -100,6 +100,9 @@ type Entry struct {
 	// ShareImageVersion is the Cover.Version of the uploaded file seo.og_image
 	// names. Only the public reads set it; it is empty for any other address.
 	ShareImageVersion string `json:"-"`
+	// WasHomepage is set only on the entry Delete removed: the settings chose
+	// it as homepage, which the delete itself clears there.
+	WasHomepage bool `json:"-"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
 	// edits waiting in its working draft. Live holds the published fields the
 	// draft replaces. DraftPublishAt, DraftNeedsReview and
@@ -974,7 +977,10 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 		if err := checkDeleteTx(ctx, tx, id, u); err != nil {
 			return Entry{}, err
 		}
-		return ScanEntry(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+EntryCols, id))
+		var home bool
+		e, err := scanEntry(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+EntryCols+`, `+redirects.IsHomepage, id), &home)
+		e.WasHomepage = home
+		return e, err
 	})
 	return err
 }

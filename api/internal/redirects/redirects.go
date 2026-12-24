@@ -101,7 +101,14 @@ type EntryRef struct {
 	Type string
 	Slug string
 	Lang string
+	// Homepage marks the entry its language's settings choose as homepage,
+	// which is served at the language root. Its own address redirects there.
+	Homepage bool
 }
+
+// IsHomepage is an SQL condition on the entries row in scope that gives
+// EntryRef.Homepage.
+const IsHomepage = `EXISTS (SELECT 1 FROM site_language_settings WHERE home_entry_id = entries.id)`
 
 // Language is the part of a language that determines its public URL prefix.
 type Language struct {
@@ -147,6 +154,9 @@ func EntryPathForModel(e EntryRef, langs []Language, m *model.Model) string {
 	path := t.EntryPath(e.Slug)
 	if path == "" {
 		return ""
+	}
+	if e.Homepage {
+		return "/" + prefix
 	}
 	return "/" + prefix + strings.TrimPrefix(path, "/")
 }

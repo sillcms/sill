@@ -20,6 +20,7 @@ import (
 	"gocms/api/internal/model"
 	"gocms/api/internal/publicapi"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
 	"gocms/api/openapi"
 )
@@ -224,11 +225,13 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			}
 			return err
 		}
-		pathLangs := redirectLanguages(langs)
+		urls, err := newEntryURLs(c.Context(), d, langs, site)
+		if err != nil {
+			return err
+		}
 		data := make([]publicSearchHit, 0, len(hits))
 		for _, hit := range hits {
-			path := redirects.EntryPathForModel(redirects.EntryRef{Type: hit.Type, Slug: hit.Slug, Lang: lang}, pathLangs, publicContentModel(d))
-			data = append(data, publicSearchHit{SearchHit: hit, URL: absolutePublicURL(site, path)})
+			data = append(data, publicSearchHit{SearchHit: hit, URL: urls.of(hit.Type, lang, hit.Slug)})
 		}
 		return c.JSON(fiber.Map{"data": data})
 	})
@@ -255,7 +258,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs); err != nil {
 			return err
 		}
-		data := makePublicEntry(localized[0], translations, termList, langs, site, publicContentModel(d), d.Store.PublicFields(localized[0]))
+		urls, err := newEntryURLs(c.Context(), d, langs, site)
+		if err != nil {
+			return err
+		}
+		data := makePublicEntry(localized[0], translations, termList, urls, d.Store.PublicFields(localized[0]))
 		return sendData(c, fiber.StatusOK, data)
 	})
 	get(publicapi.TermsRoute, func(c fiber.Ctx) error {
@@ -495,14 +502,18 @@ func activeLanguage(langs []content.Language, code string) bool {
 	return false
 }
 
-// publicFallback reads the language fallback rules from the settings snapshot
-// in memory, so honoring them costs public entry reads no query. Deps without
-// a snapshot, as in tools and tests, apply no fallback.
-func publicFallback(ctx context.Context, d Deps, langs []content.Language) (content.Fallback, error) {
+// settingsSnapshot returns the settings snapshot in memory, so following the
+// language fallback rules and the homepages costs public entry reads no query.
+// Deps without a snapshot, as in tools and tests, have neither.
+func settingsSnapshot(ctx context.Context, d Deps) (settings.Public, error) {
 	if d.SettingsCache == nil {
-		return content.Fallback{}, nil
+		return settings.Public{}, nil
 	}
-	s, err := d.SettingsCache.Public(ctx)
+	return d.SettingsCache.Public(ctx)
+}
+
+func publicFallback(ctx context.Context, d Deps, langs []content.Language) (content.Fallback, error) {
+	s, err := settingsSnapshot(ctx, d)
 	if err != nil {
 		return content.Fallback{}, err
 	}
@@ -512,6 +523,24 @@ func publicFallback(ctx context.Context, d Deps, langs []content.Language) (cont
 		}
 	}
 	return content.Fallback{}, nil
+}
+
+// entryURLs builds the absolute addresses of published entries.
+type entryURLs struct {
+	site     *url.URL
+	langs    []redirects.Language
+	model    *model.Model
+	settings settings.Public
+}
+
+func newEntryURLs(ctx context.Context, d Deps, langs []content.Language, site *url.URL) (entryURLs, error) {
+	s, err := settingsSnapshot(ctx, d)
+	return entryURLs{site: site, langs: redirectLanguages(langs), model: publicContentModel(d), settings: s}, err
+}
+
+func (u entryURLs) of(typ, lang, slug string) string {
+	ref := redirects.EntryRef{Type: typ, Slug: slug, Lang: lang, Homepage: u.settings.IsHomepage(typ, lang, slug)}
+	return absolutePublicURL(u.site, redirects.EntryPathForModel(ref, u.langs, u.model))
 }
 
 func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs []content.Language, site *url.URL) ([]publicEntry, error) {
@@ -531,10 +560,14 @@ func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs [
 	if err != nil {
 		return nil, err
 	}
+	urls, err := newEntryURLs(ctx, d, langs, site)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]publicEntry, 0, len(entries))
 	for _, entry := range entries {
 		entry.Cover = covers[entry.ID]
-		out = append(out, makePublicEntry(entry, translations[entry.ID], termLists[entry.ID], langs, site, publicContentModel(d), d.Store.PublicFields(entry)))
+		out = append(out, makePublicEntry(entry, translations[entry.ID], termLists[entry.ID], urls, d.Store.PublicFields(entry)))
 	}
 	return out, nil
 }
@@ -547,13 +580,12 @@ func redirectLanguages(langs []content.Language) []redirects.Language {
 	return out
 }
 
-func makePublicEntry(entry content.Entry, translations []content.Translation, termList []terms.Summary, langs []content.Language, site *url.URL, pathModel *model.Model, fields json.RawMessage) publicEntry {
-	pathLangs := redirectLanguages(langs)
-	entryURL := absolutePublicURL(site, redirects.EntryPathForModel(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang}, pathLangs, pathModel))
+func makePublicEntry(entry content.Entry, translations []content.Translation, termList []terms.Summary, urls entryURLs, fields json.RawMessage) publicEntry {
 	publicTranslations := make([]publicTranslation, 0, len(translations))
 	for _, translation := range translations {
-		path := redirects.EntryPathForModel(redirects.EntryRef{Type: entry.Type, Slug: translation.Slug, Lang: translation.Lang}, pathLangs, pathModel)
-		publicTranslations = append(publicTranslations, publicTranslation{Lang: translation.Lang, Slug: translation.Slug, URL: absolutePublicURL(site, path)})
+		publicTranslations = append(publicTranslations, publicTranslation{
+			Lang: translation.Lang, Slug: translation.Slug, URL: urls.of(entry.Type, translation.Lang, translation.Slug),
+		})
 	}
 	if termList == nil {
 		termList = []terms.Summary{}
@@ -561,7 +593,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 	var cover *content.Cover
 	if entry.Cover != nil {
 		c := *entry.Cover
-		c.URL = absolutePublicURL(site, c.URL)
+		c.URL = absolutePublicURL(urls.site, c.URL)
 		cover = &c
 	}
 	return publicEntry{
@@ -570,11 +602,11 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		Lang:             entry.Lang,
 		Slug:             entry.Slug,
 		TranslationGroup: entry.TranslationGroup,
-		URL:              entryURL,
+		URL:              urls.of(entry.Type, entry.Lang, entry.Slug),
 		Title:            entry.Title,
-		Body:             publicBody(entry.Body, site),
+		Body:             publicBody(entry.Body, urls.site),
 		Fields:           fields,
-		SEO:              absoluteSEOImage(entry.SEO, site),
+		SEO:              absoluteSEOImage(entry.SEO, urls.site),
 		Excerpt:          entry.Excerpt,
 		Cover:            cover,
 		PublishedAt:      entry.PublishedAt,
