@@ -135,6 +135,8 @@ type Config struct {
 	BotAuthKey     *botauth.Key
 	BotVerifier    *botauth.Verifier
 	MeterProvider  metric.MeterProvider
+	// Hits, when set, counts how the cache answered each request.
+	Hits *HitCounter
 	// SiteBehavior is read on every page request, so it must not query the
 	// database.
 	SiteBehavior func(context.Context) (SiteBehavior, error)
@@ -284,7 +286,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if cfg.NotFound != nil {
 		notFound = newNotFoundBudget(cfg.NotFound, now)
 	}
-	metrics, err := newFrontDoorMetrics(cfg.MeterProvider)
+	metrics, err := newFrontDoorMetrics(cfg.MeterProvider, cfg.Hits)
 	if err != nil {
 		return nil, err
 	}
@@ -752,6 +754,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		_ = d.cache.Delete(requestContext(c), cacheKey)
 	}
 	if resp.status == http.StatusNotFound && found {
+		logging.SetCacheStatus(c, "bypass")
 		return d.serveFallbackRedirect(c, rule, path)
 	}
 	if resp.status == http.StatusNotFound && d.notFound != nil {
@@ -774,6 +777,11 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
 		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
+	}
+	// A stylesheet or a page that is not found is never stored, so it could not
+	// have been a hit. A failed render was a page the cache did not have.
+	if resp.status < 500 {
+		logging.SetCacheStatus(c, "bypass")
 	}
 	d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 	return writeOriginResponse(c, resp, method == http.MethodHead)
@@ -1299,7 +1307,7 @@ func (d *frontDoor) fetchNegotiated(c fiber.Ctx, method, path, upstreamPath stri
 }
 
 func (d *frontDoor) fetchPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {
-	if d.metrics == nil {
+	if d.metrics == nil || d.metrics.renderDuration == nil {
 		return d.fetchPathFrom(d.origin, c, method, requestPath, false)
 	}
 	start := time.Now()

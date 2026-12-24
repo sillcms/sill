@@ -1675,6 +1675,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/cache/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Page cache hit rate, this period against the one before
+         * @description Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read.
+         */
+        get: operations["getCacheStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/cache/clear": {
         parameters: {
             query?: never;
@@ -6759,6 +6779,23 @@ export interface components {
             /** Format: email */
             email: string;
         };
+        CacheStats: {
+            /** @description Length of each period in hours */
+            hours: number;
+            current: components["schemas"]["CacheHitPeriod"];
+            previous: components["schemas"]["CacheHitPeriod"];
+            /**
+             * @description `off` with PAGE_CACHE=off. `static` in static mode, where built files answer visitors instead of the page cache.
+             * @enum {string}
+             */
+            page_cache: "on" | "off" | "static";
+        };
+        CacheHitPeriod: {
+            hits: number;
+            misses: number;
+            /** @description Hits divided by hits and misses, 0 to 1, or null when there were none */
+            hit_rate: number | null;
+        };
         CacheStatus: {
             /**
              * Format: date-time
@@ -10766,6 +10803,37 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getCacheStats: {
+        parameters: {
+            query?: {
+                /** @description Length of each period in hours, 1 to 336. 24 when neither parameter is sent. */
+                hours?: number;
+                /** @description Length of each period in days, 1 to 14. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CacheStats"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

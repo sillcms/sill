@@ -28,6 +28,7 @@ import (
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/releases"
 	"gocms/api/internal/settings"
+	"gocms/api/internal/sitecache"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 	"gocms/api/internal/webhooks"
@@ -82,6 +83,7 @@ func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps
 		Analytics:    analytics.NewStore(pool),
 		SiteSettings: settingsStore,
 		SignedBots:   botauth.NewSeenStore(pool),
+		CacheHits:    sitecache.NewHitCounter(pool),
 	}
 	for _, opt := range opts {
 		opt(&deps)

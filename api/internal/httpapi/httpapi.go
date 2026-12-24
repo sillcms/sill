@@ -36,6 +36,7 @@ import (
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/releases"
 	"gocms/api/internal/settings"
+	"gocms/api/internal/sitecache"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
 	"gocms/api/openapi"
@@ -127,6 +128,8 @@ type Deps struct {
 	ReadinessLocal bool
 	// SignedBots is the record the front door writes its verified bots to.
 	SignedBots *botauth.SeenStore
+	// CacheHits reads the page cache counts that every front door writes.
+	CacheHits *sitecache.HitCounter
 	// ContentModel is the checked model from the types package.
 	ContentModel *model.Model
 }

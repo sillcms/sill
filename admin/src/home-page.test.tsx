@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { type Profile, sessionQuery } from './api';
-import { homeKeys, type MyAssignments } from './home';
+import { type CacheStats, homeKeys, type MyAssignments } from './home';
 import { Route as HomeRoute } from './routes/_app/index';
 import { ContentLanguage } from './shell/Shell';
 
@@ -51,7 +51,9 @@ function assignments(): MyAssignments {
   };
 }
 
-async function renderHome(role: Profile['role'], waiting?: MyAssignments): Promise<string> {
+const noRequests = { hits: 0, misses: 0, hit_rate: null };
+
+async function renderHome(role: Profile['role'], waiting?: MyAssignments, cache?: Partial<CacheStats>): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile(role));
   client.setQueryData(homeKeys.setup(), { items: [], complete: true, dismissed: false });
@@ -68,6 +70,7 @@ async function renderHome(role: Profile['role'], waiting?: MyAssignments): Promi
     by_agent: { 'Claude bot': 5 },
   });
   client.setQueryData(homeKeys.metrics(), { days: 7, total: { current: 0, previous: 0 }, languages: [] });
+  client.setQueryData(homeKeys.cacheStats(), { hours: 168, current: noRequests, previous: noRequests, page_cache: 'on', ...cache });
   client.setQueryData(homeKeys.health(), { checks: [] });
   const component = HomeRoute.options.component;
   if (!component) throw new Error('the home route has no component');
@@ -132,4 +135,28 @@ test('a list at the 20-entry cap shows 20+ instead of a total', async () => {
   const html = await renderHome('editor', data);
   expect(html).toContain('20+');
   expect(html).not.toContain('>21<');
+});
+
+test('Metrics shows the page cache hit rate of both weeks and what a CDN hides', async () => {
+  const html = await renderHome('author', undefined, {
+    current: { hits: 183, misses: 17, hit_rate: 0.915 },
+    previous: { hits: 1, misses: 1, hit_rate: 0.5 },
+  });
+  expect(html).toContain('Page cache hit rate');
+  expect(html).toContain('>92%<');
+  expect(html).toContain('50% in the previous 7 days');
+  expect(html).toContain('pages the CDN answers itself never reach Sill');
+  expect(await renderHome('author', undefined, { current: { hits: 0, misses: 3, hit_rate: 0 } })).toContain(
+    'No page requests in the previous 7 days',
+  );
+});
+
+test('without a hit rate, Metrics says why there is none', async () => {
+  const fresh = await renderHome('author');
+  expect(fresh).toContain('No page requests reached Sill in the last 7 days.');
+  expect(fresh).toContain('pages the CDN answers itself never reach Sill');
+  expect(await renderHome('author', undefined, { page_cache: 'static' })).toContain('this site does not use the page cache');
+  const off = await renderHome('author', undefined, { page_cache: 'off', current: { hits: 0, misses: 9, hit_rate: 0 } });
+  expect(off).toContain('The page cache is turned off on the server.');
+  expect(off).not.toContain('0%');
 });

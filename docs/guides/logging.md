@@ -31,7 +31,7 @@ door each write one record per request, skipping `/healthz` and `/readyz`. Field
 | `duration_ms` | Handler time in milliseconds |
 | `bytes` | Response body size in bytes |
 | `request_id` | Correlation id, also returned in the `X-Request-Id` response header |
-| `cache` | Front door only: `hit`, `miss`, `stale`, or `bypass` for requests that are never cached (static mode, media, redirects, non-GET) |
+| `cache` | Front door only: `hit`, `miss`, `stale`, or `bypass` for requests that are never cached (static mode, media and other files, redirects, pages not found, non-GET) |
 | `client_ip` | Client IP |
 | `user_agent` | User-Agent header |
 

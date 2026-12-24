@@ -7,6 +7,7 @@ export type PipelineCounts = components['schemas']['PipelineCounts'];
 export type MyAssignments = components['schemas']['MyAssignments'];
 export type SetupChecklist = components['schemas']['SetupChecklist'];
 export type PublishingSummary = components['schemas']['PublishingSummary'];
+export type CacheStats = components['schemas']['CacheStats'];
 export type HealthReport = components['schemas']['HealthReport'];
 export type DeployLiveState = components['schemas']['DeployLiveState'];
 export type DeployRun = components['schemas']['Deploy'];
@@ -17,6 +18,7 @@ export const homeKeys = {
   assignments: () => [...homeKeys.all, 'assignments'] as const,
   week: (lang: string | undefined) => [...homeKeys.all, 'week', { lang }] as const,
   metrics: () => [...homeKeys.all, 'metrics'] as const,
+  cacheStats: () => [...homeKeys.all, 'cache-stats'] as const,
   health: () => [...homeKeys.all, 'health'] as const,
   setup: () => [...homeKeys.all, 'setup'] as const,
   live: () => [...homeKeys.all, 'live'] as const,
@@ -50,6 +52,11 @@ export const publishWindowQuery = (lang: string | undefined) =>
 export const publishingSummaryQuery = queryOptions({
   queryKey: homeKeys.metrics(),
   queryFn: async ({ signal }) => (await api<{ data: PublishingSummary }>('/metrics/summary?days=7', { signal })).data,
+});
+
+export const cacheStatsQuery = queryOptions({
+  queryKey: homeKeys.cacheStats(),
+  queryFn: async ({ signal }) => (await api<{ data: CacheStats }>('/cache/stats?days=7', { signal })).data,
 });
 
 export const healthReportQuery = queryOptions({
