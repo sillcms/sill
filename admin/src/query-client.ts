@@ -47,10 +47,13 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
 
   // A screen that swaps itself for an error message would unmount a form with
   // unsaved text while the sign-in dialog is open, so a 401 leaves an answer
-  // already on screen as it is; signing in again refetches it.
+  // already on screen as it is; signing in again refetches it. A 403 is
+  // different: what the query read before may be closed to this person now,
+  // and no later failure may bring it back.
   function onQueryError(error: Error, query: Query<unknown, unknown, unknown>) {
     recheckSession(error, query);
     if (query.queryHash === hashKey(sessionQuery.queryKey) || query.state.data === undefined) return;
+    if (error instanceof ApiError && error.status === 403) query.setState({ data: undefined, dataUpdatedAt: 0 });
     if (error instanceof ApiError && error.status === 401) query.setState({ status: 'success', error: null });
   }
 

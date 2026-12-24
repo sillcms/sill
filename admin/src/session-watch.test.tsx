@@ -318,6 +318,26 @@ test('the answer to a write that arrives after another user signed in reaches no
   expect(document.body.textContent).not.toContain('Secret plans');
 });
 
+test('the answer to a write from a replaced impersonation reaches nobody', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1', 'imp1');
+  const letGo = hold();
+  let settled = false;
+  void api<{ data: { id: string } }>('/entries/e1/status', { method: 'POST', body: '{}' })
+    .then(({ data }) => client.setQueryData(['entries', 'detail', data.id], data))
+    .finally(() => {
+      settled = true;
+    });
+  answer = () => Response.json({ data: profile('u1', t0 + 90 * minute, 'imp2') });
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u1', impersonationId: 'imp2' });
+  await second();
+  await second();
+  await letGo({ data: { id: 'e1', title: 'Secret plans' } });
+  await second();
+  expect(settled).toBe(false);
+  expect(client.getQueryData<object>(['entries', 'detail', 'e1'])).toBeUndefined();
+});
+
 test('a tag change the last user left unfinished does not hold back the next one', async () => {
   recordExpiry(iso(t0 + 60 * minute));
   const client = await mount('u1');
