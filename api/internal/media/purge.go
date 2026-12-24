@@ -23,6 +23,7 @@ type JobInserter interface {
 // PurgeDeletedArgs is the cleanup a media delete leaves after its row is gone:
 // the object to remove and the cached copies to drop once it is. The delete
 // queues it in its own transaction, so the key and version outlive the request.
+// A failed replace of the file queues it again (settleReplace).
 type PurgeDeletedArgs struct {
 	ID      uuid.UUID `json:"id"`
 	Key     string    `json:"key"`
@@ -31,8 +32,9 @@ type PurgeDeletedArgs struct {
 
 func (PurgeDeletedArgs) Kind() string { return "purge_deleted_media" }
 
-// PurgeQueue holds the object deletes and their sweep. It is separate from the
-// default queue so that a storage outage never holds up email.
+// PurgeQueue holds the object deletes, their sweep and the cleanup of pending
+// files. It is separate from the default and deploy queues so that a storage outage
+// never holds up email or a publish.
 const PurgeQueue = "media_purge"
 
 func (PurgeDeletedArgs) InsertOpts() river.InsertOpts {

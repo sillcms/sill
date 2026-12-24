@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { type Profile, sessionQuery } from '../api';
 import { type ContentField, contentModelQuery } from '../content-model';
 import { type Entry, linkedEntryQuery } from '../entries';
-import { mediaDetailQuery } from '../media';
+import { chosenMediaQuery, mediaKeys } from '../media';
 import { siteQuery } from '../nav';
 import { profileFor } from '../test-capabilities';
 import { EVENT_FIELDS, EVENT_MODEL, field } from '../test-content-model';
@@ -79,9 +79,9 @@ const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve
 type Stored = NonNullable<Entry['fields']>;
 
 // The rows in a form of their own, with what a save would send.
-type Options = { fields?: ContentField[]; readOnly?: boolean; role?: Profile['role']; siteLoaded?: boolean; seed?: (client: QueryClient) => void };
-async function mount(stored: Stored = {}, { fields = EVENT_FIELDS, readOnly = false, role = 'editor', siteLoaded = true, seed }: Options = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+type Options = { fields?: ContentField[]; readOnly?: boolean; role?: Profile['role']; siteLoaded?: boolean; seed?: (client: QueryClient) => void; client?: QueryClient };
+const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function mount(stored: Stored = {}, { fields = EVENT_FIELDS, readOnly = false, role = 'editor', siteLoaded = true, seed, client = newClient() }: Options = {}) {
   seed?.(client);
   client.setQueryData(sessionQuery.queryKey, profileFor(role));
   const loadSite = () => client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', languages: [] });
@@ -538,7 +538,7 @@ const readBefore = (client: QueryClient) => {
   for (const [name, title] of [['gone', 'Farewell'], ['shut', 'Closed'], ['down', 'Kept']] as const) {
     client.setQueryData(linkedEntryQuery(uid(name)).queryKey, { title, status: 'draft', lang: 'en' });
   }
-  client.setQueryData<unknown>(mediaDetailQuery('m0').queryKey, image('m0'));
+  client.setQueryData<unknown>(chosenMediaQuery('m0').queryKey, image('m0'));
 };
 
 test('an entry deleted or closed to the reader since it was last read shows no title', async () => {
@@ -587,7 +587,7 @@ test('the links of every field are read in one request, 50 at most, and a new on
 });
 
 test('a file closed to the reader since it was last read shows neither its name nor its picture', async () => {
-  const seed = (client: QueryClient) => client.setQueryData<unknown>(mediaDetailQuery('m7').queryKey, image('m7'));
+  const seed = (client: QueryClient) => client.setQueryData<unknown>(chosenMediaQuery('m7').queryKey, image('m7'));
   const page = await mount({ poster: 'm7' }, { seed });
   try {
     expect(row('poster').textContent).toContain("File you can't see");
@@ -680,6 +680,45 @@ test('text left in a field that became a reference or a file reads as missing an
     expect(row('poster').textContent).toContain('File not found');
     await click(q('#field-host [aria-label="Remove Missing"]'));
     expect(page.changed()).toEqual({ host: null });
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a deleted file stays "not found" when a later read fails, also in a field opened after that', async () => {
+  const server = globalThis.fetch;
+  let status = 200;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      status !== 200 && String(input).endsWith('/media/m5') ? Response.json({ detail: 'no' }, { status }) : server(input, init),
+    { preconnect: realFetch.preconnect },
+  );
+  const client = newClient();
+  const readAgain = async (answer: number) => {
+    status = answer;
+    await act(async () => client.refetchQueries({ queryKey: mediaKeys.detail('m5') }));
+    await settle();
+  };
+  const expectMissing = () => {
+    expect(row('poster').textContent).toContain('File not found');
+    expect(row('poster').textContent).not.toContain('m5.png');
+    expect(row('poster').querySelector('img')).toBeNull();
+  };
+  let page = await mount({ poster: 'm5' }, { client });
+  try {
+    expect(row('poster').textContent).toContain('m5.png');
+    await readAgain(500);
+    expect(row('poster').textContent).toContain('m5.png');
+    await readAgain(404);
+    expectMissing();
+    await readAgain(500);
+    expectMissing();
+    await page.unmount();
+    document.body.innerHTML = '';
+    page = await mount({ poster: 'm5' }, { client });
+    expectMissing();
+    await readAgain(200);
+    expect(row('poster').textContent).toContain('m5.png');
   } finally {
     await page.unmount();
   }
