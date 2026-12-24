@@ -42,7 +42,7 @@ const onUnknown = (type: string) => console.warn(`[cms] no renderer for block "$
     </figure>
   )}
   {isPost && (published || categories.length > 0) && (
-    <p class="tt5-content tt5-byline">
+    <p class="tt5-content tt5-byline" data-pagefind-ignore={isStaticOutput ? "" : undefined}>
       {published && <time datetime={entry.published_at}>{dateFormat.format(published)}</time>}
       {categories.length > 0 && (
         <span>

@@ -1,7 +1,9 @@
 ---
 import type { ContentModel, Language, SearchResult, SiteSettings } from "../lib/cms";
 import { searchFormTool, searchQueryParam } from "../lib/agent-forms";
+import { isStaticOutput } from "../lib/mode";
 import { entryPath, searchPath } from "../lib/paths";
+import StaticSearch from "./StaticSearch.astro";
 import "./search-results.css";
 
 interface Props {
@@ -17,7 +19,7 @@ const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 const hits = result?.ok ? result.hits : [];
 const refused = result?.ok === false && result.reason === "invalid";
 ---
-<section class="search-page" lang="en">
+<section class="search-page" lang="en" data-static-search={isStaticOutput ? "" : undefined}>
   <header class="page-heading">
     <p class="eyebrow">Search</p>
     <h1>Search</h1>
@@ -29,7 +31,23 @@ const refused = result?.ok === false && result.reason === "invalid";
     </label>
     <button type="submit">Search</button>
   </form>
-  {!query ? (
+  {isStaticOutput ? (
+    <StaticSearch lang={lang} textClass="muted" listClass="post-list">
+      <Fragment slot="prompt">Enter search terms to find published pages and posts.</Fragment>
+      <Fragment slot="none">No results for “<span lang={lang} data-search-query></span>”.</Fragment>
+      <li class="post-card">
+        <a class="post-card-link">
+          <div class="post-card-layout">
+            <div class="post-card-text">
+              <h2 data-hit-title></h2>
+              <p data-hit-excerpt></p>
+            </div>
+            <time data-hit-date="medium"></time>
+          </div>
+        </a>
+      </li>
+    </StaticSearch>
+  ) : !query ? (
     <p class="muted">Enter search terms to find published pages and posts.</p>
   ) : !result ? null : result.ok ? (
     hits.length === 0 ? (

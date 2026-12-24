@@ -40,4 +40,6 @@ Add or change a theme in its own `web/src/themes/<key>/` folder and preserve the
 
 `web/src/lib/mode.ts` treats only `OUTPUT=static` as static output. The catch-all route's `getStaticPaths()` fetches languages and all published entries, emits each entry path plus each language's blog index, and passes the fetched data as props. Sitemap and redirect routes also have static-output branches.
 
+Search is the one page that differs. In server mode the search template renders the API's results; in a static export it renders `web/src/components/StaticSearch.astro`, whose script searches a Pagefind index in the browser. `web/src/lib/search-index.ts` writes that index after the pages are built, from the pages that carry the `sill:search` meta tag. Of each page it reads only the element with `data-pagefind-body`: a theme's `Layout` puts that attribute on its `<main>` in static mode. Mark text that is not the entry's own, such as a byline, with `data-pagefind-ignore` in static mode. See [Search in static mode](../../../docs/guides/hosting.md#search-in-static-mode).
+
 Keep server and static output semantically equivalent. A new dynamic route needs an explicit static enumeration strategy or a documented reason that the export mode cannot include it. The `webhook` publisher can trigger a host's build; normal server mode purges cached pages without rebuilding the site.

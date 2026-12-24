@@ -36,7 +36,7 @@ const headerLinks = navLinks(headerMenu, [
 const searchNavLink = { label: "Search", href: searchPath(lang, langs), newTab: false, children: [], lang: "en" };
 const hasNavHref = (links: NavLink[], href: string): boolean =>
   links.some((link) => link.href === href || hasNavHref(link.children, href));
-if (!isStaticOutput && !hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
+if (!hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
 const footerLinks = navLinks(footerMenu, []);
 ---
 <!doctype html>
@@ -89,7 +89,7 @@ const footerLinks = navLinks(footerMenu, []);
         </div>
       </div>
     </header>
-    <main id="content" tabindex="-1"><slot /></main>
+    <main id="content" tabindex="-1" data-pagefind-body={isStaticOutput ? "" : undefined}><slot /></main>
     <footer class="business-footer">
       <div class="business-footer-inner">
         <div class="business-footer-brand">

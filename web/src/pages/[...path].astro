@@ -1,6 +1,6 @@
 ---
-// Static mode builds one page per published entry, per-language blog index and
-// per-term archive.
+// Static mode builds one page per published entry, per-language blog index,
+// per-term archive and per-language search page.
 // Server mode uses the same route as a per-request renderer: the path is
 // resolved locally, then the exact published entry (or post list) is fetched
 // through the CMS public API.
@@ -14,6 +14,7 @@ import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib
 import { isStaticOutput } from "../lib/mode";
 import { entryListPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
+import { isSearchable } from "../lib/searchable";
 import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo, taxonomyEyebrow } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageExists, pageNeighbours, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
@@ -53,7 +54,13 @@ export const getStaticPaths = (async () => {
         resolution: { kind: "term", taxonomy: archive.term.taxonomy, lang: archive.term.lang, slug: archive.term.slug, page },
       },
     }));
-  return [...entryRoutes, ...archiveRoutes, ...termRoutes];
+  const searchRoutes = langs.map(({ code }) => ({
+    params: { path: strip(searchPath(code, langs)) },
+    props: { langs, all, settings, model, resolution: { kind: "search", lang: code } },
+  }));
+  // As in server mode, a page whose slug is "search" gives way to the search page.
+  const searchPaths = new Set<string | undefined>(searchRoutes.map(({ params }) => params.path));
+  return [...searchRoutes, ...[...entryRoutes, ...archiveRoutes, ...termRoutes].filter(({ params }) => !searchPaths.has(params.path))];
 }) satisfies GetStaticPaths;
 
 const staticProps = Astro.props as Partial<StaticProps>;
@@ -226,6 +233,8 @@ const ArchiveTemplate = archive
   : theme.List;
 const TypeArchiveTemplate = resolution.kind === "archive" ? componentFor<ListProps>({ kind: "archive", type: resolution.type }, theme.List) : theme.List;
 const SearchTemplate = resolution.kind === "search" ? componentFor<SearchProps>({ kind: "search" }, theme.Search) : theme.Search;
+// Marks the page for the search index. An entry another language borrows is found under its own address only.
+const inSearchIndex = isStaticOutput && entry !== undefined && resolution.kind === "entry" && entry.lang === resolution.lang && isSearchable(entry, settings, model);
 const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, theme.NotFound);
 ---
 {missing ? (
@@ -233,6 +242,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
 ) : entry ? (
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <Seo slot="head" entry={entry} langs={langs} settings={settings} model={model} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
+    {inSearchIndex && <meta slot="head" name="sill:search" content={entry.title} data-pagefind-meta={entry.published_at ? `title[content], published:${entry.published_at}` : "title[content]"} />}
     <EntryTemplate entry={entry} langs={langs} settings={settings} model={model} typeDef={entryType} />
   </ThemeLayout>
 ) : archive ? (
@@ -261,7 +271,9 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
 ) : resolution.kind === "search" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <title slot="head" lang="en">Search</title>
-    {searchQuery && <meta slot="head" name="robots" content="noindex" />}
+    {/* A static export has one file for every query, so that file counts as a results page. */}
+    {(isStaticOutput || searchQuery) && <meta slot="head" name="robots" content="noindex" />}
+    {isStaticOutput && <link slot="head" rel="canonical" href={absolute(searchPath(resolution.lang, langs))} />}
     <SearchTemplate lang={resolution.lang} langs={langs} settings={settings} model={model} query={searchQuery} result={searchResult} />
   </ThemeLayout>
 ) : resolution.kind === "archive" ? (

@@ -77,7 +77,7 @@ const hasDetails = displayFields(entry, typeDef, entry.lang).length > 0 || entry
 ) : (
   <article class="business-article">
     <header class="business-article-header">
-      {published && <time datetime={entry.published_at}>{dateFormat.format(published)}</time>}
+      {published && <time datetime={entry.published_at} data-pagefind-ignore={isStaticOutput ? "" : undefined}>{dateFormat.format(published)}</time>}
       <h1>{entry.title}</h1>
     </header>
     {heroSrc && (
