@@ -298,11 +298,13 @@ func (s *Store) RevokeAllTokens(ctx context.Context, userID uuid.UUID) error {
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.Exec(ctx, `WITH api AS (DELETE FROM api_tokens WHERE user_id = $1),
-			codes AS (DELETE FROM oauth_authorization_codes WHERE user_id = $1),
-			access AS (DELETE FROM oauth_access_tokens WHERE user_id = $1)
-			DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, userID)
-		return err
+		// In the order of CleanupWorker, which takes no lock on the user.
+		for _, table := range []string{"oauth_authorization_codes", "oauth_access_tokens", "oauth_refresh_tokens", "api_tokens"} {
+			if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
