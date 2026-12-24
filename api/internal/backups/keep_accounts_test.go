@@ -473,6 +473,40 @@ func TestRestoreErrorLeavesOutPasswordHashes(t *testing.T) {
 	}
 }
 
+// PostgreSQL quotes the row it was loading in the error's context.
+func TestErrorWhileATableLoadsLeavesOutTheRow(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db, logs := site{t, pool}, captureLogs(t)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DROP TABLE IF EXISTS test_loaded, test_stop_loading; DROP FUNCTION IF EXISTS test_loads()`); err != nil {
+			t.Error(err)
+		}
+	})
+	db.exec(`CREATE FUNCTION test_loads() RETURNS boolean LANGUAGE plpgsql AS $$
+		BEGIN
+			IF current_database() LIKE 'cms_drill_%' OR to_regclass('public.test_stop_loading') IS NOT NULL THEN
+				RAISE EXCEPTION 'loading stopped';
+			END IF;
+			RETURN true;
+		END $$`)
+	db.exec(`CREATE TABLE test_loaded (v text CHECK (public.test_loads()))`)
+	db.exec(`INSERT INTO test_loaded VALUES ('secret row')`)
+	admin := db.user("administrator")
+	backupID := backUp(t, s, pool)
+	db.exec(`CREATE TABLE test_stop_loading ()`)
+	restore := uuid.New()
+	db.exec(`INSERT INTO restore_drills (id, kind, backup_id, created_by) VALUES ($1, 'restore', $2, $3)`, restore, backupID, admin)
+	for name, run := range map[string]uuid.UUID{"restore": restore, "drill": queueDrillRow(t, pool, backupID)} {
+		err := workRun(t.Context(), s, run)
+		if err == nil || !strings.Contains(err.Error(), "loading stopped") {
+			t.Fatalf("%s: err = %v, want the error that stopped it", name, err)
+		}
+		if strings.Contains(err.Error()+logs.String(), "secret row") {
+			t.Errorf("the %s's error or log holds the row it was loading:\n%v\n%s", name, err, logs)
+		}
+	}
+}
+
 func TestRestoreNeverLeavesTheSiteWithoutAnAdministrator(t *testing.T) {
 	editor := auth.RoleEditor
 	for _, tc := range []struct {

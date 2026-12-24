@@ -27,6 +27,8 @@ func pgEnv(pool *pgxpool.Pool, database string) []string {
 		"PGUSER="+cc.User,
 		"PGPASSWORD="+cc.Password,
 		"PGDATABASE="+database,
+		// withoutRows looks for labels in English.
+		"LC_ALL=C",
 	)
 	if u, err := url.Parse(pool.Config().ConnString()); err == nil {
 		q := u.Query()
@@ -58,10 +60,31 @@ type toolError struct {
 }
 
 func newToolError(tool string, err error, stderr string) *toolError {
+	stderr = withoutRows(stderr)
 	if len(stderr) > 2000 {
 		stderr = stderr[:2000]
 	}
 	return &toolError{tool: tool, err: err, stderr: strings.TrimSpace(stderr)}
+}
+
+// messagePart matches the start of a message, or of a labeled part of one, in
+// the output of the tools.
+var messagePart = regexp.MustCompile(`^(?:psql|pg_dump|pg_restore|PANIC|FATAL|ERROR|WARNING|NOTICE|HINT|DETAIL|CONTEXT):`)
+
+// withoutRows leaves out the DETAIL and CONTEXT parts of a tool's messages.
+// PostgreSQL quotes table rows in them, and a row can hold a password hash.
+func withoutRows(stderr string) string {
+	var b strings.Builder
+	quotesRow := false
+	for line := range strings.Lines(stderr) {
+		if part := messagePart.FindString(line); part != "" {
+			quotesRow = part == "DETAIL:" || part == "CONTEXT:"
+		}
+		if !quotesRow {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
 
 func (e *toolError) Error() string { return e.tool + ": " + e.err.Error() + ": " + e.stderr }
