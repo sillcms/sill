@@ -1599,7 +1599,8 @@ func TestEntriesImportBundleStopsWhenItLosesItsLock(t *testing.T) {
 	hook := &putHook{Driver: driver, before: func() {
 		var ended bool
 		if err := pool.QueryRow(t.Context(), `SELECT pg_terminate_backend(pid, 5000) FROM pg_locks
-			WHERE locktype = 'advisory' AND objid = ($1::bigint & 4294967295)::oid
+			WHERE locktype = 'advisory' AND granted AND objsubid = 1
+				AND (classid::bigint << 32) | objid::bigint = $1
 				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
 			bundleImportLockKey).Scan(&ended); err != nil || !ended {
 			t.Fatalf("end the session that holds the lock: ended %v, error %v", ended, err)
