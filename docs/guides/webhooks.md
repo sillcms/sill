@@ -51,7 +51,7 @@ X-CMS-Timestamp-Signature: sha256=...
 
 The body never contains the entry's content: fetch the entry from the public API if you need it.
 `url` is the entry's public URL built from `SITE_URL`; for `entry.unpublished` and `entry.deleted` it
-is where the entry used to be. `timestamp` is when the change was made. `X-CMS-Delivery` is the
+is where the entry used to be. It is empty for an entry whose content type has no pages. `timestamp` is when the change was made. `X-CMS-Delivery` is the
 same on every retry of one delivery, so receivers can ignore duplicates.
 
 ## Verifying a delivery

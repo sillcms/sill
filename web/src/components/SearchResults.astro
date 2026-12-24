@@ -1,5 +1,5 @@
 ---
-import type { Language, SearchResult, SiteSettings } from "../lib/cms";
+import type { ContentModel, Language, SearchResult, SiteSettings } from "../lib/cms";
 import { searchFormTool, searchQueryParam } from "../lib/agent-forms";
 import { entryPath, searchPath } from "../lib/paths";
 import "./search-results.css";
@@ -8,10 +8,11 @@ interface Props {
   lang: string;
   langs: Language[];
   settings: SiteSettings;
+  model: ContentModel;
   query: string;
   result?: SearchResult | undefined;
 }
-const { lang, langs, settings, query, result } = Astro.props;
+const { lang, langs, settings, model, query, result } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 const hits = result?.ok ? result.hits : [];
 const refused = result?.ok === false && result.reason === "invalid";
@@ -37,7 +38,7 @@ const refused = result?.ok === false && result.reason === "invalid";
       <ol class="post-list" lang={lang}>
         {hits.map((hit) => (
           <li class="post-card">
-            <a class="post-card-link" href={entryPath({ type: hit.type, slug: hit.slug, lang }, langs, settings)}>
+            <a class="post-card-link" href={entryPath({ type: hit.type, slug: hit.slug, lang }, langs, settings, model)}>
               <div class="post-card-layout">
                 <div class="post-card-text">
                   <h2>{hit.title}</h2>

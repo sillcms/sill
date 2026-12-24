@@ -1,19 +1,20 @@
 import { jsonLdOn } from "./agentswitches";
-import type { Entry, Language, SiteSettings } from "./cms";
-import { blogPath, entryPath, homePath } from "./paths";
+import type { ContentModel, Entry, Language, SiteSettings } from "./cms";
+import { entryListPath, entryPath, homePath } from "./paths";
 import { faqPageJsonLd } from "./sections";
 
 export type JsonLdOptions = {
   entry: Entry;
   langs: Language[];
   settings?: SiteSettings;
+  model?: ContentModel | undefined;
   site: string | URL;
   canonical: string;
   siteName: string;
   logoUrl?: string | undefined;
 };
 
-export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName, logoUrl }: JsonLdOptions) {
+export function jsonLdGraph({ entry, langs, settings, model, site, canonical, siteName, logoUrl }: JsonLdOptions) {
   const withOrganization = jsonLdOn(settings, "organization");
   const home = new URL(homePath(entry.lang, langs), site).href;
   const organization = {
@@ -44,16 +45,13 @@ export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName,
     ...(entry.published_at ? { datePublished: entry.published_at } : {}),
     ...(entry.updated_at ? { dateModified: entry.updated_at } : {}),
   };
-  const trail = entry.type === "post"
-    ? [
-        { name: "Home", item: home },
-        { name: "Blog", item: new URL(blogPath(entry.lang, langs), site).href },
-        { name: entry.title, item: canonical },
-      ]
-    : [
-        { name: "Home", item: home },
-        ...(entryPath(entry, langs, settings) === homePath(entry.lang, langs) ? [] : [{ name: entry.title, item: canonical }]),
-      ];
+  const typeDef = model?.types.find((type) => type.key === entry.type);
+  const listPath = entryListPath(entry.type, entry.lang, langs, model);
+  const trail = [{ name: "Home", item: home }];
+  if (entryPath(entry, langs, settings, model) !== homePath(entry.lang, langs)) {
+    if (listPath) trail.push({ name: entry.type === "post" ? "Blog" : typeDef?.label ?? entry.type, item: new URL(listPath, site).href });
+    trail.push({ name: entry.title, item: canonical });
+  }
   const breadcrumbs = {
     "@type": "BreadcrumbList",
     "@id": `${canonical}#breadcrumb`,

@@ -14,6 +14,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/model"
 	"gocms/api/internal/testdb"
 )
 
@@ -103,6 +104,64 @@ func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
 	}
 	if !hasTag(notify.Calls()[1], "redirects") {
 		t.Fatalf("update tags %#v missing redirects after the entry moved", notify.Calls()[1])
+	}
+}
+
+func testPathModel(t *testing.T) *model.Model {
+	t.Helper()
+	declare := func(key, pattern string) model.Type {
+		return model.Type{
+			Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box",
+			URLPattern: pattern, ListColumns: []string{"title"},
+		}
+	}
+	m, err := model.New(declare("post", "/blog/{slug}"), declare("page", "/{slug}"), declare("event", "/events/{slug}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestPublishedCustomTypeSlugUpdateCreatesRedirectAtURLPattern(t *testing.T) {
+	pool := testPool(t)
+	notify := &testdb.Notifier{}
+	contentStore := NewStore(pool, notify).WithModel(testPathModel(t))
+	oldSlug := "old-event-" + token()
+	newSlug := "new-event-" + token()
+
+	entry, err := createAs(t, contentStore, pool, Input{Type: "event", Slug: oldSlug, Lang: "en", Title: "Event redirect test"})
+	if err != nil {
+		t.Fatalf("create entry: %v", err)
+	}
+	entry, err = contentStore.SetStatus(context.Background(), entry.ID, "published")
+	if err != nil {
+		t.Fatalf("publish entry: %v", err)
+	}
+	if _, err := contentStore.updateLive(context.Background(), entry.ID, Input{
+		Type: "event", Slug: newSlug, Lang: "en", Title: "Event redirect test",
+	}, nil); err != nil {
+		t.Fatalf("update entry: %v", err)
+	}
+
+	var target string
+	var status int
+	err = pool.QueryRow(context.Background(), `SELECT target, status FROM redirects WHERE source_path = $1`,
+		"/events/"+oldSlug+"/").Scan(&target, &status)
+	if err != nil {
+		t.Fatalf("automatic redirect missing: %v", err)
+	}
+	if target != "/events/"+newSlug+"/" || status != 301 {
+		t.Fatalf("automatic redirect = target %q status %d, want /events/%s/ 301", target, status, newSlug)
+	}
+}
+
+func TestCreateRefusesAContentTypeListPath(t *testing.T) {
+	pool := testPool(t)
+	contentStore := NewStore(pool, &testdb.Notifier{}).WithModel(testPathModel(t))
+	_, err := createAs(t, contentStore, pool, Input{Type: "page", Slug: "events", Lang: "en", Title: "Events"})
+	var ve ValidationError
+	if !errors.As(err, &ve) || ve.Field != "slug" {
+		t.Fatalf("create at the event list path error = %#v, want a slug ValidationError", err)
 	}
 }
 

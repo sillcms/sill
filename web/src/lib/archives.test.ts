@@ -1,9 +1,10 @@
 // The Go side of this contract is TestArchiveCollisionsMatchWebCases in
 // api/internal/importer/archive_contract_test.go.
 import { expect, test } from "bun:test";
+import { modelWithTalk } from "../../test/content-model";
 import cases from "../../test/site-paths.json";
 import { firstPageLines } from "../pages/_redirects";
-import { staticBlogPages, staticTermPages, type ListedTerm } from "./archives";
+import { staticTermPages, staticTypeArchivePages, type ListedTerm } from "./archives";
 import type { Language, SiteSettings } from "./cms";
 import { shownIn, type ListedEntry } from "./fallback";
 import { pageExists } from "./pagination";
@@ -24,13 +25,13 @@ const advice = "archive addresses changed: update the cases in web/test/site-pat
 
 // A new resolution kind or taxonomy fails the type check here. Mark whether it
 // is an archive, and give an archive its cases in web/test/site-paths.json.
-const isArchive = { blog: true, term: true, entry: false, search: false, redirect: false, "not-found": false } satisfies Record<PathResolution["kind"], boolean>;
+const isArchive = { archive: true, term: true, entry: false, search: false, redirect: false, "not-found": false } satisfies Record<PathResolution["kind"], boolean>;
 const taxonomies = { category: true, tag: true } satisfies Record<TermResolution["taxonomy"], true>;
 
 function serverAnswer(path: string, settings: SiteSettings): string {
   const resolution = resolveRequestPath(path, langs, settings);
   if (resolution.kind === "redirect") return "first-page";
-  if (resolution.kind === "blog") return pageExists(resolution.page, shownIn(posts, "post", resolution.lang, langs, settings).length) ? "list" : "missing";
+  if (resolution.kind === "archive") return pageExists(resolution.page, shownIn(posts, resolution.type, resolution.lang, langs, settings).length) ? "list" : "missing";
   if (resolution.kind === "term") {
     const term = terms.find((t) => t.taxonomy === resolution.taxonomy && t.lang === resolution.lang && t.slug === resolution.slug);
     return term && pageExists(resolution.page, term.count ?? 0) ? "list" : "missing";
@@ -47,7 +48,7 @@ for (const fallback of [true, false]) {
   });
 
   test(`a static build writes the shared archive cases and no others, language fallback ${fallback ? "on" : "off"}`, () => {
-    const lists = [...staticBlogPages(posts, langs, settings), ...staticTermPages(terms, langs)].map(({ path }) => path);
+    const lists = [...staticTypeArchivePages(posts, langs, settings), ...staticTermPages(terms, langs)].map(({ path }) => path);
     const aliases = firstPageLines(langs, terms).map((line) => line.split(" ")[0]);
     const listed = (answer: string) => [...new Set(contract.cases.filter((c) => want(c) === answer).map((c) => c.path.replace(/\/?$/, "/")))];
     expect(lists.sort(), advice).toEqual(listed("list").sort());
@@ -63,6 +64,13 @@ test("every archive kind and taxonomy has a listed case", () => {
   for (const taxonomy of Object.keys(taxonomies)) {
     expect(resolved.some((r) => r.kind === "term" && r.taxonomy === taxonomy), `no case for ${taxonomy}: ${advice}`).toBe(true);
   }
+});
+
+test("a static build writes list pages for every type that has pages, and none for a type without", () => {
+  const listed = (type: string, count: number): ListedEntry[] => Array.from({ length: count }, (_, i) => ({ type, lang: "en", translation_group: `${type}-${i}` }));
+  const english = langs.filter((lang) => lang.code === "en");
+  const pages = staticTypeArchivePages([...listed("event", 11), ...listed("talk", 11)], english, undefined, modelWithTalk());
+  expect(pages.map(({ path }) => path)).toEqual(["/blog/", "/events/", "/events/page/2/"]);
 });
 
 test("a first-page redirect goes to the archive's first page with a 301", () => {

@@ -29,6 +29,7 @@ import (
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/testdb"
 )
@@ -294,6 +295,44 @@ func hmacHex(secret string, parts ...string) string {
 		mac.Write([]byte(p))
 	}
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestDeliveryHasNoURLForATypeWithoutPages(t *testing.T) {
+	pool := testdb.Open(t)
+	createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", content.EventPublished)
+	declare := func(key, pattern string) model.Type {
+		return model.Type{Key: key, Label: key + "s", Singular: key, Plural: key + "s", Icon: "mic", URLPattern: pattern, ListColumns: []string{"title"}}
+	}
+	m, err := model.New(declare("speaker", ""), declare("event", "/events/{slug}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifier := NewNotifier(insertOnlyClient(t, pool), "https://site.example.test/").WithModel(m)
+	entries := content.NewStore(pool, noopPublic{}).WithEntryEvents(notifier).WithModel(m)
+	author := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	for typ, slug := range map[string]string{"speaker": "ada", "event": "keynote"} {
+		entry, err := entries.Create(t.Context(), content.Input{Type: typ, Slug: slug, Lang: "en", Title: slug}, author)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entries.SetStatus(t.Context(), entry.ID, "published"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := deliveries(t, pool)
+	if len(got) != 2 {
+		t.Fatalf("queued %d deliveries, want 2", len(got))
+	}
+	urls := map[string]any{}
+	for _, delivery := range got {
+		urls[delivery.Payload["type"].(string)] = delivery.Payload["url"]
+	}
+	if url := urls["speaker"]; url != "" {
+		t.Errorf("url of an entry without a page = %q, want none", url)
+	}
+	if url := urls["event"]; url != "https://site.example.test/events/keynote/" {
+		t.Errorf("url of a declared type with pages = %q, want its page", url)
+	}
 }
 
 func TestDeliverySignsLikeTheDeployHook(t *testing.T) {

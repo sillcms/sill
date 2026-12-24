@@ -106,6 +106,7 @@ func TestCreateRejectsUnsafeLanguages(t *testing.T) {
 		{Input{Code: "it", Name: "Italiano", URLPrefix: ptr("api")}, "url_prefix"},
 		{Input{Code: "de-AT", Name: "Österreich", URLPrefix: ptr("de")}, "url_prefix"},
 		{Input{Code: "it", Name: "Italiano", URLPrefix: ptr("tag")}, "url_prefix"},
+		{Input{Code: "it", Name: "Italiano", URLPrefix: ptr("blog")}, "url_prefix"},
 		{Input{Code: "fr", Name: "Français"}, "url_prefix"},
 		{Input{Code: "nl", Name: "Nederlands"}, "url_prefix"},
 		{Input{Code: "sv", Name: "Svenska"}, "url_prefix"},

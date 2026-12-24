@@ -118,6 +118,10 @@ func TestExpandListTag(t *testing.T) {
 		[]string{"/blog/page/4/", "/blog/hello/", "/about/", "/de/blog/", "/robots.txt"})
 }
 
+func TestExpandPageListTagLeavesTermArchives(t *testing.T) {
+	checkPaths(t, expand(t, setup(t), "list:page:en"), []string{"/sitemap-en.xml", "/llms.txt"}, []string{"/category/news/", "/blog/"})
+}
+
 func TestExpandListTagPurgesPageAShrunkArchiveLost(t *testing.T) {
 	f := setup(t)
 	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET status = 'draft' WHERE id = $1`, f.hello); err != nil {

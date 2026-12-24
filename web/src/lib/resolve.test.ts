@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Language } from "./cms";
+import { modelWithEvent } from "../../test/content-model";
 import { resolveRequestPath } from "./resolve";
 
 const langs: Language[] = [
@@ -34,8 +35,17 @@ test("redirects a configured home's own address to its language root", () => {
 });
 
 test("resolves language blog indexes", () => {
-  expect(resolveRequestPath("/blog/", langs)).toEqual({ kind: "blog", lang: "en", page: 1 });
-  expect(resolveRequestPath("/de/blog/", langs)).toEqual({ kind: "blog", lang: "de", page: 1 });
+  expect(resolveRequestPath("/blog/", langs)).toEqual({ kind: "archive", type: "post", lang: "en", page: 1 });
+  expect(resolveRequestPath("/de/blog/", langs)).toEqual({ kind: "archive", type: "post", lang: "de", page: 1 });
+});
+
+test("resolves a declared type's entries and list from its URL pattern", () => {
+  const model = modelWithEvent();
+  expect(resolveRequestPath("/events/launch/", langs, undefined, model)).toEqual({ kind: "entry", type: "event", lang: "en", slug: "launch" });
+  expect(resolveRequestPath("/de/events/launch/", langs, undefined, model)).toEqual({ kind: "entry", type: "event", lang: "de", slug: "launch" });
+  expect(resolveRequestPath("/events/", langs, undefined, model)).toEqual({ kind: "archive", type: "event", lang: "en", page: 1 });
+  expect(resolveRequestPath("/events/page/2/", langs, undefined, model)).toEqual({ kind: "archive", type: "event", lang: "en", page: 2 });
+  expect(resolveRequestPath("/de/events/page/1/", langs, undefined, model)).toEqual({ kind: "redirect", location: "/de/events/" });
 });
 
 test("resolves search pages per language", () => {
@@ -66,8 +76,8 @@ test("resolves category and tag archives per language", () => {
 });
 
 test("resolves later pages of the blog index and term archives", () => {
-  expect(resolveRequestPath("/blog/page/2/", langs)).toEqual({ kind: "blog", lang: "en", page: 2 });
-  expect(resolveRequestPath("/de/blog/page/12/", langs)).toEqual({ kind: "blog", lang: "de", page: 12 });
+  expect(resolveRequestPath("/blog/page/2/", langs)).toEqual({ kind: "archive", type: "post", lang: "en", page: 2 });
+  expect(resolveRequestPath("/de/blog/page/12/", langs)).toEqual({ kind: "archive", type: "post", lang: "de", page: 12 });
   expect(resolveRequestPath("/category/news/page/3/", langs)).toEqual({ kind: "term", taxonomy: "category", lang: "en", slug: "news", page: 3 });
   expect(resolveRequestPath("/he/tag/go/page/2/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "he", slug: "go", page: 2 });
   expect(resolveRequestPath("/blog/page/", langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "page" });

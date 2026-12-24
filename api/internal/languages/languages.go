@@ -34,11 +34,11 @@ var (
 
 	// First path segments with a fixed meaning: the front door's own routes and
 	// the namespaces web/src/lib/resolve.ts gives every language. Keep in step
-	// with both.
+	// with both. redirects.ContentTypePrefix adds the content types' own.
 	reservedPrefixes = map[string]bool{
 		"api": true, "mcp": true, "oauth": true, "media": true, "healthz": true, "readyz": true,
 		"_image": true, "_astro": true, "theme": true, "index": true,
-		"blog": true, "search": true, "category": true, "tag": true, "page": true,
+		"search": true, "category": true, "tag": true, "page": true,
 	}
 )
 
@@ -295,7 +295,7 @@ func (l *Language) normalize() error {
 }
 
 func validPrefix(prefix string) bool {
-	return prefixRe.MatchString(prefix) && !reservedPrefixes[prefix]
+	return prefixRe.MatchString(prefix) && !reservedPrefixes[prefix] && !redirects.ContentTypePrefix(prefix)
 }
 
 // lock serializes language writes so the checks below see a stable set. It

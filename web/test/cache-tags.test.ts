@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { builtinContentModel } from "../src/lib/cms";
 import { freePort, waitForServer } from "./renderer-server";
 
 const webRoot = new URL("..", import.meta.url).pathname;
@@ -48,6 +49,7 @@ function mockCMS(): Server {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://cms.test");
     const path = url.pathname;
+    if (path === `${apiPrefix}/content-model`) return json(res, { data: builtinContentModel });
     if (path === `${apiPrefix}/languages`) return json(res, { data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
     if (path === `${apiPrefix}/settings`) return json(res, { data: { languages: { en: { site_name: "Fixture", home: { type: "page", slug: "home" } } } } });
     if (path === `${apiPrefix}/entries`) {
@@ -133,5 +135,6 @@ test("pages carry a media tag for every image they show, and a share image's ver
       expect(copies(path).length, `${theme} ${path}`).toBeGreaterThan(0);
       expect(copies(path).filter((url) => !url.includes("v=a1b2c3d4")), `${theme} ${path}`).toEqual([]);
     }
+    expect(pages["/category/news/"]).toContain("Post 1");
   }
 }, 240_000);

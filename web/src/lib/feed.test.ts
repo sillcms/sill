@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import type { Entry, Language } from "./cms";
-import { feedCacheTags, feedPosts, rssXml } from "./feed";
+import { modelWithEvent, pagelessTypeModel } from "../../test/content-model";
+import type { Entry, Language, SiteSettings } from "./cms";
+import { feedCacheTags, feedPosts, feedTypes, rssXml } from "./feed";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -74,6 +75,12 @@ test("feedPosts orders newest first and keeps only this language's indexable pos
   expect(posts.map((post) => post.slug)).toEqual(["new", "mid", "old"]);
 });
 
+test("the feed leaves out posts the site-wide default hides from search engines", () => {
+  const settings: SiteSettings = { languages: {}, seo_templates: { post: { noindex: true } } };
+  const shown = makeEntry({ slug: "shown", published_at: "2026-01-01T00:00:00Z", seo: { robots: "index" } });
+  expect(feedPosts([makeEntry({ published_at: "2026-01-02T00:00:00Z" }), shown], "en", settings).map((post) => post.slug)).toEqual(["shown"]);
+});
+
 test("feedPosts clamps the feed to 20 items", () => {
   const many = Array.from({ length: 30 }, (_, i) =>
     makeEntry({ slug: `p${i}`, published_at: new Date(Date.UTC(2026, 0, 1 + i)).toISOString() }));
@@ -81,6 +88,16 @@ test("feedPosts clamps the feed to 20 items", () => {
   expect(posts).toHaveLength(20);
   expect(posts[0]!.slug).toBe("p29");
   expect(posts.at(-1)!.slug).toBe("p10");
+});
+
+test("the feed includes a declared custom type and links it at its URL pattern", () => {
+  const model = modelWithEvent();
+  const event = makeEntry({ type: "event", slug: "launch", title: "Launch", published_at: "2026-04-01T00:00:00Z" });
+  expect(feedPosts([event], "en").map((item) => item.slug)).toEqual(["launch"]);
+  const xml = rssXml([event], langs, "https://example.test/", "en", channel, undefined, model);
+  expect(xml).toContain("<title>Launch</title>");
+  expect(xml).toContain("<link>https://example.test/events/launch/</link>");
+  expect(feedCacheTags("en", model)).toContain("list:event:en");
 });
 
 test("feedCacheTags includes the post list tag a publish purges", () => {
@@ -92,4 +109,18 @@ test("rssXml links a post configured as the home page at its language root", () 
   const xml = rssXml([makeEntry({ slug: "hallo", lang: "de" })], langs, "https://example.test/", "de", channel, settings);
   expect(xml).toContain('<guid isPermaLink="true">https://example.test/de/</guid>');
   expect(xml).not.toContain("/de/blog/hallo/");
+});
+
+test("rssXml leaves out entries of a type without pages of its own", () => {
+  const event = makeEntry({ type: "event", slug: "meetup", title: "Meetup" });
+  const xml = rssXml([event], langs, "https://example.test/", "en", channel, undefined, pagelessTypeModel());
+  expect(xml).not.toContain("meetup");
+  expect(xml).not.toContain("<item>");
+  expect(xml).not.toContain("<link>https://example.test/</link>");
+});
+
+test("a feed reads every type with pages but the page type", () => {
+  expect(feedTypes()).toEqual(["post"]);
+  expect(feedTypes(modelWithEvent())).toEqual(["post", "event"]);
+  expect(feedTypes(pagelessTypeModel())).toEqual(["post"]);
 });

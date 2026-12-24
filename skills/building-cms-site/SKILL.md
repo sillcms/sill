@@ -8,7 +8,7 @@ description: >-
 
 # Build the CMS public site
 
-Add public pages in `web/` without bypassing the content, URL, or cache invalidation contracts. This skill covers the shipped `post` and `page` model. It does not describe a general schema builder.
+Add public pages in `web/` without bypassing the content, URL, or cache invalidation contracts. Content types are declared in Go: the product ships `post` and `page`, and a site can add its own with custom fields. See [Define a content type](../../docs/guides/content-types.md).
 
 ## Read the current contracts
 
@@ -22,7 +22,7 @@ Check these references against the code when the repository has changed. `web/sr
 
 1. Add the route, layout, or component under `web/src/`. The catch-all route currently owns CMS entry and blog-index rendering.
 2. Fetch published content through `web/src/lib/cms.ts`. Add a public handler and typed client method together when a shipped resource needs a new read shape.
-3. Build entry URLs with `entryPath(entry, languages)`. Do not duplicate the language-prefix rules in a template.
+3. Build entry URLs with `entryPath(entry, languages, settings, model)`. It returns an empty string for an entry whose type has no pages; leave that entry out instead of linking it. Do not duplicate the language-prefix rules in a template.
 4. Render `body` through `web/src/lib/portabletext.ts`. Add an explicit renderer for a new trusted block shape; do not emit arbitrary block markup.
 5. Set `X-Cache-Tags` on every HTML response. Include every object and list that can change the response.
 6. Keep server and `OUTPUT=static` paths equivalent. Static builds must enumerate every generated route and obtain the same content shape.
@@ -32,7 +32,7 @@ Check these references against the code when the repository has changed. `web/sr
 
 ## Respect missing product surfaces
 
-The CMS has no shipped custom content types, custom taxonomies beyond category and tag, site-settings API, widgets, or comments. Do not invent endpoints, tables, helpers, or seed formats for them. Track these gaps in the **Content features** GitHub epic. Categories and tags are built: `GET /api/public/v1/terms?taxonomy=&lang=` lists them with published counts, `GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries` returns an archive (keyset cursor, `limit` up to 100), and each public entry carries a `terms` array. Tag an archive page `term:<id>` and `list:post:<lang>`. Navigation menus are built: read one with `GET /api/public/v1/menus/:location/:lang` (a tree of items with resolved `href`s; an unknown menu is empty) and tag the page `site`, because every menu change purges `site`. The plugin runtime is also not built; track extension work in the **Plugins** epic.
+The CMS has no custom taxonomies beyond category and tag, site-settings API, widgets, or comments. Do not invent endpoints, tables, helpers, or seed formats for them. Track these gaps in the **Content features** GitHub epic. Categories and tags are built: `GET /api/public/v1/terms?taxonomy=&lang=` lists them with published counts, `GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries` returns an archive (keyset cursor, `limit` up to 100), and each public entry carries a `terms` array. Tag an archive page `term:<id>` and `list:post:<lang>`. Navigation menus are built: read one with `GET /api/public/v1/menus/:location/:lang` (a tree of items with resolved `href`s; an unknown menu is empty) and tag the page `site`, because every menu change purges `site`. The plugin runtime is also not built; track extension work in the **Plugins** epic.
 
 `SITE_THEME` is deployment configuration, not an editor-managed CMS setting. Media uploads and revisions exist, but the public client exposes neither as a general page-building API.
 

@@ -1,19 +1,20 @@
 // Resolve a public request path to the CMS resource it represents. The URL
-// scheme is the one in paths.ts: the default language has no prefix, posts
-// live under blog/, and the home page is the entry chosen in the site settings
-// or else the page whose slug is "home". A configured home's own address
-// redirects to the language root, and a list's page/1/ redirects to the list.
-import type { Language, SiteSettings } from "./cms";
-import { blogPath, homePath, isConfiguredHome, termPath } from "./paths";
+// scheme is the one in paths.ts: the default language has no prefix, each
+// declared type follows its URL pattern, and the home page is the entry chosen
+// in the site settings or else the page whose slug is "home". A configured
+// home's own address redirects to the language root, and a list's page/1/
+// redirects to the list.
+import { builtinContentModel, type ContentModel, type ContentType, type Language, type SiteSettings } from "./cms";
+import { entryListPath, homePath, isConfiguredHome, termPath } from "./paths";
 import { homeFor } from "./site";
 
-export type EntryResolution = { kind: "entry"; type: "post" | "page"; lang: string; slug: string };
-export type BlogResolution = { kind: "blog"; lang: string; page: number };
+export type EntryResolution = { kind: "entry"; type: string; lang: string; slug: string };
+export type ArchiveResolution = { kind: "archive"; type: string; lang: string; page: number };
 export type TermResolution = { kind: "term"; taxonomy: "category" | "tag"; lang: string; slug: string; page: number };
 export type SearchResolution = { kind: "search"; lang: string };
 export type RedirectResolution = { kind: "redirect"; location: string };
 export type NotFoundResolution = { kind: "not-found" };
-export type PathResolution = EntryResolution | BlogResolution | TermResolution | SearchResolution | RedirectResolution | NotFoundResolution;
+export type PathResolution = EntryResolution | ArchiveResolution | TermResolution | SearchResolution | RedirectResolution | NotFoundResolution;
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // No leading zeros, so every page has one URL; six digits keeps offsets sane.
@@ -51,30 +52,49 @@ function matchLanguagePrefix(segments: string[], langs: Language[]): { lang?: La
   return { lang: match.lang, rest: segments.slice(match.prefix.length) };
 }
 
-export function resolveRequestPath(pathname: string, langs: Language[], settings?: SiteSettings): PathResolution {
+function patternSegments(type: ContentType): string[] {
+  return type.url_pattern.split("/").filter(Boolean);
+}
+
+function startsWithSegments(segments: string[], prefix: string[]): boolean {
+  return prefix.every((part, index) => segments[index] === part);
+}
+
+function archiveResolution(type: ContentType, rest: string[], lang: string, langs: Language[], model: ContentModel): ArchiveResolution | RedirectResolution | undefined {
+  const segments = patternSegments(type);
+  if (segments.length < 2) return undefined;
+  const base = segments.slice(0, -1);
+  if (rest.length === base.length && startsWithSegments(rest, base)) {
+    return { kind: "archive", type: type.key, lang, page: 1 };
+  }
+  if (rest.length !== base.length + 2 || !startsWithSegments(rest, base)) return undefined;
+  const page = pageNumber(rest.slice(base.length));
+  if (page === 1) return { kind: "redirect", location: entryListPath(type.key, lang, langs, model) };
+  if (page > 1) return { kind: "archive", type: type.key, lang, page };
+  return undefined;
+}
+
+function entrySlug(type: ContentType, rest: string[]): string | undefined {
+  const segments = patternSegments(type);
+  if (segments.length === 0 || rest.length !== segments.length || !startsWithSegments(rest, segments.slice(0, -1))) return undefined;
+  const slug = rest[rest.length - 1];
+  return slug !== undefined && slugPattern.test(slug) ? slug : undefined;
+}
+
+export function resolveRequestPath(pathname: string, langs: Language[], settings?: SiteSettings, model: ContentModel = builtinContentModel): PathResolution {
   const fallback = defaultLanguage(langs);
   if (!fallback) return { kind: "not-found" };
   const segments = segmentsFor(pathname);
   const { lang, rest } = matchLanguagePrefix(segments, langs);
   const activeLang = lang ?? fallback;
-  const entry = (type: "post" | "page", slug: string): EntryResolution | RedirectResolution =>
+  const entry = (type: string, slug: string): EntryResolution | RedirectResolution =>
     isConfiguredHome({ type, lang: activeLang.code, slug }, settings)
       ? { kind: "redirect", location: homePath(activeLang.code, langs) }
       : { kind: "entry", type, lang: activeLang.code, slug };
 
   if (rest.length === 0) return { kind: "entry", lang: activeLang.code, ...homeFor(settings, activeLang.code) };
   if (rest.length === 1 && rest[0] === "search") return { kind: "search", lang: activeLang.code };
-  if (rest[0] === "blog") {
-    if (rest.length === 1) return { kind: "blog", lang: activeLang.code, page: 1 };
-    const slug = rest[1];
-    if (rest.length === 2 && slug !== undefined && slugPattern.test(slug)) {
-      return entry("post", slug);
-    }
-    const page = pageNumber(rest.slice(1));
-    if (page === 1) return { kind: "redirect", location: blogPath(activeLang.code, langs) };
-    if (page > 1) return { kind: "blog", lang: activeLang.code, page };
-    return { kind: "not-found" };
-  }
+
   const taxonomy = rest[0];
   if ((taxonomy === "category" || taxonomy === "tag") && (rest.length === 2 || rest.length === 4)) {
     const slug = rest[1];
@@ -85,8 +105,14 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
     if (page > 1) return { kind: "term", taxonomy, lang: activeLang.code, slug, page };
     return { kind: "not-found" };
   }
-  if (rest.length === 1 && taxonomy !== undefined && slugPattern.test(taxonomy)) {
-    return entry("page", taxonomy);
+
+  for (const type of model.types) {
+    const archive = archiveResolution(type, rest, activeLang.code, langs, model);
+    if (archive) return archive;
+  }
+  for (const type of model.types) {
+    const slug = entrySlug(type, rest);
+    if (slug) return entry(type.key, slug);
   }
   return { kind: "not-found" };
 }

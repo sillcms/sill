@@ -66,10 +66,15 @@ func CollectPublicEntries(rows pgx.Rows, err error) ([]Entry, error) {
 }
 
 // ListPublishedKeyset returns one page of published entries in one language,
-// newest first, and whether another page follows it. Empty typ includes posts
-// and pages; a nil cursor starts at the newest entry. With fb, the page also
+// newest first, and whether another page follows it. Empty typ includes every
+// declared type; a nil cursor starts at the newest entry. With fb, the page also
 // holds the default language's entries that lang lacks.
 func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit int, cursor *PublishedCursor, fb Fallback) ([]Entry, bool, error) {
+	if typ != "" {
+		if _, ok := s.model.Type(typ); !ok {
+			return []Entry{}, false, nil
+		}
+	}
 	if limit <= 0 {
 		limit = 50
 	}
@@ -82,13 +87,13 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
-	langFilter, args := `lang = $1`, []any{lang, typ, publishedAt, id, limit + 1}
+	langFilter, args := `lang = $1`, []any{lang, typ, publishedAt, id, limit + 1, s.model.TypeKeys()}
 	if fb.appliesTo(lang) {
-		langFilter = `(lang = $1 OR (lang = $6 AND type = ANY($7::text[]) AND ` + untranslatedIn + `))`
+		langFilter = `(lang = $1 OR (lang = $7 AND type = ANY($8::text[]) AND ` + untranslatedIn + `))`
 		args = append(args, fb.Lang, fb.Types)
 	}
 	entries, err := CollectPublicEntries(s.pool.Query(ctx, `SELECT `+PublicEntryCols+` FROM entries
-		WHERE status = 'published' AND `+langFilter+` AND ($2 = '' OR type = $2)
+		WHERE status = 'published' AND `+langFilter+` AND (type = $2 OR ($2 = '' AND type = ANY($6::text[])))
 		AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
 		ORDER BY published_at DESC, id DESC
 		LIMIT $5`, args...))
@@ -124,6 +129,10 @@ func (s *Store) SearchPublished(ctx context.Context, lang, query string, limit i
 }
 
 func (s *Store) searchPublished(ctx context.Context, lang, query string, limit int) ([]SearchHit, error) {
+	searchTypes := s.model.SearchTypeKeys()
+	if len(searchTypes) == 0 {
+		return nil, nil
+	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]SearchHit, error) {
 		out := []SearchHit{}
 		seen := []uuid.UUID{}
@@ -147,6 +156,7 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 				SELECT e.type, e.slug, e.title, e.body, e.fields, e.fields_text, e.published_at, e.id, ts_rank(e.search, q.query) AS rank
 				FROM entries e, q
 				WHERE e.status = 'published' AND e.lang = $1 AND e.search @@ q.query
+				  AND e.type = ANY($5::text[])
 				  AND strpos(lower(coalesce(e.seo->>'robots', '')), 'noindex') = 0
 				  AND e.id <> ALL($4::uuid[])
 				ORDER BY rank DESC, e.published_at DESC, e.id
@@ -158,7 +168,7 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 					'StartSel="",StopSel="",MaxWords=35,MinWords=15,MaxFragments=1'),
 				h.rank, h.published_at, h.fields_text, CASE WHEN h.fields_text <> '' THEN h.fields END
 			FROM hits h, q
-			ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, page, seen)
+			ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, page, seen, searchTypes)
 			if err != nil {
 				return nil, err
 			}

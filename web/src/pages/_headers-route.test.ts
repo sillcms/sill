@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { readAIPolicy, staticHeaders } from "../lib/aipolicy";
-import type { Entry, Language } from "../lib/cms";
+import { builtinContentModel, type Entry, type Language } from "../lib/cms";
 import { headersResponse } from "./_headers";
 
 const env = { SITE_AI_SEARCH: "yes", SITE_AI_INPUT: "yes", SITE_AI_TRAIN: "yes" };
@@ -23,6 +23,7 @@ beforeEach(() => {
     Object.assign(
       async (input: string | URL | Request) => {
         const url = new URL(input instanceof Request ? input.url : input);
+        if (url.pathname.endsWith("/content-model")) return Response.json({ data: builtinContentModel });
         if (url.pathname.endsWith("/languages")) return Response.json({ data: servedLangs });
         if (url.pathname.endsWith("/settings")) return Response.json({ data: servedSettings });
         if (url.pathname.endsWith("/entries")) return Response.json({ data: served, next_cursor: null, counts: { en: served.length } });

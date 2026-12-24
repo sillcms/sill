@@ -1,9 +1,9 @@
 // The archive addresses a static build writes. The API's importer refuses
 // redirects at the same addresses; web/test/site-paths.json pins both.
-import type { Language, SiteSettings, Term } from "./cms";
+import type { ContentModel, Language, SiteSettings, Term } from "./cms";
 import { shownIn, type ListedEntry } from "./fallback";
 import { pageCount, pagedPath } from "./pagination";
-import { blogPath, termPath } from "./paths";
+import { entryListPath, listableTypes, termPath } from "./paths";
 
 export type ListedTerm = Pick<Term, "taxonomy" | "slug" | "lang" | "count">;
 
@@ -11,9 +11,11 @@ function listPages(base: string, total: number): { path: string; page: number }[
   return Array.from({ length: pageCount(total) }, (_, index) => ({ path: pagedPath(base, index + 1), page: index + 1 }));
 }
 
-export function staticBlogPages(all: ListedEntry[], langs: Language[], settings: SiteSettings | undefined) {
+export function staticTypeArchivePages(all: ListedEntry[], langs: Language[], settings: SiteSettings | undefined, model?: ContentModel) {
   return langs.flatMap(({ code }) =>
-    listPages(blogPath(code, langs), shownIn(all, "post", code, langs, settings).length).map((item) => ({ ...item, lang: code })),
+    listableTypes(model).flatMap(({ key }) =>
+      listPages(entryListPath(key, code, langs, model), shownIn(all, key, code, langs, settings).length).map((item) => ({ ...item, type: key, lang: code })),
+    ),
   );
 }
 

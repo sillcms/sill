@@ -85,7 +85,7 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	if !ok {
 		t.Fatalf("entry data = %v", payload["data"])
 	}
-	allowed := []string{"body", "cover", "excerpt", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translation_group", "translations", "type", "updated_at", "url"}
+	allowed := []string{"body", "cover", "excerpt", "fields", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translation_group", "translations", "type", "updated_at", "url"}
 	keys := make([]string, 0, len(entry))
 	for key := range entry {
 		keys = append(keys, key)
@@ -383,7 +383,7 @@ func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
 	}
 	sort.Strings(gotPaths)
 	wantPaths := []string{
-		"/entries", "/entries/{type}/{lang}/{slug}", "/globals/{lang}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
+		"/content-model", "/entries", "/entries/{type}/{lang}/{slug}", "/globals/{lang}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
 		"/terms", "/terms/{taxonomy}/{lang}/{slug}", "/terms/{taxonomy}/{lang}/{slug}/entries",
 	}
 	if fmt.Sprint(gotPaths) != fmt.Sprint(wantPaths) {

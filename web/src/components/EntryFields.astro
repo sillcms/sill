@@ -1,0 +1,22 @@
+---
+import type { ContentType, Entry } from "../lib/cms";
+import { displayFields } from "../lib/entry-fields";
+
+interface Props {
+  entry: Pick<Entry, "fields" | "lang">;
+  typeDef?: ContentType | undefined;
+  lang: string;
+}
+const { entry, typeDef, lang } = Astro.props;
+const fields = displayFields(entry, typeDef, lang);
+---
+{fields.length > 0 && (
+  <dl class="entry-fields">
+    {fields.map((field) => (
+      <>
+        <dt>{field.label}</dt>
+        <dd>{field.text}</dd>
+      </>
+    ))}
+  </dl>
+)}

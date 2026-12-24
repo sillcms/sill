@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Language, Redirect, Term } from "../lib/cms";
+import type { Language, Redirect, SiteSettings, Term } from "../lib/cms";
+import { modelWithEvent } from "../../test/content-model";
 import { fallbackHeader, pruneBuildFallbacks, pruneFallbacks } from "../lib/redirect-fallbacks";
 import { byPrecedence, commentLine, firstPageLines, redirectLine, redirectsFile } from "./_redirects";
 
@@ -101,6 +102,18 @@ test("firstPageLines redirects every list's page/1/ to the list itself", () => {
     "/de/blog/page/1/ /de/blog/ 301",
     "/category/news/page/1/ /category/news/ 301",
   ]);
+});
+
+test("an entry chosen as homepage redirects its own address to the language root", () => {
+  const langs: Language[] = [
+    { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
+    { code: "de", url_prefix: "de", is_default: false, direction: "ltr" },
+    { code: "fr", url_prefix: "fr", is_default: false, direction: "ltr" },
+  ];
+  const home = (type: string, slug: string) => ({ site_name: "", tagline: "", description: "", home: { type, slug } });
+  const settings: SiteSettings = { languages: { en: home("event", "welcome"), de: home("page", "start"), fr: home("page", "home") } };
+  const lines = redirectsFile([], langs, [], modelWithEvent(), settings).split("\n");
+  expect(lines.filter((line) => /\/ (\/|\/de\/|\/fr\/) 301$/.test(line))).toEqual(["/events/welcome/ / 301", "/de/start/ /de/ 301"]);
 });
 
 const imported = (source_path: string): Redirect => ({ ...redirect(source_path, "/new/"), only_when_missing: true });

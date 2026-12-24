@@ -1,6 +1,6 @@
 ---
 import CmsImage from "../../components/CmsImage.astro";
-import type { Entry, Language, SiteSettings } from "../../lib/cms";
+import type { ContentModel, Entry, Language, SiteSettings } from "../../lib/cms";
 import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
 import { isStaticOutput } from "../../lib/mode";
 import { entryPath } from "../../lib/paths";
@@ -10,6 +10,7 @@ import { textSpans } from "../../lib/pt-spans";
 interface Props {
   posts: Entry[];
   langs: Language[];
+  model: ContentModel;
   settings: SiteSettings;
   lang: string;
   eyebrow?: string;
@@ -23,6 +24,7 @@ const {
   posts,
   langs,
   settings,
+  model,
   lang,
   eyebrow,
   title,
@@ -45,7 +47,7 @@ const items = await Promise.all(posts.map(async (post) => {
   const image = candidate && (!isStaticOutput || (await mediaAvailable(candidate))) ? candidate : "";
   return {
     lang: post.lang,
-    href: entryPath(post, langs, settings),
+    href: entryPath(post, langs, settings, model),
     title: post.title,
     text: excerpt(post),
     date: post.published_at ? { iso: post.published_at, label: dateFormat.format(new Date(post.published_at)) } : undefined,
@@ -55,7 +57,7 @@ const items = await Promise.all(posts.map(async (post) => {
 ---
 <section class="tt5-list">
   <header class="tt5-content tt5-list-heading">
-    {title ? <h1>{eyebrow && <span lang="en">{eyebrow}: </span>}{title}</h1> : <h1 lang="en">Blog</h1>}
+    {title ? <h1>{eyebrow && eyebrow !== title && <span lang="en">{eyebrow}: </span>}{title}</h1> : <h1 lang="en">Blog</h1>}
     {description && <p>{description}</p>}
   </header>
   {items.length === 0 ? (

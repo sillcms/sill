@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { AgentSettings } from "../lib/aipolicy";
-import type { Entry, Language, SiteSettings } from "../lib/cms";
+import { builtinContentModel, type Entry, type Language, type SiteSettings } from "../lib/cms";
 import { jsonLdGraph } from "../lib/jsonld";
 import { agentsMdResponse } from "./AGENTS.md";
 import { llmsFullTxtResponse } from "./llms-full.txt";
@@ -55,6 +55,7 @@ function serve(settings: SiteSettings) {
       async (input: string | URL | Request) => {
         const url = new URL(input instanceof Request ? input.url : input);
         const path = url.pathname.replace("/api/public/v1", "");
+        if (path === "/content-model") return Response.json({ data: builtinContentModel });
         if (path === "/settings") return Response.json({ data: settings });
         if (path === "/languages") return Response.json({ data: langs });
         if (path === "/entries") {

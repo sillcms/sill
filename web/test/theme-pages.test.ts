@@ -3,14 +3,33 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { modelWithEvent, textField } from "./content-model";
 import { freePort, waitForServer } from "./renderer-server";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
+const homepage = {
+  id: "00000000-0000-4000-8000-000000000101",
+  type: "event",
+  slug: "welcome",
+  lang: "en",
+  translation_group: "00000000-0000-4000-8000-000000000111",
+  title: "Fixture welcome",
+  body: [],
+  fields: { venue: "Vitus" },
+  seo: {},
+  published_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  translations: [],
+  terms: [],
+};
+
 const answers: Record<string, unknown> = {
+  "/content-model": { data: modelWithEvent([textField("venue", "Venue")]) },
   "/languages": { data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] },
-  "/settings": { data: { languages: { en: { site_name: "Fixture" } } } },
+  "/settings": { data: { languages: { en: { site_name: "Fixture", home: { type: "event", slug: "welcome" } } } } },
   "/redirects": { data: [] },
+  "/entries/event/en/welcome": { data: homepage },
 };
 
 let api: Server;
@@ -65,6 +84,12 @@ async function page(theme: string, path: string): Promise<string> {
     renderer.kill();
   }
 }
+
+test("the business homepage renders public custom fields", async () => {
+  const html = await page("business", "/");
+  expect(html).toContain("Venue");
+  expect(html).toContain("Vitus");
+}, 60_000);
 
 test("every theme offers its search form as a WebMCP tool with a labelled input and a real button", async () => {
   for (const theme of ["starter", "business", "twentytwentyfive"]) {

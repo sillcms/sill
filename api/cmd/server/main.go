@@ -182,13 +182,13 @@ func main() {
 	}
 	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
 	publishers := newPublishers(cfg, pool, staticActive, hookStore)
-	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
+	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...).WithModel(contentModel.Manifest().ModelHash))
 	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer))
 	if mailer != nil {
 		notificationStore.SetEmailJobs(jobs)
 	}
 	notifier := deploy.NewNotifier(jobs, settings)
-	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
+	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL).WithModel(contentModel)
 	river.AddWorker(workers, media.NewPurgeWorker(pool, mediaDriver, notifier))
 	mediaStore := media.NewStore(pool, mediaDriver, notifier, jobs)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
@@ -200,14 +200,17 @@ func main() {
 	if err := contentStore.SyncMediaFields(ctx); err != nil {
 		fatal("media fields", err)
 	}
+	if err := contentStore.NoteModelChange(ctx); err != nil {
+		fatal("content model", err)
+	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
-	termStore := terms.NewStore(pool, notifier)
+	termStore := terms.NewStore(pool, notifier).WithModel(contentModel)
 	menuStore := menus.NewStore(pool, notifier)
 	redirectStore := redirects.NewStore(pool, notifier)
 	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, redirectStore, int64(cfg.MediaMaxMB)<<20))
-	settingsStore = sitesettings.NewStore(pool, notifier)
+	settingsStore = sitesettings.NewStore(pool, notifier).WithModel(contentModel)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
 	settingsStore.AIPolicyDefault = sitesettings.AIPolicyDefault{Search: cfg.SiteAISearch, AIInput: cfg.SiteAIInput, AITrain: cfg.SiteAITrain}
@@ -247,6 +250,9 @@ func main() {
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
+	go contentStore.KeepPublishingModelChange(ctx, time.Minute, func(err error) {
+		slog.WarnContext(ctx, "publish after a content model change", "event", "content.model_change_publish_failed", "err", err)
+	})
 
 	redirectCache, err := sitecache.NewRedirectCache(ctx, redirectStore)
 	if err != nil {

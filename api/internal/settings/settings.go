@@ -26,9 +26,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/model"
 )
 
 // ValidationError is safe to show to API callers.
@@ -403,6 +405,7 @@ func checkText(s string, limit int, field string) error {
 type Store struct {
 	pool   *pgxpool.Pool
 	notify deploy.PublicChangeNotifier
+	model  *model.Model
 	// agentSettingsWarned keeps a corrupted out-of-band value from logging on every read.
 	agentSettingsWarned sync.Once
 	// DefaultRenderMode applies while render_mode has never been saved; empty
@@ -420,7 +423,14 @@ type Store struct {
 }
 
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
-	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
+	return &Store{pool: pool, notify: deploy.RequireNotifier(notify), model: content.DeclaredModel()}
+}
+
+// WithModel makes the public home pages follow the model a test or the server
+// gave its content store.
+func (s *Store) WithModel(m *model.Model) *Store {
+	s.model = m
+	return s
 }
 
 func (s *Store) Get(ctx context.Context) (Settings, error) {
@@ -752,10 +762,13 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	if analyticsProvider != nil && analyticsSiteID != nil {
 		out.Analytics = &PublicAnalytics{Provider: *analyticsProvider, SiteID: *analyticsSiteID}
 	}
+	// The site, its export and every index take the home page from here, so an
+	// entry that has no page is left out like an unpublished one.
 	rows, err := s.pool.Query(ctx, `SELECT s.lang, s.site_name, s.tagline, s.description, e.type, e.slug
 		FROM site_language_settings s
 		JOIN languages l ON l.code = s.lang AND l.active
-		LEFT JOIN entries e ON e.id = s.home_entry_id AND e.lang = s.lang AND e.status = 'published'`)
+		LEFT JOIN entries e ON e.id = s.home_entry_id AND e.lang = s.lang AND e.status = 'published' AND e.type = ANY($1)`,
+		s.model.PageTypeKeys())
 	if err != nil {
 		return out, err
 	}

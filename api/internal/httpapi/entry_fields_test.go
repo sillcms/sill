@@ -13,28 +13,39 @@ import (
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/model"
 	"gocms/api/internal/releases"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
 func withEvents(t *testing.T) func(*httpapi.Deps) {
 	t.Helper()
-	m, err := model.New(model.Type{
-		Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar", ListColumns: []string{"title"},
-		Fields: []model.Field{
-			model.Text("venue").Required().MaxLength(120),
-			model.Date("starts_on"),
-			model.Text("cost_center").AdminOnly(),
+	declare := func(key, pattern string) model.Type {
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", URLPattern: pattern, ListColumns: []string{"title"}}
+	}
+	m, err := model.New(
+		declare("post", "/blog/{slug}"),
+		declare("page", "/{slug}"),
+		model.Type{
+			Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar", Search: true,
+			URLPattern: "/events/{slug}", ListColumns: []string{"title"},
+			Fields: []model.Field{
+				model.Text("venue").Required().MaxLength(120),
+				model.Date("starts_on"),
+				model.Text("cost_center").AdminOnly(),
+			},
 		},
-	}, model.Type{
-		Key: "talk", Label: "Talks", Singular: "talk", Plural: "talks", Icon: "mic", ListColumns: []string{"title"},
-		Fields: []model.Field{model.Text("venue"), model.Text("cost_center")},
-	})
+		model.Type{
+			Key: "talk", Label: "Talks", Singular: "talk", Plural: "talks", Icon: "mic", Search: true, ListColumns: []string{"title"},
+			Fields: []model.Field{model.Text("venue"), model.Text("cost_center")},
+		},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return func(d *httpapi.Deps) {
 		d.ContentModel = m
 		d.Store = content.NewStore(d.Pool, &testdb.Notifier{}).WithModel(m)
+		d.Terms = terms.NewStore(d.Pool, &testdb.Notifier{}).WithModel(m)
 		d.Releases = releases.NewStore(d.Pool, d.Store)
 	}
 }
@@ -105,8 +116,8 @@ func TestEntryFieldsOverHTTP(t *testing.T) {
 		t.Fatalf("publish = %d %s", status, raw)
 	}
 	status, raw = request(t, app, http.MethodGet, "/api/public/v1/entries/event/en/meetup", "", "")
-	if status != http.StatusOK || strings.Contains(string(raw), "C-7") || strings.Contains(string(raw), `"fields"`) {
-		t.Errorf("public entry = %d %s, want 200 without custom fields", status, raw)
+	if status != http.StatusOK || strings.Contains(string(raw), "C-7") || !strings.Contains(string(raw), `"venue":"Barn"`) {
+		t.Errorf("public entry = %d %s, want 200 with public fields only", status, raw)
 	}
 
 	// The talk type shows the field to everyone, so the change would clear it.

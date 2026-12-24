@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { themes } from "../src/themes/index";
 import { freePort, waitForServer } from "./renderer-server";
+import { builtinContentModel } from "../src/lib/cms";
 
 // WCAG 2.2 AA on every template of every theme: axe in a real browser, in
 // each color scheme and at 320 pixels, and the criteria axe has no rule for.
@@ -77,6 +78,7 @@ function answer(path: string, query: URLSearchParams): unknown {
   if (path === "/languages") return { data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }, { code: "he", url_prefix: "he", is_default: false, direction: "rtl" }] };
   if (path === "/settings") return { data: { languages: { en: { site_name: "Fixture", home: { type: "page", slug: "home" } }, he: { site_name: "אתר", home: { type: "page", slug: "home" } } } } };
   if (path === "/redirects") return { data: [] };
+  if (path === "/content-model") return { data: builtinContentModel };
   if (path === "/entries") {
     const offset = Number(query.get("cursor") ?? 0);
     const limit = Number(query.get("limit") ?? 50);

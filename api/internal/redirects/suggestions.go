@@ -173,7 +173,8 @@ type scoredTarget struct {
 func rankSuggestedTargets(slug string, candidates []EntryRef, langs []Language) []SuggestedTarget {
 	scored := make([]scoredTarget, 0, len(candidates))
 	for _, candidate := range candidates {
-		if EntryPathReserved(candidate, langs) {
+		path := EntryPath(candidate, langs)
+		if path == "" || EntryPathReserved(candidate, langs) {
 			continue
 		}
 		candidateSlug := strings.ToLower(candidate.Slug)
@@ -182,7 +183,7 @@ func rankSuggestedTargets(slug string, candidates []EntryRef, langs []Language) 
 		if reason == "" {
 			continue
 		}
-		scored = append(scored, scoredTarget{target: EntryPath(candidate, langs), reason: reason, distance: distance})
+		scored = append(scored, scoredTarget{target: path, reason: reason, distance: distance})
 	}
 	sort.SliceStable(scored, func(i, j int) bool {
 		if scored[i].distance == scored[j].distance {

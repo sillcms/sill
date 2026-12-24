@@ -4,16 +4,17 @@
 // A live preview token (lp_) draws the editor's unsaved fields instead, inside
 // the editor's preview pane.
 import LiveEdit from "../components/LiveEdit.astro";
-import { languages, previewEntry, siteSettings } from "../lib/cms";
+import { contentModel, languages, previewEntry, siteSettings } from "../lib/cms";
 import { markLivePreview } from "../lib/editable";
 import { withGlobals } from "../lib/globals";
 import { bodiesInOneDocument } from "../lib/sections";
 import { getTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
+import { entryTemplateContext } from "../themes/templates";
 
 const token = Astro.params.token ?? "";
 const live = token.startsWith("lp_");
-const [found, langs, settings] = await Promise.all([previewEntry(token), languages(), siteSettings()]);
+const [found, langs, settings, model] = await Promise.all([previewEntry(token), languages(), siteSettings(), contentModel()]);
 if (live && found.state === "ok") markLivePreview();
 // A live preview's draft is dropped when its session ends, so for it "not found"
 // means the editor signed out or the draft was replaced: the sign-in prompt fits.
@@ -29,16 +30,11 @@ if (preview.state === "forbidden") Astro.response.status = 403;
 const theme = getTheme();
 const ThemeLayout = theme.Layout;
 const entry = preview.state === "ok" ? await withGlobals(preview.entry, Astro.locals) : undefined;
-const EntryTemplate = ((entry &&
-  themeTemplate(theme.meta.key, entry.type === "post" ? { kind: "single", type: "post", slug: entry.slug } : { kind: "page", slug: entry.slug })
-    ?.component) ??
-  theme.Entry) as ThemeComponent<EntryProps>;
+const templateFor = (item: EntryProps["entry"]) => themeTemplate(theme.meta.key, entryTemplateContext(item))?.component ?? theme.Entry;
+const EntryTemplate = entry ? templateFor(entry) : theme.Entry;
 const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
 const releaseEntries = preview.state === "ok" ? await Promise.all((preview.releaseEntries ?? []).map((item) => withGlobals(item, Astro.locals))) : [];
 const releaseBodies = bodiesInOneDocument(releaseEntries.map((item) => item.body));
-const templateFor = (item: EntryProps["entry"]) =>
-  themeTemplate(theme.meta.key, item.type === "post" ? { kind: "single", type: "post", slug: item.slug } : { kind: "page", slug: item.slug })
-    ?.component ?? theme.Entry;
 const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code ?? "en";
 ---
 {entry && releaseEntries.length > 1 ? (
@@ -47,14 +43,14 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
     <meta slot="head" name="robots" content="noindex, nofollow" />
     {releaseEntries.map((item, index) => {
       const ItemTemplate = templateFor(item);
-      return <ItemTemplate entry={{ ...item, body: releaseBodies[index] ?? [] }} langs={langs} settings={settings} />;
+      return <ItemTemplate entry={{ ...item, body: releaseBodies[index] ?? [] }} langs={langs} settings={settings} model={model} typeDef={model.types.find((type) => type.key === item.type)} />;
     })}
   </ThemeLayout>
 ) : entry ? (
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
     <title slot="head">{entry.title}</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
-    <EntryTemplate entry={entry} langs={langs} settings={settings} />
+    <EntryTemplate entry={entry} langs={langs} settings={settings} model={model} typeDef={model.types.find((type) => type.key === entry.type)} />
     {live && <LiveEdit />}
   </ThemeLayout>
 ) : preview.state === "expired" ? (

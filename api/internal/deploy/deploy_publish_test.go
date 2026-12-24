@@ -597,3 +597,89 @@ func TestHookWorkerSignsTimestamp(t *testing.T) {
 		t.Fatalf("X-CMS-Timestamp-Signature = %q, want %q", got.signature, want)
 	}
 }
+
+// A static build reads the API of the server it runs on. An older server would
+// export a field that is admin-only in the model published since.
+func TestStaticBuildWaitsForAServerWithThePublishedModel(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	forget := func() {
+		if _, err := pool.Exec(context.WithoutCancel(ctx), `DELETE FROM published_content_model`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forget()
+	t.Cleanup(forget)
+	builds := 0
+	building := errors.New("the static build ran")
+	work := func(hash string, static bool) error {
+		mode := &StaticPublisher{Active: func(context.Context) (bool, error) { return static, nil }}
+		runs := PublisherFunc(func(context.Context, PublishEvent) error { builds++; return building })
+		return NewWorker(pool, Settings{}, runs, mode).WithModel(hash).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}})
+	}
+	for _, tc := range []struct {
+		name, record, hash string
+		static, builds     bool
+	}{
+		{"no record", "", "old", true, true},
+		{"the published model", "new", "new", true, true},
+		{"an older server", "new", "old", true, false},
+		{"an older server without static builds", "new", "old", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forget()
+			if tc.record != "" {
+				if _, err := pool.Exec(ctx, `INSERT INTO published_content_model (hash, pending) VALUES ($1, false)`, tc.record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			builds = 0
+			err := work(tc.hash, tc.static)
+			var snooze *river.JobSnoozeError
+			if left := errors.As(err, &snooze); left == tc.builds || (builds == 1) != tc.builds {
+				t.Errorf("published %d times, error %v; want published = %v", builds, err, tc.builds)
+			}
+		})
+	}
+
+	t.Run("a newer server publishes its model while an older one waits to build", func(t *testing.T) {
+		forget()
+		builds = 0
+		var before, after int64
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM deploys`).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		newer, err := db.LockSession(ctx, pool, staticBuildLockKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release := sync.OnceFunc(func() { db.CloseSession(newer) })
+		defer release()
+		older := make(chan error, 1)
+		go func() { older <- work("old", true) }()
+		deadline := time.Now().Add(10 * time.Second)
+		for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+			// A session lock on a bigint key shows its halves as classid and objid.
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+				AND classid::bigint = ($1::bigint >> 32) & 4294967295 AND objid::bigint = $1::bigint & 4294967295
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`, staticBuildLockKey).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if !waiting && time.Now().After(deadline) {
+				t.Fatal("the older server never waited for the build lock")
+			}
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO published_content_model (hash, pending) VALUES ('new', false)`); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		err = <-older
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM deploys`).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		var snooze *river.JobSnoozeError
+		if !errors.As(err, &snooze) || builds != 0 || after != before {
+			t.Errorf("the older server published %d times and started %d runs, error %v; want it to leave the build", builds, after-before, err)
+		}
+	})
+}

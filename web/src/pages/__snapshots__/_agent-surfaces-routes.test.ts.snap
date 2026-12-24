@@ -103,7 +103,7 @@ Languages and URL prefixes:
 
 ### Entry markdown
 
-Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by \`.md\`; the root path uses \`index.md\`, and language prefixes stay in the path. The one exception is a default-language page with the slug \`index\`: its \`.md\` path belongs to the home page, so it has no markdown mirror.
+Every published entry with a page of its own has a markdown representation. Use the entry's HTML path with its trailing slash replaced by \`.md\`; the root path uses \`index.md\`, and language prefixes stay in the path. The one exception is a default-language page with the slug \`index\`: its \`.md\` path belongs to the home page, so it has no markdown mirror.
 
 For example, this site answers \`/about/\`; these requests return its markdown:
 
@@ -114,7 +114,7 @@ curl -H "Accept: text/markdown" https://example.test/about/
 
 ### Indexes and sitemaps
 
-- \`/llms.txt\`: a compact plain-text index of published pages and posts.
+- \`/llms.txt\`: a compact plain-text index of published entries.
 - \`/llms-full.txt\`: every published entry as markdown, truncated when needed to stay under 5 MB.
 - \`/sitemap.md\`: a markdown index of entry mirror URLs.
 - \`/sitemap-index.xml\`: the XML index of per-language sitemaps.
@@ -241,7 +241,7 @@ Languages and URL prefixes:
 
 ### Entry markdown
 
-Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by \`.md\`; the root path uses \`index.md\`, and language prefixes stay in the path. The one exception is a default-language page with the slug \`index\`: its \`.md\` path belongs to the home page, so it has no markdown mirror.
+Every published entry with a page of its own has a markdown representation. Use the entry's HTML path with its trailing slash replaced by \`.md\`; the root path uses \`index.md\`, and language prefixes stay in the path. The one exception is a default-language page with the slug \`index\`: its \`.md\` path belongs to the home page, so it has no markdown mirror.
 
 For example, this site answers \`/about/\`; these requests return its markdown:
 
@@ -252,7 +252,7 @@ curl -H "Accept: text/markdown" https://example.test/about/
 
 ### Indexes and sitemaps
 
-- \`/llms.txt\`: a compact plain-text index of published pages and posts.
+- \`/llms.txt\`: a compact plain-text index of published entries.
 - \`/llms-full.txt\`: every published entry as markdown, truncated when needed to stay under 5 MB.
 - \`/sitemap.md\`: a markdown index of entry mirror URLs.
 - \`/sitemap-index.xml\`: the XML index of per-language sitemaps.

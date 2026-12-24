@@ -1,5 +1,5 @@
 ---
-import type { Entry, Language, SiteSettings } from "../../lib/cms";
+import type { ContentModel, ContentType, Entry, Language, SiteSettings } from "../../lib/cms";
 import { heroImageSrc, mediaAvailable, mediaOrigin } from "../../lib/media";
 import CmsImage from "../../components/CmsImage.astro";
 import { isStaticOutput } from "../../lib/mode";
@@ -9,7 +9,9 @@ import { textSpans } from "../../lib/pt-spans";
 
 interface Props {
   posts: Entry[];
+  typeDef?: ContentType | undefined;
   langs: Language[];
+  model: ContentModel;
   settings: SiteSettings;
   lang: string;
   eyebrow?: string;
@@ -21,8 +23,10 @@ interface Props {
 }
 const {
   posts,
+  typeDef,
   langs,
   settings,
+  model,
   lang,
   eyebrow = "Blog",
   title,
@@ -31,6 +35,7 @@ const {
   prev,
   next,
 } = Astro.props;
+const plural = typeDef?.plural ?? "posts";
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 function excerpt(entry: Entry): string {
   if (entry.excerpt?.trim()) return entry.excerpt;
@@ -58,7 +63,7 @@ const cards = await Promise.all(posts.map(async (post) => {
     <ol class="business-card-grid">
       {cards.map(({ post, image, text }) => (
         <li lang={post.lang}>
-          <a class="business-card" href={entryPath(post, langs, settings)}>
+          <a class="business-card" href={entryPath(post, langs, settings, model)}>
             {image && (
               <CmsImage class="business-card-image" src={image} alt="" display={{ width: 640, height: 360 }} version={post.og_image_version} />
             )}
@@ -76,8 +81,8 @@ const cards = await Promise.all(posts.map(async (post) => {
   )}
   {(prev || next) && (
     <nav class="business-pagination" aria-label="Pagination" lang="en">
-      {prev && <a rel="prev" href={prev}>Newer posts</a>}
-      {next && <a rel="next" href={next}>Older posts</a>}
+      {prev && <a rel="prev" href={prev}>Newer {plural}</a>}
+      {next && <a rel="next" href={next}>Older {plural}</a>}
     </nav>
   )}
 </section>

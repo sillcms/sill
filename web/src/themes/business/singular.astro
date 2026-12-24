@@ -1,12 +1,14 @@
 ---
 import PortableText from "../../components/PortableText.astro";
-import type { Entry, Language, SiteSettings } from "../../lib/cms";
+import EntryFields from "../../components/EntryFields.astro";
+import type { ContentModel, ContentType, Entry, Language, SiteSettings } from "../../lib/cms";
 import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
 import CmsImage from "../../components/CmsImage.astro";
 import { HEADER_MENU, loadMenu, navLinks } from "../../lib/menus";
 import { isStaticOutput } from "../../lib/mode";
 import { homeSections, isHomeEntry } from "./home";
 import { isSection } from "../../lib/sections";
+import { displayFields } from "../../lib/entry-fields";
 import "./singular.css";
 import "./sections.css";
 
@@ -14,8 +16,10 @@ interface Props {
   entry: Entry;
   langs: Language[];
   settings: SiteSettings;
+  model: ContentModel;
+  typeDef?: ContentType | undefined;
 }
-const { entry, settings } = Astro.props;
+const { entry, settings, typeDef } = Astro.props;
 const home = isHomeEntry(entry, settings);
 const headerMenu = home ? await loadMenu(HEADER_MENU, entry.lang) : null;
 const cta = home ? navLinks(headerMenu, []).find((link) => link.href) : undefined;
@@ -26,6 +30,7 @@ const dateFormat = new Intl.DateTimeFormat(entry.lang, { dateStyle: "medium" });
 const published = entry.type === "post" && entry.published_at ? new Date(entry.published_at) : null;
 const reportUnknown = (type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`);
 const sections = home ? homeSections(entry.body, reportUnknown) : [];
+const hasEntryFields = displayFields(entry, typeDef, entry.lang).length > 0;
 ---
 {home ? (
   <article class="business-home">
@@ -58,6 +63,13 @@ const sections = home ? homeSections(entry.body, reportUnknown) : [];
         </div>
       </section>
     ))}
+    {hasEntryFields && (
+      <section class="business-home-section">
+        <div class="business-home-section-inner">
+          <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
+        </div>
+      </section>
+    )}
   </article>
 ) : (
   <article class="business-article">
@@ -69,5 +81,6 @@ const sections = home ? homeSections(entry.body, reportUnknown) : [];
       <CmsImage class="business-article-image" src={heroSrc} alt={cover?.alt ?? ""} display={{ width: 1200, height: 630 }} original={knownBox(cover)} placeholder={cover} focal={cover} version={cover ? cover.version : entry.og_image_version} priority />
     )}
     <PortableText blocks={entry.body} onUnknown={reportUnknown} />
+    <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
   </article>
 )}

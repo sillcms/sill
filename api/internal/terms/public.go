@@ -8,8 +8,8 @@ import (
 	"gocms/api/internal/content"
 )
 
-// ListEntriesKeyset returns one page of published entries assigned to a term,
-// newest first, and whether another page follows it.
+// ListEntriesKeyset returns one page of published entries with pages assigned
+// to a term, newest first, and whether another page follows it.
 func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit int, cursor *content.PublishedCursor) ([]content.Entry, bool, error) {
 	limit, _ = normalizePagination(limit, 0)
 	var publishedAt any
@@ -23,9 +23,10 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit i
 		WHERE e.status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et
 			JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
 			WHERE et.entry_id = e.id AND et.term_id = $1)
+		AND e.type = ANY($5::text[])
 		AND ($2::timestamptz IS NULL OR (e.published_at, e.id) < ($2::timestamptz, $3::uuid))
 		ORDER BY e.published_at DESC, e.id DESC
-		LIMIT $4`, termID, publishedAt, id, limit+1))
+		LIMIT $4`, termID, publishedAt, id, limit+1, s.model.PageTypeKeys()))
 	if err != nil {
 		return nil, false, err
 	}
@@ -44,8 +45,8 @@ type PublicCursor struct {
 }
 
 // ListPublicKeyset returns one page of terms in one language with counts of
-// published entries, ordered by taxonomy, name and id, and whether another
-// page follows it.
+// published entries with pages, ordered by taxonomy, name and id, and whether
+// another page follows it.
 func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, limit int, cursor *PublicCursor) ([]CountedTerm, bool, error) {
 	if err := validateTaxonomyFilter(taxonomy); err != nil {
 		return nil, false, err
@@ -62,11 +63,12 @@ func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, lim
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
 		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
+			AND e.type = ANY($7::text[])
 		WHERE t.lang = $1 AND ($2 = '' OR t.taxonomy = $2)
 		AND ($3::text IS NULL OR (t.taxonomy, t.name, t.id) > ($3::text, $4::text, $5::uuid))
 		GROUP BY t.id
 		ORDER BY t.taxonomy, t.name, t.id
-		LIMIT $6`, lang, taxonomy, taxonomyAfter, nameAfter, idAfter, limit+1)
+		LIMIT $6`, lang, taxonomy, taxonomyAfter, nameAfter, idAfter, limit+1, s.model.PageTypeKeys())
 	if err != nil {
 		return nil, false, err
 	}
@@ -122,7 +124,7 @@ type Translation struct {
 	ID   uuid.UUID `json:"id"`
 	Lang string    `json:"lang"`
 	Slug string    `json:"slug"`
-	// Count is the number of published entries in the archive, as in ListPublic.
+	// Count is the number of published entries with pages in the archive, as in ListPublic.
 	Count int64 `json:"count"`
 	// Robots is the translation's own seo.robots. With the taxonomy's noindex
 	// default it decides whether archives offer it as an hreflang alternate.
@@ -137,9 +139,10 @@ func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, err
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
 		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
+			AND e.type = ANY($4::text[])
 		WHERE t.translation_group = $1 AND t.taxonomy = $2 AND t.id <> $3
 		GROUP BY t.id
-		ORDER BY t.lang`, term.TranslationGroup, term.Taxonomy, term.ID)
+		ORDER BY t.lang`, term.TranslationGroup, term.Taxonomy, term.ID, s.model.PageTypeKeys())
 	if err != nil {
 		return nil, err
 	}

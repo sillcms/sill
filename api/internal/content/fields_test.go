@@ -27,7 +27,7 @@ import (
 func fieldsModel(t *testing.T) *model.Model {
 	t.Helper()
 	declare := func(key string, fields ...model.Field) model.Type {
-		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", Search: true, URLPattern: "/" + key + "s/{slug}", ListColumns: []string{"title"}, Fields: fields}
 	}
 	m, err := model.New(
 		declare("post"),
@@ -459,7 +459,7 @@ func TestForReaderHidesAdminOnlyFields(t *testing.T) {
 func (f fieldsFixture) declaring(t *testing.T, fields ...model.Field) fieldsFixture {
 	t.Helper()
 	declare := func(key string, fields ...model.Field) model.Type {
-		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", Search: true, URLPattern: "/" + key + "s/{slug}", ListColumns: []string{"title"}, Fields: fields}
 	}
 	m, err := model.New(declare("event", fields...), declare("person"))
 	if err != nil {
@@ -556,6 +556,37 @@ func TestPublicSearchFillsTheLimitPastOutdatedHits(t *testing.T) {
 		if got := strings.Join(slugs, " "); got != tc.want {
 			t.Errorf("public search with limit %d = %q, want %q", tc.limit, got, tc.want)
 		}
+	}
+}
+
+func TestPublicSearchHonoursTheTypeSearchToggle(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	declare := func(search bool) model.Type {
+		return model.Type{
+			Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar", Search: search, URLPattern: "/events/{slug}",
+			ListColumns: []string{"title"}, Fields: []model.Field{model.Text("venue").Searchable()},
+		}
+	}
+	off, err := model.New(declare(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := content.NewStore(pool, notify).WithModel(off)
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	entry, err := store.Create(t.Context(), event("unsearched", "en", `{"venue":"Zanzibar"}`), editor)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := store.SetStatus(t.Context(), entry.ID, "published"); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	hits, err := store.SearchPublished(t.Context(), "en", "Zanzibar", 10)
+	if err != nil {
+		t.Fatalf("public search: %v", err)
+	}
+	if len(hits) != 0 {
+		t.Fatalf("public search hits = %#v, want none for a type with Search off", hits)
 	}
 }
 
