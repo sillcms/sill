@@ -900,6 +900,83 @@ func TestTheCleanupJobReachesReplacesPastTheFirstPage(t *testing.T) {
 	}
 }
 
+// twoPages lists the kept file first on a full page and second on the next one,
+// which fails or does not answer until broken is reset. It records the files it opens.
+type twoPages struct {
+	storage.Driver
+	first, second string
+	broken        func(context.Context) error
+	opened        []string
+}
+
+func (d *twoPages) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	d.opened = append(d.opened, key)
+	return d.Driver.Open(ctx, key)
+}
+
+func (d *twoPages) List(ctx context.Context, prefix, startAfter string, max int) ([]storage.ObjectInfo, error) {
+	if prefix != replaceKeyPrefix {
+		return nil, nil
+	}
+	if startAfter != "" {
+		if d.broken != nil {
+			return nil, d.broken(ctx)
+		}
+		return []storage.ObjectInfo{{Key: d.second}}, nil
+	}
+	page := make([]storage.ObjectInfo, max)
+	for i := range page {
+		page[i].Key = replaceKeyPrefix + "not-a-kept-file"
+	}
+	page[0].Key = d.first
+	return page, nil
+}
+
+func TestTheCleanupJobSettlesWhatItListedWhenALaterPageFails(t *testing.T) {
+	errPage := errors.New("the storage refused the list")
+	for _, tc := range []struct {
+		name   string
+		broken func(context.Context) error
+		want   error
+	}{
+		{"the page fails", func(context.Context) error { return errPage }, errPage},
+		{"the page does not answer", func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setStorageWorkLimit(t, 2*time.Second, time.Second)
+			f := newReplaceFixture(t, nil)
+			first, damaged, second := f.upload(t, "a.png", pngOf(t, 8, 6, 10)), f.upload(t, "b.png", pngOf(t, 8, 6, 20)), f.upload(t, "c.png", pngOf(t, 8, 6, 30))
+			pages := &twoPages{Driver: f.driver, first: f.keep(t, first), second: f.keep(t, second), broken: tc.broken}
+			worker := f.cleanupWorker(pages)
+			if err := worker.Work(t.Context(), nil); !errors.Is(err, tc.want) {
+				t.Errorf("the cleanup job = %v, want %v", err, tc.want)
+			}
+			if sum := storedSum(t, f.driver, first.StorageKey); sum != first.SHA256 {
+				t.Errorf("stored bytes hash %.8s, want the old file %.8s back", sum, first.SHA256)
+			}
+
+			// A file that can't be settled stays on the first page.
+			if err := f.driver.Put(t.Context(), damaged.StorageKey, strings.NewReader("damaged"), -1, ""); err != nil {
+				t.Fatal(err)
+			}
+			pages.first = f.keep(t, damaged)
+			if err := worker.Work(t.Context(), nil); !errors.Is(err, tc.want) {
+				t.Errorf("the second run = %v, want %v", err, tc.want)
+			}
+			pages.broken, pages.opened = nil, nil
+			if err := worker.Work(t.Context(), nil); err == nil {
+				t.Error("the third run reported no error for the damaged file")
+			}
+			if len(pages.opened) == 0 || pages.opened[0] != second.StorageKey {
+				t.Errorf("the third run opened %v, want it to go on with %s", pages.opened, second.StorageKey)
+			}
+			if sum := storedSum(t, f.driver, second.StorageKey); sum != second.SHA256 {
+				t.Errorf("stored bytes hash %.8s, want the old file %.8s back", sum, second.SHA256)
+			}
+		})
+	}
+}
+
 // slowDriver takes wait to open a file, or gives up with the caller.
 type slowDriver struct {
 	storage.Driver

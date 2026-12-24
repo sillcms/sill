@@ -112,30 +112,15 @@ func (w *CleanupWorker) settleReplaces(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit)
 	defer cancel()
-	var keys []string
-	for after := ""; ; {
-		objects, err := lister.List(ctx, replaceKeyPrefix, after, sweepPageSize)
-		if err != nil {
-			return err
-		}
-		for _, object := range objects {
-			if _, ok := keptFor(object.Key); ok {
-				keys = append(keys, object.Key)
-			}
-		}
-		if len(objects) < sweepPageSize {
-			break
-		}
-		after = objects[len(objects)-1].Key
-	}
+	keys, listErr := listKept(ctx, lister)
 	if len(keys) == 0 {
-		return nil
+		return listErr
 	}
 	start := rand.IntN(len(keys))
 	if w.tried != "" {
 		start = max(0, slices.IndexFunc(keys, func(key string) bool { return key > w.tried }))
 	}
-	var errs []error
+	errs := []error{listErr}
 	for i, key := range slices.Concat(keys[start:], keys[:start]) {
 		if ctx.Err() != nil {
 			return errors.Join(append(errs, fmt.Errorf("%d more kept files wait for the next run: %w", len(keys)-i, ctx.Err()))...)
@@ -149,6 +134,30 @@ func (w *CleanupWorker) settleReplaces(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// listKept returns the files that replaces keep. With an error come the files of
+// the pages before it. It takes at most half the time of settleReplaces, which
+// leaves the rest to settle them when the storage stops answering.
+func listKept(ctx context.Context, lister storage.Lister) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit/2)
+	defer cancel()
+	var keys []string
+	for after := ""; ; {
+		objects, err := lister.List(ctx, replaceKeyPrefix, after, sweepPageSize)
+		if err != nil {
+			return keys, fmt.Errorf("list the files that media replaces kept: %w", err)
+		}
+		for _, object := range objects {
+			if _, ok := keptFor(object.Key); ok {
+				keys = append(keys, object.Key)
+			}
+		}
+		if len(objects) < sweepPageSize {
+			return keys, nil
+		}
+		after = objects[len(objects)-1].Key
+	}
 }
 
 // sweepPendingObjects removes pending/ objects that no pending row owns. A signed
