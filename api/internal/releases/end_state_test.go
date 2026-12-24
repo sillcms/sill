@@ -325,10 +325,16 @@ func TestPruneWaitsForAReleaseThatIsBeingPublished(t *testing.T) {
 		_, err := f.content.PruneOrphanedFields(t.Context())
 		pruned <- err
 	}()
-	select {
-	case err := <-pruned:
-		t.Fatalf("prune = %v before the publish ended, want it to wait", err)
-	case <-time.After(500 * time.Millisecond):
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-pruned:
+			t.Fatalf("prune = %v before the publish ended, want it to wait", err)
+		default:
+		}
+		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM releases WHERE status%')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := publishing.Commit(t.Context()); err != nil {
 		t.Fatal(err)

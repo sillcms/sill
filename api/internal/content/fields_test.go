@@ -1066,6 +1066,32 @@ func TestTypeChangeBackDoesNotClearTheLiveAdminOnlyValue(t *testing.T) {
 	}
 }
 
+// The field was translatable when the source went to the trash, so the
+// translation has a link of its own, and the source's target changed type since.
+func TestRestoredSourceDoesNotCopyABrokenLink(t *testing.T) {
+	f := newFieldsFixture(t)
+	f.german(t)
+	ada, ben := event("ada", "en", ""), event("ben", "en", "")
+	ada.Type, ben.Type = "person", "person"
+	old, good := f.create(t, ada), f.create(t, ben)
+	f = f.declaring(t, model.Reference("speaker", "person"))
+	source := f.create(t, event("english", "en", `{"speaker":"`+old.ID.String()+`"}`))
+	german := f.create(t, withGroup(event("deutsch", "de", `{"speaker":"`+good.ID.String()+`"}`), source))
+	if _, err := f.SetStatusAs(t.Context(), source.ID, "trash", nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	ada.Type = "event"
+	f.save(t, old.ID, ada)
+	f = f.declaring(t, model.Reference("speaker", "person").NotTranslatable())
+	_, err := f.SetStatusAs(t.Context(), source.ID, "draft", nil, f.editor)
+	wantRefused(t, "restore", err, "fields.speaker", "must link to an existing person")
+	got, err := f.Get(t.Context(), german.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "translation", got.Fields, `{"speaker":"`+good.ID.String()+`"}`)
+}
+
 // An author may read entries, but only open their own.
 func TestAuthorDoesNotClearATrashedEntryOfAnother(t *testing.T) {
 	f := newFieldsFixture(t).declaring(t, model.Text("budget").NotTranslatable().AdminOnly())

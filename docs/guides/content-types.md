@@ -138,7 +138,7 @@ The API refuses a value its field does not take with `422` and names the field, 
   without `entries:read` cannot change to a type that drops an admin-only field
   or makes a public one admin-only.
 - **A link** is checked when the entry that has it is saved or published. An entry that changes its type does not change the
-  ones that link to it, not even when a release or a copied shared value writes them. They keep the link, and their next save
+  ones that link to it, not even when a release writes them. They keep the link, and their next save
   is refused until it goes to an entry of the right type. So is publishing a working draft or a release with it; publishing
   an entry that has no working draft changes only its status.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
@@ -150,7 +150,8 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
   and copied to the other languages, entries in the trash included. When that entry is live, the copy is made when its
   draft is published, also to a live translation: whoever may publish the default-language entry decides the shared values of
-  every language. The change is refused when it would take a translation's fields over the 256 KiB limit. The author of
+  every language. The change is refused when it would take a translation's fields over the 256 KiB limit, or copy a link to
+  an entry that changed type. The author of
   a translation therefore sees the shared values of its source, admin-only ones included, even when they may not open the
   source entry. A working draft can change a shared field and then become a translation, as when the first default-language
   entry is written afterwards. Saving or publishing that draft is refused until it sends the source's value, or the source
