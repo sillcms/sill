@@ -3,7 +3,7 @@
   "info": {
     "title": "Sill admin API",
     "version": "1.0.0",
-    "description": "The tokened admin API on LISTEN_ADDR. /api/v1/admin takes a per-user cms_ token and enforces role capabilities. Errors are RFC 9457 problem details. Every response carries X-Request-Id. The anonymous content API under /api/public/v1 has its own OpenAPI document."
+    "description": "The tokened admin API on LISTEN_ADDR. /api/v1/admin takes a per-user cms_ token and enforces role capabilities. Errors are RFC 9457 problem details. Every response carries X-Request-Id. Any request that needs a signed-in user may name that user in X-CMS-User; when it names anyone but the caller, nothing is changed and the answer is 409 with code user_changed. The anonymous content API under /api/public/v1 has its own OpenAPI document."
   },
   "servers": [
     {
@@ -3465,7 +3465,7 @@
         "tags": [
           "media"
         ],
-        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when the file is the cover of an entry that goes live later and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
+        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when an entry that goes live later uses the file (as its cover, in its body, as its share image or in a custom field) and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -3876,7 +3876,7 @@
       "delete": {
         "operationId": "deleteMedia",
         "summary": "Delete media",
-        "description": "Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when it is the cover of an entry that goes live later and the caller may not publish that entry.",
+        "description": "Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when an entry that goes live later uses it (as its cover, in its body, as its share image or in a custom field) and the caller may not publish that entry.",
         "tags": [
           "media"
         ],
@@ -19637,7 +19637,7 @@
                 "type": "null"
               }
             ],
-            "description": "The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages"
+            "description": "The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages. An entry that is not published is null for a caller without entries:read and entries:edit_any"
           },
           "target": {
             "type": "string",
@@ -19664,7 +19664,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The entry at destination. One that is not published is null for a caller without entries:read and entries:edit_any"
           }
         }
       },

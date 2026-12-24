@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -136,6 +137,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		if !activeLanguage(langs, lang) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
+		}
+		if cursor != nil {
+			if err := storeKnownCursor(c, encodeCursor(*cursor), func() (bool, error) { return d.Store.HasPublishedCursor(c.Context(), *cursor) }); err != nil {
+				return err
+			}
 		}
 		typ := publicapi.Query(c, publicapi.QueryType)
 		if typ != "" {
@@ -275,6 +281,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
+		if cursor != nil {
+			if err := storeKnownCursor(c, encodeTermCursor(*cursor), func() (bool, error) { return d.Terms.HasPublicCursor(c.Context(), *cursor) }); err != nil {
+				return err
+			}
+		}
 		list, more, err := d.Terms.ListPublicKeyset(c.Context(), publicapi.Query(c, publicapi.QueryTaxonomy), lang, limit, cursor)
 		if err != nil {
 			return err
@@ -300,6 +311,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
 		if err != nil {
 			return err
+		}
+		if cursor != nil {
+			if err := storeKnownCursor(c, encodeCursor(*cursor), func() (bool, error) { return d.Store.HasPublishedCursor(c.Context(), *cursor) }); err != nil {
+				return err
+			}
 		}
 		entries, more, err := d.Terms.ListEntriesKeyset(c.Context(), term.ID, limit, cursor)
 		if err != nil {
@@ -422,6 +438,25 @@ func nextCursor(entries []content.Entry, more bool) *db.Cursor {
 	return &db.Cursor{At: *last.PublishedAt, ID: last.ID}
 }
 
+func encodeCursor(cursor content.PublishedCursor) string {
+	encoded, _ := db.Cursor{At: cursor.PublishedAt, ID: cursor.ID}.MarshalText() // a time and an id always encode
+	return string(encoded)
+}
+
+// storeKnownCursor keeps a page out of shared caches unless its cursor is
+// written the way a page gives it out, as encoded, and exists says the item it
+// points at is still there. Made-up cursors are unbounded, and each would be
+// stored under a key of its own.
+func storeKnownCursor(c fiber.Ctx, encoded string, exists func() (bool, error)) error {
+	if publicapi.Query(c, publicapi.QueryCursor) == encoded {
+		if known, err := exists(); err != nil || known {
+			return err
+		}
+	}
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	return nil
+}
+
 func publicTermCursor(raw string) (*terms.PublicCursor, error) {
 	if raw == "" {
 		return nil, nil
@@ -442,12 +477,13 @@ func nextTermCursor(list []terms.CountedTerm, more bool) *string {
 		return nil
 	}
 	last := list[len(list)-1]
-	raw, err := json.Marshal(terms.PublicCursor{Taxonomy: last.Taxonomy, Name: last.Name, ID: last.ID})
-	if err != nil {
-		return nil
-	}
-	encoded := base64.RawURLEncoding.EncodeToString(raw)
+	encoded := encodeTermCursor(terms.PublicCursor{Taxonomy: last.Taxonomy, Name: last.Name, ID: last.ID})
 	return &encoded
+}
+
+func encodeTermCursor(cursor terms.PublicCursor) string {
+	raw, _ := json.Marshal(cursor) // two strings and a UUID always encode
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func activeLanguage(langs []content.Language, code string) bool {
@@ -565,7 +601,8 @@ func absolutePublicURL(site *url.URL, value string) string {
 // are dropped; links and buttons whose target content.ValidLinkHref refuses
 // are dropped, keeping a link's text; and image srcs are made absolute. The
 // same applies to the blocks inside a section's columns and FAQ answers and
-// to its images; other section fields are returned as stored. A body it
+// to its images, buttons, cards and logos (a card or logo stays without its
+// link); other section fields are returned as stored. A body it
 // cannot read is served empty rather than as stored.
 func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 	var blocks []map[string]any
@@ -608,7 +645,7 @@ func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, boo
 			}
 		}
 		if t == "button" {
-			if href, _ := block["href"].(string); !content.ValidLinkHref(href) {
+			if !validPublicHref(block["href"]) {
 				changed = true
 				continue
 			}
@@ -630,19 +667,27 @@ func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, boo
 }
 
 // publicSection cleans the blocks a section holds, a column's blocks and an
-// FAQ answer's text blocks, and makes its image srcs absolute like an image
-// block's.
+// FAQ answer's text blocks, drops its link targets that a button block may not
+// have, and makes its image srcs absolute like an image block's.
 func publicSection(section map[string]any, site *url.URL) bool {
-	changed := false
+	changed := dropUnsafeButtons(section)
 	images := []any{section["image"], section["photo"]}
 	cards, _ := section["cards"].([]any)
 	for _, raw := range cards {
 		if card, ok := raw.(map[string]any); ok {
 			images = append(images, card["image"])
+			changed = dropUnsafeButtons(card) || changed
 		}
 	}
 	logos, _ := section["logos"].([]any)
 	images = append(images, logos...)
+	for _, raw := range slices.Concat(cards, logos) {
+		item, _ := raw.(map[string]any)
+		if href, has := item["href"]; has && !validPublicHref(href) {
+			delete(item, "href")
+			changed = true
+		}
+	}
 	for _, raw := range images {
 		img, _ := raw.(map[string]any)
 		if src, ok := img["src"].(string); ok && src != "" {
@@ -686,6 +731,26 @@ func publicSection(section map[string]any, site *url.URL) bool {
 		}
 	}
 	return changed
+}
+
+func validPublicHref(raw any) bool {
+	href, _ := raw.(string)
+	return content.ValidLinkHref(href)
+}
+
+// dropUnsafeButtons removes from the buttons of a section or card the ones
+// whose target content.ValidLinkHref refuses, and reports whether it did.
+func dropUnsafeButtons(holder map[string]any) bool {
+	buttons, _ := holder["buttons"].([]any)
+	kept := slices.DeleteFunc(slices.Clone(buttons), func(raw any) bool {
+		button, _ := raw.(map[string]any)
+		return !validPublicHref(button["href"])
+	})
+	if len(kept) == len(buttons) {
+		return false
+	}
+	holder["buttons"] = kept
+	return true
 }
 
 // dropUnsafeMarkDefs removes from block the mark definitions that carry an

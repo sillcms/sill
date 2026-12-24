@@ -89,7 +89,7 @@ type OIDCConfig struct {
 	ReturnOrigins []string
 	// HTTPClient makes the discovery, key and token requests. Nil uses a
 	// client with a 10 second timeout. Its CheckRedirect still decides on
-	// redirects, except that checkOIDCRedirect refuses those without https.
+	// redirects, except those checkOIDCRedirect refuses.
 	HTTPClient *http.Client
 }
 
@@ -119,8 +119,12 @@ func (s *Store) ConfigureOIDC(cfg OIDCConfig) error {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: oidcHTTPTimeout}
 	}
+	issuer, err := url.Parse(cfg.IssuerURL)
+	if err != nil {
+		return fmt.Errorf("oidc: issuer URL: %w", err)
+	}
 	client := *cfg.HTTPClient
-	client.CheckRedirect = checkOIDCRedirect(client.CheckRedirect)
+	client.CheckRedirect = checkOIDCRedirect(issuer, client.CheckRedirect)
 	cfg.HTTPClient = &client
 	cfg.AdminURL = strings.TrimSuffix(cfg.AdminURL, "/")
 	key := sha256.Sum256([]byte("sill/oidc-state/v1\x00" + cfg.ClientSecret))
@@ -168,7 +172,7 @@ func (o *oidcSignIn) discover(ctx context.Context) (*oidc.Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery: %w", err)
 	}
-	if err := checkOIDCEndpoints(p); err != nil {
+	if err := checkOIDCEndpoints(o.cfg.IssuerURL, p); err != nil {
 		return nil, fmt.Errorf("oidc discovery: %w", err)
 	}
 	o.mu.Lock()
@@ -179,13 +183,27 @@ func (o *oidcSignIn) discover(ctx context.Context) (*oidc.Provider, error) {
 	return o.provider, nil
 }
 
-// checkOIDCRedirect refuses a provider redirect to an address without https,
-// except on loopback, and leaves the rest to next. A nil next follows as many
-// redirects as net/http does by default.
-func checkOIDCRedirect(next func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+// checkOIDCAddress refuses an address the provider names without https, except
+// on loopback: the client secret, the codes and the signing keys travel over
+// them. It also refuses one on this machine unless the issuer is there too, so a
+// provider elsewhere cannot send them to another service on the server.
+func checkOIDCAddress(issuer, u *url.URL) error {
+	if u.Host == "" || !config.SecureTransport(u) {
+		return errors.New("must be an https address")
+	}
+	if config.ThisMachine(u.Hostname()) && !config.ThisMachine(issuer.Hostname()) {
+		return errors.New("must not be on this machine, because the issuer is not")
+	}
+	return nil
+}
+
+// checkOIDCRedirect refuses a provider redirect to an address checkOIDCAddress
+// refuses, and leaves the rest to next. A nil next follows as many redirects as
+// net/http does by default.
+func checkOIDCRedirect(issuer *url.URL, next func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
-		if !config.SecureTransport(req.URL) {
-			return errors.New("the provider redirects to an address without https")
+		if err := checkOIDCAddress(issuer, req.URL); err != nil {
+			return fmt.Errorf("the address the provider redirects to %w", err)
 		}
 		if next != nil {
 			return next(req, via)
@@ -198,9 +216,12 @@ func checkOIDCRedirect(next func(*http.Request, []*http.Request) error) func(*ht
 }
 
 // checkOIDCEndpoints refuses a provider whose discovery document names an
-// address without https, except on loopback: the client secret, the codes and
-// the signing keys travel over them.
-func checkOIDCEndpoints(p *oidc.Provider) error {
+// address checkOIDCAddress refuses.
+func checkOIDCEndpoints(issuerURL string, p *oidc.Provider) error {
+	issuer, err := url.Parse(issuerURL)
+	if err != nil {
+		return err
+	}
 	var doc struct {
 		JWKSURL string `json:"jwks_uri"`
 	}
@@ -213,8 +234,11 @@ func checkOIDCEndpoints(p *oidc.Provider) error {
 		{"jwks_uri", doc.JWKSURL},
 	} {
 		u, err := url.Parse(endpoint.address)
-		if err != nil || u.Host == "" || !config.SecureTransport(u) {
+		if err != nil {
 			return fmt.Errorf("%s must be an https address", endpoint.name)
+		}
+		if err := checkOIDCAddress(issuer, u); err != nil {
+			return fmt.Errorf("%s %w", endpoint.name, err)
 		}
 	}
 	return nil

@@ -24,6 +24,9 @@ func registerDeployHookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		for i := range list {
+			list[i] = hookFor(c, list[i])
+		}
 		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Patch("/deploy-hooks/:name", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
@@ -35,7 +38,7 @@ func registerDeployHookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, hook)
+		return sendData(c, fiber.StatusOK, hookFor(c, hook))
 	})
 	adm.Post("/deploy-hooks/:name/run", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -44,6 +47,16 @@ func registerDeployHookRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusAccepted)
 	})
+}
+
+// hookFor returns hook with its last run as the caller sees it in GET /deploys.
+func hookFor(c fiber.Ctx, hook deploy.Hook) deploy.Hook {
+	if hook.LastRun != nil {
+		u, _ := auth.UserFromContext(c)
+		run := runFor(u, *hook.LastRun)
+		hook.LastRun = &run
+	}
+	return hook
 }
 
 // mayReadRuns reports whether u may read the publishing history and the live

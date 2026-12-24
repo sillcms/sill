@@ -938,7 +938,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a file's bytes
-         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when the file is the cover of an entry that goes live later and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
+         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when an entry that goes live later uses the file (as its cover, in its body, as its share image or in a custom field) and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
          */
         put: operations["replaceMediaFile"];
         post?: never;
@@ -1005,7 +1005,7 @@ export interface paths {
         post?: never;
         /**
          * Delete media
-         * @description Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when it is the cover of an entry that goes live later and the caller may not publish that entry.
+         * @description Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when an entry that goes live later uses it (as its cover, in its body, as its share image or in a custom field) and the caller may not publish that entry.
          */
         delete: operations["deleteMedia"];
         options?: never;
@@ -5545,7 +5545,7 @@ export interface components {
             path: string;
             /** @description The rule that wins for path. One with only_when_missing applies only while path has no page; see source_entry */
             rule: components["schemas"]["Redirect"] | null;
-            /** @description The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages */
+            /** @description The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages. An entry that is not published is null for a caller without entries:read and entries:edit_any */
             source_entry: components["schemas"]["RedirectTargetEntry"] | null;
             /** @description The winning rule's target with path's parameters filled in */
             target?: string;
@@ -5553,6 +5553,7 @@ export interface components {
             loop: boolean;
             /** @description Site path the chain ends on; empty when it ends off the site, on 410 or 451, or in a loop */
             destination: string;
+            /** @description The entry at destination. One that is not published is null for a caller without entries:read and entries:edit_any */
             target_entry: components["schemas"]["RedirectTargetEntry"] | null;
         };
         RedirectRowResult: {

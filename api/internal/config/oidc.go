@@ -97,3 +97,13 @@ func loopbackHost(host string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// ThisMachine reports whether host always means the machine Sill runs on. It
+// covers more than SecureTransport trusts with http: names under localhost,
+// which some resolvers answer with loopback, and the unspecified address, which
+// connects to loopback.
+func ThisMachine(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	ip := net.ParseIP(host)
+	return loopbackHost(host) || strings.HasSuffix(host, ".localhost") || ip != nil && ip.IsUnspecified()
+}

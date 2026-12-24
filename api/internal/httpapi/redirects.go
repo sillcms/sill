@@ -61,7 +61,7 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": saved.Redirect, "check": saved.Check})
+		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": saved.Redirect, "check": redirectTestFor(c, saved.Check)})
 	})
 	adm.Post("/redirects/test", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		in, err := bindBody[redirects.TestInput](c)
@@ -72,7 +72,7 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, res)
+		return sendData(c, fiber.StatusOK, redirectTestFor(c, res))
 	})
 	adm.Post("/redirects/import", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		rows, err := redirects.ParseCSV(bytes.NewReader(c.Body()))
@@ -113,7 +113,7 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": saved.Redirect, "check": saved.Check})
+		return c.JSON(fiber.Map{"data": saved.Redirect, "check": redirectTestFor(c, saved.Check)})
 	})
 	adm.Delete("/redirects/:id", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
@@ -190,6 +190,21 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+// redirectTestFor returns res with only the entries the caller may know about: a
+// published one is on the site for anyone, and any other takes the capabilities
+// that open every entry in the admin API.
+func redirectTestFor(c fiber.Ctx, res redirects.TestResult) redirects.TestResult {
+	if u, ok := auth.UserFromContext(c); ok && u.Has(auth.CapEntriesRead) && u.Has(auth.CapEntriesEditAny) {
+		return res
+	}
+	for _, entry := range []**redirects.TargetEntry{&res.SourceEntry, &res.TargetEntry} {
+		if *entry != nil && !(*entry).Published {
+			*entry = nil
+		}
+	}
+	return res
 }
 
 type notFoundPathsInput struct {

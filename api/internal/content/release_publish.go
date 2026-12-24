@@ -183,6 +183,9 @@ type releasePin struct {
 // readyPinsTx sorts out the pins that cannot go live whatever else the release
 // holds, and says why.
 func (s *Store) readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) (ready []releasePin, blockers []PublishBlocker, err error) {
+	if err := lockPinAddressesTx(ctx, tx, pins, before); err != nil {
+		return nil, nil, err
+	}
 	for i, pin := range pins {
 		e := before[i]
 		block := func(reason string) {
@@ -252,6 +255,15 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 	}
 	if taken {
 		return "conflicts with existing content", nil
+	}
+	if movesTo(before, in) {
+		reserved, err := addressReservedTx(ctx, tx, before.ID, before.TranslationGroup, in)
+		if err != nil {
+			return "", err
+		}
+		if reserved {
+			return "needs an address that a scheduled change or release of another entry takes", nil
+		}
 	}
 	if err := checkCover(ctx, tx, pin.CoverMediaID); err != nil {
 		if errors.Is(err, errUnknownCover) {
