@@ -84,26 +84,50 @@ func RecordTermMoveTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to
 	if err != nil {
 		return false, err
 	}
+	if err := freeTermAddressTx(ctx, tx, patterns, termID, to, manageRedirects); err != nil {
+		return false, err
+	}
+	return redirectTermAddressTx(ctx, tx, patterns, termID, from, to, manageRedirects)
+}
+
+// RecordTermArrivalTx frees the archive address `to` for termID, which comes
+// from a taxonomy without archives and so has no old address to redirect. It
+// refuses what RecordTermMoveTx refuses, and also removes the redirects
+// termID's earlier moves left at the archive's later pages.
+func RecordTermArrivalTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, to string, manageRedirects bool) error {
+	patterns, err := patternTableTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := freeTermAddressTx(ctx, tx, patterns, termID, to, manageRedirects); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM redirects WHERE term_id = $1 AND starts_with(source_path, $2)`, termID, to+"page/")
+	return err
+}
+
+// freeTermAddressTx removes the redirect at `to`, which would hide the archive
+// termID is about to have there, or returns a ValidationError when the caller
+// may not remove it.
+func freeTermAddressTx(ctx context.Context, tx pgx.Tx, patterns *Table, termID uuid.UUID, to string, manageRedirects bool) error {
 	// The front door serves a matching pattern before the archive, so the move
 	// would leave the archive unreachable.
 	if _, _, shadowed := patterns.Lookup(to); shadowed {
-		return false, ValidationError{Msg: "a redirect pattern covers this address; change the pattern first", Field: "slug"}
+		return ValidationError{Msg: "a redirect pattern covers this address; change the pattern first", Field: "slug"}
 	}
 	var owner *uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT term_id FROM redirects WHERE source_path = $1 FOR UPDATE`, to).Scan(&owner)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return false, err
-	case !manageRedirects && (owner == nil || *owner != termID):
-		return false, ValidationError{Msg: "a managed redirect uses this address; ask an editor to remove it first", Field: "slug"}
-	default:
-		// The archive now lives at `to`: a redirect away from it would loop.
-		if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to); err != nil {
-			return false, err
-		}
+	err := tx.QueryRow(ctx, `SELECT term_id FROM redirects WHERE source_path = $1 FOR UPDATE`, to).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
 	}
-	return redirectTermAddressTx(ctx, tx, patterns, termID, from, to, manageRedirects)
+	if err != nil {
+		return err
+	}
+	if !manageRedirects && (owner == nil || *owner != termID) {
+		return ValidationError{Msg: "a managed redirect uses this address; ask an editor to remove it first", Field: "slug"}
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to)
+	return err
 }
 
 // RecordTermDeleteTx records a permanent redirect from the archive address of

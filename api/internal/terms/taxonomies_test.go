@@ -1,6 +1,7 @@
 package terms_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -328,6 +329,90 @@ func TestHiddenTermsFillNoArchivePages(t *testing.T) {
 	}
 	if want := []string{"/topics/climate/", "/topics/climate/page/1/"}; !slices.Equal(got, want) {
 		t.Errorf("redirects of the deleted topic = %v, want %v: the pages do not count for it", got, want)
+	}
+}
+
+// The term leaves its taxonomy with a redirect from its first address, so its own
+// old redirects would hide the archive it gets back.
+func TestMoveFromATaxonomyWithoutArchivesDropsTheTermsOwnRedirects(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{}).WithModel(testdb.TaxonomyModel(t, testdb.Series))
+	term, err := store.Create(t.Context(), terms.Input{Taxonomy: "category", Lang: "en", Slug: "x", Name: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range redirects.ArchivePageSize + 1 {
+		tagEntry(t, pool, "post", term.ID)
+	}
+	move := func(taxonomy, slug string) {
+		t.Helper()
+		if _, _, err := store.Update(t.Context(), term.ID, terms.Input{Taxonomy: taxonomy, Lang: "en", Slug: slug, Name: "X"}, false); err != nil {
+			t.Fatalf("move to %s %s: %v", taxonomy, slug, err)
+		}
+	}
+	sources := func() []string {
+		t.Helper()
+		rows, err := pool.Query(t.Context(), `SELECT source_path FROM redirects ORDER BY source_path`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	move("category", "y")
+	if got, want := sources(), []string{"/category/x/", "/category/x/page/1/", "/category/x/page/2/"}; !slices.Equal(got, want) {
+		t.Fatalf("redirects of the renamed term = %v, want %v", got, want)
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM entry_terms WHERE term_id = $1`, term.ID); err != nil {
+		t.Fatal(err)
+	}
+	move("series", "y")
+	move("category", "x")
+	if got := sources(); len(got) > 0 {
+		t.Errorf("redirects left at the term's address = %v, want none", got)
+	}
+}
+
+func TestMoveToAManagedRedirectIsRefusedFromEveryTaxonomy(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{}).WithModel(testdb.TaxonomyModel(t, testdb.Series))
+	managed := redirects.NewStore(pool, &testdb.Notifier{})
+	for _, from := range []string{"category", "series"} {
+		t.Run(from, func(t *testing.T) {
+			exact, pattern := from+"-exact", from+"-pattern"
+			for _, source := range []string{"/tag/" + exact + "/", "/tag/" + pattern + "/*"} {
+				if _, err := managed.Create(t.Context(), redirects.Input{SourcePath: source, Target: "/elsewhere/", Status: 301}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			move := func(slug string, manageRedirects bool) error {
+				term, err := store.Create(t.Context(), terms.Input{Taxonomy: from, Lang: "en", Slug: uniqueSlug("from"), Name: "From"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _, err = store.Update(t.Context(), term.ID, terms.Input{Taxonomy: "tag", Lang: "en", Slug: slug, Name: "From"}, manageRedirects)
+				return err
+			}
+			for _, tc := range []struct {
+				slug            string
+				manageRedirects bool
+			}{{exact, false}, {pattern, false}, {pattern, true}} {
+				err := move(tc.slug, tc.manageRedirects)
+				if invalid, ok := errors.AsType[redirects.ValidationError](err); !ok || invalid.Field != "slug" {
+					t.Errorf("move to %s with redirects:manage %v = %v, want a ValidationError on slug", tc.slug, tc.manageRedirects, err)
+				}
+			}
+			if err := move(exact, true); err != nil {
+				t.Fatalf("move to %s with redirects:manage: %v", exact, err)
+			}
+			if _, _, ok := redirectRow(t, pool, "/tag/"+exact+"/"); ok {
+				t.Error("the managed redirect still hides the moved term")
+			}
+		})
 	}
 }
 
