@@ -24,8 +24,15 @@ capability, which only administrators have. Editors, through `integrations:read`
 and the delivery log, but not the signing secret, the part of an address after the host, the text of
 an error, or the body of a receiver's answer.
 
-An API token that sends a delivery again needs the `entries:read` and `entries:edit_any` scopes too,
-the same ones that show the payload in the log: the payload goes to the address the endpoint has now.
+An API token needs the `entries:read` and `entries:edit_any` scopes too, the same ones that show the
+payload in the log, for two actions that send a stored payload to the address the endpoint has now:
+
+- Send a delivery again.
+- Change the address of an endpoint while deliveries are queued or waiting for it. Without the two
+  scopes the API answers `403` and changes nothing.
+
+With `webhooks:manage` alone, a token can still add and delete endpoints, change everything else about
+them, turn them off and on, and change the address when nothing is queued or waiting.
 
 ## Add an endpoint
 
@@ -52,7 +59,8 @@ No later response carries the secret. The database holds it encrypted with a key
 `SESSION_ENCRYPTION_KEY`.
 
 `PUT /api/v1/admin/webhooks/:id` replaces the name, URL, events and languages. Deliveries that are
-already queued or waiting go to the new URL. `DELETE` removes the endpoint and its delivery log, and
+already queued or waiting go to the new URL, so a token needs [two more scopes](#who-can-do-what) to
+change it while there are any. `DELETE` removes the endpoint and its delivery log, and
 drops what was queued for it.
 
 ## Turn an endpoint off and on

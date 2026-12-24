@@ -3088,7 +3088,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a webhook endpoint's settings
-         * @description Deliveries that are already queued go to the new address. The secret changes only through rotate-secret.
+         * @description Deliveries that are already queued or waiting go to the new address, so while there are any, a new address needs entries:read and entries:edit_any besides webhooks:manage. 403 without them, and nothing changes. The secret changes only through rotate-secret.
          */
         put: operations["updateWebhook"];
         post?: never;

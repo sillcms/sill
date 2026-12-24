@@ -47,7 +47,7 @@ const (
 // DeliverArgs carries the payload already rendered at enqueue time, so a
 // retry sends the same bytes and the entry may since have changed or gone.
 // DeliveryID is the delivery's row in the log. Jobs queued before the log
-// existed have none and use their own id.
+// existed have none until their first attempt gives them their own id.
 type DeliverArgs struct {
 	DeliveryID int64           `json:"delivery_id,omitempty"`
 	EndpointID uuid.UUID       `json:"endpoint_id"`
@@ -99,7 +99,7 @@ func (n *Notifier) WithModel(m *model.Model) *Notifier {
 
 // EntryEventTx queues one delivery per endpoint subscribed to event in the
 // entry's language, switched off or not: the worker holds back those of an
-// endpoint that is off, so a content write never waits for a change to one.
+// endpoint that is off, so a content write never waits for one to be switched.
 func (n *Notifier) EntryEventTx(ctx context.Context, tx pgx.Tx, event string, e content.Entry) error {
 	rows, err := tx.Query(ctx, `SELECT id FROM webhook_endpoints
 		WHERE $1 = ANY (events) AND (languages = '{}' OR $2 = ANY (languages)) ORDER BY id FOR KEY SHARE`, event, e.Lang)
@@ -187,7 +187,8 @@ type target struct {
 // claim returns nil when there is nothing to send: the endpoint is gone or off,
 // or the log has no pending delivery, such as when River runs a job again that
 // had finished, or when the delivery was dropped and cleaned up since. Only a
-// job queued before the log existed adds its own row.
+// job queued before the log existed adds its own row, and only once: from then on
+// its stored args name the delivery.
 func (w *Worker) claim(ctx context.Context, args DeliverArgs, beforeLog bool) (*target, error) {
 	return db.InTx(ctx, w.pool, func(tx pgx.Tx) (*target, error) {
 		var to target
@@ -205,6 +206,9 @@ func (w *Worker) claim(ctx context.Context, args DeliverArgs, beforeLog bool) (*
 		if beforeLog {
 			if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries (id, endpoint_id, event, payload) VALUES ($1, $2, $3, $4)
 				ON CONFLICT (id) DO NOTHING`, args.DeliveryID, args.EndpointID, args.Event, args.Payload); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE river_job SET args = args || jsonb_build_object('delivery_id', id) WHERE id = $1`, args.DeliveryID); err != nil {
 				return nil, err
 			}
 		}

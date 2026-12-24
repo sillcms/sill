@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/testdb"
@@ -139,6 +140,18 @@ func TestWebhookSecretIsShownOnlyWhenMade(t *testing.T) {
 	}
 }
 
+func webhookTokens(t *testing.T, pool *pgxpool.Pool) func(role string, scopes ...string) string {
+	store := auth.NewStore(pool)
+	return func(role string, scopes ...string) string {
+		t.Helper()
+		plaintext, _, err := store.IssueToken(t.Context(), testdb.User(t, pool, role), auth.Credential{}, auth.NewToken{Name: "webhooks", Scopes: scopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plaintext
+	}
+}
+
 func TestWebhookReadersSeeNoSecretsAndChangeNothing(t *testing.T) {
 	app, pool := newApp(t)
 	created, _ := webhookRequest(t, app, http.MethodPost, "", adminToken,
@@ -151,15 +164,7 @@ func TestWebhookReadersSeeNoSecretsAndChangeNothing(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE webhook_endpoints SET last_error = 'webhook: bad header error-token'`); err != nil {
 		t.Fatal(err)
 	}
-	store := auth.NewStore(pool)
-	token := func(role string, scopes ...string) string {
-		t.Helper()
-		plaintext, _, err := store.IssueToken(t.Context(), testdb.User(t, pool, role), auth.Credential{}, auth.NewToken{Name: "webhooks", Scopes: scopes})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return plaintext
-	}
+	token := webhookTokens(t, pool)
 	for _, tc := range []struct {
 		name, token            string
 		manage, payload, reply bool
@@ -248,5 +253,71 @@ func TestWebhookSwitchTestAndRetryRoutes(t *testing.T) {
 	var statuses string
 	if err := pool.QueryRow(t.Context(), `SELECT string_agg(status, ',' ORDER BY event, id) FROM webhook_deliveries`).Scan(&statuses); err != nil || statuses != "dropped,pending,pending" {
 		t.Errorf("deliveries = %s, %v", statuses, err)
+	}
+}
+
+func TestWebhookAddressStaysWhileDeliveriesAreQueued(t *testing.T) {
+	const (
+		oldAddress = "https://hooks.example.test/in"
+		moved      = `{"name":"Moved","url":"https://elsewhere.example.test/in","events":["entry.published"]}`
+		row        = `INSERT INTO webhook_deliveries (id, endpoint_id, event, payload, status) VALUES (5, $1, 'entry.published', '{"slug":"unpublished-since"}', `
+	)
+	for _, tc := range []struct {
+		name, queue string
+		off         bool
+	}{
+		{"waiting while the endpoint is off", row + `'waiting')`, true},
+		{"planned for a retry", row + `'pending')`, false},
+		{"job without a delivery in the log", `INSERT INTO river_job (kind, queue, max_attempts, args)
+			VALUES ('webhook_delivery', 'webhooks', 10, jsonb_build_object('endpoint_id', $1::uuid, 'event', 'entry.published', 'payload', '{}'::jsonb))`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, pool := newApp(t)
+			token := webhookTokens(t, pool)
+			created, _ := webhookRequest(t, app, http.MethodPost, "", adminToken, `{"url":"`+oldAddress+`","events":["entry.published"]}`, http.StatusCreated)
+			path := "/" + created.Data.ID
+			if tc.off {
+				webhookRequest(t, app, http.MethodPost, path+"/disable", adminToken, "", http.StatusOK)
+			}
+			if _, err := pool.Exec(t.Context(), tc.queue, created.Data.ID); err != nil {
+				t.Fatal(err)
+			}
+			manager := token("administrator", "webhooks:manage")
+			for _, refused := range []string{
+				manager, token("administrator", "webhooks:manage", "entries:read"), token("administrator", "webhooks:manage", "entries:edit_any"),
+			} {
+				if _, raw := webhookRequest(t, app, http.MethodPut, path, refused, moved, http.StatusForbidden); !strings.Contains(raw, "entries:read and entries:edit_any") {
+					t.Errorf("refusal = %s, want it to name the missing scopes", raw)
+				}
+			}
+			on, _ := webhookRequest(t, app, http.MethodPost, path+"/enable", manager, "", http.StatusOK)
+			if on.Data.URL != oldAddress || on.Data.Name != "" || !on.Data.Enabled {
+				t.Errorf("after the refusals = %+v, want the endpoint on and unchanged", on.Data)
+			}
+			sender := token("administrator", "webhooks:manage", "entries:read", "entries:edit_any")
+			webhookRequest(t, app, http.MethodPut, path, sender, moved, http.StatusOK)
+		})
+	}
+}
+
+func TestWebhooksScopeAloneStillManagesEndpoints(t *testing.T) {
+	app, pool := newApp(t)
+	manager := webhookTokens(t, pool)("administrator", "webhooks:manage")
+	created, _ := webhookRequest(t, app, http.MethodPost, "", manager, `{"url":"https://hooks.example.test/in","events":["entry.published"]}`, http.StatusCreated)
+	path := "/" + created.Data.ID
+	if _, err := pool.Exec(t.Context(), `INSERT INTO webhook_deliveries (id, endpoint_id, event, payload, status) VALUES
+		(5, $1, 'entry.published', '{}', 'pending'), (6, $1, 'entry.published', '{}', 'waiting')`, created.Data.ID); err != nil {
+		t.Fatal(err)
+	}
+	edited, _ := webhookRequest(t, app, http.MethodPut, path, manager,
+		`{"name":"Index","url":"https://hooks.example.test/in","events":["entry.deleted"],"languages":["en"]}`, http.StatusOK)
+	if edited.Data.Name != "Index" || len(edited.Data.Languages) != 1 {
+		t.Errorf("edited with deliveries queued = %+v", edited.Data)
+	}
+	webhookRequest(t, app, http.MethodPost, path+"/disable", manager, "", http.StatusOK)
+	webhookRequest(t, app, http.MethodPost, path+"/enable", manager, `{"send_waiting":false}`, http.StatusOK)
+	moved, _ := webhookRequest(t, app, http.MethodPut, path, manager, `{"url":"https://elsewhere.example.test/in","events":["entry.published"]}`, http.StatusOK)
+	if moved.Data.URL != "https://elsewhere.example.test/in" {
+		t.Errorf("moved with nothing queued = %+v", moved.Data)
 	}
 }

@@ -26,6 +26,9 @@ import (
 
 var ErrNotFound = db.NotFound("not found")
 
+// ErrAddressHeld refuses a new address that queued deliveries would go to.
+var ErrAddressHeld = errors.New("deliveries of this endpoint are queued or waiting and would go to the new address; changing it now also needs entries:read and entries:edit_any")
+
 // ValidationError is safe to show to API callers.
 type ValidationError struct {
 	Msg   string
@@ -184,14 +187,49 @@ func (s *Store) Create(ctx context.Context, in Input) (NewSecret, error) {
 }
 
 // Update replaces an endpoint's settings. Deliveries that are already queued go
-// to the new URL.
-func (s *Store) Update(ctx context.Context, id uuid.UUID, in Changes) (Endpoint, error) {
+// to the new URL, which shows their payload to whoever runs it. readsPayloads
+// says whether the caller may read those; without it Update returns
+// ErrAddressHeld instead of moving them.
+func (s *Store) Update(ctx context.Context, id uuid.UUID, in Changes, readsPayloads bool) (Endpoint, error) {
 	in, err := s.validate(ctx, in)
 	if err != nil {
 		return Endpoint{}, err
 	}
-	return scan(s.pool.QueryRow(ctx, `UPDATE webhook_endpoints SET name = $2, url = $3, events = $4, languages = $5
-		WHERE id = $1 RETURNING `+cols, id, in.Name, in.URL, in.Events, in.Languages))
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Endpoint, error) {
+		if !readsPayloads {
+			if err := holdAddress(ctx, tx, id, in.URL); err != nil {
+				return Endpoint{}, err
+			}
+		}
+		return scan(tx.QueryRow(ctx, `UPDATE webhook_endpoints SET name = $2, url = $3, events = $4, languages = $5
+			WHERE id = $1 RETURNING `+cols, id, in.Name, in.URL, in.Events, in.Languages))
+	})
+}
+
+// holdAddress returns ErrAddressHeld when address differs from the endpoint's
+// and a delivery has yet to be sent.
+func holdAddress(ctx context.Context, tx pgx.Tx, id uuid.UUID, address string) error {
+	var current string
+	// Queuing a delivery takes a key share lock on this row, which only FOR UPDATE
+	// keeps out.
+	err := tx.QueryRow(ctx, `SELECT url FROM webhook_endpoints WHERE id = $1 FOR UPDATE`, id).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil || current == address {
+		return err
+	}
+	// A job queued before the log existed has no row until its first attempt.
+	var queued bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE endpoint_id = $1 AND status IN ('pending', 'waiting'))
+		OR EXISTS (SELECT 1 FROM river_job WHERE kind = 'webhook_delivery' AND finalized_at IS NULL
+			AND args @> jsonb_build_object('endpoint_id', $1::uuid) AND NOT args ? 'delivery_id')`, id).Scan(&queued); err != nil {
+		return err
+	}
+	if queued {
+		return ErrAddressHeld
+	}
+	return nil
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {

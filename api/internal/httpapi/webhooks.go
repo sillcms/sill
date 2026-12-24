@@ -30,16 +30,21 @@ func webhookErrorFor(c fiber.Ctx, text string) string {
 	return text
 }
 
-// deliveryFor leaves out the payload, which names an entry, unless the caller
-// may read every entry, and the receiver's response, which can also echo the
-// address webhookFor hides, unless they may manage webhooks too.
-func deliveryFor(c fiber.Ctx, d webhooks.DeliveryDetail) webhooks.DeliveryDetail {
+// readsPayloads reports whether the caller may read every entry, and so the
+// payload of a delivery, which names one.
+func readsPayloads(c fiber.Ctx) bool {
 	u, _ := auth.UserFromContext(c)
-	readsEntries := u.Has(auth.CapEntriesRead) && u.Has(auth.CapEntriesEditAny)
-	if !readsEntries {
+	return u.Has(auth.CapEntriesRead) && u.Has(auth.CapEntriesEditAny)
+}
+
+// deliveryFor leaves out the payload unless the caller may read it, and the
+// receiver's response, which can also echo the address webhookFor hides, unless
+// they may manage webhooks too.
+func deliveryFor(c fiber.Ctx, d webhooks.DeliveryDetail) webhooks.DeliveryDetail {
+	if !readsPayloads(c) {
 		d.Payload = nil
 	}
-	if !readsEntries || !u.Has(auth.CapWebhooksManage) {
+	if u, _ := auth.UserFromContext(c); !readsPayloads(c) || !u.Has(auth.CapWebhooksManage) {
 		d.ResponseBody = nil
 	}
 	d.Error = webhookErrorFor(c, d.Error)
@@ -135,7 +140,7 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		e, err := d.Webhooks.Update(c.Context(), id, in)
+		e, err := d.Webhooks.Update(c.Context(), id, in, readsPayloads(c))
 		if err != nil {
 			return err
 		}

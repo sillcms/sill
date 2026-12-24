@@ -35,12 +35,11 @@ func event(t *testing.T, pool *pgxpool.Pool, name string, e content.Entry) {
 	}
 }
 
-// takeJobs removes the queued jobs and returns them oldest first, as River
-// hands them to a worker for their first attempt.
-func takeJobs(t *testing.T, pool *pgxpool.Pool) []*river.Job[DeliverArgs] {
+// queuedJobs reads the queued jobs oldest first, as River hands them to a worker
+// for their next attempt.
+func queuedJobs(t *testing.T, pool *pgxpool.Pool) []*river.Job[DeliverArgs] {
 	t.Helper()
-	rows, err := pool.Query(t.Context(), `WITH taken AS (DELETE FROM river_job WHERE kind = 'webhook_delivery' RETURNING id, args, max_attempts)
-		SELECT id, args, max_attempts FROM taken ORDER BY id`)
+	rows, err := pool.Query(t.Context(), `SELECT id, args, max_attempts FROM river_job WHERE kind = 'webhook_delivery' ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +52,15 @@ func takeJobs(t *testing.T, pool *pgxpool.Pool) []*river.Job[DeliverArgs] {
 		return job, json.Unmarshal(raw, &job.Args)
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	return jobs
+}
+
+func takeJobs(t *testing.T, pool *pgxpool.Pool) []*river.Job[DeliverArgs] {
+	t.Helper()
+	jobs := queuedJobs(t, pool)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM river_job WHERE kind = 'webhook_delivery'`); err != nil {
 		t.Fatal(err)
 	}
 	return jobs
@@ -99,7 +107,7 @@ func TestUpdateReplacesTheSettingsAndChecksThem(t *testing.T) {
 	store := testStore(t, pool, false)
 	e := createEndpoint(t, store, "https://a.example.test/hook", content.EventPublished)
 	in := Changes{Name: " Search index ", URL: "https://b.example.test/hook", Events: []string{content.EventDeleted}, Languages: []string{"en", "en"}}
-	got, err := store.Update(t.Context(), e.ID, in)
+	got, err := store.Update(t.Context(), e.ID, in, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,13 +122,51 @@ func TestUpdateReplacesTheSettingsAndChecksThem(t *testing.T) {
 	} {
 		change := in
 		bad(&change)
-		_, err := store.Update(t.Context(), e.ID, change)
+		_, err := store.Update(t.Context(), e.ID, change, true)
 		if verr, ok := errors.AsType[ValidationError](err); !ok || verr.Field != field {
 			t.Errorf("Update with a bad %s = %v, want its ValidationError", field, err)
 		}
 	}
-	if _, err := store.Update(t.Context(), uuid.New(), in); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Update of no endpoint = %v, want ErrNotFound", err)
+	for _, readsPayloads := range []bool{true, false} {
+		if _, err := store.Update(t.Context(), uuid.New(), in, readsPayloads); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Update of no endpoint = %v, want ErrNotFound", err)
+		}
+	}
+}
+
+func TestANewAddressWaitsForAnEventBeingQueued(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, false)
+	e := createEndpoint(t, store, "https://a.example.test/hook", content.EventPublished)
+	updated := make(chan error, 1)
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		if err := NewNotifier(insertOnlyClient(t, pool), "https://site.example.test").
+			EntryEventTx(t.Context(), tx, content.EventPublished, content.Entry{ID: uuid.New(), Type: "post", Slug: "hello", Lang: "en"}); err != nil {
+			return err
+		}
+		go func() {
+			_, err := store.Update(context.WithoutCancel(t.Context()), e.ID, Changes{URL: "https://b.example.test/hook", Events: Events}, false)
+			updated <- err
+		}()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			var waiting bool
+			if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil || waiting {
+				return err
+			}
+			if len(updated) > 0 {
+				break
+			}
+		}
+		return errors.New("the change did not wait for the content write")
+	}); err != nil {
+		t.Error(err)
+	}
+	if err := <-updated; !errors.Is(err, ErrAddressHeld) {
+		t.Errorf("Update = %v, want ErrAddressHeld", err)
+	}
+	if got := endpoint(t, store); got.URL != e.URL {
+		t.Errorf("address = %s, want %s", got.URL, e.URL)
 	}
 }
 
@@ -535,6 +581,45 @@ func TestAJobFromBeforeTheLogWaitsAndIsSentOnce(t *testing.T) {
 	got, err := store.Delivery(t.Context(), 9)
 	if err != nil || got.Status != StatusDelivered || got.Attempts != 1 || recv.hits.Load() != 1 {
 		t.Errorf("delivery = %+v, %v after %d requests, want it delivered once", got, err, recv.hits.Load())
+	}
+}
+
+func TestARetriedJobFromBeforeTheLogKeepsItsDelivery(t *testing.T) {
+	for _, dropped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("dropped %v", dropped), func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := testStore(t, pool, true)
+			recv := newReceiver(t, http.StatusInternalServerError, http.StatusOK)
+			e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+			if _, err := insertOnlyClient(t, pool).Insert(t.Context(), testJob(0, e.ID).Args, nil); err != nil {
+				t.Fatal(err)
+			}
+			w := testWorker(t, pool, recv)
+			work(t, w, queuedJobs(t, pool))
+			first, body := recv.lastRequest()
+			requests, status := int32(2), []string{StatusDelivered}
+			if dropped {
+				dropEvents(t, store, e.ID)
+				if err := cleanUp(t.Context(), pool, LogRetention, 0); err != nil {
+					t.Fatal(err)
+				}
+				requests, status = 1, []string{}
+			}
+			work(t, w, queuedJobs(t, pool))
+			if recv.hits.Load() != requests {
+				t.Errorf("receiver got %d requests, want %d", recv.hits.Load(), requests)
+			}
+			if last, again := recv.lastRequest(); last.Get("X-CMS-Delivery") != first.Get("X-CMS-Delivery") || again != body {
+				t.Errorf("the retry sent %s %s, want %s %s again", last.Get("X-CMS-Delivery"), again, first.Get("X-CMS-Delivery"), body)
+			}
+			got := []string{}
+			for _, d := range logged(t, store, Filter{}) {
+				got = append(got, d.Status)
+			}
+			if !slices.Equal(got, status) {
+				t.Errorf("logged %v, want %v", got, status)
+			}
+		})
 	}
 }
 
