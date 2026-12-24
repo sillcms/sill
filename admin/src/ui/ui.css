@@ -1090,13 +1090,20 @@ textarea.ui-inp {
     linear-gradient(black, black) no-clip subtract,
     linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
     linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
-  animation:
-    ui-fade-start 1s linear both,
-    ui-fade-end 1s linear both;
-  animation-timeline: scroll(self inline);
-  animation-range:
-    0 var(--sp-32),
-    calc(100% - var(--sp-32)) 100%;
+}
+
+/* Without a scroll timeline the animations would run once and leave the first tab faded. */
+@supports (animation-timeline: scroll()) {
+  .ui-tabs,
+  .ui-ptabs {
+    animation:
+      ui-fade-start 1s linear both,
+      ui-fade-end 1s linear both;
+    animation-timeline: scroll(self inline);
+    animation-range:
+      0 var(--sp-32),
+      calc(100% - var(--sp-32)) 100%;
+  }
 }
 
 /* Inside the tab, because the row clips what is outside it. */

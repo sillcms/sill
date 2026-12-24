@@ -52,6 +52,22 @@ for (const [className, tab] of [['ui-tabs', 'ui-tab'], ['ui-ptabs', 'ui-ptab']] 
   });
 }
 
+test('nothing fades in a browser without scroll timelines', async () => {
+  // An unknown property name is what such a browser sees.
+  const known = JSON.stringify(await view.evaluate(`document.querySelector('style').textContent`));
+  await view.evaluate(`document.querySelector('style').textContent = ${known}.replaceAll('animation-timeline', 'unknown-timeline')`);
+  try {
+    expect(
+      await measure(`${row('ui-tabs', 'ui-tab', 300)}
+        for (const animation of list.getAnimations()) animation.finish();
+        const style = getComputedStyle(list);
+        return [style.getPropertyValue('--fade-start'), style.getPropertyValue('--fade-end')];`),
+    ).toEqual(['0px', '0px']);
+  } finally {
+    await view.evaluate(`document.querySelector('style').textContent = ${known}`);
+  }
+});
+
 test('a long name wraps inside its chip, and a short chip keeps its height', async () => {
   expect(
     await measure(`
