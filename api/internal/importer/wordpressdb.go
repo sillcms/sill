@@ -816,7 +816,7 @@ func wordpressAttachmentFileURL(settings wordpressLinkSettings, guid, attachedFi
 	}
 	// Uploads from before WordPress 2.7 are stored with their server path.
 	folder := strings.Trim(settings.uploadPath, "/")
-	if _, file, ok := strings.Cut(attachedFile, "/"+folder+"/"); ok && folder != "" {
+	if _, file, ok := strings.Cut(attachedFile, "/"+folder+"/"); ok && folder != "" && path.IsAbs(attachedFile) {
 		attachedFile = file
 	} else if _, file, ok := strings.Cut(attachedFile, "wp-content/uploads/"); ok {
 		attachedFile = file

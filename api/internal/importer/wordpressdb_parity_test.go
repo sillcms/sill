@@ -669,11 +669,15 @@ func TestSnapshotWordPressDatabaseIgnoresRowsWithoutAnExportedPost(t *testing.T)
 	adminDSN := wordpressMySQLDSN(t)
 	readOnly := setupParityMySQL(t, adminDSN)
 	big := parityMySQLAdmin(t, adminDSN)
+	// The numbers 1 to 10,000,000 in SQL that MySQL and MariaDB share.
+	digit := `(SELECT 0 n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)`
+	numbers := `(SELECT 1 + a.n + 10*b.n + 100*c.n + 1000*d.n + 10000*e.n + 100000*f.n + 1000000*g.n seq FROM ` +
+		digit + ` a, ` + digit + ` b, ` + digit + ` c, ` + digit + ` d, ` + digit + ` e, ` + digit + ` f, ` + digit + ` g) numbers WHERE seq <= ?`
 	rows := MaxWXRBytes/wordpressRowCost + 1
 	mustExecMySQL(t, big, `INSERT INTO wp_comments (comment_post_ID, comment_author, comment_date, comment_content)
-		SELECT 900000, '', now(), '' FROM seq_1_to_`+fmt.Sprint(rows))
+		SELECT 900000, '', now(), '' FROM `+numbers, rows)
 	mustExecMySQL(t, big, `INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order)
-		SELECT 900000 + seq, (SELECT min(term_taxonomy_id) FROM wp_term_taxonomy), 0 FROM seq_1_to_`+fmt.Sprint(rows))
+		SELECT 900000 + seq, (SELECT min(term_taxonomy_id) FROM wp_term_taxonomy), 0 FROM `+numbers, rows)
 	if _, err := SnapshotWordPressDatabase(t.Context(), readOnly, "wp_"); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
