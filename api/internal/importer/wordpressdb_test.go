@@ -106,7 +106,7 @@ func TestSnapshotWordPressDatabaseSurvivesAShortGreeting(t *testing.T) {
 }
 
 func TestSnapshotWordPressDatabaseStopsAnEndlessPacket(t *testing.T) {
-	const limit = 4 * MaxWXRBytes
+	const limit = 2 * MaxWXRBytes
 	var sent atomic.Int64
 	dsn := serveWordPressMySQL(t, func(conn net.Conn) {
 		// A packet of the largest size says that another one continues it.

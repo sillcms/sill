@@ -281,8 +281,9 @@ func SnapshotWordPressDatabase(ctx context.Context, dsn logging.Secret, tablePre
 
 // wordpressReceiveLimit stops a server that sends more than any database
 // within the read budget needs: the driver holds a whole packet in memory
-// before the budget sees it.
-const wordpressReceiveLimit = 2 * MaxWXRBytes
+// before the budget sees it. The margin is for the handshake, TLS and rows that
+// take more than wordpressRowCost besides their text.
+const wordpressReceiveLimit = MaxWXRBytes + 4<<20
 
 type wordpressReceived struct{ bytes atomic.Int64 }
 
