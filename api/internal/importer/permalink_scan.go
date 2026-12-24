@@ -132,25 +132,19 @@ func scanPermalinkMappings(ctx context.Context, r io.Reader, sourceRef string) (
 				if err != nil {
 					return nil, err
 				}
-				data.addTerm(permalinkTerm{kind: "category", sourceID: flat["term_id"], nicename: flat["category_nicename"], parentNicename: flat["category_parent"], defined: true})
+				data.addTermDefinition(wxrTermDefinition{legacy: "category", flat: flat})
 			case t.Name.Local == "tag" && isWP(t.Name.Space):
 				flat, err := p.readFlat()
 				if err != nil {
 					return nil, err
 				}
-				data.addTerm(permalinkTerm{kind: "tag", sourceID: flat["term_id"], nicename: flat["tag_slug"], defined: true})
+				data.addTermDefinition(wxrTermDefinition{legacy: "tag", flat: flat})
 			case t.Name.Local == "term" && isWP(t.Name.Space):
 				flat, err := p.readFlat()
 				if err != nil {
 					return nil, err
 				}
-				kind := flat["term_taxonomy"]
-				if kind == "post_tag" {
-					kind = "tag"
-				}
-				if kind == "category" || kind == "tag" {
-					data.addTerm(permalinkTerm{kind: kind, sourceID: flat["term_id"], nicename: flat["term_slug"], parentNicename: flat["term_parent"], defined: true})
-				}
+				data.addTermDefinition(wxrTermDefinition{flat: flat})
 			default:
 				if err := p.skipElement(); err != nil {
 					return nil, err
@@ -184,6 +178,23 @@ func (d *permalinkScanData) addAuthor(id, login string) {
 	}
 	d.authors[key] = &permalinkAuthor{key: key, sourceID: sourceID, login: login}
 	d.authorOrder = append(d.authorOrder, key)
+}
+
+func (d *permalinkScanData) addTermDefinition(def wxrTermDefinition) {
+	switch def.legacy {
+	case "category":
+		d.addTerm(permalinkTerm{kind: "category", sourceID: def.flat["term_id"], nicename: def.flat["category_nicename"], parentNicename: def.flat["category_parent"], defined: true})
+	case "tag":
+		d.addTerm(permalinkTerm{kind: "tag", sourceID: def.flat["term_id"], nicename: def.flat["tag_slug"], defined: true})
+	default:
+		kind := def.flat["term_taxonomy"]
+		if kind == "post_tag" {
+			kind = "tag"
+		}
+		if kind == "category" || kind == "tag" {
+			d.addTerm(permalinkTerm{kind: kind, sourceID: def.flat["term_id"], nicename: def.flat["term_slug"], parentNicename: def.flat["term_parent"], defined: true})
+		}
+	}
 }
 
 func (d *permalinkScanData) addTerm(t permalinkTerm) {
