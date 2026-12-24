@@ -4,7 +4,7 @@ import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
 import { Save } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { ApiError, errorText, sessionQuery } from '../../../api';
+import { errorText, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
 import { MediaPicker } from '../../../editor/MediaPicker';
 import { entryListQuery, entryQuery } from '../../../entries';
@@ -13,6 +13,7 @@ import { mediaDetailQuery } from '../../../media';
 import { type AdminSite, siteQuery } from '../../../nav';
 import {
   saveSettings,
+  settingsChanged,
   settingsSavedMessage,
   SettingsFormSchema,
   type SettingsFormValues,
@@ -113,7 +114,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
       showToast(settingsSavedMessage(section === 'general' ? home_redirects : []));
     },
     onError: (err) => {
-      if (err instanceof ApiError && err.status === 409) {
+      if (settingsChanged(err)) {
         setConflict(true);
         return;
       }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -246,5 +247,134 @@ func TestChoosingAHomepageWaitsForItsPublication(t *testing.T) {
 	}
 	if status, location, _ := visit(t, pool, "/"); status != http.StatusOK {
 		t.Errorf("/ answers %d to %q, want the chosen homepage", status, location)
+	}
+}
+
+// movedOffTheRoot publishes a page with the slug home, renames it twice and
+// returns its id. The moves leave automatic redirects at /, at its Markdown copy
+// and at /welcome/.
+func movedOffTheRoot(t *testing.T, app *fiber.App, pool *pgxpool.Pool, token string) uuid.UUID {
+	t.Helper()
+	id := publishedPageIn(t, app, token, "en", "home")
+	for _, slug := range []string{"welcome", "about"} {
+		if status, raw := putLive(t, app, pool, id, token,
+			map[string]any{"type": "page", "slug": slug, "lang": "en", "title": "Welcome"}); status != http.StatusOK {
+			t.Fatalf("rename to %s: %d %s", slug, status, raw)
+		}
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO redirects (id, source_path, target, status, entry_id)
+		VALUES ($1, '/index.md', '/about.md', 301, $2)`, uuid.New(), id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// Without its entry an automatic redirect counts as made by a person, so
+// choosing a homepage would warn about it instead of removing it.
+func TestDeletingAnEntryRemovesItsRedirectsAtTheRoot(t *testing.T) {
+	testdb.Open(t)
+	app, pool := testApp(t)
+	admin := tokenFor(t, pool, "administrator")
+	id := movedOffTheRoot(t, app, pool, admin)
+	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/redirects", admin,
+		map[string]any{"source_path": "/managed/", "target": "/about/", "status": 301}); status != http.StatusCreated {
+		t.Fatalf("create redirect: %d %s", status, raw)
+	}
+
+	// The trash is not a delete: the entry can come back with all it had.
+	for _, status := range []string{"trash", "draft", "trash"} {
+		setStatus(t, app, admin, id, map[string]any{"status": status})
+		var kept int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM redirects WHERE entry_id = $1
+			AND source_path IN ('/', '/index.md', '/welcome/')`, id).Scan(&kept); err != nil {
+			t.Fatal(err)
+		}
+		if kept != 3 {
+			t.Errorf("the entry has %d of its 3 redirects with the status %s", kept, status)
+		}
+	}
+
+	if status, raw := apiRequest(t, app, http.MethodDelete, "/api/v1/admin/entries/"+id.String(), admin, nil); status != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", status, raw)
+	}
+	for _, path := range []string{"/", "/index.md"} {
+		if target, _, found := redirectAt(t, pool, path); found {
+			t.Errorf("%s still redirects to %s, the address of the deleted entry", path, target)
+		}
+	}
+	for _, path := range []string{"/welcome/", "/managed/"} {
+		if target, _, _ := redirectAt(t, pool, path); target != "/about/" {
+			t.Errorf("redirect at %s = %q, want /about/", path, target)
+		}
+	}
+	if hidden := chooseHomepage(t, app, admin, "en", publishedPageIn(t, app, admin, "en", "start")); len(hidden) > 0 {
+		t.Errorf("home_redirects = %v, want none", hidden)
+	}
+}
+
+// Publishing must not wait for a redirect import, which locks the table until
+// it ends, when there is no redirect at the root to remove.
+func TestPublishingWithAHomepageDoesNotWaitForRedirectWrites(t *testing.T) {
+	testdb.Open(t)
+	app, pool := testApp(t)
+	admin := tokenFor(t, pool, "administrator")
+	start := publishedPageIn(t, app, admin, "en", "start")
+	chooseHomepage(t, app, admin, "en", start)
+
+	redirectWrite, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = redirectWrite.Rollback(context.Background()) })
+	if _, err := redirectWrite.Exec(t.Context(), `LOCK TABLE redirects IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	store := content.NewStore(pool, &testdb.Notifier{})
+	e, err := store.Update(ctx, start, content.Input{Type: "page", Slug: "start", Lang: "en", Title: "A new title"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PublishDraft(ctx, start, e.Version, nil); err != nil {
+		t.Errorf("publish while a redirect write holds the table: %v", err)
+	}
+}
+
+func TestSettingsSaveGivesUpOnALongEntryWrite(t *testing.T) {
+	testdb.Open(t)
+	app, pool := testApp(t)
+	admin := tokenFor(t, pool, "administrator")
+	save := func() (int, []byte) {
+		t.Helper()
+		return apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin,
+			map[string]any{"languages": map[string]any{"en": map[string]any{"site_name": "Renamed"}}})
+	}
+	entryWrite, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = entryWrite.Rollback(context.Background()) })
+	if err := redirects.LockAddressesTx(t.Context(), entryWrite); err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	status, raw := save()
+	if waited := time.Since(started); waited > 5*time.Second {
+		t.Errorf("the save waited %s for the entry write", waited)
+	}
+	var problem struct{ Code, Detail string }
+	if err := json.Unmarshal(raw, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusConflict || problem.Code != "busy" || !strings.Contains(problem.Detail, "try again") {
+		t.Errorf("save during an entry write = %d %s, want 409 busy with a text that says to try again", status, raw)
+	}
+	if err := entryWrite.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := save(); status != http.StatusOK {
+		t.Errorf("save after the entry write = %d %s, want 200", status, raw)
 	}
 }

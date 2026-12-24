@@ -2,11 +2,13 @@ package content_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
@@ -103,6 +105,47 @@ func TestPurgeTrashDeletesOnlyExpiredTrash(t *testing.T) {
 		if n := count(`SELECT count(*) FROM entries WHERE id = $1`, id); n != 1 {
 			t.Errorf("entry %s was deleted", name)
 		}
+	}
+}
+
+// The purge deletes an entry that is not on the site, but a redirect it takes
+// along is, so the front door has to hear of it.
+func TestPurgeTrashRemovesRedirectsAtTheRoot(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	notifier := &testdb.Notifier{}
+	store := content.NewStore(pool, notifier)
+	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
+	e, err := store.Create(ctx, validInput("purge-root", "en"), author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, entry_id)
+		VALUES (gen_random_uuid(), '/', '/blog/purge-root/', 301, $1), (gen_random_uuid(), '/purge-old/', '/blog/purge-root/', 301, $1)`, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetStatus(ctx, e.ID, "trash"); err != nil {
+		t.Fatal(err)
+	}
+	testdb.BackdateTrash(t, pool, e.ID, 31)
+	notifier.Reset()
+	if err := store.PurgeTrash(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := pool.Query(ctx, `SELECT source_path FROM redirects ORDER BY source_path`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(left, []string{"/purge-old/"}) {
+		t.Errorf("redirects after the purge = %v, want only /purge-old/", left)
+	}
+	if tags := notifier.Tags(); !slices.Equal(tags, []string{"redirects"}) {
+		t.Errorf("tags of the purge = %v, want redirects", tags)
 	}
 }
 

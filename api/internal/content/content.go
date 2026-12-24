@@ -954,12 +954,18 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 			return e, err
 		}
 		if status == "published" {
+			if err := s.checkGoesLiveTx(ctx, tx, e); err != nil {
+				return e, err
+			}
 			return e, wentLiveTx(ctx, tx, id, userID)
 		}
 		// Once off the public site the entry is edited in place, so pending
 		// edits join it rather than hiding in a draft nobody can publish.
 		folded, err := s.foldDraftTx(ctx, tx, e, u)
 		if err != nil || status != "scheduled" {
+			return folded, err
+		}
+		if err := s.checkGoesLiveTx(ctx, tx, folded); err != nil {
 			return folded, err
 		}
 		// The approval covered the working draft that was just folded in, so
@@ -1082,6 +1088,12 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 	if err != nil {
 		return writeResult{}, err
 	}
+	redirectsChanged := false
+	if deleted {
+		if redirectsChanged, err = redirects.DropEntryHomeRedirectsTx(ctx, tx, id); err != nil {
+			return writeResult{}, fmt.Errorf("remove the entry's redirects at the language root: %w", err)
+		}
+	}
 	e, err := fn(tx)
 	if err != nil {
 		return writeResult{}, mapErr(err)
@@ -1107,8 +1119,8 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 		if err := redirects.RecordEntryMoveForModelTx(ctx, tx, id, oldRef, newRef, manageRedirects, s.model); err != nil {
 			return writeResult{}, fmt.Errorf("record entry redirect: %w", err)
 		}
+		redirectsChanged = true
 	}
-	redirectsChanged := entryMoved
 	if e.Status == "published" {
 		dropped, err := redirects.DropHomeRedirectsTx(ctx, tx, s.model)
 		if err != nil {
@@ -1131,6 +1143,8 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 			}
 		}
 		tags = PublicChangeTags(before, e, deleted, inMenu, redirectsChanged, termTags)
+	} else if redirectsChanged {
+		tags = []string{"redirects"}
 	}
 	// Queued here, not in the caller, so a release publish emits the same live
 	// event per entry as a single write.
@@ -1290,10 +1304,24 @@ func (s *Store) checkReservedPathTx(ctx context.Context, tx pgx.Tx, before Entry
 		return err
 	}
 	if redirects.EntryPathReservedForModel(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs, s.model) {
-		return ValidationError{Msg: "slug would take over a content list or a language home page", Field: "slug"}
+		return errReservedPath
 	}
 	return nil
 }
+
+// checkGoesLiveTx is checkReservedPathTx for an entry that is not live and that
+// a write publishes or schedules. The site has nothing at its address yet, so a
+// switched-off language's paths are closed to it also when it has the slug
+// already, as a draft made before the language was added can.
+func (s *Store) checkGoesLiveTx(ctx context.Context, tx pgx.Tx, e Entry) error {
+	return s.checkReservedPathTx(ctx, tx, Entry{}, Input{Type: e.Type, Slug: e.Slug, Lang: e.Lang})
+}
+
+// ReservedPathReason is what a refused save or publish says about a slug whose
+// address the site keeps for itself.
+const ReservedPathReason = "slug would take over a content list or a language home page"
+
+var errReservedPath = ValidationError{Msg: ReservedPathReason, Field: "slug"}
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
