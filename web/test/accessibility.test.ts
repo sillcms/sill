@@ -111,27 +111,31 @@ function mockCMS(): Server {
   });
 }
 
-const pages: Record<string, string> = {
-  "home": "/",
-  "page with every section": "/sections/",
-  "cards without a heading": "/cards/",
-  "post": "/blog/post/",
-  "post with a share image": "/blog/shared/",
-  "blog list": "/blog/",
-  "second blog page": "/blog/page/2/",
-  "term archive": "/category/news/",
-  "empty term archive": "/category/empty/",
-  "search": "/search/",
-  "search results": "/search/?q=post",
-  "search without results": "/search/?q=nothing",
-  "refused search": "/search/?q=refused",
-  "not found": "/no-such-page/",
-  "expired preview": "/preview/pv_expired/",
-  "right-to-left home": "/he/",
-  "right-to-left list": "/he/blog/",
-  "right-to-left term archive": "/he/category/news/",
-  "right-to-left search results": "/he/search/?q=פוסט",
-  "right-to-left search without results": "/he/search/?q=אין",
+// Each template's path, the status it answers and text only that template shows
+// in <main>, so that the "not found" page cannot pass in another's place.
+const notFound = /Page not found|We can’t find that page|Nothing lives at this address/;
+const noResults = /No results for|Nothing on the site matches/;
+const pages: Record<string, [path: string, status: number, shows: RegExp]> = {
+  "home": ["/", 200, /Text with a link in it/],
+  "page with every section": ["/sections/", 200, /default comparison/],
+  "cards without a heading": ["/cards/", 200, /Second card/],
+  "post": ["/blog/post/", 200, /Second level/],
+  "post with a share image": ["/blog/shared/", 200, /Post with a share image/],
+  "blog list": ["/blog/", 200, /Post with a share image/],
+  "second blog page": ["/blog/page/2/", 200, /Post number 9/],
+  "term archive": ["/category/news/", 200, /A description/],
+  "empty term archive": ["/category/empty/", 200, /Nothing has been published here yet/],
+  "search": ["/search/", 200, /Enter search terms|Type a word or two/],
+  "search results": ["/search/?q=post", 200, /(Search|Matches for)[\s\S]*Post with a share image/],
+  "search without results": ["/search/?q=nothing", 200, noResults],
+  "refused search": ["/search/?q=refused", 422, /limited to 12 words/],
+  "not found": ["/no-such-page/", 404, notFound],
+  "expired preview": ["/preview/pv_expired/", 410, /This preview link has expired/],
+  "right-to-left home": ["/he/", 200, /טקסט בעברית/],
+  "right-to-left list": ["/he/blog/", 200, /פוסט 0/],
+  "right-to-left term archive": ["/he/category/news/", 200, /תיאור/],
+  "right-to-left search results": ["/he/search/?q=פוסט", 200, /(Search|Matches for)[\s\S]*פוסט 1/],
+  "right-to-left search without results": ["/he/search/?q=אין", 200, noResults],
 };
 
 let api: Server;
@@ -306,10 +310,10 @@ async function open(theme: string, path: string, width: number, height = 900): P
   return view;
 }
 
-async function visit(view: Bun.WebView, theme: string, path: string): Promise<void> {
+async function visit(view: Bun.WebView, theme: string, path: string, expected = 200): Promise<void> {
   const url = `${renderers.get(theme)?.origin}${path}`;
   const status = (await fetch(url)).status;
-  if (status >= 500) throw new Error(`${theme} answered ${status} for ${path}`);
+  if (status !== expected) throw new Error(`${theme} answered ${status} for ${path}`);
   await view.navigate(url);
   // navigate can return before the page's scripts have run.
   await view.evaluate(`new Promise((done) => document.readyState === "complete" ? done(true) : addEventListener("load", () => done(true), { once: true }))`);
@@ -326,21 +330,24 @@ for (const theme of Object.keys(themes)) {
       if (found.length > 0) problems[where] = [...new Set(found)];
     };
     await using view = await open(theme, "/", 1280);
-    for (const [name, path] of Object.entries(pages)) {
+    for (const [name, [path, status, shows]] of Object.entries(pages)) {
       await view.resize(1280, 900);
-      await visit(view, theme, path);
+      await visit(view, theme, path, status);
+      expect(await view.evaluate<string>(`document.querySelector("main").textContent`)).toMatch(shows);
       await view.evaluate(`new Promise((done, fail) => { const script = document.createElement("script"); script.src = ${JSON.stringify(`${apiURL}/axe.js`)}; script.onload = () => done(true); script.onerror = () => fail(new Error("axe did not load")); document.head.append(script); })`);
       note(name, await run(view, structureProblems));
       if (path.startsWith("/he/")) note(`${name}, language`, await run(view, languageProblems));
-      for (const scheme of colorSchemes[theme] ?? []) {
-        await setScheme(view, scheme);
-        note(`${name}, ${scheme}`, [...(await run(view, axeProblems)), ...(await run(view, controlProblems))]);
+      for (const [width, height] of [[1280, 900], [320, 640]] as const) {
+        await view.resize(width, height);
+        for (const scheme of colorSchemes[theme] ?? []) {
+          await setScheme(view, scheme);
+          const found = [...(await run(view, axeProblems)), ...(await run(view, controlProblems))];
+          note(`${name}, ${scheme}, ${width}px`, width === 320 ? [...found, ...(await run(view, reflowProblems))] : found);
+        }
       }
-      await view.resize(320, 640);
-      note(`${name}, 320px`, [...(await run(view, axeProblems)), ...(await run(view, reflowProblems))]);
     }
     expect(problems).toEqual({});
-  }, 120_000);
+  }, 240_000);
 }
 
 // Bun.WebView cannot turn forced colors on, so this reads the rule in the built stylesheet.
@@ -373,6 +380,45 @@ for (const theme of Object.keys(themes)) {
     expect(await expanded(true)).toBe(true);
   }, 30_000);
 }
+
+for (const theme of Object.keys(themes)) {
+  const heading = (label: string) => `[...document.querySelectorAll("header nav .menu-heading, header nav a")].find((item) => item.textContent.trim() === "${label}" && item.getClientRects().length > 0)`;
+
+  test(`${theme}: Escape closes the submenu with focus, not one the pointer holds open`, async () => {
+    await using view = await open(theme, "/", 1280);
+    // The click leaves the pointer over Journal without following its link.
+    await view.evaluate(`addEventListener("click", (event) => event.preventDefault(), true)`);
+    await view.click('header [data-submenus] a[href="/blog/"]');
+    for (const label of ["Products", "Cards", "Deeper"]) await view.evaluate(`${heading(label)}.focus()`);
+    expect(await until(view, `!!(${heading("Latest")}) && document.activeElement.textContent.trim() === "Deeper"`)).toBe(true);
+    await view.press("Escape");
+    expect(await until(view, `document.activeElement.textContent.trim() === "Cards" && !(${heading("Deeper")}) && !!(${heading("Latest")})`)).toBe(true);
+  }, 30_000);
+
+  test(`${theme}: a click reopens a submenu that Escape closed under the pointer`, async () => {
+    await using view = await open(theme, "/", 1280);
+    const button = "header [data-submenus] button.menu-heading";
+    await view.click(button);
+    expect(await until(view, `!!(${heading("Sections")})`)).toBe(true);
+    await view.press("Escape");
+    expect(await until(view, `!(${heading("Sections")})`)).toBe(true);
+    await view.click(button);
+    expect(await until(view, `!!(${heading("Sections")}) && document.querySelector(${JSON.stringify(button)}).getAttribute("aria-expanded") === "true"`)).toBe(true);
+  }, 30_000);
+}
+
+test("business: a click on blank page closes the phone menu", async () => {
+  await using view = await open("business", "/", 390);
+  await view.click(".business-nav-disclosure > summary");
+  expect(await until(view, `document.querySelector(".business-nav-disclosure").open`)).toBe(true);
+  // A click inside the open panel, off its links, leaves it open.
+  await view.evaluate(`document.querySelector(".business-nav-mobile a").focus()`);
+  await view.click(".business-nav-mobile .menu-heading");
+  expect(await view.evaluate<boolean>(`document.querySelector(".business-nav-disclosure").open`)).toBe(true);
+  await view.evaluate(`document.querySelector(".business-nav-mobile a").focus()`);
+  await view.click(".business-footer-brand p");
+  expect(await until(view, `!document.querySelector(".business-nav-disclosure").open`)).toBe(true);
+}, 30_000);
 
 test("business: the phone menu closes on Escape and when focus leaves it", async () => {
   await using view = await open("business", "/", 390);
