@@ -33,9 +33,10 @@ const RecoverInterval = time.Minute
 // that tests can shorten it.
 var recoverTimeout = time.Minute
 
-// lockPing is how often a restore checks the session that holds its operations
-// lock, and how long one check may take.
-const lockPing = 5 * time.Second
+// lockPing is how often a job checks the session that holds its operations
+// lock, and how long one check may take. A variable so that tests can shorten
+// it.
+var lockPing = 5 * time.Second
 
 // lockQuiet is how long the operations lock's session must have been silent
 // before Recover reports it: a healthy restore uses it every lockPing. A
@@ -46,8 +47,12 @@ var errLockLost = errors.New("the database session that holds the operations loc
 
 // opsLock is the database session that holds the operations lock. PostgreSQL
 // drops the lock when the session ends, so a statement that succeeds on the
-// session proves that the lock is still held.
-type opsLock struct{ conn *pgxpool.Conn }
+// session proves that the lock is still held. pid is the session's server
+// process, as pg_locks names it.
+type opsLock struct {
+	conn *pgxpool.Conn
+	pid  int32
+}
 
 func (l opsLock) release() { db.CloseSession(l.conn) }
 
@@ -85,6 +90,15 @@ func (l opsLock) watch(ctx context.Context) (watched context.Context, stop func(
 	}
 }
 
+// nameLostLock returns err with the lost operations lock as its reason when
+// that is what ended ctx, a context from watch.
+func nameLostLock(ctx context.Context, kind string, err error) error {
+	if lost := context.Cause(ctx); err != nil && errors.Is(lost, errLockLost) {
+		return stageError{"the " + kind + " stopped because it lost its lock on the database", errors.Join(lost, err)}
+	}
+	return err
+}
+
 // lockOps waits for the operations lock and then finishes an interrupted
 // restore, which would otherwise keep the site stopped for as long as the job
 // that asks for the lock runs. The order matters: the restore can be
@@ -94,7 +108,11 @@ func (s *Store) lockOps(ctx context.Context) (opsLock, error) {
 	if err != nil {
 		return opsLock{}, err
 	}
-	lock := opsLock{conn}
+	lock := opsLock{conn: conn}
+	if err := conn.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&lock.pid); err != nil {
+		lock.release()
+		return opsLock{}, err
+	}
 	cleanup, cancel := context.WithTimeout(ctx, recoverTimeout)
 	defer cancel()
 	if s.restoring.Load() {
@@ -309,7 +327,7 @@ func (s *Store) Recover(ctx context.Context) error {
 	if !locked {
 		return s.reportWaiting(ctx)
 	}
-	return s.finishAbandoned(ctx, opsLock{conn})
+	return s.finishAbandoned(ctx, opsLock{conn: conn})
 }
 
 // finishAbandoned lifts the fence of every unfinished restore and marks every
@@ -369,15 +387,16 @@ func endRestoreSessions(ctx context.Context, q interface {
 // reportWaiting logs that a fenced site waits for the operations lock, unless a
 // healthy restore holds it. PostgreSQL can keep the lock of a server that died
 // until it notices the lost connection, and a backup or drill keeps it for as
-// long as it runs.
+// long as it runs. Those keep the lock's session as busy as a restore does, but
+// lockOps has marked every earlier restore failed before they start.
 func (s *Store) reportWaiting(ctx context.Context) error {
 	var waiting bool
 	// pg_locks splits a bigint advisory key over classid and objid.
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM restore_drills WHERE fenced)
-		AND NOT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM restore_drills WHERE fenced AND (status <> 'running'
+		OR NOT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 			WHERE l.locktype = 'advisory' AND l.granted AND a.datname = current_database()
 				AND l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = $1
-				AND a.state_change > clock_timestamp() - make_interval(secs => $2))`,
+				AND a.state_change > clock_timestamp() - make_interval(secs => $2))))`,
 		opsLockKey, lockQuiet.Seconds()).Scan(&waiting)
 	if err == nil && waiting {
 		slog.WarnContext(ctx, "restore not finished: a backup, a drill or a stopped server holds the backup lock", "event", "backups.recover_waiting")

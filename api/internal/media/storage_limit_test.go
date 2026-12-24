@@ -171,6 +171,7 @@ func TestCompleteSignedUploadRemovesAFileStoredAsTimeRanOut(t *testing.T) {
 type neverAnswers struct {
 	signingMemoryDriver
 	holdPut bool
+	deletes atomic.Int32
 }
 
 func (d *neverAnswers) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
@@ -182,6 +183,7 @@ func (d *neverAnswers) Put(ctx context.Context, key string, r io.Reader, size in
 }
 
 func (d *neverAnswers) Delete(ctx context.Context, _ string) error {
+	d.deletes.Add(1)
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -194,7 +196,7 @@ func TestCompleteSignedUploadGivesUpOnAStalledDelete(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			shortStorageWorkLimit(t)
 			pool := testdb.Open(t)
-			driver := &neverAnswers{signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}, tc.holdPut}
+			driver := &neverAnswers{signingMemoryDriver: signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}, holdPut: tc.holdPut}
 			store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 			user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 			id, _ := pendingUpload(t, store, pool, driver.objects, user)
@@ -210,6 +212,9 @@ func TestCompleteSignedUploadGivesUpOnAStalledDelete(t *testing.T) {
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("still waiting 5s after the delete stalled")
+			}
+			if n := driver.deletes.Load(); n != 1 {
+				t.Errorf("%d deletes reached storage, want 1", n)
 			}
 		})
 	}

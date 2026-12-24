@@ -22,11 +22,14 @@ import (
 	"gocms/api/internal/testdb"
 )
 
-// endLockSession is the SQL that closes the database session holding the
-// operations lock, as an idle limit or an operator does.
-var endLockSession = `pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted
+// heldLock is the FROM clause that finds the session holding the operations lock.
+var heldLock = `FROM pg_locks WHERE locktype = 'advisory' AND granted
 	AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
 	AND objsubid = 1 AND (classid::bigint << 32) | objid::bigint = ` + strconv.FormatInt(opsLockKey, 10)
+
+// endLockSession is the SQL that closes that session, as an idle limit or an
+// operator does.
+var endLockSession = `pg_terminate_backend(pid) ` + heldLock
 
 // endLockSessionWhen ends the lock's session in the transaction that makes when
 // true on a row of table, and holds that transaction open for a second.
@@ -261,6 +264,35 @@ func TestRecoveryStopsARestoreStillRunning(t *testing.T) {
 	}
 }
 
+func takeLock(t *testing.T, s *Store) opsLock {
+	t.Helper()
+	lock, err := s.lockOps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lock.release)
+	return lock
+}
+
+// fetchForRestore returns the two files replaceDatabase reads.
+func fetchForRestore(t *testing.T, s *Store, backup uuid.UUID) (path, list string) {
+	t.Helper()
+	_, path, err := s.fetch(t.Context(), backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+	toc, err := runTool(t.Context(), os.Environ(), "pg_restore", "--list", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, err = writeRestoreList(toc); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(list) })
+	return path, list
+}
+
 // The interrupted restore's server can start pg_restore just after recovery.
 func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 	s, pool, _ := newTestStore(t)
@@ -277,23 +309,11 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 		}
 		return ok
 	}
-	_, path, err := s.fetch(t.Context(), backup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Remove(path) }()
-	toc, err := runTool(t.Context(), os.Environ(), "pg_restore", "--list", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	list, err := writeRestoreList(toc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Remove(list) }()
+	path, list := fetchForRestore(t, s, backup)
+	lock := takeLock(t, s)
 	refused := func(when string) {
 		t.Helper()
-		if err := s.replaceDatabase(t.Context(), late, path, list); err == nil {
+		if err := s.replaceDatabase(t.Context(), lock, late, path, list); err == nil {
 			t.Errorf("%s: the old restore replaced the database", when)
 		}
 		if !userExists() {
@@ -303,7 +323,7 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 	refused("after recovery")
 	next := interruptedRestore(t, s, pool)
 	refused("while another restore holds writes off")
-	if err := s.replaceDatabase(t.Context(), next, path, list); err != nil {
+	if err := s.replaceDatabase(t.Context(), lock, next, path, list); err != nil {
 		t.Fatalf("the restore that holds writes off: %v", err)
 	}
 	if userExists() {
@@ -341,22 +361,10 @@ func TestRestoreWithLargeObjectsIsOneTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	written := testdb.User(t, pool, "editor")
+	lock := takeLock(t, s)
 	id := interruptedRestore(t, s, pool)
-	_, path, err := s.fetch(t.Context(), backup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Remove(path) }()
-	toc, err := runTool(t.Context(), os.Environ(), "pg_restore", "--list", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	list, err := writeRestoreList(toc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Remove(list) }()
-	if err := s.replaceDatabase(t.Context(), id, path, list); err == nil || !strings.Contains(err.Error(), "index stopped") {
+	path, list := fetchForRestore(t, s, backup)
+	if err := s.replaceDatabase(t.Context(), lock, id, path, list); err == nil || !strings.Contains(err.Error(), "index stopped") {
 		t.Fatalf("restore error = %v, want the stopped index", err)
 	}
 	var kept bool
@@ -369,12 +377,73 @@ func TestRestoreWithLargeObjectsIsOneTransaction(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `DROP TABLE test_stop_index`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.replaceDatabase(t.Context(), id, path, list); err != nil {
+	if err := s.replaceDatabase(t.Context(), lock, id, path, list); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	var data string
 	if err := pool.QueryRow(t.Context(), `SELECT convert_from(lo_get(oid), 'UTF8') FROM pg_largeobject_metadata`).Scan(&data); err != nil || data != "large object" {
 		t.Errorf("large object = %q, err %v", data, err)
+	}
+}
+
+// When a server dies, its psql can still have the COMMIT to run. Here the lock's
+// session ends while psql builds an index, and nothing stops replaceDatabase.
+func TestRestoreCannotCommitWithoutItsLock(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DROP TABLE IF EXISTS test_late_index, test_hold_index;
+			DROP FUNCTION IF EXISTS test_index_value(int)`); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pool.Exec(t.Context(), `
+		CREATE FUNCTION test_index_value(v int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$
+		BEGIN
+			WHILE to_regclass('public.test_hold_index') IS NOT NULL AND EXISTS (SELECT `+heldLock+`) LOOP
+				PERFORM pg_sleep(0.05);
+			END LOOP;
+			RETURN v;
+		END $$;
+		CREATE TABLE test_late_index (v int);
+		INSERT INTO test_late_index VALUES (1);
+		CREATE INDEX ON test_late_index (test_index_value(v))`); err != nil {
+		t.Fatal(err)
+	}
+	backup := backUp(t, s, pool)
+	if _, err := pool.Exec(t.Context(), `CREATE TABLE test_hold_index ()`); err != nil {
+		t.Fatal(err)
+	}
+	written := testdb.User(t, pool, "editor")
+	lock := takeLock(t, s)
+	id := interruptedRestore(t, s, pool)
+	path, list := fetchForRestore(t, s, backup)
+	done := make(chan error, 1)
+	go func() { done <- s.replaceDatabase(t.Context(), lock, id, path, list) }()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var building bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND application_name LIKE '`+restoreSession+`%' AND wait_event = 'PgSleep')`).Scan(&building); err != nil {
+			t.Fatal(err)
+		}
+		if building {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("psql never reached the index")
+		}
+	}
+	if _, err := pool.Exec(t.Context(), `SELECT `+endLockSession); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "lost its lock") {
+		t.Errorf("restore error = %v, want the lost lock", err)
+	}
+	var kept bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, written).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if !kept {
+		t.Error("the restore replaced the database after its lock was gone")
 	}
 }
 
@@ -490,7 +559,6 @@ func TestBackupDoesNotStartBeforeTheInterruptedRestoreIsFinished(t *testing.T) {
 }
 
 func TestRecoveryBehindThisServersOwnBackupSaysSo(t *testing.T) {
-	reportQuietLocksAtOnce(t)
 	s, pool, _ := newTestStore(t)
 	logs := captureLogs(t)
 	lock, err := s.lockOps(t.Context())

@@ -258,21 +258,28 @@ func TestRecoveryWaitsForTheOperationsLockAndSaysSo(t *testing.T) {
 }
 
 func TestRecoverIsQuietDuringAHealthyRestore(t *testing.T) {
+	ping, quiet := lockPing, lockQuiet
+	lockPing, lockQuiet = 500*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { lockPing, lockQuiet = ping, quiet })
 	s, pool, _ := newTestStore(t)
 	otherServer := NewStore(pool, s.jobs, s.driver, s.cfg)
 	logs := captureLogs(t)
-	id := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'running')`, id); err != nil {
-		t.Fatal(err)
-	}
 	lock, err := s.lockOps(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.release()
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'running')`, id); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.fence(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
+	watched, stopWatching := lock.watch(t.Context())
+	defer stopWatching()
+	// Without the watcher the lock's session would count as quiet by then.
+	time.Sleep(lockQuiet + 500*time.Millisecond)
 	for _, server := range []*Store{s, otherServer} {
 		if err := server.recoverUnfinished(t.Context()); err != nil {
 			t.Fatal(err)
@@ -283,6 +290,12 @@ func TestRecoverIsQuietDuringAHealthyRestore(t *testing.T) {
 	}
 	if fenced, err := s.Fenced(t.Context()); err != nil || !fenced {
 		t.Errorf("fenced = %v, err %v; recovery ended a running restore", fenced, err)
+	}
+	if run, err := s.GetRun(t.Context(), id); err != nil || run.Status != "running" {
+		t.Errorf("run = %q, err %v; want it still running", run.Status, err)
+	}
+	if err := context.Cause(watched); err != nil {
+		t.Errorf("the restore was stopped: %v", err)
 	}
 }
 

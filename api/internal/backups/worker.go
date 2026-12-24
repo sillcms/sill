@@ -98,10 +98,13 @@ func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) err
 		return err
 	}
 	defer lock.release()
+	ctx, stopWatching := lock.watch(ctx)
+	defer stopWatching()
 	return w.store.runBackup(ctx, job.Args.BackupID)
 }
 
-// runBackup writes backup id unless it already finished.
+// runBackup writes backup id unless it already finished. A backup that lost its
+// operations lock keeps the status recovery gave it.
 func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE backups SET status = 'running', started_at = now(), progress = 10, error = ''
 		WHERE id = $1 AND status IN ('queued', 'running')`, id)
@@ -114,21 +117,28 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 	notifyBackup(ctx, s.pool, id, "running")
 	key, size, versions, counts, err := s.dump(ctx, id)
 	if err != nil {
+		err = nameLostLock(ctx, "backup", err)
 		reason := reasonFor(err, "backup failed")
 		if _, uerr := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE backups
-			SET status = 'failed', error = $2, finished_at = now() WHERE id = $1`, id, reason); uerr != nil {
+			SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'running'`, id, reason); uerr != nil {
 			return fmt.Errorf("record backup failure: %w (after %w)", uerr, err)
 		}
 		notifyBackup(context.WithoutCancel(ctx), s.pool, id, "failed")
 		return stageError{reason, err}
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE backups
+	tag, err = s.pool.Exec(ctx, `UPDATE backups
 		SET status = 'succeeded', progress = 100, file_key = $2, size_bytes = $3, schema_versions = $4,
 			schema_version = coalesce((SELECT max(v) FROM unnest($4::bigint[]) v), 0), table_counts = $5,
 			finished_at = now(), expires_at = now() + make_interval(secs => $6)
-		WHERE id = $1`, id, key, size, versions, counts, s.cfg.Retention.Seconds())
+		WHERE id = $1 AND status = 'running'`, id, key, size, versions, counts, s.cfg.Retention.Seconds())
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		// No row names the file, so nothing else would delete it.
+		_ = s.driver.Delete(context.WithoutCancel(ctx), key)
+		notifyBackup(context.WithoutCancel(ctx), s.pool, id, "failed")
+		return errLockLost
 	}
 	notifyBackup(ctx, s.pool, id, "succeeded")
 	return nil
@@ -247,7 +257,9 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	}
 	notifyBackup(ctx, s.pool, job.Args.RunID, "running")
 	if kind == "drill" {
-		err = s.drill(ctx, job.Args.RunID, backupID)
+		watched, stopWatching := lock.watch(ctx)
+		err = nameLostLock(watched, kind, s.drill(watched, job.Args.RunID, backupID))
+		stopWatching()
 	} else {
 		// restore finishes before finishRun, so its deferred maintenance
 		// switch has run when the run reads as finished.
@@ -268,7 +280,9 @@ func (s *Store) stage(ctx context.Context, id uuid.UUID, stage string, progress 
 }
 
 // finishRun records the outcome and returns cause, so River records a failed
-// run's job as failed too, with the detail reason leaves out.
+// run's job as failed too, with the detail reason leaves out. A drill that lost
+// its operations lock keeps the status recovery gave it; a restore replaces that
+// with its own outcome, which says more.
 func (s *Store) finishRun(ctx context.Context, id uuid.UUID, result string, problems []Problem, tables, files int, cause error, reason string) error {
 	status := "succeeded"
 	if result == "failed" {
@@ -277,11 +291,15 @@ func (s *Store) finishRun(ctx context.Context, id uuid.UUID, result string, prob
 	if problems == nil {
 		problems = []Problem{}
 	}
-	if _, err := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE restore_drills
+	tag, err := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE restore_drills
 		SET status = $2, result = $3, problems = $4, tables_checked = $5, files_checked = $6, error = $7,
 			progress = 100, finished_at = now()
-		WHERE id = $1`, id, status, result, problems, tables, files, reason); err != nil {
+		WHERE id = $1 AND (status = 'running' OR kind = 'restore')`, id, status, result, problems, tables, files, reason)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		status, cause = "failed", errors.Join(errLockLost, cause)
 	}
 	notifyBackup(context.WithoutCancel(ctx), s.pool, id, status)
 	return cause
@@ -411,7 +429,11 @@ func (s *Store) drill(ctx context.Context, id, backupID uuid.UUID) error {
 		return stageError{"could not list the restored media", err}
 	}
 	for _, key := range keys {
-		if err := s.readable(ctx, key); err != nil {
+		err := s.readable(ctx, key)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
 			add(Problem{Kind: "file", Subject: key, Detail: "could not be read"})
 		}
 	}
@@ -455,14 +477,33 @@ func writeRestoreList(toc string) (string, error) {
 // holdRun fails unless restore run still keeps writes off, and locks its row.
 // Recovery lifts the fence on that row, so it waits for the transaction, and a
 // restore that starts replacing the database after recovery cannot.
+//
+// The rest of the SQL, its COMMIT included, can already be on its way to psql
+// when this server dies. The deferred trigger runs at that COMMIT and fails it
+// unless the session that held the operations lock still does. psql expands no
+// variables inside $$, so the trigger reads them from its row, and the dump
+// empties search_path before the trigger runs.
 const holdRun = `BEGIN;
 SELECT 1 / count(*) FROM (SELECT FROM restore_drills WHERE id = :'run' AND fenced FOR UPDATE) held;
+CREATE TABLE pg_temp.restore_lock (key bigint, pid int);
+CREATE FUNCTION pg_temp.check_restore_lock() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF NOT EXISTS (SELECT FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.granted AND l.pid = NEW.pid
+		AND l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = NEW.key) THEN
+		RAISE EXCEPTION 'the restore lost its lock on the database';
+	END IF;
+	RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER check_restore_lock AFTER INSERT ON pg_temp.restore_lock
+	DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.check_restore_lock();
+INSERT INTO pg_temp.restore_lock VALUES (:lock_key, :lock_pid);
 `
 
 // replaceDatabase restores the backup over the site's database in one
-// transaction, which only run id may commit. pg_restore cannot check that in
-// its own transaction, so it writes the SQL and psql runs it.
-func (s *Store) replaceDatabase(ctx context.Context, id uuid.UUID, path, listPath string) (err error) {
+// transaction, which only run id may commit, and only while lock is held.
+// pg_restore cannot check that in its own transaction, so it writes the SQL and
+// psql runs it.
+func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID, path, listPath string) (err error) {
 	session := restoreSession + id.String()
 	defer func() {
 		if err != nil {
@@ -474,7 +515,8 @@ func (s *Store) replaceDatabase(ctx context.Context, id uuid.UUID, path, listPat
 	database := s.pool.Config().ConnConfig.Database
 	var dumpErr, sqlErr bytes.Buffer
 	sql := exec.CommandContext(ctx, "psql", "--no-psqlrc", "--quiet", "--no-password",
-		"--set=ON_ERROR_STOP=1", "--set=run="+id.String(), "--dbname="+database)
+		"--set=ON_ERROR_STOP=1", "--set=run="+id.String(),
+		"--set=lock_key="+strconv.FormatInt(opsLockKey, 10), "--set=lock_pid="+strconv.Itoa(int(lock.pid)), "--dbname="+database)
 	sql.Env = append(pgEnv(s.pool, database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+session)
 	sql.Stderr = &sqlErr
 	in, err := sql.StdinPipe()
@@ -553,9 +595,7 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	}
 	defer func() {
 		stopWatching()
-		if lost := context.Cause(ctx); err != nil && errors.Is(lost, errLockLost) {
-			err = stageError{"the restore stopped because it lost its lock on the database", errors.Join(lost, err)}
-		}
+		err = nameLostLock(ctx, "restore", err)
 		liftCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoverTimeout)
 		defer cancel()
 		uerr := s.liftFence(liftCtx, lock, id)
@@ -623,7 +663,7 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	if err := content.MarkRestore(ctx, s.pool); err != nil {
 		return stageError{"could not prepare the restore; nothing was restored", err}
 	}
-	if err := s.replaceDatabase(ctx, id, path, listPath); err != nil {
+	if err := s.replaceDatabase(ctx, lock, id, path, listPath); err != nil {
 		// The marker stays: a nonzero exit does not prove the restore rolled
 		// back (the COMMIT acknowledgment can be lost), and the marker may
 		// predate this restore. The next purge resets the clock and clears
