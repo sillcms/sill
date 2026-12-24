@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -278,6 +280,30 @@ func TestRestoreChangesNobodysWayToSignIn(t *testing.T) {
 	}
 }
 
+func TestRestoreKeepsTheApprovalRuleAndTheWebhooks(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	addWebhook := func(url string) {
+		t.Helper()
+		db.exec(`INSERT INTO webhook_endpoints (id, url, events, secret) VALUES ($1, $2, '{entry.published}', 'secret')`, uuid.New(), url)
+	}
+	admin := db.user("administrator")
+	addWebhook("https://removed.example")
+	db.exec(`INSERT INTO site_settings (robots_txt) VALUES ('in the backup')`)
+	backupID := backUp(t, s, pool)
+	db.exec(`DELETE FROM webhook_endpoints`)
+	addWebhook("https://added.example")
+	db.exec(`UPDATE site_settings SET require_approval = true, robots_txt = 'changed since'`)
+	restoreAs(t, s, pool, admin, backupID)
+
+	if got, want := db.texts(`SELECT url FROM webhook_endpoints`), []string{"https://added.example"}; !slices.Equal(got, want) {
+		t.Errorf("webhooks after the restore = %v, want the ones from just before it, %v", got, want)
+	}
+	if got, want := db.texts(`SELECT robots_txt || ', approval ' || require_approval FROM site_settings`), []string{"in the backup, approval true"}; !slices.Equal(got, want) {
+		t.Errorf("settings after the restore = %v, want %v", got, want)
+	}
+}
+
 func TestPasswordChangedAfterTheBackupStays(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	db, users := site{t, pool}, auth.NewStore(pool)
@@ -315,6 +341,108 @@ func TestPasswordChangedAfterTheBackupStays(t *testing.T) {
 	}
 }
 
+// holdPgRestore keeps the pg_restore of the next restore from writing its first
+// statement until the test calls the func it returns.
+func holdPgRestore(t *testing.T) (resume func()) {
+	t.Helper()
+	real, err := exec.LookPath("pg_restore")
+	if err != nil {
+		t.Skip("pg_restore is not installed")
+	}
+	bin := t.TempDir()
+	resumed := filepath.Join(bin, "resumed")
+	tool := "#!/bin/sh\ncase \"$*\" in *--file=-*) while [ ! -e '" + resumed + "' ]; do sleep 0.05; done;; esac\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "pg_restore"), []byte(tool), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() {
+		if err := os.WriteFile(resumed, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// The sill command writes to the database directly, so the fence does not stop
+// it.
+func TestAccessTakenAwayWhileTheRestoreStartsStaysAway(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db, users := site{t, pool}, auth.NewStore(pool)
+	admin, demoted, unenrolled := db.user("administrator"), db.user("administrator"), db.user("editor")
+	db.setTwoStep(unenrolled, "removed")
+	appToken := "access-" + demoted.String()
+	hash := auth.HashToken(appToken)
+	db.exec(`INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'App', '{}') ON CONFLICT DO NOTHING`, appClient)
+	db.exec(`INSERT INTO oauth_access_tokens (token_hash, family_id, user_id, client_id, scopes, expires_at)
+		VALUES ($1, $2, $2, $3, '{}', now() + interval '1 hour')`, hash[:], demoted, appClient)
+	backupID := backUp(t, s, pool)
+	run := uuid.New()
+	db.exec(`INSERT INTO restore_drills (id, kind, backup_id, created_by) VALUES ($1, 'restore', $2, $3)`, run, backupID, admin)
+
+	resume := holdPgRestore(t)
+	restored := make(chan error, 1)
+	go func() { restored <- workRun(t.Context(), s, run) }()
+	waitUntil := func(what string, happened func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); !happened(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				resume()
+				t.Fatalf("waited too long for %s", what)
+			}
+		}
+	}
+	sessions := func(where string) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND `+where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	waitUntil("the restore to copy the accounts", func() bool {
+		return sessions(`application_name LIKE '`+restoreSession+`%' AND state = 'idle in transaction'
+			AND state_change < clock_timestamp() - interval '500 milliseconds'`) == 1
+	})
+	var returned atomic.Int32
+	changed := make(chan error, 3)
+	for _, change := range []func() error{
+		func() error { _, err := users.UpdateUserRole(t.Context(), demoted, auth.RoleEditor); return err },
+		func() error { return users.RemoveTwoFactor(t.Context(), unenrolled) },
+		// A signed-in request reads its token before the account. PostgreSQL looks
+		// for a deadlock after a second, and then ends the one that asked last.
+		func() error {
+			_, err := pool.Exec(t.Context(), `SELECT 1 FROM api_tokens t JOIN users u ON u.id = t.user_id`)
+			return err
+		},
+	} {
+		go func() {
+			err := change()
+			returned.Add(1)
+			changed <- err
+		}()
+	}
+	waitUntil("the changes to finish or to wait for the restore", func() bool {
+		return int(returned.Load())+sessions(`wait_event_type = 'Lock' AND query_start < clock_timestamp() - interval '1200 milliseconds'`) == 3
+	})
+	resume()
+	if err := <-restored; err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	for range 3 {
+		if err := <-changed; err != nil {
+			t.Errorf("a change or read made while the restore started: %v", err)
+		}
+	}
+	if got := db.account(demoted); got != "editor" {
+		t.Errorf("the account demoted while the restore started = %q, want editor", got)
+	}
+	if n := db.texts(`SELECT 'two-step' FROM user_totp WHERE user_id = $1`, unenrolled); len(n) != 0 {
+		t.Error("two-step sign-in that was removed while the restore started is back")
+	}
+	if _, err := users.ResolveOAuthToken(t.Context(), appToken); err == nil {
+		t.Error("the app token that ended with the higher role works again")
+	}
+}
+
 // PostgreSQL puts the whole row in the detail of a failed constraint.
 func TestRestoreErrorLeavesOutPasswordHashes(t *testing.T) {
 	s, pool, _ := newTestStore(t)
@@ -347,6 +475,40 @@ func TestRestoreErrorLeavesOutPasswordHashes(t *testing.T) {
 	for where, text := range map[string]string{"job's error": err.Error(), "log": logs.String(), "run": strings.Join(row, " ")} {
 		if strings.Contains(text, "secret hash") {
 			t.Errorf("the %s holds the password hash:\n%s", where, text)
+		}
+	}
+}
+
+// PostgreSQL quotes the row it was loading in the error's context.
+func TestErrorWhileATableLoadsLeavesOutTheRow(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db, logs := site{t, pool}, captureLogs(t)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DROP TABLE IF EXISTS test_loaded, test_stop_loading; DROP FUNCTION IF EXISTS test_loads()`); err != nil {
+			t.Error(err)
+		}
+	})
+	db.exec(`CREATE FUNCTION test_loads() RETURNS boolean LANGUAGE plpgsql AS $$
+		BEGIN
+			IF current_database() LIKE 'cms_drill_%' OR to_regclass('public.test_stop_loading') IS NOT NULL THEN
+				RAISE EXCEPTION 'loading stopped';
+			END IF;
+			RETURN true;
+		END $$`)
+	db.exec(`CREATE TABLE test_loaded (v text CHECK (public.test_loads()))`)
+	db.exec(`INSERT INTO test_loaded VALUES ('secret row')`)
+	admin := db.user("administrator")
+	backupID := backUp(t, s, pool)
+	db.exec(`CREATE TABLE test_stop_loading ()`)
+	restore := uuid.New()
+	db.exec(`INSERT INTO restore_drills (id, kind, backup_id, created_by) VALUES ($1, 'restore', $2, $3)`, restore, backupID, admin)
+	for name, run := range map[string]uuid.UUID{"restore": restore, "drill": queueDrillRow(t, pool, backupID)} {
+		err := workRun(t.Context(), s, run)
+		if err == nil || !strings.Contains(err.Error(), "loading stopped") {
+			t.Fatalf("%s: err = %v, want the error that stopped it", name, err)
+		}
+		if strings.Contains(err.Error()+logs.String(), "secret row") {
+			t.Errorf("the %s's error or log holds the row it was loading:\n%v\n%s", name, err, logs)
 		}
 	}
 }
