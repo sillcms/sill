@@ -4,8 +4,6 @@ package media
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -197,40 +195,25 @@ func (s *Store) create(ctx context.Context, id uuid.UUID, filename, alt, caption
 	if err := validateText(alt, caption); err != nil {
 		return Item{}, err
 	}
-	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	upload, err := PrepareUpload(r, max)
 	if err != nil {
 		return Item{}, err
 	}
-	if int64(len(data)) > max {
-		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
-	}
-	mime := storage.Sniff(data)
-	ext, ok := allowed[mime]
-	if !ok {
-		return Item{}, ValidationError{Msg: "unsupported file type", Field: "file"}
-	}
-	data, widthValue, heightValue, err := sanitizeUpload(data, mime)
-	if err != nil {
-		return Item{}, err
-	}
+	mime := upload.MIME
+	ext := allowed[mime]
 	now := time.Now().UTC()
 	attempt, err := db.NewID()
 	if err != nil {
 		return Item{}, err
 	}
 	key := attemptKey(id, attempt, now, ext)
-	var width, height *int
-	if widthValue > 0 {
-		width, height = &widthValue, &heightValue
-	}
-	sum := sha256.Sum256(data)
-	hash, dominant := placeholder(data, mime)
-	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), mime); err != nil {
+	width, height := upload.Width, upload.Height
+	if err := s.driver.Put(ctx, key, bytes.NewReader(upload.Data), upload.Size, mime); err != nil {
 		return Item{}, err
 	}
-	item := Item{ID: id, StorageKey: key, Filename: cleanFilename(filename, ext), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: uploadedBy, CreatedAt: now, FolderID: folderID}
+	item := Item{ID: id, StorageKey: key, Filename: cleanFilename(filename, ext), MIME: mime, Size: upload.Size, Width: width, Height: height, Alt: alt, Caption: caption, SHA256: upload.SHA256, UploadedBy: uploadedBy, CreatedAt: now, FolderID: folderID}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,blurhash,dominant_color) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),NULLIF($15,'')) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, uploadedBy, now, folderID, hash, dominant).Scan(&item.CreatedAt)
+		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,blurhash,dominant_color) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),NULLIF($15,'')) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, uploadedBy, now, folderID, upload.Blurhash, upload.DominantColor).Scan(&item.CreatedAt)
 		if err != nil {
 			return mapFolderErr(err)
 		}

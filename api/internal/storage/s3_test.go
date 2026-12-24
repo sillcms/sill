@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -280,5 +281,31 @@ func TestS3PutStoresPDFAsAttachment(t *testing.T) {
 		if got := object.Metadata.Get("Content-Disposition"); got != want {
 			t.Fatalf("%s Content-Disposition = %q, want %q", key, got, want)
 		}
+	}
+}
+
+func TestS3PutNewAsksForNoExistingObject(t *testing.T) {
+	var ifNoneMatch []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ifNoneMatch = append(ifNoneMatch, r.Header.Get("If-None-Match"))
+		if r.Header.Get("If-None-Match") == "*" {
+			w.WriteHeader(http.StatusPreconditionFailed)
+		}
+	}))
+	defer server.Close()
+	cfg := testS3Config()
+	cfg.Endpoint = server.URL
+	d, err := NewS3(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutNew(t.Context(), "file.txt", strings.NewReader("x"), 1, "text/plain"); !errors.Is(err, ErrExists) {
+		t.Errorf("PutNew over an object = %v, want ErrExists", err)
+	}
+	if err := d.Put(t.Context(), "file.txt", strings.NewReader("x"), 1, "text/plain"); err != nil {
+		t.Errorf("Put over an object = %v, want it replaced", err)
+	}
+	if len(ifNoneMatch) != 2 || ifNoneMatch[0] != "*" || ifNoneMatch[1] != "" {
+		t.Errorf("If-None-Match headers = %q, want only PutNew to send *", ifNoneMatch)
 	}
 }

@@ -73,27 +73,7 @@ func (w *Worker) defaultLanguages(ctx context.Context) (map[string]bool, error) 
 }
 
 func bodyImageKeys(raw json.RawMessage, site string) []string {
-	blocks, err := decodeBlocks(raw)
-	if err != nil {
-		return nil
-	}
-	var keys []string
-	add := func(images []ptImage) {
-		for _, img := range images {
-			if key, ok := mediaReferenceKey(img.Src, site); ok {
-				keys = append(keys, key)
-			}
-		}
-	}
-	for _, block := range blocks {
-		switch block.Type {
-		case "image":
-			add([]ptImage{block.ptImage})
-		case "gallery":
-			add(block.Images)
-		}
-	}
-	return keys
+	return mediaKeysInJSON(raw, site, true)
 }
 
 // resolveBodyMediaText fills empty embedded image text from the media library,
