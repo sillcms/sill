@@ -156,7 +156,7 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
             ) : (
               <span className="ed-grow">{name}</span>
             )}
-            {!locked && <Remove label={`Remove ${name}`} onClick={() => onChange('')} />}
+            {!locked && takesImages && <Remove label={`Remove ${name}`} onClick={() => onChange('')} />}
           </>
         ) : takesImages && !locked ? (
           <button id={id} type="button" className="ed-dd-button ed-muted" onClick={choose} aria-label={`${field.label}: choose from media`}>

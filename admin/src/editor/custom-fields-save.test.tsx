@@ -51,6 +51,7 @@ let saves: Sent[] = [];
 // Set to hold every answer to a save until it is called.
 let hold: Promise<void> | undefined;
 let refuse: { field: string; message: string } | undefined;
+let translationFailures = 0;
 const refusal = (field: string, message: string) => Response.json({ status: 422, detail: message, errors: [{ field, message }] }, { status: 422 });
 
 beforeEach(() => {
@@ -58,6 +59,7 @@ beforeEach(() => {
   saves = [];
   hold = undefined;
   refuse = undefined;
+  translationFailures = 0;
   localStorage.clear();
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -75,7 +77,13 @@ beforeEach(() => {
         server = { ...server, title: sent.title, fields, version: (server.version ?? 0) + 1 };
         return Response.json({ data: server });
       }
-      if (url.pathname.endsWith('/translations')) return Response.json({ data: [english, german] });
+      if (url.pathname.endsWith('/translations')) {
+        if (translationFailures > 0) {
+          translationFailures -= 1;
+          return Response.json({ detail: 'translations unavailable' }, { status: 500 });
+        }
+        return Response.json({ data: [english, german] });
+      }
       return Response.json({ data: [], total: 0 });
     },
     { preconnect: realFetch.preconnect },
@@ -261,6 +269,20 @@ test('a field shared by all languages is changed on the default-language entry o
   const source = await mount();
   expect(q('#field-starts_on').matches(':disabled')).toBe(false);
   await source.unmount();
+});
+
+test('shared fields stay read-only when their languages cannot load, and retry opens them when it can', async () => {
+  translationFailures = 1;
+  const page = await mount();
+  expect(q('#field-starts_on').matches(':disabled')).toBe(true);
+  expect(document.body.textContent).toContain('Could not check the other languages.');
+  const retry = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Retry');
+  expect(retry).toBeDefined();
+  await act(async () => retry?.click());
+  await wait(40);
+  expect(q('#field-starts_on').matches(':disabled')).toBe(false);
+  expect(document.body.textContent).not.toContain('Could not check the other languages.');
+  await page.unmount();
 });
 
 test('an admin-only field shows to those who may read entries', async () => {

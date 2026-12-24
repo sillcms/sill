@@ -22,6 +22,7 @@ import type { ContentField } from '../content-model';
 import type { Entry } from '../entries';
 import { siteQuery } from '../nav';
 import { entryTranslationsQuery, sharedSource } from '../translations';
+import { Button } from '../ui/Button';
 import { Field } from '../ui/Field';
 import type { FieldValues } from './custom-fields';
 import { FieldRenderer } from './FieldRenderer';
@@ -60,30 +61,40 @@ export function EntryCustomFields({
   // Locked while the languages load, so a value cannot be typed that the
   // answer then takes away.
   const source = shared ? sharedSource(entry, translations.data) : undefined;
-  const locked = source !== undefined || (shared && translations.isPending);
+  const locked = source !== undefined || (shared && (translations.isPending || translations.isError));
   const language = source && (site.data?.languages.find((l) => l.code === source.lang)?.name || source.lang.toUpperCase());
   return (
-    <CustomFields
-      fields={fields}
-      readOnly={readOnly}
-      onReveal={onReveal}
-      lockShared={locked}
-      sharedNote={
-        source && (
-          <>
-            The same in every language. Change it on the{' '}
-            {source.entry_id ? (
-              <Link to="/entries/$id" params={{ id: source.entry_id }}>
-                {language} entry
-              </Link>
-            ) : (
-              `${language} entry`
-            )}
-            .
-          </>
-        )
-      }
-    />
+    <>
+      {shared && translations.isError && (
+        <p className="ui-help">
+          Could not check the other languages.{' '}
+          <Button size="sm" onClick={() => void translations.refetch()}>
+            Retry
+          </Button>
+        </p>
+      )}
+      <CustomFields
+        fields={fields}
+        readOnly={readOnly}
+        onReveal={onReveal}
+        lockShared={locked}
+        sharedNote={
+          source && (
+            <>
+              The same in every language. Change it on the{' '}
+              {source.entry_id ? (
+                <Link to="/entries/$id" params={{ id: source.entry_id }}>
+                  {language} entry
+                </Link>
+              ) : (
+                `${language} entry`
+              )}
+              .
+            </>
+          )
+        }
+      />
+    </>
   );
 }
 

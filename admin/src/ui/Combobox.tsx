@@ -44,7 +44,10 @@ export function Combobox({
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const rows: Row[] = onCreate ? withCreateRow(items, query, (item) => item.label) : items;
-  const selected = items.filter((item) => value.includes(item.value));
+  const selected = value.flatMap((one) => {
+    const item = items.find((choice) => choice.value === one);
+    return item ? [item] : [];
+  });
 
   return (
     <BaseCombobox.Root<Row, true>

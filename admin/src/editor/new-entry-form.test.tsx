@@ -3,7 +3,7 @@ import '../test-dom';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
-import { act } from 'react';
+import { act, type ReactNode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sessionQuery } from '../api';
 import { contentModelQuery } from '../content-model';
@@ -18,12 +18,14 @@ let typists: (string | null)[] = [];
 let signedInAs = 'u1';
 let taken: string[] = [];
 let refuse: { field: string; message: string } | undefined;
+let hold: Promise<void> | undefined;
 beforeEach(() => {
   posts = [];
   typists = [];
   signedInAs = 'u1';
   taken = [];
   refuse = undefined;
+  hold = undefined;
   globalThis.fetch = Object.assign(
     async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       if (init?.method !== 'POST') return Response.json({ data: [], total: 0 });
@@ -31,6 +33,7 @@ beforeEach(() => {
       posts.push(sent);
       const typist = new Headers(init.headers).get('X-CMS-User');
       typists.push(typist);
+      await hold;
       if (typist !== signedInAs) return Response.json({ detail: 'This was typed as another user, so it was not saved.', code: 'user_changed' }, { status: 409 });
       if (taken.includes(sent.slug)) return Response.json({ detail: 'an entry with this type, language and slug already exists' }, { status: 409 });
       if (refuse) return Response.json({ detail: refuse.message, errors: [refuse] }, { status: 422 });
@@ -46,14 +49,14 @@ afterEach(() => {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function mount(fields = EVENT_FIELDS) {
+async function mount(fields = EVENT_FIELDS, component?: () => ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
   client.setQueryData(sessionQuery.queryKey, profileFor('editor'));
   const root = createRootRoute();
   const router = createRouter({
     routeTree: root.addChildren([
-      createRoute({ getParentRoute: () => root, path: '/', component: () => <NewEntryForm type={EVENT_TYPE} fields={fields} lang="en" /> }),
+      createRoute({ getParentRoute: () => root, path: '/', component: component ?? (() => <NewEntryForm type={EVENT_TYPE} fields={fields} lang="en" />) }),
       createRoute({ getParentRoute: () => root, path: '/entries/$id', component: () => <p>Editor</p> }),
     ]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -104,6 +107,43 @@ test('a new entry asks for every missing field at once, then opens in the editor
   await create();
   expect(posts).toEqual([{ type: 'event', lang: 'en', slug: 'winter-meetup', title: 'Winter meetup', body: [], seo: {}, fields: { venue: 'Barn', level_note: 'x' } }]);
   expect(page.path()).toBe('/entries/new1');
+  await page.unmount();
+});
+
+test('the fields are disabled while creation runs', async () => {
+  let release = () => {};
+  hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  const page = await mount([field('venue', 'text')]);
+  await type('input[name="title"]', 'Meetup');
+  await type('#field-venue', 'Barn');
+  await create();
+  expect(q<HTMLInputElement>('input[name="title"]').disabled).toBe(true);
+  expect(q<HTMLInputElement>('#field-venue').disabled).toBe(true);
+  release();
+  await settle();
+  expect(page.path()).toBe('/entries/new1');
+  await page.unmount();
+});
+
+test('the form keeps the model it opened with', async () => {
+  let removeVenue = () => {};
+  function Harness() {
+    const [shown, setShown] = useState(EVENT_FIELDS);
+    useEffect(() => {
+      removeVenue = () => setShown((current) => current.filter((f) => f.key !== 'venue'));
+    }, []);
+    return <NewEntryForm type={EVENT_TYPE} fields={shown} lang="en" />;
+  }
+  const page = await mount(EVENT_FIELDS, Harness);
+  await type('input[name="title"]', 'Meetup');
+  await type('#field-venue', 'Barn');
+  await act(async () => removeVenue());
+  await settle();
+  expect(q<HTMLInputElement>('#field-venue').value).toBe('Barn');
+  await create();
+  expect(posts[0]?.fields).toMatchObject({ venue: 'Barn' });
   await page.unmount();
 });
 

@@ -101,17 +101,6 @@ function listProblem(f: ContentField, list: string[]): string | undefined {
 
 const hasOption = (f: ContentField, value: string) => (f.options ?? []).some((o) => o.value === value);
 
-// The pattern is an RE2 expression. One that JavaScript cannot read, or reads
-// more strictly, must not block a value the API takes: with these flags the
-// first throws, and "." matches at least what it matches in RE2.
-function matches(pattern: string, value: string): boolean {
-  try {
-    return new RegExp(pattern, 'su').test(value);
-  } catch {
-    return true;
-  }
-}
-
 function textProblem(f: ContentField, text: string): string | undefined {
   switch (f.kind) {
     case 'select':
@@ -131,7 +120,6 @@ function textProblem(f: ContentField, text: string): string | undefined {
   const length = [...text].length;
   if (f.min_length !== undefined && length < f.min_length) return `must be at least ${count(f.min_length, 'character')} long`;
   if (f.max_length !== undefined && length > f.max_length) return `must be at most ${count(f.max_length, 'character')} long`;
-  if (f.pattern && !matches(f.pattern, text)) return 'does not match the pattern';
   return undefined;
 }
 

@@ -7,7 +7,7 @@ import { errorText, type Profile, sessionQuery } from '../../../api';
 import { type BulkRefusal, bulkRefusalText } from '../../../bulk';
 import { can } from '../../../capabilities';
 import { contentModelQuery, contentType, visibleFields } from '../../../content-model';
-import { defaultFieldValues, missingFields } from '../../../editor/custom-fields';
+import { defaultFieldValues, missingFields, newFields } from '../../../editor/custom-fields';
 import { canPickTags, canPublish, reviewBadge } from '../../../editor/view';
 import {
   bulkEntries,
@@ -688,8 +688,18 @@ function NewEntryAction({ type, lang }: { type: Entry['type']; lang: string | un
   const { data: model } = useQuery(contentModelQuery);
   const declared = contentType(model, type);
   const fields = visibleFields(declared, session);
+  const initialFields = newFields(fields, defaultFieldValues(fields));
   const create = useMutation({
-    mutationFn: (language: string) => createEntry({ type, lang: language, slug: untitledSlug(), title: 'Untitled', body: [], seo: {} }),
+    mutationFn: (language: string) =>
+      createEntry({
+        type,
+        lang: language,
+        slug: untitledSlug(),
+        title: 'Untitled',
+        body: [],
+        seo: {},
+        ...(Object.keys(initialFields).length > 0 && { fields: initialFields }),
+      }),
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });

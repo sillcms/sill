@@ -26,10 +26,11 @@ beforeEach(() => {
     async (input: Parameters<typeof fetch>[0]) => {
       const url = new URL(String(input), 'http://localhost');
       requested.push(`${url.pathname}${url.search}`);
-      if (url.pathname.endsWith('/entries')) return Response.json({ data: [person('p1', 'Ada'), person('p2', 'Grace')], total: 2 });
+      if (url.pathname.endsWith('/entries')) return Response.json({ data: [person('p1', 'Ada'), person('p2', 'Grace'), person('p3', 'Linus')], total: 3 });
       if (url.pathname.endsWith('/entries/gone')) return Response.json({ detail: 'not found' }, { status: 404 });
       if (url.pathname.endsWith('/entries/old')) return Response.json({ data: person('old', 'Old friend') });
       const file = /\/media\/(m\d)$/.exec(url.pathname)?.[1];
+      if (file === 'm9') return Response.json({ data: { id: file, filename: 'handout.pdf', mime: 'application/pdf', url: '/handout.pdf' } });
       if (file) return Response.json({ data: image(file) });
       if (url.pathname.endsWith('/media')) return Response.json({ data: [image('m2')], total: 1 });
       return Response.json({ data: [], total: 0 });
@@ -284,6 +285,31 @@ test('reference fields list the entries of their type by title and never show an
     expect(document.querySelector('[role="option"]')).toBeNull();
     await click(q('#field-speakers [aria-label="Remove Missing entry"]'));
     expect(page.changed()).toEqual({ host: 'p1', speakers: ['p2'] });
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a multiple reference keeps the stored order and appends a new choice', async () => {
+  const page = await mount({ speakers: ['p2', 'p1'] });
+  try {
+    const chips = () => [...row('speakers').querySelectorAll('.ui-chip')].map((chip) => chip.firstChild?.textContent);
+    expect(chips()).toEqual(['Grace', 'Ada']);
+    await press(q('#field-speakers input'));
+    await press(option('Linus'));
+    expect(page.changed()).toEqual({ speakers: ['p2', 'p1', 'p3'] });
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a file field with no replacement in the admin has no Remove', async () => {
+  const handout = field('handout', 'media', { allowed_mime_types: ['application/pdf'] });
+  const page = await mount({ handout: 'm9' }, { fields: [handout] });
+  try {
+    const handoutRow = q('.ed-cf');
+    expect(handoutRow.textContent).toContain('handout.pdf');
+    expect(handoutRow.querySelector('[aria-label^="Remove"]')).toBeNull();
   } finally {
     await page.unmount();
   }

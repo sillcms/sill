@@ -46,13 +46,14 @@ async function createWithFreeSlug(input: EntryInput, typist: string | undefined)
 // The first save of an entry whose type has required fields: the API stores
 // none without them. The editor takes over from there.
 export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields: ContentField[]; lang: string | undefined }) {
+  const [{ type: openedType, fields: openedFields }] = useState(() => ({ type, fields }));
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: session } = useQuery(sessionQuery);
   const [typist] = useState(() => session && typistOf(session));
   const form = useForm<NewEntryValues>({
-    resolver: zodResolver(newEntrySchema(fields)),
-    defaultValues: { title: '', fields: defaultFieldValues(fields) },
+    resolver: zodResolver(newEntrySchema(openedFields)),
+    defaultValues: { title: '', fields: defaultFieldValues(openedFields) },
   });
   const {
     register,
@@ -63,13 +64,13 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
   const create = useMutation({
     mutationFn: ({ values, language }: { values: NewEntryValues; language: string }) =>
       createWithFreeSlug({
-        type: type.key,
+        type: openedType.key,
         lang: language,
         slug: slugify(values.title) || untitledSlug(),
         title: values.title,
         body: [],
         seo: {},
-        fields: newFields(fields, values.fields),
+        fields: newFields(openedFields, values.fields),
       }, typist),
     meta: { errorToast: false },
     onSuccess: (entry) => {
@@ -77,7 +78,7 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
       invalidateEntryWrites(queryClient);
       void navigate({ to: '/entries/$id', params: { id: entry.id }, replace: true, ignoreBlocker: true });
     },
-    onError: (err) => applyServerErrors(err, setError, ['title', ...fields.map((f) => `fields.${f.key}` as const)]),
+    onError: (err) => applyServerErrors(err, setError, ['title', ...openedFields.map((f) => `fields.${f.key}` as const)]),
   });
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => isDirty && next.pathname !== current.pathname,
@@ -86,13 +87,13 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
   });
   return (
     <Page className="ed-new">
-      <PageHeader title={`New ${type.singular}`} sub={<Link to="/entries" search={{ type: type.key }}>All {type.plural}</Link>} />
+      <PageHeader title={`New ${openedType.singular}`} sub={<Link to="/entries" search={{ type: openedType.key }}>All {openedType.plural}</Link>} />
       <FormProvider {...form}>
         <form noValidate onSubmit={handleSubmit((values) => lang && create.mutate({ values, language: lang }))}>
           <Card
             footer={
               <Button type="submit" variant="primary" disabled={!lang || create.isPending} aria-busy={create.isPending}>
-                {create.isPending ? 'Creating…' : `Create ${type.singular}`}
+                {create.isPending ? 'Creating…' : `Create ${openedType.singular}`}
               </Button>
             }
           >
@@ -106,9 +107,9 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
               }
               error={errors.title?.message}
             >
-              <Input {...register('title')} aria-required />
+              <Input {...register('title')} aria-required disabled={create.isPending} />
             </Field>
-            <CustomFields fields={fields} />
+            <CustomFields fields={openedFields} readOnly={create.isPending} />
           </Card>
         </form>
       </FormProvider>
@@ -129,7 +130,7 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
           </>
         }
       >
-        <p>This {type.singular} is not created yet.</p>
+        <p>This {openedType.singular} is not created yet.</p>
       </Dialog>
     </Page>
   );

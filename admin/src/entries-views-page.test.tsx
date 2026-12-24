@@ -8,9 +8,10 @@ import { act } from 'react';
 import { z } from 'zod';
 import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
+import type { EntryInput } from './entries';
 import { Route as EntriesRoute } from './routes/_app/entries';
 import { ContentLanguage, SlotContext } from './shell/Shell';
-import { EVENT_MODEL } from './test-content-model';
+import { EVENT_MODEL, EVENT_TYPE, field } from './test-content-model';
 
 // These tests walk a whole page through many renders. A loaded machine can take
 // longer over one than Bun's five seconds, which says nothing about the page.
@@ -72,6 +73,7 @@ function backend(
     defaultId?: string | null;
     canSave?: boolean;
     columns?: Record<string, unknown[]>;
+    model?: typeof EVENT_MODEL;
     firstColumnWrite?: Promise<void>;
   } = {},
 ) {
@@ -85,6 +87,7 @@ function backend(
     columns: over.columns ?? {},
     lists: new Array<URLSearchParams>(),
     columnWrites: new Array<{ type: string; columns: unknown[] }>(),
+    created: new Array<EntryInput>(),
     // The first column write waits for this; later writes answer at once.
     firstColumnWrite: over.firstColumnWrite,
     viewWrites: new Array<{ method: string; body: unknown }>(),
@@ -96,7 +99,12 @@ function backend(
       const url = new URL(String(input), 'http://localhost');
       const path = url.pathname.replace('/api/v1/admin', '');
       if (path === '/session') return json({ data: { ...profile('administrator'), ...(over.capabilities && { capabilities: over.capabilities }) } });
-      if (path === '/content-model') return json({ data: EVENT_MODEL });
+      if (path === '/content-model') return json({ data: over.model ?? EVENT_MODEL });
+      if (path === '/entries' && init?.method === 'POST') {
+        const body: EntryInput = JSON.parse(String(init.body));
+        state.created.push(body);
+        return json({ data: { ...body, id: 'created1', status: 'draft', version: 1 } });
+      }
       if (path === '/entries') {
         state.lists.push(url.searchParams);
         return json({
@@ -165,7 +173,8 @@ async function mount(initial: string) {
     validateSearch: EntriesRoute.options.validateSearch,
     component,
   });
-  const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: [initial] }) });
+  const created = createRoute({ getParentRoute: () => root, path: '/entries/$id', component: () => <p>Editor</p> });
+  const router = createRouter({ routeTree: root.addChildren([route, created]), history: createMemoryHistory({ initialEntries: [initial] }) });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement('div');
   const action = document.createElement('div');
@@ -471,6 +480,19 @@ test('a declared type has its own list, whose New asks for the required fields f
   await act(async () => action()?.click());
   await settle(() => page.router.state.location.pathname === '/entries/new');
   expect(page.router.state.location.search).toMatchObject({ type: 'event' });
+  await page.unmount();
+});
+
+test('a type whose only required field is a switch creates it switched off', async () => {
+  const switches = { ...EVENT_TYPE, fields: [field('online', 'boolean', { required: true })] };
+  const model = { ...EVENT_MODEL, types: EVENT_MODEL.types.map((t) => (t.key === 'event' ? switches : t)) };
+  const server = backend({ model });
+  const page = await mount('/entries?type=event');
+  const action = () => document.querySelector<HTMLButtonElement>('.el-new-full');
+  await settle(() => action()?.textContent === 'New event' && !action()?.disabled);
+  await act(async () => action()?.click());
+  await settle(() => server.created.length === 1);
+  expect(server.created[0]?.fields).toEqual({ online: false });
   await page.unmount();
 });
 
