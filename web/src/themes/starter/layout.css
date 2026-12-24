@@ -36,6 +36,7 @@
     background: var(--color-bg);
     color: var(--color-text);
     font-family: var(--font-body);
+    overflow-wrap: break-word;
     text-rendering: optimizeLegibility;
   }
 
@@ -141,6 +142,7 @@
 
   .site-header-inner {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
@@ -161,6 +163,14 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
+    margin-inline-start: auto;
+  }
+
+  /* Shares the row while it keeps this width; then the actions move below it. */
+  .site-nav {
+    display: flex;
+    flex: 1 1 8rem;
+    justify-content: center;
   }
 
   .menu-trigger,
@@ -291,6 +301,11 @@
   }
   &:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-action-light {
     display: inline;
+  }
+
+  img {
+    max-inline-size: 100%;
+    block-size: auto;
   }
 
   .hero-image {

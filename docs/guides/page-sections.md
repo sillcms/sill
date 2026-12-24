@@ -75,8 +75,9 @@ the live preview the picker lists the names only.
 `web/src/components/PortableText.astro` renders a body. When it meets a block whose `_type` starts with `section`, it
 hands it to `web/src/components/Section.astro`, which writes one `<section>` per block:
 
-- The section is named by its heading (`aria-labelledby`), or by `aria-label` when it has none. Section headings are
-  `<h2>`, card titles `<h3>`, so a page keeps its single `<h1>`.
+- The section is named by its heading (`aria-labelledby`); one without a heading has no name and is no landmark.
+  Section headings are `<h2>` and card titles `<h3>`, or `<h2>` when the section has no heading, so a page keeps its
+  single `<h1>` and skips no level.
 - Cards and logos are lists (`<ul>`). The FAQ is native `<details>` and `<summary>`, with no script.
 - A hero image loads with high priority; every other section image loads lazily.
 - A comparison table is a `<table>` with `<th scope="col">` per column and `<th scope="row">` per row. Its

@@ -59,7 +59,12 @@ func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error
 	}
 	var orphans []OrphanedField
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var err error
+		// A publish holds its release while it writes what it read from it, so this
+		// waits for one that already read the values.
+		_, err := tx.Exec(ctx, `SELECT 1 FROM releases WHERE status <> 'published' ORDER BY id FOR NO KEY UPDATE`)
+		if err != nil {
+			return err
+		}
 		if orphans, err = s.orphanedFieldsTx(ctx, tx); err != nil {
 			return err
 		}

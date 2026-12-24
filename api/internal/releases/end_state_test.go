@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -301,6 +302,45 @@ func TestPrunedFieldDoesNotComeBackWithARelease(t *testing.T) {
 	}
 	if title != "One again" || strings.Contains(fields, "memo") {
 		t.Errorf("published %q with %s, want the pinned title without the pruned field", title, fields)
+	}
+}
+
+// A publish that already read the release would write the pruned value back.
+func TestPruneWaitsForAReleaseThatIsBeingPublished(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "post"})
+	e := f.live(t, content.Input{Type: "post", Slug: "one", Lang: "en", Title: "One"})
+	f.save(t, e.ID, content.Input{Type: "post", Slug: "one", Lang: "en", Title: "One again"})
+	r := f.releaseOf(t, e.ID)
+	publishing, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = publishing.Rollback(t.Context()) }()
+	if _, err := publishing.Exec(t.Context(), `SELECT 1 FROM releases WHERE id = $1 FOR NO KEY UPDATE`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	pruned := make(chan error, 1)
+	go func() {
+		_, err := f.content.PruneOrphanedFields(t.Context())
+		pruned <- err
+	}()
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-pruned:
+			t.Fatalf("prune = %v before the publish ended, want it to wait", err)
+		default:
+		}
+		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM releases WHERE status%')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := publishing.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-pruned; err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -229,10 +229,13 @@ func TestSessionOlderThanARestoreIsRefusedForGood(t *testing.T) {
 func interruptedRestore(t *testing.T, s *Store, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'failed')`, id); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'running')`, id); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.fence(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE restore_drills SET status = 'failed' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -241,7 +244,10 @@ func interruptedRestore(t *testing.T, s *Store, pool *pgxpool.Pool) uuid.UUID {
 // The interrupted restore's pg_restore can still run on another server.
 func TestRecoveryStopsARestoreStillRunning(t *testing.T) {
 	s, pool, _ := newTestStore(t)
-	interruptedRestore(t, s, pool)
+	id := interruptedRestore(t, s, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE restore_drills SET status = 'running' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
 	cfg := pool.Config().ConnConfig.Copy()
 	cfg.RuntimeParams["application_name"] = restoreSession + uuid.NewString()
 	conn, err := pgx.ConnectConfig(t.Context(), cfg)
@@ -253,7 +259,13 @@ func TestRecoveryStopsARestoreStillRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Recover(t.Context()); err != nil {
+	// holdRun keeps the run's row locked until the restore ends.
+	if _, err := tx.Exec(t.Context(), `SELECT FROM restore_drills WHERE id = $1 FOR UPDATE`, id); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if fenced, err := s.Fenced(t.Context()); err != nil || fenced {

@@ -16,7 +16,7 @@
     color: inherit;
   }
 
-  .cms-card :is(h3, p) {
+  .cms-card p {
     color: inherit;
   }
 

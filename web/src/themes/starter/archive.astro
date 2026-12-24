@@ -19,7 +19,7 @@ interface Props {
   prev?: string | undefined;
   next?: string | undefined;
 }
-const { posts, typeDef, langs, settings, model, lang, eyebrow = "Blog", title = "Blog", description = "", empty = "No posts have been published yet.", prev, next } = Astro.props;
+const { posts, typeDef, langs, settings, model, lang, eyebrow = "Blog", title, description = "", empty = "No posts have been published yet.", prev, next } = Astro.props;
 const plural = typeDef?.plural ?? "posts";
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 function excerpt(entry: Entry): string {
@@ -33,12 +33,12 @@ function excerpt(entry: Entry): string {
 ---
 <section class="blog-index">
   <header class="page-heading">
-    <p class="eyebrow">{eyebrow}</p>
-    <h1>{title}</h1>
+    <p class="eyebrow" lang="en">{eyebrow}</p>
+    {title ? <h1>{title}</h1> : <h1 lang="en">Blog</h1>}
     {description && <p>{description}</p>}
   </header>
   {posts.length === 0 ? (
-    <p class="muted">{empty}</p>
+    <p class="muted" lang="en">{empty}</p>
   ) : (
     <ol class="post-list">
       {posts.map((post) => (
@@ -59,7 +59,7 @@ function excerpt(entry: Entry): string {
     </ol>
   )}
   {(prev || next) && (
-    <nav class="pagination" aria-label="Pagination">
+    <nav class="pagination" aria-label="Pagination" lang="en">
       {prev && <a rel="prev" href={prev}>Newer {plural}</a>}
       {next && <a rel="next" href={next}>Older {plural}</a>}
     </nav>

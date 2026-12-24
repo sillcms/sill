@@ -15,24 +15,25 @@ interface Props {
 const { lang, langs, settings, model, query, result } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "long" });
 const hits = result?.ok ? result.hits : [];
+const refused = result?.ok === false && result.reason === "invalid";
 ---
-<section class="tt5-list">
+<section class="tt5-list" lang="en">
   <header class="tt5-content tt5-list-heading">
-    <h1>{query ? `Matches for “${query}”` : "Look something up"}</h1>
-    <SearchForm action={searchPath(lang, langs)} query={query} />
+    <h1>{query ? <>Matches for “<span lang={lang}>{query}</span>”</> : "Look something up"}</h1>
+    <SearchForm action={searchPath(lang, langs)} query={query} lang={lang} errorId={refused ? "tt5-search-error" : undefined} />
   </header>
   {!query ? (
     <p class="tt5-content tt5-empty">Type a word or two to look through every published page and post.</p>
   ) : !result ? null : !result.ok ? (
-    <p class="tt5-content tt5-empty" role="alert">
-      {result.reason === "invalid"
+    <p id="tt5-search-error" class="tt5-content tt5-empty" role="alert">
+      {refused
         ? "Search is limited to 12 words and 200 characters. Shorten the query and try again."
         : "Search is busy right now. Wait a moment and try again."}
     </p>
   ) : hits.length === 0 ? (
     <p class="tt5-content tt5-empty">Nothing on the site matches those words. Other or fewer words may turn something up.</p>
   ) : (
-    <ol class="tt5-posts">
+    <ol class="tt5-posts" lang={lang}>
       {hits.map((hit) => {
         const href = entryPath({ type: hit.type, slug: hit.slug, lang }, langs, settings, model);
         return (

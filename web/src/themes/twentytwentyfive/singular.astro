@@ -45,7 +45,7 @@ const onUnknown = (type: string) => console.warn(`[cms] no renderer for block "$
       {published && <time datetime={entry.published_at}>{dateFormat.format(published)}</time>}
       {categories.length > 0 && (
         <span>
-          in{" "}
+          <span lang="en">in</span>{" "}
           {categories.map((term, index) => (
             <>{index > 0 && ", "}<a href={termHref(term)}>{term.name}</a></>
           ))}
@@ -58,9 +58,9 @@ const onUnknown = (type: string) => console.warn(`[cms] no renderer for block "$
     <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
   </div>
   {tags.length > 0 && (
-    <ul class="tt5-content tt5-tags" aria-label="Tags">
+    <ul class="tt5-content tt5-tags" aria-label="Tags" lang="en">
       {tags.map((term) => (
-        <li><a href={termHref(term)} rel="tag">{term.name}</a></li>
+        <li lang={entry.lang}><a href={termHref(term)} rel="tag">{term.name}</a></li>
       ))}
     </ul>
   )}

@@ -15,8 +15,9 @@ interface Props {
 const { lang, langs, settings, model, query, result } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 const hits = result?.ok ? result.hits : [];
+const refused = result?.ok === false && result.reason === "invalid";
 ---
-<section class="search-page">
+<section class="search-page" lang="en">
   <header class="page-heading">
     <p class="eyebrow">Search</p>
     <h1>Search</h1>
@@ -24,7 +25,7 @@ const hits = result?.ok ? result.hits : [];
   <form class="search-form" method="get" action={searchPath(lang, langs)} role="search" {...searchFormTool}>
     <label class="search-field">
       <span>Search terms</span>
-      <input type="search" name="q" value={query} autocomplete="off" {...searchQueryParam} />
+      <input type="search" name="q" value={query} lang={lang} autocomplete="off" aria-invalid={refused ? "true" : undefined} aria-describedby={refused ? "search-error" : undefined} {...searchQueryParam} />
     </label>
     <button type="submit">Search</button>
   </form>
@@ -32,9 +33,9 @@ const hits = result?.ok ? result.hits : [];
     <p class="muted">Enter search terms to find published pages and posts.</p>
   ) : !result ? null : result.ok ? (
     hits.length === 0 ? (
-      <p class="muted">No results for “{query}”.</p>
+      <p class="muted">No results for “<span lang={lang}>{query}</span>”.</p>
     ) : (
-      <ol class="post-list">
+      <ol class="post-list" lang={lang}>
         {hits.map((hit) => (
           <li class="post-card">
             <a class="post-card-link" href={entryPath({ type: hit.type, slug: hit.slug, lang }, langs, settings, model)}>
@@ -52,8 +53,8 @@ const hits = result?.ok ? result.hits : [];
         ))}
       </ol>
     )
-  ) : result.reason === "invalid" ? (
-    <p class="muted" role="alert">Search is limited to 12 words and 200 characters. Shorten the query and try again.</p>
+  ) : refused ? (
+    <p id="search-error" class="muted" role="alert">Search is limited to 12 words and 200 characters. Shorten the query and try again.</p>
   ) : (
     <p class="muted" role="alert">Search is busy right now. Wait a moment and try again.</p>
   )}

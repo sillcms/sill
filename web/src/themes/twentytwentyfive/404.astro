@@ -17,10 +17,10 @@ const defaultLang = langs.find((lang) => lang.is_default)?.code ?? langs[0]?.cod
 const links = langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: lang.code === defaultLang }));
 ---
 <Layout lang={defaultLang} langs={langs} settings={settings} languageLinks={links}>
-  <title slot="head">Nothing lives at this address</title>
+  <title slot="head" lang="en">Nothing lives at this address</title>
   <meta slot="head" name="robots" content="noindex" />
   <NotFoundBeacon slot="head" />
-  <section class="tt5-wide tt5-not-found">
+  <section class="tt5-wide tt5-not-found" lang="en">
     <img
       class="tt5-not-found-image"
       src={notFoundImage.src}
@@ -38,7 +38,7 @@ const links = langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, 
       ) : (
         <>
           <p>This link may be mistyped, or what it pointed to was renamed or taken down. A few words in the box below may find it.</p>
-          <SearchForm action={searchPath(defaultLang, langs)} />
+          <SearchForm action={searchPath(defaultLang, langs)} lang={defaultLang} />
         </>
       )}
     </div>

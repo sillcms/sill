@@ -27,7 +27,7 @@ const {
   model,
   lang,
   eyebrow,
-  title = "Blog",
+  title,
   description = "",
   empty = "Nothing has been posted here so far.",
   prev,
@@ -57,11 +57,11 @@ const items = await Promise.all(posts.map(async (post) => {
 ---
 <section class="tt5-list">
   <header class="tt5-content tt5-list-heading">
-    <h1>{eyebrow && eyebrow !== title ? `${eyebrow}: ${title}` : title}</h1>
+    {title ? <h1>{eyebrow && eyebrow !== title && <span lang="en">{eyebrow}: </span>}{title}</h1> : <h1 lang="en">Blog</h1>}
     {description && <p>{description}</p>}
   </header>
   {items.length === 0 ? (
-    <p class="tt5-content tt5-empty">{empty}</p>
+    <p class="tt5-content tt5-empty" lang="en">{empty}</p>
   ) : (
     <ol class="tt5-posts">
       {items.map((item) => (
@@ -81,7 +81,7 @@ const items = await Promise.all(posts.map(async (post) => {
     </ol>
   )}
   {(prev || next) && (
-    <nav class="tt5-wide tt5-pagination" aria-label="Pagination">
+    <nav class="tt5-wide tt5-pagination" aria-label="Pagination" lang="en">
       {prev ? <a rel="prev" href={prev}><span aria-hidden="true">←</span> Later</a> : <span></span>}
       {next && <a rel="next" href={next}>Earlier <span aria-hidden="true">→</span></a>}
     </nav>

@@ -29,7 +29,7 @@ const {
   model,
   lang,
   eyebrow = "Blog",
-  title = "Blog",
+  title,
   description = "",
   empty = "No posts have been published yet.",
   prev,
@@ -53,19 +53,19 @@ const cards = await Promise.all(posts.map(async (post) => {
 ---
 <section class="business-list">
   <header class="business-list-heading">
-    <p class="business-eyebrow">{eyebrow}</p>
-    <h1>{title}</h1>
+    <p class="business-eyebrow" lang="en">{eyebrow}</p>
+    {title ? <h1>{title}</h1> : <h1 lang="en">Blog</h1>}
     {description && <p class="business-list-description">{description}</p>}
   </header>
   {cards.length === 0 ? (
-    <p class="business-empty">{empty}</p>
+    <p class="business-empty" lang="en">{empty}</p>
   ) : (
     <ol class="business-card-grid">
       {cards.map(({ post, image, text }) => (
         <li lang={post.lang}>
           <a class="business-card" href={entryPath(post, langs, settings, model)}>
             {image && (
-              <CmsImage class="business-card-image" src={image} alt={post.title} display={{ width: 640, height: 360 }} version={post.og_image_version} />
+              <CmsImage class="business-card-image" src={image} alt="" display={{ width: 640, height: 360 }} version={post.og_image_version} />
             )}
             <div class="business-card-body">
               {post.published_at && (
@@ -80,7 +80,7 @@ const cards = await Promise.all(posts.map(async (post) => {
     </ol>
   )}
   {(prev || next) && (
-    <nav class="business-pagination" aria-label="Pagination">
+    <nav class="business-pagination" aria-label="Pagination" lang="en">
       {prev && <a rel="prev" href={prev}>Newer {plural}</a>}
       {next && <a rel="next" href={next}>Older {plural}</a>}
     </nav>

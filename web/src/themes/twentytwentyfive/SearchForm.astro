@@ -4,11 +4,14 @@ import { searchFormTool, searchQueryParam } from "../../lib/agent-forms";
 interface Props {
   action: string;
   query?: string;
+  lang: string;
+  // The id of the message that says why the last search was refused.
+  errorId?: string | undefined;
 }
-const { action, query = "" } = Astro.props;
+const { action, query = "", lang, errorId } = Astro.props;
 ---
-<form class="tt5-search" method="get" action={action} role="search" {...searchFormTool}>
+<form class="tt5-search" method="get" action={action} role="search" lang="en" {...searchFormTool}>
   <label class="visually-hidden" for="tt5-search-input">Words to look for</label>
-  <input id="tt5-search-input" type="search" name="q" value={query} placeholder="For example, gardens" autocomplete="off" {...searchQueryParam} />
+  <input id="tt5-search-input" type="search" name="q" value={query} lang={query ? lang : undefined} placeholder="For example, gardens" autocomplete="off" aria-invalid={errorId ? "true" : undefined} aria-describedby={errorId} {...searchQueryParam} />
   <button class="tt5-button" type="submit">Find</button>
 </form>

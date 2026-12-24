@@ -596,7 +596,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     expect(readFileSync(join(staticOut, "events", "launch.md"), "utf8")).toContain("- **Venue:** Vitus");
     expect(eventArchiveHTML).toContain("<title>Events</title>");
     expect(eventArchiveHTML).toContain(">Events</h1>");
-    expect(blogHTML).toContain("<title>Blog</title>");
+    expect(blogHTML).toContain('<title lang="en">Blog</title>');
     expect(blogHTML).toContain(">Blog</h1>");
     // Server and static output list the event, and never the talk, which has no page, or the admin-only value.
     for (const [path, text] of Object.entries(eventListings)) {
@@ -665,7 +665,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       expect(sectionsPage).not.toContain("Hidden fixture");
       expect(sectionsPage).not.toContain("Hidden comparison");
       expect(sectionsPage.match(/<table/g)?.length).toBe(1);
-      expect(sectionsPage).toMatch(/<div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby="([^"]+)"[^>]*>\s*<table class="cms-comparison"[^>]*>\s*<caption id="\1"[^>]*>Fixture comparison table<\/caption>/);
+      expect(sectionsPage).toMatch(/<div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby="([^"]+)"[^>]*>\s*<table class="cms-comparison"[^>]*>\s*<caption id="\1"[^>]*>Fixture comparison <span lang="en">table<\/span><\/caption>/);
       const tableStart = sectionsPage.indexOf('<table class="cms-comparison"');
       const tableEnd = sectionsPage.indexOf("</table>", tableStart);
       const table = sectionsPage.slice(tableStart, tableEnd < 0 ? undefined : tableEnd);
