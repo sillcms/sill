@@ -884,7 +884,7 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 		return stageError{"could not back up the current site; nothing was restored", err}
 	}
 
-	defer s.readsStopped.Store(false)
+	defer s.acceptReads(ctx, id)
 	if err := s.stopReads(ctx, id); err != nil {
 		return err
 	}

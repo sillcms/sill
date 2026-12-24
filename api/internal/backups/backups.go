@@ -183,6 +183,9 @@ type Store struct {
 	// readsStopped is set while a restore, on this server or another one,
 	// replaces the database; see stopReads.
 	readsStopped atomic.Bool
+	// readsMu keeps a look for a restore and the change of readsStopped that
+	// follows from it together, so an older look can't undo a newer one.
+	readsMu sync.Mutex
 	// instance is this server's row in server_heartbeats; see Heartbeat.
 	instance uuid.UUID
 }

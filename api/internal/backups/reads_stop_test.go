@@ -110,4 +110,12 @@ func TestAServerThatStillStopsItsRestoreRefusesReadsForAnother(t *testing.T) {
 	if !s.ReadsStopped() {
 		t.Error("the server reports a heartbeat and still answers reads")
 	}
+	s.acceptReads(t.Context(), uuid.New())
+	if !s.ReadsStopped() {
+		t.Error("the end of its own restore makes the server answer reads during another one")
+	}
+	s.acceptReads(t.Context(), run)
+	if s.ReadsStopped() {
+		t.Error("the server still refuses reads after its own restore, the only one")
+	}
 }
