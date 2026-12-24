@@ -1,6 +1,7 @@
 GET / 3
 GET /healthz 1
 GET /readyz 1
+GET / 1
 GET /.well-known/oauth-protected-resource 1
 GET /.well-known/oauth-authorization-server 1
 GET /oauth/authorize 3
@@ -129,6 +130,7 @@ GET /api/v1/admin/sitemap 2
 GET /api/v1/admin/metrics/summary 2
 GET /api/v1/admin/setup 2
 HEAD / 3
+HEAD / 1
 HEAD /mcp 1
 HEAD /api/public/v1 1
 HEAD /api/public/v1/languages 1
@@ -147,6 +149,7 @@ HEAD /api/public/v1/openapi.json 1
 HEAD /api/public/v1 1
 HEAD /api/v1/admin 3
 POST / 3
+POST / 1
 POST /oauth/authorize 3
 POST /oauth/token 2
 POST /mcp 1
@@ -244,6 +247,7 @@ POST /api/v1/admin/tokens 3
 POST /api/v1/admin/tokens/:id/rotate 3
 POST /api/v1/admin/setup/dismiss 2
 PUT / 3
+PUT / 1
 PUT /mcp 1
 PUT /api/public/v1 1
 PUT /api/public/v1 1
@@ -275,6 +279,7 @@ PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/releases/:id/entries/:entryId 2
 PUT /api/v1/admin/users/:id/role 3
 DELETE / 3
+DELETE / 1
 DELETE /mcp 1
 DELETE /api/public/v1 1
 DELETE /api/public/v1 1
@@ -313,21 +318,25 @@ DELETE /api/v1/admin/invites/:id 2
 DELETE /api/v1/admin/oauth/grants/:clientID 2
 DELETE /api/v1/admin/tokens/:id 2
 CONNECT / 3
+CONNECT / 1
 CONNECT /mcp 1
 CONNECT /api/public/v1 1
 CONNECT /api/public/v1 1
 CONNECT /api/v1/admin 3
 OPTIONS / 3
+OPTIONS / 1
 OPTIONS /mcp 1
 OPTIONS /api/public/v1 1
 OPTIONS /api/public/v1 1
 OPTIONS /api/v1/admin 3
 TRACE / 3
+TRACE / 1
 TRACE /mcp 1
 TRACE /api/public/v1 1
 TRACE /api/public/v1 1
 TRACE /api/v1/admin 3
 PATCH / 3
+PATCH / 1
 PATCH /mcp 1
 PATCH /api/public/v1 1
 PATCH /api/public/v1 1
@@ -344,6 +353,7 @@ PATCH /api/v1/admin/deploy-hooks/:name 2
 PATCH /api/v1/admin/users/:id 3
 PATCH /api/v1/admin/tokens/:id 2
 QUERY / 3
+QUERY / 1
 QUERY /mcp 1
 QUERY /api/public/v1 1
 QUERY /api/public/v1 1

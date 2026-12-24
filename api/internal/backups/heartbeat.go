@@ -105,11 +105,27 @@ func (s *Store) heartbeat(ctx context.Context, report func(error), t heartbeatTi
 	}
 }
 
+// refresh reads whether a restore replaces the database, refuses or accepts reads
+// accordingly, and only then writes the heartbeat. last_seen is the time of that
+// look, not of the write: stopReads takes a last_seen after its own start as proof
+// that this server refuses reads.
 func (s *Store) refresh(ctx context.Context, host string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	_, err := s.pool.Exec(ctx, `INSERT INTO server_heartbeats (id, hostname, last_seen) VALUES ($1, $2, clock_timestamp())
-		ON CONFLICT (id) DO UPDATE SET last_seen = clock_timestamp()`, s.instance, host)
+	var looked time.Time
+	var replacing bool
+	// now() is older than what the statement sees.
+	if err := s.pool.QueryRow(ctx, `SELECT now(), EXISTS (SELECT 1 FROM restore_drills
+		WHERE fenced AND status = 'running' AND stage = $1)`, stageRestoring).Scan(&looked, &replacing); err != nil {
+		return err
+	}
+	// The server that runs a restore knows better than a no that may be from just
+	// before it. A yes can also be about another server's restore.
+	if replacing || !s.restoring.Load() {
+		s.readsStopped.Store(replacing)
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO server_heartbeats (id, hostname, last_seen) VALUES ($1, $2, $3)
+		ON CONFLICT (id) DO UPDATE SET last_seen = $3`, s.instance, host, looked)
 	return err
 }
 
