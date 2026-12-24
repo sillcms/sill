@@ -50,7 +50,7 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		return Item{}, ErrForbidden
 	}
 	if storage.Sniff(data) != mime {
-		return Item{}, ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", mime), Field: "file"}
+		return Item{}, otherType(mime)
 	}
 	upload, err := PrepareUpload(bytes.NewReader(data), max)
 	if err != nil {
@@ -85,6 +85,10 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	return item, nil
 }
 
+func otherType(original string) error {
+	return ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", original), Field: "file"}
+}
+
 // replace has store write the new bytes under the file's key.
 func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata, store func(key string) error, user *auth.User) (Item, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
@@ -97,9 +101,9 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata
 		if err != nil {
 			return Item{}, err
 		}
-		var key, oldVersion string
+		var key, oldVersion, mime string
 		var owner *uuid.UUID
-		err = tx.QueryRow(ctx, `SELECT storage_key,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &oldVersion, &owner)
+		err = tx.QueryRow(ctx, `SELECT storage_key,left(sha256,8),mime,uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &oldVersion, &mime, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Item{}, ErrNotFound
 		}
@@ -108,6 +112,10 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata
 		}
 		if !canManage(user, owner) {
 			return Item{}, ErrForbidden
+		}
+		// An import can have brought the file back under its id with another type.
+		if upload.MIME != mime {
+			return Item{}, otherType(mime)
 		}
 		covered, err := entryIDs(ctx, tx, coveredEntries, id)
 		if err != nil {

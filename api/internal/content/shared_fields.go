@@ -168,9 +168,9 @@ func (s *Store) take(m *member, t model.TypeDef, from *member, source model.Valu
 		if m.fields, m.changed, err = withShared(t, m.fields, source); err != nil {
 			return err
 		}
-	} else {
-		// The entry is live with another type. What the draft shares with the
-		// source until now is not a choice of its editor.
+	} else if from.was.typ == t.Key {
+		// The entry is live with another type, so its draft followed the source.
+		// A source that had another type as well gave the draft nothing.
 		was = from.was
 	}
 	if m.draft == nil || m.draft.typ != t.Key {
