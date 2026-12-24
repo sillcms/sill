@@ -197,6 +197,7 @@ func TestNewRefusesAWrongDeclaration(t *testing.T) {
 		{"URL pattern under search", with(func(typ *model.Type) { typ.URLPattern = "/search/{slug}" }), "uses a path the server owns"},
 		{"URL pattern under a taxonomy", with(func(typ *model.Type) { typ.URLPattern = "/category/{slug}" }), "uses a path the server owns"},
 		{"URL pattern at the later pages of a list", append(with(func(typ *model.Type) { typ.Key, typ.URLPattern = "talk", "/events/page/{slug}" }), event()), `type "talk": URL pattern "/events/page/{slug}" is under /events/page/, where the list of type "event" has its later pages`},
+		{"pages without a URL pattern", with(func(typ *model.Type) { typ.Key, typ.URLPattern = "page", "" }), `type "page": needs a URL pattern`},
 		{"list at a later page of a list", append(with(func(typ *model.Type) { typ.Key, typ.URLPattern = "talk", "/events/page/2/{slug}" }), event()), `type "talk": URL pattern "/events/page/2/{slug}" is under /events/page/`},
 		{"no list column", with(func(typ *model.Type) { typ.ListColumns = nil }), "at least one list column is needed"},
 		{"unknown list column", with(func(typ *model.Type) { typ.ListColumns = []string{"venue"} }), `list column "venue" is neither`},

@@ -100,7 +100,9 @@ expects them.
 The public site serves only published entries. A draft, scheduled, private or trashed entry is never on a page, in a
 feed, the sitemap, llms.txt, a Markdown copy or the public API, whatever its type. Changing a published entry's slug
 redirects its old address to the new one, for a custom type's pattern as for posts and pages. Changing a type's pattern
-does not: add a [redirect with a pattern](../reference/api.md#redirect-rules) from the old addresses.
+does not: add a [redirect with a pattern](../reference/api.md#redirect-rules) from the old addresses. A CDN that purges by
+URL without `CDN_PURGE_ALL_URL` keeps its copies of the old addresses, so clear it by hand after you change or remove a
+pattern.
 
 The public API and the site show only the fields a visitor may read: a field marked `AdminOnly()` is left out of the
 public manifest, the public entry's `fields`, the rendered page, its Markdown copy, llms-full.txt and every error text.

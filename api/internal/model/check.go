@@ -69,6 +69,10 @@ func check(types []TypeDef) error {
 		if !iconPattern.MatchString(t.Icon) {
 			report("icon %q is not a kebab-case icon name", t.Icon)
 		}
+		// The page with the slug "home" is the homepage whatever the pattern says.
+		if t.Key == "page" && t.URLPattern == "" {
+			report("needs a URL pattern: its entry with the slug %q is the homepage", "home")
+		}
 		if t.URLPattern != "" {
 			if !urlPatternPattern.MatchString(t.URLPattern) {
 				report(`URL pattern %q must be a lower-case path ending in /{slug}, such as "/events/{slug}"`, t.URLPattern)

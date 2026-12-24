@@ -121,6 +121,8 @@ func TestPublicAPIHidesUnpublishedCustomTypeEntriesEverywhere(t *testing.T) {
 		entry := createEventForPublicAPI(t, app, slug, `{"venue":"Hidden `+status+`","cost_center":"hidden-cost"}`)
 		made[status] = entry
 	}
+	published := createEventForPublicAPI(t, app, "open-event", `{"venue":"Hall"}`)
+	publishForPublicAPI(t, app, published)
 	future := time.Now().Add(24 * time.Hour)
 	for status, entry := range made {
 		if _, err := pool.Exec(t.Context(), `UPDATE entries SET status = $2, publish_at = $3 WHERE id = $1`, entry.ID, status, future); err != nil {
@@ -137,9 +139,9 @@ func TestPublicAPIHidesUnpublishedCustomTypeEntriesEverywhere(t *testing.T) {
 		if code != http.StatusOK || strings.Contains(string(raw), entry.Slug) {
 			t.Errorf("%s in list = %d %s, want absent", status, code, raw)
 		}
-		code, raw = request(t, app, http.MethodGet, "/api/public/v1/search?lang=en&q="+strings.ReplaceAll(status, " ", "%20")+"+Hidden", "", "")
-		if code != http.StatusOK || strings.Contains(string(raw), entry.Slug) {
-			t.Errorf("%s in search = %d %s, want absent", status, code, raw)
+		code, raw = request(t, app, http.MethodGet, "/api/public/v1/search?lang=en&q=Public", "", "")
+		if code != http.StatusOK || strings.Contains(string(raw), entry.Slug) || !strings.Contains(string(raw), published.Slug) {
+			t.Errorf("%s in search = %d %s, want only the published event", status, code, raw)
 		}
 	}
 }
