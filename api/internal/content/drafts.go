@@ -318,6 +318,12 @@ func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 				return Entry{}, err
 			}
 		}
+		// Another entry's schedule may have reserved the address since the draft was saved.
+		if movesTo(before, d.in) {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, d.in); err != nil {
+				return Entry{}, err
+			}
+		}
 		if err := s.resolveFieldsTx(ctx, tx, &d.in, before.draftBase(d.in, u)); err != nil {
 			return Entry{}, err
 		}
