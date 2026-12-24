@@ -929,7 +929,11 @@ func TestEntriesImportBundleRechecksReusedMediaInItsWriteTransaction(t *testing.
 		}},
 		{"replaced", func(t *testing.T, store *media.Store, fixture collisionFixture, admin *auth.User) error {
 			other := testPNG(t, color.RGBA{R: 4, G: 3, B: 2, A: 255})
-			_, err := store.Replace(context.Background(), fixture.posterTargetID, bytes.NewReader(other), 1<<20, admin)
+			was, err := store.StoredFile(context.Background(), fixture.posterTargetID)
+			if err != nil {
+				return err
+			}
+			_, err = store.Replace(context.Background(), fixture.posterTargetID, was, bytes.NewReader(other), 1<<20, admin)
 			return err
 		}},
 	} {

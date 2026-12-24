@@ -67,7 +67,7 @@ func TestReplaceOutlivesTheIdleInTransactionTimeout(t *testing.T) {
 	}
 	driver.delay = 600 * time.Millisecond
 
-	replaced, err := store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 3, 2, 120)), 1<<20, user)
+	replaced, err := store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 3, 2, 120)), 1<<20, user)
 	if err != nil {
 		t.Fatalf("Replace: %v", err)
 	}

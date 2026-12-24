@@ -720,7 +720,7 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 			}
 			// A new source keeps the entries in the trash like itself.
 			result := writeResult{change: publishChange(e, e, false, author)}
-			if err := s.shareFieldsTx(ctx, tx, e, e, author, &result); err != nil {
+			if err := s.shareFieldsTx(ctx, tx, e, author, &result); err != nil {
 				return e, err
 			}
 			if err := s.queueTx(ctx, tx, result); err != nil {
@@ -1017,7 +1017,7 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 	e := result.entry
 	// Any of these can make the entry the source of its group's shared fields.
 	if !deleted && (before.Status == "trash" || before.Type != e.Type || before.Lang != e.Lang || !fieldsEqual(before.fields, e.fields)) {
-		if err := s.shareFieldsTx(ctx, tx, before, e, editor, &result); err != nil {
+		if err := s.shareFieldsTx(ctx, tx, e, editor, &result); err != nil {
 			return Entry{}, err
 		}
 	}

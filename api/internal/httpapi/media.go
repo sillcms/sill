@@ -257,7 +257,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, item)
 	})
-	adm.Put("/media/:id/file", auth.Require(auth.CapMediaUpload), receiveUpload(d), func(c fiber.Ctx) error {
+	adm.Put("/media/:id/file", auth.Require(auth.CapMediaUpload), fileToReplace(d), receiveUpload(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -275,7 +275,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		}
 		defer func() { _ = in.Close() }()
 		u, _ := auth.UserFromContext(c)
-		item, err := d.Media.Replace(c.Context(), id, in, d.MediaMaxBytes, u)
+		item, err := d.Media.Replace(c.Context(), id, fiber.Locals[media.StoredFile](c, replacedFileKey{}), in, d.MediaMaxBytes, u)
 		var validation media.ValidationError
 		if errors.As(err, &validation) && validation.Msg == "file is too large" {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, validation.Msg)
@@ -342,4 +342,26 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+// replacedFileKey holds the media.StoredFile that fileToReplace read.
+type replacedFileKey struct{}
+
+// fileToReplace reads which file an upload replaces. It goes before
+// receiveUpload: a slow upload can take minutes, and another replace can finish
+// meanwhile. One that finished before this request reached the handlers is
+// overwritten, as the later of two replaces.
+func fileToReplace(d Deps) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		file, err := d.Media.StoredFile(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		fiber.Locals(c, replacedFileKey{}, file)
+		return c.Next()
+	}
 }
