@@ -582,8 +582,8 @@ curl -H "Authorization: Bearer $CMS_TOKEN" \
   turns the order round. It needs `type`; any other field, or a list of all types, is a `422` on `sort`. Entries without a value
   come last in both directions, and entries with the same value have a fixed order, so paging neither repeats nor skips one.
 - `links` holds the entries that reference fields on this page link to, as `{"<id>": {"title","status","lang"}}`, for the
-  first three links of each field. An entry the caller may not open is `{"restricted": true}`, and an id that is not there
-  belongs to an entry that no longer exists.
+  first three links of each field. An entry the caller may not open is `{"restricted": true}`, and of those three, an id that is not there
+  belongs to an entry that no longer exists. Later links are not looked up.
 - `files` holds the files in media fields on this page, as `{"<id>": {"filename"}}`, for a caller with `media:upload`.
 
 `links` and `files` are absent when there are none.

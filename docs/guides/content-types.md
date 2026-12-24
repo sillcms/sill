@@ -236,6 +236,8 @@ The API refuses a value its field does not take with `422` and names the field, 
   An entry in the trash is the one to change only when no translation of its type is outside the trash. When a new
   status, language or type makes an entry that one, its values are copied as after a save, or the change is refused with the
   reason. An entry that changes to a type its translations already have takes their values.
+  When only its working draft has that type, the draft keeps the shared values it was saved with; if a translation changes one
+  meanwhile, publishing the draft asks for the value.
   A release is refused when a pinned entry would go live with another shared value than it was pinned with. This also
   happens when the release itself changes the value on the default-language entry: publish that entry first, then pin the
   translation again.

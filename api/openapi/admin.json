@@ -1079,7 +1079,7 @@
                     },
                     "links": {
                       "type": "object",
-                      "description": "The entries that reference fields of the listed entries link to, by id, for the first three links of each field. An id that is missing here belongs to an entry that no longer exists. Absent when there are none",
+                      "description": "The entries that reference fields of the listed entries link to, by id, for the first three links of each field. Of those three, an id that is missing here belongs to an entry that no longer exists; later links are not looked up. Absent when there are none",
                       "additionalProperties": {
                         "$ref": "#/components/schemas/LinkedEntry"
                       }
