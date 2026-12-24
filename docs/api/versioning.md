@@ -6,7 +6,7 @@ Additive changes happen inside the current version: new endpoints, new response 
 
 Error responses use RFC 9457 `application/problem+json`. The deprecated `error` member duplicates `detail` for one release so older clients can migrate; new clients read `detail`. Every response carries `X-Request-Id`, and problem responses repeat it as `request_id`.
 
-Admin create endpoints accept `Idempotency-Key`. Reusing a key with the same request body within 24 hours replays the first stored response; reusing it with a different body returns 422. Keys are scoped to the authenticated user, the credential that authenticated the request, method, and path; another credential of the same user cannot replay the stored response. Keys used before the upgrade that introduced this answer 422 until their 24 hours are over; check whether the first request created the item before you send it with a new key.
+Admin create endpoints accept `Idempotency-Key`. Reusing a key with the same request body within 24 hours replays the first stored response; reusing it with a different body returns 422. Keys are scoped to the authenticated user, method, and path, and only the credential that made the first request (the session, API token or app access) gets its stored response: the same key from another credential of that user answers 422. Keys used before the upgrade that introduced this answer 422 until their 24 hours are over; check whether the first request created the item before you send it with a new key.
 
 An unfinished request holds its key for five minutes. After that lease expires, a retry with the same body may take the key over; the superseded request cannot overwrite the retry's stored response or release its hold.
 
