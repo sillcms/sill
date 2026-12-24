@@ -74,6 +74,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ListTimeout"
           }
         },
         "description": "Lists the entries published in lang. When the type's language fallback is default, the list and counts also hold the default language's published entries that have no published translation in lang; those keep their own lang and url."
@@ -444,6 +447,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ListTimeout"
           }
         }
       }
@@ -534,6 +540,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ListTimeout"
           }
         }
       }
@@ -756,6 +765,24 @@
           }
         }
       },
+      "ListTimeout": {
+        "description": "A query of the list ran past its 3 second time limit; retry after the Retry-After header",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Seconds to wait"
+          }
+        }
+      },
       "TooManyRequests": {
         "description": "Rate limited; retry after the Retry-After header",
         "content": {
@@ -845,7 +872,7 @@
               "type": "integer",
               "format": "int64"
             },
-            "description": "Published entry counts of the requested type by language, spanning all active languages"
+            "description": "Published entry counts of the requested type for each active language that has any"
           }
         }
       },
@@ -1576,7 +1603,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TermTranslation"
-            }
+            },
+            "description": "The term's translations in the other active languages"
           }
         }
       },

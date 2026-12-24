@@ -264,7 +264,7 @@ func (t *Table) Lookup(path string) (Redirect, string, bool) {
 }
 
 // Hop is one redirect followed from Path. Slash marks the site's own
-// redirect that adds a trailing slash; its Rule is empty.
+// redirect, to the clean path or to add a trailing slash; its Rule is empty.
 type Hop struct {
 	Path   string   `json:"path"`
 	Rule   Redirect `json:"rule"`
@@ -272,10 +272,59 @@ type Hop struct {
 	Slash  bool     `json:"slash,omitempty"`
 }
 
+// CleanPath writes every run of slashes in path, which is still percent-encoded,
+// as one slash. A backslash, and an encoded slash or backslash, count as slashes
+// because the renderer reads them so. Every other escape stays as it is.
+func CleanPath(path string) string {
+	odd := false
+	for i := 0; i < len(path) && !odd; i++ {
+		n := slashLen(path[i:])
+		odd = n > 0 && (path[i] != '/' || slashLen(path[i+n:]) > 0)
+	}
+	if !odd {
+		return path
+	}
+	var b strings.Builder
+	b.Grow(len(path))
+	for i := 0; i < len(path); {
+		n := slashLen(path[i:])
+		if n == 0 {
+			b.WriteByte(path[i])
+			i++
+			continue
+		}
+		b.WriteByte('/')
+		for ; n > 0; n = slashLen(path[i:]) {
+			i += n
+		}
+	}
+	return b.String()
+}
+
+// slashLen returns the length of the slash s starts with, or 0.
+func slashLen(s string) int {
+	switch {
+	case s == "":
+		return 0
+	case s[0] == '/', s[0] == '\\':
+		return 1
+	case s[0] == '%' && len(s) >= 3:
+		switch s[1:3] {
+		case "2F", "2f", "5C", "5c":
+			return 3
+		}
+	}
+	return 0
+}
+
 // slashRedirect returns the address the site redirects path to when no rule
-// matches it: the renderer (trailingSlash "always") and static mode add a
-// trailing slash to a path whose last segment is not a file name.
+// matches it: the front door cleans its slashes, then the renderer
+// (trailingSlash "always") and static mode add a trailing slash to a path whose
+// last segment is not a file name.
 func slashRedirect(path string) (string, bool) {
+	if clean := CleanPath(path); clean != path {
+		return clean, true
+	}
 	last := path[strings.LastIndexByte(path, '/')+1:]
 	if last == "" || strings.Contains(last, ".") {
 		return "", false

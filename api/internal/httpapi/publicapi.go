@@ -63,9 +63,9 @@ const publicSearchMaxQuery = 200
 // match and to highlight.
 const publicSearchMaxWords = 12
 
-// publicSearchRetryAfter is how long a client should wait after a search ran out
-// of time, in seconds.
-const publicSearchRetryAfter = "5"
+// publicRetryAfter is how long a client should wait after a search or a list ran
+// out of time, in seconds.
+const publicRetryAfter = "5"
 
 type publicSearchHit struct {
 	content.SearchHit
@@ -77,7 +77,12 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 	api := app.Group(publicAPIBasePath)
 	api.Use(func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderLink, publicAPILink)
-		return c.Next()
+		err := c.Next()
+		if errors.Is(err, db.ErrTimeout) {
+			c.Set(fiber.HeaderRetryAfter, publicRetryAfter)
+			return fiber.NewError(fiber.StatusServiceUnavailable, "the list took too long, try again later")
+		}
+		return err
 	})
 	get := func(route publicapi.Route, handler fiber.Handler, more ...fiber.Handler) {
 		rest := make([]any, len(more))
@@ -227,7 +232,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		hits, err := d.Store.SearchPublished(c.Context(), lang, query, limit)
 		if err != nil {
 			if errors.Is(err, content.ErrSearchTimeout) {
-				c.Set(fiber.HeaderRetryAfter, publicSearchRetryAfter)
+				c.Set(fiber.HeaderRetryAfter, publicRetryAfter)
 				return fiber.NewError(fiber.StatusServiceUnavailable, "search took too long, try again later")
 			}
 			return err

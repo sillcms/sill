@@ -725,8 +725,9 @@ address. Updating such a redirect makes it an ordinary rule and clears the flag.
 
 Create, update, import and bulk create refuse a `301`, `302` or `307` that would send some visitor
 in a loop through it (`422`, field `target`): the check follows chains from every rule's source and
-target, so a pattern reaching an exact rule counts, and it includes the site's own redirect that adds
-a trailing slash, so `/old/` to `/old` is a loop. Redirect writes run one at a time. Create and update
+target, so a pattern reaching an exact rule counts, and it includes the site's own redirects that add
+a trailing slash, so `/old/` to `/old` is a loop, and that remove
+[extra slashes](../guides/caching-and-publishing.md#one-address-per-page). Redirect writes run one at a time. Create and update
 also return a `check` beside `data`: the
 [test](#api) result for the source, or for a pattern a sample path with each parameter set to its
 name.

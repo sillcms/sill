@@ -350,6 +350,7 @@ func main() {
 		MeterProvider:  logging.MeterProvider(),
 		Hits:           cacheHits,
 		BotAuthKey:     signingKey,
+		DevRenderer:    cfg.Environment == "development",
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
 			return sitecache.SiteBehavior{

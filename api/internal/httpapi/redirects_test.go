@@ -54,7 +54,10 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		t.Fatalf("migrate test database: %v", migrateErr)
 	}
 	t.Cleanup(pool.Close)
+	return appOn(pool), pool
+}
 
+func appOn(pool *pgxpool.Pool) *fiber.App {
 	notifier := &testdb.Notifier{}
 	redirectStore := redirects.NewStore(pool, notifier)
 	settingsStore := settings.NewStore(pool, notifier)
@@ -72,7 +75,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Previews:     previews.NewStore(pool),
 		Releases:     releases.NewStore(pool, content.NewStore(pool, notifier)),
 		SiteURL:      "https://example.test",
-	}), pool
+	})
 }
 
 func apiRequest(t *testing.T, app *fiber.App, method, path, token string, body any) (int, []byte) {

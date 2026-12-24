@@ -168,6 +168,14 @@ func TestExpandSiteListsEveryPage(t *testing.T) {
 	}
 }
 
+func TestExpandSiteListsTheSitemapOfASwitchedOffLanguage(t *testing.T) {
+	f := setup(t)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE languages SET active = false WHERE code = 'de'`); err != nil {
+		t.Fatal(err)
+	}
+	checkPaths(t, expand(t, f, "site"), []string{"/sitemap-de.xml", "/sitemap-en.xml", "/sitemap-index.xml"}, nil)
+}
+
 func TestExpandBorrowedAddressesWithFallback(t *testing.T) {
 	f := setup(t)
 	if _, err := f.pool.Exec(t.Context(), `INSERT INTO site_settings (id, post_language_fallback) VALUES (true, 'default')`); err != nil {

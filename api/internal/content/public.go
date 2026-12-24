@@ -20,6 +20,12 @@ var ErrSearchTimeout = errors.New("search timed out")
 // once the last query has answered, a late result is worth more than an error.
 const searchTimeout = 500 * time.Millisecond
 
+// ListTimeout bounds each query of a public list, counts and the check of its
+// cursor included. Such a query takes well under half a second with 100,000
+// entries, and a term page, which runs three of them one after another besides
+// the check by id, still gets its answer before the front door gives up on it.
+const ListTimeout = 3 * time.Second
+
 // PublishedCursor is the position after one published entry in newest-first order.
 type PublishedCursor struct {
 	PublishedAt time.Time
@@ -69,7 +75,7 @@ func CollectPublicEntries(rows pgx.Rows, err error) ([]Entry, error) {
 // newest first, and whether another page follows it. Empty typ includes every
 // declared type; a nil cursor starts at the newest entry, and offset skips that
 // many entries from the start. With fb, the page also holds the default
-// language's entries that lang lacks.
+// language's entries that lang lacks. A read past ListTimeout is db.ErrTimeout.
 func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit, offset int, cursor *PublishedCursor, fb Fallback) ([]Entry, bool, error) {
 	if typ != "" {
 		if _, ok := s.model.Type(typ); !ok {
@@ -95,13 +101,13 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 	}
 	// PostgreSQL computes the selected columns of rows it skips too, share image
 	// lookup included, so the skipping is done on ids alone.
-	entries, err := CollectPublicEntries(s.pool.Query(ctx, `SELECT `+PublicEntryCols+` FROM entries
+	entries, err := db.ReadWithin(ctx, s.pool, ListTimeout, CollectPublicEntries, `SELECT `+PublicEntryCols+` FROM entries
 		WHERE id = ANY(ARRAY(SELECT id FROM entries
 			WHERE status = 'published' AND `+langFilter+` AND (type = $2 OR ($2 = '' AND type = ANY($6::text[])))
 			AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
 			ORDER BY published_at DESC, id DESC
 			LIMIT $5 OFFSET $7))
-		ORDER BY published_at DESC, id DESC`, args...))
+		ORDER BY published_at DESC, id DESC`, args...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -112,17 +118,21 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 	return entries, more, nil
 }
 
-// HasPublishedCursor reports whether cursor is the position of a published entry.
+// HasPublishedCursor reports whether cursor is the position of a published
+// entry. A read past ListTimeout is db.ErrTimeout.
 func (s *Store) HasPublishedCursor(ctx context.Context, cursor PublishedCursor) (bool, error) {
 	// PostgreSQL keeps microseconds, so a finer time would compare equal to one
 	// it was never issued for.
 	if cursor.PublishedAt.Nanosecond()%1000 != 0 {
 		return false, nil
 	}
-	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND published_at = $2 AND status = 'published')`,
-		cursor.ID, cursor.PublishedAt).Scan(&ok)
-	return ok, err
+	return db.ReadWithin(ctx, s.pool, ListTimeout, func(rows pgx.Rows, err error) (bool, error) {
+		if err != nil {
+			return false, err
+		}
+		return pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+	}, `SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND published_at = $2 AND status = 'published')`,
+		cursor.ID, cursor.PublishedAt)
 }
 
 // SearchHit is one published entry matching a search query.

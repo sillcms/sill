@@ -151,17 +151,28 @@ func TestNumberedPagesHoldWhatTheCursorReads(t *testing.T) {
 
 // listQueryCounter counts all queries and, apart from them, those that read a
 // page of a list.
-type listQueryCounter struct{ all, lists atomic.Int64 }
-
-func (q *listQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	q.all.Add(1)
-	if strings.Contains(data.SQL, "OFFSET") {
-		q.lists.Add(1)
-	}
-	return ctx
+type listQueryCounter struct {
+	queryCounter
+	lists atomic.Int64
 }
 
-func (q *listQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (q *listQueryCounter) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	q.countList(data.SQL)
+	return q.queryCounter.TraceQueryStart(ctx, conn, data)
+}
+
+func (q *listQueryCounter) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	for _, query := range data.Batch.QueuedQueries {
+		q.countList(query.SQL)
+	}
+	return q.queryCounter.TraceBatchStart(ctx, conn, data)
+}
+
+func (q *listQueryCounter) countList(sql string) {
+	if strings.Contains(sql, "OFFSET") {
+		q.lists.Add(1)
+	}
+}
 
 func TestNumberedPageQueries(t *testing.T) {
 	_, pool := testApp(t)
@@ -180,10 +191,10 @@ func TestNumberedPageQueries(t *testing.T) {
 	app := fallbackApp(traced, settings.LanguageFallback{Post: settings.FallbackDefault})
 	for path, lang := range lists {
 		read := func(query string) (page numberedPage, all, lists int64) {
-			counter.all.Store(0)
+			counter.n.Store(0)
 			counter.lists.Store(0)
 			page, _ = getNumberedPage(t, app, path+"&limit=3"+query, lang)
-			return page, counter.all.Load(), counter.lists.Load()
+			return page, counter.n.Load(), counter.lists.Load()
 		}
 		_, first, _ := read("")
 		if _, all, lists := read("&page=2"); all != first || lists != 1 {

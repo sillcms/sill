@@ -194,26 +194,54 @@ func TestMissingPageWithAQueryIsLoggedByItsPath(t *testing.T) {
 	}
 }
 
+// devModuleDoor is a front door whose renderer answers every path with the query
+// it was sent.
+func devModuleDoor(t *testing.T, renders *atomic.Int64, cache Store, devRenderer bool) *fiber.App {
+	t.Helper()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("X-Cache-Tags", "site")
+		_, _ = io.WriteString(w, r.URL.RawQuery)
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{Origin: origin.URL, Cache: cache, Timeout: time.Second, DevRenderer: devRenderer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app
+}
+
+func TestModulePathsArePagesInProduction(t *testing.T) {
+	for _, path := range []string{"/src/launch", "/@team", "/node_modules/x.js"} {
+		var renders atomic.Int64
+		app := devModuleDoor(t, &renders, NewMemoryStore(1<<20), false)
+		for n := range 3 {
+			if _, _, body := request(t, app, http.MethodGet, fmt.Sprintf("%s?a=%d", path, n), nil); len(body) != 0 {
+				t.Errorf("GET %s reached the renderer with query %q, want none", path, body)
+			}
+		}
+		if got := renders.Load(); got != 1 {
+			t.Errorf("renders of %s for three queries = %d, want 1", path, got)
+		}
+	}
+}
+
 // `astro dev` serves the parts of one .astro file under one path, told apart by
 // the query.
 func TestDevServerModulesKeepTheirQuery(t *testing.T) {
 	var renders atomic.Int64
 	cache := NewMemoryStore(1 << 20)
-	app, _ := newTestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		renders.Add(1)
-		w.Header().Set("Content-Type", "text/html")
-		w.Header().Set("X-Cache-Tags", "site")
-		_, _ = io.WriteString(w, r.URL.RawQuery)
-	}), cache, nil)
-	for _, path := range []string{"/src/components/Analytics.astro", "/@id/astro:scripts/page.js", "/node_modules/.vite/deps/x.js"} {
+	app := devModuleDoor(t, &renders, cache, true)
+	for _, path := range []string{"/src/components/Analytics.astro", "/@id/astro:scripts/page.js", "/node_modules/.vite/deps/x.js", "/@fs//app/web/x.js"} {
 		for range 2 {
 			if _, _, body := request(t, app, http.MethodGet, path+"?astro&type=script", nil); string(body) != "astro&type=script" {
 				t.Errorf("GET %s reached the renderer with query %q, want its own", path, body)
 			}
 		}
 	}
-	if renders.Load() != 6 || len(cache.entries) != 0 {
-		t.Fatalf("renders = %d, cached entries = %d, want 6 and none", renders.Load(), len(cache.entries))
+	if renders.Load() != 8 || len(cache.entries) != 0 {
+		t.Fatalf("renders = %d, cached entries = %d, want 8 and none", renders.Load(), len(cache.entries))
 	}
 	// A list a site keeps under one of these names is a page like any other.
 	for _, path := range []string{"/src/page/500/", "/@team/"} {
