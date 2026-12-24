@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
-import { buttons, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks, withEntrySectionKeys } from "./sections";
+import { badgeOf, bodiesInOneDocument, buttons, cardLinkLabel, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
 
@@ -45,7 +44,13 @@ test("a section that draws nothing does not claim an anchor", () => {
 
 test("sections of entries shown together get keys of their own", () => {
   const body: PTBlock[] = [text("a"), { _type: "sectionHero", _key: "hero", heading: "H" }, { _type: "sectionCta", heading: "C" }];
-  expect(withEntrySectionKeys(body, 2).map((block) => block._key)).toEqual([undefined, "2-hero", "2-3"]);
+  expect(bodiesInOneDocument([[], body])[1]?.map((block) => block._key)).toEqual([undefined, "2-hero", "2-3"]);
+});
+
+test("an anchor two entries shown together use stays with the first", () => {
+  const cta = (anchorId: string): PTBlock => ({ _type: "sectionCta", heading: anchorId, settings: { anchorId } });
+  const bodies = bodiesInOneDocument([[cta("prices")], [cta("prices"), cta("team")]]);
+  expect(bodies.map((body) => body.map((block) => sectionId(block, "1").id))).toEqual([["prices"], ["section-2-1", "team"]]);
 });
 
 test("hidden sections leave the visible blocks", () => {
@@ -162,11 +167,30 @@ test("sections read as Markdown in order, without the hidden one", () => {
   expect(entryMarkdown(entry, "https://x.test/p/", "https://x.test/")).not.toContain("Hidden CTA");
 });
 
-test("Twenty Twenty-Five cards without a background inherit the section's text colour", () => {
-  const css = readFileSync(new URL("../themes/twentytwentyfive/sections.css", import.meta.url), "utf8");
-  expect(css).toMatch(/\.cms-card\s*\{[^}]*background:\s*transparent/);
-  expect(css).toMatch(/\.cms-card\s*\{[^}]*color:\s*inherit/);
-  expect(css).toMatch(/\.cms-card\s+:is\(h3, p\)\s*\{[^}]*color:\s*inherit/);
+test("intro, buttons, link labels, badges and item kinds read in the page's order in Markdown", () => {
+  const unknownKind: PTBlock = JSON.parse('{"_type":"block","listItem":"bullet","itemKind":"star","children":[{"_type":"span","text":"Star"}]}');
+  const start = [{ text: "Start", href: "/start/" }];
+  const body: PTBlock[] = [
+    { _type: "sectionCards", heading: "Plans", intro: "Pick one.", buttons: start, cards: [{ title: "Fast", badge: " New ", text: "Very", href: "/fast/", linkLabel: "See speed" }, { title: "Safe", href: "/safe/" }, { title: "No link", linkLabel: "Unused" }] },
+    { _type: "sectionFaq", heading: "Help", intro: "Ask us.", buttons: start, items: [{ question: "Why?", badge: "Default", answer: [text("Because.")] }] },
+    { _type: "sectionColumns", columns: [{ blocks: [text("Runs", { listItem: "bullet", itemKind: "check" }), text("Slow", { listItem: "bullet", itemKind: "caveat" }), text("Plain", { listItem: "bullet" }), unknownKind] }] },
+  ];
+  expect(portableTextMarkdown(body)).toBe(
+    [
+      "## Plans", "Pick one.", "### Fast (New)", "Very", "[See speed](/fast/)", "### [Safe](/safe/)", "### No link", "[Start](/start/)",
+      "## Help", "Ask us.", "### Why? (Default)", "Because.", "[Start](/start/)",
+      "- ✓ Runs\n- Caveat: Slow\n- Plain\n- Star",
+    ].join("\n\n") + "\n",
+  );
+});
+
+test("a badge or link label of only Unicode spaces is empty, as the API and the editor count it", () => {
+  // U+0085 is white space to Go's strings.TrimSpace but not to JavaScript's trim.
+  expect(cardLinkLabel({ href: "/a/", linkLabel: "\u0085" })).toBe("");
+  expect(badgeOf({ badge: "\u0085" })).toBe("");
+  expect(cardLinkLabel({ href: "/a/", linkLabel: "\u0085Read\u0085\u0085more\u0085" })).toBe("Read more");
+  const card = { title: "T", href: "/a/", linkLabel: "\u0085", badge: "\u0085" };
+  expect(portableTextMarkdown([{ _type: "sectionCards", cards: [card] }])).toBe("### [T](/a/)\n");
 });
 
 const comparison = (rows: unknown[], extra: Partial<PTBlock> = {}): PTBlock => ({

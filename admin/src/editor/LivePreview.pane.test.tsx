@@ -804,7 +804,8 @@ test('while an editor types on the page nothing reloads it, and the reload it mi
   expect(frame.shown).toBe('v2');
 });
 
-test('narrowing the window below the typing width ends typing on the page and keeps its text', async () => {
+// Runs body with a window that go() narrows below the typing width.
+async function withNarrowing(body: (go: () => Promise<void>) => Promise<void>) {
   let narrow = false;
   const listeners: { query: string; listener: EventListener }[] = [];
   const realMatchMedia = window.matchMedia;
@@ -822,6 +823,20 @@ test('narrowing the window below the typing width ends typing on the page and ke
     }),
   });
   try {
+    await body(async () => {
+      narrow = true;
+      for (const { query, listener } of listeners) {
+        if (query.includes('width < 600px')) listener(Object.assign(new Event('change'), { matches: true, media: query }));
+      }
+      await flush();
+    });
+  } finally {
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: realMatchMedia });
+  }
+}
+
+test('narrowing the window below the typing width ends typing on the page and keeps its text', () =>
+  withNarrowing(async (go) => {
     const text = { value: 'Old' };
     const typing: PageTyping = { allowed: true, read: () => text.value, write: (_key, _field, next) => (text.value = next) };
     await render(() => draft('v1'), 0, { editable: true, onLiveEdit: () => true, typing });
@@ -833,11 +848,7 @@ test('narrowing the window below the typing width ends typing on the page and ke
     expect(frame.messages.at(-1)).toMatchObject({ type: 'edit-text', text: 'Old', session });
     await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'Old new', session, n: 1, seen: 0 });
     expect(text.value).toBe('Old new');
-    narrow = true;
-    for (const { query, listener } of listeners) {
-      if (query.includes('width < 600px')) listener(Object.assign(new Event('change'), { matches: true, media: query }));
-    }
-    await flush();
+    await go();
     expect(frame.messages.at(-1)).toEqual({ sill: 'live-edit', v: 1, type: 'set-text', key: 'cards', field: 'cards.1.title', text: 'Old new' });
     // Typed before the page was told to stop, and on its way since.
     await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'Old new!', session, n: 2, seen: 0 });
@@ -850,7 +861,28 @@ test('narrowing the window below the typing width ends typing on the page and ke
     await fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: 'ignored', session, n: 3, seen: 0 });
     expect(text.value).toBe('Old new!');
     expect(frame.messages).toHaveLength(told);
-  } finally {
-    Object.defineProperty(window, 'matchMedia', { configurable: true, value: realMatchMedia });
-  }
-});
+  }));
+
+test('a page that never says its typing ended is ended after a few seconds, and its reload follows', () =>
+  withNarrowing(async (go) => {
+    const text = { value: 'Old' };
+    const typing: PageTyping = { allowed: true, read: () => text.value, write: (_key, _field, next) => (text.value = next) };
+    const props = { editable: true, onLiveEdit: () => true, typing, selected: 'cards' };
+    await render(() => draft('v1'), 0, props);
+    wireFrame();
+    await load();
+    await fromFrame(ready);
+    const session = 'a'.repeat(32);
+    const input = (n: number, value: string) => fromFrame({ sill: 'live-edit', v: 1, type: 'input', key: 'cards', field: 'cards.1.title', text: value, session, n, seen: 0 });
+    await fromFrame({ ...select, session });
+    await render(() => draft('v2'), 1, props);
+    await go();
+    await advance(1000);
+    await input(1, 'On its way');
+    expect(text.value).toBe('On its way');
+    expect(frame.shown).toBe('v1');
+    await advance(3000);
+    await input(2, 'Held open');
+    expect(text.value).toBe('On its way');
+    expect(frame.shown).toBe('v2');
+  }));

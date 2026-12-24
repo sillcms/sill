@@ -95,6 +95,8 @@ test('knownField accepts only fields the section type has', () => {
   expect(knownField('sectionCards', 'cards.0.title')).toBe(true);
   expect(knownField('sectionCards', 'heading')).toBe(true);
   expect(knownField('sectionCards', 'quote')).toBe(false);
+  for (const field of ['intro', 'buttons.1.text', 'cards.0.badge', 'cards.0.linkLabel']) expect(knownField('sectionCards', field)).toBe(true);
+  for (const field of ['intro', 'buttons.0.text', 'items.0.badge']) expect(knownField('sectionFaq', field)).toBe(true);
   expect(knownField('sectionHero', 'cards.0.title')).toBe(false);
   expect(knownField('sectionMystery', 'heading')).toBe(false);
 });

@@ -1786,7 +1786,6 @@ button.ed-seo-check:focus-visible {
   gap: 12px;
 }
 
-/* A comparison row's cells, one per column, as many across as fit. */
 .sec-cells {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
@@ -1813,6 +1812,15 @@ button.ed-seo-check:focus-visible {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
+}
+
+.ed .sec-blocks .pt-editor > .pt-li {
+  margin-inline-start: calc(var(--pt-level, 1) * 1.5rem);
+}
+
+/* Room for a number and its mark, on every item so their texts line up. */
+.ed .sec-blocks .pt-editor:has(> .pt-li-number:is(.pt-li-check, .pt-li-caveat)) > .pt-li {
+  margin-inline-start: calc(var(--pt-level, 1) * 1.5rem + 1.5rem);
 }
 
 .ed .sec-blocks .pt-editor:focus {

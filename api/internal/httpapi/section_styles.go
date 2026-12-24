@@ -56,10 +56,11 @@ type sectionStylesFetch struct {
 	err    error
 }
 
-// One renderer read serves every admin caller for a few seconds. A caller's
-// context stops only its own wait: the shared read runs without that context's
-// cancellation so every waiter gets the same answer, failure included. Only a
-// success is cached.
+// One renderer read serves every admin caller for a few seconds. A cancelled
+// ctx ends only its caller's wait: the shared read runs without that
+// cancellation so every waiter gets the same answer, failure included. Fiber
+// does not cancel a request's context when the client disconnects, so for a
+// request sectionStylesTimeout bounds the wait. Only a success is cached.
 func (c *sectionStylesCache) read(ctx context.Context, client *http.Client, origin string) (SectionStyles, error) {
 	c.mu.Lock()
 	if now := time.Now(); now.Before(c.until) {

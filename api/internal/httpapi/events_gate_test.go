@@ -13,8 +13,11 @@ func TestCanReceiveEventGatesDeployAndNotification(t *testing.T) {
 	editor := &auth.User{ID: uuid.New(), Role: auth.RoleEditor}
 	admin := &auth.User{ID: uuid.New(), Role: auth.RoleAdministrator}
 	deploy := adminevents.Event{Type: adminevents.TypeJobChanged, Kind: adminevents.JobDeploy}
-	if canReceiveEvent(editor, deploy) {
-		t.Fatal("editor received job.changed for a deploy it cannot read")
+	if canReceiveEvent(&auth.User{ID: uuid.New(), Role: auth.RoleAuthor}, deploy) {
+		t.Fatal("author received job.changed for a deploy it cannot read")
+	}
+	if !canReceiveEvent(editor, deploy) {
+		t.Fatal("editor did not receive job.changed for a deploy it can read")
 	}
 	if !canReceiveEvent(admin, deploy) {
 		t.Fatal("administrator did not receive job.changed for a deploy")

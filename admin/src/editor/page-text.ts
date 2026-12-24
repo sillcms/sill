@@ -1,5 +1,5 @@
 import { knownField } from './liveEditProtocol';
-import { isObject, type Json, MAX_CELL_TEXT, MAX_SECTION_LABEL, objects, str } from './sections';
+import { isObject, type Json, MAX_BADGE, MAX_CELL_TEXT, MAX_LINK_LABEL, MAX_SECTION_LABEL, objects, str, trimSpace } from './sections';
 
 // The short text fields an editor types on the live preview's page (#786).
 // Buttons and images open a popover there instead (short-fields.ts).
@@ -10,9 +10,19 @@ const CELL = /\.cells\.\d+\.text$/;
 // The fields the form shows as a multi-line box.
 const MULTILINE = /^(subheading|text|quote|intro|cards\.\d+\.text)$/;
 // The fields the form drops from the section when they are emptied.
-const DROPPED_EMPTY = /^(label|rows\.\d+\.note)$/;
+const DROPPED_EMPTY = /^(label|rows\.\d+\.note|(cards|items)\.\d+\.badge|cards\.\d+\.linkLabel)$/;
 
-const maxOf = (field: string) => (field === 'label' ? MAX_SECTION_LABEL : CELL.test(field) ? MAX_CELL_TEXT : Infinity);
+type Limit = { max: number; count: (text: string) => number };
+const plain = (text: string) => [...text].length;
+const trimmed = (text: string) => plain(trimSpace(text));
+
+// The API counts a comparison cell as written and the other texts trimmed.
+function limitOf(field: string): Limit {
+  if (field === 'label') return { max: MAX_SECTION_LABEL, count: trimmed };
+  if (field.endsWith('.badge')) return { max: MAX_BADGE, count: trimmed };
+  if (field.endsWith('.linkLabel')) return { max: MAX_LINK_LABEL, count: trimmed };
+  return { max: CELL.test(field) ? MAX_CELL_TEXT : Infinity, count: plain };
+}
 
 function holderOf(block: Json, field: string): { holder: Json; key: string } | null {
   const path = field.split('.');
@@ -63,14 +73,20 @@ export function rebased(from: string, to: string, onto: string): string {
 
 // next with what was inserted into was cut to fit, as an input's maxlength
 // does. A text already over the limit may shrink but not grow.
-function fitted(was: string, next: string, max: number): string {
-  const before = [...was];
+function fitted(was: string, next: string, { max, count }: Limit): string {
+  const most = Math.max(max, count(was));
   const after = [...next];
-  const excess = after.length - Math.max(max, before.length);
-  if (excess <= 0) return next;
-  const { start, end } = shared(before, after);
+  const { start, end } = shared([...was], after);
   const tail = after.length - end;
-  return [...after.slice(0, Math.max(start, tail - excess)), ...after.slice(tail)].join('');
+  const extra = count(next) - most;
+  if (extra <= 0) return next;
+  const rest = after.slice(tail).join('');
+  let cut = tail;
+  // Spaces that end the text are outside the trimmed count, so cutting them alone would not shorten it.
+  if (count === trimmed && trimSpace(rest) === '') {
+    while (cut > start && trimSpace(after[cut - 1] ?? '') === '') cut--;
+  }
+  return after.slice(0, Math.max(start, cut - extra)).join('') + rest;
 }
 
 /**
@@ -83,7 +99,7 @@ export function writePageText(block: Json, field: string, text: string): { block
   const at = holderOf(block, field);
   if (was === null || !at) return null;
   const lines = text.replace(/\r\n?/g, '\n');
-  const stored = fitted(was, MULTILINE.test(field) ? lines : lines.replace(/\n+/g, ' '), maxOf(field));
+  const stored = fitted(was, MULTILINE.test(field) ? lines : lines.replace(/\n+/g, ' '), limitOf(field));
   const holder: Json = { ...at.holder, [at.key]: stored };
   if (stored === '' && DROPPED_EMPTY.test(field)) delete holder[at.key];
   const next = replaced(block, at.holder, holder);
