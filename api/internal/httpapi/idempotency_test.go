@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -134,6 +135,89 @@ func TestIdempotencyKeyDoesNotReplayAcrossCredentials(t *testing.T) {
 	status, repeat, _ := keyedPostAs(t, app, "/created", scoped, "same-user-different-credential", body)
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("repeat with another credential status = %d body %s, want 422", status, repeat)
+	}
+}
+
+// An agent can refresh its token between two tries, so the stored answer belongs
+// to the grant and not to the token that asked first.
+func TestIdempotencyKeyBelongsToTheSessionOrGrant(t *testing.T) {
+	admin, pool := newApp(t)
+	store := auth.NewStore(pool)
+	app := fiber.New()
+	calls := 0
+	app.Post("/created", auth.Middleware(store), idempotency.Middleware(idempotency.NewStore(pool), nil), func(c fiber.Ctx) error {
+		calls++
+		return c.Status(fiber.StatusCreated).SendString(fmt.Sprintf("created %d", calls))
+	})
+	const email = "retry@example.test"
+	personWithPassword(t, pool, email)
+	user := &auth.User{Role: auth.RoleEditor}
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users WHERE email = $1`, email).Scan(&user.ID); err != nil {
+		t.Fatal(err)
+	}
+	session := func() func(*http.Request) {
+		t.Helper()
+		cookie := sessionCookie(t, login(t, admin, email, sessionPassword))
+		return func(req *http.Request) {
+			req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+			req.Header.Set(auth.CSRFHeader, "1")
+		}
+	}
+	bearer := func(token string) func(*http.Request) {
+		return func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+token) }
+	}
+	grant := previewOAuthGrant(t, pool, user.ID, user.Role, auth.CapEntriesRead)
+	refreshed, err := store.RotateRefreshToken(t.Context(), grant.refreshToken, grant.clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherGrant := previewOAuthGrant(t, pool, user.ID, user.Role, auth.CapEntriesRead)
+	firstSession := session()
+	apiToken := bearer(issue(t, store, user.ID, auth.NewToken{Name: "same user"}))
+
+	post := func(key string, sign func(*http.Request)) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/created", strings.NewReader(`{"x":1}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(idempotency.Header, key)
+		sign(req)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(raw)
+	}
+	for _, tc := range []struct {
+		name         string
+		first, retry func(*http.Request)
+		others       map[string]func(*http.Request)
+	}{
+		{"session", firstSession, firstSession, map[string]func(*http.Request){
+			"another session": session(), "a grant": bearer(refreshed.AccessToken), "an API token": apiToken,
+		}},
+		{"grant", bearer(grant.accessToken), bearer(refreshed.AccessToken), map[string]func(*http.Request){
+			"another grant": bearer(otherGrant.accessToken), "a session": firstSession, "an API token": apiToken,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, first := post(tc.name, tc.first)
+			if status != http.StatusCreated {
+				t.Fatalf("first request = %d %s, want 201", status, first)
+			}
+			if status, body := post(tc.name, tc.retry); status != http.StatusCreated || body != first {
+				t.Errorf("retry = %d %s, want the stored 201 %s", status, body, first)
+			}
+			for name, other := range tc.others {
+				if status, body := post(tc.name, other); status != http.StatusUnprocessableEntity {
+					t.Errorf("%s of the same user = %d %s, want 422", name, status, body)
+				}
+			}
+		})
 	}
 }
 
