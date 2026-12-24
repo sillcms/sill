@@ -375,7 +375,9 @@
   }
 }
 
+/* Isolated, so a z-index inside a screen stays under the top bar. */
 .shell-page {
+  isolation: isolate;
   width: 100%;
   max-width: none;
   margin: 0 auto;
@@ -510,45 +512,6 @@
     display: block;
     max-width: 100%;
     overflow-x: auto;
-  }
-}
-
-::view-transition-group(root),
-::view-transition-new(root) {
-  animation: none;
-}
-
-::view-transition-old(root) {
-  display: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .shell-page {
-    view-transition-name: admin-page;
-  }
-
-  ::view-transition-group(admin-page) {
-    animation: none;
-  }
-
-  ::view-transition-old(admin-page) {
-    animation: shell-page-out var(--dur-pop) var(--ease-out) both;
-  }
-
-  ::view-transition-new(admin-page) {
-    animation: shell-page-in var(--dur-lift) var(--ease-out) both;
-  }
-}
-
-@keyframes shell-page-out {
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes shell-page-in {
-  from {
-    opacity: 0;
   }
 }
 
