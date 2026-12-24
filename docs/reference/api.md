@@ -691,7 +691,8 @@ written every 30 seconds, so the newest hits show up after the next write.
 
 When a published entry's URL changes, the old one redirects to the new one. Both keep the URL prefix
 of the entry's language while that language is switched off. Renaming the page with the slug `home`
-leaves the language root alone when the settings choose a published homepage for that language.
+leaves the language root alone when the settings choose a published homepage for that language,
+or when the language is switched off.
 
 A redirect applies before the site serves anything at its source, so an editor's rule wins over a live
 page. A redirect a WordPress import wrote reports `only_when_missing: true`, yields to any matching

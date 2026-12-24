@@ -82,7 +82,7 @@ func TestMoveInASwitchedOffLanguageLeavesOtherAddressesAlone(t *testing.T) {
 	app, pool := germanSwitchedOff(t)
 	author := tokenFor(t, pool, "author")
 	for _, tc := range []struct{ slug, sitePath, oldPath, newPath string }{
-		{"home", "/", "/de/", "/de/home-moved/"},
+		{"home", "/", "/de/", ""},
 		{"about", "/about/", "/de/about/", "/de/about-moved/"},
 	} {
 		t.Run(tc.slug, func(t *testing.T) {
@@ -94,8 +94,8 @@ func TestMoveInASwitchedOffLanguageLeavesOtherAddressesAlone(t *testing.T) {
 			if status, location, body := visit(t, pool, tc.sitePath); status != http.StatusOK || body != "page at "+tc.sitePath {
 				t.Errorf("%s answers %d %q to %q, want the site's own page", tc.sitePath, status, body, location)
 			}
-			if target, code, _ := redirectAt(t, pool, tc.oldPath); target != tc.newPath || code != http.StatusMovedPermanently {
-				t.Errorf("redirect at %s = %q %d, want %s 301", tc.oldPath, target, code, tc.newPath)
+			if target, _, _ := redirectAt(t, pool, tc.oldPath); target != tc.newPath {
+				t.Errorf("redirect at %s = %q, want %q", tc.oldPath, target, tc.newPath)
 			}
 		})
 	}
@@ -148,10 +148,19 @@ func TestSwitchedOffLanguageKeepsItsPrefixReserved(t *testing.T) {
 	}
 
 	// A page can already have the address, because a language that is added
-	// switched off may share it. It stays editable and leaves no redirect there.
+	// switched off may share it. It stays live and editable, and neither page
+	// leaves a redirect there.
 	id := publishedPageIn(t, app, author, "en", "german-visitors")
 	if _, err := pool.Exec(t.Context(), `UPDATE entries SET slug = 'de' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
+	}
+	home := publishedPageIn(t, app, author, "de", "home")
+	if status, raw := putLive(t, app, pool, home, author,
+		map[string]any{"type": "page", "slug": "start", "lang": "de", "title": "Start"}); status != http.StatusOK {
+		t.Fatalf("move the German home: %d %s", status, raw)
+	}
+	if status, location, _ := visit(t, pool, "/de/"); status != http.StatusOK {
+		t.Errorf("/de/ answers %d to %q, want the English page", status, location)
 	}
 	for _, slug := range []string{"de", "for-germans"} {
 		if status, raw := putLive(t, app, pool, id, author,

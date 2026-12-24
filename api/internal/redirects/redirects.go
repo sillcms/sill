@@ -522,14 +522,16 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 	}
 	if before.Type == "page" && before.Slug == "home" {
 		// The language root serves the homepage chosen in the settings, whatever
-		// its slug, so it is not the old address of this page.
-		var chosen bool
+		// its slug, so it is not the old address of this page. The root of a
+		// switched-off language can be the address of a page in the default one.
+		var keepRoot bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries
-			WHERE lang = $1 AND status = 'published' AND type = ANY($2) AND `+IsHomepage+`)`,
-			before.Lang, m.PageTypeKeys()).Scan(&chosen); err != nil {
+			WHERE lang = $1 AND status = 'published' AND type = ANY($2) AND `+IsHomepage+`)
+			OR EXISTS (SELECT 1 FROM languages WHERE code = $1 AND NOT active)`,
+			before.Lang, m.PageTypeKeys()).Scan(&keepRoot); err != nil {
 			return err
 		}
-		if chosen {
+		if keepRoot {
 			from = ""
 		}
 	}
