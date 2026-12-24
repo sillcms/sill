@@ -17,7 +17,11 @@ Accounts come from the backup, but a restore changes nobody's way to sign in and
 - An account signs in as it did just before the restore: with the same email address, password, two-step sign-in, unused recovery codes, passkeys and single sign-on links. A password that was changed after the backup stays changed.
 - An account that was deactivated or deleted after the backup is deactivated after the restore. A deleted one also comes back without a password or any other way to sign in, and with a random id in front of its email address if another account has that address now.
 - An account keeps the lower of its two roles, and a publishing right that was withdrawn stays withdrawn.
-- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore.
+- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore. So do the setting that entries need an approved review and the list of webhooks.
+
+All other settings and the content come from the backup, and with it who each entry belongs to: an author whose entry was given to somebody else since has it back.
+
+Don't run `sill` commands that write to the database during a restore: what they add after the backup of the current site is lost. `sill user set-role` and `sill user reset-two-factor` are safe. While the restore replaces the database they wait for it and then change the restored account. After 10 seconds they stop with an error and change nothing; run them again when the restore has finished.
 
 Before it finishes, a restore checks that one of the active administrators in the backup can still sign in. Only a password counts, together with an unused recovery code if the account uses two-step sign-in. An authenticator app, a passkey or a single sign-on link does not count, because each depends on the server's settings. If nobody passes the check:
 
@@ -25,7 +29,7 @@ Before it finishes, a restore checks that one of the active administrators in th
 - If that person does not pass the check either, or lost the role while the restore waited, the oldest administrator from just before the restore who passes it stays one too.
 - If there is none and the person who started the restore lost the role, the oldest administrator with any way to sign in stays one.
 
-The server logs `backups.administrator_kept` with the `user_id` for each account that stays an administrator this way although the backup gives it a lower role or does not have it. Check under Users whether it should keep the role.
+The server logs `backups.administrator_kept` with the `user_id` for each account that stays an administrator this way although the backup gives it a lower role, has it deactivated or does not have it. Check under Users whether it should keep the role.
 
 When you undo a restore by restoring the backup it took first, accounts that did not exist in between are deactivated and have no password; reactivate them under Users and send each a password reset.
 
@@ -43,7 +47,7 @@ Use both in production:
 - **Self-hosted PostgreSQL:** archive WAL to storage off the database host with a tool made for it, such as pgBackRest or WAL-G. The compose file does not set this up: `archive_mode` is off. A `pg_dump` file can't serve as the base backup.
 - **Logical dumps:** keep taking them, and copy them off the database host. They restore into another server or PostgreSQL version, and Sill can drill them.
 
-Recover into a new database server rather than over the old one. Stop the API first: an upload that it accepts during the recovery would be lost. Recover the database, and `MEDIA_DIR` or the bucket to the same moment, because uploaded media are not in the WAL. That needs versioned media storage or backups, because replacing a file overwrites it. A file that was being replaced at that very moment can still differ from its record, so compare every recovered file with the `sha256` of its row in the `media` table, and bring back the matching version where they differ. Then run the command below, point `DATABASE_URL` at the recovered server and start the API.
+Recover into a new database server rather than over the old one. Stop the API first: an upload that it accepts during the recovery would be lost. Recover the database, and `MEDIA_DIR` or the bucket to the same moment, because uploaded media are not in the WAL. That needs versioned media storage or backups, because replacing a file overwrites it. A file that was being replaced at that very moment can still differ from its record, so compare every recovered file with the `sha256` of its row in the `media` table, and bring back the matching version where they differ. Then run the command below, point `DATABASE_URL` at the recovered server and start the API with [email and single sign-on off](#check-the-accounts-afterwards).
 
 In static mode visitors still get the files of the last build, which can hold content from after that moment. Publish the site again from Publishing in the admin, or with `POST /api/v1/admin/deploys`, and check it before you reopen it.
 
@@ -107,17 +111,22 @@ With `--keep-tokens`, revoke by hand every token and link that ended after the d
 
 The script also clears the shared page cache in Redis, if you use one: the next API server to start purges every page in it. A dump of a backup from the admin lists that backup as still running. The script marks it failed in the restored database, so that the server does not delete its file after `BACKUP_RETENTION`. `pg_restore` alone does none of this, so use the script.
 
+After you overwrite a live database, the admin lists only the backups that the dump knows. The files of later backups stay in `BACKUP_DIR` and no server deletes them. Each one is a full copy of the database, so delete the `backups/<id>.dump` files that you no longer need by hand.
+
 Restore the media files or bucket objects that correspond to the same point in time. If the database is restored without matching media files, media rows can point at missing files; if media files are restored without the matching database, objects can exist in storage without a media row.
 
 ### Check the accounts afterwards
 
-The accounts are the ones in the dump. The script cannot know what changed after it was taken, so it prints this list. Check it under Users as soon as the API runs:
+The accounts are the ones in the dump, with the email addresses of that time. Anyone can ask for a password reset on the sign-in page, and the mail goes to the address in the database. With **Connect existing accounts by verified email** on, single sign-on finds an account by that address too. So start the API with `MAIL_DRIVER` and `OIDC_ISSUER_URL` empty until you have checked the addresses. Password resets by email then answer `503`, nobody signs in through a provider, and invitations still work as links that you copy. If you have no password, `sill user reset-link` prints a link for your own account.
 
-- **Email addresses that were changed:** check these before you send any password reset. The old address is back, and a reset goes to it. Confirm with each person, over a channel you already trust, that they still own the address. If they don't, deactivate the account and invite them at their new address.
+The script cannot know what changed after the dump was taken, so it prints this list. Check it as soon as the API runs, then set both variables again and restart the API:
+
+- **Email addresses that were changed:** check these before you turn email on. The old address is back, and a password reset goes to it. Confirm with each person, over a channel you already trust, that they still own the address. If they don't, deactivate the account and invite them at their new address. Someone who used single sign-on accepts that invitation with a password: the deactivated account keeps the link to their provider account, so single sign-on stays refused for them while the old account exists. Deleting it removes the link, but its entries then have no author.
 - **Accounts that were deactivated or deleted:** deactivate them again.
 - **Roles that were lowered and publishing rights that were withdrawn:** change them again.
 - **Passkeys, single sign-on links and two-step methods that were removed or replaced:** they work again. An administrator can turn off someone's two-step sign-in and send them a password reset; setting a new password removes all their passkeys and single sign-on links.
-- **Passwords that were changed:** the old ones work again. Send a password reset.
+- **Passwords that were changed:** the old ones work again. Send a password reset once email is on.
+- **Settings that limit access:** the rules on the Security page, the setting that entries need an approved review, and the list of webhooks are the ones in the dump. Set them again, and remove webhooks that you had removed.
 
 ## Move content with an export bundle
 
