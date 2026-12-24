@@ -1,22 +1,89 @@
 package model
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 )
 
 // Lock is the committed snapshot of the model that the next change is compared
-// with.
+// with. It holds what can hurt stored entries and nothing else, so a new label
+// or another field order needs no new lock.
 type Lock struct {
-	Types []TypeDef `json:"types"`
+	Types []LockedType `json:"types"`
 }
 
-// LockJSON is the lock file of m. The hash stays out, so that two branches that
-// change different types do not conflict on it.
+// LockedType is a Type as the lock carries it.
+type LockedType struct {
+	Key    string        `json:"key"`
+	Fields []LockedField `json:"fields"`
+}
+
+// LockedField is a field as the lock carries it. Its names are those of
+// FieldDef.
+type LockedField struct {
+	Key          string   `json:"key"`
+	Kind         Kind     `json:"kind"`
+	Was          []string `json:"was,omitempty"`
+	Required     bool     `json:"required"`
+	Translatable bool     `json:"translatable"`
+	Unique       bool     `json:"unique"`
+	AdminOnly    bool     `json:"admin_only"`
+	// HasDefault stands for the default itself, which can change safely.
+	HasDefault bool     `json:"has_default"`
+	Min        *float64 `json:"min,omitempty"`
+	Max        *float64 `json:"max,omitempty"`
+	MinLength  *int     `json:"min_length,omitempty"`
+	MaxLength  *int     `json:"max_length,omitempty"`
+	Pattern    string   `json:"pattern,omitempty"`
+	// Options holds the values, not the labels.
+	Options          []string `json:"options,omitempty"`
+	MinItems         *int     `json:"min_items,omitempty"`
+	MaxItems         *int     `json:"max_items,omitempty"`
+	TargetType       string   `json:"target_type,omitempty"`
+	Multiple         bool     `json:"multiple,omitempty"`
+	AllowedMIMETypes []string `json:"allowed_mime_types,omitempty"`
+}
+
+// lock sorts everything whose order means nothing to stored entries. Was keeps
+// its order, which decides the key a value is read from.
+func (m *Model) lock() Lock {
+	l := Lock{Types: make([]LockedType, 0, len(m.manifest.Types))}
+	for _, t := range m.manifest.Types {
+		locked := LockedType{Key: t.Key, Fields: make([]LockedField, 0, len(t.Fields))}
+		for _, f := range t.Fields {
+			locked.Fields = append(locked.Fields, f.lock())
+		}
+		slices.SortFunc(locked.Fields, func(a, b LockedField) int { return cmp.Compare(a.Key, b.Key) })
+		l.Types = append(l.Types, locked)
+	}
+	slices.SortFunc(l.Types, func(a, b LockedType) int { return cmp.Compare(a.Key, b.Key) })
+	return l
+}
+
+func (f FieldDef) lock() LockedField {
+	var options []string
+	for _, o := range f.Options {
+		options = append(options, o.Value)
+	}
+	slices.Sort(options)
+	return LockedField{
+		Key: f.Key, Kind: f.Kind, Was: append([]string(nil), f.Was...),
+		Required: f.Required, Translatable: f.Translatable, Unique: f.Unique, AdminOnly: f.AdminOnly, HasDefault: f.Default != nil,
+		Min: f.Min, Max: f.Max, MinLength: f.MinLength, MaxLength: f.MaxLength, Pattern: f.Pattern,
+		Options: options, MinItems: f.MinItems, MaxItems: f.MaxItems,
+		TargetType: f.TargetType, Multiple: f.Multiple,
+		AllowedMIMETypes: slices.Sorted(slices.Values(f.AllowedMIMETypes)),
+	}
+}
+
+// LockJSON is the lock file of m: the same bytes for the same model.
 func (m *Model) LockJSON() ([]byte, error) {
-	raw, err := json.MarshalIndent(Lock{Types: m.manifest.Types}, "", "  ")
+	raw, err := json.MarshalIndent(m.lock(), "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -25,11 +92,55 @@ func (m *Model) LockJSON() ([]byte, error) {
 
 // ParseLock reads a lock file.
 func ParseLock(raw []byte) (Lock, error) {
+	// The earlier format held whole definitions, a default and no has_default.
+	// Read as this one, a field would lose its default without a word.
+	var format struct {
+		Types []struct {
+			Fields []struct {
+				HasDefault *bool `json:"has_default"`
+			} `json:"fields"`
+		} `json:"types"`
+	}
+	if err := json.Unmarshal(raw, &format); err != nil {
+		return Lock{}, fmt.Errorf("read the model lock: %w", err)
+	}
+	for _, t := range format.Types {
+		for _, f := range t.Fields {
+			if f.HasDefault == nil {
+				return Lock{}, errors.New("read the model lock: it is in an earlier format that cannot be compared. " +
+					"Set your model change aside, run `sill model lock` to write the lock again, commit it, then check the change")
+			}
+		}
+	}
 	var l Lock
 	if err := json.Unmarshal(raw, &l); err != nil {
 		return Lock{}, fmt.Errorf("read the model lock: %w", err)
 	}
 	return l, nil
+}
+
+// Changes names the types and fields that are new since the lock or have other
+// rules, safe changes included. What is gone is in Breaks.
+func (m *Model) Changes(l Lock) []string {
+	var out []string
+	for _, t := range m.lock().Types {
+		i := slices.IndexFunc(l.Types, func(old LockedType) bool { return old.Key == t.Key })
+		if i < 0 {
+			out = append(out, fmt.Sprintf("type %q is new", t.Key))
+			continue
+		}
+		old := l.Types[i].Fields
+		for _, f := range t.Fields {
+			j := slices.IndexFunc(old, func(before LockedField) bool { return before.Key == f.Key })
+			switch {
+			case j < 0:
+				out = append(out, fmt.Sprintf("type %q: field %q is new", t.Key, f.Key))
+			case !reflect.DeepEqual(old[j], f):
+				out = append(out, fmt.Sprintf("type %q: field %q has other rules", t.Key, f.Key))
+			}
+		}
+	}
+	return out
 }
 
 // Breaks lists what changed since the lock in a way that entries stored under
@@ -51,7 +162,7 @@ func (m *Model) Breaks(l Lock) []string {
 	return out
 }
 
-func typeBreaks(old, t TypeDef) []string {
+func typeBreaks(old LockedType, t TypeDef) []string {
 	var out []string
 	known := map[string]string{}
 	for _, before := range old.Fields {
@@ -96,7 +207,7 @@ func (t TypeDef) renamedFrom(key string) (FieldDef, bool) {
 	return t.Fields[i], true
 }
 
-func fieldBreaks(old, f FieldDef) []string {
+func fieldBreaks(old LockedField, f FieldDef) []string {
 	var out []string
 	report := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 	if old.AdminOnly && !f.AdminOnly {
@@ -118,10 +229,10 @@ func fieldBreaks(old, f FieldDef) []string {
 		}
 	}
 	switch {
-	case f.Required && f.Default == nil && (!old.Required || old.Default != nil):
+	case f.Required && f.Default == nil && (!old.Required || old.HasDefault):
 		report("is now required without a default: entries without a value cannot be saved. %s", withoutRequired(f))
 	// A cleared default is stored as null, which the default does not replace.
-	case f.Required && !old.Required && old.Default != nil:
+	case f.Required && !old.Required && old.HasDefault:
 		report("is now required: entries that cleared its default cannot be saved. Drop Required")
 	}
 	if f.Unique && !old.Unique {
@@ -142,9 +253,9 @@ func fieldBreaks(old, f FieldDef) []string {
 	if f.Pattern != "" && f.Pattern != old.Pattern {
 		report("has a new pattern %q: stored values that do not match it are refused at the next save", f.Pattern)
 	}
-	for _, o := range old.Options {
-		if !hasOption(f, o.Value) {
-			report("lost the option %q: entries that chose it are refused at the next save. Keep the option", o.Value)
+	for _, option := range old.Options {
+		if !hasOption(f, option) {
+			report("lost the option %q: entries that chose it are refused at the next save. Keep the option", option)
 		}
 	}
 	if len(f.AllowedMIMETypes) > 0 && (len(old.AllowedMIMETypes) == 0 ||
