@@ -609,27 +609,38 @@ var restoreLockWait = time.Minute
 // shorter than deadlock_timeout, a second by default, after which PostgreSQL
 // would end one of the two. It ends an autovacuum only after that second too, so
 // every fifth try waits longer.
-const lockTables = `SELECT set_config('sill.tables', :'tables', true), set_config('sill.lock_wait', :'lock_wait', true);
+//
+// lock_timeout limits the wait for one table, so a try can go on for much longer.
+// statement_timeout, which has to be set before the statement it limits, ends the
+// whole DO. When both run out at once, PostgreSQL can report only lock_timeout,
+// so the loop looks at the clock as well.
+const lockTables = `SELECT set_config('sill.tables', :'tables', true), set_config('sill.lock_wait', :'lock_wait', true),
+	set_config('statement_timeout', :'lock_wait', true);
 DO $$
 DECLARE
 	give_up CONSTANT timestamptz := clock_timestamp() + current_setting('sill.lock_wait')::interval;
 	tries int := 0;
+	locked boolean := false;
 BEGIN
 	LOOP
 		tries := tries + 1;
 		PERFORM set_config('lock_timeout', CASE WHEN tries % 5 = 0 THEN '2s' ELSE '400ms' END, true);
 		BEGIN
 			EXECUTE 'LOCK TABLE ' || current_setting('sill.tables') || ' IN ACCESS EXCLUSIVE MODE';
-			EXIT;
+			locked := true;
 		EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
-			IF clock_timestamp() > give_up THEN
-				RAISE EXCEPTION 'the tables to replace stayed in use';
-			END IF;
 		END;
+		IF clock_timestamp() > give_up THEN
+			RAISE query_canceled;
+		END IF;
+		EXIT WHEN locked;
 		PERFORM pg_sleep(0.1);
 	END LOOP;
 	PERFORM set_config('lock_timeout', current_setting('sill.lock_wait'), true);
+EXCEPTION WHEN query_canceled THEN
+	RAISE EXCEPTION 'the tables to replace stayed in use';
 END $$;
+SET LOCAL statement_timeout TO DEFAULT;
 `
 
 // replacedTables names, quoted for SQL, the tables of the database that the

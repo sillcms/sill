@@ -242,9 +242,10 @@ const stageRestoring = "restoring"
 func (s *Store) ReadsStopped() bool { return s.readsStopped.Load() }
 
 // stopReads makes every server refuse reads before run id replaces the database.
-// This server does at once. The others learn it from their next heartbeat, so
-// stopReads waits until each has sent one, or has been silent for so long that
-// it no longer counts as running.
+// This server does at once. The others look for a restore before each heartbeat
+// and report the time of that look once they have acted on it, see refresh. So
+// stopReads waits until each reports a look from after the stage was set, or has
+// been silent for so long that it no longer counts as running.
 func (s *Store) stopReads(ctx context.Context, id uuid.UUID) error {
 	s.readsStopped.Store(true)
 	if err := s.stage(ctx, id, stageRestoring, 60); err != nil {

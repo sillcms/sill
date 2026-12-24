@@ -70,7 +70,7 @@ A restore over the live site stops writes first and reads later, on every API se
 | stops running work and backs up the current site | Answer. A request with a session gets `401` once the restore has signed everyone out | `503` |
 | replaces the database (`stage` is `restoring`) | `503` | `503` |
 
-`/healthz` and `/readyz` answer throughout. `GET /api/v1/admin/events` answers `503` from the moment writes stop. The front door keeps serving the maintenance page and the public API answers in its cache; a public API request that it passes on to the API gets the `503`.
+`/healthz` and `/readyz` answer throughout. `GET /api/v1/admin/events` answers `503` from the moment writes stop. The front door keeps serving the maintenance page and the public API answers in its cache; a public API request that it passes on to the API is a read as in the table, so it gets the `503` only while the restore replaces the database.
 
 A client that polls a restore should keep polling through the `503`. A session has ended by then, so sign in again to read the result.
 

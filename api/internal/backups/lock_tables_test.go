@@ -2,6 +2,7 @@ package backups
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,33 @@ func TestNoLockWaitOfARestoreIsWithoutALimit(t *testing.T) {
 				t.Errorf("a restore that waits for %s: %v; want %q", tc.name, err, tc.want)
 			}
 		})
+	}
+}
+
+// The other session gives up one table after another, each before the restore's
+// wait for it runs out, so a single try goes on past the limit and gets them all.
+func TestRestoreGivesUpATryThatGoesOnPastTheLimit(t *testing.T) {
+	usual := restoreLockWait
+	t.Cleanup(func() { restoreLockWait = usual })
+	restoreLockWait = time.Second
+	// In the order in which the restore locks them.
+	tables := []string{"entries", "media", "menus", "redirects", "releases", "terms", "users", "webhook_endpoints"}
+	tx, replaced := startReplacing(t, func(ctx context.Context, tx pgx.Tx) error {
+		for _, table := range slices.Backward(tables) {
+			if _, err := tx.Exec(ctx, `SAVEPOINT before_`+table+`; LOCK TABLE `+table+` IN ACCESS SHARE MODE`); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	for _, table := range tables {
+		time.Sleep(250 * time.Millisecond)
+		if _, err := tx.Exec(t.Context(), `ROLLBACK TO before_`+table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-replaced; err == nil || !strings.Contains(err.Error(), "the tables to replace stayed in use") {
+		t.Errorf("a restore that got its tables after 2 seconds, with a limit of 1: %v", err)
 	}
 }
 
