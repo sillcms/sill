@@ -202,23 +202,31 @@ func (s *Store) follow(state groupState, t model.TypeDef, source *member) ([]*me
 // checkFollowersTx refuses shared values that would take a follower over the
 // size limit, or give it a unique value that is in use.
 func (s *Store) checkFollowersTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, followers []*member, state groupState) error {
-	for _, m := range followers {
-		changed := slices.Concat(m.changed, m.draftChanged)
-		for _, v := range []*version{&m.version, m.draft} {
-			if v == nil {
-				continue
-			}
-			if StoredSize(v.fields) > MaxFieldsBytes {
-				return refuseField(changed[0], fmt.Sprintf("is shared with a translation whose fields would then take more than %d KiB together", MaxFieldsBytes>>10))
-			}
-			values, err := model.ParseValues(v.fields)
-			if err != nil {
+	check := func(m *member, v version, changed []model.FieldDef) error {
+		if len(changed) == 0 {
+			return nil
+		}
+		if StoredSize(v.fields) > MaxFieldsBytes {
+			return refuseField(changed[0], fmt.Sprintf("is shared with a translation whose fields would then take more than %d KiB together", MaxFieldsBytes>>10))
+		}
+		values, err := model.ParseValues(v.fields)
+		if err != nil {
+			return err
+		}
+		for _, f := range changed {
+			if err := checkUniqueTx(ctx, tx, t, f, values, v.lang, m.id, state); err != nil {
 				return err
 			}
-			for _, f := range changed {
-				if err := checkUniqueTx(ctx, tx, t, f, values, v.lang, m.id, state); err != nil {
-					return err
-				}
+		}
+		return nil
+	}
+	for _, m := range followers {
+		if err := check(m, m.version, m.changed); err != nil {
+			return err
+		}
+		if m.draft != nil {
+			if err := check(m, *m.draft, m.draftChanged); err != nil {
+				return err
 			}
 		}
 	}

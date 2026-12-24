@@ -292,27 +292,34 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 			going = append(going, p)
 		}
 	}
-	// A pin can be refused only because of another refused one, or two because
-	// of each other. So each is tried again beside the ones that can go, and the
-	// ones that still cannot are named.
-	var blockers []PublishBlocker
-	for _, p := range refused {
-		with := append(slices.Clone(going), p)
-		state, err := s.endState(now, with)
-		if err != nil {
-			return end, nil, err
+	// A pin can be refused only because of another refused one. So each is tried
+	// again beside the ones that can go, until a round lets no further one go,
+	// and the ones that still cannot are named.
+	for {
+		var blockers []PublishBlocker
+		var still []releasePin
+		for _, p := range refused {
+			with := append(slices.Clone(going), p)
+			state, err := s.endState(now, with)
+			if err != nil {
+				return end, nil, err
+			}
+			reason, err := s.pinRefusalTx(ctx, tx, state, p)
+			if err != nil {
+				return end, nil, err
+			}
+			if reason == "" {
+				going = with
+				continue
+			}
+			still = append(still, p)
+			blockers = append(blockers, PublishBlocker{EntryID: p.EntryID, Title: p.before.Title, Reason: reason})
 		}
-		reason, err := s.pinRefusalTx(ctx, tx, state, p)
-		if err != nil {
-			return end, nil, err
+		if len(still) == len(refused) {
+			return end, blockers, nil
 		}
-		if reason == "" {
-			going = with
-			continue
-		}
-		blockers = append(blockers, PublishBlocker{EntryID: p.EntryID, Title: p.before.Title, Reason: reason})
+		refused = still
 	}
-	return end, blockers, nil
 }
 
 // endState is now with pins live and every entry that follows one of them, or
@@ -341,7 +348,9 @@ func (s *Store) endState(now groupState, pins []releasePin) (groupState, error) 
 		if err != nil {
 			return end, err
 		}
-		if err := s.take(m, t, values); err != nil {
+		// The draft keeps what the editor changed after the pin, so only the pin
+		// is compared with the source.
+		if m.fields, m.changed, err = withShared(t, m.fields, values); err != nil {
 			return end, err
 		}
 	}
@@ -389,7 +398,6 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, p releasePi
 		if p.kept == nil {
 			return nil
 		}
-		p.kept.in.fields = m.draft.fields
 		return restoreDraftTx(ctx, tx, before.ID, *p.kept, u)
 	}
 	if before.Status == "published" {

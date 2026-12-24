@@ -154,6 +154,103 @@ func TestSkipFailedLeavesOutOnlyWhatStaysRefused(t *testing.T) {
 	f.requireEntryStatus(t, meetup.ID, "published")
 }
 
+// Two translations agree on a new room, and both link to a person whose own pin
+// is wrong. Only that person is left out, whichever pin is looked at first.
+func TestSkipFailedKeepsTranslationsThatAgree(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "person"},
+		model.Type{Key: "event", Fields: []model.Field{model.Text("room").NotTranslatable(), model.Reference("speaker", "person")}},
+		model.Type{Key: "talk", Fields: []model.Field{model.Text("role").Required()}})
+	person := content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"}
+	ada := f.live(t, person)
+	german := content.Input{Type: "event", Slug: "treffen", Lang: "de", Title: "Treffen", Fields: json.RawMessage(`{"room":"A"}`)}
+	de := f.live(t, german)
+	english := content.Input{Type: "event", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A"}`), TranslationGroup: &de.TranslationGroup}
+	en := f.live(t, english)
+	german.Title, english.Title = "Neues Treffen", "New meeting"
+	f.save(t, de.ID, german)
+	f.save(t, en.ID, english)
+	f.save(t, ada.ID, withFields(content.Input{Type: "talk", Slug: "ada", Lang: "en", Title: "Ada"}, `{"role":"Host"}`))
+	r := f.releaseOf(t, de.ID, en.ID, ada.ID)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE release_entries SET fields = CASE WHEN entry_id = $1 THEN '{}'
+		ELSE jsonb_build_object('room', 'B', 'speaker', $1::text) END`, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE releases SET status = 'failed' WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, skipped, err := f.store.PublishAvailable(t.Context(), r.ID, nil, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped) != 1 || skipped[0].EntryID != ada.ID {
+		t.Errorf("skipped = %+v, want only the talk without a role", skipped)
+	}
+	for _, id := range []uuid.UUID{de.ID, en.ID} {
+		if got, err := f.content.Get(t.Context(), id); err != nil || !strings.Contains(string(got.Fields), `"B"`) || !strings.HasPrefix(got.Title, "Ne") {
+			t.Errorf("%s is %q with %s (%v), want its pin live", got.Lang, got.Title, got.Fields, err)
+		}
+	}
+}
+
+// The editor went back to the old room after the pin and kept the pin: the pin
+// goes live and the draft keeps the old room, although the site had it before.
+func TestReleaseLeavesNewerSharedValuesInTheDraft(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "event", Fields: []model.Field{model.Text("room").NotTranslatable()}})
+	english := content.Input{Type: "event", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A"}`)}
+	en := f.live(t, english)
+	german := content.Input{Type: "event", Slug: "treffen", Lang: "de", Title: "Treffen", TranslationGroup: &en.TranslationGroup}
+	de := f.live(t, german)
+	f.save(t, en.ID, withFields(english, `{"room":"B"}`))
+	german.Title = "Pinned"
+	f.save(t, de.ID, german)
+	r := f.releaseOf(t, en.ID, de.ID)
+	german.Title = "Newer"
+	f.save(t, de.ID, withFields(german, `{"room":"A"}`))
+	if _, err := f.store.Use(t.Context(), r.ID, de.ID, "pinned", f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE release_entries SET fields = '{"room":"B"}' WHERE entry_id = $1`, de.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Publish(t.Context(), r.ID, nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	var live, draft, title string
+	if err := f.pool.QueryRow(t.Context(), `SELECT e.fields->>'room', d.fields->>'room', d.title
+		FROM entries e JOIN entry_drafts d ON d.entry_id = e.id WHERE e.id = $1`, de.ID).Scan(&live, &draft, &title); err != nil {
+		t.Fatal(err)
+	}
+	if live != "B" || draft != "A" || title != "Newer" {
+		t.Errorf("live room %s, draft %q with room %s, want B live and the newer draft with A", live, title, draft)
+	}
+}
+
+// Codes are unique per type, so a draft that turns the translation into a talk
+// is not held against the events.
+func TestSharedValueIgnoresATranslationsDraftOfAnotherType(t *testing.T) {
+	f := newReleaseFixture(t)
+	code := []model.Field{model.Text("code").Unique().NotTranslatable()}
+	f.declare(t, model.Type{Key: "event", Fields: code}, model.Type{Key: "talk", Fields: code})
+	f.live(t, content.Input{Type: "event", Slug: "anderes", Lang: "de", Title: "Anderes", Fields: json.RawMessage(`{"code":"X"}`)})
+	english := content.Input{Type: "event", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"code":"A"}`)}
+	en, err := f.content.Create(t.Context(), english, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	de := f.live(t, content.Input{Type: "event", Slug: "treffen", Lang: "de", Title: "Treffen", TranslationGroup: &en.TranslationGroup})
+	f.save(t, de.ID, content.Input{Type: "talk", Slug: "treffen", Lang: "de", Title: "Treffen", Fields: json.RawMessage(`{"code":"X"}`)})
+	f.save(t, en.ID, withFields(english, `{"code":"B"}`))
+	got, err := f.content.Get(t.Context(), de.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.Fields) != `{"code":"B"}` {
+		t.Errorf("translation has %s, want code B", got.Fields)
+	}
+}
+
 // A translation that is not in the release follows its source, and that must
 // not give it a value another entry of its language ends up with.
 func TestReleaseChecksTheTranslationsItLeavesOut(t *testing.T) {
