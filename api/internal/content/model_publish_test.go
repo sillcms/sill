@@ -1,17 +1,13 @@
 package content_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/riverqueue/river"
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
@@ -29,7 +25,9 @@ func (n *failingPublishNotifier) PublicContentChangedTx(ctx context.Context, tx 
 	return deploy.RecordPublicChangeTx(ctx, tx, tags, changes...)
 }
 
-func TestPublishModelWorkerRetriesAFailedPublication(t *testing.T) {
+// A static site can still show a field that is admin-only now, so a failed
+// publication is tried again without waiting for another start.
+func TestModelPublicationIsTriedUntilItSucceeds(t *testing.T) {
 	pool := testdb.Open(t)
 	if _, err := pool.Exec(t.Context(), `INSERT INTO purge_generations (tag, generation) VALUES ('site', 1)`); err != nil {
 		t.Fatal(err)
@@ -37,31 +35,23 @@ func TestPublishModelWorkerRetriesAFailedPublication(t *testing.T) {
 	notifier := &failingPublishNotifier{}
 	notifier.fail.Store(true)
 	store := content.NewStore(pool, notifier).WithModel(siteModel(t))
-	worker := content.NewPublishModelWorker(store)
-
-	previous := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	var logs bytes.Buffer
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-
-	err := worker.Work(t.Context(), &river.Job[content.PublishModelArgs]{})
-	var snooze *river.JobSnoozeError
-	if !errors.As(err, &snooze) {
-		t.Fatalf("first Work error = %T %v, want a retry snooze", err, err)
-	}
-	if !strings.Contains(logs.String(), "content.model_change_publish_failed") {
-		t.Fatalf("failure log = %q, want the failed publication logged", logs.String())
-	}
-	notifier.fail.Store(false)
-	if err := worker.Work(t.Context(), &river.Job[content.PublishModelArgs]{}); err != nil {
-		t.Fatalf("retried Work: %v", err)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	failures := 0
+	store.KeepPublishingModelChange(ctx, time.Millisecond, func(error) {
+		if failures++; failures == 2 {
+			notifier.fail.Store(false)
+		}
+	})
+	if ctx.Err() != nil || failures != 2 {
+		t.Fatalf("ended after %d failures, %v, want a success after 2", failures, ctx.Err())
 	}
 	var published bool
 	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag LIKE 'model:%')`).Scan(&published); err != nil {
 		t.Fatal(err)
 	}
 	if !published {
-		t.Fatal("the retry did not record the model publication")
+		t.Error("the model publication is not recorded")
 	}
 }
 
@@ -96,7 +86,13 @@ func TestConcurrentModelPublishesAreSerialized(t *testing.T) {
 
 	first := make(chan error, 1)
 	go func() { first <- firstStore.PublishModelChange(ctx) }()
-	<-notifier.entered
+	select {
+	case <-notifier.entered:
+	case err := <-first:
+		t.Fatalf("first publication = %v before it reached the notifier", err)
+	case <-ctx.Done():
+		t.Fatal("the first publication did not reach the notifier")
+	}
 	second := make(chan error, 1)
 	go func() { second <- secondStore.PublishModelChange(ctx) }()
 

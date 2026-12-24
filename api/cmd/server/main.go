@@ -200,10 +200,6 @@ func main() {
 	if err := contentStore.SyncMediaFields(ctx); err != nil {
 		fatal("media fields", err)
 	}
-	river.AddWorker(workers, content.NewPublishModelWorker(contentStore))
-	if _, err := jobs.Insert(ctx, content.PublishModelArgs{}, nil); err != nil {
-		slog.Warn("queue publish after a content model change", "event", "content.model_change_publish_queue_failed", "err", err)
-	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
@@ -251,6 +247,9 @@ func main() {
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
+	go contentStore.KeepPublishingModelChange(ctx, time.Minute, func(err error) {
+		slog.WarnContext(ctx, "publish after a content model change", "event", "content.model_change_publish_failed", "err", err)
+	})
 
 	redirectCache, err := sitecache.NewRedirectCache(ctx, redirectStore)
 	if err != nil {

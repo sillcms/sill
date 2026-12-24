@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -711,6 +712,24 @@ func (s *Store) PublishModelChange(ctx context.Context) error {
 		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site", tag},
 			deploy.Change{Kind: deploy.KindPublish, Summary: "Published the site after a content model change"})
 	})
+}
+
+// KeepPublishingModelChange runs PublishModelChange until it succeeds or ctx
+// ends. Each server tries for its own model, so during a rolling deployment an
+// older one cannot answer for a newer one.
+func (s *Store) KeepPublishingModelChange(ctx context.Context, every time.Duration, failed func(error)) {
+	for {
+		err := s.PublishModelChange(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		failed(err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
 }
 
 // SyncMediaFields writes the keys of the model's media fields to the database,
