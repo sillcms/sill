@@ -222,6 +222,64 @@ func waitForReleaseLockWaiter(t *testing.T, pool *pgxpool.Pool, done <-chan erro
 	}
 }
 
+// A save that updates its pin twice makes PostgreSQL check the release row while
+// the save holds the entry the other side waits for.
+func TestSavingAPinnedEntryDoesNotDeadlockWithItsRelease(t *testing.T) {
+	for name, act := range map[string]func(f releaseFixture, releaseID, entryID uuid.UUID) error{
+		"publish": func(f releaseFixture, releaseID, _ uuid.UUID) error {
+			_, err := f.store.Publish(context.Background(), releaseID, nil, f.editor)
+			return err
+		},
+		"schedule": func(f releaseFixture, releaseID, _ uuid.UUID) error {
+			_, err := f.store.Schedule(context.Background(), releaseID, time.Now().Add(time.Hour), nil, f.editor)
+			return err
+		},
+		"add again": func(f releaseFixture, releaseID, entryID uuid.UUID) error {
+			_, _, err := f.store.AddEntry(context.Background(), releaseID, entryID, f.editor)
+			return err
+		},
+		"use latest": func(f releaseFixture, releaseID, entryID uuid.UUID) error {
+			_, err := f.store.Use(context.Background(), releaseID, entryID, "latest", f.editor)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReleaseFixture(t)
+			entry := f.entry(t, "deadlock-"+uuid.NewString()[:8], "Saved")
+			release, err := f.store.Create(t.Context(), "Deadlock", f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+				t.Fatal(err)
+			}
+
+			save, err := f.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = save.Rollback(context.Background()) }()
+			if _, err := save.Exec(t.Context(), `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, entry.ID); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- act(f, release.ID, entry.ID) }()
+			waitForReleaseLockWaiter(t, f.pool, done)
+			for range 2 {
+				if _, err := save.Exec(t.Context(), `UPDATE release_entries SET pinned_version = pinned_version WHERE entry_id = $1`, entry.ID); err != nil {
+					t.Fatalf("the save's own pin update: %v", err)
+				}
+			}
+			if err := save.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Errorf("after the save: %v", err)
+			}
+		})
+	}
+}
+
 func TestAddEntryChecksTheEditRightWhenThePinCommits(t *testing.T) {
 	f := newReleaseFixture(t)
 	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
