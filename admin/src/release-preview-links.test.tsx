@@ -119,12 +119,14 @@ test('turning a release link off asks first, then shows it off', async () => {
   expect(document.querySelector('.plink-row')?.textContent).toContain('Off');
 });
 
-test('an author is told the list holds only their links, and a suspended link shows as ended and says why', async () => {
+test('an author is told the list holds only their links, and a link that stopped working names every reason and that it can work again', async () => {
   await show(profile('author'), [link('l1', 'suspended'), link('l2', 'expired')]);
   expect(document.body.textContent).toContain('Only links you made are listed.');
-  expect(document.querySelector('.plink-row')?.textContent).toContain('Ended');
-  expect(document.querySelector('.plink-row')?.textContent).not.toContain('Paused');
-  expect(document.body.textContent).toContain('can no longer share any entry in this release');
+  const text = document.querySelector('.plink-row')?.textContent;
+  expect(text).toContain('Not working');
+  expect(text).toContain('can no longer share any entry in this release, or the API token or app that made it lost its access.');
+  expect(text).toContain('It opens again if the person gets that right back.');
+  expect(text).not.toContain('Ended');
   expect([...document.querySelectorAll('button')].filter((b) => b.textContent === 'Turn off…')).toHaveLength(1);
 });
 
