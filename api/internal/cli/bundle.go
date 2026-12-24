@@ -41,6 +41,13 @@ const (
 	maxBundleBytes = int64(4) << 30
 )
 
+// maxBundleTextBytes limits the files that are held in memory whole.
+var maxBundleTextBytes = map[string]int64{
+	"manifest.json": 16 << 20,
+	"media.jsonl":   64 << 20,
+	"entries.jsonl": 256 << 20,
+}
+
 type bundleMember struct {
 	Path string
 	Size int64
@@ -242,6 +249,9 @@ func verifyBundle(source bundleSource, maxUpload int64) (*verifiedBundle, error)
 		if member.Size < 0 {
 			return nil, fmt.Errorf("bundle file %q has an invalid size", member.Path)
 		}
+		if limit, ok := maxBundleTextBytes[member.Path]; ok && member.Size > limit {
+			return nil, fmt.Errorf("bundle file %s is %d bytes, over the limit of %d", member.Path, member.Size, limit)
+		}
 		if member.Size > maxBundleBytes-total {
 			return nil, fmt.Errorf("bundle uncompresses to more than %d bytes", maxBundleBytes)
 		}
@@ -256,7 +266,7 @@ func verifyBundle(source bundleSource, maxUpload int64) (*verifiedBundle, error)
 		return nil, err
 	}
 	if manifest.Format != "json" {
-		return nil, fmt.Errorf("bundle format %q is not json", manifest.Format)
+		return nil, fmt.Errorf("bundle format %.40q is not json", manifest.Format)
 	}
 	if manifest.Entries < 0 {
 		return nil, errors.New("manifest entries count is negative")

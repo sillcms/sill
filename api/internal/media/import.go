@@ -115,11 +115,14 @@ type ImportItem struct {
 	Texts      []ImportText
 }
 
-// ValidateImportItem checks the editorial metadata of one imported file. The
-// file bytes and storage path have their own checks.
+// ValidateImportItem checks the storage key and the editorial metadata of one
+// imported file. The file bytes have their own checks.
 func ValidateImportItem(item ImportItem) error {
 	if item.ID == uuid.Nil {
 		return ValidationError{Msg: "id is required", Field: "id"}
+	}
+	if !madeKey(item.StorageKey, item.ID, item.Upload.MIME) {
+		return ValidationError{Msg: "storage key does not name this file: want YYYY/MM/, optionally one more UUID directory, then the media id and the extension of the file's type", Field: "storage_key"}
 	}
 	if strings.TrimSpace(item.Filename) == "" {
 		return ValidationError{Msg: "filename is required", Field: "filename"}

@@ -501,7 +501,7 @@ func validTestBundle(t *testing.T) (string, media.BundleMedia, []byte) {
 	t.Helper()
 	png := testPNG(t, color.RGBA{R: 1, G: 2, B: 3, A: 255})
 	id := uuid.New()
-	key := "2026/01/image.png"
+	key := "2026/01/" + id.String() + ".png"
 	row := media.BundleMedia{
 		ID: id, StorageKey: key, Filename: "image.png", MIME: "application/pdf",
 		CreatedAt: time.Now().UTC(), URL: "/media/" + key,
@@ -644,7 +644,10 @@ func TestVerifyBundleLimits(t *testing.T) {
 		want    string
 	}{
 		{"file count", append([]bundleMember{{Path: "manifest.json"}}, make([]bundleMember, maxBundleFiles+1)...), "over the limit"},
-		{"uncompressed size", []bundleMember{{Path: "manifest.json", Size: maxBundleBytes + 1}}, "uncompresses"},
+		{"uncompressed size", []bundleMember{{Path: "media/2026/01/a.png", Size: maxBundleBytes + 1}}, "uncompresses"},
+		{"manifest size", []bundleMember{{Path: "manifest.json", Size: 16<<20 + 1}}, "over the limit"},
+		{"media list size", []bundleMember{{Path: "media.jsonl", Size: 64<<20 + 1}}, "over the limit"},
+		{"entries size", []bundleMember{{Path: "entries.jsonl", Size: 256<<20 + 1}}, "over the limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := verifyBundle(staticBundleSource{members: tc.members}, 1<<20)
@@ -674,6 +677,47 @@ func TestVerifyBundleUsesFileBytesNotDeclaredMIME(t *testing.T) {
 	}
 }
 
+// The front door tags cached images with the id in the file name, and the
+// cleanup job deletes what no pending row owns under pending/.
+func TestVerifyBundleRefusesAStorageKeySillWouldNotMake(t *testing.T) {
+	id := uuid.New()
+	name := id.String() + ".png"
+	for _, tc := range []struct {
+		key string
+		ok  bool
+	}{
+		{"2026/01/" + name, true},
+		{"2026/01/" + uuid.NewString() + "/" + name, true},
+		{"2026/01/" + uuid.NewString() + ".png", false},
+		{"pending/2026/01/" + name, false},
+		{"Pending/2026/01/" + name, false},
+		{"2026/01/.htaccess", false},
+		{"2026/01/.hidden/" + name, false},
+		{"2026/01/" + id.String() + ".html", false},
+		{"2026/01/x" + name, false},
+		{name, false},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			row := media.BundleMedia{ID: id, StorageKey: tc.key, Filename: "image.png", CreatedAt: time.Now().UTC()}
+			dir := t.TempDir()
+			writeTestBundle(t, dir, `{"type":"post","slug":"one","lang":"en","title":"One","body":[],"seo":{}}`+"\n",
+				[]media.BundleMedia{row}, []testBundleFile{{path: "media/" + tc.key, data: testPNG(t, color.RGBA{R: 1, A: 255})}}, nil)
+			source, err := openBundleSource(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = source.Close() }()
+			_, err = verifyBundle(source, 1<<20)
+			if tc.ok && err != nil {
+				t.Errorf("verify error = %v, want the key accepted", err)
+			}
+			if !tc.ok && (err == nil || !strings.Contains(err.Error(), "storage key does not name this file")) {
+				t.Errorf("verify error = %v, want the key refused", err)
+			}
+		})
+	}
+}
+
 type collisionFixture struct {
 	bundle           string
 	coverID          uuid.UUID
@@ -690,12 +734,13 @@ func writeCollisionBundle(t *testing.T) collisionFixture {
 	t.Helper()
 	coverBytes := testPNG(t, color.RGBA{R: 120, A: 255})
 	posterBytes := testPNG(t, color.RGBA{B: 120, A: 255})
+	coverID, posterID := uuid.New(), uuid.New()
 	f := collisionFixture{
-		coverID:          uuid.New(),
-		coverKey:         "2026/01/cover.png",
+		coverID:          coverID,
+		coverKey:         "2026/01/" + coverID.String() + ".png",
 		coverBytes:       coverBytes,
-		posterID:         uuid.New(),
-		posterKey:        "2026/01/poster.png",
+		posterID:         posterID,
+		posterKey:        "2026/01/" + uuid.NewString() + "/" + posterID.String() + ".png",
 		posterBytes:      posterBytes,
 		posterTargetID:   uuid.New(),
 		existingCoverKey: "existing/cover.png",
@@ -1416,7 +1461,8 @@ func TestEntriesImportBundleKeepsItsFilesWhenEntriesFail(t *testing.T) {
 	pool, driver := bundleTarget(t)
 	fixtureDir, row, data := validTestBundle(t)
 	entry := `{"type":"post","slug":"one","lang":"en","title":"One","status":"published","body":[],"seo":{}}` + "\n"
-	kept := media.BundleMedia{ID: uuid.New(), StorageKey: "2026/01/kept.png", Filename: "kept.png", CreatedAt: row.CreatedAt}
+	keptID := uuid.New()
+	kept := media.BundleMedia{ID: keptID, StorageKey: "2026/01/" + keptID.String() + ".png", Filename: "kept.png", CreatedAt: row.CreatedAt}
 	keptData := testPNG(t, color.RGBA{G: 77, A: 255})
 	writeTestBundle(t, fixtureDir, entry, []media.BundleMedia{kept, row}, []testBundleFile{
 		{path: "media/" + kept.StorageKey, data: keptData}, {path: "media/" + row.StorageKey, data: data},

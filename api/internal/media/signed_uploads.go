@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -88,6 +89,16 @@ func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType st
 func attemptKey(id, attempt uuid.UUID, at time.Time, ext string) string {
 	return fmt.Sprintf("%04d/%02d/%s/%s%s", at.Year(), at.Month(), attempt, id, ext)
 }
+
+// madeKey reports whether key has a form storageKey or attemptKey gives the
+// file of id. Other code relies on it: cache tags come from the file name, and
+// the cleanup job owns everything under pendingKeyPrefix.
+func madeKey(key string, id uuid.UUID, mime string) bool {
+	dir, ok := strings.CutSuffix(key, id.String()+allowed[mime])
+	return ok && madeKeyDir.MatchString(dir)
+}
+
+var madeKeyDir = regexp.MustCompile(`^[0-9]{4}/[0-9]{2}/([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/)?$`)
 
 // CompleteSignedUpload validates the uploaded object and makes its pending row live.
 func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int64, user *auth.User) (Item, error) {
