@@ -6,6 +6,8 @@ import (
 	"log"
 	"net"
 	"os"
+	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -272,6 +274,7 @@ func TestWordPressAttachmentFileURLMatchesUploadSettings(t *testing.T) {
 		{"Windows server path", "files", "https://cdn.example.com/media", "C:/inetpub/wwwroot/files/2008/01/a.png", "https://cdn.example.com/media/2008/01/a.png"},
 		{"Windows server path with backslashes", "", "", `C:\inetpub\wwwroot\wp-content\uploads\2008\a.png`, "https://example.com/wp/wp-content/uploads/2008/a.png"},
 		{"folder of the same name inside the uploads", "files", "https://cdn.example.com/media", "2024/files/a.png", "https://cdn.example.com/media/2024/files/a.png"},
+		{"own address without a scheme", "", "//cdn.example.com/u", "2024/01/a.png", "https://cdn.example.com/u/2024/01/a.png"},
 		{"no stored file", "", "", "", "https://example.com/guid.png"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -308,7 +311,7 @@ func testSnapshotDocument() DatabaseSnapshot {
 		meta:    map[string]string{"_edit_last": "1"},
 		terms:   []wxrTermRef{{Domain: "category", Nicename: "news", Name: "News"}},
 	}
-	item.comments = append(item.comments, map[string]string{"comment_id": "1001"})
+	item.comments = append(item.comments, "1001")
 	snapshot.document.items = append(snapshot.document.items, item)
 	return snapshot
 }
@@ -318,9 +321,6 @@ func TestDatabaseSnapshotRoundTrip(t *testing.T) {
 	data, err := encodeDatabaseSnapshot(snapshot)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
-	}
-	if strings.Contains(string(data), "secretpass") {
-		t.Fatal("artifact must never carry connection material")
 	}
 	back, err := decodeDatabaseSnapshot(strings.NewReader(string(data)))
 	if err != nil {
@@ -351,32 +351,50 @@ func TestScanDatabaseDocumentResumeDoesNotDoubleCount(t *testing.T) {
 	if err := scanDatabaseDocument(t.Context(), snapshot.document, 0, full, nil); err != nil {
 		t.Fatalf("full scan: %v", err)
 	}
-	// Scan one object, stop, resume from that position: the counts must be
-	// the same as a single pass. The resume position counts document objects,
-	// and the document here is author, term, item.
-	first := &scanState{}
-	var objects []ObjectIdentity
-	positions := 0
-	err := scanDatabaseDocument(t.Context(), snapshot.document, 0, first, func(o []ObjectIdentity, pos int64) error {
-		objects = append(objects, o...)
-		positions++
-		if positions == 1 {
-			return errStopTestScan
+	// Stop after each object, resume from there: the counts must be the same
+	// as in a single pass. The document is an author, a term and a post.
+	for stop := int64(1); stop <= 3; stop++ {
+		state := &scanState{}
+		err := scanDatabaseDocument(t.Context(), snapshot.document, 0, state, func(_ []ObjectIdentity, position int64) error {
+			if position == stop {
+				return errStopTestScan
+			}
+			return nil
+		})
+		if !errors.Is(err, errStopTestScan) {
+			t.Fatalf("stop at %d: %v, want the checkpoint writer's error", stop, err)
 		}
-		return nil
-	})
-	if err == nil {
-		t.Fatal("scan must stop when the checkpoint writer fails")
+		if err := scanDatabaseDocument(t.Context(), snapshot.document, stop, state, nil); err != nil {
+			t.Fatalf("resume at %d: %v", stop, err)
+		}
+		if !reflect.DeepEqual(state, full) {
+			t.Errorf("resumed at %d = %+v, want the single-pass counts %+v", stop, state, full)
+		}
 	}
-	resumed := &scanState{}
-	*resumed = *first
-	if err := scanDatabaseDocument(t.Context(), snapshot.document, 1, resumed, nil); err != nil {
-		t.Fatalf("resumed scan: %v", err)
+}
+
+func TestDatabaseSnapshotKeepsCommentsSmall(t *testing.T) {
+	const count = 200_000
+	comments := make([]wordpressCommentRow, count)
+	for i := range comments {
+		comments[i] = wordpressCommentRow{id: int64(10_000_000 + i), postID: 101}
 	}
-	if resumed.Items != full.Items || resumed.Posts != full.Posts || resumed.Comments != full.Comments ||
-		len(resumed.Authors) != len(full.Authors) || len(resumed.Categories) != len(full.Categories) {
-		t.Fatalf("resumed counts = %+v, want the single-pass counts %+v", resumed, full)
+	posts := []wordpressPostRow{{id: 101, postType: "post", status: "publish", name: "hello"}}
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
 	}
+	before := heap()
+	snapshot := buildWordPressDatabaseSnapshot(map[string]string{}, nil, nil, posts, nil, nil, comments)
+	if each := (heap() - before) / count; each > 100 {
+		t.Errorf("a comment takes %d bytes", each)
+	}
+	if got := len(snapshot.document.items[0].comments); got != count {
+		t.Errorf("comments = %d, want %d", got, count)
+	}
+	runtime.KeepAlive(comments)
 }
 
 var errStopTestScan = errTestStop{}

@@ -649,9 +649,7 @@ func buildWordPressDatabaseSnapshot(options map[string]string, users []wordpress
 		if !ok {
 			continue
 		}
-		snapshot.document.items[index].comments = append(snapshot.document.items[index].comments, map[string]string{
-			"comment_id": strconv.FormatInt(comment.id, 10),
-		})
+		snapshot.document.items[index].comments = append(snapshot.document.items[index].comments, strconv.FormatInt(comment.id, 10))
 	}
 
 	categoryPaths := map[int64]string{}
@@ -839,6 +837,10 @@ func wordpressAttachmentFileURL(settings wordpressLinkSettings, guid, attachedFi
 			folder = "wp-content/uploads"
 		}
 		uploads = strings.TrimRight(settings.siteURL, "/") + "/" + folder
+	} else if strings.HasPrefix(uploads, "//") {
+		if u, err := url.Parse(settings.home); err == nil && u.Scheme != "" {
+			uploads = u.Scheme + ":" + uploads
+		}
 	} else if strings.HasPrefix(uploads, "/") {
 		if u, err := url.Parse(settings.home); err == nil && u.Scheme != "" && u.Host != "" {
 			uploads = u.Scheme + "://" + u.Host + uploads

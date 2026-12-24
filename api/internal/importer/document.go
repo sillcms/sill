@@ -38,12 +38,12 @@ type storedTermRef struct {
 }
 
 type storedItem struct {
-	Fields   map[string]string   `json:"fields"`
-	Content  string              `json:"content"`
-	Excerpt  string              `json:"excerpt"`
-	Meta     map[string]string   `json:"meta"`
-	Terms    []storedTermRef     `json:"terms"`
-	Comments []map[string]string `json:"comments"`
+	Fields   map[string]string `json:"fields"`
+	Content  string            `json:"content"`
+	Excerpt  string            `json:"excerpt"`
+	Meta     map[string]string `json:"meta"`
+	Terms    []storedTermRef   `json:"terms"`
+	Comments []string          `json:"comments"`
 }
 
 var errInvalidDatabaseSnapshot = errors.New("the stored WordPress database snapshot cannot be read")
@@ -102,16 +102,14 @@ func decodeDatabaseSnapshot(r io.Reader) (DatabaseSnapshot, error) {
 	}
 	for _, item := range stored.Items {
 		out := wxrItem{
-			fields:  maps.Clone(item.Fields),
-			content: item.Content,
-			excerpt: item.Excerpt,
-			meta:    maps.Clone(item.Meta),
+			fields:   maps.Clone(item.Fields),
+			content:  item.Content,
+			excerpt:  item.Excerpt,
+			meta:     maps.Clone(item.Meta),
+			comments: item.Comments,
 		}
 		for _, ref := range item.Terms {
 			out.terms = append(out.terms, wxrTermRef(ref))
-		}
-		for _, comment := range item.Comments {
-			out.comments = append(out.comments, maps.Clone(comment))
 		}
 		snapshot.document.items = append(snapshot.document.items, out)
 	}

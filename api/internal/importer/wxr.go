@@ -515,7 +515,7 @@ type wxrItem struct {
 	excerpt  string
 	meta     map[string]string
 	terms    []wxrTermRef
-	comments []map[string]string
+	comments []string // source ids; the import takes nothing else from a comment
 }
 
 // readWXRItem consumes one started item element. Children are keyed by local
@@ -548,7 +548,7 @@ func (p *wxrParser) readWXRItem() (wxrItem, error) {
 				if err != nil {
 					return item, err
 				}
-				item.comments = append(item.comments, flat)
+				item.comments = append(item.comments, flat["comment_id"])
 			case t.Name.Local == "category":
 				text, err := p.readText()
 				if err != nil {
@@ -779,8 +779,8 @@ func (s *scanState) processItem(item wxrItem) []ObjectIdentity {
 		})
 	}
 	if kind == "post" || kind == "page" || kind == "custom_post" {
-		for _, c := range item.comments {
-			if cid := c["comment_id"]; cid != "" {
+		for _, cid := range item.comments {
+			if cid != "" {
 				objects = append(objects, ObjectIdentity{Kind: "comment", SourceID: cid})
 			}
 		}

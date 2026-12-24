@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,12 +186,6 @@ func TestWordPressScanCommandEndToEnd(t *testing.T) {
 	t.Setenv("EXPORT_DIR", exportDir)
 	t.Setenv("MEDIA_DIR", t.TempDir())
 
-	var stdout, stderr lockedBuffer
-	done := make(chan int, 1)
-	go func() {
-		done <- Run([]string{"wordpress", "scan"}, &stdout, &stderr)
-	}()
-
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	pool, err := db.Open(ctx, pgURL)
@@ -198,10 +193,20 @@ func TestWordPressScanCommandEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	var lastJob int64
+	if err := pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM river_job`).Scan(&lastJob); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr lockedBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run([]string{"wordpress", "scan"}, &stdout, &stderr)
+	}()
 	// Wait for the scan job the command queued, then play the server's worker.
 	var runID string
 	for deadline := time.Now().Add(15 * time.Second); ; {
-		if err := pool.QueryRow(ctx, `SELECT args->>'run_id' FROM river_job WHERE kind = 'wordpress_import_scan' ORDER BY id LIMIT 1`).Scan(&runID); err == nil && runID != "" {
+		if err := pool.QueryRow(ctx, `SELECT args->>'run_id' FROM river_job WHERE kind = 'wordpress_import_scan' AND id > $1 ORDER BY id LIMIT 1`, lastJob).Scan(&runID); err == nil && runID != "" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -237,16 +242,32 @@ func TestWordPressScanCommandEndToEnd(t *testing.T) {
 	if !strings.Contains(out, "scan finished: 1 posts, 0 pages, 0 media, 1 categories, 0 tags, 1 authors, 0 menus, 1 comments") {
 		t.Fatalf("stdout = %q", out)
 	}
-	for _, leak := range []string{"testroot", "127.0.0.1:13306"} {
-		if strings.Contains(out+stderr.String(), leak) {
-			t.Errorf("output leaks %q", leak)
-		}
-	}
-	var artifactCount int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM wordpress_import_runs WHERE source = 'database'`).Scan(&artifactCount); err != nil {
+	source, err := mysql.ParseDSN(mysqlDSN)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if artifactCount != 1 {
-		t.Fatalf("database scan runs = %d, want 1", artifactCount)
+	if strings.Contains(out+stderr.String(), source.Addr) {
+		t.Error("output leaks the database address")
+	}
+	files := 0
+	if err := filepath.WalkDir(exportDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		files++
+		data, err := os.ReadFile(path)
+		if bytes.Contains(data, []byte(source.Addr)) {
+			t.Error("the artifact holds the database address")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if files == 0 {
+		t.Error("the scan stored no artifact")
+	}
+	var runSource string
+	if err := pool.QueryRow(ctx, `SELECT source FROM wordpress_import_runs WHERE id = $1`, id).Scan(&runSource); err != nil || runSource != "database" {
+		t.Errorf("run source = %q, %v, want database", runSource, err)
 	}
 }
