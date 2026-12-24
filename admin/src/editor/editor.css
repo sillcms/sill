@@ -1542,7 +1542,7 @@ button.ed-seo-check:focus-visible {
   }
 
   .shell-page:has(.ed-side[data-sheet]) {
-    view-transition-name: none;
+    isolation: auto;
   }
 
   .ed-side[data-sheet] .ui-ptabs {

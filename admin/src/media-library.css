@@ -771,6 +771,11 @@
     white-space: nowrap;
   }
 
+  /* The sheet covers the top bar too. */
+  .shell-page:has(.ml-panel) {
+    isolation: auto;
+  }
+
   .ml-panel {
     position: fixed;
     inset: 0;
