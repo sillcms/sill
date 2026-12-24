@@ -345,7 +345,8 @@ type replacedFileKey struct{}
 
 // fileToReplace reads which file an upload replaces. It goes before
 // receiveUpload: a slow upload can take minutes, and another replace can finish
-// meanwhile.
+// meanwhile. One that finished before this request reached the handlers is
+// overwritten, as the later of two replaces.
 func fileToReplace(d Deps) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
