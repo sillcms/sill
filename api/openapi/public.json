@@ -359,7 +359,7 @@
     "/terms": {
       "get": {
         "operationId": "listTerms",
-        "summary": "List categories and tags",
+        "summary": "List terms",
         "parameters": [
           {
             "name": "lang",
@@ -375,10 +375,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "category",
-                "tag"
-              ]
+              "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
             }
           },
           {
@@ -441,7 +438,7 @@
     "/terms/{taxonomy}/{lang}/{slug}": {
       "get": {
         "operationId": "getTerm",
-        "summary": "Read one category or tag",
+        "summary": "Read one term",
         "parameters": [
           {
             "$ref": "#/components/parameters/TaxonomyPath"
@@ -558,7 +555,7 @@
       "get": {
         "operationId": "getContentModel",
         "summary": "Read the public content model",
-        "description": "The content types and public custom fields declared in the server's Go code. Fields marked admin_only are not present. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.",
+        "description": "The content types, public custom fields and taxonomies declared in the server's Go code. Fields marked admin_only are not present. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.",
         "parameters": [
           {
             "name": "If-None-Match",
@@ -697,10 +694,7 @@
         "required": true,
         "schema": {
           "type": "string",
-          "enum": [
-            "category",
-            "tag"
-          ]
+          "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
         }
       }
     },
@@ -1023,10 +1017,7 @@
           },
           "taxonomy": {
             "type": "string",
-            "enum": [
-              "category",
-              "tag"
-            ]
+            "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
           },
           "slug": {
             "type": "string"
@@ -1073,10 +1064,7 @@
           },
           "taxonomy": {
             "type": "string",
-            "enum": [
-              "category",
-              "tag"
-            ]
+            "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
           },
           "lang": {
             "type": "string"
@@ -1598,13 +1586,64 @@
         "properties": {
           "model_hash": {
             "type": "string",
-            "description": "SHA-256 of the types in hex; changes with any change to them."
+            "description": "SHA-256 of the types, and of the taxonomies when there are any, in hex; changes with any change to them."
           },
           "types": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ContentType"
             }
+          },
+          "taxonomies": {
+            "type": "array",
+            "description": "The declared taxonomies, empty when there are none. Category and tag, which every site has, are not listed. Every answer has the list, but model_hash stays the same without a taxonomy, so a copy cached before the list existed can lack it: read that as empty.",
+            "items": {
+              "$ref": "#/components/schemas/ContentTaxonomy"
+            }
+          }
+        }
+      },
+      "ContentTaxonomy": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "singular",
+          "plural",
+          "nested",
+          "types",
+          "url_pattern"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Value of a term's taxonomy.",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "label": {
+            "type": "string",
+            "description": "Name in navigation, such as Topics."
+          },
+          "singular": {
+            "type": "string"
+          },
+          "plural": {
+            "type": "string"
+          },
+          "nested": {
+            "type": "boolean",
+            "description": "Whether a term can have a parent."
+          },
+          "types": {
+            "type": "array",
+            "description": "Keys of the content types whose entries can have its terms.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "url_pattern": {
+            "type": "string",
+            "description": "Path of a term's archive without the language prefix, such as /topics/{slug}; empty when terms have no archive."
           }
         }
       },

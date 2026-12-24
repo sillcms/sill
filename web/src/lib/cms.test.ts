@@ -155,6 +155,19 @@ describe("keyset-backed site reads", () => {
     });
   });
 
+  test("terms leaves out the terms of declared taxonomies", async () => {
+    const row = (taxonomy: string) => ({ id: taxonomy, taxonomy, lang: "en", slug: "climate", name: "Climate", description: "", translation_group: taxonomy });
+    const answer = async (input: URL | Request | string) =>
+      new URL(String(input)).pathname.endsWith("/languages")
+        ? Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] })
+        : Response.json({ data: ["category", "tag", "topic"].map(row), next_cursor: null });
+    const fetcher = Object.assign(answer, { preconnect: globalThis.fetch.preconnect });
+
+    await withFetch(fetcher, async () => {
+      expect((await terms()).map((term) => term.id)).toEqual(["category", "tag"]);
+    });
+  });
+
   test("termArchive asks for only the rows its first page shows", async () => {
     const rows = Array.from({ length: 25 }, (_, index) => entry(index));
     const calls: string[] = [];

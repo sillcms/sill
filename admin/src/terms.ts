@@ -12,7 +12,7 @@ export type TermDetail = components['schemas']['TermDetail'];
 export type TermInput = components['schemas']['TermInput'];
 export type TermMergeResult = components['schemas']['TermMergeResult'];
 export type TermRedirect = components['schemas']['TermRedirect'];
-export type Taxonomy = AdminTerm['taxonomy'];
+export type Taxonomy = 'category' | 'tag';
 
 export const TAXONOMIES: readonly Taxonomy[] = ['category', 'tag'];
 export const TERM_PAGE_SIZE = 100;
@@ -28,7 +28,7 @@ export const termKeys = {
   all: ['terms'] as const,
   lists: () => [...termKeys.all, 'list'] as const,
   list: (filters: TermListFilters) => [...termKeys.lists(), filters] as const,
-  every: (taxonomy: Taxonomy, lang: string) => [...termKeys.lists(), 'every', taxonomy, lang] as const,
+  every: (taxonomy: string, lang: string) => [...termKeys.lists(), 'every', taxonomy, lang] as const,
 };
 
 export const termListQuery = (filters: TermListFilters) =>
@@ -48,13 +48,13 @@ export const termListQuery = (filters: TermListFilters) =>
 
 // Every term of one taxonomy and language, for pickers: read page by page up
 // to the total the server reports.
-export const everyTermQuery = (taxonomy: Taxonomy, lang: string) =>
+export const everyTermQuery = (taxonomy: string, lang: string) =>
   queryOptions({
     queryKey: termKeys.every(taxonomy, lang),
     queryFn: ({ signal }) => fetchEveryTerm(taxonomy, lang, signal),
   });
 
-export async function fetchEveryTerm(taxonomy: Taxonomy, lang: string, signal?: AbortSignal, fetcher?: Fetcher) {
+export async function fetchEveryTerm(taxonomy: string, lang: string, signal?: AbortSignal, fetcher?: Fetcher) {
   const all: AdminTerm[] = [];
   for (;;) {
     const q = new URLSearchParams({ taxonomy, lang, limit: String(TERM_PAGE_SIZE), offset: String(all.length) });

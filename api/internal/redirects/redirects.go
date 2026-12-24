@@ -118,7 +118,7 @@ type Language struct {
 }
 
 var declaredPathModel = sync.OnceValue(func() *model.Model {
-	m, err := model.New(types.All()...)
+	m, err := types.Model()
 	if err != nil {
 		panic("declared content model: " + err.Error())
 	}

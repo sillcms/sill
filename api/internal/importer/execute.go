@@ -28,6 +28,7 @@ import (
 	"gocms/api/internal/gutenberg"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 	termspkg "gocms/api/internal/terms"
@@ -1097,8 +1098,12 @@ func termArchivePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *
 	if err != nil {
 		return false, err
 	}
+	m := content.DeclaredModel()
 	for _, term := range terms {
 		base := redirects.TermPath(term.ref, refs.languages)
+		if base == "" {
+			continue
+		}
 		page, ok := redirects.ArchivePage(base, path)
 		if !ok {
 			continue
@@ -1107,7 +1112,8 @@ func termArchivePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *
 		if err := tx.QueryRow(ctx, `SELECT count(e.id)::bigint
 			FROM entry_terms et
 			JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2 AND e.type = ANY($3)
-			WHERE et.term_id = $1`, term.id, term.ref.Lang, content.DeclaredModel().PageTypeKeys()).Scan(&published); err != nil {
+				AND `+model.TermCounts("$4::text", "e.type", "$5")+`
+			WHERE et.term_id = $1`, term.id, term.ref.Lang, m.PageTypeKeys(), term.ref.Taxonomy, m.TaxonomyTypes()).Scan(&published); err != nil {
 			return false, err
 		}
 		if redirects.ArchivePageExists(page, published) {

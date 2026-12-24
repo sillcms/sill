@@ -64,7 +64,7 @@ func main() {
 	if err != nil {
 		fatal("config", err)
 	}
-	contentModel := mustContentModel(types.All())
+	contentModel := mustContentModel(types.Model())
 	if err := cfg.CheckExportDir(exports.KeyPrefix); err != nil {
 		fatal("export directory", err)
 	}
@@ -495,9 +495,9 @@ func main() {
 	}
 }
 
-// mustContentModel stops the server when a declared type or field is wrong.
-func mustContentModel(declared []model.Type) *model.Model {
-	m, err := model.New(declared...)
+// mustContentModel stops the server when a declared type, field or taxonomy is
+// wrong.
+func mustContentModel(m *model.Model, err error) *model.Model {
 	if err != nil {
 		fatal("content model", err)
 	}

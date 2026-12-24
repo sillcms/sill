@@ -165,7 +165,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			return entry, nil
 		})
 
-	addTool(server, d.Writes, &tools, "list_terms", "List categories and tags. Does not change the public site.", listTermsSchema, readOnly,
+	addTool(server, d.Writes, &tools, "list_terms", "List the terms of the site's taxonomies: categories, tags and any other the site declares. Does not change the public site.", listTermsSchema(d.taxonomyKeys()), readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in listTermsInput) ([]terms.Term, error) {
 			if _, err := requireCapability(req, auth.CapTermsManage); err != nil {
 				return nil, err
@@ -312,7 +312,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			return setEntryStatus(ctx, req, d, in.ID, "draft")
 		})
 
-	addTool(server, d.Writes, &tools, "set_entry_terms", "Replace an entry's categories and tags. Published entries change their public term archives after the publish purge; while the site requires approval, a published entry's change waits in its working draft until the draft is published.", setEntryTermsSchema, destructive,
+	addTool(server, d.Writes, &tools, "set_entry_terms", "Replace an entry's categories, tags and other terms. A term's taxonomy must cover the entry's type. Published entries change their public term archives after the publish purge; while the site requires approval, a published entry's change waits in its working draft until the draft is published.", setEntryTermsSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in setEntryTermsInput) ([]terms.Term, error) {
 			u, err := requireCapability(req, auth.CapEntriesEditOwn)
 			if err != nil {
@@ -570,12 +570,14 @@ var searchEntriesSchema = schema(map[string]any{
 	"limit": map[string]any{"type": "integer", "description": "maximum results to return; clamped to 100, default 20"},
 }, "query")
 
-var listTermsSchema = schema(map[string]any{
-	"taxonomy": map[string]any{"type": "string", "enum": []string{"category", "tag"}, "description": "optional taxonomy filter"},
-	"lang":     stringSchema("optional language filter"),
-	"limit":    map[string]any{"type": "integer", "minimum": 1, "description": "maximum terms to return; values over 100 return 100, default 50"},
-	"offset":   map[string]any{"type": "integer", "minimum": 0, "description": "number of terms to skip"},
-})
+func listTermsSchema(taxonomies []string) map[string]any {
+	return schema(map[string]any{
+		"taxonomy": map[string]any{"type": "string", "enum": taxonomies, "description": "optional taxonomy filter"},
+		"lang":     stringSchema("optional language filter"),
+		"limit":    map[string]any{"type": "integer", "minimum": 1, "description": "maximum terms to return; values over 100 return 100, default 50"},
+		"offset":   map[string]any{"type": "integer", "minimum": 0, "description": "number of terms to skip"},
+	})
+}
 
 var listMediaSchema = schema(map[string]any{
 	"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "maximum media items to return, 1 to 100, default 50"},

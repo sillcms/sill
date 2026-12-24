@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"gocms/api/internal/content"
 )
 
 func TestTermSEOIsLimitedAsStored(t *testing.T) {
@@ -19,7 +21,7 @@ func TestTermSEOIsLimitedAsStored(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := Input{Taxonomy: "tag", Slug: "a", Lang: "en", Name: "A", SEO: json.RawMessage(tc.seo)}
-			err := in.validate()
+			err := in.validate(content.DeclaredModel())
 			var invalid ValidationError
 			if tc.refused && (!errors.As(err, &invalid) || invalid.Field != "seo" || !strings.Contains(invalid.Msg, "64 KiB")) {
 				t.Fatalf("validate = %v, want the seo size refusal", err)

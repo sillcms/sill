@@ -14,7 +14,15 @@ import (
 // with. It holds what can hurt stored entries and nothing else, so a new label
 // or another field order needs no new lock.
 type Lock struct {
-	Types []LockedType `json:"types"`
+	Types      []LockedType     `json:"types"`
+	Taxonomies []LockedTaxonomy `json:"taxonomies,omitempty"`
+}
+
+// LockedTaxonomy is a Taxonomy as the lock carries it.
+type LockedTaxonomy struct {
+	Key    string   `json:"key"`
+	Nested bool     `json:"nested"`
+	Types  []string `json:"types"`
 }
 
 // LockedType is a Type as the lock carries it.
@@ -62,6 +70,10 @@ func (m *Model) lock() Lock {
 		l.Types = append(l.Types, locked)
 	}
 	slices.SortFunc(l.Types, func(a, b LockedType) int { return cmp.Compare(a.Key, b.Key) })
+	for _, t := range m.manifest.Taxonomies {
+		l.Taxonomies = append(l.Taxonomies, LockedTaxonomy{Key: t.Key, Nested: t.Nested, Types: slices.Sorted(slices.Values(t.Types))})
+	}
+	slices.SortFunc(l.Taxonomies, func(a, b LockedTaxonomy) int { return cmp.Compare(a.Key, b.Key) })
 	return l
 }
 
@@ -119,11 +131,12 @@ func ParseLock(raw []byte) (Lock, error) {
 	return l, nil
 }
 
-// Changes names the types and fields that are new since the lock or have other
-// rules, safe changes included. What is gone is in Breaks.
+// Changes names the types, fields and taxonomies that are new since the lock or
+// have other rules, safe changes included. What is gone is in Breaks.
 func (m *Model) Changes(l Lock) []string {
 	var out []string
-	for _, t := range m.lock().Types {
+	current := m.lock()
+	for _, t := range current.Types {
 		i := slices.IndexFunc(l.Types, func(old LockedType) bool { return old.Key == t.Key })
 		if i < 0 {
 			out = append(out, fmt.Sprintf("type %q is new", t.Key))
@@ -140,13 +153,22 @@ func (m *Model) Changes(l Lock) []string {
 			}
 		}
 	}
+	for _, t := range current.Taxonomies {
+		i := slices.IndexFunc(l.Taxonomies, func(old LockedTaxonomy) bool { return old.Key == t.Key })
+		switch {
+		case i < 0:
+			out = append(out, fmt.Sprintf("taxonomy %q is new", t.Key))
+		case !reflect.DeepEqual(l.Taxonomies[i], t):
+			out = append(out, fmt.Sprintf("taxonomy %q has other rules", t.Key))
+		}
+	}
 	return out
 }
 
-// Breaks lists what changed since the lock in a way that entries stored under
-// it may not survive: their values would disappear, change meaning or be
-// refused at the next save. Each line names the type and field and says what
-// to do.
+// Breaks lists what changed since the lock in a way that entries and terms
+// stored under it may not survive: their values would disappear, change meaning
+// or be refused at the next save. Each line names the type and field, or the
+// taxonomy, and says what to do.
 func (m *Model) Breaks(l Lock) []string {
 	var out []string
 	for _, old := range l.Types {
@@ -158,6 +180,27 @@ func (m *Model) Breaks(l Lock) []string {
 		for _, problem := range typeBreaks(old, t) {
 			out = append(out, fmt.Sprintf("type %q: %s", t.Key, problem))
 		}
+	}
+	for _, old := range l.Taxonomies {
+		out = append(out, m.taxonomyBreaks(old)...)
+	}
+	return out
+}
+
+func (m *Model) taxonomyBreaks(old LockedTaxonomy) []string {
+	t, ok := m.Taxonomy(old.Key)
+	if !ok {
+		return []string{fmt.Sprintf("taxonomy %q was removed: its terms are no longer shown and its archives answer 404. "+
+			"The terms stay stored until it is declared again. If it was renamed, keep the key and change the label or URL pattern", old.Key)}
+	}
+	var out []string
+	for _, typ := range old.Types {
+		if !slices.Contains(t.Types, typ) {
+			out = append(out, fmt.Sprintf("taxonomy %q no longer covers type %q: entries of that type stop showing their terms until it is back", t.Key, typ))
+		}
+	}
+	if old.Nested && !t.Nested {
+		out = append(out, fmt.Sprintf("taxonomy %q is no longer nested: the parents of its terms are ignored, and a term's next save clears its parent", t.Key))
 	}
 	return out
 }

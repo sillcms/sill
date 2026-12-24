@@ -2544,7 +2544,7 @@
       "get": {
         "operationId": "getEntryTerms",
         "summary": "List an entry's terms",
-        "description": "While the entry's working draft holds a term set, lists that set instead of the live terms.",
+        "description": "While the entry's working draft holds a term set, lists that set instead of the live terms. Lists only terms whose taxonomy covers the entry's type; the others stay stored and are listed again once it does.",
         "tags": [
           "entries"
         ],
@@ -2600,7 +2600,7 @@
       "put": {
         "operationId": "setEntryTerms",
         "summary": "Replace an entry's terms",
-        "description": "On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone. Needs the same permission as PUT /entries/{id}.",
+        "description": "On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone. A term whose taxonomy does not cover the entry's type is a 422 on term_ids and nothing is saved. Stored terms the read does not list are kept. Needs the same permission as PUT /entries/{id}.",
         "tags": [
           "entries"
         ],
@@ -9236,8 +9236,8 @@
     "/api/v1/admin/terms": {
       "get": {
         "operationId": "listTerms",
-        "summary": "List categories and tags",
-        "description": "Ordered by taxonomy, language, position and name. total counts every term that matches the filters.",
+        "summary": "List terms",
+        "description": "Ordered by taxonomy, language, position and name. total counts every term that matches the filters. A taxonomy that is not declared is a 422.",
         "tags": [
           "terms"
         ],
@@ -9318,7 +9318,8 @@
       },
       "post": {
         "operationId": "createTerm",
-        "summary": "Create a category or tag",
+        "summary": "Create a term",
+        "description": "taxonomy is category, tag or a declared taxonomy; any other is a 422.",
         "tags": [
           "terms"
         ],
@@ -9421,7 +9422,7 @@
       "post": {
         "operationId": "bulkDeleteTerms",
         "summary": "Delete several terms",
-        "description": "Deletes every listed term or, when an id is unknown, none. Each deleted term's archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.",
+        "description": "Deletes every listed term or, when an id is unknown, none. Each deleted term's archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language, or for a declared taxonomy to the list page of the first of its types that has one, else to the language's homepage; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped. A term without an archive leaves no redirect.",
         "tags": [
           "terms"
         ],
@@ -9590,7 +9591,7 @@
         "tags": [
           "terms"
         ],
-        "description": "Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.",
+        "description": "Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged, the taxonomy has no archives or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -9662,7 +9663,7 @@
       "delete": {
         "operationId": "deleteTerm",
         "summary": "Delete a term",
-        "description": "Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.",
+        "description": "Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language, or for a declared taxonomy to the list page of the first of its types that has one, else to the language's homepage; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped. A term without an archive leaves no redirect.",
         "tags": [
           "terms"
         ],
@@ -9703,7 +9704,7 @@
         "tags": [
           "terms"
         ],
-        "description": "Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Entries that are scheduled are moved too, and the change to their terms ends their approval. Both terms must use the same taxonomy and language.",
+        "description": "Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term; without an archive no redirect is recorded and `redirect` is null. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Entries that are scheduled are moved too, and the change to their terms ends their approval. Both terms must use the same taxonomy and language.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -14340,7 +14341,7 @@
       "get": {
         "operationId": "getContentModel",
         "summary": "Read the content model",
-        "description": "The content types and custom fields declared in the server's Go code. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.",
+        "description": "The content types, custom fields and taxonomies declared in the server's Go code. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.",
         "tags": [
           "entries"
         ],
@@ -15528,10 +15529,7 @@
         "in": "query",
         "schema": {
           "type": "string",
-          "enum": [
-            "category",
-            "tag"
-          ]
+          "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
         }
       },
       "TypePath": {
@@ -15568,10 +15566,7 @@
         "required": true,
         "schema": {
           "type": "string",
-          "enum": [
-            "category",
-            "tag"
-          ]
+          "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
         }
       },
       "LocationPath": {
@@ -15723,13 +15718,64 @@
         "properties": {
           "model_hash": {
             "type": "string",
-            "description": "SHA-256 of the types in hex; changes with any change to them."
+            "description": "SHA-256 of the types, and of the taxonomies when there are any, in hex; changes with any change to them."
           },
           "types": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ContentType"
             }
+          },
+          "taxonomies": {
+            "type": "array",
+            "description": "The declared taxonomies, empty when there are none. Category and tag, which every site has, are not listed. Every answer has the list, but model_hash stays the same without a taxonomy, so a copy cached before the list existed can lack it: read that as empty.",
+            "items": {
+              "$ref": "#/components/schemas/ContentTaxonomy"
+            }
+          }
+        }
+      },
+      "ContentTaxonomy": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "singular",
+          "plural",
+          "nested",
+          "types",
+          "url_pattern"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Value of a term's taxonomy.",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "label": {
+            "type": "string",
+            "description": "Name in navigation, such as Topics."
+          },
+          "singular": {
+            "type": "string"
+          },
+          "plural": {
+            "type": "string"
+          },
+          "nested": {
+            "type": "boolean",
+            "description": "Whether a term can have a parent."
+          },
+          "types": {
+            "type": "array",
+            "description": "Keys of the content types whose entries can have its terms.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "url_pattern": {
+            "type": "string",
+            "description": "Path of a term's archive without the language prefix, such as /topics/{slug}; empty when terms have no archive."
           }
         }
       },
@@ -18845,10 +18891,7 @@
           },
           "taxonomy": {
             "type": "string",
-            "enum": [
-              "category",
-              "tag"
-            ]
+            "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
           },
           "slug": {
             "type": "string"
@@ -18889,10 +18932,7 @@
           },
           "taxonomy": {
             "type": "string",
-            "enum": [
-              "category",
-              "tag"
-            ]
+            "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
           },
           "lang": {
             "type": "string"
@@ -19011,7 +19051,7 @@
               "entry_count": {
                 "type": "integer",
                 "format": "int64",
-                "description": "Entries in the term's language that are not in the trash"
+                "description": "Entries in the term's language that are not in the trash and whose type its taxonomy covers"
               },
               "languages": {
                 "type": "array",
@@ -19055,10 +19095,7 @@
         "properties": {
           "taxonomy": {
             "type": "string",
-            "enum": [
-              "category",
-              "tag"
-            ]
+            "description": "Key of a taxonomy: category, tag, or one the site declares (see content-model)."
           },
           "lang": {
             "type": "string"
@@ -19078,7 +19115,8 @@
           },
           "parent_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "Another term of the same taxonomy and language. A 422 in a declared taxonomy that is not nested."
           },
           "seo": {
             "$ref": "#/components/schemas/TermSeo"

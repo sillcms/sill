@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/model"
 )
 
 // ListEntriesKeyset returns one page of published entries with pages assigned
@@ -22,11 +23,11 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit i
 		FROM entries e
 		WHERE e.status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et
 			JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
-			WHERE et.entry_id = e.id AND et.term_id = $1)
+			WHERE et.entry_id = e.id AND et.term_id = $1 AND `+model.TermCounts("t.taxonomy", "e.type", "$6")+`)
 		AND e.type = ANY($5::text[])
 		AND ($2::timestamptz IS NULL OR (e.published_at, e.id) < ($2::timestamptz, $3::uuid))
 		ORDER BY e.published_at DESC, e.id DESC
-		LIMIT $4`, termID, publishedAt, id, limit+1, s.model.PageTypeKeys()))
+		LIMIT $4`, termID, publishedAt, id, limit+1, s.model.PageTypeKeys(), s.model.TaxonomyTypes()))
 	if err != nil {
 		return nil, false, err
 	}
@@ -46,6 +47,9 @@ type PublicCursor struct {
 
 // HasPublicCursor reports whether cursor is the position of a term.
 func (s *Store) HasPublicCursor(ctx context.Context, cursor PublicCursor) (bool, error) {
+	if _, declared := s.model.Taxonomy(cursor.Taxonomy); !declared {
+		return false, nil
+	}
 	var ok bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM terms WHERE id = $1 AND taxonomy = $2 AND name = $3)`,
 		cursor.ID, cursor.Taxonomy, cursor.Name).Scan(&ok)
@@ -56,7 +60,7 @@ func (s *Store) HasPublicCursor(ctx context.Context, cursor PublicCursor) (bool,
 // published entries with pages, ordered by taxonomy, name and id, and whether
 // another page follows it.
 func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, limit int, cursor *PublicCursor) ([]CountedTerm, bool, error) {
-	if err := validateTaxonomyFilter(taxonomy); err != nil {
+	if err := s.validateTaxonomyFilter(taxonomy); err != nil {
 		return nil, false, err
 	}
 	limit, _ = normalizePagination(limit, 0)
@@ -71,12 +75,13 @@ func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, lim
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
 		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
-			AND e.type = ANY($7::text[])
-		WHERE t.lang = $1 AND ($2 = '' OR t.taxonomy = $2)
+			AND e.type = ANY($7::text[]) AND `+model.TermCounts("t.taxonomy", "e.type", "$8")+`
+		WHERE t.lang = $1 AND ($2 = '' OR t.taxonomy = $2) AND t.taxonomy = ANY($9)
 		AND ($3::text IS NULL OR (t.taxonomy, t.name, t.id) > ($3::text, $4::text, $5::uuid))
 		GROUP BY t.id
 		ORDER BY t.taxonomy, t.name, t.id
-		LIMIT $6`, lang, taxonomy, taxonomyAfter, nameAfter, idAfter, limit+1, s.model.PageTypeKeys())
+		LIMIT $6`, lang, taxonomy, taxonomyAfter, nameAfter, idAfter, limit+1, s.model.PageTypeKeys(),
+		s.model.TaxonomyTypes(), s.TaxonomyKeys())
 	if err != nil {
 		return nil, false, err
 	}
@@ -87,6 +92,9 @@ func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, lim
 		if err := rows.Scan(&term.ID, &term.Taxonomy, &term.Lang, &term.Slug, &term.Name, &term.Description,
 			&term.SEO, &term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count); err != nil {
 			return nil, false, err
+		}
+		if !s.nested(term.Taxonomy) {
+			term.ParentID = nil
 		}
 		out = append(out, term)
 	}
@@ -110,8 +118,8 @@ func (s *Store) SummariesForEntries(ctx context.Context, entryIDs []uuid.UUID) (
 		FROM terms t
 		JOIN entry_terms et ON et.term_id = t.id
 		JOIN entries e ON e.id = et.entry_id AND e.lang = t.lang
-		WHERE et.entry_id = ANY($1::uuid[])
-		ORDER BY t.taxonomy, t.name`, entryIDs)
+		WHERE et.entry_id = ANY($1::uuid[]) AND `+model.TermCounts("t.taxonomy", "e.type", "$2")+`
+		ORDER BY t.taxonomy, t.name`, entryIDs, s.model.TaxonomyTypes())
 	if err != nil {
 		return nil, err
 	}
@@ -147,10 +155,10 @@ func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, err
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
 		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
-			AND e.type = ANY($4::text[])
+			AND e.type = ANY($4::text[]) AND `+model.TermCounts("t.taxonomy", "e.type", "$5")+`
 		WHERE t.translation_group = $1 AND t.taxonomy = $2 AND t.id <> $3
 		GROUP BY t.id
-		ORDER BY t.lang`, term.TranslationGroup, term.Taxonomy, term.ID, s.model.PageTypeKeys())
+		ORDER BY t.lang`, term.TranslationGroup, term.Taxonomy, term.ID, s.model.PageTypeKeys(), s.model.TaxonomyTypes())
 	if err != nil {
 		return nil, err
 	}

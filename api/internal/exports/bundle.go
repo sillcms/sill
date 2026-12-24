@@ -21,6 +21,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/media"
+	"gocms/api/internal/model"
 )
 
 // Manifest is manifest.json, the last file in an export zip. It lists every
@@ -445,16 +446,23 @@ func (w *Worker) wxrAuthors(ctx context.Context, f Filters) ([]wxrAuthor, error)
 }
 
 // wxrTerms returns the terms the exported entries carry and all their
-// parents, so a child never loses its place in the tree.
+// parents, so a child never loses its place in the tree. A taxonomy that is not
+// nested has no parents, whatever is stored.
 func (w *Worker) wxrTerms(ctx context.Context, f Filters) ([]wxrTerm, error) {
-	rows, err := w.pool.Query(ctx, `WITH RECURSIVE used AS (
-			SELECT id, parent_id FROM terms WHERE id IN (SELECT term_id FROM entry_terms
-				WHERE entry_id IN (SELECT id FROM entries WHERE `+matchSQL+`))
+	m := w.content.Model()
+	rows, err := w.pool.Query(ctx, `WITH RECURSIVE shown AS (
+			SELECT id, CASE WHEN taxonomy = ANY($5) THEN parent_id END AS parent_id, taxonomy, slug, name, description FROM terms
+		), used AS (
+			SELECT id, parent_id FROM shown WHERE id IN (SELECT et.term_id FROM entry_terms et
+				JOIN terms t ON t.id = et.term_id
+				JOIN (SELECT id, type FROM entries WHERE `+matchSQL+`) e ON e.id = et.entry_id
+				WHERE `+model.TermCounts("t.taxonomy", "e.type", "$4")+`)
 			UNION
-			SELECT t.id, t.parent_id FROM terms t JOIN used u ON t.id = u.parent_id
+			SELECT t.id, t.parent_id FROM shown t JOIN used u ON t.id = u.parent_id
 		)
-		SELECT id, parent_id, taxonomy, slug, name, description FROM terms
-		WHERE id IN (SELECT id FROM used) ORDER BY taxonomy, slug, id`, f.IncludeDrafts, f.Types, f.Langs)
+		SELECT id, parent_id, taxonomy, slug, name, description FROM shown
+		WHERE id IN (SELECT id FROM used) ORDER BY taxonomy, slug, id`,
+		f.IncludeDrafts, f.Types, f.Langs, m.TaxonomyTypes(), m.NestedTaxonomyKeys())
 	if err != nil {
 		return nil, err
 	}
@@ -464,8 +472,9 @@ func (w *Worker) wxrTerms(ctx context.Context, f Filters) ([]wxrTerm, error) {
 // entryTerms returns the terms of each entry in ids.
 func (w *Worker) entryTerms(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]wxrTerm, error) {
 	rows, err := w.pool.Query(ctx, `SELECT et.entry_id, t.id, t.parent_id, t.taxonomy, t.slug, t.name, t.description
-		FROM entry_terms et JOIN terms t ON t.id = et.term_id
-		WHERE et.entry_id = ANY($1) ORDER BY t.taxonomy, t.slug`, ids)
+		FROM entry_terms et JOIN terms t ON t.id = et.term_id JOIN entries e ON e.id = et.entry_id
+		WHERE et.entry_id = ANY($1) AND `+model.TermCounts("t.taxonomy", "e.type", "$2")+`
+		ORDER BY t.taxonomy, t.slug`, ids, w.content.Model().TaxonomyTypes())
 	if err != nil {
 		return nil, err
 	}

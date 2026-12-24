@@ -783,12 +783,12 @@ export interface paths {
         };
         /**
          * List an entry's terms
-         * @description While the entry's working draft holds a term set, lists that set instead of the live terms.
+         * @description While the entry's working draft holds a term set, lists that set instead of the live terms. Lists only terms whose taxonomy covers the entry's type; the others stay stored and are listed again once it does.
          */
         get: operations["getEntryTerms"];
         /**
          * Replace an entry's terms
-         * @description On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone. Needs the same permission as PUT /entries/{id}.
+         * @description On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone. A term whose taxonomy does not cover the entry's type is a 422 on term_ids and nothing is saved. Stored terms the read does not list are kept. Needs the same permission as PUT /entries/{id}.
          */
         put: operations["setEntryTerms"];
         post?: never;
@@ -2474,12 +2474,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List categories and tags
-         * @description Ordered by taxonomy, language, position and name. total counts every term that matches the filters.
+         * List terms
+         * @description Ordered by taxonomy, language, position and name. total counts every term that matches the filters. A taxonomy that is not declared is a 422.
          */
         get: operations["listTerms"];
         put?: never;
-        /** Create a category or tag */
+        /**
+         * Create a term
+         * @description taxonomy is category, tag or a declared taxonomy; any other is a 422.
+         */
         post: operations["createTerm"];
         delete?: never;
         options?: never;
@@ -2518,7 +2521,7 @@ export interface paths {
         put?: never;
         /**
          * Delete several terms
-         * @description Deletes every listed term or, when an id is unknown, none. Each deleted term's archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.
+         * @description Deletes every listed term or, when an id is unknown, none. Each deleted term's archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language, or for a declared taxonomy to the list page of the first of its types that has one, else to the language's homepage; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped. A term without an archive leaves no redirect.
          */
         post: operations["bulkDeleteTerms"];
         delete?: never;
@@ -2558,13 +2561,13 @@ export interface paths {
         get: operations["getTerm"];
         /**
          * Update a term
-         * @description Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.
+         * @description Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged, the taxonomy has no archives or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.
          */
         put: operations["updateTerm"];
         post?: never;
         /**
          * Delete a term
-         * @description Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.
+         * @description Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language, or for a declared taxonomy to the list page of the first of its types that has one, else to the language's homepage; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped. A term without an archive leaves no redirect.
          */
         delete: operations["deleteTerm"];
         options?: never;
@@ -2583,7 +2586,7 @@ export interface paths {
         put?: never;
         /**
          * Merge a term into another
-         * @description Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Entries that are scheduled are moved too, and the change to their terms ends their approval. Both terms must use the same taxonomy and language.
+         * @description Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term; without an archive no redirect is recorded and `redirect` is null. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Entries that are scheduled are moved too, and the change to their terms ends their approval. Both terms must use the same taxonomy and language.
          */
         post: operations["mergeTerm"];
         delete?: never;
@@ -3837,7 +3840,7 @@ export interface paths {
         };
         /**
          * Read the content model
-         * @description The content types and custom fields declared in the server's Go code. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.
+         * @description The content types, custom fields and taxonomies declared in the server's Go code. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.
          */
         get: operations["getContentModel"];
         put?: never;
@@ -4127,9 +4130,25 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         ContentModel: {
-            /** @description SHA-256 of the types in hex; changes with any change to them. */
+            /** @description SHA-256 of the types, and of the taxonomies when there are any, in hex; changes with any change to them. */
             model_hash: string;
             types: components["schemas"]["ContentType"][];
+            /** @description The declared taxonomies, empty when there are none. Category and tag, which every site has, are not listed. Every answer has the list, but model_hash stays the same without a taxonomy, so a copy cached before the list existed can lack it: read that as empty. */
+            taxonomies?: components["schemas"]["ContentTaxonomy"][];
+        };
+        ContentTaxonomy: {
+            /** @description Value of a term's taxonomy. */
+            key: string;
+            /** @description Name in navigation, such as Topics. */
+            label: string;
+            singular: string;
+            plural: string;
+            /** @description Whether a term can have a parent. */
+            nested: boolean;
+            /** @description Keys of the content types whose entries can have its terms. */
+            types: string[];
+            /** @description Path of a term's archive without the language prefix, such as /topics/{slug}; empty when terms have no archive. */
+            url_pattern: string;
         };
         ContentType: {
             /** @description Value of an entry's type. */
@@ -5295,8 +5314,8 @@ export interface components {
         TermSummary: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            taxonomy: "category" | "tag";
+            /** @description Key of a taxonomy: category, tag, or one the site declares (see content-model). */
+            taxonomy: string;
             slug: string;
             name: string;
         };
@@ -5310,8 +5329,8 @@ export interface components {
         Term: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            taxonomy: "category" | "tag";
+            /** @description Key of a taxonomy: category, tag, or one the site declares (see content-model). */
+            taxonomy: string;
             lang: string;
             slug: string;
             name: string;
@@ -5344,7 +5363,7 @@ export interface components {
             position: number;
             /**
              * Format: int64
-             * @description Entries in the term's language that are not in the trash
+             * @description Entries in the term's language that are not in the trash and whose type its taxonomy covers
              */
             entry_count: number;
             /** @description Languages of the term's translation group, its own included */
@@ -5355,15 +5374,18 @@ export interface components {
             term_ids: string[];
         };
         TermInput: {
-            /** @enum {string} */
-            taxonomy: "category" | "tag";
+            /** @description Key of a taxonomy: category, tag, or one the site declares (see content-model). */
+            taxonomy: string;
             lang: string;
             slug: string;
             name: string;
             description?: string;
             /** Format: uuid */
             translation_group?: string;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Another term of the same taxonomy and language. A 422 in a declared taxonomy that is not nested.
+             */
             parent_id?: string;
             seo?: components["schemas"]["TermSeo"];
         };
@@ -7034,11 +7056,11 @@ export interface components {
         Cursor: string;
         LangQuery: string;
         TypeQuery: string;
-        TaxonomyQuery: "category" | "tag";
+        TaxonomyQuery: string;
         TypePath: "post" | "page";
         LangPath: string;
         SlugPath: string;
-        TaxonomyPath: "category" | "tag";
+        TaxonomyPath: string;
         LocationPath: string;
         /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body or from another credential returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
         IdempotencyKey: string;

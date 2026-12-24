@@ -59,6 +59,20 @@ func TestModelLockAndCheck(t *testing.T) {
 	}
 }
 
+func TestModelCheckNamesARemovedTaxonomy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model.lock.json")
+	var stdout, stderr bytes.Buffer
+	if err := writeLock(testdb.TaxonomyModel(t, testdb.Topic), path, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLock(testdb.TaxonomyModel(t, testdb.Topic), path, &stdout, &stderr); err != nil {
+		t.Errorf("check of the same model: %v", err)
+	}
+	if err := checkLock(testdb.TaxonomyModel(t), path, &stdout, &stderr); err == nil || !strings.Contains(stderr.String(), `taxonomy "topic" was removed`) {
+		t.Errorf("check without the taxonomy = %v, %q, want an error that names it", err, stderr.String())
+	}
+}
+
 func TestModelCommands(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "model.lock.json")
 	var stdout, stderr bytes.Buffer

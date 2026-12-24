@@ -239,7 +239,9 @@ export async function searchEntries(lang: string, query: string, limit = 20, fet
 
 const termPageSize = 100;
 
-// Every term in every language, with its published-entry count.
+// Every category and tag in every language, with its published-entry count. The
+// API also lists the terms of declared taxonomies, whose archives this site has
+// no pages for, so a link to one would lead nowhere.
 export async function terms(): Promise<Term[]> {
   const langs = await languages();
   const lists = await Promise.all(
@@ -250,7 +252,7 @@ export async function terms(): Promise<Term[]> {
         const page = await get<{ data: Term[]; next_cursor: string | null }>(
           `/terms?lang=${esc(language.code)}&limit=${termPageSize}${cursor ? `&cursor=${esc(cursor)}` : ""}`,
         );
-        out.push(...page.data);
+        out.push(...page.data.filter((term) => term.taxonomy === "category" || term.taxonomy === "tag"));
         cursor = page.next_cursor ?? undefined;
       } while (cursor);
       return out;

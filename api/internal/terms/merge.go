@@ -11,6 +11,7 @@ import (
 
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -20,8 +21,10 @@ type Redirect struct {
 	Target     string `json:"target"`
 }
 
-// MergeResult reports what Merge changed. Redirect is nil when no redirect was
-// recorded, because another redirect already owns the merged term's address.
+// MergeResult reports what Merge changed. EntriesMoved leaves out entries whose
+// type the taxonomy does not cover, though their stored assignment moves too.
+// Redirect is nil when no redirect was recorded, because the taxonomy has no
+// archives or another redirect already owns the merged term's address.
 type MergeResult struct {
 	Term         Term      `json:"term"`
 	EntriesMoved int64     `json:"entries_moved"`
@@ -46,8 +49,8 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 		if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return MergeResult{}, err
 		}
-		locked, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
-			WHERE id = ANY($1) ORDER BY id FOR UPDATE`, []uuid.UUID{id, intoID}))
+		locked, err := s.collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
+			WHERE id = ANY($1) AND taxonomy = ANY($2) ORDER BY id FOR UPDATE`, []uuid.UUID{id, intoID}, s.TaxonomyKeys()))
 		if err != nil {
 			return MergeResult{}, err
 		}
@@ -88,7 +91,7 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			return MergeResult{}, err
 		}
 		// Runs before the entries move, while the merged term's page count is known.
-		redirect, err := recordMoveTx(ctx, tx, intoID, *merged, *kept, manageRedirects)
+		redirect, err := s.recordMoveTx(ctx, tx, intoID, *merged, *kept, manageRedirects)
 		if err != nil {
 			return MergeResult{}, err
 		}
@@ -108,7 +111,8 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			), bumped AS (
 				UPDATE entries SET terms_version = terms_version + 1
 				WHERE id IN (SELECT entry_id FROM moved UNION SELECT entry_id FROM draft_moved)
-			) SELECT count(*) FROM moved`, id, intoID).Scan(&moved); err != nil {
+			) SELECT count(*) FROM moved JOIN entries e ON e.id = moved.entry_id
+				WHERE `+model.TermCounts("$3::text", "e.type", "$4"), id, intoID, kept.Taxonomy, s.model.TaxonomyTypes()).Scan(&moved); err != nil {
 			return MergeResult{}, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE terms SET translation_group = $1, updated_at = now()
@@ -131,7 +135,7 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			deploy.ChangeFor(ctx, fmt.Sprintf("Merged term '%s' into '%s'", merged.Name, kept.Name))); err != nil {
 			return MergeResult{}, fmt.Errorf("queue publish: %w", err)
 		}
-		after, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, intoID))
+		after, err := s.scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, intoID))
 		if err != nil {
 			return MergeResult{}, err
 		}
@@ -151,19 +155,22 @@ func lockTaggedEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error 
 // recordMoveTx records redirects from from's archive address to to's, owned by
 // owner: one for the first page, one for its page/1/ alias, and one for each
 // later page from's published entries fill now. It returns the first-page redirect, or nil when none was
-// recorded. The target has at least as many pages: a rename keeps the entries
-// and a merge adds them to the kept term.
-func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term, manageRedirects bool) (*Redirect, error) {
+// recorded, as when either term has no archive. The target has at least as many
+// pages: a rename keeps the entries and a merge adds them to the kept term.
+func (s *Store) recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term, manageRedirects bool) (*Redirect, error) {
 	langs, err := redirects.AllLanguages(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	pages, err := archivePagesTx(ctx, tx, from)
+	source := redirects.TermPathForModel(redirects.TermRef{Taxonomy: from.Taxonomy, Slug: from.Slug, Lang: from.Lang}, langs, s.model)
+	target := redirects.TermPathForModel(redirects.TermRef{Taxonomy: to.Taxonomy, Slug: to.Slug, Lang: to.Lang}, langs, s.model)
+	if source == "" || target == "" {
+		return nil, nil
+	}
+	pages, err := s.archivePagesTx(ctx, tx, from)
 	if err != nil {
 		return nil, err
 	}
-	source := redirects.TermPath(redirects.TermRef{Taxonomy: from.Taxonomy, Slug: from.Slug, Lang: from.Lang}, langs)
-	target := redirects.TermPath(redirects.TermRef{Taxonomy: to.Taxonomy, Slug: to.Slug, Lang: to.Lang}, langs)
 	recorded, err := redirects.RecordTermMoveTx(ctx, tx, owner, source, target, manageRedirects)
 	if err != nil {
 		return nil, fmt.Errorf("record term redirect: %w", err)
@@ -185,12 +192,13 @@ func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term
 }
 
 // archivePagesTx returns how many pages term's archive has now.
-func archivePagesTx(ctx context.Context, tx pgx.Tx, term Term) (int64, error) {
+func (s *Store) archivePagesTx(ctx context.Context, tx pgx.Tx, term Term) (int64, error) {
 	var published int64
 	if err := tx.QueryRow(ctx, `SELECT count(e.id)::bigint
 		FROM entry_terms et
 		JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2
-		WHERE et.term_id = $1`, term.ID, term.Lang).Scan(&published); err != nil {
+			AND `+model.TermCounts("$3::text", "e.type", "$4")+`
+		WHERE et.term_id = $1`, term.ID, term.Lang, term.Taxonomy, s.model.TaxonomyTypes()).Scan(&published); err != nil {
 		return 0, err
 	}
 	return (published + redirects.ArchivePageSize - 1) / redirects.ArchivePageSize, nil
