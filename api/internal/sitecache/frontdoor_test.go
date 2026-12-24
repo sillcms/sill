@@ -918,7 +918,8 @@ func TestImageEndpointHasOneSpelling(t *testing.T) {
 	})
 	app := newImageTestDoor(t, origin, nil)
 	const query = "?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png&w=1919&f=avif&q=100"
-	for _, path := range []string{"/%255Fimage/", "/%25255Fimage/", "/%255fimage/", "/_image", "/_image//", "/%5Fimage"} {
+	for _, path := range []string{"/%255Fimage/", "/%25255Fimage/", "/%255fimage/", "/_image", "/_image//", "/%5Fimage",
+		"//_image/", "///_image/", "/a/..//_image/", "/%2F_image/", "/%2e%2e//_image/", "/%5C_image/", "//%5Fimage/"} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			if status, _, _ := request(t, app, method, path+query, nil); status != http.StatusNotFound {
 				t.Errorf("%s %s = %d, want 404", method, path, status)

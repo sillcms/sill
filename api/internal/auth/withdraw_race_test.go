@@ -91,3 +91,29 @@ func TestWithdrawnAccessDoesNotComeBack(t *testing.T) {
 		})
 	}
 }
+
+func TestWithdrawingAnAppThatHasOnlyACode(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := auth.NewStore(pool)
+	clientID, redirectURI := "code-only-"+uuid.NewString(), "https://agent.example/callback"
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'Code only', $2)`, clientID, []string{redirectURI}); err != nil {
+		t.Fatal(err)
+	}
+	user := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
+	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+	digest := sha256.Sum256([]byte(verifier))
+	code, err := store.CreateAuthorizationCode(ctx, user, uuid.Nil, clientID, redirectURI, []string{string(auth.CapEntriesRead)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevokeOAuthGrant(ctx, user.ID, clientID); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	if _, err := store.ExchangeAuthorizationCode(ctx, code, clientID, redirectURI, verifier); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Errorf("code from before the withdrawal: %v, want ErrInvalidToken", err)
+	}
+	if err := store.RevokeOAuthGrant(ctx, user.ID, clientID); !errors.Is(err, auth.ErrNotFound) {
+		t.Errorf("withdrawing it again: %v, want ErrNotFound", err)
+	}
+}

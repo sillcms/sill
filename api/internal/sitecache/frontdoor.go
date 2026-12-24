@@ -650,7 +650,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		}
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound, missing)
 	}
-	if otherImagePath(string(c.Request().URI().PathOriginal())) {
+	if otherImagePath(string(c.Request().URI().PathOriginal()), c.Path()) {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 	}
@@ -779,11 +779,13 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
-// otherImagePath reports a raw path the renderer could route to its image
+// otherImagePath reports a raw path, which the front door reads as path, that
+// the renderer could route to its image
 // endpoint although the front door does not see /_image/: Astro decodes a
 // path until it stops changing, so an escaped percent sign can hide the name.
-// Site paths never need one.
-func otherImagePath(raw string) bool {
+// Site paths never need one. Astro also reads repeated slashes as one, and a
+// backslash as a slash.
+func otherImagePath(raw, path string) bool {
 	if strings.Contains(raw, "%25") {
 		return true
 	}
@@ -795,7 +797,11 @@ func otherImagePath(raw string) bool {
 		}
 		decoded = next
 	}
-	return strings.HasPrefix(decoded, "/_image") && decoded != "/_image/"
+	if strings.HasPrefix(decoded, "/_image") && decoded != "/_image/" {
+		return true
+	}
+	clean := pathpkg.Clean("/" + strings.ReplaceAll(decoded, `\`, "/"))
+	return strings.HasPrefix(clean, "/_image") && path != "/_image/"
 }
 
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
