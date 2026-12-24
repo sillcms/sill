@@ -156,13 +156,16 @@ func (s *Store) dropUnrecorded(ctx context.Context, id uuid.UUID, key string, ca
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoverTimeout)
 	defer cancel()
 	reason := reasonFor(cause, "backup failed")
-	if _, err := s.pool.Exec(ctx, `UPDATE backups SET status = 'failed', error = $2, finished_at = now()
-		WHERE id = $1 AND status = 'running'`, id, reason); err != nil {
+	tag, err := s.pool.Exec(ctx, `UPDATE backups SET status = 'failed', error = $2, finished_at = now()
+		WHERE id = $1 AND status = 'running'`, id, reason)
+	if err != nil {
 		return fmt.Errorf("record backup failure: %w (after %w)", err, cause)
 	}
-	var status string
-	if err := s.pool.QueryRow(ctx, `SELECT status FROM backups WHERE id = $1`, id).Scan(&status); err != nil {
-		return fmt.Errorf("check backup: %w (after %w)", err, cause)
+	status := "failed"
+	if tag.RowsAffected() == 0 {
+		if err := s.pool.QueryRow(ctx, `SELECT status FROM backups WHERE id = $1`, id).Scan(&status); err != nil {
+			return fmt.Errorf("check backup: %w (after %w)", err, cause)
+		}
 	}
 	notifyBackup(ctx, s.pool, id, status)
 	if status == "succeeded" {

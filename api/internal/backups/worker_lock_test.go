@@ -2,6 +2,7 @@ package backups
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -178,9 +179,12 @@ func TestBackupWithoutItsLockKeepsRecoverysStatus(t *testing.T) {
 			if err != nil || b.Status != "failed" || b.Error != "the backup stopped before it finished" {
 				t.Errorf("backup = %q, %q, err %v; want what recovery wrote", b.Status, b.Error, err)
 			}
-			if f, err := files.Open(t.Context(), "backups/"+id.String()+".dump"); err == nil {
+			f, err := files.Open(t.Context(), "backups/"+id.String()+".dump")
+			if err == nil {
 				_ = f.Close()
-				t.Error("the failed backup left a file that no row names")
+			}
+			if !errors.Is(err, storage.ErrNotFound) {
+				t.Errorf("open the failed backup's file: %v, want not found", err)
 			}
 		})
 	}
@@ -249,9 +253,12 @@ func TestBackupThatIsNotRecordedLeavesNoFile(t *testing.T) {
 			if err != nil || b.Status != "failed" || b.Error != tc.reason {
 				t.Errorf("backup = %q, %q, err %v; want failed, %q", b.Status, b.Error, err, tc.reason)
 			}
-			if f, err := files.Open(t.Context(), "backups/"+id.String()+".dump"); err == nil {
+			f, err := files.Open(t.Context(), "backups/"+id.String()+".dump")
+			if err == nil {
 				_ = f.Close()
-				t.Error("the failed backup left a file that no row names")
+			}
+			if !errors.Is(err, storage.ErrNotFound) {
+				t.Errorf("open the failed backup's file: %v, want not found", err)
 			}
 		})
 	}
