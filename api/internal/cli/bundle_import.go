@@ -42,7 +42,9 @@ type plannedMedia struct {
 
 func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool *pgxpool.Pool, contentStore *content.Store, mediaStore *media.Store, driver storage.Driver, stdout, stderr io.Writer) error {
 	// The lock covers the plan, the storage writes and their cleanup, so that no
-	// other import relies on or writes a file this one may still delete.
+	// other import relies on or writes a file this one may still delete. All the
+	// import's queries run on the lock's session: a pool of one connection has no
+	// second one to give, and an import that lost its lock cannot commit.
 	lock, err := pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -55,10 +57,10 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 	if !locked {
 		return errBundleImportRunning
 	}
-	if err := checkBundleLanguages(ctx, pool, verified); err != nil {
+	if err := checkBundleLanguages(ctx, lock, verified); err != nil {
 		return err
 	}
-	plan, err := planBundleMedia(ctx, mediaStore, driver, verified.media)
+	plan, err := planBundleMedia(ctx, lock, mediaStore, driver, verified.media)
 	if err != nil {
 		return err
 	}
@@ -79,7 +81,7 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 			}
 		}
 	}
-	missing, err := entriesMissingFromTarget(ctx, pool, contentStore, entries, created)
+	missing, err := entriesMissingFromTarget(ctx, lock, contentStore, entries, created)
 	if err != nil {
 		return err
 	}
@@ -104,6 +106,11 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 			cleanup()
 			return err
 		}
+		// Another import may own the key once the lock is gone.
+		if err := lock.Ping(ctx); err != nil {
+			cleanup()
+			return fmt.Errorf("lost the bundle import lock: %w", err)
+		}
 		// A write that failed can still have stored the file.
 		written = append(written, planned.targetKey)
 		if err := driver.Put(ctx, planned.targetKey, bytes.NewReader(upload.Data), upload.Size, upload.MIME); err != nil {
@@ -114,7 +121,7 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 
 	var dropped []string
 	committing := false
-	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, lock, func(tx pgx.Tx) error {
 		if len(creates) != 0 {
 			if err := mediaStore.ImportRowsTx(ctx, tx, creates); err != nil {
 				return fmt.Errorf("import media: %w", err)
@@ -144,10 +151,10 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 	return writef(stdout, "imported %d entries and %d media files\n", len(missing), len(creates))
 }
 
-func checkBundleLanguages(ctx context.Context, pool *pgxpool.Pool, verified *verifiedBundle) error {
+func checkBundleLanguages(ctx context.Context, conn *pgxpool.Conn, verified *verifiedBundle) error {
 	langs := map[string]bool{}
 	defaultLang := ""
-	rows, err := pool.Query(ctx, `SELECT code, is_default FROM languages`)
+	rows, err := conn.Query(ctx, `SELECT code, is_default FROM languages`)
 	if err != nil {
 		return err
 	}
@@ -193,14 +200,19 @@ func checkBundleLanguages(ctx context.Context, pool *pgxpool.Pool, verified *ver
 	return nil
 }
 
-func planBundleMedia(ctx context.Context, store *media.Store, driver storage.Driver, files []verifiedMedia) ([]plannedMedia, error) {
+func planBundleMedia(ctx context.Context, conn *pgxpool.Conn, store *media.Store, driver storage.Driver, files []verifiedMedia) ([]plannedMedia, error) {
 	ids := []uuid.UUID{}
 	keys := []string{}
 	for _, file := range files {
 		ids = append(ids, file.item.ID)
 		keys = append(keys, file.item.StorageKey)
 	}
-	byID, byKey, err := store.ImportCandidates(ctx, ids, keys)
+	var byID map[uuid.UUID]media.ExistingImportFile
+	var byKey map[string]media.ExistingImportFile
+	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) (err error) {
+		byID, byKey, err = store.ImportCandidatesTx(ctx, tx, ids, keys)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("check target media: %w", err)
 	}
@@ -360,7 +372,8 @@ func rewriteMediaReference(raw string, keys map[string]string, site string) stri
 	}
 	if u.Host != "" {
 		base, err := url.Parse(site)
-		if err != nil || !strings.EqualFold(u.Host, base.Host) || !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" ||
+			!strings.EqualFold(u.Hostname(), base.Hostname()) || effectivePort(u) != effectivePort(base) {
 			return raw
 		}
 	}
@@ -373,6 +386,16 @@ func rewriteMediaReference(raw string, keys map[string]string, site string) stri
 	u.Path = "/media/" + target
 	u.RawPath = ""
 	return u.String()
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 func rewriteCustomFieldIDs(in *content.Input, ids map[uuid.UUID]uuid.UUID, kind model.Kind) error {
@@ -452,13 +475,13 @@ type existingBundleEntry struct {
 // entriesMissingFromTarget returns the items the target does not have yet. An
 // item it holds with other content is an error. created names the media files
 // this import still adds.
-func entriesMissingFromTarget(ctx context.Context, pool *pgxpool.Pool, store *content.Store, items []content.ImportEntry, created map[uuid.UUID]bool) ([]content.ImportEntry, error) {
+func entriesMissingFromTarget(ctx context.Context, conn *pgxpool.Conn, store *content.Store, items []content.ImportEntry, created map[uuid.UUID]bool) ([]content.ImportEntry, error) {
 	existing := make(map[int]existingBundleEntry, len(items))
 	targets := map[uuid.UUID]uuid.UUID{}
 	for i, item := range items {
 		in := item.Input
 		var row existingBundleEntry
-		err := pool.QueryRow(ctx, `SELECT id,translation_group,status,title,body,seo,published_at,publish_at,cover_media_id,excerpt,fields
+		err := conn.QueryRow(ctx, `SELECT id,translation_group,status,title,body,seo,published_at,publish_at,cover_media_id,excerpt,fields
 			FROM entries WHERE type=$1 AND lang=$2 AND slug=$3`, in.Type, in.Lang, in.Slug).Scan(
 			&row.id, &row.group, &row.status, &row.title, &row.body, &row.seo,
 			&row.publishedAt, &row.publishAt, &row.cover, &row.excerpt, &row.fields)
@@ -496,7 +519,7 @@ func entriesMissingFromTarget(ctx context.Context, pool *pgxpool.Pool, store *co
 		// The import that created the entry may have left out links to what this
 		// site lacks.
 		in := item.Input
-		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
+		err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) (err error) {
 			item.Input, err = store.ImportedLinksTx(ctx, tx, in, created, missingTypes)
 			return err
 		})

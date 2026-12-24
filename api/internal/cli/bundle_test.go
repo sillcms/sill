@@ -12,6 +12,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,6 +29,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/config"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
@@ -1545,4 +1547,90 @@ func TestEntriesImportBundleRefusesMediaTextInAnotherDefaultLanguage(t *testing.
 		t.Fatalf("media without text: code = %d, stderr %q; want it imported whatever the default language", code, stderr)
 	}
 	expectRerunWritesNothing(t, withoutText)
+}
+
+func TestEntriesImportBundleRunsOnASingleConnectionPool(t *testing.T) {
+	pool, _ := bundleTarget(t)
+	useEventMediaModel(t)
+	fixture := writeCollisionBundle(t)
+	verified := verifyTestBundle(t, fixture.bundle)
+	single, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := single.Query()
+	query.Set("pool_max_conns", "1")
+	single.RawQuery = query.Encode()
+	t.Setenv("DATABASE_URL", single.String())
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		one, contentStore, mediaStore, driver, err := openBundleStores(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		defer one.Close()
+		return runVerifiedBundleImport(ctx, verified, one, contentStore, mediaStore, driver, io.Discard, io.Discard)
+	}
+
+	if err := run(); err != nil {
+		t.Fatalf("import on a pool of one connection: %v", err)
+	}
+	if entries, mediaRows := countEntriesAndMedia(t, pool); entries != 1 || mediaRows != 2 {
+		t.Errorf("entries/media = %d/%d, want 1/2", entries, mediaRows)
+	}
+	// A rerun against a changed entry also reads which links it left out.
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET title = 'Changed'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil || !strings.Contains(err.Error(), "already exists in the target with different content") {
+		t.Errorf("rerun against a changed entry: %v", err)
+	}
+}
+
+func TestEntriesImportBundleStopsWhenItLosesItsLock(t *testing.T) {
+	pool, driver := bundleTarget(t)
+	useEventMediaModel(t)
+	verified := verifyTestBundle(t, writeCollisionBundle(t).bundle)
+	hook := &putHook{Driver: driver, before: func() {
+		var ended bool
+		if err := pool.QueryRow(t.Context(), `SELECT pg_terminate_backend(pid, 5000) FROM pg_locks
+			WHERE locktype = 'advisory' AND objid = ($1::bigint & 4294967295)::oid
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+			bundleImportLockKey).Scan(&ended); err != nil || !ended {
+			t.Fatalf("end the session that holds the lock: ended %v, error %v", ended, err)
+		}
+	}}
+
+	if err := importVerifiedForTest(t, pool, verified, hook); err == nil {
+		t.Error("the import reported success although it lost its lock")
+	}
+	if len(hook.puts) != 1 {
+		t.Errorf("files written = %v, want none after the one under way when the lock was lost", hook.puts)
+	}
+	if entries, mediaRows := countEntriesAndMedia(t, pool); entries != 0 || mediaRows != 0 {
+		t.Errorf("entries/media = %d/%d, want 0/0", entries, mediaRows)
+	}
+}
+
+func TestRewriteMediaReferenceMatchesTheExportingSiteByHostAndPort(t *testing.T) {
+	keys := map[string]string{"a.png": "b.png"}
+	for _, test := range []struct{ site, raw, want string }{
+		{"https://source.example", "https://source.example:443/media/a.png", "/media/b.png"},
+		{"https://source.example:443", "https://SOURCE.example/media/a.png", "/media/b.png"},
+		{"http://source.example", "http://source.example:80/media/a.png", "/media/b.png"},
+		{"http://localhost:8081", "http://localhost:8081/media/a.png", "/media/b.png"},
+		{"http://localhost:8081", "http://localhost:9000/media/a.png", "http://localhost:9000/media/a.png"},
+		{"https://source.example", "https://source.example:8443/media/a.png", "https://source.example:8443/media/a.png"},
+		{"https://source.example", "http://source.example/media/a.png", "http://source.example/media/a.png"},
+		{"https://source.example", "https://partner.example:443/media/a.png", "https://partner.example:443/media/a.png"},
+	} {
+		if got := rewriteMediaReference(test.raw, keys, test.site); got != test.want {
+			t.Errorf("site %s, link %s = %s, want %s", test.site, test.raw, got, test.want)
+		}
+	}
 }

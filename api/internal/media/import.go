@@ -163,17 +163,17 @@ type ExistingImportFile struct {
 	Status string
 }
 
-// ImportCandidates returns the rows whose ids or storage keys an import names,
+// ImportCandidatesTx returns the rows whose ids or storage keys an import names,
 // indexed both ways. Pending rows are included because their keys and ids are
 // not free. It is a conflict when PurgeWorker still has to delete one of the
 // keys: it would remove a file imported there.
-func (s *Store) ImportCandidates(ctx context.Context, ids []uuid.UUID, keys []string) (map[uuid.UUID]ExistingImportFile, map[string]ExistingImportFile, error) {
+func (s *Store) ImportCandidatesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, keys []string) (map[uuid.UUID]ExistingImportFile, map[string]ExistingImportFile, error) {
 	byID := map[uuid.UUID]ExistingImportFile{}
 	byKey := map[string]ExistingImportFile{}
 	if len(ids) == 0 && len(keys) == 0 {
 		return byID, byKey, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,focal_x,focal_y,status
+	rows, err := tx.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,focal_x,focal_y,status
 		FROM media WHERE id = ANY($1) OR storage_key = ANY($2)`, ids, keys)
 	if err != nil {
 		return nil, nil, err
@@ -195,7 +195,7 @@ func (s *Store) ImportCandidates(ctx context.Context, ids []uuid.UUID, keys []st
 	}
 	// Read after the rows: a delete that took one away has queued its job.
 	var deleting bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job WHERE kind = $1 AND args->>'key' = ANY($2)
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job WHERE kind = $1 AND args->>'key' = ANY($2)
 		AND state NOT IN ('completed', 'cancelled'))`, PurgeDeletedArgs{}.Kind(), keys).Scan(&deleting); err != nil {
 		return nil, nil, err
 	}
