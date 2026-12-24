@@ -15,11 +15,10 @@ const { entry } = Astro.props;
 const { cover } = entry;
 const heroCandidate = heroImageSrc(cover?.url || entry.seo.og_image || (entry.type === "page" && entry.slug === "home" ? "/hero.svg" : ""), mediaOrigin, Astro.site?.origin);
 const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
-const heroAlt = cover ? cover.alt : entry.seo.og_image ? entry.title : "";
 ---
 <article>
   {heroSrc && (
-    <CmsImage class="hero-image" src={heroSrc} alt={heroAlt} display={{ width: 1200, height: 630 }} original={knownBox(cover)} placeholder={cover} focal={cover} version={cover ? cover.version : entry.og_image_version} priority />
+    <CmsImage class="hero-image" src={heroSrc} alt={cover?.alt ?? ""} display={{ width: 1200, height: 630 }} original={knownBox(cover)} placeholder={cover} focal={cover} version={cover ? cover.version : entry.og_image_version} priority />
   )}
   <h1>{entry.title}</h1>
   <PortableText blocks={entry.body} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />
