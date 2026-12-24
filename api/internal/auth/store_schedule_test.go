@@ -287,6 +287,28 @@ func TestDemotionLocksAdministratorsByID(t *testing.T) {
 	}, lockUser, a, lockUser, b)
 }
 
+// Changes that take a user's access away lock the user together with the
+// administrators, by id, so one who has just become an administrator does not
+// turn the order around.
+func TestLeavingLocksTheUserAndAdministratorsByID(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	for name, op := range map[string]func(uuid.UUID) error{
+		"demote":     func(id uuid.UUID) error { _, err := store.UpdateUserRole(ctx, id, auth.RoleAuthor); return err },
+		"deactivate": func(id uuid.UUID) error { _, err := store.DeactivateUser(ctx, id); return err },
+		"delete":     func(id uuid.UUID) error { return store.DeleteUser(ctx, id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			testdb.Reset(t, pool)
+			user, admin := testdb.User(t, pool, "editor"), testdb.User(t, pool, "administrator")
+			for user.String() > admin.String() {
+				user = testdb.User(t, pool, "editor")
+			}
+			testdb.LocksInOrder(t, pool, func() error { return op(user) }, lockUser, user, lockUser, admin)
+		})
+	}
+}
+
 // Deleting a user clears their name on entries they only edited, so those are
 // locked with the scheduled ones, by id.
 func TestUserDeletionLocksEveryEntryThatNamesThem(t *testing.T) {

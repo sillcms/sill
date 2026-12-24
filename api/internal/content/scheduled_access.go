@@ -112,16 +112,43 @@ func checkAddressFreeTx(ctx context.Context, tx pgx.Tx, id, group uuid.UUID, in 
 		lockAddressesSQL, in.Type, in.Lang, in.Slug, group); err != nil {
 		return err
 	}
-	var reserved bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+reservedAddressesSQL+` r WHERE r.entry_id <> $1
-		AND ((r.type = $2 AND r.lang = $3 AND r.slug = $4) OR (r.translation_group = $5 AND r.lang = $3)))`,
-		id, in.Type, in.Lang, in.Slug, group).Scan(&reserved); err != nil {
+	reserved, err := addressReservedTx(ctx, tx, id, group, in)
+	if err != nil {
 		return err
 	}
 	if reserved {
 		return ErrAddressReserved
 	}
 	return nil
+}
+
+// addressReservedTx reports whether scheduled work of an entry other than id
+// takes in's address, or its language in group. The caller holds both locked.
+func addressReservedTx(ctx context.Context, tx pgx.Tx, id, group uuid.UUID, in Input) (bool, error) {
+	var reserved bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+reservedAddressesSQL+` r WHERE r.entry_id <> $1
+		AND ((r.type = $2 AND r.lang = $3 AND r.slug = $4) OR (r.translation_group = $5 AND r.lang = $3)))`,
+		id, in.Type, in.Lang, in.Slug, group).Scan(&reserved)
+	return reserved, err
+}
+
+// lockPinAddressesTx locks the addresses pins take that their entries, in
+// before, do not have.
+func lockPinAddressesTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry) error {
+	var types, langs, slugs []string
+	var groups []uuid.UUID
+	for i, pin := range pins {
+		if in := pin.input(); movesTo(before[i], in) {
+			types, langs, slugs = append(types, in.Type), append(langs, in.Lang), append(slugs, in.Slug)
+			groups = append(groups, before[i].TranslationGroup)
+		}
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `WITH addresses AS (SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::uuid[]) a (type, lang, slug, translation_group)) `+
+		lockAddressesSQL, types, langs, slugs, groups)
+	return err
 }
 
 // movesTo reports whether in gives e another address.

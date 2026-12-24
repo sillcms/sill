@@ -49,10 +49,15 @@ func TestOIDCDiscoveryStaysOnSecureAddresses(t *testing.T) {
 		{"https addresses", issuer, fakeIdP{document: secure}, ""},
 		{"redirect to https", issuer, fakeIdP{document: "https://login.example.test/doc", "https://login.example.test/doc": secure}, ""},
 		{"loopback", local, fakeIdP{local + "/.well-known/openid-configuration": discoveryDocument(t, local, local+"/authorize", local+"/token", local+"/keys")}, ""},
-		{"redirect to http", issuer, fakeIdP{document: "http://login.example.test/doc", "http://login.example.test/doc": secure}, "without https"},
+		{"redirect to http", issuer, fakeIdP{document: "http://login.example.test/doc", "http://login.example.test/doc": secure}, "https address"},
 		{"http sign-in page", issuer, fakeIdP{document: discoveryDocument(t, issuer, "http://idp.example.test/authorize", issuer+"/token", issuer+"/keys")}, "authorization_endpoint"},
 		{"http token address", issuer, fakeIdP{document: discoveryDocument(t, issuer, issuer+"/authorize", "http://idp.example.test/token", issuer+"/keys")}, "token_endpoint"},
 		{"http key address", issuer, fakeIdP{document: discoveryDocument(t, issuer, issuer+"/authorize", issuer+"/token", "http://idp.example.test/keys")}, "jwks_uri"},
+		{"redirect to this machine", issuer, fakeIdP{document: local + "/doc", local + "/doc": secure}, "this machine"},
+		{"token address on this machine", issuer, fakeIdP{document: discoveryDocument(t, issuer, issuer+"/authorize", "http://localhost:9000/token", issuer+"/keys")}, "token_endpoint must not be on this machine"},
+		{"key address on this machine with https", issuer, fakeIdP{document: discoveryDocument(t, issuer, issuer+"/authorize", issuer+"/token", "https://[::1]:9000/keys")}, "jwks_uri must not be on this machine"},
+		{"key address under localhost", issuer, fakeIdP{document: discoveryDocument(t, issuer, issuer+"/authorize", issuer+"/token", "https://keys.localhost/keys")}, "jwks_uri must not be on this machine"},
+		{"unspecified token address", issuer, fakeIdP{document: discoveryDocument(t, issuer, issuer+"/authorize", "https://0.0.0.0/token", issuer+"/keys")}, "token_endpoint must not be on this machine"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewStore(nil)
@@ -88,7 +93,7 @@ func TestOIDCKeepsTheClientsRedirectPolicy(t *testing.T) {
 	}}
 	for _, tc := range []struct{ name, target, wantErr string }{
 		{"refused by the client", elsewhere, errOtherHost.Error()},
-		{"allowed by the client without https", plain, "without https"},
+		{"allowed by the client without https", plain, "https address"},
 		{"allowed by the client", issuer + "/doc", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

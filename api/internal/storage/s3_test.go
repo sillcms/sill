@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -307,5 +309,31 @@ func TestS3PutNewAsksForNoExistingObject(t *testing.T) {
 	}
 	if len(ifNoneMatch) != 2 || ifNoneMatch[0] != "*" || ifNoneMatch[1] != "" {
 		t.Errorf("If-None-Match headers = %q, want only PutNew to send *", ifNoneMatch)
+	}
+}
+
+func TestS3PutNewSendsALargeFileInOneConditionalRequest(t *testing.T) {
+	const size = s3PartSize + 1
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := io.Copy(io.Discard, r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		requests = append(requests, fmt.Sprintf("%s %s If-None-Match=%s whole=%t", r.Method, r.URL.RawQuery, r.Header.Get("If-None-Match"), n >= size))
+		w.WriteHeader(http.StatusPreconditionFailed)
+	}))
+	defer server.Close()
+	cfg := testS3Config()
+	cfg.Endpoint = server.URL
+	d, err := NewS3(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutNew(t.Context(), "file.bin", bytes.NewReader(make([]byte, size)), size, "application/octet-stream"); !errors.Is(err, ErrExists) {
+		t.Errorf("PutNew over an object = %v, want ErrExists", err)
+	}
+	if want := []string{"PUT  If-None-Match=* whole=true"}; !slices.Equal(requests, want) {
+		t.Errorf("requests = %q, want %q", requests, want)
 	}
 }
