@@ -144,12 +144,12 @@ var restoreSteps = []string{
 	"turn on maintenance mode",
 	"sign everyone out",
 	"back up the current site",
-	"restore the backup in one transaction",
+	"restore the backup in one transaction, without the API tokens, app grants, invitations and share links that have ended since",
 	"sign everyone out again and restore the maintenance setting",
 }
 
 type MaintenanceSwitch interface {
-	SetMaintenance(ctx context.Context, on bool) (before bool, err error)
+	SetMaintenanceTx(ctx context.Context, tx pgx.Tx, on bool) error
 }
 
 type jobClient interface {

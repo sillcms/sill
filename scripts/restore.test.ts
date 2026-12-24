@@ -145,9 +145,9 @@ fi
   return { dir, state, log, dump, env, psql: join(bin, "psql") };
 }
 
-function runRestore(options: { heartbeats?: string } = {}) {
+function runRestore(options: { heartbeats?: string; flags?: string[] } = {}) {
   const fixture = makeRestoreFixture(options);
-  const result = spawnSync("bash", [script, "--force", fixture.dump], { encoding: "utf8", env: fixture.env });
+  const result = spawnSync("bash", [script, "--force", ...(options.flags ?? []), fixture.dump], { encoding: "utf8", env: fixture.env });
   return {
     dir: fixture.dir,
     status: result.status,
@@ -175,6 +175,17 @@ test("restores with a use-list file that leaves out the trash restore marker", (
     expect(list).toContain("TABLE public entries");
     expect(list).not.toContain("trash_restore_marker");
   }
+});
+
+test.each([
+  { flags: [], signsOut: true, revokes: true },
+  { flags: ["--keep-tokens"], signsOut: true, revokes: false },
+  { flags: ["--exact"], signsOut: false, revokes: false },
+])("ends sign-ins and tokens with flags $flags", ({ flags, signsOut, revokes }) => {
+  const r = runRestore({ flags });
+  expect(r.status).toBe(0);
+  expect(r.calls.includes("sign_out.sql")).toBe(signsOut);
+  expect(r.calls.includes("pg_temp.revoke_tokens()")).toBe(revokes);
 });
 
 test("holds the API membership lock while pg_restore runs", async () => {

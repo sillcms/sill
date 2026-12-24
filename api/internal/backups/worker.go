@@ -3,7 +3,7 @@ package backups
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -177,7 +177,8 @@ func (s *Store) dropUnrecorded(ctx context.Context, id uuid.UUID, key string, ca
 	}
 	status := "failed"
 	if tag.RowsAffected() == 0 {
-		if err := s.pool.QueryRow(ctx, `SELECT status FROM backups WHERE id = $1`, id).Scan(&status); err != nil {
+		// Without a row nothing names the file.
+		if err := s.pool.QueryRow(ctx, `SELECT status FROM backups WHERE id = $1`, id).Scan(&status); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("check backup: %w (after %w)", err, cause)
 		}
 	}
@@ -416,7 +417,7 @@ func (s *Store) drill(ctx context.Context, id, backupID uuid.UUID) error {
 		return err
 	}
 
-	scratch := "cms_drill_" + hex.EncodeToString(id[:8])
+	scratch := scratchDatabase(id)
 	if _, err := s.pool.Exec(ctx, `CREATE DATABASE `+pgx.Identifier{scratch}.Sanitize()); err != nil {
 		return stageError{"could not create a scratch database; the database user needs the CREATEDB privilege", err}
 	}
@@ -424,7 +425,7 @@ func (s *Store) drill(ctx context.Context, id, backupID uuid.UUID) error {
 		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
 		if _, err := s.pool.Exec(dropCtx, `DROP DATABASE IF EXISTS `+pgx.Identifier{scratch}.Sanitize()+` WITH (FORCE)`); err != nil {
-			slog.ErrorContext(ctx, "drop drill database failed", "event", "backups.drill_drop_failed", "run_id", id, "err", err)
+			logScratchNotDropped(ctx, id, err)
 		}
 	}()
 	if err := s.stage(ctx, id, "restoring into a scratch database", 30); err != nil {
@@ -531,20 +532,45 @@ func writeRestoreList(toc string) (string, error) {
 	return path, nil
 }
 
+//go:embed sign_out.sql
+var signOutSQL string
+
+//go:embed revoke_tokens.sql
+var revokeTokensSQL string
+
+// keepValidTokens fills the table revoke_tokens.sql reads. The fence already
+// refuses the writes that end a token, so none ends after this and before the
+// database is replaced.
+const keepValidTokens = `INSERT INTO pg_temp.valid_tokens
+	SELECT t.token_hash FROM api_tokens t JOIN users u ON u.id = t.user_id AND u.deactivated_at IS NULL
+		WHERE t.expires_at IS NULL OR t.expires_at > now()
+	UNION ALL SELECT t.token_hash FROM oauth_access_tokens t JOIN users u ON u.id = t.user_id AND u.deactivated_at IS NULL
+		WHERE t.expires_at > now()
+	UNION ALL SELECT t.token_hash FROM oauth_refresh_tokens t JOIN users u ON u.id = t.user_id AND u.deactivated_at IS NULL
+		WHERE t.expires_at > now() AND t.used_at IS NULL
+	UNION ALL SELECT token_hash FROM user_invites WHERE used_at IS NULL AND revoked_at IS NULL
+	UNION ALL SELECT p.token_hash FROM preview_links p JOIN users u ON u.id = p.created_by AND u.deactivated_at IS NULL
+		WHERE p.revoked_at IS NULL;
+`
+
 // holdRun fails unless restore run still keeps writes off, and locks its row.
 // Recovery lifts the fence on that row, so it waits for the transaction, and a
 // restore that starts replacing the database after recovery cannot.
 //
 // The rest of the SQL, its COMMIT included, can already be on its way to psql
 // when this server dies. The deferred trigger runs at that COMMIT and fails it
-// unless the session that held the operations lock still does. psql expands no
-// variables inside $$, so the trigger reads them from its row, and the dump
-// empties search_path before the trigger runs.
+// unless the session that held the operations lock still does. Before that it
+// revokes the tokens the backup brought back, because no SQL can follow
+// pg_restore's in the same transaction. psql expands no variables inside $$, so
+// the trigger reads them from its row, and the dump empties search_path before
+// the trigger runs.
 const holdRun = `BEGIN;
 SELECT 1 / count(*) FROM (SELECT FROM restore_drills WHERE id = :'run' AND fenced FOR UPDATE) held;
-CREATE TABLE pg_temp.restore_lock (key bigint, pid int);
+CREATE TABLE pg_temp.restore_lock (key bigint, pid int, path text);
 CREATE FUNCTION pg_temp.check_restore_lock() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+	PERFORM pg_catalog.set_config('search_path', NEW.path, true);
+	PERFORM pg_temp.revoke_tokens();
 	IF NOT EXISTS (SELECT FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.granted AND l.pid = NEW.pid
 		AND l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = NEW.key) THEN
 		RAISE EXCEPTION 'the restore lost its lock on the database';
@@ -553,7 +579,7 @@ BEGIN
 END $$;
 CREATE CONSTRAINT TRIGGER check_restore_lock AFTER INSERT ON pg_temp.restore_lock
 	DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.check_restore_lock();
-INSERT INTO pg_temp.restore_lock VALUES (:lock_key, :lock_pid);
+INSERT INTO pg_temp.restore_lock VALUES (:lock_key, :lock_pid, current_setting('search_path'));
 `
 
 // replaceDatabase restores the backup over the site's database in one
@@ -587,7 +613,7 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	dump := exec.CommandContext(ctx, "pg_restore", "--file=-", "--single-transaction", "--clean", "--if-exists",
 		"--no-owner", "--no-privileges", "--use-list="+listPath, path)
 	dump.Stdout, dump.Stderr = in, &dumpErr
-	_, err = io.WriteString(in, holdRun)
+	_, err = io.WriteString(in, holdRun+revokeTokensSQL+keepValidTokens)
 	if err == nil {
 		// pg_restore writes the COMMIT last. If it stops before that, psql's end
 		// rolls everything back.
@@ -602,6 +628,24 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 		return newToolError("pg_restore", err, dumpErr.String())
 	}
 	return nil
+}
+
+// stopVisitors turns maintenance mode on for restore run id and stores the
+// setting to put back on its row. It returns errLockLost, and changes nothing,
+// for a run that recovery has marked failed.
+func (s *Store) stopVisitors(ctx context.Context, id uuid.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE restore_drills
+			SET maintenance_before = coalesce((SELECT maintenance_mode FROM site_settings), false)
+			WHERE id = $1 AND status = 'running'`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errLockLost
+		}
+		return s.cfg.Maintenance.SetMaintenanceTx(ctx, tx, true)
+	})
 }
 
 // restore replaces the site's database with the backup. Writes are fenced
@@ -644,12 +688,6 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	if err := s.stage(ctx, id, "turning on maintenance mode", 10); err != nil {
 		return err
 	}
-	// The setting to put back is stored before it changes, so Recover can put
-	// it back after a crash.
-	if _, err := s.pool.Exec(ctx, `UPDATE restore_drills
-		SET maintenance_before = coalesce((SELECT maintenance_mode FROM site_settings), false) WHERE id = $1`, id); err != nil {
-		return err
-	}
 	defer func() {
 		stopWatching()
 		err = nameLostLock(ctx, "restore", err)
@@ -659,12 +697,12 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 		if uerr == nil {
 			return
 		}
-		slog.ErrorContext(ctx, "restore fence not lifted", "event", "backups.unfence_failed", "run_id", id, "err", uerr)
+		logFenceNotLifted(ctx, id, uerr)
 		if err == nil {
 			err = stageError{"the backup was restored, but its last steps failed; the server tries them again every minute", uerr}
 		}
 	}()
-	if _, err := s.cfg.Maintenance.SetMaintenance(ctx, true); err != nil {
+	if err := s.stopVisitors(ctx, id); err != nil {
 		return stageError{"could not turn on maintenance mode", err}
 	}
 	if err := s.stage(ctx, id, "stopping writes", 12); err != nil {
@@ -685,7 +723,7 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	if err := s.stage(ctx, id, "signing everyone out", 15); err != nil {
 		return err
 	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions`); err != nil {
+	if _, err := s.pool.Exec(ctx, signOutSQL); err != nil {
 		return stageError{"could not sign everyone out", err}
 	}
 

@@ -5,11 +5,24 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
 . "$script_dir/pg-url.sh"
 
+usage="usage: RESTORE_DATABASE_URL=<database-url> scripts/restore.sh [--force] [--keep-tokens | --exact] <dump-file>"
 force=false
+keep_tokens=false
+exact=false
 while (($#)); do
   case "$1" in
     --force)
       force=true
+      shift
+      ;;
+    --keep-tokens)
+      keep_tokens=true
+      shift
+      ;;
+    # For a scratch database that is compared with its source, as
+    # scripts/restore-drill.sh does: nobody is signed out.
+    --exact)
+      exact=true
       shift
       ;;
     --)
@@ -17,7 +30,7 @@ while (($#)); do
       break
       ;;
     -*)
-      echo "usage: RESTORE_DATABASE_URL=<database-url> scripts/restore.sh [--force] <dump-file>" >&2
+      echo "$usage" >&2
       exit 2
       ;;
     *)
@@ -27,7 +40,7 @@ while (($#)); do
 done
 
 if [[ $# -ne 1 ]]; then
-  echo "usage: RESTORE_DATABASE_URL=<database-url> scripts/restore.sh [--force] <dump-file>" >&2
+  echo "$usage" >&2
   exit 2
 fi
 if [[ -z "${RESTORE_DATABASE_URL:-}" ]]; then
@@ -42,6 +55,14 @@ if [[ ! -f "$dump_file" ]]; then
   echo "restore: dump file does not exist: $dump_file" >&2
   exit 1
 fi
+# The server's own restore runs the same two files.
+access_sql_dir="$script_dir/../api/internal/backups"
+for access_sql in sign_out.sql revoke_tokens.sql; do
+  if [[ ! -f "$access_sql_dir/$access_sql" ]]; then
+    echo "restore: $access_sql_dir/$access_sql is missing; run the script from a full checkout" >&2
+    exit 1
+  fi
+done
 if ! command -v pg_restore >/dev/null 2>&1; then
   echo "restore: pg_restore is required" >&2
   exit 1
@@ -155,9 +176,9 @@ fail_restore_lock() {
   local state="$1"
   rm -f "$list_file"
   if ((state == 1)); then
-    echo "restore: the API membership lock was lost during the restore; writes made during the restore may be missing" >&2
+    echo "restore: the API membership lock was lost during the restore; writes made during the restore may be missing, and sign-ins and tokens from the dump may still work; stop the API and run the script again with --force" >&2
   else
-    echo "restore: could not confirm the API membership lock during the restore; writes made during the restore may be missing" >&2
+    echo "restore: could not confirm the API membership lock during the restore; writes made during the restore may be missing, and sign-ins and tokens from the dump may still work; stop the API and run the script again with --force" >&2
   fi
   exit 1
 }
@@ -258,6 +279,50 @@ if ((pg_restore_status != 0)); then
   rm -f "$list_file"
   exit 1
 fi
+rm -f "$list_file"
+
+# The dump of a backup from the admin still names that backup as running, and a
+# server that finds one deletes its file as unfinished.
+finish_args=(
+  -c "DO \$\$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute
+    WHERE attrelid = to_regclass('entries') AND attname = 'trashed_at' AND NOT attisdropped) THEN
+    UPDATE entries SET trashed_at = now() WHERE status = 'trash';
+  END IF;
+  IF to_regclass('backups') IS NOT NULL THEN
+    UPDATE backups SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now()
+      WHERE status = 'running';
+  END IF;
+END
+\$\$"
+  -c "DELETE FROM trash_restore_marker"
+)
+if [[ "$exact" != true ]]; then
+  # A shared page cache ignores a purge at a generation it has already seen, and
+  # this database does not know which those are. The clock in milliseconds is past
+  # every counter that goes up by one for each purge.
+  finish_args+=(
+    -f "$access_sql_dir/sign_out.sql"
+    -c "DO \$\$
+BEGIN
+  IF to_regclass('purge_generations') IS NOT NULL THEN
+    WITH tick AS (UPDATE purge_generation_state
+      SET generation = greatest(generation + 1, (extract(epoch FROM now()) * 1000)::bigint) RETURNING generation)
+    INSERT INTO purge_generations (tag, generation) SELECT 'site', generation FROM tick
+      ON CONFLICT (tag) DO UPDATE SET generation = excluded.generation;
+  END IF;
+END
+\$\$"
+  )
+  if [[ "$keep_tokens" != true ]]; then
+    finish_args+=(-f "$access_sql_dir/revoke_tokens.sql" -c "SELECT pg_temp.revoke_tokens()")
+  fi
+fi
+if ! pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 --single-transaction "${finish_args[@]}" >/dev/null; then
+  echo "restore: the database was restored, but its last steps failed: sign-ins and tokens from the dump may still work; run the script again with --force before you start the API" >&2
+  exit 1
+fi
 if membership_lock_still_held; then
   lock_state=0
 else
@@ -266,16 +331,11 @@ fi
 if ((lock_state != 0)); then
   fail_restore_lock "$lock_state"
 fi
-rm -f "$list_file"
-
-pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 --single-transaction \
-  -c "DO \$\$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_attribute
-    WHERE attrelid = to_regclass('entries') AND attname = 'trashed_at' AND NOT attisdropped) THEN
-    UPDATE entries SET trashed_at = now() WHERE status = 'trash';
-  END IF;
-END
-\$\$" \
-  -c "DELETE FROM trash_restore_marker"
+if [[ "$exact" == true ]]; then
+  echo "restore: --exact kept every sign-in and token in the dump; do not start the API on this database"
+elif [[ "$keep_tokens" == true ]]; then
+  echo "restore: signed everyone out; --keep-tokens kept the API tokens, app grants, invitations and share links in the dump, including any that were revoked after it was taken"
+else
+  echo "restore: signed everyone out and revoked every API token, app grant, invitation and share link in the dump"
+fi
 printf 'restore complete\n'
