@@ -55,7 +55,7 @@ import {
   TRASH_NOTICE,
   untitledSlug,
 } from '../../../entry-list';
-import { ImportMarkdown, saveFile } from '../../../entry-markdown';
+import { exportErrorText, ImportMarkdown, saveFile } from '../../../entry-markdown';
 import { fieldText, type FieldTextContext } from '../../../entry-field-text';
 import { EntryViewsMenu } from '../../../entry-views-menu';
 import {
@@ -325,10 +325,11 @@ function EntriesPage() {
     },
   });
 
-  const download = useMutation({ mutationFn: exportEntry, onSuccess: saveFile });
+  const download = useMutation({ mutationFn: exportEntry, meta: { errorMessage: exportErrorText }, onSuccess: saveFile });
   // A page has at most 100 rows, which is also the most one export takes.
   const exportSelected = useMutation({
     mutationFn: exportEntries,
+    meta: { errorMessage: exportErrorText },
     onSuccess: (zip) => {
       saveFile(zip);
       if (zip.skipped > 0) showToast(`The zip leaves out ${entryCount(zip.skipped)} you can no longer open.`);

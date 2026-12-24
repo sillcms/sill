@@ -97,13 +97,16 @@ export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetc
 
 export type ApiFile = { file: Blob; name: string; headers: Headers };
 
-// Reads a file the API sends as an attachment, under the name it gives.
+// Reads a file the API sends as an attachment, under the name it gives. The
+// caller saves it to disk, so like the answer to a write it reaches only the
+// page that asked for it, also when the request is a GET.
 export function apiFile(path: string, init: RequestInit = {}): Promise<ApiFile> {
+  const owner = pageOwner.get();
   return api(path, init, fetch, async (res) => ({
     file: await res.blob(),
     name: /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download',
     headers: res.headers,
-  }));
+  })).finally(() => whileOwnedBy(owner));
 }
 
 // Every request sends X-CMS-CSRF: the API refuses cookie-authenticated

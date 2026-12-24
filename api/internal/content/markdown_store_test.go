@@ -67,7 +67,8 @@ func TestMarkdownRoundTrip(t *testing.T) {
 		{"_type":"image","_key":"m7","src":"/media/other.png","alt":"Other","width":7,"height":5},
 		{"_type":"code","_key":"m8","language":"go","code":"x := 1"},
 		{"_type":"sectionCta","_key":"m9","heading":"Try --> it","button":{"text":"Go","href":"/go/"}},
-		{"_type":"divider","_key":"m10"}
+		{"_type":"divider","_key":"m10"},
+		{"_type":"code","_key":"m11","code":"a\rb"}
 	]`)
 	src := f.create(t, in)
 	file := f.export(t, src.ID)
@@ -97,6 +98,8 @@ seo:
 <!-- sill:block {"_key": "m9", "_type": "sectionCta", "button": {"href": "/go/", "text": "Go"}, "heading": "Try -\u002d\u003e it"} -->
 
 ---
+
+<!-- sill:block {"_key": "m11", "code": "a\rb", "_type": "code"} -->
 `
 	if squash := strings.NewReplacer(`": `, `":`, `, "`, `,"`); squash.Replace(file) != squash.Replace(want) {
 		t.Errorf("file =\n%s\nwant\n%s", file, want)

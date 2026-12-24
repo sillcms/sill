@@ -10,6 +10,7 @@ import type { Profile } from './api';
 import type { Entry } from './entries';
 import { createQueryClient } from './query-client';
 import { Route as EntriesRoute } from './routes/_app/entries';
+import { pageOwner } from './session-expiry';
 import { ContentLanguage } from './shell/Shell';
 import { BUILT_IN_MODEL } from './test-content-model';
 import { Toasts } from './Toasts';
@@ -28,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   globalThis.fetch = realFetch;
+  pageOwner.leave();
   HTMLAnchorElement.prototype.click = realClick;
   document.body.innerHTML = '';
   localStorage.clear();
@@ -81,7 +83,7 @@ const attachment = (name: string, headers: Record<string, string> = {}) =>
 
 // Shows the list with rows. answer gets each request that is not one of the
 // list's own reads.
-async function open(rows: Entry[], answer: (path: string, init: RequestInit | undefined) => Response, capabilities = capabilitiesFor('author')) {
+async function open(rows: Entry[], answer: (path: string, init: RequestInit | undefined) => Response | Promise<Response>, capabilities = capabilitiesFor('author')) {
   globalThis.fetch = Object.assign(
     async (input: string | URL | Request, init?: RequestInit) => {
       const path = new URL(String(input), 'http://localhost').pathname.replace('/api/v1/admin', '');
@@ -170,6 +172,43 @@ test('Export selected saves one zip and says how many entries it leaves out', as
   expect([asked, saved]).toEqual([[{ ids: ['e1', 'e2'] }], ['entries.zip']]);
   expect(toasts()).toEqual(['The zip leaves out 1 entry you can no longer open.']);
 });
+
+const downloadOne = async () => {
+  await click('button', 'Actions for Winter menu');
+  await until(() => document.querySelector('[role="menuitem"]') !== null, 'the menu');
+  await click('[role="menuitem"]', 'Download as Markdown');
+};
+for (const [what, leave, files] of [
+  ['is not saved after its user signed out', () => pageOwner.leave(), []],
+  ['is not saved for the next user', () => pageOwner.open('u2'), []],
+  ['is saved for the user who asked', () => {}, ['winter.md']],
+] as const) {
+  test(`a download that arrives late ${what}`, async () => {
+    let arrive = (_: Response) => {};
+    await using _page = await open([entry('e1', 'Winter menu')], () => new Promise<Response>((resolve) => (arrive = resolve)));
+    pageOwner.open('u1');
+    await downloadOne();
+    leave();
+    await act(async () => {
+      arrive(attachment('winter.md'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(saved).toEqual([...files]);
+  });
+}
+
+const exportSelected = async () => {
+  await click('tbody label', 'Select Winter menu');
+  await click('button', 'Export selected');
+};
+for (const [name, ask] of [['a download', downloadOne], ['an export of the selected entries', exportSelected]] as const) {
+  test(`${name} past the limit says how long to wait`, async () => {
+    await using _page = await open([entry('e1', 'Winter menu')], () => Response.json({ detail: 'too many exports, try again in a minute' }, { status: 429 }));
+    await ask();
+    await until(() => toasts().length > 0, 'the message');
+    expect([toasts(), saved]).toEqual([['You exported a lot in a short time. Wait a minute and try again.'], []]);
+  });
+}
 
 test('Import Markdown sends the file, opens the draft and shows what was left out', async () => {
   const sent: unknown[] = [];

@@ -57,7 +57,7 @@ func storedBlockComment(raw json.RawMessage) string {
 }
 
 func readsBack(markdown string, sizes map[string]mdSize, want ...mdBlock) bool {
-	body, err := readMarkdown([]byte(markdown), 1)
+	body, err := readMarkdown([]byte(mdLineEnds.Replace(markdown)), 1)
 	if err != nil {
 		return false
 	}

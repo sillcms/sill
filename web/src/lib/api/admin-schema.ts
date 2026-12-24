@@ -575,7 +575,7 @@ export interface paths {
         };
         /**
          * Download an entry as Markdown
-         * @description Needs entries:read and access to the entry. The file is <slug>.md: YAML front matter with title, slug, lang, type, excerpt, seo (title and description), fields and admin_only_fields, then the body. An entry with a working draft is exported with the draft's content. A block Markdown has no form for is an HTML comment with the block's JSON, which an import reads back unchanged.
+         * @description Needs entries:read and access to the entry. The file is <slug>.md: YAML front matter with title, slug, lang, type, excerpt, seo (title and description), fields and admin_only_fields, then the body. An entry with a working draft is exported with the draft's content. A block Markdown has no form for is an HTML comment with the block's JSON, which an import reads back unchanged. At most 60 a minute per user.
          */
         get: operations["exportEntryMarkdown"];
         put?: never;
@@ -597,7 +597,7 @@ export interface paths {
         put?: never;
         /**
          * Download several entries as Markdown files in a zip
-         * @description Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the files together are over 64 MiB.
+         * @description Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the files together are over 64 MiB. At most 6 a minute per user.
          */
         post: operations["exportEntriesMarkdown"];
         delete?: never;
@@ -8326,6 +8326,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -8360,6 +8361,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             413: components["responses"]["TooLarge"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

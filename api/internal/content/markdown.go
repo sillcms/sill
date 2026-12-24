@@ -72,8 +72,12 @@ const (
 	mdMaxDepth = 24
 	// mdMaxMarkers is the most characters that can start or end formatting in
 	// one paragraph. The parser may read the rest of the paragraph once for each
-	// of them, so without a limit a file of 1 MB could take minutes.
+	// of them, so without a limit a file of 1 MB could take minutes. Formatting
+	// inside other formatting can be as many levels deep: a long run of * is one
+	// marker but many levels, and inline calls itself for each.
 	mdMaxMarkers = 1000
+
+	mdCrowdedProblem = "the paragraph has too much formatting to read; split it"
 )
 
 // mdOutline reads only the block structure of a text, in linear time, and
@@ -109,13 +113,17 @@ func (p mdShallowParser) Open(parent ast.Node, reader text.Reader, pc parser.Con
 	return p.BlockParser.Open(parent, reader, pc)
 }
 
+// mdLineEnds ends every line with \n, which is the only line end readMarkdown
+// and the front matter know.
+var mdLineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 // readMarkdown reads the blocks in source, whose first line is line firstLine
 // of the file it comes from. It stops soon after MaxBodyBlocks blocks, more
 // than a save accepts.
 func readMarkdown(source []byte, firstLine int) (mdBody, error) {
 	r := mdReader{source: source, firstLine: firstLine}
 	if at := mdCrowded(mdOutline.Parse(text.NewReader(source)), source); at >= 0 {
-		return mdBody{}, r.refuse(at, "the paragraph has too much formatting to read; split it")
+		return mdBody{}, r.refuse(at, mdCrowdedProblem)
 	}
 	r.blocks(mdParser.Parse(text.NewReader(source)).FirstChild(), "normal", 0)
 	return r.body, r.err
@@ -154,8 +162,9 @@ func mdMarkers(line []byte) int {
 			n++
 		case '*', '_', '`':
 			// A run of one of these counts once, as the parser reads it.
-			if i == 0 || line[i-1] != line[i] {
-				n++
+			n++
+			for i+1 < len(line) && line[i+1] == line[i] {
+				i++
 			}
 		}
 	}
@@ -175,6 +184,8 @@ type mdReader struct {
 	spans []mdPiece
 	tags  map[string]int
 	split bool
+	// depth is how many calls of inline are open.
+	depth int
 }
 
 type mdPiece struct {
@@ -320,7 +331,13 @@ func (r *mdReader) text(s string, marks mdMarks) {
 }
 
 func (r *mdReader) inline(parent ast.Node, marks mdMarks) {
-	for n := parent.FirstChild(); n != nil; n = n.NextSibling() {
+	if r.depth > mdMaxMarkers {
+		r.err = r.refuse(parent.Pos(), mdCrowdedProblem)
+		return
+	}
+	r.depth++
+	defer func() { r.depth-- }()
+	for n := parent.FirstChild(); n != nil && r.err == nil; n = n.NextSibling() {
 		switch n := n.(type) {
 		case *ast.Text:
 			r.text(mdUnescape(n.Segment.Value(r.source)), marks)
@@ -413,9 +430,10 @@ func (r *mdReader) image(n *ast.Image, marks mdMarks) {
 
 // plain is the text in n without its formatting.
 func (r *mdReader) plain(n ast.Node) string {
-	inner := mdReader{source: r.source}
+	inner := mdReader{source: r.source, firstLine: r.firstLine, depth: r.depth}
 	inner.begin(mdBlock{})
 	inner.inline(n, mdMarks{})
+	r.err = inner.err
 	var b strings.Builder
 	for _, span := range inner.spans {
 		b.Write(span.text)

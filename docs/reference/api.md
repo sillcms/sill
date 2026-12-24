@@ -105,6 +105,8 @@ A limited route counts each request against a one-minute window and sets `RateLi
 | `GET /api/public/v1/redirects`, the full redirect list the static build reads | Client address | fixed (30) |
 | `GET /api/v1/admin/search` | Signed-in user | `ADMIN_SEARCH_RATE` (120) |
 | `POST /api/v1/admin/entries`, `POST /api/v1/admin/entries/:id/duplicate`, `POST /api/v1/admin/entries/import`, `PUT /api/v1/admin/entries/:id` (autosaves included) and every [MCP](../guides/mcp.md) tool that writes | Signed-in user | `ENTRY_SAVE_RATE` (120), one count for all of them |
+| `GET /api/v1/admin/entries/:id/export` | Signed-in user | fixed (60) |
+| `POST /api/v1/admin/entries/export` | Signed-in user | fixed (6) |
 | `GET /api/v1/admin/agents/preview` | Signed-in user | fixed (30) |
 | `GET /api/v1/admin/seo-check`, each page and filter | Signed-in user | fixed (30) |
 

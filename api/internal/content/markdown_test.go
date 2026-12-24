@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -33,13 +34,26 @@ func blocksOf(t testing.TB, body json.RawMessage) []mdBlock {
 	return blocks
 }
 
+// readAsFile reads markdown as an import does, from a file with front matter.
+func readAsFile(markdown string) (mdBody, error) {
+	file, err := markdownFile(frontMatter{Title: "T"}, markdown)
+	if err != nil {
+		return mdBody{}, err
+	}
+	in, _, err := openMarkdownFile(file)
+	if err != nil {
+		return mdBody{}, err
+	}
+	return readMarkdown([]byte(in.text), in.textLine)
+}
+
 func checkMarkdownRoundTrip(t testing.TB, body json.RawMessage) string {
 	t.Helper()
 	markdown, err := writeMarkdown(body, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	read, err := readMarkdown([]byte(markdown), 1)
+	read, err := readAsFile(markdown)
 	if err != nil {
 		t.Fatalf("read back: %v\n%s", err, markdown)
 	}
@@ -94,6 +108,8 @@ func TestWriteMarkdown(t *testing.T) {
 			"<!-- sill:block {\"_type\":\"block\",\"style\":\"normal\",\"listItem\":\"bullet\",\"level\":1,\"children\":[{\"_key\":\"s\",\"_type\":\"span\",\"marks\":[],\"text\":\"a\"}]} -->\n\n" +
 				"<!-- sill:block {\"_type\":\"block\",\"style\":\"normal\",\"listItem\":\"bullet\",\"level\":3,\"children\":[{\"_key\":\"s\",\"_type\":\"span\",\"marks\":[],\"text\":\"b\"}]} -->\n"},
 		{"code", `{"_type":"code","language":"go","code":"a\n` + "```" + `\n"},{"_type":"codeBlock","children":[{"_type":"span","text":"x"}]}`, "````go\na\n```\n\n````\n\n```\nx\n```\n"},
+		{"code with a carriage return", `{"_type":"code","code":"a\rb"}`, `<!-- sill:block {"_type":"code","code":"a\rb"} -->` + "\n"},
+		{"inline code with a carriage return", p(span("a\rb", "code")), "<code>a&#13;b</code>\n"},
 		{"image", `{"_type":"image","src":"/media/a b.jpg","alt":"A [cat]","width":3,"height":2}`, "![A \\[cat\\]](</media/a b.jpg> \"3x2\")\n"},
 		{"divider", `{"_type":"divider","_key":"d"}`, "---\n"},
 		{"unknown block", `{"_type":"video","url":"https://v.example/1","title":"--> <script>"}`,
@@ -203,7 +219,7 @@ func FuzzReadMarkdown(f *testing.F) {
 		}
 		slow := time.AfterFunc(5*time.Second, func() { panic(fmt.Sprintf("still reading %q", file)) })
 		defer slow.Stop()
-		body, err := readMarkdown([]byte(file), 1)
+		body, err := readAsFile(file)
 		if err != nil {
 			return
 		}
@@ -241,7 +257,7 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 		return strings.Repeat(one, size/len(one))
 	}
 	files := map[string]string{"blank lines in lists": strings.Repeat("- ", 50) + "a\n" + repeat("\n"), "tags": spread("<b>", mdMaxMarkers, size/2)}
-	for _, s := range []string{">", "> ", "- ", "1. ", "> - ", "- a\n", "[", "![", "[a](", "*a ", "*a_ ", "`", "<", "a<!--", "&", "\\", "[a]: u\n", "# ", "x", " ", "\n", "\\*", "&amp;", "a\n", "**a** ", "<b>"} {
+	for _, s := range []string{">", "> ", "- ", "1. ", "> - ", "- a\n", "[", "![", "[a](", "*a ", "*a_ ", "`", "<", "a<!--", "&", "\\", "[a]: u\n", "# ", "x", " ", "\n", "\\*", "&amp;", "a\n", "**a** ", "<b>", "\\``a "} {
 		files[s] = repeat(s)
 	}
 	for _, s := range []string{"[a](", "[a](<", "*a_ ", "a<!-- ", "[a]((", "a<? "} {
@@ -261,6 +277,31 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 			t.Errorf("%q took %v", name[:min(len(name), 20)], took)
 		} else if took > 500*time.Millisecond {
 			t.Logf("%q took %v", name[:min(len(name), 20)], took)
+		}
+	}
+}
+
+// A run of * is one marker however long it is, so its nesting needs a limit of
+// its own. The file is far over the limit of an import, and the small stack
+// stands in for the one that would end the process.
+func TestReadMarkdownNesting(t *testing.T) {
+	defer debug.SetMaxStack(debug.SetMaxStack(16 << 20))
+	nested := func(levels int) string { return strings.Repeat("**", levels) + "a" + strings.Repeat("**", levels) }
+	for name, text := range map[string]string{"emphasis": nested(4 << 20), "in an image": "![" + nested(4<<20) + "](/media/a.png)"} {
+		if _, err := readMarkdown([]byte("b\n\n"+text), 3); err == nil || !strings.Contains(err.Error(), "line 5: the paragraph has too much formatting") {
+			t.Errorf("%s: error %v, want a refusal of line 5", name, err)
+		}
+	}
+	body, err := readMarkdown([]byte(nested(mdMaxMarkers/2)), 1)
+	if want := []mdSpan{{"a", mdMarks{strong: true}}}; err != nil || len(body.blocks) != 1 || !reflect.DeepEqual(body.blocks[0].spans, want) {
+		t.Errorf("nested bold = %+v %v", body.blocks, err)
+	}
+}
+
+func TestMarkdownMarkers(t *testing.T) {
+	for text, want := range map[string]int{"a*b**c_d": 3, `\**a`: 1, "\\``a": 1, `\*a\_`: 0, "*_*": 3, "[a](<b>)": 3} {
+		if got := mdMarkers([]byte(text)); got != want {
+			t.Errorf("%q has %d markers, want %d", text, got, want)
 		}
 	}
 }
@@ -311,13 +352,9 @@ func FuzzFrontMatter(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		yaml, body, _, err := cutFrontMatter(string(file))
-		if err != nil || body != "\nbody\n" {
-			t.Fatalf("cut %q: %q %v", file, body, err)
-		}
-		in, notes, err := readFrontMatter(yaml)
-		if err != nil || len(notes) > 0 {
-			t.Fatalf("read %q: %v %q", file, err, notes)
+		in, notes, err := openMarkdownFile(file)
+		if err != nil || len(notes) > 0 || in.text != "\nbody\n" {
+			t.Fatalf("read %q: %v %q, body %q", file, err, notes, in.text)
 		}
 		var seo markedSEO
 		if err := json.Unmarshal(in.SEO, &seo); in.SEO != nil && err != nil {

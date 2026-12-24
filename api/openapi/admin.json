@@ -1970,7 +1970,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Needs entries:read and access to the entry. The file is <slug>.md: YAML front matter with title, slug, lang, type, excerpt, seo (title and description), fields and admin_only_fields, then the body. An entry with a working draft is exported with the draft's content. A block Markdown has no form for is an HTML comment with the block's JSON, which an import reads back unchanged.",
+        "description": "Needs entries:read and access to the entry. The file is <slug>.md: YAML front matter with title, slug, lang, type, excerpt, seo (title and description), fields and admin_only_fields, then the body. An entry with a working draft is exported with the draft's content. A block Markdown has no form for is an HTML comment with the block's JSON, which an import reads back unchanged. At most 60 a minute per user.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -1999,6 +1999,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
@@ -2012,7 +2015,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the files together are over 64 MiB.",
+        "description": "Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the files together are over 64 MiB. At most 6 a minute per user.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2071,6 +2074,9 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

@@ -250,16 +250,22 @@ func (s *Store) dropUsedField(in *Input, err error) (label string, ok bool) {
 	return "", false
 }
 
-func (s *Store) readMarkdownFile(ctx context.Context, name string, file []byte) (Input, []string, error) {
+// openMarkdownFile reads all of a file but its body, which it leaves as text.
+func openMarkdownFile(file []byte) (markdownInput, []string, error) {
 	if !utf8.Valid(file) || bytes.IndexByte(file, 0) >= 0 {
-		return Input{}, nil, ValidationError{Msg: "the file must be UTF-8 text", Field: "file"}
+		return markdownInput{}, nil, ValidationError{Msg: "the file must be UTF-8 text", Field: "file"}
 	}
-	content := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.TrimPrefix(string(file), "\ufeff"))
-	front, body, bodyLine, err := cutFrontMatter(content)
+	front, text, textLine, err := cutFrontMatter(mdLineEnds.Replace(strings.TrimPrefix(string(file), "\ufeff")))
 	if err != nil {
-		return Input{}, nil, err
+		return markdownInput{}, nil, err
 	}
 	in, notes, err := readFrontMatter(front)
+	in.text, in.textLine = text, textLine
+	return in, notes, err
+}
+
+func (s *Store) readMarkdownFile(ctx context.Context, name string, file []byte) (Input, []string, error) {
+	in, notes, err := openMarkdownFile(file)
 	if err != nil {
 		return Input{}, nil, err
 	}
@@ -287,7 +293,7 @@ func (s *Store) readMarkdownFile(ctx context.Context, name string, file []byte) 
 		return Input{}, nil, err
 	}
 
-	read, err := readMarkdown([]byte(body), bodyLine)
+	read, err := readMarkdown([]byte(in.text), in.textLine)
 	if err != nil {
 		return Input{}, nil, err
 	}
@@ -374,10 +380,13 @@ func cutFrontMatter(file string) (front, body string, bodyLine int, err error) {
 	return "", "", 0, ValidationError{Msg: "the front matter has no closing --- line", Field: "file"}
 }
 
-// markdownInput is the entry a front matter describes.
+// markdownInput is the entry a file describes. The body is still Markdown, in
+// text, which starts on line textLine of the file.
 type markdownInput struct {
 	Input
 	adminOnlyFields []string
+	text            string
+	textLine        int
 }
 
 var yamlErrorLine = regexp.MustCompile(`\bline (\d+):`)

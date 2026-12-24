@@ -14,6 +14,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
@@ -221,6 +222,46 @@ func TestMarkdownImportCountsAsASave(t *testing.T) {
 	}
 	if status, raw := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken, `{}`); status != http.StatusTooManyRequests {
 		t.Errorf("save after it = %d %s, want 429", status, raw)
+	}
+}
+
+func TestMarkdownExportsAreLimitedPerUser(t *testing.T) {
+	app, pool := newApp(t)
+	author, other := opsUser(t, pool, "author"), opsUser(t, pool, "author")
+	rows, err := pool.Query(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, title, body, author_id)
+		SELECT gen_random_uuid(), 'post', 'entry-' || n, 'en', gen_random_uuid(), 'Entry ' || n, jsonb_build_array(jsonb_build_object('_type', 'block', 'children',
+			jsonb_build_array(jsonb_build_object('_type', 'span', 'text', repeat('A sentence with ten words in it, or about that. ', 120))))), $1
+		FROM generate_series(1, 100) n RETURNING id::text`, author.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	hundred, err := json.Marshal(map[string]any{"ids": ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, method, path, body string
+		limit                    int
+	}{
+		{"downloads", http.MethodGet, "/api/v1/admin/entries/" + ids[0] + "/export", "", 60},
+		{"zips of 100 entries", http.MethodPost, "/api/v1/admin/entries/export", string(hundred), 6},
+	} {
+		for i := range tt.limit {
+			resp, raw := fetchFile(t, app, tt.method, tt.path, author.token, tt.body)
+			if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Skipped-Count") != "" {
+				t.Fatalf("%s: %d of %d = %d %.200s, want 200 with every entry", tt.name, i+1, tt.limit, resp.StatusCode, raw)
+			}
+		}
+		if resp, _ := fetchFile(t, app, tt.method, tt.path, author.token, tt.body); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+			t.Errorf("%s: one more = %d, want 429 with Retry-After", tt.name, resp.StatusCode)
+		}
+		if resp, _ := fetchFile(t, app, tt.method, tt.path, other.token, tt.body); resp.StatusCode == http.StatusTooManyRequests {
+			t.Errorf("%s: another user shares the count", tt.name)
+		}
 	}
 }
 

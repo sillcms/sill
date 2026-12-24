@@ -16,8 +16,19 @@ import (
 // in the zip: a hundred of them could pass the 4 KB of headers many proxies take.
 const skippedCountHeader = "X-Skipped-Count"
 
+// The exports one user may ask for a minute. Each block is parsed again to
+// check it, so an entry with the largest body takes about 0.5 s of processor
+// time and a zip can hold 100 of them.
+const (
+	entryExportRate = 60
+	zipExportRate   = 6
+)
+
 func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handler) {
-	adm.Get("/entries/:id/export", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+	const tooMany = "too many exports, try again in a minute"
+	limitExports := limitBy(newRateLimiter(entryExportRate), byUser, tooMany)
+	limitZips := limitBy(newRateLimiter(zipExportRate), byUser, tooMany)
+	adm.Get("/entries/:id/export", auth.Require(auth.CapEntriesRead), limitExports, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -29,7 +40,7 @@ func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handl
 		}
 		return sendDownload(c, content.MarkdownFileName(e), "text/markdown; charset=utf-8", file)
 	})
-	adm.Post("/entries/export", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+	adm.Post("/entries/export", auth.Require(auth.CapEntriesRead), limitZips, func(c fiber.Ctx) error {
 		type exportInput struct {
 			IDs []uuid.UUID `json:"ids"`
 		}

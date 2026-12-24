@@ -18,6 +18,10 @@ export function saveFile({ file, name }: Pick<ApiFile, 'file' | 'name'>) {
   URL.revokeObjectURL(url);
 }
 
+export function exportErrorText(err: unknown): string {
+  return err instanceof ApiError && err.status === 429 ? 'You exported a lot in a short time. Wait a minute and try again.' : errorText(err);
+}
+
 // Creates a draft from a Markdown file and opens it. `editing` is true while
 // quick edit is open over the list, with text in it.
 export function ImportMarkdown({ editing }: { editing: boolean }) {
