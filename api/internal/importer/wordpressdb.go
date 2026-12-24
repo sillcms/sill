@@ -412,6 +412,8 @@ func readWordPressRelationships(ctx context.Context, conn *sql.Conn, tables word
 		FROM `+tables.termRelationships+` tr
 		JOIN `+tables.termTaxonomy+` tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
 		JOIN `+tables.terms+` t ON t.term_id = tt.term_id
+		JOIN `+tables.posts+` p ON p.ID = tr.object_id
+		WHERE `+wordpressExportedPosts+`
 		ORDER BY tr.object_id, tr.term_order, tt.term_taxonomy_id`)
 	if err != nil {
 		return nil, wordpressRowsError(err)
@@ -432,10 +434,11 @@ func readWordPressRelationships(ctx context.Context, conn *sql.Conn, tables word
 }
 
 func readWordPressComments(ctx context.Context, conn *sql.Conn, tables wordpressTables, budget *wordpressReadBudget) ([]wordpressCommentRow, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT comment_ID, comment_post_ID
-		FROM `+tables.comments+`
-		WHERE comment_approved <> ?
-		ORDER BY comment_ID`, "spam")
+	rows, err := conn.QueryContext(ctx, `SELECT c.comment_ID, c.comment_post_ID
+		FROM `+tables.comments+` c
+		JOIN `+tables.posts+` p ON p.ID = c.comment_post_ID
+		WHERE c.comment_approved <> ? AND `+wordpressExportedPosts+`
+		ORDER BY c.comment_ID`, "spam")
 	if err != nil {
 		return nil, wordpressRowsError(err)
 	}
@@ -757,7 +760,10 @@ func wordpressAttachmentFileURL(settings wordpressLinkSettings, guid, attachedFi
 		return attachedFile
 	}
 	// Uploads from before WordPress 2.7 are stored with their server path.
-	if _, file, ok := strings.Cut(attachedFile, "wp-content/uploads/"); ok {
+	folder := strings.Trim(settings.uploadPath, "/")
+	if _, file, ok := strings.Cut(attachedFile, "/"+folder+"/"); ok && folder != "" {
+		attachedFile = file
+	} else if _, file, ok := strings.Cut(attachedFile, "wp-content/uploads/"); ok {
 		attachedFile = file
 	}
 	uploads := strings.TrimRight(settings.uploadURLPath, "/")

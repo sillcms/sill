@@ -634,6 +634,21 @@ func TestSnapshotWordPressDatabaseStopsAtTheSizeLimit(t *testing.T) {
 	}
 }
 
+// Rows of posts the export leaves out, or that are gone, do not count.
+func TestSnapshotWordPressDatabaseIgnoresRowsWithoutAnExportedPost(t *testing.T) {
+	adminDSN := wordpressMySQLDSN(t)
+	readOnly := setupParityMySQL(t, adminDSN)
+	big := parityMySQLAdmin(t, adminDSN)
+	rows := MaxWXRBytes/wordpressRowCost + 1
+	mustExecMySQL(t, big, `INSERT INTO wp_comments (comment_post_ID, comment_author, comment_date, comment_content)
+		SELECT 900000, '', now(), '' FROM seq_1_to_`+fmt.Sprint(rows))
+	mustExecMySQL(t, big, `INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order)
+		SELECT 900000 + seq, (SELECT min(term_taxonomy_id) FROM wp_term_taxonomy), 0 FROM seq_1_to_`+fmt.Sprint(rows))
+	if _, err := SnapshotWordPressDatabase(t.Context(), readOnly, "wp_"); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+}
+
 func compareParityDocuments(t *testing.T, snapshot DatabaseSnapshot, wxr string) {
 	t.Helper()
 	doc, err := parseWXRImportDocument(strings.NewReader(wxr))

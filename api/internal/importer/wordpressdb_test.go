@@ -199,6 +199,8 @@ func TestWordPressAttachmentFileURLMatchesUploadSettings(t *testing.T) {
 		{"server path", "/srv/uploads", "", "2024/01/a.png", "https://example.com/wp/wp-content/uploads/2024/01/a.png"},
 		{"own address", "files", "https://cdn.example.com/u/", "2024/01/a.png", "https://cdn.example.com/u/2024/01/a.png"},
 		{"file stored with its server path", "", "", "/var/www/wp-content/uploads/2008/01/a.png", "https://example.com/wp/wp-content/uploads/2008/01/a.png"},
+		{"file stored below a server path", "/srv/uploads", "https://cdn.example.com/media", "/srv/uploads/2008/01/a.png", "https://cdn.example.com/media/2008/01/a.png"},
+		{"file stored below a folder inside the installation", "files", "", "/var/www/files/2008/01/a.png", "https://example.com/wp/files/2008/01/a.png"},
 		{"no stored file", "", "", "", "https://example.com/guid.png"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
