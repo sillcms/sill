@@ -222,7 +222,7 @@ func (s *Store) follow(state groupState, t model.TypeDef, source *member) ([]*me
 }
 
 // checkFollowersTx refuses shared values that would take a follower over the
-// size limit, or give it a unique value that is in use.
+// size limit, or give it a unique value that is in use or a link it may not have.
 func (s *Store) checkFollowersTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, followers []*member, state groupState) error {
 	check := func(m *member, v version, changed []model.FieldDef) error {
 		if len(changed) == 0 {
@@ -233,6 +233,12 @@ func (s *Store) checkFollowersTx(ctx context.Context, tx pgx.Tx, t model.TypeDef
 		}
 		values, err := model.ParseValues(v.fields)
 		if err != nil {
+			return err
+		}
+		// The source can have kept a link whose target changed type since.
+		copied := t
+		copied.Fields = changed
+		if err := s.checkLinksTx(ctx, tx, copied, values, state); err != nil {
 			return err
 		}
 		for _, f := range changed {

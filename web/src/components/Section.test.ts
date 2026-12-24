@@ -69,7 +69,7 @@ test("entries shown in one document share no section ids", async () => {
 
 test("a comparison table's scroll landmark has a name distinct from its section", async () => {
   const html = await render({ _type: "sectionComparison", heading: "Compare plans", columns: [{ heading: "Sill" }], rows: [{ label: "Free", cells: [{ value: "yes" }] }] });
-  expect(html).toContain(">Compare plans table</caption>");
+  expect(html).toContain('>Compare plans <span lang="en">table</span></caption>');
   expect(html).not.toContain(">Compare plans</caption>");
 });
 
@@ -135,7 +135,7 @@ test("a column's list items carry their kind, and a caveat says so to screen rea
   const item = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", listItem: "bullet", children: [{ _type: "span", text: value }], ...extra });
   const html = await render({ _type: "sectionColumns", columns: [{ blocks: [item("Runs", { itemKind: "check" }), item("Slow", { itemKind: "caveat" }), item("Plain"), unknownKind] }, { blocks: [] }] });
   expect(html).toContain('<li class="cms-item-check">Runs</li>');
-  expect(html).toContain('<li class="cms-item-caveat"><span class="cms-visually-hidden">Caveat: </span>Slow</li>');
+  expect(html).toContain('<li class="cms-item-caveat"><span class="cms-visually-hidden" lang="en">Caveat: </span>Slow</li>');
   expect(html).toContain("<li>Plain</li>");
   expect(html).toContain("<li>Star</li>");
 });

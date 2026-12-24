@@ -7,7 +7,8 @@ import { isStaticOutput } from "./mode";
 export const HEADER_MENU = "main";
 export const FOOTER_MENU = "footer";
 
-export type NavLink = { label: string; href?: string; newTab: boolean; children: NavLink[] };
+// lang is set on a label the theme wrote itself, not the editor.
+export type NavLink = { label: string; href?: string; newTab: boolean; children: NavLink[]; lang?: string };
 
 // The public API already drops items whose entry is unpublished, so an item
 // without an href is a heading. A heading with nothing under it is dropped.

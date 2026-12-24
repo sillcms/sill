@@ -10,7 +10,7 @@ interface Props {
 const { links, id = "language-menu" } = Astro.props;
 ---
 {links.length > 1 && (
-  <nav class="language-menu" aria-label="Language" data-language-menu>
+  <nav class="language-menu" aria-label="Language" lang="en" data-language-menu>
     <button
       id={`${id}-trigger`}
       class="menu-trigger"

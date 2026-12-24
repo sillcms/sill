@@ -59,30 +59,30 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
   </ThemeLayout>
 ) : preview.state === "expired" ? (
   <ThemeLayout lang={lang} langs={langs} settings={settings}>
-    <title slot="head">Preview link expired</title>
+    <title slot="head" lang="en">Preview link expired</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
-    <main>
+    <section lang="en">
       <h1>This preview link has expired</h1>
       <p>Ask the person who shared it for a new link.</p>
-    </main>
+    </section>
   </ThemeLayout>
 ) : preview.state === "signed-out" ? (
   <ThemeLayout lang={lang} langs={langs} settings={settings}>
-    <title slot="head">Sign in to see this preview</title>
+    <title slot="head" lang="en">Sign in to see this preview</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
-    <main>
+    <section lang="en">
       <h1>Sign in to see this preview</h1>
       <p>Your session has ended. Sign in to the admin again to see your changes here.</p>
-    </main>
+    </section>
   </ThemeLayout>
 ) : preview.state === "forbidden" ? (
   <ThemeLayout lang={lang} langs={langs} settings={settings}>
-    <title slot="head">You can no longer preview this entry</title>
+    <title slot="head" lang="en">You can no longer preview this entry</title>
     <meta slot="head" name="robots" content="noindex, nofollow" />
-    <main>
+    <section lang="en">
       <h1>You can no longer preview this entry</h1>
       <p>Your account no longer has the right to edit it. Close the preview, or ask an administrator for access.</p>
-    </main>
+    </section>
   </ThemeLayout>
 ) : (
   <NotFoundTemplate langs={langs} settings={settings} />

@@ -137,6 +137,10 @@ The API refuses a value its field does not take with `422` and names the field, 
   the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save. An API token
   without `entries:read` cannot change to a type that drops an admin-only field
   or makes a public one admin-only.
+- **A link** is checked when the entry that has it is saved or published. An entry that changes its type does not change the
+  ones that link to it, not even when a release writes them. They keep the link, and their next save
+  is refused until it goes to an entry of the right type. So is publishing a working draft or a release with it; publishing
+  an entry that has no working draft changes only its status.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
   stored as `null`.
 - **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that
@@ -145,7 +149,9 @@ The API refuses a value its field does not take with `422` and names the field, 
   back.
 - **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
   and copied to the other languages, entries in the trash included. When that entry is live, the copy is made when its
-  draft is published. The change is refused when it would take a translation's fields over the 256 KiB limit. The author of
+  draft is published, also to a live translation: whoever may publish the default-language entry decides the shared values of
+  every language. The change is refused when it would take a translation's fields over the 256 KiB limit, or copy a link to
+  an entry that changed type. The author of
   a translation therefore sees the shared values of its source, admin-only ones included, even when they may not open the
   source entry. A working draft can change a shared field and then become a translation, as when the first default-language
   entry is written afterwards. Saving or publishing that draft is refused until it sends the source's value, or the source
@@ -156,11 +162,16 @@ The API refuses a value its field does not take with `422` and names the field, 
   A release is refused when a pinned entry would go live with another shared value than it was pinned with. This also
   happens when the release itself changes the value on the default-language entry: publish that entry first, then pin the
   translation again.
+  With a shared admin-only field in the type, a new entry could clear a value in the trash that its author may not see. So it
+  is refused for a user who may not open the entry in the trash, for an API token without `entries:read`, and in a release or
+  a scheduled change for everyone: restore the entry in the trash or delete it for good, or publish the draft yourself. Such a
+  token also cannot change an entry to a type that another translation has. Taking an entry off the site then keeps its old
+  type.
 - **A release** is checked as it will leave the site, with all its entries live and their translations in step. The order of
   its entries therefore does not matter: a link may go to an entry that gets the right type in the same release.
 - **Unpublishing or trashing** an entry is never refused for its custom fields. When its working draft holds values that could
   not be published, such as a link to an entry that changed type, the entry keeps the draft's title and body with the values
-  it had on the site. If only a shared field is in the way, that field alone keeps the value the other languages have;
+  it had on the site. If only a shared field is in the way, the shared fields together keep the values the other languages have;
   trashing an entry always does this while a translation is outside the trash. When the draft also changes the language or
   type and the values are not allowed there, the entry keeps its own language, type and slug. A revision with a note keeps
   the draft's version. Scheduling a published entry checks its draft as publishing does, and refuses it.
@@ -234,7 +245,7 @@ deployed, since they compare the database with the model in the binary:
 ```sh
 sill model orphans       # type, key and how many entries hold it
 sill model prune         # the same list; removes nothing
-sill model prune --yes   # removes the values from entries and working drafts
+sill model prune --yes   # removes the values from entries, working drafts and releases
 ```
 
 `prune --yes` cannot be undone. It skips keys a field names in `Was`. Revisions keep the values they were saved with.
