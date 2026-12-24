@@ -40,14 +40,15 @@ export function MediaPicker({
   const folders = useQuery({ ...mediaFoldersQuery(current?.id ?? null), enabled: open });
   const files = list.data?.pages.flatMap((page) => page.data) ?? [];
   // Load more goes away with the last page, so focus moves on to the first
-  // file it added.
+  // file it added, unless the focus left the button or the picker closed first.
   const grid = useRef<HTMLUListElement>(null);
   const addedFrom = useRef(0);
   useEffect(() => {
+    if (!open) addedFrom.current = 0;
     if (addedFrom.current === 0 || files.length <= addedFrom.current) return;
     grid.current?.children[addedFrom.current]?.querySelector('button')?.focus();
     addedFrom.current = 0;
-  }, [files.length]);
+  }, [open, files.length]);
   const noun = accept.length > 0 && accept.every((mime) => mime.startsWith('image/')) ? 'images' : 'files';
 
   return (
@@ -121,8 +122,17 @@ export function MediaPicker({
           {list.hasNextPage && (
             <Button
               aria-disabled={list.isFetchingNextPage}
-              onClick={() => {
+              onFocus={() => {
+                if (list.isFetchingNextPage) addedFrom.current = files.length;
+              }}
+              onBlur={(e) => {
+                // Leaving the window blurs the button too, but it stays the active element.
+                if (document.activeElement !== e.currentTarget) addedFrom.current = 0;
+              }}
+              onClick={(e) => {
                 if (list.isFetchingNextPage) return;
+                // Safari leaves a clicked button without focus.
+                e.currentTarget.focus();
                 addedFrom.current = files.length;
                 void list.fetchNextPage();
               }}

@@ -752,6 +752,62 @@ test('the media picker reaches every file that matches: Load more adds the next 
   }
 });
 
+const moreFiles = () => {
+  const button = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((el) => / left\)$/.test(el.textContent ?? ''));
+  if (!button) throw new Error('no Load more');
+  return button;
+};
+const pickerSearch = () => q<HTMLInputElement>('[role="dialog"] input');
+for (const [how, meanwhile, focused] of [
+  ['stays in the search when it went there before the next files came', async () => act(async () => pickerSearch().focus()), pickerSearch],
+  [
+    'stays where it is when the picker was closed and opened again meanwhile',
+    async () => {
+      await act(async () => q('[role="dialog"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      await settle();
+      expect(document.querySelector('.ed-media-item')).toBeNull();
+      await click(q('#field-poster'));
+      await act(async () => pickerSearch().focus());
+    },
+    pickerSearch,
+  ],
+  [
+    'moves on when it came back to Load more in time',
+    async () => {
+      await act(async () => pickerSearch().focus());
+      await act(async () => moreFiles().focus());
+    },
+    () => document.querySelectorAll('.ed-media-item')[50],
+  ],
+] as const) {
+  test(`focus in the media picker ${how}`, async () => {
+    const files = Array.from({ length: 60 }, (_, i) => image(`f${i}`));
+    const next = Promise.withResolvers<void>();
+    const server = globalThis.fetch;
+    globalThis.fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (!url.pathname.endsWith('/media')) return server(input, init);
+        if (url.searchParams.get('cursor')) await next.promise;
+        return pageOf(files, url.searchParams);
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    const page = await mount({ poster: 'm1' });
+    try {
+      await click(q('#field-poster'));
+      await click(moreFiles());
+      await meanwhile();
+      next.resolve();
+      await settle();
+      expect(document.querySelectorAll('.ed-media-item')).toHaveLength(60);
+      expect(document.activeElement).toBe(focused() ?? null);
+    } finally {
+      await page.unmount();
+    }
+  });
+}
+
 test('a field that takes one entry replaces it with the next choice', async () => {
   const page = await mount({ host: uid('old') });
   try {

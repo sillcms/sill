@@ -3,15 +3,18 @@ import './test-dom';
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { noteActivity, pageOwner, recordExpiry, resetOwnSession, sessionState } from './session-expiry';
 import { api, type Profile, sessionQuery } from './api';
+import { requireSession } from './auth';
+import { ImpersonationBanner } from './shell/ImpersonationBanner';
 import { entryTermsWrite } from './terms';
 import { SessionWatch, useSessionState } from './SessionDialogs';
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import { showToast } from './toast';
 import { Toasts } from './Toasts';
+import { ViewAsDialog } from './view-as-ui';
 
 const t0 = Date.parse('2026-12-20T10:00:00Z');
 const minute = 60_000;
@@ -87,8 +90,8 @@ function Shell() {
   );
 }
 
-async function mount(userId = 'u1', impersonationId?: string) {
-  const root = createRootRoute({ component: Shell });
+async function mount(userId = 'u1', impersonationId?: string, beside?: ReactNode) {
+  const root = createRootRoute({ component: () => [<Shell key="shell" />, <div key="beside">{beside}</div>] });
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
   await router.load();
   const host = document.body.appendChild(document.createElement('div'));
@@ -336,6 +339,105 @@ test('the answer to a write from a replaced impersonation reaches nobody', async
   await second();
   expect(settled).toBe(false);
   expect(client.getQueryData<object>(['entries', 'detail', 'e1'])).toBeUndefined();
+});
+
+const named = (method: string, path: string) =>
+  sent.filter((r) => r.method === method && r.url.endsWith(path)).map((r) => r.headers.get('X-CMS-User'));
+const press = (name: string) => act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === name)?.click());
+// The browser session changes hands, but no answer says yet who has it.
+async function changeHands(how: 'start' | 'end') {
+  recordExpiry(iso(t0 + 60 * minute));
+  const beside = how === 'start' ? <ViewAsDialog user={{ id: 'u2', name: 'Una' }} onDone={() => {}} /> : <ImpersonationBanner impersonation={impersonation('imp1')} />;
+  const client = await mount('u1', how === 'end' ? 'imp1' : undefined, beside);
+  let letGo = (_: Response) => {};
+  answer = () => {
+    if (sent.at(-1)?.method !== 'GET') return Response.json({ data: impersonation('imp1') });
+    return new Promise<Response>((resolve) => (letGo = resolve));
+  };
+  if (how === 'start') {
+    const reason = document.querySelector('textarea');
+    if (!reason) throw new Error('no reason field');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(reason, 'check');
+      reason.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press('View as Una');
+  } else await press('Exit');
+  for (let i = 0; i < 20 && pageOwner.get().typist; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(pageOwner.get().typist).toBeUndefined();
+  return { client, session: (user: Profile) => act(async () => letGo(Response.json({ data: user }))) };
+}
+
+for (const [how, next, name] of [
+  ['start', profile('u2', t0 + 90 * minute, 'imp1'), 'u2/a1'],
+  ['end', profile('a1', t0 + 90 * minute), 'a1'],
+] as const) {
+  test(`a write asked for at the ${how} of a view as another user never goes out, and the next one names the new user`, async () => {
+    const { session } = await changeHands(how);
+    let settled = false;
+    for (const [method, path] of [['PUT', '/menus/m1'], ['PATCH', '/session']] as const) {
+      void api(path, { method, body: '{}' }).finally(() => {
+        settled = true;
+      });
+    }
+    await second();
+    await session(next);
+    await second();
+    expect(named('PUT', '/menus/m1')).toEqual([]);
+    expect(named('PATCH', '/session')).toEqual([]);
+    expect(settled).toBe(false);
+    answer = () => Response.json({ data: {} });
+    await api('/menus/m1', { method: 'PUT', body: '{}' });
+    expect(named('PUT', '/menus/m1')).toEqual([name]);
+  });
+}
+
+test('a view ended before this tab saw it start opens the page again for the same user', async () => {
+  const { session } = await changeHands('start');
+  const mine = field();
+  await api('/impersonation', { method: 'DELETE' });
+  await second();
+  await session(profile('u1', t0 + 90 * minute));
+  await second();
+  expect(field()).not.toBe(mine);
+  answer = () => Response.json({ data: {} });
+  void api('/menus/m1', { method: 'PUT', body: '{}' });
+  await second();
+  expect(named('PUT', '/menus/m1')).toEqual(['u1']);
+});
+
+test('a watcher that comes back during the change still starts the page over', async () => {
+  const { session } = await changeHands('end');
+  for (const c of cleanups.splice(0)) await c();
+  await mount('a1');
+  const mine = field();
+  await session(profile('a1', t0 + 90 * minute));
+  await second();
+  expect(field()).not.toBe(mine);
+  answer = () => Response.json({ data: {} });
+  await api('/menus/m1', { method: 'PUT', body: '{}' });
+  expect(named('PUT', '/menus/m1')).toEqual(['a1']);
+});
+
+test('an error screen during the change keeps writes back, and the sign-in pages may write', async () => {
+  const { client } = await changeHands('start');
+  for (const c of cleanups.splice(0)) await c();
+  answer = () => Response.json({ detail: 'unauthorized' }, { status: 401 });
+  void api('/menus/m1', { method: 'PUT', body: '{}' }).catch(() => {});
+  await api('/session', { method: 'DELETE' }).catch(() => {});
+  expect(named('PUT', '/menus/m1')).toEqual([]);
+  expect(named('DELETE', '/session')).toEqual([null]);
+  await expect(requireSession(client, '/')).rejects.toBeDefined();
+  void api('/password-reset', { method: 'POST', body: '{}' }).catch(() => {});
+  expect(named('POST', '/password-reset')).toEqual([null]);
+});
+
+test('a profile change names the user of its page', async () => {
+  await mount('u1');
+  answer = () => Response.json({ data: {} });
+  await api('/session', { method: 'PATCH', body: '{}' });
+  await api('/session/avatar', { method: 'PUT', body: '{}' });
+  expect([...named('PATCH', '/session'), ...named('PUT', '/session/avatar')]).toEqual(['u1', 'u1']);
 });
 
 test('a tag change the last user left unfinished does not hold back the next one', async () => {

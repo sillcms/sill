@@ -1,6 +1,6 @@
 import { mutationOptions, type QueryClient, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { ApiError, api, type Fetcher } from './api';
+import { ApiError, api, type Fetcher, whileOwnedBy } from './api';
 import { entryKeys } from './entries';
 import { explainRefusal } from './entry-save';
 import { pageOwner } from './session-expiry';
@@ -145,13 +145,13 @@ async function editEntryTerms(
   entryId: string,
   edit: (current: readonly Term[]) => string[] | undefined,
   fetcher?: Fetcher,
-  // Named before the first read, so the write after it names the same person.
-  typist = pageOwner.get().typist,
+  typist?: string,
   onUnanswered?: () => void,
 ): Promise<Term[]> {
+  const owner = pageOwner.get();
   let unanswered: { version: string; err: unknown } | undefined;
   for (let writes = 0; ; writes++) {
-    const current = await fetchEntryTerms(entryId, fetcher);
+    const current = await fetchEntryTerms(entryId, fetcher).finally(() => whileOwnedBy(owner));
     const next = edit(current.data);
     if (next === undefined) return current.data;
     if (unanswered && (writes > 1 || current.version !== unanswered.version)) throw unanswered.err;

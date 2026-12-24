@@ -34,7 +34,9 @@ async function followSession(queryClient: ReturnType<typeof useQueryClient>, rou
   const { endedAt, signedOutAt } = readShared();
   page.current = { userId: user.id, impersonationId: user.impersonation?.id ?? '', endedAt };
   const predicate = (q: Query) => q.queryKey[0] !== sessionQuery.queryKey[0];
-  if (user.id === was.userId && (user.impersonation?.id ?? '') === was.impersonationId) {
+  // A view that started and ended between two ticks leaves the same user, but
+  // the writes asked for meanwhile never finish: that page starts over too.
+  if (!pageOwner.get().changing && user.id === was.userId && (user.impersonation?.id ?? '') === was.impersonationId) {
     sessionState.signedIn();
     pageOwner.release();
     void queryClient.invalidateQueries({ predicate });
@@ -66,8 +68,13 @@ export function SessionWatch() {
   useEffect(() => {
     const user = queryClient.getQueryData(sessionQuery.queryKey);
     page.current = { userId: user?.id, impersonationId: user?.impersonation?.id ?? '', endedAt: readShared().endedAt };
-    if (user) pageOwner.open(typistOf(user));
-    return () => pageOwner.leave();
+    // Only followSession ends a change of hands, because it starts the page
+    // over: this effect can run again beside a page that stays, or after an
+    // error screen.
+    if (user && !pageOwner.get().changing) pageOwner.open(typistOf(user));
+    return () => {
+      if (!pageOwner.get().changing) pageOwner.leave();
+    };
   }, [queryClient]);
   useEffect(() => {
     const recheck = () => {
@@ -108,7 +115,7 @@ export function SessionWatch() {
       const { userId, impersonationId, endedAt } = page.current;
       const userMismatch = shared.userId !== '' && (shared.userId !== userId || shared.impersonationId !== impersonationId);
       if (userMismatch) sessionState.stopSaves();
-      const another = sessionState.get().ended || shared.endedAt > endedAt || userMismatch;
+      const another = sessionState.get().ended || shared.endedAt > endedAt || userMismatch || pageOwner.get().changing;
       if (p.kind !== 'ended' && shared.checkedAt > 0 && another && !checking.current && backoff.current.due(Date.now())) {
         checking.current = true;
         void followSession(queryClient, router, page)

@@ -13,7 +13,6 @@ import {
   restoreRevision,
   revisionQuery,
   revisionsQuery,
-  entryQuery,
 } from '../entries';
 import { formatDateTime } from '../format';
 import { settingsQuery } from '../settings';
@@ -277,8 +276,7 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
   const translate = useMutation({
     mutationFn: async (lang: string) => {
       await onBeforeTranslate();
-      const fresh = await queryClient.fetchQuery({ ...entryQuery(entry.id), staleTime: 0 });
-      return createTranslation(fresh, lang, await queryClient.query(contentModelQuery));
+      return createTranslation(queryClient, entry.id, lang);
     },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(entry.translation_group) });

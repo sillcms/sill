@@ -16,8 +16,8 @@ export function ImpersonationBanner({ impersonation }: { impersonation: Imperson
     onSuccess: async () => {
       // Every cached answer was made with the other user's permissions.
       queryClient.clear();
-      // So a write before SessionWatch notices the change is not named as the old user's.
-      pageOwner.leave();
+      // No write goes out until SessionWatch opens the page for whoever it is now.
+      pageOwner.change();
       await navigate({ to: '/users' });
     },
   });

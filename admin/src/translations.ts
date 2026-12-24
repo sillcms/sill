@@ -1,8 +1,9 @@
-import { queryOptions } from '@tanstack/react-query';
+import { type QueryClient, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api, type Fetcher } from './api';
-import { type ContentModel, type ContentType, contentType } from './content-model';
-import { createEntry, type Entry, type EntryInput } from './entries';
+import { api, type Fetcher, whileOwnedBy } from './api';
+import { contentModelQuery, type ContentType, contentType } from './content-model';
+import { createEntry, type Entry, type EntryInput, entryQuery } from './entries';
+import { pageOwner } from './session-expiry';
 
 export type LanguageProgress = components['schemas']['LanguageProgress'];
 export type TranslationProgress = components['schemas']['TranslationProgress'];
@@ -151,6 +152,10 @@ export async function markTranslationUpToDate(id: string, fetcher?: Fetcher): Pr
   return (await api<{ data: Entry }>(`/entries/${id}/translation/up-to-date`, { method: 'POST' }, fetcher)).data;
 }
 
-export function createTranslation(source: Entry, lang: string, model: ContentModel) {
+// Copies the entry as the server has it now into a new translation.
+export async function createTranslation(client: QueryClient, id: string, lang: string): Promise<Entry> {
+  const owner = pageOwner.get();
+  const reads = Promise.all([client.fetchQuery({ ...entryQuery(id), staleTime: 0 }), client.query(contentModelQuery)]);
+  const [source, model] = await reads.finally(() => whileOwnedBy(owner));
   return createEntry(translationInput(source, lang, contentType(model, source.type)));
 }
