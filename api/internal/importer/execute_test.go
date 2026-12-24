@@ -1346,8 +1346,8 @@ func TestExecuteWorkerLeavesEarlierPostsAuthorlessWhenALaterImportCreatesTheAcco
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if authors["post-101"] != "" {
-		t.Fatalf("post imported before the account exists has author %q, want none", authors["post-101"])
+	if author, ok := authors["post-101"]; !ok || author != "" {
+		t.Fatalf("post imported before the account exists: found %t with author %q, want found with none", ok, author)
 	}
 	if authors["post-102"] != "writer@example.com" {
 		t.Fatalf("post imported with the account has author %q, want writer@example.com", authors["post-102"])

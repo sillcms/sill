@@ -96,6 +96,18 @@ test('a full first page offers the next page, whose links can be turned off', as
   await until(() => calls.includes('DELETE /api/v1/admin/releases/r1/preview-links/l101'));
 });
 
+test('a link turned off between two page loads shows as off', async () => {
+  const many = Array.from({ length: 101 }, (_, i) => link(`l${i + 1}`, 'active'));
+  await show(profile('editor'), many);
+  // Another editor turns off the link that the next page repeats.
+  many[99] = link('l100', 'revoked');
+  await press('Show more');
+  await until(() => document.body.textContent?.includes('l101') ?? false);
+  const rows = [...document.querySelectorAll('.plink-row')];
+  expect(rows[99]?.textContent).toContain('l100');
+  expect(rows[99]?.textContent).toContain('Off');
+});
+
 test('turning a release link off asks first, then shows it off', async () => {
   const calls = await show(profile('editor'), [link('l1', 'active')]);
   expect(document.body.textContent).not.toContain('Only links you made');

@@ -104,14 +104,12 @@ export function StatusBadge({ status }: { status: ReleaseStatus }) {
 export function ReleasePreviewLinksDialog({ release, onClose }: { release: Release; onClose: () => void }) {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const pages = useInfiniteQuery(releasePreviewLinksQuery(release.id));
-  const unique = useMemo(() => {
-    const seen = new Set<string>();
-    return pages.data?.pages.flat().filter((link) => {
-      if (seen.has(link.id)) return false;
-      seen.add(link.id);
-      return true;
-    });
-  }, [pages.data]);
+  // A link can repeat on a later page: it keeps its place and shows the later,
+  // fresher state.
+  const unique = useMemo(
+    () => pages.data && [...new Map(pages.data.pages.flat().map((link) => [link.id, link])).values()],
+    [pages.data],
+  );
   const links = {
     data: unique,
     isError: pages.isError,

@@ -27,9 +27,10 @@ test("startRenderer tries the next port when one is taken before the renderer st
   const dir = mkdtempSync(join(tmpdir(), "renderer-server-"));
   const entry = join(dir, "entry.mjs");
   writeFileSync(entry, `import { createServer } from "node:http";
-createServer((request, response) => response.end("ok")).listen(Number(process.env.PORT), "127.0.0.1");
+const server = createServer((request, response) => response.end("ok"));
+setTimeout(() => server.listen(Number(process.env.PORT), "127.0.0.1"), 300);
 `);
-  const blocker = createServer((_request, response) => setTimeout(() => response.end("busy"), 250));
+  const blocker = createServer((_request, response) => response.end("busy"));
   await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
   const blockedAddress = blocker.address();
   if (!blockedAddress || typeof blockedAddress === "string") throw new Error("no blocked port");

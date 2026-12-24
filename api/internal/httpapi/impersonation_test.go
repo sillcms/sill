@@ -101,6 +101,12 @@ func TestImpersonationFlow(t *testing.T) {
 		{http.MethodPut, "/api/v1/admin/entry-views/columns", `{}`},
 		{http.MethodPut, "/api/v1/admin/entry-views/" + uuid.NewString(), `{}`},
 		{http.MethodDelete, "/API/v1/admin/Entry-Views/" + uuid.NewString() + "/", ""},
+		// Spelling variants of a path follow the same rule.
+		{http.MethodPut, "/api/v1/admin/me/preferences/", `{}`},
+		{http.MethodPut, "/api/v1/admin/me/preferences///", `{}`},
+		{http.MethodPut, "/api/v1/admin//me//preferences", `{}`},
+		{http.MethodPut, "/API/V1/ADMIN/ME/PREFERENCES", `{}`},
+		{http.MethodPut, "/api/v1/admin/%6D%65/%70references", `{}`},
 	}
 	for _, tc := range refused {
 		if r := cookieRequest(t, app, tc.method, tc.path, adminCookie, true, tc.body); r.StatusCode != http.StatusForbidden {
@@ -167,6 +173,22 @@ func TestImpersonationFlow(t *testing.T) {
 	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+e.ID.String()+"/status", adminCookie, true, `{"status":"published"}`); r.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(r.Body)
 		t.Fatalf("publish while viewing as = %d %s", r.StatusCode, raw)
+	}
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/api/v1/admin/entries/" + e.ID.String() + "/status/", http.StatusOK},
+		{"/api/v1/admin/entries/" + e.ID.String() + "/status///", http.StatusOK},
+		{"/API/V1/ADMIN/ENTRIES/" + e.ID.String() + "/STATUS", http.StatusOK},
+		{"/api/v1/admin/%65ntries/" + e.ID.String() + "/%73tatus", http.StatusOK},
+		// A doubled slash names no route.
+		{"/api/v1/admin/entries//" + e.ID.String() + "/status", http.StatusNotFound},
+		{"/api/v1/admin//entries/" + e.ID.String() + "/status", http.StatusForbidden},
+	} {
+		if r := cookieRequest(t, app, http.MethodPost, tc.path, adminCookie, true, `{"status":"published"}`); r.StatusCode != tc.want {
+			t.Errorf("POST %s while viewing as = %d, want %d", tc.path, r.StatusCode, tc.want)
+		}
 	}
 	var stamped int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pending_publish_changes WHERE actor_id = $1 AND impersonator_id = $2`,
