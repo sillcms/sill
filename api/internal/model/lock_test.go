@@ -147,6 +147,18 @@ func TestLockHoldsWhatTheCheckNeeds(t *testing.T) {
 	}
 }
 
+func TestParseLockRefusesTheEarlierFormat(t *testing.T) {
+	for name, field := range map[string]string{
+		"required field with a default": `{"key":"a","kind":"text","required":true,"default":"x"}`,
+		"select with options":           `{"key":"a","kind":"select","required":false,"options":[{"value":"low","label":"Low"}]}`,
+	} {
+		_, err := ParseLock([]byte(`{"types":[{"key":"event","label":"Events","fields":[` + field + `]}]}`))
+		if err == nil || !strings.Contains(err.Error(), "earlier format") || !strings.Contains(err.Error(), "sill model lock") {
+			t.Errorf("%s: ParseLock = %v, want the earlier format refused with how to write the lock again", name, err)
+		}
+	}
+}
+
 func TestChanges(t *testing.T) {
 	_, lock := lockWith(t, Text("a").MaxLength(5), Text("b"))
 	m, own := lockWith(t, Text("a").MaxLength(9), Text("c").Was("b"), Text("d"))

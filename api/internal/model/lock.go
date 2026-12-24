@@ -3,6 +3,7 @@ package model
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -91,6 +92,26 @@ func (m *Model) LockJSON() ([]byte, error) {
 
 // ParseLock reads a lock file.
 func ParseLock(raw []byte) (Lock, error) {
+	// The earlier format held whole definitions, a default and no has_default.
+	// Read as this one, a field would lose its default without a word.
+	var format struct {
+		Types []struct {
+			Fields []struct {
+				HasDefault *bool `json:"has_default"`
+			} `json:"fields"`
+		} `json:"types"`
+	}
+	if err := json.Unmarshal(raw, &format); err != nil {
+		return Lock{}, fmt.Errorf("read the model lock: %w", err)
+	}
+	for _, t := range format.Types {
+		for _, f := range t.Fields {
+			if f.HasDefault == nil {
+				return Lock{}, errors.New("read the model lock: it is in an earlier format that cannot be compared. " +
+					"Set your model change aside, run `sill model lock` to write the lock again, commit it, then check the change")
+			}
+		}
+	}
 	var l Lock
 	if err := json.Unmarshal(raw, &l); err != nil {
 		return Lock{}, fmt.Errorf("read the model lock: %w", err)

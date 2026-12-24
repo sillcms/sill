@@ -2,10 +2,12 @@ package content
 
 import (
 	"context"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 )
 
@@ -46,8 +48,8 @@ func (s *Store) OrphanedFields(ctx context.Context) ([]OrphanedField, error) {
 }
 
 // PruneOrphanedFields removes the values OrphanedFields lists from entries and
-// working drafts, and returns that list. Revisions and release pins keep
-// theirs. It commits a batch of entries at a time, so after an error some
+// working drafts, and returns what it removed, which is less when another prune
+// got there first. Revisions and release pins keep theirs. It commits a batch of entries at a time, so after an error some
 // values are gone and running it again removes the rest.
 func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error) {
 	// Search text saved while a field was declared still holds its value.
@@ -61,6 +63,7 @@ func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error
 	types, keys := make([]string, len(orphans)), make([]string, len(orphans))
 	for i, o := range orphans {
 		types[i], keys[i] = o.Type, o.Key
+		orphans[i].Entries, orphans[i].Values = 0, 0
 	}
 	for after := uuid.Nil; ; {
 		rows, err := s.pool.Query(ctx, `SELECT e.id FROM entries e LEFT JOIN entry_drafts d ON d.entry_id = e.id
@@ -75,26 +78,48 @@ func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error
 			return nil, err
 		}
 		if len(page) == 0 {
-			return orphans, nil
+			return slices.DeleteFunc(orphans, func(o OrphanedField) bool { return o.Values == 0 }), nil
 		}
 		after = page[len(page)-1]
-		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.pruneTx(ctx, tx, page, types, keys) }); err != nil {
+		removed, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]OrphanedField, error) { return s.pruneTx(ctx, tx, page, types, keys) })
+		if err != nil {
 			return nil, err
+		}
+		// No entry is in two batches, so the counts add up.
+		for _, r := range removed {
+			if i := slices.IndexFunc(orphans, func(o OrphanedField) bool { return o.Type == r.Type && o.Key == r.Key }); i >= 0 {
+				orphans[i].Entries += r.Entries
+				orphans[i].Values += r.Values
+			}
 		}
 	}
 }
 
 // pruneTx removes keys[i] from the entries in ids of type types[i] and from
-// their working drafts. Versions stay, since no response shows these values.
-func (s *Store) pruneTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, types, keys []string) error {
+// their working drafts, and counts what they held under any of keys. Versions
+// stay, since no response shows these values.
+func (s *Store) pruneTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, types, keys []string) ([]OrphanedField, error) {
 	if err := lockTranslationsTx(ctx, tx, ids...); err != nil {
-		return err
+		return nil, err
+	}
+	// Counted under the lock, so a value another prune removed is not counted.
+	held, err := tx.Query(ctx, `SELECT type, key, count(DISTINCT id)::int, count(*)::int FROM (
+			SELECT e.id, e.type, k.key FROM entries e, jsonb_object_keys(e.fields) AS k(key) WHERE e.id = ANY($1)
+			UNION ALL
+			SELECT d.entry_id, d.type, k.key FROM entry_drafts d, jsonb_object_keys(d.fields) AS k(key) WHERE d.entry_id = ANY($1)
+		) stored WHERE (type, key) IN (SELECT * FROM unnest($2::text[], $3::text[])) GROUP BY type, key`, ids, types, keys)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := pgx.CollectRows(held, pgx.RowToStructByPos[OrphanedField])
+	if err != nil {
+		return nil, err
 	}
 	rows, err := tx.Query(ctx, `UPDATE entries e SET fields = e.fields - o.keys
 		FROM (SELECT type, array_agg(key) AS keys FROM unnest($2::text[], $3::text[]) AS u(type, key) GROUP BY type) o
 		WHERE e.id = ANY($1) AND e.type = o.type AND e.fields ?| o.keys RETURNING e.id, e.status = 'published'`, ids, types, keys)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var tags []string
 	var id uuid.UUID
@@ -105,16 +130,16 @@ func (s *Store) pruneTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, types, 
 		}
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE entry_drafts d SET fields = d.fields - o.keys
 		FROM (SELECT type, array_agg(key) AS keys FROM unnest($2::text[], $3::text[]) AS u(type, key) GROUP BY type) o
 		WHERE d.entry_id = ANY($1) AND d.type = o.type AND d.fields ?| o.keys`, ids, types, keys); err != nil {
-		return err
+		return nil, err
 	}
 	if len(tags) == 0 {
-		return nil
+		return removed, nil
 	}
 	// An API still running code that declares the fields shows their values.
-	return s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.Change{Kind: deploy.KindPublish, Summary: "Removed custom field values the content model no longer declares"})
+	return removed, s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.Change{Kind: deploy.KindPublish, Summary: "Removed custom field values the content model no longer declares"})
 }

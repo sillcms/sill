@@ -156,6 +156,32 @@ func TestPruneWorksInBatches(t *testing.T) {
 	}
 }
 
+// Another prune can remove a value between the count and the batch that holds it.
+func TestPruneCountsWhatItRemoved(t *testing.T) {
+	f := newFieldsFixture(t)
+	var items []content.ImportEntry
+	for i := range 101 {
+		items = append(items, content.ImportEntry{Input: event(fmt.Sprintf("live-%d", i), "en", `{"memo":"x"}`), Status: "published"})
+	}
+	if _, err := f.declaring(t, model.Text("memo")).ImportEntries(t.Context(), items); err != nil {
+		t.Fatal(err)
+	}
+	m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box", ListColumns: []string{"title"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := content.NewStore(f.pool, deploy.NotifierFunc(func(ctx context.Context, _ pgx.Tx, _ []string) error {
+		// The last entry by id is in the second batch, which has no lock yet.
+		_, err := f.pool.Exec(ctx, `UPDATE entries SET fields = fields - 'memo' WHERE id = (SELECT id FROM entries ORDER BY id DESC LIMIT 1)`)
+		return err
+	})).WithModel(m)
+
+	want := content.OrphanedField{Type: "event", Key: "memo", Entries: 100, Values: 100}
+	if got, err := store.PruneOrphanedFields(t.Context()); err != nil || len(got) != 1 || got[0] != want {
+		t.Errorf("pruned = %+v, %v, want %+v", got, err, want)
+	}
+}
+
 func TestPruneKeepsRevisionsAndPins(t *testing.T) {
 	f := newFieldsFixture(t)
 	before := f.declaring(t, model.Text("venue"), model.Text("memo"))
@@ -169,9 +195,11 @@ func TestPruneKeepsRevisionsAndPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	before.save(t, e.ID, event("kept", "en", `{"venue":"Hall"}`))
+	wantFields(t, "stored fields before pruning", f.stored(t, "kept"), `{"venue":"Hall","memo":"x"}`)
 
-	if _, err := f.declaring(t, model.Text("venue")).PruneOrphanedFields(t.Context()); err != nil {
-		t.Fatal(err)
+	want := content.OrphanedField{Type: "event", Key: "memo", Entries: 1, Values: 1}
+	if got, err := f.declaring(t, model.Text("venue")).PruneOrphanedFields(t.Context()); err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("pruned = %+v, %v, want %+v", got, err, want)
 	}
 	wantFields(t, "stored fields after pruning", f.stored(t, "kept"), `{"venue":"Hall"}`)
 	for table, query := range map[string]string{
