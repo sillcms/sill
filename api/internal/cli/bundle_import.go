@@ -42,8 +42,7 @@ type plannedMedia struct {
 }
 
 func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool *pgxpool.Pool, contentStore *content.Store, mediaStore *media.Store, driver storage.Driver, stdout, stderr io.Writer) error {
-	// The lock covers the plan, the storage writes and their cleanup, so that no
-	// other import relies on or writes a file this one may still delete. All the
+	// One import at a time, so that two never write the same file. All the
 	// import's queries run on the lock's session: a pool of one connection has no
 	// second one to give, and an import that lost its lock cannot commit.
 	lock, err := pool.Acquire(ctx)
@@ -90,38 +89,31 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 		return writef(stdout, "imported 0 entries and 0 media files\n")
 	}
 
-	written := []string{}
-	cleanup := func() {
-		for _, key := range written {
-			// Without its session the lock is gone, and another import may already
-			// use the files still to delete. A file that no row names does no harm.
-			if lock.Ping(context.WithoutCancel(ctx)) != nil {
-				return
-			}
-			_ = driver.Delete(context.WithoutCancel(ctx), key)
+	// The files of a failed import stay: another import may already use them once
+	// this one lost its lock, and the next run takes the ones it finds.
+	stored := 0
+	failed := func(err error) error {
+		if stored == 0 {
+			return err
 		}
+		return errors.Join(err, writef(stderr, "%d new media files stay in storage; running the import again uses them\n", stored))
 	}
 	for _, planned := range writes {
 		upload, err := readBundleMedia(verified.source, planned.item.ID, planned.file, verified.maxUpload)
 		if err != nil {
-			cleanup()
-			return err
+			return failed(err)
 		}
 		// Another import may own the key once the lock is gone.
 		if err := lock.Ping(ctx); err != nil {
-			cleanup()
-			return fmt.Errorf("lost the bundle import lock: %w", err)
+			return failed(fmt.Errorf("lost the bundle import lock: %w", err))
 		}
-		// A write that failed can still have stored the file.
-		written = append(written, planned.targetKey)
 		if err := driver.Put(ctx, planned.targetKey, bytes.NewReader(upload.Data), upload.Size, upload.MIME); err != nil {
-			cleanup()
-			return fmt.Errorf("store media %s: %w", planned.item.ID, err)
+			return failed(fmt.Errorf("store media %s: %w", planned.item.ID, err))
 		}
+		stored++
 	}
 
 	var dropped []string
-	committing := false
 	err = pgx.BeginFunc(ctx, lock, func(tx pgx.Tx) error {
 		if err := checkReusedBundleMediaTx(ctx, tx, plan); err != nil {
 			return err
@@ -138,16 +130,10 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 				return fmt.Errorf("import entries: %w", err)
 			}
 		}
-		committing = true
 		return nil
 	})
 	if err != nil {
-		// A commit whose answer was lost may have worked, so its files stay. The
-		// next run uses the ones it finds.
-		if !committing {
-			cleanup()
-		}
-		return err
+		return failed(err)
 	}
 	if err := reportImportWarnings(missing, dropped, stderr); err != nil {
 		return err

@@ -1259,17 +1259,12 @@ func (d *putHook) Put(ctx context.Context, key string, r io.Reader, size int64, 
 
 type deleteHook struct {
 	storage.Driver
-	afterFirst func()
+	keys []string
 }
 
 func (d *deleteHook) Delete(ctx context.Context, key string) error {
-	err := d.Driver.Delete(ctx, key)
-	if err == nil && d.afterFirst != nil {
-		after := d.afterFirst
-		d.afterFirst = nil
-		after()
-	}
-	return err
+	d.keys = append(d.keys, key)
+	return d.Driver.Delete(ctx, key)
 }
 
 func terminateBundleImportLock(t *testing.T, pool *pgxpool.Pool) {
@@ -1416,7 +1411,8 @@ func TestEntriesImportBundleWaitsForAPendingFileDelete(t *testing.T) {
 	}
 }
 
-func TestEntriesImportBundleRollsBackItsFilesWhenEntriesFail(t *testing.T) {
+// Deleting them could take a file from another import that already uses it.
+func TestEntriesImportBundleKeepsItsFilesWhenEntriesFail(t *testing.T) {
 	pool, driver := bundleTarget(t)
 	fixtureDir, row, data := validTestBundle(t)
 	entry := `{"type":"post","slug":"one","lang":"en","title":"One","status":"published","body":[],"seo":{}}` + "\n"
@@ -1439,44 +1435,27 @@ func TestEntriesImportBundleRollsBackItsFilesWhenEntriesFail(t *testing.T) {
 	}
 
 	hook := &putHook{Driver: driver}
-	err = importVerifiedForTest(t, pool, verified, hook)
+	deletes := &deleteHook{Driver: hook}
+	err = importVerifiedForTest(t, pool, verified, deletes)
 	if err == nil || !strings.Contains(err.Error(), "requires approval") {
 		t.Fatalf("import error = %v, want the published entry refused", err)
 	}
 	if !slices.Equal(hook.puts, []string{row.StorageKey}) {
 		t.Fatalf("files written before the failure = %v, want only %s", hook.puts, row.StorageKey)
 	}
-	if hasObject(t, driver, row.StorageKey) {
-		t.Errorf("the failed import left its file %s in storage", row.StorageKey)
-	}
-	if !hasObject(t, driver, kept.StorageKey) {
-		t.Errorf("the failed import deleted %s, which was there before it", kept.StorageKey)
+	if len(deletes.keys) != 0 {
+		t.Errorf("the failed import deleted %v, want every file kept", deletes.keys)
 	}
 	if entries, mediaRows := countEntriesAndMedia(t, pool); entries != 0 || mediaRows != 0 {
 		t.Errorf("failed import left entries/media = %d/%d, want none", entries, mediaRows)
 	}
-}
 
-func TestEntriesImportBundleCleanupStopsWhenItLosesItsLock(t *testing.T) {
-	pool, driver := bundleTarget(t)
-	useEventMediaModel(t)
-	fixture := writeCollisionBundle(t)
-	entry := `{"type":"event","slug":"launch","lang":"en","title":"Launch","status":"published","body":[],"seo":{}}` + "\n"
-	dir := t.TempDir()
-	writeCollisionEntryBundle(t, dir, entry, fixture)
-	verified := verifyTestBundle(t, dir)
-	// The site refuses the published entry only when the entries are written.
-	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, require_approval) VALUES (true, true)`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE site_settings SET require_approval = false`); err != nil {
 		t.Fatal(err)
 	}
-	deleting := &deleteHook{Driver: driver, afterFirst: func() { terminateBundleImportLock(t, pool) }}
-
-	err := importVerifiedForTest(t, pool, verified, deleting)
-	if err == nil || !strings.Contains(err.Error(), "requires approval") {
-		t.Fatalf("import error = %v, want the published entry refused", err)
-	}
-	if !hasObject(t, driver, fixture.posterKey) {
-		t.Errorf("cleanup deleted %s after the import lost its lock", fixture.posterKey)
+	hook.puts = nil
+	if err := importVerifiedForTest(t, pool, verified, hook); err != nil || len(hook.puts) != 0 {
+		t.Errorf("second import = %v and wrote %v, want it to use the files that are there", err, hook.puts)
 	}
 }
 
