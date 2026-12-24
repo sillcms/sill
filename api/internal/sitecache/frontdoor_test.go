@@ -919,7 +919,7 @@ func TestImageEndpointHasOneSpelling(t *testing.T) {
 	app := newImageTestDoor(t, origin, nil)
 	const query = "?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png&w=1919&f=avif&q=100"
 	for _, path := range []string{"/%255Fimage/", "/%25255Fimage/", "/%255fimage/", "/_image", "/_image//", "/%5Fimage",
-		"//_image/", "///_image/", "/a/..//_image/", "/%2F_image/", "/%2e%2e//_image/", "/%5C_image/", "//%5Fimage/"} {
+		"//_image/", "///_image/", "/a/..//_image/", "/%2F_image/", "/%2e%2e//_image/", "/%5C_image/", "//%5Fimage/", "/%0A/_image/"} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			if status, _, _ := request(t, app, method, path+query, nil); status != http.StatusNotFound {
 				t.Errorf("%s %s = %d, want 404", method, path, status)
@@ -944,6 +944,36 @@ func TestImageEndpointHasOneSpelling(t *testing.T) {
 	}
 	if status, _, _ := request(t, app, http.MethodGet, "/%5Fimage/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png&w=640&f=webp&q=85", nil); status != http.StatusOK {
 		t.Fatalf("escaped underscore = %d, want the image endpoint's 200", status)
+	}
+}
+
+// net/url encodes a path again when it holds a byte it does not accept, and an
+// escaped slash then becomes a real one that the image rule never saw.
+func TestTheRendererGetsThePathTheDoorChecked(t *testing.T) {
+	var arrived atomic.Value
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived.Store(strings.SplitN(r.RequestURI, "?", 2)[0])
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "page")
+	})
+	app := newImageTestDoor(t, origin, nil)
+	for path, want := range map[string]string{
+		`/a\b/..%2F_image/`:                    "/a%5Cb/..%2F_image/",
+		`/a"%2F..%2F_image%2F%2F..%2F`:         "/a%22%2F..%2F_image%2F%2F..%2F",
+		`/preview/a"%2F..%2F..%2F_image/`:      "/preview/a%22%2F..%2F..%2F_image/",
+		"/%D7%A9%D7%9C%D7%95%D7%9D/a%2Fb%20c/": "/%D7%A9%D7%9C%D7%95%D7%9D/a%2Fb%20c/",
+	} {
+		arrived.Store("")
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.URL.Opaque = path + "?w=640"
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 3 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got := arrived.Load(); got != want {
+			t.Errorf("GET %s reached the renderer as %q, want %q", path, got, want)
+		}
 	}
 }
 
