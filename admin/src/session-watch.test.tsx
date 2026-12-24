@@ -21,6 +21,7 @@ const minute = 60_000;
 const iso = (at: number) => new Date(at).toISOString();
 const realFetch = globalThis.fetch;
 const realSetInterval = window.setInterval;
+const realClearInterval = window.clearInterval;
 
 let now = t0;
 let ticks: (() => void)[] = [];
@@ -41,9 +42,14 @@ beforeEach(() => {
   const fake = (fn: () => void, ms: number) => {
     if (ms !== 1000) return realSetInterval(fn, ms);
     ticks.push(fn);
-    return 0;
+    return fn;
   };
-  Object.assign(window, { setInterval: fake });
+  // The watcher of an unmounted page stops, as in a browser.
+  const clear = (id: unknown) => {
+    if (typeof id !== 'function') return realClearInterval(Number(id));
+    ticks = ticks.filter((tick) => tick !== id);
+  };
+  Object.assign(window, { setInterval: fake, clearInterval: clear });
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost');
@@ -59,7 +65,7 @@ afterEach(async () => {
   sessionState.signedIn();
   pageOwner.leave();
   globalThis.fetch = realFetch;
-  Object.assign(window, { setInterval: realSetInterval });
+  Object.assign(window, { setInterval: realSetInterval, clearInterval: realClearInterval });
   setSystemTime();
   localStorage.clear();
   resetOwnSession();
@@ -320,6 +326,28 @@ test('the answer to a write that arrives after another user signed in reaches no
   expect(client.getQueryData<object>(['entries', 'detail', 'e1'])).toBeUndefined();
   expect(document.body.textContent).not.toContain('Secret plans');
 });
+
+for (const [who, userId, settles] of [['another user', 'u2', false], ['the same user', 'u1', true]] as const) {
+  test(`an answer that arrives while the tab still asks who is signed in waits, and ${who} ${settles ? 'gets it' : 'never sees it'}`, async () => {
+    recordExpiry(iso(t0 + 60 * minute));
+    await mount('u1');
+    const answerWrite = hold();
+    let settled = false;
+    void api('/menus/m1', { method: 'PUT', body: '{}' }).then(() => {
+      settled = true;
+    });
+    let letGoSession = (_: Response) => {};
+    answer = () => new Promise<Response>((resolve) => (letGoSession = resolve));
+    stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u2' });
+    await second();
+    await answerWrite({ data: {} });
+    await second();
+    expect(settled).toBe(false);
+    await act(async () => letGoSession(Response.json({ data: profile(userId, t0 + 90 * minute) })));
+    await second();
+    expect(settled).toBe(settles);
+  });
+}
 
 test('the answer to a write from a replaced impersonation reaches nobody', async () => {
   recordExpiry(iso(t0 + 60 * minute));

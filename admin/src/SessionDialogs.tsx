@@ -118,7 +118,11 @@ export function SessionWatch() {
       if (p.kind === 'ended') sessionState.end();
       const { userId, impersonationId, endedAt } = page.current;
       const userMismatch = shared.userId !== '' && (shared.userId !== userId || shared.impersonationId !== impersonationId);
-      if (userMismatch) sessionState.stopSaves();
+      if (userMismatch) {
+        sessionState.stopSaves();
+        // Answers wait too, until followSession knows whose page this is.
+        pageOwner.hold();
+      }
       const another = sessionState.get().ended || shared.endedAt > endedAt || userMismatch || pageOwner.get().changing;
       if (p.kind !== 'ended' && shared.checkedAt > 0 && another && !checking.current && backoff.current.due(Date.now())) {
         checking.current = true;
