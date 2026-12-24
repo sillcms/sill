@@ -3,11 +3,10 @@ package media
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -22,7 +21,9 @@ import (
 //
 // The row stays locked from the read through the storage write to the update,
 // so a second replace or a delete of the same file waits for this one: the
-// stored bytes and the row's sha256 always come from the same request.
+// stored bytes and the row's sha256 always come from the same request. The
+// entries that use the file are locked meanwhile, so what can take long comes
+// before: checking the new file and, where the storage can copy, uploading it.
 func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int64, user *auth.User) (Item, error) {
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
@@ -31,12 +32,49 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	if int64(len(data)) > max {
 		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
-	mime := storage.Sniff(data)
+	requestCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit)
 	defer cancel()
+	// Checked here, a refused request neither uploads nor holds a lock that a
+	// save waits for. The locked row is checked again below.
+	var mime string
+	var owner *uuid.UUID
+	err = s.pool.QueryRow(ctx, `SELECT mime,uploaded_by FROM media WHERE id=$1 AND status='live'`, id).Scan(&mime, &owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Item{}, ErrNotFound
+	}
+	if err != nil {
+		return Item{}, err
+	}
+	if !canManage(user, owner) {
+		return Item{}, ErrForbidden
+	}
+	if storage.Sniff(data) != mime {
+		return Item{}, ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", mime), Field: "file"}
+	}
+	upload, err := PrepareUpload(bytes.NewReader(data), max)
+	if err != nil {
+		return Item{}, err
+	}
+	put := func(key string) error {
+		return s.driver.Put(ctx, key, bytes.NewReader(upload.Data), upload.Size, upload.MIME)
+	}
+	store := put
+	if copier, ok := s.driver.(storage.Copier); ok {
+		uploaded := pendingKeyPrefix + attemptKey(id, uuid.New(), time.Now().UTC(), allowed[mime])
+		defer func() {
+			cleanupCtx, cancelCleanup := context.WithTimeout(requestCtx, storageCleanupLimit)
+			defer cancelCleanup()
+			_ = s.driver.Delete(cleanupCtx, uploaded) // the cleanup job deletes one that stays
+		}()
+		if err := put(uploaded); err != nil {
+			return Item{}, err
+		}
+		store = func(key string) error { return copier.Copy(ctx, uploaded, key) }
+	}
 	var item Item
 	for range 5 {
-		item, err = s.replace(ctx, id, data, mime, user)
+		item, err = s.replace(ctx, id, upload.UploadMetadata, store, user)
 		if !errors.Is(err, errNewCover) {
 			break
 		}
@@ -47,14 +85,10 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	return item, nil
 }
 
-func (s *Store) replace(ctx context.Context, id uuid.UUID, data []byte, mime string, user *auth.User) (Item, error) {
+// replace has store write the new bytes under the file's key.
+func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata, store func(key string) error, user *auth.User) (Item, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
-			return Item{}, err
-		}
-		// Refused here, a user without the right holds no lock that a save waits
-		// for. The locked row is checked again below.
-		if err := checkManageTx(ctx, tx, id, user); err != nil {
 			return Item{}, err
 		}
 		// The entries that already use the file cannot be scheduled while the
@@ -63,9 +97,9 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, data []byte, mime str
 		if err != nil {
 			return Item{}, err
 		}
-		var key, current, oldVersion string
+		var key, oldVersion string
 		var owner *uuid.UUID
-		err = tx.QueryRow(ctx, `SELECT storage_key,mime,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &current, &oldVersion, &owner)
+		err = tx.QueryRow(ctx, `SELECT storage_key,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &oldVersion, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Item{}, ErrNotFound
 		}
@@ -91,26 +125,13 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, data []byte, mime str
 		if err := checkScheduledCoverTx(ctx, tx, id, user); err != nil {
 			return Item{}, err
 		}
-		if _, ok := allowed[mime]; !ok || mime != current {
-			return Item{}, ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", current), Field: "file"}
-		}
-		clean, widthValue, heightValue, err := sanitizeUpload(data, mime)
-		if err != nil {
-			return Item{}, err
-		}
-		var width, height *int
-		if widthValue > 0 {
-			width, height = &widthValue, &heightValue
-		}
-		sum := sha256.Sum256(clean)
-		hash, dominant := placeholder(clean, mime)
-		if err := s.driver.Put(ctx, key, bytes.NewReader(clean), int64(len(clean)), mime); err != nil {
+		if err := store(key); err != nil {
 			return Item{}, err
 		}
 		var m Item
 		err = scan(tx.QueryRow(ctx, `UPDATE media SET size=$2,width=$3,height=$4,sha256=$5,blurhash=NULLIF($6,''),dominant_color=NULLIF($7,''),focal_x=NULL,focal_y=NULL
 			WHERE id=$1 RETURNING id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,focal_x,focal_y`,
-			id, int64(len(clean)), width, height, hex.EncodeToString(sum[:]), hash, dominant), &m)
+			id, upload.Size, upload.Width, upload.Height, upload.SHA256, upload.Blurhash, upload.DominantColor), &m)
 		if err != nil {
 			return Item{}, err
 		}

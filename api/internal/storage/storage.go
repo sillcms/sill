@@ -70,6 +70,13 @@ type UploadSigner interface {
 	PresignPut(ctx context.Context, key, mime string, size int64, expires time.Duration) (SignedPut, error)
 }
 
+// Copier is implemented by drivers where writing an object can take long and
+// copying one inside the storage does not. The copy keeps from's metadata and
+// replaces what to held.
+type Copier interface {
+	Copy(ctx context.Context, from, to string) error
+}
+
 // Lister is implemented by drivers that can list objects under a key prefix.
 // Key in each result is relative to the driver, like the keys Put takes.
 // Results are in key order and start after startAfter when it is not empty.

@@ -8,11 +8,13 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
@@ -405,6 +407,59 @@ func TestSkipFailedLetsOneOfACircleGo(t *testing.T) {
 	}
 }
 
+type queryCount struct{ atomic.Int64 }
+
+func (q *queryCount) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	q.Add(1)
+	return ctx
+}
+
+func (*queryCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// Each three persons become talks that link to the next as a person, so one of
+// the three can go. The work to find that out grows with the number of entries,
+// not with its square.
+func TestReleaseChecksManyCirclesInOneGo(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "person"},
+		model.Type{Key: "talk", Fields: []model.Field{model.Reference("partner", "person")}})
+	var queries queryCount
+	config := f.pool.Config()
+	config.ConnConfig.Tracer = &queries
+	counted, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(counted.Close)
+	store := releases.NewStore(counted, f.content)
+	publish := func(circles int) int64 {
+		t.Helper()
+		var ids []uuid.UUID
+		in := func(i int) content.Input {
+			return content.Input{Type: "person", Slug: fmt.Sprintf("p-%d-%d", circles, i), Lang: "en", Title: "Person"}
+		}
+		for i := range 3 * circles {
+			ids = append(ids, f.live(t, in(i)).ID)
+		}
+		for i, id := range ids {
+			talk := in(i)
+			talk.Type = "talk"
+			f.save(t, id, withFields(talk, `{"partner":"`+ids[i/3*3+(i+1)%3].String()+`"}`))
+		}
+		r := f.releaseOf(t, ids...)
+		queries.Store(0)
+		_, err := store.Publish(t.Context(), r.ID, nil, f.editor)
+		var conflict content.PublishConflictError
+		if !errors.As(err, &conflict) || len(conflict.Blockers) != 2*circles {
+			t.Fatalf("publish %d circles = %v, want two blockers of each", circles, err)
+		}
+		return queries.Load()
+	}
+	if few, many := publish(4), publish(16); many > 5*few {
+		t.Errorf("%d queries for 12 entries and %d for 48, want about four times as many", few, many)
+	}
+}
+
 // The editor went back to the old room after the pin and kept the pin: the pin
 // goes live and the draft keeps the old room, although the site had it before.
 func TestReleaseLeavesNewerSharedValuesInTheDraft(t *testing.T) {
@@ -436,6 +491,35 @@ func TestReleaseLeavesNewerSharedValuesInTheDraft(t *testing.T) {
 	}
 	if live != "B" || draft != "A" || title != "Newer" {
 		t.Errorf("live room %s, draft %q with room %s, want B live and the newer draft with A", live, title, draft)
+	}
+}
+
+// The German draft is an event before the English talk becomes one in a release.
+// It still has the room of the talks, so it gets the one of the event.
+func TestReleaseGivesSharedValuesToADraftOfTheirType(t *testing.T) {
+	f := newReleaseFixture(t)
+	room := []model.Field{model.Text("room").NotTranslatable()}
+	f.declare(t, model.Type{Key: "event", Fields: room}, model.Type{Key: "talk", Fields: room})
+	english := content.Input{Type: "talk", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A"}`)}
+	en := f.live(t, english)
+	german := content.Input{Type: "talk", Slug: "treffen", Lang: "de", Title: "Treffen", TranslationGroup: &en.TranslationGroup}
+	de := f.live(t, german)
+	english.Type, german.Type = "event", "event"
+	f.save(t, de.ID, german)
+	f.save(t, en.ID, withFields(english, `{"room":"B"}`))
+	if _, err := f.store.Publish(t.Context(), f.releaseOf(t, en.ID).ID, nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := f.content.GetForEdit(t.Context(), de.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := f.content.PublishDraft(t.Context(), de.ID, draft.Version, f.editor)
+	if err != nil {
+		t.Fatalf("publish the draft: %v", err)
+	}
+	if string(draft.Fields) != `{"room":"B"}` || string(live.Fields) != `{"room":"B"}` {
+		t.Errorf("draft %s, live %s, want room B in both", draft.Fields, live.Fields)
 	}
 }
 
@@ -518,8 +602,12 @@ func withFields(in content.Input, fields string) content.Input {
 	return in
 }
 
-// randomSite makes random writes to a few translation groups and checks after
-// each that the shared fields, unique values and links still hold.
+// randomSite makes random writes to a few translation groups. After each it
+// checks that the entries of one type in a group have the same shared fields,
+// that a unique value is used once in a type and language, working drafts
+// included, and that a link an entry or a working draft just got goes to a
+// person. Shared fields of working drafts are not checked: a draft may have a
+// value of its own.
 type randomSite struct {
 	releaseFixture
 	*rand.Rand
@@ -855,13 +943,21 @@ func (s *randomSite) check(t *testing.T, step string) {
 			codes[key] = e.ID
 		}
 		// A person may become a post later, so a link counts when it is written.
-		if before := s.rows[e.ID]; before.Type == e.Type && string(before.Fields) == string(e.Fields) {
-			continue
-		}
-		for _, id := range v.Speakers {
-			if now[id].Type != "person" {
-				t.Errorf("%s: %s/%s was written with a link to a %s", step, e.Lang, e.Slug, now[id].Type)
+		wantPersons := func(what string, speakers []uuid.UUID) {
+			for _, id := range speakers {
+				if now[id].Type != "person" {
+					t.Errorf("%s: %s of %s/%s was written with a link to a %s", step, what, e.Lang, e.Slug, now[id].Type)
+				}
 			}
+		}
+		before := s.rows[e.ID]
+		if before.Type != e.Type || string(before.Fields) != string(e.Fields) {
+			wantPersons("the entry", v.Speakers)
+		}
+		// Another shared field can reach a draft that keeps an old link.
+		draft := parse(e.DraftFields).Speakers
+		if before.DraftType != e.DraftType || !slices.Equal(parse(before.DraftFields).Speakers, draft) {
+			wantPersons("the draft", draft)
 		}
 	}
 	for id, got := range s.events {

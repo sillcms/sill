@@ -52,7 +52,8 @@ const ReasonSchedulerCannotPublish = "the user who scheduled it can no longer pu
 const reasonAuthorCannotPublish = "the author can no longer publish"
 
 // scheduledWork holds the scheduled releases, and the entries scheduled
-// themselves or by their working draft, that a user wrote or scheduled.
+// themselves or by their working draft, that a user wrote or scheduled. For a
+// delete it also holds the other releases and entries that name the user.
 type scheduledWork struct {
 	userID            uuid.UUID
 	releases, entries []uuid.UUID
@@ -60,7 +61,8 @@ type scheduledWork struct {
 
 // lockScheduledWorkTx locks what may have to stop when the user loses rights.
 // Call it before locking any user, in the order db.InTx gives. deleting also
-// locks every other entry that names the user, since the delete clears them.
+// locks every other release and entry that names the user, since the delete
+// clears them.
 func lockScheduledWorkTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, deleting bool) (scheduledWork, error) {
 	w := scheduledWork{userID: userID}
 	lock := func(sql string, args ...any) ([]uuid.UUID, error) {
@@ -71,9 +73,12 @@ func lockScheduledWorkTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, delet
 		return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 	}
 	var err error
+	// FOR UPDATE would also hold back a save of an entry this waits for: updating
+	// its own pin twice makes the foreign key check read the release.
 	if w.releases, err = lock(`SELECT id FROM releases WHERE status = 'scheduled' AND (scheduled_by = $1 OR id IN (
 			SELECT m.release_id FROM release_entries m JOIN entries e ON e.id = m.entry_id WHERE e.author_id = $1))
-		ORDER BY id FOR UPDATE`, userID); err != nil {
+			OR $2 AND $1 IN (owner_id, scheduled_by)
+		ORDER BY id FOR NO KEY UPDATE`, userID, deleting); err != nil {
 		return w, err
 	}
 	w.entries, err = lock(`SELECT id FROM entries WHERE id IN (

@@ -235,6 +235,15 @@ func TestUnpublishDoesNotTakeAReservedAddress(t *testing.T) {
 					t.Errorf("status %s for an entry whose draft has the reserved address = %v, want ErrAddressReserved", status, err)
 				}
 			}
+			for _, status := range []string{"draft", "trash"} {
+				got, err := f.store.Bulk(ctx, content.BulkInput{IDs: []uuid.UUID{e.ID}, Action: content.BulkStatus, Status: status}, f.editor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got[0].OK || got[0].Error != content.ErrAddressReserved.Error() {
+					t.Errorf("bulk status %s = %+v, want the reserved address as the reason", status, got[0])
+				}
+			}
 			if got, err := f.store.Get(ctx, e.ID); err != nil || got.Status != "published" || got.Slug != e.Slug {
 				t.Errorf("entry after the refusals = %s at %q (%v), want published at %q", got.Status, got.Slug, err, e.Slug)
 			}

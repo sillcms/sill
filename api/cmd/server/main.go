@@ -200,9 +200,6 @@ func main() {
 	if err := contentStore.SyncMediaFields(ctx); err != nil {
 		fatal("media fields", err)
 	}
-	if err := contentStore.NoteModelChange(ctx); err != nil {
-		fatal("content model", err)
-	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
@@ -250,9 +247,6 @@ func main() {
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
-	go contentStore.KeepPublishingModelChange(ctx, time.Minute, func(err error) {
-		slog.WarnContext(ctx, "publish after a content model change", "event", "content.model_change_publish_failed", "err", err)
-	})
 
 	redirectCache, err := sitecache.NewRedirectCache(ctx, redirectStore)
 	if err != nil {
@@ -459,6 +453,7 @@ func main() {
 	if err != nil {
 		fatal("site front door", err)
 	}
+	publishModelOnListen(ctx, app, contentStore)
 	if settingsStore.StaticBuilds {
 		app.Hooks().OnListen(func(fiber.ListenData) error {
 			if p, err := settingsCache.Public(ctx); err != nil || p.RenderMode != sitesettings.RenderStatic {
@@ -507,6 +502,21 @@ func mustContentModel(declared []model.Type) *model.Model {
 		fatal("content model", err)
 	}
 	return m
+}
+
+// publishModelOnListen makes store's content model the published one when app
+// has its port. Static builds run only on a server with the published model, so
+// a server that fails while it starts must not take that over.
+func publishModelOnListen(ctx context.Context, app *fiber.App, store *content.Store) {
+	app.Hooks().OnListen(func(fiber.ListenData) error {
+		if err := store.NoteModelChange(ctx); err != nil {
+			fatal("content model", err)
+		}
+		go store.KeepPublishingModelChange(ctx, time.Minute, func(err error) {
+			slog.WarnContext(ctx, "publish after a content model change", "event", "content.model_change_publish_failed", "err", err)
+		})
+		return nil
+	})
 }
 
 var shutdownLogs = func(context.Context) error { return nil }

@@ -128,6 +128,14 @@ func (m *member) had(t model.TypeDef, f model.FieldDef, value json.RawMessage, l
 	return err == nil && sameValue(t.Visible(was)[f.Key], value)
 }
 
+// versions returns the entry itself and its working draft, if it has one.
+func (m *member) versions() []version {
+	if m.draft == nil {
+		return []version{m.version}
+	}
+	return []version{m.version, *m.draft}
+}
+
 // source returns the entry of type typ in group whose shared fields the others
 // have, or nil: the one in the default language, or the oldest when there is
 // none. Ahead of that, an entry in the trash comes after one that is not, an
@@ -151,18 +159,28 @@ func (g groupState) source(group uuid.UUID, typ string, imported []uuid.UUID) *m
 	return first
 }
 
-// take gives m and its working draft the shared values of source. One that the
-// draft changed itself stays: publishing it is refused until the editor settles
-// it (checkPendingShared).
-func (s *Store) take(m *member, t model.TypeDef, source model.Values) (err error) {
-	if m.fields, m.changed, err = withShared(t, m.fields, source); err != nil || m.draft == nil || m.draft.typ != t.Key {
-		return err
+// take gives m and its working draft the shared values of from, as far as they
+// are of type t. One that the draft changed itself stays: publishing it is
+// refused until the editor settles it (checkPendingShared).
+func (s *Store) take(m *member, t model.TypeDef, from *member, source model.Values) (err error) {
+	was := m.was
+	if m.typ == t.Key {
+		if m.fields, m.changed, err = withShared(t, m.fields, source); err != nil {
+			return err
+		}
+	} else {
+		// The entry is live with another type. What the draft shares with the
+		// source until now is not a choice of its editor.
+		was = from.was
 	}
-	carried, err := s.carryFields(m.was.typ, t.Key, m.was.fields)
+	if m.draft == nil || m.draft.typ != t.Key {
+		return nil
+	}
+	carried, err := s.carryFields(was.typ, t.Key, was.fields)
 	if err != nil {
 		return err
 	}
-	was, err := model.ParseValues(carried)
+	before, err := model.ParseValues(carried)
 	if err != nil {
 		return err
 	}
@@ -170,9 +188,9 @@ func (s *Store) take(m *member, t model.TypeDef, source model.Values) (err error
 	if err != nil {
 		return err
 	}
-	was, own, source = t.Visible(was), t.Visible(own), maps.Clone(source)
+	before, own, source = t.Visible(before), t.Visible(own), maps.Clone(source)
 	for _, f := range t.Shared() {
-		if !sameValue(own[f.Key], was[f.Key]) {
+		if !sameValue(own[f.Key], before[f.Key]) {
 			source[f.Key] = own[f.Key]
 		}
 	}
@@ -207,10 +225,10 @@ func (s *Store) follow(state groupState, t model.TypeDef, source *member) ([]*me
 	}
 	var followers []*member
 	for _, m := range state.members {
-		if m == source || m.pinned || m.group != source.group || m.typ != t.Key {
+		if m == source || m.pinned || m.group != source.group || m.typ != t.Key && (m.draft == nil || m.draft.typ != t.Key) {
 			continue
 		}
-		if err := s.take(m, t, values); err != nil {
+		if err := s.take(m, t, source, values); err != nil {
 			return nil, err
 		}
 		if len(m.changed)+len(m.draftChanged) > 0 {
@@ -262,11 +280,11 @@ func (s *Store) checkFollowersTx(ctx context.Context, tx pgx.Tx, t model.TypeDef
 }
 
 // followersTx returns the entries that get other shared fields from source,
-// which editor just wrote, none when source follows another one itself. A caller
-// holds the whole group locked. Until source is live, changing it must not
-// change a translation that is live or goes live later for someone who may not
-// publish that translation, or past the approval the site requires.
-func (s *Store) followersTx(ctx context.Context, tx pgx.Tx, source Entry, editor *auth.User) ([]*member, error) {
+// which editor just wrote over before, none when source follows another one
+// itself. A caller holds the whole group locked. Until source is live, changing
+// it must not change a translation that is live or goes live later for someone
+// who may not publish that translation, or past the approval the site requires.
+func (s *Store) followersTx(ctx context.Context, tx pgx.Tx, before, source Entry, editor *auth.User) ([]*member, error) {
 	t, _ := s.model.Type(source.Type)
 	if len(t.Shared()) == 0 {
 		return nil, nil
@@ -279,12 +297,13 @@ func (s *Store) followersTx(ctx context.Context, tx pgx.Tx, source Entry, editor
 	if first == nil || first.id != source.ID {
 		return nil, nil
 	}
+	first.was = version{before.Type, before.Lang, before.fields}
 	followers, err := s.follow(state, t, first)
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range followers {
-		if first.status == "published" || m.status != "published" && !m.later {
+		if first.status == "published" || (m.status != "published" || len(m.changed) == 0) && !m.later {
 			continue
 		}
 		f := slices.Concat(m.changed, m.draftChanged)[0]
@@ -298,10 +317,11 @@ func (s *Store) followersTx(ctx context.Context, tx pgx.Tx, source Entry, editor
 	return followers, s.checkFollowersTx(ctx, tx, t, followers, state)
 }
 
-// shareFieldsTx copies the shared fields of source to the entries followersTx
-// finds, and adds to result what that changes on the public site.
-func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, editor *auth.User, result *writeResult) error {
-	followers, err := s.followersTx(ctx, tx, source, editor)
+// shareFieldsTx copies the shared fields of source, which was before, to the
+// entries followersTx finds, and adds to result what that changes on the public
+// site.
+func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, before, source Entry, editor *auth.User, result *writeResult) error {
+	followers, err := s.followersTx(ctx, tx, before, source, editor)
 	if err != nil {
 		return err
 	}

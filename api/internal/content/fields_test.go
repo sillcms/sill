@@ -1211,10 +1211,17 @@ func TestMediaFieldSyncWaitsForOpenSaves(t *testing.T) {
 	after := f.declaring(t, model.Text("memo"), model.Media("poster"))
 	synced := make(chan error, 1)
 	go func() { synced <- after.SyncMediaFields(t.Context()) }()
-	select {
-	case err := <-synced:
-		t.Fatalf("sync ended while a save was open (error %v), want it to wait", err)
-	case <-time.After(300 * time.Millisecond):
+	for deadline, waiting := time.Now().Add(10*time.Second), false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if len(synced) > 0 {
+			t.Fatalf("sync ended while a save was open (error %v), want it to wait", <-synced)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sync neither ended nor waited for the save")
+		}
+		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'entries'::regclass AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := save.Commit(t.Context()); err != nil {
 		t.Fatal(err)
@@ -1363,6 +1370,90 @@ func TestSharedEditSurvivesANewTranslationSource(t *testing.T) {
 			t.Errorf("draft kept = %t, reason %q, want it kept for review", got.HasDraft, got.DraftNeedsReviewReason)
 		}
 		wantFields(t, "scheduled draft", got.Fields, `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
+	})
+}
+
+// A published post becomes an event in its working draft and gets the shared
+// value of the English event. Nobody chose it in the draft, so it follows the
+// event, while one the draft had before there was an event stays.
+func TestSharedFieldsFollowIntoADraftOfTheirType(t *testing.T) {
+	setup := func(t *testing.T) (f fieldsFixture, german content.Entry, turn func(fields string)) {
+		t.Helper()
+		f = newFieldsFixture(t)
+		f.german(t)
+		german = f.publish(t, f.create(t, validInput("quelle", "de")))
+		return f, german, func(fields string) { f.save(t, german.ID, event("quelle", "de", fields)) }
+	}
+	english := func(startsOn string) content.Input {
+		return event("source", "en", `{"venue":"Hall","starts_on":"`+startsOn+`"}`)
+	}
+	wantDraft := func(t *testing.T, f fieldsFixture, id uuid.UUID, startsOn string) content.Entry {
+		t.Helper()
+		e, err := f.GetForEdit(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantFields(t, "working draft", e.Fields, `{"venue":"Halle","starts_on":"`+startsOn+`","level":"low"}`)
+		return e
+	}
+	t.Run("the source's value", func(t *testing.T) {
+		f, german, turn := setup(t)
+		source := f.publish(t, f.create(t, withGroup(english("2027-01-31"), german)))
+		turn(`{"venue":"Halle"}`)
+		if _, err := f.ScheduleDraft(t.Context(), german.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+			t.Fatal(err)
+		}
+		draft := f.save(t, source.ID, english("2027-02-28"))
+		f.notify.Reset()
+		if _, err := f.PublishDraft(t.Context(), draft.ID, draft.Version, f.editor); err != nil {
+			t.Fatal(err)
+		}
+		if calls := f.notify.Calls(); len(calls) != 1 || slices.Contains(calls[0], "entry:"+german.ID.String()) {
+			t.Errorf("deploy calls = %+v, want one without the post, which looks the same", calls)
+		}
+		if live, err := f.Get(t.Context(), german.ID); err != nil || live.Type != "post" || string(live.Fields) != "{}" {
+			t.Errorf("live entry = %s %s (%v), want the post as it was", live.Type, live.Fields, err)
+		}
+		if got := wantDraft(t, f, german.ID, "2027-02-28"); got.DraftNeedsReview {
+			t.Errorf("the scheduled draft needs review (%s), want its schedule kept", got.DraftNeedsReviewReason)
+		}
+		if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, german.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ApplyDueDraft(t.Context(), german.ID); err != nil {
+			t.Fatal(err)
+		}
+		live, err := f.Get(t.Context(), german.ID)
+		if err != nil || live.Type != "event" {
+			t.Fatalf("live entry = %s (%v), want the event", live.Type, err)
+		}
+		wantFields(t, "live event", live.Fields, `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
+	})
+	t.Run("a source that is not live", func(t *testing.T) {
+		f, german, turn := setup(t)
+		source := f.create(t, withGroup(english("2027-01-31"), german))
+		turn(`{"venue":"Halle"}`)
+		contributor := &auth.User{ID: testdb.User(t, f.pool, "contributor"), Role: auth.RoleContributor}
+		if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET author_id = $2 WHERE id = $1`, source.ID, contributor.ID); err != nil {
+			t.Fatal(err)
+		}
+		// Nothing of the live post changes, so this needs no right to publish it.
+		if _, err := f.Save(t.Context(), source.ID, english("2027-02-28"), contributor, content.SaveOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		wantDraft(t, f, german.ID, "2027-02-28")
+		if _, err := f.ScheduleDraft(t.Context(), german.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.Save(t.Context(), source.ID, english("2027-03-31"), contributor, content.SaveOptions{})
+		wantRefused(t, "contributor's change to a scheduled draft", err, "fields.starts_on", "may publish that translation")
+	})
+	t.Run("a value of the draft's own", func(t *testing.T) {
+		f, german, turn := setup(t)
+		turn(`{"venue":"Halle","starts_on":"2027-02-28"}`)
+		source := f.create(t, withGroup(english("2027-01-31"), german))
+		f.save(t, source.ID, english("2027-03-31"))
+		wantDraft(t, f, german.ID, "2027-02-28")
 	})
 }
 
