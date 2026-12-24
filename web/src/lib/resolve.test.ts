@@ -90,7 +90,7 @@ test("sends page 1 back to the list's own path", () => {
 });
 
 test("rejects page numbers that are not canonical", () => {
-  for (const path of ["/blog/page/0/", "/blog/page/02/", "/blog/page/x/", "/blog/page/1234567/", "/blog/pages/2/", "/category/news/page/01/", "/category/news/page/2/3/"]) {
+  for (const path of ["/blog/page/0/", "/blog/page/02/", "/blog/page/x/", "/blog/page/-1/", "/blog/page/1234567/", "/blog/page/99999999999999999999/", "/blog/pages/2/", "/category/news/page/01/", "/category/news/page/99999999999999999999/", "/category/news/page/2/3/"]) {
     expect(resolveRequestPath(path, langs)).toEqual({ kind: "not-found" });
   }
 });
