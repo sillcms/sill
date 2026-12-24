@@ -1,6 +1,7 @@
 ---
 import PortableText from "../../components/PortableText.astro";
 import EntryFields from "../../components/EntryFields.astro";
+import EntryTerms from "../../components/EntryTerms.astro";
 import CmsImage from "../../components/CmsImage.astro";
 import type { ContentModel, ContentType, Entry, Language, SiteSettings } from "../../lib/cms";
 import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
@@ -16,7 +17,7 @@ interface Props {
   model: ContentModel;
   typeDef?: ContentType | undefined;
 }
-const { entry, langs, typeDef } = Astro.props;
+const { entry, langs, model, typeDef } = Astro.props;
 const cover = entry.cover ?? undefined;
 const candidate = heroImageSrc(cover?.url ?? "", mediaOrigin, Astro.site?.origin);
 const imageSrc = candidate && (!isStaticOutput || (await mediaAvailable(candidate))) ? candidate : "";
@@ -56,6 +57,7 @@ const onUnknown = (type: string) => console.warn(`[cms] no renderer for block "$
   <div class="tt5-content tt5-body">
     <PortableText blocks={entry.body} onUnknown={onUnknown} />
     <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
+    <EntryTerms entry={entry} langs={langs} model={model} />
   </div>
   {tags.length > 0 && (
     <ul class="tt5-content tt5-tags" aria-label="Tags" lang="en">

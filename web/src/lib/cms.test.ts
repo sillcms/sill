@@ -155,7 +155,7 @@ describe("keyset-backed site reads", () => {
     });
   });
 
-  test("terms leaves out the terms of declared taxonomies", async () => {
+  test("terms has the terms of declared taxonomies", async () => {
     const row = (taxonomy: string) => ({ id: taxonomy, taxonomy, lang: "en", slug: "climate", name: "Climate", description: "", translation_group: taxonomy });
     const answer = async (input: URL | Request | string) =>
       new URL(String(input)).pathname.endsWith("/languages")
@@ -164,7 +164,7 @@ describe("keyset-backed site reads", () => {
     const fetcher = Object.assign(answer, { preconnect: globalThis.fetch.preconnect });
 
     await withFetch(fetcher, async () => {
-      expect((await terms()).map((term) => term.id)).toEqual(["category", "tag"]);
+      expect((await terms()).map((term) => term.id)).toEqual(["category", "tag", "topic"]);
     });
   });
 

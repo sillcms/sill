@@ -5,6 +5,7 @@ export type Seo = { title?: string; description?: string; canonical?: string; ro
 export type ContentField = components["schemas"]["ContentField"];
 export type ContentType = components["schemas"]["ContentType"];
 export type ContentModel = components["schemas"]["ContentModel"];
+export type ContentTaxonomy = components["schemas"]["ContentTaxonomy"];
 // Used when pure path helpers run without the fetched model, such as in tests.
 export const builtinContentModel: ContentModel = {
   model_hash: "8561b1cf9fab086b742e9f00f9044d85312900f28d550985e1a8f537f0ca6bcc",
@@ -73,7 +74,8 @@ export type SearchHit = {
 };
 export type SearchResult = { ok: true; hits: SearchHit[] } | { ok: false; reason: "invalid" | "busy" };
 export type TranslationRef = { lang: string; slug: string; url?: string };
-export type Taxonomy = "category" | "tag";
+// category, tag, or the key of a taxonomy the content model declares.
+export type Taxonomy = string;
 export type TermSeo = { title?: string; description?: string; robots?: string };
 export type Term = {
   id: string;
@@ -239,9 +241,8 @@ export async function searchEntries(lang: string, query: string, limit = 20, fet
 
 const termPageSize = 100;
 
-// Every category and tag in every language, with its published-entry count. The
-// API also lists the terms of declared taxonomies, whose archives this site has
-// no pages for, so a link to one would lead nowhere.
+// Every term in every language, with its published-entry count. Terms of a
+// taxonomy without archives are in it too; termPath gives those no address.
 export async function terms(): Promise<Term[]> {
   const langs = await languages();
   const lists = await Promise.all(
@@ -252,7 +253,7 @@ export async function terms(): Promise<Term[]> {
         const page = await get<{ data: Term[]; next_cursor: string | null }>(
           `/terms?lang=${esc(language.code)}&limit=${termPageSize}${cursor ? `&cursor=${esc(cursor)}` : ""}`,
         );
-        out.push(...page.data.filter((term) => term.taxonomy === "category" || term.taxonomy === "tag"));
+        out.push(...page.data);
         cursor = page.next_cursor ?? undefined;
       } while (cursor);
       return out;

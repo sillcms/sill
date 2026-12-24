@@ -88,3 +88,11 @@ test("a declared custom type gets its own single and archive template candidates
   expect(templateCandidates({ kind: "single", type: "event", slug: "launch" })).toEqual(["single-event-launch", "single-event", "single", "singular", "index"]);
   expect(templateCandidates({ kind: "archive", type: "event" })).toEqual(["archive-event", "archive", "index"]);
 });
+
+test("a declared taxonomy's templates start with taxonomy-", () => {
+  expect(templateCandidates({ kind: "taxonomy", taxonomy: "topic", slug: "climate" })).toEqual(["taxonomy-topic-climate", "taxonomy-topic", "archive", "index"]);
+  const available = new Set(["taxonomy-topic", "archive", "search"]);
+  expect(resolveTemplate(available, { kind: "taxonomy", taxonomy: "topic", slug: "climate" })).toBe("taxonomy-topic");
+  expect(resolveTemplate(available, { kind: "taxonomy", taxonomy: "category", slug: "climate" })).toBe("archive");
+  expect(resolveTemplate(available, { kind: "taxonomy", taxonomy: "search", slug: "climate" })).toBe("archive");
+});

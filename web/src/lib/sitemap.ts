@@ -69,10 +69,14 @@ function archiveIndexUrl(type: string, entries: Entry[], langs: Language[], site
 
 // Term archives with no published entries are left out as thin pages, and so
 // are noindex archives (own robots or taxonomy default) and the hreflang
-// references to both.
-function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: string, settings?: SiteSettings): SitemapUrl[] {
+// references to both. A taxonomy without archives has nothing to list.
+function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: string, settings?: SiteSettings, model?: ContentModel): SitemapUrl[] {
   const listed = terms.filter(
-    (term) => (term.count ?? 0) > 0 && langs.some((candidate) => candidate.code === term.lang) && !termNoindex(term, settings?.seo_templates),
+    (term) =>
+      (term.count ?? 0) > 0 &&
+      langs.some((candidate) => candidate.code === term.lang) &&
+      termPath(term, langs, model) !== "" &&
+      !termNoindex(term, settings?.seo_templates),
   );
   const defaultLang = langs.find((candidate) => candidate.is_default)?.code;
   const order = new Map(langs.map((candidate, index) => [candidate.code, index]));
@@ -82,10 +86,10 @@ function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: st
       const group = listed
         .filter((candidate) => candidate.taxonomy === term.taxonomy && candidate.translation_group === term.translation_group)
         .sort((a, b) => order.get(a.lang)! - order.get(b.lang)!);
-      const alternates = group.length > 1 ? group.map((candidate) => ({ hreflang: candidate.lang, href: absolute(termPath(candidate, langs), site) })) : [];
+      const alternates = group.length > 1 ? group.map((candidate) => ({ hreflang: candidate.lang, href: absolute(termPath(candidate, langs, model), site) })) : [];
       const defaultTerm = group.find((candidate) => candidate.lang === defaultLang);
-      if (alternates.length > 0 && defaultTerm) alternates.push({ hreflang: "x-default", href: absolute(termPath(defaultTerm, langs), site) });
-      return { loc: absolute(termPath(term, langs), site), alternates };
+      if (alternates.length > 0 && defaultTerm) alternates.push({ hreflang: "x-default", href: absolute(termPath(defaultTerm, langs, model), site) });
+      return { loc: absolute(termPath(term, langs, model), site), alternates };
     });
 }
 
@@ -103,7 +107,7 @@ export function languageSitemapUrls(all: Entry[], langs: Language[], site: strin
         lastmod: entry.updated_at,
         alternates: alternatesFor(entry, entries, langs, site, settings, model),
       })),
-    ...termUrls(terms, langs, site, lang, settings),
+    ...termUrls(terms, langs, site, lang, settings, model),
   ];
 }
 
@@ -148,6 +152,6 @@ export function languageSitemapCacheTags(entries: Entry[], langs: Language[], _l
     "site",
     ...langs.map((candidate) => `lang:${candidate.code}`),
     ...langs.flatMap((candidate) => [...types].map((type) => `list:${type}:${candidate.code}`)),
-    ...terms.map((term) => `term:${term.id}`),
+    ...terms.filter((term) => termPath(term, langs, model) !== "").map((term) => `term:${term.id}`),
   ];
 }

@@ -1,7 +1,7 @@
 // The Go side of this contract is TestArchiveCollisionsMatchWebCases in
 // api/internal/importer/archive_contract_test.go.
 import { expect, test } from "bun:test";
-import { modelWithTalk } from "../../test/content-model";
+import { modelWithTalk, modelWithTopic } from "../../test/content-model";
 import cases from "../../test/site-paths.json";
 import { firstPageLines } from "../pages/_redirects";
 import { staticTermPages, staticTypeArchivePages, type ListedTerm } from "./archives";
@@ -81,4 +81,19 @@ test("a first-page redirect goes to the archive's first page with a 301", () => 
     expect(target, line).toBe(source.replace(/page\/1\/$/, ""));
     expect(resolveRequestPath(source, langs)).toEqual({ kind: "redirect", location: target });
   }
+});
+
+test("a static build writes a declared taxonomy's archives and their page/1/ redirect, and nothing for one without archives", () => {
+  const topics: ListedTerm[] = [
+    { taxonomy: "topic", slug: "climate", lang: "en", count: 11 },
+    { taxonomy: "topic", slug: "klima", lang: "de", count: 1 },
+    { taxonomy: "series", slug: "part-one", lang: "en", count: 11 },
+    { taxonomy: "undeclared", slug: "x", lang: "en", count: 11 },
+  ];
+  const model = modelWithTopic();
+  expect(staticTermPages(topics, langs, model).map(({ path }) => path)).toEqual(["/topics/climate/", "/topics/climate/page/2/", "/de/topics/klima/"]);
+  expect(firstPageLines(langs, topics, model).filter((line) => !/^\/(de\/|pt\/br\/)?(blog|events)\//.test(line))).toEqual([
+    "/topics/climate/page/1/ /topics/climate/ 301",
+    "/de/topics/klima/page/1/ /de/topics/klima/ 301",
+  ]);
 });

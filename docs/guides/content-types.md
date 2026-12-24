@@ -9,6 +9,8 @@ the type in its sidebar, shows the fields in the entry editor and can show and s
 [What editors see](#what-editors-see). Once the entry is published, visitors can read these values on the site and in the
 public API, except those of a field marked `AdminOnly()`; see [On the public site](#on-the-public-site).
 
+Taxonomies besides category and tag are declared the same way; see [Add a taxonomy](#add-a-taxonomy).
+
 ## Add a type
 
 1. Create a file for the type, such as `api/internal/model/types/event.go`:
@@ -276,6 +278,73 @@ The API refuses a value its field does not take with `422` and names the field, 
   entry already on the site keeps its shared values.
   A WordPress (WXR) export has no custom fields.
 
+## Add a taxonomy
+
+Every site has categories and tags, for entries of every type. To group entries by something else, declare a taxonomy beside
+the types. This one gives posts and the [events above](#add-a-type) topics, with an archive page per topic:
+
+1. Create a file for the taxonomy, such as `api/internal/model/types/topic.go`:
+
+   ```go
+   package types
+
+   import "gocms/api/internal/model"
+
+   var topic = model.Taxonomy{
+   	Key: "topic", Label: "Topics", Singular: "topic", Plural: "topics",
+   	Nested:     true,
+   	Types:      []string{"post", "event"},
+   	URLPattern: "/topics/{slug}",
+   }
+   ```
+
+2. Add it to the list of `Taxonomies` in `api/internal/model/types/types.go`:
+
+   ```go
+   return []model.Taxonomy{topic}
+   ```
+
+3. Check the declaration and record the new model, as for a type:
+
+   ```sh
+   cd api && go test ./internal/model/...
+   go run ./cmd/sill model lock
+   ```
+
+4. Build and restart the API. Create topics through the [terms routes](../reference/api.md#declared-taxonomies) that categories
+   use, with `topic` as the `taxonomy`.
+
+| Option | Meaning |
+| --- | --- |
+| `Key` | The taxonomy's name in the API: ASCII snake_case, starting with a letter, at most 32 characters. `category`, `tag` and `post_tag` are reserved |
+| `Label`, `Singular`, `Plural` | The name in navigation ("Topics") and the words used in a sentence ("topic", "topics"). All three are needed, and they are not translated |
+| `Nested` | Lets a term have a parent. Off unless set |
+| `Types` | The keys of the types whose entries can have its terms. At least one |
+| `URLPattern` | The path of a term's archive without its language prefix: one lower-case segment and `/{slug}`. No type or other taxonomy can start with the same segment. Leave it out for terms without archives |
+
+An entry's term counts only while its taxonomy is declared and lists the entry's type. Otherwise the admin, the site, the
+public API and exports leave it out, but it stays stored and comes back when the taxonomy covers the type again.
+
+### Its archives and terms on the site
+
+`/topics/climate/` lists the published entries that have the topic and a page of their own, newest first, ten per page. Later
+pages are at `/topics/climate/page/2/`, and another language has its prefix in front, as in `/de/topics/klima/`. The word above
+the title is `Singular` with a capital. A nested term's address has only its own slug, and its archive only its own entries.
+`/topics/` is not a list, so a page with the slug `topics` can use it. A language cannot take `topics` as its URL prefix. This
+is not checked when a new taxonomy arrives, so look for a language with that prefix before you deploy it.
+
+An archive's title and description come from the term, then from the site-wide archive templates in the settings. The defaults
+for categories and tags do not apply, so only the term itself can set `noindex`. The sitemap lists an archive that has published entries and is not
+`noindex`, and archives that translate each other link with `hreflang`.
+
+The bundled themes show an entry's terms after its body under the taxonomy's `Label`, each linked to its archive. Terms of a
+taxonomy without `URLPattern` show without a link and are not in the sitemap. They are still in the public API, so do not put
+private information in a term's name.
+
+A theme that wants its own look for the archives adds `taxonomy-topic.astro`, or `taxonomy-topic-climate.astro` for one term,
+beside its `archive.astro`. Categories and tags keep `category.astro` and `tag.astro`. In an entry template of your own,
+`web/src/components/EntryTerms.astro` renders the list of terms.
+
 ## What editors see
 
 The admin reads the types and fields from the API, so a new type or field shows up after the API restarts, without a change
@@ -313,7 +382,8 @@ A user who may not edit an entry they can open sees the values read-only.
 ## When the model changes
 
 `api/internal/model/model.lock.json` is a snapshot of the declared types: their keys, and each field's key, kind, rules and
-`Was` names. Labels, help, icons, switches, `Sortable`, list columns, the order of types and fields and the value of a default are
+`Was` names. It also has each declared taxonomy's key, `Nested` and `Types`. Labels, help, icons, switches, URL patterns,
+`Sortable`, list columns, the order of types and fields and the value of a default are
 not in it, so changing those needs no new snapshot. Commit a new one with every other model change, so the pull request shows what
 changed. `web/src/lib/declared-fields.ts`, the theme helpers, is generated from the same declarations. Two commands
 work with them, from the `api` directory:
@@ -323,7 +393,7 @@ go run ./cmd/sill model check   # compares the code with the snapshot
 go run ./cmd/sill model lock    # writes a new snapshot and the theme helpers
 ```
 
-`model check` exits with an error and names the type and field when a change can hurt entries that are already stored:
+`model check` exits with an error and names the type and field, or the taxonomy, when a change can hurt entries that are already stored:
 
 | Change | What to do instead |
 | --- | --- |
@@ -336,12 +406,19 @@ go run ./cmd/sill model lock    # writes a new snapshot and the theme helpers
 | A field stops being admin-only | Add a field with another key. The stored values would become public |
 | `Was` loses a key | Keep the key |
 | `Was` puts the values of two fields into one | Keep both fields. An entry with both values would lose one |
+| A taxonomy is removed, or gets another `Key` | Keep the key, and change `Label` or `URLPattern`. Without the declaration its terms are shown nowhere and its archives answer 404. They stay stored, and declaring it again brings them back |
+| A taxonomy no longer covers a type | Keep the type in `Types`. Until it is back, that type's entries do not show their terms |
+| A taxonomy is no longer `Nested` | Keep it nested. Stored parents are ignored, and a term's next save clears its parent |
 
 A new field that is optional or has a default, a wider limit and a new option pass; `model check` then names what is not in
 the snapshot yet. The Go test `TestModelMatchesItsLock`, which `scripts/check.sh` runs with the others, fails on the same
 breaks and also when the snapshot or the theme helpers are out of date. It prints what changed and the command to run.
 When a break is intended, run `sill model lock` and commit the new snapshot in the same pull request: the reviewer sees
 the break in its diff.
+
+A taxonomy's new `URLPattern` passes, but nothing redirects the old addresses: add a
+[redirect with a pattern](../reference/api.md#redirect-rules), such as from `/topics/*` to `/themes/:splat`. To remove a
+taxonomy's terms for good, delete them before you remove the declaration.
 
 When an API server starts with a changed model, it publishes the whole site once, so that no cached or static page keeps a
 field that is admin-only now. With several servers, the last one to start decides which model is published, and a static
