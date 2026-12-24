@@ -188,6 +188,29 @@ func (s *S3) put(ctx context.Context, key string, r io.Reader, size int64, mime 
 	return err
 }
 
+func (s *S3) Copy(ctx context.Context, from, to string) error {
+	source, err := s.ObjectKey(from)
+	if err != nil {
+		return err
+	}
+	target, err := s.ObjectKey(to)
+	if err != nil {
+		return err
+	}
+	info, err := s.client.CopyObject(ctx, minio.CopyDestOptions{Bucket: s.bucket, Object: target},
+		minio.CopySrcOptions{Bucket: s.bucket, Object: source})
+	if err != nil {
+		return s3Error(err)
+	}
+	// S3 can answer 200 and report a failed copy in the body, which the client
+	// reads as a result without an ETag.
+	// https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html
+	if info.ETag == "" {
+		return errors.New("the bucket did not confirm the copy")
+	}
+	return nil
+}
+
 func (s *S3) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	object, err := s.ObjectKey(key)
 	if err != nil {

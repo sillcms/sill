@@ -69,6 +69,8 @@ The endpoint and public URL are deliberately separate: the endpoint is the priva
 
 Browser uploads land under `pending/` and are copied to their final key only after the server checks their size and type; `/media/pending/...` is never served. Each signed URL is valid for 15 minutes and signs `Content-Length`, so the bucket refuses a body of any size other than the one declared when the grant was created. Checking and copying the file has 4 minutes, enough for 10 MiB at 1 Mbit/s; past that the request fails and the upload stays pending, so it can be completed again. The hourly cleanup job deletes `pending/` objects older than 15 minutes that no pending upload owns, including a body written to a grant URL again after its upload completed. When a CDN or public bucket serves objects directly, do not expose the `pending/` prefix (for R2, a custom-domain WAF rule or a bucket path restriction), and consider a lifecycle rule that deletes `pending/` objects after a day.
 
+Replacing a file in a bucket uploads the new one under `pending/` first and then copies it to the file's key inside the bucket, so entries that use the file can be saved during the upload. The bucket's S3 API has to support `CopyObject`, which needs no permission beyond reading and writing objects.
+
 Deleting a file removes it from the CMS at once and its stored object in a background job, which retries while the storage does not answer. When that job runs out of attempts, an hourly job starts it again until the object is gone, and logs `media.object_delete_retried` as a warning each time. Until then the file stays readable at its old URL.
 
 ## Least-privilege bucket policy

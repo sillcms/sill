@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
@@ -354,6 +355,63 @@ func TestConcurrentReplacesLeaveMatchingBytesAndRow(t *testing.T) {
 	}
 	if sum := storedSum(t, f.driver, item.StorageKey); sum != row.SHA256 || *row.Width != 16 {
 		t.Fatalf("stored hash %s, row %+v; want the last replace in both", sum, row)
+	}
+}
+
+// copyingGate is a gatedDriver that can copy, as a bucket can.
+type copyingGate struct{ *gatedDriver }
+
+func (d copyingGate) Copy(ctx context.Context, from, to string) error {
+	r, err := d.Open(ctx, from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	return d.Driver.Put(ctx, to, r, -1, "")
+}
+
+func TestSavesDoNotWaitForTheUploadOfAReplacement(t *testing.T) {
+	var gate *gatedDriver
+	f := newReplaceFixture(t, func(inner storage.Driver) storage.Driver {
+		gate = newGate(t, inner)
+		return copyingGate{gate}
+	})
+	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+	entries := content.NewStore(f.pool, &testdb.Notifier{})
+	in := content.Input{Type: "post", Slug: "covered", Lang: "en", Title: "Covered", CoverMediaID: content.OptionalID{Set: true, ID: &item.ID}}
+	e, err := entries.Create(t.Context(), in, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	replaced := make(chan error, 1)
+	go func() {
+		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
+		replaced <- err
+	}()
+	<-gate.entered
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	in.Title = "Saved during the upload"
+	if _, err := entries.Save(ctx, e.ID, in, f.owner, content.SaveOptions{}); err != nil {
+		t.Errorf("save of an entry with the file as its cover, during the upload: %v", err)
+	}
+	if got := storedSum(t, f.driver, item.StorageKey); got != item.SHA256 {
+		t.Error("the file changed before its new bytes were all in storage")
+	}
+	gate.open()
+	if err := <-replaced; err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	row, err := f.store.Get(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := storedSum(t, f.driver, item.StorageKey); got != row.SHA256 || row.SHA256 == item.SHA256 {
+		t.Errorf("stored hash %s, row %s, before %s; want the new file in both", got, row.SHA256, item.SHA256)
+	}
+	if files := storedFiles(t, f.root); !slices.Equal(files, []string{item.StorageKey}) {
+		t.Errorf("stored files = %v, want only %s", files, item.StorageKey)
 	}
 }
 

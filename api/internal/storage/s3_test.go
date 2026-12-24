@@ -309,3 +309,60 @@ func TestS3PutNewAsksForNoExistingObject(t *testing.T) {
 		t.Errorf("If-None-Match headers = %q, want only PutNew to send *", ifNoneMatch)
 	}
 }
+
+func TestS3CopyKeepsMetadata(t *testing.T) {
+	d := testS3IntegrationDriver(t)
+	ctx := t.Context()
+	for key, body := range map[string]string{"pending/new.pdf": "new", "2026/12/file.pdf": "old"} {
+		if err := d.Put(ctx, key, strings.NewReader(body), int64(len(body)), "application/pdf"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Copy(ctx, "pending/new.pdf", "2026/12/file.pdf"); err != nil {
+		t.Fatalf("Copy: %v", err)
+	}
+	r, err := d.Open(ctx, "2026/12/file.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if got, err := io.ReadAll(r); err != nil || string(got) != "new" {
+		t.Errorf("copied object = %q, %v, want the source's bytes", got, err)
+	}
+	object, err := d.client.StatObject(ctx, d.bucket, "site/media/2026/12/file.pdf", minio.StatObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if object.ContentType != "application/pdf" || object.Metadata.Get("Cache-Control") != s3CacheControl || object.Metadata.Get("Content-Disposition") != "attachment" {
+		t.Errorf("copied object is %q with %v, want the headers Put sets", object.ContentType, object.Metadata)
+	}
+	if err := d.Copy(ctx, "pending/missing.pdf", "2026/12/file.pdf"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("copy of a missing object = %v, want ErrNotFound", err)
+	}
+}
+
+func TestS3CopyNeedsAConfirmation(t *testing.T) {
+	var source, target string
+	answer := `<CopyObjectResult><ETag>"new"</ETag></CopyObjectResult>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		source, target = r.Header.Get("X-Amz-Copy-Source"), r.URL.Path
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer server.Close()
+	cfg := testS3Config()
+	cfg.Endpoint = server.URL
+	d, err := NewS3(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Copy(t.Context(), "pending/a.png", "2026/12/a.png"); err != nil {
+		t.Errorf("Copy = %v", err)
+	}
+	if source != "media/site/media/pending/a.png" || target != "/media/site/media/2026/12/a.png" {
+		t.Errorf("copied %q to %q, want both under the prefix", source, target)
+	}
+	answer = `<Error><Code>InternalError</Code><Message>try again</Message></Error>`
+	if err := d.Copy(t.Context(), "pending/a.png", "2026/12/a.png"); err == nil {
+		t.Error("a 200 answer that holds an error counted as a copy")
+	}
+}
