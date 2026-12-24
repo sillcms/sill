@@ -139,7 +139,8 @@ The API refuses a value its field does not take with `422` and names the field, 
   or makes a public one admin-only.
 - **A link** is checked when the entry that has it is saved or published. An entry that changes its type does not change the
   ones that link to it, not even when a release or a copied shared value writes them. They keep the link, and their next save
-  or publish is refused until it goes to an entry of the right type.
+  is refused until it goes to an entry of the right type. So is publishing a working draft or a release with it; publishing
+  an entry that has no working draft changes only its status.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
   stored as `null`.
 - **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that

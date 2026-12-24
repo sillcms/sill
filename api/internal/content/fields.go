@@ -404,6 +404,17 @@ func (s *Store) checkTypeChange(base fieldsBase, to model.TypeDef) error {
 			return ValidationError{Msg: "the new type makes " + f.Label + " admin-only: changing the type needs the right to read entries (entries:read)", Field: "type"}
 		}
 	}
+	// The working draft is of a type without the field, so it holds no value for
+	// the live entry's to stay.
+	live, _ := s.model.Type(base.liveType)
+	for _, f := range to.Fields {
+		declares := func(t model.TypeDef) bool {
+			return slices.ContainsFunc(t.Fields, func(k model.FieldDef) bool { return k.Key == f.Key && k.AdminOnly })
+		}
+		if f.AdminOnly && declares(live) && !declares(from) {
+			return ValidationError{Msg: "the working draft has no value for " + f.Label + ", which is admin-only: changing the type back needs the right to read entries (entries:read)", Field: "type"}
+		}
+	}
 	return nil
 }
 

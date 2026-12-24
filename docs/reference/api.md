@@ -520,8 +520,10 @@ admin-only field, or that makes a field of the old type admin-only: that is a `4
 value for it. When a type has an admin-only field that its translations share, such a token cannot change an entry to that
 type while another translation has it, publish a draft that does so, or create a translation while the only entry of the type
 is in the trash: a `422` on `type` too, because one of the two entries would lose its value. The last rule also holds for a
-user who may not open the entry in the trash. Restoring a revision is the exception: it brings back every value of that
-version, so it can clear an admin-only field that was empty then.
+user who may not open the entry in the trash. Nor can such a token change a working draft back to the type of the live entry
+when the draft's type does not have an admin-only field of it. Three writes can still change an admin-only value: restoring
+a revision brings back every value of that version, publishing a working draft puts the draft's values on the site, and
+discarding a draft drops them.
 
 A save that changes the entry's `type` keeps the values of fields both types declare under the same key. The rest are
 dropped, and so is a value that was admin-only in the old type and would not be in the new one. Restoring a revision and

@@ -1049,6 +1049,23 @@ func TestTakingTheTypeOfATranslationKeepsAdminOnlyValues(t *testing.T) {
 	})
 }
 
+// A working draft of a type without the field has no value for it, so changing
+// it back to the live type would publish an empty one.
+func TestTypeChangeBackDoesNotClearTheLiveAdminOnlyValue(t *testing.T) {
+	f := newFieldsFixture(t).hidingModel(t)
+	writer := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesEditAny: true, auth.CapEntriesPublishAny: true}}
+	in := event("live", "en", `{"tier":"gold"}`)
+	e := f.publish(t, f.create(t, in))
+	in.Type, in.Fields = "post", nil
+	f.save(t, e.ID, in)
+	in.Type = "event"
+	_, err := f.Save(t.Context(), e.ID, in, writer, content.SaveOptions{})
+	wantRefused(t, "change back", err, "type", "entries:read")
+	if got := f.save(t, e.ID, in); got.Type != "event" {
+		t.Errorf("change back by an editor who may read = %s, want an event", got.Type)
+	}
+}
+
 // An author may read entries, but only open their own.
 func TestAuthorDoesNotClearATrashedEntryOfAnother(t *testing.T) {
 	f := newFieldsFixture(t).declaring(t, model.Text("budget").NotTranslatable().AdminOnly())
