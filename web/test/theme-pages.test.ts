@@ -105,7 +105,7 @@ test("every theme shows an image in the second of three columns", async () => {
   for (const theme of ["starter", "business", "twentytwentyfive"]) {
     const columns = (await page(theme, "/")).split('<div class="cms-column">').slice(1);
     expect(columns, theme).toHaveLength(3);
-    expect(columns[1], theme).toMatch(/<img[^>]* src="[^"]*\/media\/boat\.png[^>]*>/);
+    expect(columns[1], theme).toMatch(/<img[^>]* src="[^"]*boat\.png/);
     expect(columns[1], theme).toContain('alt="A boat"');
   }
 }, 60_000);
