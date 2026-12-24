@@ -24,6 +24,7 @@ import (
 	"gocms/api/internal/exports"
 	"gocms/api/internal/media"
 	"gocms/api/internal/model"
+	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
 
@@ -81,7 +82,7 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 			}
 		}
 	}
-	missing, err := entriesMissingFromTarget(ctx, lock, contentStore, entries, created)
+	missing, reused, err := entriesMissingFromTarget(ctx, lock, contentStore, entries, created)
 	if err != nil {
 		return err
 	}
@@ -115,6 +116,17 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 
 	var dropped []string
 	err = pgx.BeginFunc(ctx, lock, func(tx pgx.Tx) error {
+		// Storing the files can take long. What the plan read before it must still
+		// hold, and stay so until the commit. This lock holds the languages.
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := checkBundleLanguages(ctx, tx, verified); err != nil {
+			return err
+		}
+		if err := checkReusedBundleEntriesTx(ctx, tx, reused); err != nil {
+			return err
+		}
 		if err := checkReusedBundleMediaTx(ctx, tx, plan); err != nil {
 			return err
 		}
@@ -139,6 +151,33 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 		return err
 	}
 	return writef(stdout, "imported %d entries and %d media files\n", len(missing), len(creates))
+}
+
+func checkReusedBundleEntriesTx(ctx context.Context, tx pgx.Tx, reused []existingBundleEntry) error {
+	versions := map[uuid.UUID]int{}
+	ids := make([]uuid.UUID, 0, len(reused))
+	for _, row := range reused {
+		versions[row.id] = row.version
+		ids = append(ids, row.id)
+	}
+	rows, err := tx.Query(ctx, `SELECT id, version FROM entries WHERE id = ANY($1) ORDER BY id FOR KEY SHARE`, ids)
+	if err != nil {
+		return err
+	}
+	var id uuid.UUID
+	var version int
+	if _, err := pgx.ForEachRow(rows, []any{&id, &version}, func() error {
+		if versions[id] == version {
+			delete(versions, id)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for id := range versions {
+		return fmt.Errorf("entry %s changed or was deleted in the target site while the import ran; run it again", id)
+	}
+	return nil
 }
 
 func checkReusedBundleMediaTx(ctx context.Context, tx pgx.Tx, plan []plannedMedia) error {
@@ -167,10 +206,14 @@ func checkReusedBundleMediaTx(ctx context.Context, tx pgx.Tx, plan []plannedMedi
 	return nil
 }
 
-func checkBundleLanguages(ctx context.Context, conn *pgxpool.Conn, verified *verifiedBundle) error {
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func checkBundleLanguages(ctx context.Context, q querier, verified *verifiedBundle) error {
 	langs := map[string]bool{}
 	defaultLang := ""
-	rows, err := conn.Query(ctx, `SELECT code, is_default FROM languages`)
+	rows, err := q.Query(ctx, `SELECT code, is_default FROM languages`)
 	if err != nil {
 		return err
 	}
@@ -475,6 +518,7 @@ func rewriteFieldIDValue(value any, ids map[uuid.UUID]uuid.UUID) (any, bool) {
 }
 
 type existingBundleEntry struct {
+	version     int
 	id          uuid.UUID
 	group       uuid.UUID
 	status      string
@@ -488,26 +532,27 @@ type existingBundleEntry struct {
 	fields      json.RawMessage
 }
 
-// entriesMissingFromTarget returns the items the target does not have yet. An
-// item it holds with other content is an error. created names the media files
+// entriesMissingFromTarget returns the items the target does not have yet, and
+// the entries it holds. An item it holds with other content is an error. created names the media files
 // this import still adds.
-func entriesMissingFromTarget(ctx context.Context, conn *pgxpool.Conn, store *content.Store, items []content.ImportEntry, created map[uuid.UUID]bool) ([]content.ImportEntry, error) {
+func entriesMissingFromTarget(ctx context.Context, conn *pgxpool.Conn, store *content.Store, items []content.ImportEntry, created map[uuid.UUID]bool) (missing []content.ImportEntry, reused []existingBundleEntry, err error) {
 	existing := make(map[int]existingBundleEntry, len(items))
 	targets := map[uuid.UUID]uuid.UUID{}
 	for i, item := range items {
 		in := item.Input
 		var row existingBundleEntry
-		err := conn.QueryRow(ctx, `SELECT id,translation_group,status,title,body,seo,published_at,publish_at,cover_media_id,excerpt,fields
+		err := conn.QueryRow(ctx, `SELECT id,translation_group,status,title,body,seo,published_at,publish_at,cover_media_id,excerpt,fields,version
 			FROM entries WHERE type=$1 AND lang=$2 AND slug=$3`, in.Type, in.Lang, in.Slug).Scan(
 			&row.id, &row.group, &row.status, &row.title, &row.body, &row.seo,
-			&row.publishedAt, &row.publishAt, &row.cover, &row.excerpt, &row.fields)
+			&row.publishedAt, &row.publishAt, &row.cover, &row.excerpt, &row.fields, &row.version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		existing[i] = row
+		reused = append(reused, row)
 		if item.SourceID != uuid.Nil {
 			targets[item.SourceID] = row.id
 		}
@@ -515,11 +560,10 @@ func entriesMissingFromTarget(ctx context.Context, conn *pgxpool.Conn, store *co
 	for i := range items {
 		if err := rewriteCustomFieldIDs(&items[i].Input, targets, model.KindReference); err != nil {
 			in := items[i].Input
-			return nil, fmt.Errorf("entry %s/%s/%s: %w", in.Type, in.Lang, in.Slug, err)
+			return nil, nil, fmt.Errorf("entry %s/%s/%s: %w", in.Type, in.Lang, in.Slug, err)
 		}
 	}
 
-	missing := make([]content.ImportEntry, 0, len(items)-len(existing))
 	missingTypes := map[uuid.UUID]string{}
 	for i, item := range items {
 		if _, ok := existing[i]; !ok {
@@ -540,13 +584,13 @@ func entriesMissingFromTarget(ctx context.Context, conn *pgxpool.Conn, store *co
 			return err
 		})
 		if err != nil {
-			return nil, fmt.Errorf("entry %s/%s/%s: %w", in.Type, in.Lang, in.Slug, err)
+			return nil, nil, fmt.Errorf("entry %s/%s/%s: %w", in.Type, in.Lang, in.Slug, err)
 		}
 		if !sameBundleEntry(item, row) {
-			return nil, fmt.Errorf("entry %s/%s/%s already exists in the target with different content", in.Type, in.Lang, in.Slug)
+			return nil, nil, fmt.Errorf("entry %s/%s/%s already exists in the target with different content", in.Type, in.Lang, in.Slug)
 		}
 	}
-	return missing, nil
+	return missing, reused, nil
 }
 
 func sameBundleEntry(item content.ImportEntry, existing existingBundleEntry) bool {

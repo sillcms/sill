@@ -695,6 +695,7 @@ func TestVerifyBundleRefusesAStorageKeySillWouldNotMake(t *testing.T) {
 		{"2026/01/.hidden/" + name, false},
 		{"2026/01/" + id.String() + ".html", false},
 		{"2026/01/x" + name, false},
+		{"2026/13/" + name, false},
 		{name, false},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
@@ -1629,6 +1630,69 @@ func TestEntriesImportBundleRerunAllowsLinksTheFirstImportLeftOut(t *testing.T) 
 	}
 }
 
+// The plan is made before the files are stored, and the site stays in use.
+func TestEntriesImportBundleRefusesASiteThatChangedWhileItStoredFiles(t *testing.T) {
+	m := eventModel(t, model.Reference("parent", "event"))
+	declared := content.DeclaredModel
+	content.DeclaredModel = func() *model.Model { return m }
+	t.Cleanup(func() { content.DeclaredModel = declared })
+
+	for _, tc := range []struct{ name, change, want string }{
+		{"the parent of a new entry is deleted", `DELETE FROM entries WHERE slug = 'parent'`, "changed or was deleted in the target site"},
+		{"the parent moves to another address", `UPDATE entries SET slug = 'moved', version = version + 1 WHERE slug = 'parent'`, "changed or was deleted in the target site"},
+		{"the default language changes", "", `the bundle's default language is "en" and this site's is "de"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, driver := bundleTarget(t)
+			parentID := uuid.NewString()
+			parent := `{"id":"` + parentID + `","type":"event","slug":"parent","lang":"en","title":"Parent","body":[],"seo":{}}` + "\n"
+			child := `{"id":"` + uuid.NewString() + `","type":"event","slug":"child","lang":"en","title":"Child","body":[],"seo":{},"fields":{"parent":"` + parentID + `"}}` + "\n"
+			first := t.TempDir()
+			writeTestBundle(t, first, parent, nil, nil, nil)
+			if code, _, stderr := importBundleForTest(t, first); code != 0 {
+				t.Fatalf("import the parent: code = %d, stderr %q", code, stderr)
+			}
+			dir, row, data := validTestBundle(t)
+			row.Alt = "A red square"
+			writeTestBundle(t, dir, parent+child, []media.BundleMedia{row}, []testBundleFile{{path: "media/" + row.StorageKey, data: data}}, nil)
+
+			hook := &putHook{Driver: driver, before: func() {
+				if tc.change == "" {
+					setDefaultLanguage(t, pool, "de")
+					return
+				}
+				if tag, err := pool.Exec(t.Context(), tc.change); err != nil || tag.RowsAffected() != 1 {
+					t.Errorf("change the site: %d rows, %v", tag.RowsAffected(), err)
+				}
+			}}
+			t.Cleanup(func() { setDefaultLanguage(t, pool, "en") })
+			err := importVerifiedForTest(t, pool, verifyTestBundle(t, dir), hook)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("import error = %v, want %q", err, tc.want)
+			}
+			var added int
+			if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM entries WHERE slug = 'child') + (SELECT count(*) FROM media)`).Scan(&added); err != nil {
+				t.Fatal(err)
+			}
+			if added != 0 {
+				t.Errorf("the refused import added %d entries and media items, want none", added)
+			}
+		})
+	}
+}
+
+func setDefaultLanguage(t *testing.T, pool *pgxpool.Pool, lang string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{false, true} {
+		if _, err := pool.Exec(context.Background(), `UPDATE languages SET is_default = $2 WHERE (code = $1) = $2`, lang, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestEntriesImportBundleComparesNumbersExactly(t *testing.T) {
 	pool, _ := bundleTarget(t)
 	dir := t.TempDir()
@@ -1666,18 +1730,8 @@ func TestEntriesImportBundleRefusesMediaTextInAnotherDefaultLanguage(t *testing.
 	if err := os.WriteFile(path, bytes.Replace(raw, []byte(`"default_lang":"en",`), nil, 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	setDefault := func(lang string) {
-		if _, err := pool.Exec(context.Background(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
-			t.Fatal(err)
-		}
-		for _, on := range []bool{false, true} {
-			if _, err := pool.Exec(context.Background(), `UPDATE languages SET is_default = $2 WHERE (code = $1) = $2`, lang, on); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	setDefault("de")
-	t.Cleanup(func() { setDefault("en") })
+	setDefaultLanguage(t, pool, "de")
+	t.Cleanup(func() { setDefaultLanguage(t, pool, "en") })
 
 	for _, tc := range []struct{ name, bundle, want string }{
 		{"English text on a German site", bundle("A red square"), `the bundle's default language is "en" and this site's is "de"`},

@@ -98,7 +98,7 @@ func madeKey(key string, id uuid.UUID, mime string) bool {
 	return ok && madeKeyDir.MatchString(dir)
 }
 
-var madeKeyDir = regexp.MustCompile(`^[0-9]{4}/[0-9]{2}/([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/)?$`)
+var madeKeyDir = regexp.MustCompile(`^[0-9]{4}/(0[1-9]|1[0-2])/([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/)?$`)
 
 // CompleteSignedUpload validates the uploaded object and makes its pending row live.
 func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int64, user *auth.User) (Item, error) {
