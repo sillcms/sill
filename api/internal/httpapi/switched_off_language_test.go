@@ -125,3 +125,41 @@ func TestEditorMoveInASwitchedOffLanguageKeepsManagedRedirects(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchedOffLanguageKeepsItsPrefixReserved(t *testing.T) {
+	app, pool := germanSwitchedOff(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix) VALUES ('fr', 'Français', 'fr')
+		ON CONFLICT (code) DO UPDATE SET url_prefix = 'fr', active = true`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "fr") })
+	author := tokenFor(t, pool, "author")
+	create := func(lang, slug string) (int, []byte) {
+		t.Helper()
+		return apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", author,
+			map[string]any{"type": "page", "slug": slug, "lang": lang, "title": slug})
+	}
+	if status, raw := create("en", "de"); status != http.StatusUnprocessableEntity {
+		t.Errorf("English page with the slug de = %d %s, want 422", status, raw)
+	}
+	// Its address is /de/fr/, not the French home.
+	if status, raw := create("de", "fr"); status != http.StatusCreated {
+		t.Errorf("German page with the slug fr = %d %s, want 201", status, raw)
+	}
+
+	// A page can already have the address, because a language that is added
+	// switched off may share it. It stays editable and leaves no redirect there.
+	id := publishedPageIn(t, app, author, "en", "german-visitors")
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET slug = 'de' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"de", "for-germans"} {
+		if status, raw := putLive(t, app, pool, id, author,
+			map[string]any{"type": "page", "slug": slug, "lang": "en", "title": "Edited"}); status != http.StatusOK {
+			t.Fatalf("save the page at /de/ with the slug %s = %d %s, want 200", slug, status, raw)
+		}
+	}
+	if target, _, found := redirectAt(t, pool, "/de/"); found {
+		t.Errorf("the German home redirects to %q, want no redirect", target)
+	}
+}
