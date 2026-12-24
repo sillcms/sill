@@ -128,6 +128,14 @@ func (m *member) had(t model.TypeDef, f model.FieldDef, value json.RawMessage, l
 	return err == nil && sameValue(t.Visible(was)[f.Key], value)
 }
 
+// versions returns the entry itself and its working draft, if it has one.
+func (m *member) versions() []version {
+	if m.draft == nil {
+		return []version{m.version}
+	}
+	return []version{m.version, *m.draft}
+}
+
 // source returns the entry of type typ in group whose shared fields the others
 // have, or nil: the one in the default language, or the oldest when there is
 // none. Ahead of that, an entry in the trash comes after one that is not, an

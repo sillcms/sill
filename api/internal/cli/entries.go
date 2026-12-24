@@ -374,8 +374,11 @@ func checkFile(items []content.ImportEntry, lines []int) error {
 			} else if sharedKey(item, f) != "" {
 				unknown = append(unknown, f.Key)
 			}
-			if optionalLink(f) && len(keptIDs(f, raw)) < len(f.IDs(model.Values{f.Key: raw})) {
-				unknown = append(unknown, f.Key)
+			if kept := keptIDs(f, raw); optionalLink(f) && len(kept) < len(f.IDs(model.Values{f.Key: raw})) {
+				var err error
+				if known[f.Key], err = json.Marshal(kept); err != nil {
+					return fmt.Errorf("line %d: %w", lines[i], err)
+				}
 			}
 			if !f.Unique || sure(f, raw) == "" {
 				continue

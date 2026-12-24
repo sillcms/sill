@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -282,24 +283,34 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 		return end, nil, err
 	}
 	going := slices.Clone(pins)
-	// waited is the pins that were refused because of a pin.
-	waited := map[uuid.UUID][]uuid.UUID{}
-	for state := end; ; {
-		refusals, err := s.pinRefusalsTx(ctx, tx, state, going)
+	refusals, err := s.pinRefusalsTx(ctx, tx, end, going)
+	if err != nil {
+		return end, nil, err
+	}
+	state := end
+	for len(refusals) > 0 {
+		wrong := culprits(going, refusals)
+		going = slices.DeleteFunc(going, func(p releasePin) bool { return slices.Contains(wrong, p.EntryID) })
+		without, err := s.endState(now, going)
 		if err != nil {
 			return end, nil, err
 		}
-		if len(refusals) == 0 {
-			break
-		}
-		for id, refusal := range refusals {
-			waited[refusal.because] = append(waited[refusal.because], id)
-		}
-		wrong := culprits(going, refusals)
-		going = slices.DeleteFunc(going, func(p releasePin) bool { return slices.Contains(wrong, p.EntryID) })
-		if state, err = s.endState(now, going); err != nil {
+		again, err := s.affected(state, without, wrong, going, refusals)
+		if err != nil {
 			return end, nil, err
 		}
+		found, err := s.pinRefusalsTx(ctx, tx, without, again)
+		if err != nil {
+			return end, nil, err
+		}
+		for _, id := range wrong {
+			delete(refusals, id)
+		}
+		for _, p := range again {
+			delete(refusals, p.EntryID)
+		}
+		maps.Copy(refusals, found)
+		state = without
 	}
 	// A pin left out can go after all when the one it stood against is out too.
 	// The ones that still cannot are named.
@@ -310,36 +321,28 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 			if slices.ContainsFunc(going, func(g releasePin) bool { return g.EntryID == p.EntryID }) {
 				continue
 			}
-			with := append(slices.Clone(going), p)
-			state, err := s.endState(now, with)
+			all := append(slices.Clone(going), p)
+			with, err := s.endState(now, all)
 			if err != nil {
 				return end, nil, err
 			}
-			// Its own refusal comes first, which saves a look at all the others.
-			own, err := s.pinRefusalTx(ctx, tx, state, p)
+			// Its own refusal comes first, which saves a look at the others.
+			own, err := s.pinRefusalTx(ctx, tx, with, p)
 			if err != nil {
 				return end, nil, err
 			}
 			reason := own.problem
 			if reason == "" {
-				// One that was refused because of p is likely to be so again, which
-				// saves a look at the others.
-				others := slices.Clone(going)
-				slices.SortStableFunc(others, func(a, b releasePin) int {
-					rank := func(g releasePin) int {
-						if slices.Contains(waited[p.EntryID], g.EntryID) {
-							return 0
-						}
-						return 1
-					}
-					return rank(a) - rank(b)
-				})
-				other, err := s.firstRefusalTx(ctx, tx, state, others)
+				others, err := s.affected(state, with, []uuid.UUID{p.EntryID}, going, nil)
+				if err != nil {
+					return end, nil, err
+				}
+				other, err := s.firstRefusalTx(ctx, tx, with, others)
 				if err != nil {
 					return end, nil, err
 				}
 				if other.problem == "" {
-					going, added = with, true
+					going, state, added = all, with, true
 					continue
 				}
 				// The reader of this reason may not be allowed to see the other entry.
@@ -351,6 +354,84 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 			return end, blockers, nil
 		}
 	}
+}
+
+// affected returns the pins of going whose refusal may be another one in after
+// than in before, or be there in only one of them. The states differ in the
+// translation groups of the entries moved, and refusals are those of before.
+func (s *Store) affected(before, after groupState, moved []uuid.UUID, going []releasePin, refusals map[uuid.UUID]pinRefusal) ([]releasePin, error) {
+	groups := map[uuid.UUID]bool{}
+	for _, id := range moved {
+		groups[after.member(id).group] = true
+	}
+	// What another pin can be refused for: a unique value one of the groups has,
+	// and an entry of theirs whose type is another one now.
+	taken := map[string]bool{}
+	for i, m := range after.members {
+		if !groups[m.group] {
+			continue
+		}
+		if m.typ != before.members[i].typ {
+			taken[m.id.String()] = true
+		}
+		for _, v := range m.versions() {
+			unique, _, err := s.claims(v)
+			if err != nil {
+				return nil, err
+			}
+			for _, value := range unique {
+				taken[value] = true
+			}
+		}
+	}
+	var out []releasePin
+	for _, p := range going {
+		m := after.member(p.EntryID)
+		cause := before.member(refusals[p.EntryID].because)
+		again := groups[m.group] || cause != nil && groups[cause.group]
+		for _, checked := range append([]*member{m}, m.followers...) {
+			for _, v := range checked.versions() {
+				if again || len(taken) == 0 {
+					break
+				}
+				unique, links, err := s.claims(v)
+				if err != nil {
+					return nil, err
+				}
+				again = slices.ContainsFunc(slices.Concat(unique, links), func(claim string) bool { return taken[claim] })
+			}
+		}
+		if again {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// claims returns the values of v that no other entry may have, in one form for
+// equal values, and the ids of the entries it links to.
+func (s *Store) claims(v version) (unique, links []string, err error) {
+	t, _ := s.model.Type(v.typ)
+	values, err := model.ParseValues(v.fields)
+	if err != nil {
+		return nil, nil, err
+	}
+	values = t.Visible(values)
+	for _, f := range t.Fields {
+		if f.Kind == model.KindReference {
+			for _, id := range f.IDs(values) {
+				links = append(links, id.String())
+			}
+		}
+		if f.Unique && values.Has(f.Key) {
+			var value any
+			if err := json.Unmarshal(values[f.Key], &value); err != nil {
+				return nil, nil, err
+			}
+			unique = append(unique, fmt.Sprintf("%s %s %s %v", v.typ, v.lang, f.Key, value))
+		}
+	}
+	return unique, links, nil
 }
 
 // pinRefusalsTx is why each of pins that may not go live in end may not.
@@ -388,10 +469,10 @@ type pinRefusal struct {
 
 // culprits returns the refused pins to leave out before the rest is looked at
 // again. First come the ones that no other pin is the cause of: they are wrong
-// whatever else goes. When every refusal has a cause, a pin is left out if its
-// cause goes, and goes if its cause is left out. Of a circle that stand in each
-// other's way, the first one looked at is taken to go. Which of two pins that
-// exclude each other stays is not defined.
+// whatever else goes. When every refusal has a cause, it returns one pin that
+// others wait for: one of a circle that stand in each other's way, or else one
+// that is refused for a pin that may go. Which of two pins that exclude each
+// other stays is not defined.
 func culprits(pins []releasePin, refusals map[uuid.UUID]pinRefusal) []uuid.UUID {
 	var wrong []uuid.UUID
 	for _, p := range pins {
@@ -402,19 +483,24 @@ func culprits(pins []releasePin, refusals map[uuid.UUID]pinRefusal) []uuid.UUID 
 	if len(wrong) > 0 {
 		return wrong
 	}
-	out := map[uuid.UUID]bool{}
-	var leave func(id uuid.UUID) bool
-	leave = func(id uuid.UUID) bool {
-		refusal, refused := refusals[id]
-		if _, seen := out[id]; refused && !seen {
-			out[id] = false
-			out[id] = !leave(refusal.because)
-		}
-		return out[id]
-	}
 	for _, p := range pins {
-		if leave(p.EntryID) {
-			wrong = append(wrong, p.EntryID)
+		if _, ok := refusals[p.EntryID]; !ok {
+			continue
+		}
+		last, circle := p.EntryID, true
+		for range refusals {
+			cause := refusals[last].because
+			if _, refused := refusals[cause]; !refused {
+				circle = false
+				break
+			}
+			last = cause
+		}
+		if circle {
+			return []uuid.UUID{last}
+		}
+		if wrong == nil {
+			wrong = []uuid.UUID{last}
 		}
 	}
 	return wrong

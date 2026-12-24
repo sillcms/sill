@@ -338,12 +338,19 @@ func TestEntriesImportDryRunAddsUpSharedFields(t *testing.T) {
 	line := func(lang, fields string) string {
 		return `{"type":"event","slug":"meetup","lang":"` + lang + `","title":"Meetup","translation_group":"7b0c1c52-0c5d-4c86-9a39-0d5a0b6f2a11","fields":{` + fields + "}}\n"
 	}
+	// The file has the target of each link but the first.
+	var targets strings.Builder
+	for i, link := range links[1:] {
+		fmt.Fprintf(&targets, `{"id":%s,"type":"event","slug":"target-%d","lang":"en","title":"Target"}`+"\n", link, i)
+	}
 	for name, tc := range map[string]struct{ lines, want string }{
 		"too large with the shared value": {line("en", `"terms":"`+large+`"`) + line("de", `"notes":"`+large+`"`),
 			"line 2: fields are too large with the ones that are the same in every language: at most 256 KiB together"},
 		"fits with the shared value": {line("en", `"terms":"`+large+`"`) + line("de", `"notes":"`+large[:100<<10]+`"`), "<nil>"},
 		// A site without the linked events leaves the links out.
 		"fits without optional links": {line("en", `"related":[`+strings.Join(links, ",")+`]`) + line("de", `"notes":"`+large+large[:104<<10]+`"`), "<nil>"},
+		"too large with the links every site keeps": {line("en", `"related":[`+strings.Join(links, ",")+`]`) + line("de", `"notes":"`+large+large[:104<<10]+`"`) + targets.String(),
+			"line 2: fields are too large with the ones that are the same in every language: at most 256 KiB together"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, _, err := importEntries(t.Context(), nil, strings.NewReader(tc.lines), true); fmt.Sprint(err) != tc.want {
