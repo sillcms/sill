@@ -255,8 +255,19 @@ func permanentApplyReason(err error) (string, bool) {
 // markApplyFailed records why a permanent apply failure stopped a schedule,
 // unless the schedule it ran against has since been cancelled or replaced.
 func (s *Store) markApplyFailed(ctx context.Context, id uuid.UUID, publishAt *time.Time, scheduledVersion *int, reason string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE entry_drafts SET needs_review = true, needs_review_reason = $4
-		WHERE entry_id = $1 AND publish_at IS NOT DISTINCT FROM $2 AND scheduled_version IS NOT DISTINCT FROM $3`,
-		id, publishAt, scheduledVersion, reason)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		e := Entry{ID: id}
+		err := tx.QueryRow(ctx, `UPDATE entry_drafts d SET needs_review = true, needs_review_reason = $4
+			FROM entries e
+			WHERE d.entry_id = $1 AND e.id = d.entry_id AND d.publish_at IS NOT DISTINCT FROM $2 AND d.scheduled_version IS NOT DISTINCT FROM $3
+			RETURNING e.author_id, e.version, e.terms_version`,
+			id, publishAt, scheduledVersion, reason).Scan(&e.AuthorID, &e.Version, &e.TermsVersion)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return publishEntryChangedTx(ctx, tx, e, nil)
+	})
 }

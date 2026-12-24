@@ -41,7 +41,20 @@ export function activeBlockType(editor: Editor): BlockType | null {
 
 export function applyTextType(editor: Editor, type: BlockType) {
   if (type.kind !== 'text') return;
-  editor.chain().focus().updateAttributes(NODE.text, type.attrs).run();
+  // Only list items have a kind.
+  const attrs = type.attrs.listItem === null ? { ...type.attrs, itemKind: null } : type.attrs;
+  editor.chain().focus().updateAttributes(NODE.text, attrs).run();
+}
+
+// The kind of the list item holding the cursor ("" when it has none), or null outside a list.
+export function activeItemKind(editor: Editor): string | null {
+  const { type, attrs } = editor.state.selection.$from.parent;
+  if (type.name !== NODE.text || typeof attrs.listItem !== 'string') return null;
+  return typeof attrs.itemKind === 'string' ? attrs.itemKind : '';
+}
+
+export function applyItemKind(editor: Editor, kind: string) {
+  editor.chain().focus().updateAttributes(NODE.text, { itemKind: kind || null }).run();
 }
 
 export type ImageAttrs = { src: string; alt: string; decorative: boolean | null; width: number; height: number };

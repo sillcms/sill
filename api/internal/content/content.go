@@ -93,6 +93,9 @@ type Entry struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
+	// ShareImageVersion is the Cover.Version of the uploaded file seo.og_image
+	// names. Only the public reads set it; it is empty for any other address.
+	ShareImageVersion string `json:"-"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
 	// edits waiting in its working draft. Live holds the published fields the
 	// draft replaces. DraftPublishAt, DraftNeedsReview and
@@ -319,9 +322,14 @@ const EntryCols = `id, type, slug, lang, translation_group, author_id, status, t
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
+	return scanEntry(row)
+}
+
+// scanEntry reads EntryCols and then the columns selected after them into more.
+func scanEntry(row pgx.Row, more ...any) (Entry, error) {
 	var e Entry
-	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields)
+	err := row.Scan(append([]any{&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields}, more...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -375,7 +383,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 	if fb.appliesTo(lang) && slices.Contains(fb.Types, typ) {
 		fallbackLang = fb.Lang
 	}
-	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`, `+publicCover("entries.cover_media_id", "entries.lang")+`,
+	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`, `+publicCover("entries.cover_media_id", "entries.lang")+`, `+shareImageVersion+`,
 		COALESCE((SELECT json_agg(json_build_object('id', t.id, 'taxonomy', t.taxonomy, 'slug', t.slug, 'name', t.name)
 			ORDER BY t.taxonomy, t.name)
 			FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = entries.lang
@@ -386,7 +394,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields, &e.Cover, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields, &e.Cover, &e.ShareImageVersion, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}

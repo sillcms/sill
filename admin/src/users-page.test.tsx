@@ -245,6 +245,7 @@ test('your own row offers only the two-step reset, which says what the next sign
       'the wrong-password error',
     );
     expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await settle(() => client.getMutationCache().getAll().length === 0, 'the refused password to leave the mutation cache');
     await type('correct horse');
     await act(async () => button('Reset')?.click());
     await settle(() => calls.length > 1, 'the retried reset request');
@@ -253,6 +254,7 @@ test('your own row offers only the two-step reset, which says what the next sign
       { url: '/api/v1/admin/users/u1/two-factor', method: 'DELETE', body: '{"password":"correct horse"}' },
     ]);
     await settle(() => document.querySelector('[role="alertdialog"]') === null, 'the confirmation to close');
+    await settle(() => client.getMutationCache().getAll().length === 0, 'the accepted password to leave the mutation cache');
   } finally {
     await act(async () => mounted.unmount());
     host.remove();

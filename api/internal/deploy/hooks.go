@@ -180,7 +180,7 @@ func (s *HookStore) Run(ctx context.Context, name string, actorID *uuid.UUID) er
 		}
 		return s.insertRunAndJob(ctx, tx, hookEnqueue{
 			name: name, reason: "manual", changedAt: time.Now(),
-			actorID: actorID, summary: "Ran the " + name + " deploy hook",
+			actorID: actorID, summary: ManualHookSummary(name),
 		})
 	})
 }
@@ -309,6 +309,11 @@ func (s *HookStore) lastRuns(ctx context.Context, names []string) (map[string]Ru
 		return nil, fmt.Errorf("read deploy hook runs: %w", err)
 	}
 	return out, nil
+}
+
+// ManualHookSummary is the summary of a hook run someone started by hand.
+func ManualHookSummary(name string) string {
+	return "Ran the " + name + " deploy hook"
 }
 
 // hookRunPayload keeps the batch identity in the run's history row, which

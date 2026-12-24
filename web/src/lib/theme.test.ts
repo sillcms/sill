@@ -16,7 +16,9 @@ test("starter tokens meet WCAG AA contrast for text and accent pairs in light an
       ["body", colors.text, colors.bg],
       ["body on surface", colors.text, colors.surface],
       ["muted", colors.muted, colors.bg],
+      ["muted on surface", colors.muted, colors.surface],
       ["accent", colors.accent, colors.bg],
+      ["accent on surface", colors.accent, colors.surface],
       ["on accent", colors.onAccent, colors.accent],
     ] as const;
     for (const [label, foreground, background] of pairs) {

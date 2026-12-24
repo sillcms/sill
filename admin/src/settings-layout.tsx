@@ -28,7 +28,7 @@ export function SettingsLayout({ active, children }: { active: typeof settingsSe
           );
         })}
       </nav>
-      <nav aria-label="Site settings sections" className="st-mobile-nav">
+      <nav aria-label="Choose a site settings section" className="st-mobile-nav">
         <Select
           label="Settings section"
           value={active}

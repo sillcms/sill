@@ -89,13 +89,20 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
     resolver: zodResolver(schema),
     defaultValues: { password: '', confirm: '' },
   });
+  const [saved, setSaved] = useState(false);
+  // gcTime 0 and reset() keep the password out of the mutation cache.
   const reset = useMutation({
     mutationFn: (values: ResetForm) => resetPassword(token, values.password),
+    gcTime: 0,
     meta: { errorToast: false },
+    onSuccess: () => setSaved(true),
     onError: (err) => applyServerErrors(err, setError, resetFields),
+    onSettled: () => {
+      reset.reset();
+    },
   });
 
-  if (reset.isSuccess) {
+  if (saved) {
     return (
       <AuthLayout>
         <div className="auth-card" role="status">
@@ -122,10 +129,7 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
     <AuthLayout>
       <form
         className="auth-card"
-        onSubmit={handleSubmit(
-          (values) => reset.mutate(values),
-          () => reset.reset(),
-        )}
+        onSubmit={handleSubmit((values) => reset.mutate(values))}
         aria-labelledby="reset-title"
         noValidate
       >

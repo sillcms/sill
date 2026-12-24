@@ -66,7 +66,7 @@ function LoginHistoryPage() {
                 <h3>{failed} failed sign-in {failed === 1 ? 'attempt' : 'attempts'} in this page</h3>
                 <p>If this was not you, change your password.</p>
               </div>
-              <Link to="/account/sign-in"><Button size="sm">Change password</Button></Link>
+              <Link to="/account/sign-in" className="ui-btn ui-btn-sm">Change password</Link>
             </section>
           )}
           <Segmented

@@ -248,7 +248,7 @@ export interface paths {
         };
         /**
          * Deploy history, newest first
-         * @description A cache_purge run repeats the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind a cache clear. The history lists one only when it failed.
+         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started by hand are empty. Without entries:read or users:manage, actor and impersonator are null.
          */
         get: operations["listDeploys"];
         put?: never;
@@ -272,7 +272,7 @@ export interface paths {
         };
         /**
          * The run visitors see
-         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it.
+         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it. Access and hidden fields are as in GET /api/v1/admin/deploys.
          */
         get: operations["getLiveDeploy"];
         put?: never;
@@ -292,7 +292,7 @@ export interface paths {
         };
         /**
          * One deploy run
-         * @description A non-numeric or unknown id is a 404.
+         * @description A non-numeric or unknown id is a 404. Access and hidden fields are as in GET /api/v1/admin/deploys.
          */
         get: operations["getDeploy"];
         put?: never;
@@ -1686,7 +1686,7 @@ export interface paths {
         put?: never;
         /**
          * Clear the cached copies of single addresses
-         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. The publishing history lists each call as a cache_purge run of its own, credited to the caller. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.
          */
         post: operations["purgeCachePaths"];
         delete?: never;
@@ -3656,7 +3656,7 @@ export interface paths {
         };
         /**
          * Stream live admin invalidation events over Server-Sent Events
-         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin from another host. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity; a reconnect without a preceding rotate means events may have been missed.
+         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin that is neither the request's scheme and host nor the configured admin origin. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity. Nothing sent while a stream is disconnected is replayed, including across the planned close, so clients refetch after every reconnect; repeated database errors in the stream's session check close it.
          */
         get: operations["streamAdminEvents"];
         put?: never;
@@ -5696,9 +5696,9 @@ export interface components {
             status: "running" | "succeeded" | "failed";
             /** @description The administrator who made the change while viewing the admin as actor; null otherwise. */
             impersonator?: components["schemas"]["DeployActor"] | null;
-            /** @description Null for a system change, a write not named yet, or a user since deleted. */
+            /** @description Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people. */
             actor: components["schemas"]["DeployActor"] | null;
-            /** @description What changed in this run; empty on rows recorded before summaries were. */
+            /** @description What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names. */
             summary: string;
             /** Format: date-time */
             started_at: string;
@@ -6085,7 +6085,7 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required" | "gone" | "approval_required";
+            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "user_changed" | "precondition_required" | "gone" | "approval_required";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {
@@ -6601,7 +6601,7 @@ export interface components {
             total: number;
             /** @description The default view itself, whichever page it sits on */
             default_view: components["schemas"]["EntryView"] | null;
-            /** @description The caller may write personal views (preferences:manage_own) */
+            /** @description The caller may write personal views (preferences:manage_own). False while an administrator views the admin as another user. */
             can_save: boolean;
             /** @description The caller may also write shared views (settings:manage) */
             can_share: boolean;
@@ -7735,6 +7735,8 @@ export interface operations {
             header: {
                 /** @description The entry version the edit is based on, as one strong quoted entity tag, e.g. "3". Anything else (unquoted, weak W/"3", a list, *) is refused with 400; a missing header gets 428. */
                 "If-Match": string;
+                /** @description Who typed the changes: a user id, followed by / and the administrator's id when typed while viewing as that user. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
             };
             path: {
                 id: components["parameters"]["Id"];
@@ -7764,7 +7766,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The slug is taken (code conflict), or the entry changed since it was loaded (code stale_version, with current_version) */
+            /** @description The slug is taken (code conflict), the entry changed since it was loaded (code stale_version, with current_version), or X-CMS-User names someone other than the caller (code user_changed) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8557,7 +8559,10 @@ export interface operations {
     setEntryTerms: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Who typed the changes, as on PUT /entries/{id}. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -8590,7 +8595,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description The terms changed since version was read (code conflict), or X-CMS-User names someone other than the caller (code user_changed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

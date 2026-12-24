@@ -207,13 +207,20 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   const {
     register,
     handleSubmit,
+    reset,
     formState: { errors },
   } = useForm<SignInForm>({ resolver: zodResolver(SignInSchema), defaultValues: { email: '', password: '' } });
   const signIn = useMutation({
     mutationFn: (values: SignInForm) => login(values.email, values.password),
     gcTime: 0,
     meta: { errorToast: false },
-    onSuccess: (result) => ('user' in result ? onSignedIn() : setTwoStep(true)),
+    onSuccess: async (result): Promise<void> => {
+      if ('user' in result) return onSignedIn();
+      // The dialog stays open for the second step, which needs no password.
+      reset();
+      signIn.reset();
+      setTwoStep(true);
+    },
   });
   const checkAgain = useMutation({ mutationFn: () => onSignedIn(), meta: { errorToast: false } });
   const [latest, setLatest] = useState<'signIn' | 'checkAgain'>('signIn');

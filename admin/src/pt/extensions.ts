@@ -22,6 +22,7 @@ const PtText = Node.create({
       key: stored(),
       style: { default: null, rendered: false, keepOnSplit: false },
       listItem: { default: null, rendered: false },
+      itemKind: { default: null, rendered: false },
       level: { default: null, rendered: false },
       markDefs: stored(),
       referenced: stored([]),
@@ -43,11 +44,12 @@ const PtText = Node.create({
   },
   renderHTML({ node, HTMLAttributes }) {
     const { style, listItem, level } = node.attrs as { style: string | null; listItem: string | null; level: number | null };
+    const itemKind: unknown = node.attrs.itemKind;
     if (listItem) {
       return [
         'div',
         mergeAttributes(HTMLAttributes, {
-          class: `pt-li pt-li-${listItem === 'number' ? 'number' : 'bullet'}`,
+          class: `pt-li pt-li-${listItem === 'number' ? 'number' : 'bullet'}${itemKind === 'check' || itemKind === 'caveat' ? ` pt-li-${itemKind}` : ''}`,
           style: `--pt-level: ${level ?? 1}`,
         }),
         0,
