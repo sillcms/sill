@@ -3794,7 +3794,7 @@ export interface paths {
         get: operations["getEntryView"];
         /**
          * Rename a saved view or replace its config
-         * @description Needs the view's owner, or settings:manage for a shared view.
+         * @description Needs the view's owner, or settings:manage for a shared view. Without config the stored one stays as it is.
          */
         put: operations["updateEntryView"];
         post?: never;
@@ -3862,14 +3862,18 @@ export interface paths {
         get: operations["getMyPreferences"];
         /**
          * Replace the signed-in user's admin preferences
-         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         * @description Replaces every preference; an omitted field is reset. Use PATCH to change one field. An unknown key is rejected.
          */
         put: operations["putMyPreferences"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change some of the signed-in user's admin preferences
+         * @description Changes only the fields sent and answers with every preference, so a write cannot undo another client's change to a different field. An unknown key is rejected.
+         */
+        patch: operations["patchMyPreferences"];
         trace?: never;
     };
     "/api/v1/admin/login-history": {
@@ -5507,8 +5511,10 @@ export interface components {
         };
         RedirectTestResult: {
             path: string;
-            /** @description The rule that wins for path */
+            /** @description The rule that wins for path. One with only_when_missing applies only while path has no page; see source_entry */
             rule: components["schemas"]["Redirect"] | null;
+            /** @description The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages */
+            source_entry: components["schemas"]["RedirectTargetEntry"] | null;
             /** @description The winning rule's target with path's parameters filled in */
             target?: string;
             chain: components["schemas"]["RedirectHop"][];
@@ -6575,6 +6581,10 @@ export interface components {
             /** @description Only read on create. */
             shared?: boolean;
             config: components["schemas"]["EntryViewConfig"];
+        };
+        EntryViewUpdate: {
+            name: string;
+            config?: components["schemas"]["EntryViewConfig"];
         };
         EntryView: {
             /** Format: uuid */
@@ -15116,7 +15126,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EntryViewInput"];
+                "application/json": components["schemas"]["EntryViewUpdate"];
             };
         };
         responses: {
@@ -15271,6 +15281,36 @@ export interface operations {
         };
     };
     putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    patchMyPreferences: {
         parameters: {
             query?: never;
             header?: never;

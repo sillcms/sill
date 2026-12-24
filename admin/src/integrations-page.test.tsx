@@ -179,10 +179,12 @@ test('a site ID in the wrong format shows the format error and saves nothing', a
 test('connecting saves the provider and site ID, then the status shows connected with no visits yet', async () => {
   const api = fakeApi(disconnected);
   const page = await mount('administrator');
+  const directoryReads = () => api.calls.filter((c) => c.path === '/api/v1/admin/integrations').length;
   try {
-    await until(() => document.querySelector('input[name="site_id"]') !== null, 'the form');
+    await until(() => document.querySelector('input[name="site_id"]') !== null && directoryReads() === 1, 'the form');
     await typeSiteId('example.com');
     await submit();
+    await until(() => directoryReads() === 2, 'the directory to load again');
     await until(() => text().includes('Connected') && text().includes('No visits arriving yet.'), 'the connected status');
     expect(api.puts().map((c) => c.body)).toEqual([{ provider: 'plausible', site_id: 'example.com', show_home_card: false }]);
     expect(button('Disconnect')).toBeDefined();
