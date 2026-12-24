@@ -643,4 +643,40 @@ func TestStaticBuildWaitsForAServerWithThePublishedModel(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a newer server publishes its model while an older one waits to build", func(t *testing.T) {
+		forget()
+		builds = 0
+		var before, after int64
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM deploys`).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		newer, err := db.LockSession(ctx, pool, staticBuildLockKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release := sync.OnceFunc(func() { db.CloseSession(newer) })
+		defer release()
+		older := make(chan error, 1)
+		go func() { older <- work("old", true) }()
+		deadline := time.Now().Add(10 * time.Second)
+		for waiting := false; !waiting && len(older) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO purge_generations (tag, generation) VALUES ('model:new', 1)`); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		err = <-older
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM deploys`).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		var snooze *river.JobSnoozeError
+		if !errors.As(err, &snooze) || builds != 0 || after != before {
+			t.Errorf("the older server published %d times and started %d runs, error %v; want it to leave the build", builds, after-before, err)
+		}
+	})
 }

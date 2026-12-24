@@ -452,10 +452,9 @@ export interface components {
                     site_name?: string;
                     tagline?: string;
                     description?: string;
-                    /** @description Set only when the chosen entry is published */
+                    /** @description Set only when the chosen entry is published and its type has pages */
                     home?: {
-                        /** @enum {string} */
-                        type: "post" | "page";
+                        type: string;
                         slug: string;
                     };
                 };
@@ -667,7 +666,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                type: "post" | "page";
+                type: string;
                 lang: components["parameters"]["LangPath"];
                 slug: components["parameters"]["SlugPath"];
             };

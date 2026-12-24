@@ -110,17 +110,27 @@ func TestLanguagePrefixChangeMovesEveryType(t *testing.T) {
 		FROM generate_series(1, 11) n, unnest(ARRAY['event', 'speaker']) typ`); err != nil {
 		t.Fatal(err)
 	}
+	// Sixteen entries carry the term, but its archive shows only the five with a page.
+	if _, err := tx.Exec(t.Context(), `WITH term AS (
+			INSERT INTO terms (id, taxonomy, slug, name, lang, translation_group)
+			VALUES (gen_random_uuid(), 'category', 'news', 'News', 'de', gen_random_uuid()) RETURNING id)
+		INSERT INTO entry_terms (entry_id, term_id) SELECT e.id, term.id FROM entries e, term
+		WHERE e.type = 'speaker' OR e.slug = ANY(ARRAY['event-1', 'event-2', 'event-3', 'event-4', 'event-5'])`); err != nil {
+		t.Fatal(err)
+	}
 	after := []Language{twoLanguages[0], {Code: "de", URLPrefix: "deu"}}
 	if err := recordLanguageMoveTx(t.Context(), tx, twoLanguages, after, m); err != nil {
 		t.Fatal(err)
 	}
 	for from, want := range map[string]string{
-		"/de/events/":           "/deu/events/",
-		"/de/events/page/2/":    "/deu/events/page/2/",
-		"/de/events/event-1/":   "/deu/events/event-1/",
-		"/de/events/event-1.md": "/deu/events/event-1.md",
-		"/de/blog/":             "/deu/blog/",
-		"/de/speaker-1/":        "",
+		"/de/events/":               "/deu/events/",
+		"/de/events/page/2/":        "/deu/events/page/2/",
+		"/de/events/event-1/":       "/deu/events/event-1/",
+		"/de/events/event-1.md":     "/deu/events/event-1.md",
+		"/de/blog/":                 "/deu/blog/",
+		"/de/speaker-1/":            "",
+		"/de/category/news/":        "/deu/category/news/",
+		"/de/category/news/page/2/": "",
 	} {
 		if got := redirectAt(t, tx, from); got != want {
 			t.Errorf("redirect at %s = %q, want %q", from, got, want)

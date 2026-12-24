@@ -1106,8 +1106,8 @@ func termArchivePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *
 		var published int64
 		if err := tx.QueryRow(ctx, `SELECT count(e.id)::bigint
 			FROM entry_terms et
-			JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2
-			WHERE et.term_id = $1`, term.id, term.ref.Lang).Scan(&published); err != nil {
+			JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2 AND e.type = ANY($3)
+			WHERE et.term_id = $1`, term.id, term.ref.Lang, content.DeclaredModel().PageTypeKeys()).Scan(&published); err != nil {
 			return false, err
 		}
 		if redirects.ArchivePageExists(page, published) {

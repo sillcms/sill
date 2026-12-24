@@ -79,6 +79,11 @@ func check(types []TypeDef) error {
 			} else {
 				urlOwner[t.URLPattern] = t.Key
 			}
+			for _, other := range types {
+				if list := other.ListPath(); list != "" && strings.HasPrefix(t.URLPattern, list+"page/") {
+					report("URL pattern %q is under %spage/, where the list of type %q has its later pages", t.URLPattern, list, other.Key)
+				}
+			}
 		}
 
 		fieldKeys := map[string]bool{}

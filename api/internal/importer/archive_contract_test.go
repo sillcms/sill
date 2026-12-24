@@ -87,6 +87,16 @@ func TestArchiveCollisionsMatchWebCases(t *testing.T) {
 		}
 	}
 
+	// An archive leaves out entries of a type without pages, so these fill no page of it.
+	for i := range redirects.ArchivePageSize + 1 {
+		for _, l := range contract.Languages {
+			id := uuid.New()
+			exec(`INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+				VALUES ($1, 'retired-type', $2, $3, $1, 'published', 'Retired', now())`, id, fmt.Sprintf("retired-%d", i), l.Code)
+			exec(`INSERT INTO entry_terms (entry_id, term_id) SELECT $1, id FROM terms WHERE lang = $2`, id, l.Code)
+		}
+	}
+
 	for _, fallback := range []string{"default", "hide"} {
 		exec(`INSERT INTO site_settings (id, post_language_fallback) VALUES (true, $1)
 			ON CONFLICT (id) DO UPDATE SET post_language_fallback = EXCLUDED.post_language_fallback`, fallback)

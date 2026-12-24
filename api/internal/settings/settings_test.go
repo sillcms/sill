@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/model"
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/testdb"
 )
@@ -172,6 +174,47 @@ func TestPutStoresAndPurgesSite(t *testing.T) {
 	}
 	if cleared.GoogleSiteVerification != "" || len(cleared.Languages) != 0 {
 		t.Fatalf("settings after replace with empty input = %+v", cleared)
+	}
+}
+
+func TestHomeOfATypeWithoutPagesIsNotPublic(t *testing.T) {
+	pool := testdb.Open(t)
+	home := insertEntry(t, pool, "welcome", "en", "published")
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET type = 'event' WHERE id = $1`, home); err != nil {
+		t.Fatal(err)
+	}
+	event := func(pattern string) model.Type {
+		return model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar", URLPattern: pattern, ListColumns: []string{"title"}}
+	}
+	post := event("/blog/{slug}")
+	post.Key = "post"
+	store := NewStore(pool, &testdb.Notifier{})
+	for _, tt := range []struct {
+		name  string
+		types []model.Type
+		want  *HomeRef
+	}{
+		{"with pages", []model.Type{post, event("/events/{slug}")}, &HomeRef{Type: "event", Slug: "welcome"}},
+		{"without pages", []model.Type{post, event("")}, nil},
+		{"no longer declared", []model.Type{post}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := model.New(tt.types...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A save must still work: it sends every setting, the home page too.
+			if _, err := store.WithModel(m).Put(t.Context(), uuid.Nil, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Site", HomeEntryID: &home}}}); err != nil {
+				t.Fatalf("put: %v", err)
+			}
+			pub, err := store.Public(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := pub.Languages["en"]; got.SiteName != "Site" || !reflect.DeepEqual(got.Home, tt.want) {
+				t.Errorf("public settings = %+v with home %+v, want home %+v", got, got.Home, tt.want)
+			}
+		})
 	}
 }
 

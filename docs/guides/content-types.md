@@ -73,7 +73,7 @@ The API runs the same check at start-up and exits when a declaration is wrong, f
 | `Label`, `Singular`, `Plural` | The name in navigation ("Events") and the words used in a sentence ("event", "events"). All three are needed |
 | `Icon` | A [Lucide](https://lucide.dev/icons/) icon name in kebab case |
 | `Drafts`, `Revisions`, `Preview`, `Search`, `SEO` | Switches, off unless set |
-| `URLPattern` | An entry's path without its language prefix: lower-case segments ending in `/{slug}`. Two types cannot share one. Leave it out for a type without pages of its own |
+| `URLPattern` | An entry's path without its language prefix: lower-case segments ending in `/{slug}`. Two types cannot share one, and one cannot be under `page/` of another type's list. Leave it out for a type without pages of its own |
 | `ListColumns` | The entry list's columns, in order: `title`, `stage`, `author`, `note`, `by`, `updated`, `tags`, `categories`, `lang`, `published`, or the type's own field keys. At least one |
 | `Fields` | Custom fields, in form order |
 
@@ -84,8 +84,13 @@ Every type also has the fields all entries share: title, slug, body, excerpt, co
 A type's `URLPattern` decides where its entries live. `/events/{slug}` gives every published event a page such as
 `/events/meetup/` and gives the type a list page at `/events/`, the pattern without `/{slug}` (unless the pattern is just
 `/{slug}`, which has no list page). A type whose `URLPattern` is empty has no pages: its entries are in the public API
-but not on the site, so they are also left out of the sitemap, the feeds, llms.txt and the Markdown copies. The model
-check refuses a pattern under a path the server owns, such as `/api/` or `/media/`, and two types cannot share a pattern.
+but not on the site, so they are also left out of the sitemap, the feeds, llms.txt and the Markdown copies. When the home
+page chosen in the settings is such an entry, the site shows the page with the slug `home` instead, as it does when the
+chosen entry is not published.
+
+The model check refuses a pattern under a path the server owns, such as `/api/` or `/media/`, and two types cannot share a
+pattern. It also refuses one where another type's list has its later pages: `/events/page/{slug}` beside `/events/{slug}`,
+since `/events/page/2/` is the second page of the event list.
 
 A page cannot take the address of a type's list page, and a language cannot take the first part of a type's pattern as its
 URL prefix. Neither is checked when a new type arrives, so look for a page with that slug (`events`) or a language with

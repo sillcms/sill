@@ -21900,18 +21900,14 @@
                 },
                 "home": {
                   "type": "object",
-                  "description": "Set only when the chosen entry is published",
+                  "description": "Set only when the chosen entry is published and its type has pages",
                   "required": [
                     "type",
                     "slug"
                   ],
                   "properties": {
                     "type": {
-                      "type": "string",
-                      "enum": [
-                        "post",
-                        "page"
-                      ]
+                      "type": "string"
                     },
                     "slug": {
                       "type": "string"

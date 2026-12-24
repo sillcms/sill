@@ -30,6 +30,7 @@ function listPathPattern(model: ContentModel | undefined, key: string): string {
   return base ? `${base}/` : "";
 }
 
+// The API leaves home out for an unpublished entry and for a type without pages.
 export function isConfiguredHome(e: PathEntry, settings: SiteSettings | undefined): boolean {
   const home = settings?.languages[e.lang]?.home;
   return !!home && home.type === e.type && home.slug === e.slug;

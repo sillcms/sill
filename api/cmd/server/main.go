@@ -210,7 +210,7 @@ func main() {
 	menuStore := menus.NewStore(pool, notifier)
 	redirectStore := redirects.NewStore(pool, notifier)
 	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, redirectStore, int64(cfg.MediaMaxMB)<<20))
-	settingsStore = sitesettings.NewStore(pool, notifier)
+	settingsStore = sitesettings.NewStore(pool, notifier).WithModel(contentModel)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
 	settingsStore.AIPolicyDefault = sitesettings.AIPolicyDefault{Search: cfg.SiteAISearch, AIInput: cfg.SiteAIInput, AITrain: cfg.SiteAITrain}

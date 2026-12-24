@@ -246,9 +246,9 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 
 	rows, err = tx.Query(ctx, `SELECT t.id, t.taxonomy, t.slug, t.lang,
 			(SELECT count(*) FROM entry_terms et
-				JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
+				JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang AND e.type = ANY($2)
 				WHERE et.term_id = t.id)::bigint
-		FROM terms t WHERE t.lang = ANY($1)`, changed)
+		FROM terms t WHERE t.lang = ANY($1)`, changed, m.PageTypeKeys())
 	if err != nil {
 		return nil, err
 	}

@@ -47,11 +47,11 @@ export function jsonLdGraph({ entry, langs, settings, model, site, canonical, si
   };
   const typeDef = model?.types.find((type) => type.key === entry.type);
   const listPath = entryListPath(entry.type, entry.lang, langs, model);
-  const trail = [
-    { name: "Home", item: home },
-    ...(listPath ? [{ name: entry.type === "post" ? "Blog" : typeDef?.label ?? entry.type, item: new URL(listPath, site).href }] : []),
-    ...(entryPath(entry, langs, settings, model) === homePath(entry.lang, langs) ? [] : [{ name: entry.title, item: canonical }]),
-  ];
+  const trail = [{ name: "Home", item: home }];
+  if (entryPath(entry, langs, settings, model) !== homePath(entry.lang, langs)) {
+    if (listPath) trail.push({ name: entry.type === "post" ? "Blog" : typeDef?.label ?? entry.type, item: new URL(listPath, site).href });
+    trail.push({ name: entry.title, item: canonical });
+  }
   const breadcrumbs = {
     "@type": "BreadcrumbList",
     "@id": `${canonical}#breadcrumb`,

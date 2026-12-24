@@ -90,6 +90,23 @@ test("jsonLdGraph treats a declared custom type as a web page under its type lis
   });
 });
 
+test("the breadcrumbs of a homepage hold only the homepage, whatever its type", () => {
+  for (const type of ["post", "event"]) {
+    const result = jsonLdGraph({
+      entry: { ...entry, type },
+      langs,
+      settings: { languages: { en: { home: { type, slug: entry.slug } } } },
+      model: modelWithEvent(),
+      site: "https://example.test",
+      canonical: "https://example.test/",
+      siteName: "Example Site",
+    });
+    expect(result["@graph"].find((node) => node["@type"] === "BreadcrumbList")).toMatchObject({
+      itemListElement: [{ position: 1, name: "Home", item: "https://example.test/" }],
+    });
+  }
+});
+
 test("jsonLdHtml prevents a title from closing the script element", () => {
   expect(jsonLdHtml({ title: "</script>" })).toBe('{"title":"\\u003c/script>"}');
 });

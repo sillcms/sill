@@ -196,6 +196,8 @@ func TestNewRefusesAWrongDeclaration(t *testing.T) {
 		{"URL pattern under media", with(func(typ *model.Type) { typ.URLPattern = "/media/{slug}" }), "uses a path the server owns"},
 		{"URL pattern under search", with(func(typ *model.Type) { typ.URLPattern = "/search/{slug}" }), "uses a path the server owns"},
 		{"URL pattern under a taxonomy", with(func(typ *model.Type) { typ.URLPattern = "/category/{slug}" }), "uses a path the server owns"},
+		{"URL pattern at the later pages of a list", append(with(func(typ *model.Type) { typ.Key, typ.URLPattern = "talk", "/events/page/{slug}" }), event()), `type "talk": URL pattern "/events/page/{slug}" is under /events/page/, where the list of type "event" has its later pages`},
+		{"list at a later page of a list", append(with(func(typ *model.Type) { typ.Key, typ.URLPattern = "talk", "/events/page/2/{slug}" }), event()), `type "talk": URL pattern "/events/page/2/{slug}" is under /events/page/`},
 		{"no list column", with(func(typ *model.Type) { typ.ListColumns = nil }), "at least one list column is needed"},
 		{"unknown list column", with(func(typ *model.Type) { typ.ListColumns = []string{"venue"} }), `list column "venue" is neither`},
 		{"list column twice", with(func(typ *model.Type) { typ.ListColumns = []string{"title", "title"} }), `list column "title" is listed twice`},
@@ -233,6 +235,19 @@ func TestNewRefusesAWrongDeclaration(t *testing.T) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// Entries at the root have no list page, so only a list's own pages are taken.
+func TestNewAcceptsPatternsBesideAList(t *testing.T) {
+	at := func(key, pattern string) model.Type {
+		typ := event()
+		typ.Key, typ.URLPattern = key, pattern
+		return typ
+	}
+	if _, err := model.New(at("page", "/{slug}"), at("sheet", "/page/{slug}"), at("event", "/events/{slug}"),
+		at("talk", "/events/talks/{slug}"), at("handout", "/events/pages/{slug}"), at("speaker", "")); err != nil {
+		t.Errorf("patterns that share no address were refused: %v", err)
 	}
 }
 

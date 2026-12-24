@@ -112,6 +112,8 @@ type PublishEvent struct {
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
 	static *staticMode
+	// buildLocked says the worker holds the static build lock for this run.
+	buildLocked bool
 	// report collects the page counts the static publisher saw; nil outside
 	// the worker.
 	report *runReport
@@ -487,12 +489,21 @@ func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
 	mode, buildsStatic := w.readStaticMode(ctx)
-	if buildsStatic && w.modelHash != "" {
-		if another, err := w.runsAnotherModel(ctx); err != nil {
-			return err
-		} else if another {
-			slog.InfoContext(ctx, "deploy left to a server with the published content model", "event", "deploy.other_model")
-			return river.JobSnooze(max(w.settings.Debounce, 10*time.Second))
+	if buildsStatic {
+		lock, err := db.LockSession(ctx, w.pool, staticBuildLockKey)
+		if err != nil {
+			return fmt.Errorf("static build lock: %w", err)
+		}
+		defer db.CloseSession(lock)
+		if w.modelHash != "" {
+			// Read under the lock: a newer server can publish its model while
+			// this one waits for the lock.
+			if another, err := w.runsAnotherModel(ctx); err != nil {
+				return err
+			} else if another {
+				slog.InfoContext(ctx, "deploy left to a server with the published content model", "event", "deploy.other_model")
+				return river.JobSnooze(max(w.settings.Debounce, 10*time.Second))
+			}
 		}
 	}
 	run, err := w.startRun(ctx, job, buildsStatic)
@@ -510,7 +521,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	report := &runReport{}
 	event := PublishEvent{
 		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
-		ActorID: run.actorID, Summary: run.summary, static: mode, report: report,
+		ActorID: run.actorID, Summary: run.summary, static: mode, buildLocked: buildsStatic, report: report,
 	}
 	if job.JobRow != nil {
 		event.jobID = job.ID
