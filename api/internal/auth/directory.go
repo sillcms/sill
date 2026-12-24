@@ -253,6 +253,9 @@ const leaveLockTimeout = 5 * time.Second
 // errUserBusy reports a deactivation or deletion that did not get its locks.
 var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again")
 
+// errUserBusyAccessEnded is errUserBusy once endAccess has committed.
+var errUserBusyAccessEnded = db.Conflict("the user is still active because their account or an entry of theirs is being changed; their sessions and tokens have already ended, so try again")
+
 func limitLeaveWaitTx(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, leaveLockTimeout.String())
 	return err
@@ -324,7 +327,7 @@ func (s *Store) afterEndingAccess(ctx context.Context, id uuid.UUID, fn func(pgx
 	}
 	// The end of the session drops the lock that endAccess leaves held.
 	defer db.CloseSession(conn)
-	err = endAccess(ctx, conn, id)
+	accessEnded, err := endAccess(ctx, conn, id)
 	if err == nil {
 		err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 			if err := limitLeaveWaitTx(ctx, tx); err != nil {
@@ -334,6 +337,9 @@ func (s *Store) afterEndingAccess(ctx context.Context, id uuid.UUID, fn func(pgx
 		})
 	}
 	if db.IsLockTimeout(err) || db.IsDeadlock(err) {
+		if accessEnded {
+			return errUserBusyAccessEnded
+		}
 		return errUserBusy
 	}
 	return err
@@ -344,13 +350,18 @@ func (s *Store) afterEndingAccess(ctx context.Context, id uuid.UUID, fn func(pgx
 // keep the user's row locked then stop, so the change that follows gets its turn. It
 // leaves administrators alone: which of them may go is decided under the lock of
 // keepAnAdministrator, and their access ends in the transaction that holds it.
-// conn keeps the lock of promotionLockKey after endAccess returns.
-func endAccess(ctx context.Context, conn *pgxpool.Conn, id uuid.UUID) error {
-	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+// conn keeps the lock of promotionLockKey after endAccess returns. Its result
+// is true only when ending a non-administrator's access committed.
+func endAccess(ctx context.Context, conn *pgxpool.Conn, id uuid.UUID) (bool, error) {
+	accessEnded := false
+	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		if err := limitLeaveWaitTx(ctx, tx); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_lock(`+promotionLockKey+`)`, id); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND role <> 'administrator')`, id).Scan(&accessEnded); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `WITH leaving AS (SELECT id FROM users WHERE id = $1 AND role <> 'administrator'),
@@ -360,6 +371,7 @@ func endAccess(ctx context.Context, conn *pgxpool.Conn, id uuid.UUID) error {
 			DELETE FROM admin_sessions WHERE user_id IN (SELECT id FROM leaving)`, id)
 		return err
 	})
+	return err == nil && accessEnded, err
 }
 
 // ReactivateUser lets a deactivated user sign in again. Their old sessions

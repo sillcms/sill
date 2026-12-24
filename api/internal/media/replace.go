@@ -122,7 +122,7 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata
 				return Item{}, errNewCover
 			}
 		}
-		if err := checkScheduledCoverTx(ctx, tx, id, user); err != nil {
+		if err := checkScheduledUseTx(ctx, tx, id, user); err != nil {
 			return Item{}, err
 		}
 		if err := store(key); err != nil {

@@ -172,7 +172,7 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			working = overlay(before, d)
 		}
 		if movesTo(working, in) {
-			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in); err != nil {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in, editor); err != nil {
 				return Entry{}, err
 			}
 		}
@@ -320,7 +320,7 @@ func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		}
 		// Another entry's schedule may have reserved the address since the draft was saved.
 		if movesTo(before, d.in) {
-			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, d.in); err != nil {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, d.in, u); err != nil {
 				return Entry{}, err
 			}
 		}
@@ -385,7 +385,7 @@ func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *aut
 		return e, err
 	}
 	if movesTo(e, d.in) {
-		if err := checkAddressFreeTx(ctx, tx, e.ID, e.TranslationGroup, d.in); err != nil {
+		if err := checkAddressFreeTx(ctx, tx, e.ID, e.TranslationGroup, d.in, editor); err != nil {
 			return Entry{}, err
 		}
 	}

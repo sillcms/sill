@@ -67,9 +67,14 @@ func stallingBucket(t *testing.T, object []byte) *storage.S3 {
 
 func shortStorageWorkLimit(t *testing.T) {
 	t.Helper()
-	work, cleanup := storageWorkLimit, storageCleanupLimit
-	storageWorkLimit, storageCleanupLimit = 300*time.Millisecond, 3*time.Second
-	t.Cleanup(func() { storageWorkLimit, storageCleanupLimit = work, cleanup })
+	setStorageWorkLimit(t, 300*time.Millisecond, 3*time.Second)
+}
+
+func setStorageWorkLimit(t *testing.T, work, cleanup time.Duration) {
+	t.Helper()
+	beforeWork, beforeCleanup := storageWorkLimit, storageCleanupLimit
+	storageWorkLimit, storageCleanupLimit = work, cleanup
+	t.Cleanup(func() { storageWorkLimit, storageCleanupLimit = beforeWork, beforeCleanup })
 }
 
 // expectReleased runs work against a stalled bucket and checks that it fails
@@ -238,14 +243,14 @@ func pendingUpload(t *testing.T, store *Store, pool *pgxpool.Pool, objects map[s
 }
 
 func TestCompleteSignedUploadKeepsTheFileWhenTheCommitAnswerIsLost(t *testing.T) {
-	shortStorageWorkLimit(t)
+	setStorageWorkLimit(t, 2*time.Second, 3*time.Second)
 	pool := testdb.Open(t)
 	// The commit takes longer than the limit and works all the same: pgx asks
 	// PostgreSQL to cancel it, and the trigger ignores that.
 	if _, err := pool.Exec(t.Context(), `
 		CREATE OR REPLACE FUNCTION test_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
-			PERFORM pg_sleep(1);
+			PERFORM pg_sleep(3);
 			RETURN NULL;
 		EXCEPTION WHEN query_canceled THEN
 			PERFORM pg_sleep(0.5);

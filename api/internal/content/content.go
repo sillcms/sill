@@ -696,7 +696,7 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err != nil {
 			return Entry{}, err
 		}
-		if err := checkAddressFreeTx(ctx, tx, id, group, in); err != nil {
+		if err := checkAddressFreeTx(ctx, tx, id, group, in, author); err != nil {
 			return Entry{}, err
 		}
 		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, created_by, fields, fields_text, fields_admin_text)
@@ -787,7 +787,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			return Entry{}, err
 		}
 		if movesTo(before, in) {
-			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in); err != nil {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in, editor); err != nil {
 				return Entry{}, err
 			}
 		}

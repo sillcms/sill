@@ -29,9 +29,14 @@ func idempotentRequest(t *testing.T, app *fiber.App, key, body string) (int, []b
 
 func keyedPost(t *testing.T, app *fiber.App, path, key, body string) (int, []byte, http.Header) {
 	t.Helper()
+	return keyedPostAs(t, app, path, adminToken, key, body)
+}
+
+func keyedPostAs(t *testing.T, app *fiber.App, path, token, key, body string) (int, []byte, http.Header) {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set(idempotency.Header, key)
 	resp, err := app.Test(req)
 	if err != nil {
@@ -105,6 +110,30 @@ func TestIdempotencyKeyReplaysAdminCreate(t *testing.T) {
 	}
 	if rows != 1 {
 		t.Fatalf("entries with slug = %d, want 1", rows)
+	}
+}
+
+func TestIdempotencyKeyDoesNotReplayAcrossCredentials(t *testing.T) {
+	_, pool := newApp(t)
+	app := fiber.New()
+	app.Post("/created", auth.Middleware(auth.NewStore(pool)), idempotency.Middleware(idempotency.NewStore(pool), nil), func(c fiber.Ctx) error {
+		return c.Status(fiber.StatusCreated).SendString("created")
+	})
+
+	body := `{"x":1}`
+	status, first, _ := keyedPost(t, app, "/created", "same-user-different-credential", body)
+	if status != http.StatusCreated {
+		t.Fatalf("first create status = %d body %s, want 201", status, first)
+	}
+	var userID uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT user_id FROM api_tokens WHERE name = 'test' ORDER BY created_at DESC LIMIT 1`).Scan(&userID); err != nil {
+		t.Fatalf("find token user: %v", err)
+	}
+	scoped := issue(t, auth.NewStore(pool), userID, auth.NewToken{Name: "redirect manager", Scopes: []string{string(auth.CapRedirectsManage)}})
+
+	status, repeat, _ := keyedPostAs(t, app, "/created", scoped, "same-user-different-credential", body)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("repeat with another credential status = %d body %s, want 422", status, repeat)
 	}
 }
 
@@ -230,10 +259,13 @@ func TestIdempotencyLeaseExpiryLetsRetryTakeOver(t *testing.T) {
 	app, pool := newApp(t)
 	body := `{"type":"post","slug":"lease-takeover","lang":"en","title":"Lease takeover"}`
 	bodyHash := sha256.Sum256([]byte(body))
-	var userID uuid.UUID
-	if err := pool.QueryRow(t.Context(), `SELECT user_id FROM api_tokens WHERE name = 'test' ORDER BY created_at DESC LIMIT 1`).Scan(&userID); err != nil {
+	var userID, tokenID uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT user_id, id FROM api_tokens WHERE name = 'test' ORDER BY created_at DESC LIMIT 1`).Scan(&userID, &tokenID); err != nil {
 		t.Fatalf("find token user: %v", err)
 	}
+	material := append(bodyHash[:], 0)
+	material = append(material, []byte("token:"+tokenID.String())...)
+	bodyHash = sha256.Sum256(material)
 	if _, err := pool.Exec(t.Context(), `INSERT INTO idempotency_keys (user_id, method, path, key, body_hash, lease_token, locked_until)
 		VALUES ($1, 'POST', '/api/v1/admin/entries', 'expired-lease', $2, $3, now() - interval '1 second')`, userID, bodyHash[:], uuid.New()); err != nil {
 		t.Fatalf("insert expired in-progress key: %v", err)

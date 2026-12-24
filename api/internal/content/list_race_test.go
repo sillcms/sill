@@ -13,10 +13,14 @@ import (
 	"gocms/api/internal/testdb"
 )
 
-type deleteBeforeCounts struct{ delete func() }
+type deleteBeforeCounts struct {
+	delete func()
+	fired  bool
+}
 
 func (d *deleteBeforeCounts) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	if strings.HasPrefix(data.SQL, "WITH base AS MATERIALIZED") && d.delete != nil {
+		d.fired = true
 		d.delete()
 		d.delete = nil
 	}
@@ -50,6 +54,7 @@ func TestListPageKeepsTheCursorWhenAnEntryGoesMidRead(t *testing.T) {
 		t.Fatalf("open traced pool: %v", err)
 	}
 	t.Cleanup(traced.Close)
+	tracer := cfg.ConnConfig.Tracer.(*deleteBeforeCounts)
 
 	page, err := content.NewStore(traced, &testdb.Notifier{}).ListPage(t.Context(), content.ListFilter{Sort: "-created_at", Limit: 2})
 	if err != nil {
@@ -57,5 +62,8 @@ func TestListPageKeepsTheCursorWhenAnEntryGoesMidRead(t *testing.T) {
 	}
 	if len(page.Data) != 2 || page.NextCursor == nil || page.Remaining != 1 {
 		t.Fatalf("entries = %d, next = %v, remaining = %d, want 2 entries, a cursor and 1", len(page.Data), page.NextCursor, page.Remaining)
+	}
+	if !tracer.fired {
+		t.Fatal("the query tracer never fired; the test did not delete an entry mid-read")
 	}
 }

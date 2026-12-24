@@ -628,18 +628,30 @@ func TestCDNPurgedByAddressKeepsAVersionedImageForAnHour(t *testing.T) {
 		_, _ = io.WriteString(w, "webp")
 	}))
 	t.Cleanup(origin.Close)
-	const base = "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85"
+	const exact = "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&q=85&f=webp"
+	cases := []struct {
+		name       string
+		path       string
+		shortByURL bool
+	}{
+		{"the spelling a purge lists", exact, false},
+		{"a versioned spelling", exact + "&v=deadbeef", true},
+		{"the same query reordered", "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85", true},
+		{"the same href unescaped", "/_image/?href=/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&q=85&f=webp", true},
+		{"an added separator", exact + "&", true},
+	}
 	for _, byURL := range []bool{true, false} {
 		app, err := NewApp(Config{Origin: origin.URL, SiteURL: "https://site.test", Cache: NewMemoryStore(1 << 20), Timeout: time.Second, CDNPurgesByURL: byURL})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for path, short := range map[string]bool{base: false, base + "&v=deadbeef": byURL} {
+		for _, tc := range cases {
+			short := byURL && tc.shortByURL
 			// The second request is answered from the front door's cache.
 			for _, from := range []string{"renderer", "cache"} {
-				_, header, _ := request(t, app, http.MethodGet, path, nil)
+				_, header, _ := request(t, app, http.MethodGet, tc.path, nil)
 				if got := header.Get("Cache-Control"); strings.Contains(got, "s-maxage=3600") != short || !strings.Contains(got, "max-age=31536000") {
-					t.Errorf("purged by address %v, %s from the %s: Cache-Control %q, want an hour at the CDN %v", byURL, path, from, got, short)
+					t.Errorf("purged by address %v, %s (%s) from the %s: Cache-Control %q, want an hour at the CDN %v", byURL, tc.name, tc.path, from, got, short)
 				}
 			}
 		}

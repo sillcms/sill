@@ -59,7 +59,8 @@ Browser tabs share one session cookie, so a page can still hold one user's work 
 `/api/v1/admin` that needs a signed-in user may carry `X-CMS-User`: that user's id, followed by `/` and the
 administrator's id while [viewing as](../guides/admin.md#view-the-admin-as-another-user) that user. When it names anyone
 but the caller, nothing is changed and the answer is 409 `user_changed`. Signing out (`DELETE /api/v1/admin/session`) is
-always allowed, and a request without the header is not checked.
+always allowed, `GET /api/v1/admin/events` and `GET /api/v1/admin/session/expiry` ignore the header because they change
+nothing, and a request without the header is not checked.
 
 ## Request size limits
 
@@ -236,7 +237,7 @@ When no configured key opens a user's authenticator secret, for example after `T
 | `GET/POST /api/v1/admin/users` | administrator; creating refuses a scoped token | List, create users |
 | `PUT /api/v1/admin/users/:id/role` | administrator; not a scoped token | Change role. When the user loses the right to publish, [what they scheduled stops](#entries-that-go-live-later) |
 | `PATCH /api/v1/admin/users/:id` | administrator; not a scoped token | Change `role`, `can_publish` or both in one save; at least one is required. `can_publish` only narrows a role: `true` for a contributor and `false` for an administrator are `422`. Sending `role` signs the user out of the admin, and the last active administrator cannot be given another role (`422`). When the user loses the right to publish, [what they scheduled stops](#entries-that-go-live-later) |
-| `DELETE /api/v1/admin/users/:id` | administrator | Delete a user. [What they scheduled stops](#entries-that-go-live-later) |
+| `DELETE /api/v1/admin/users/:id` | administrator | Delete a user. [What they scheduled stops](#entries-that-go-live-later). The sessions and tokens of a user who is not an administrator end before the delete waits; when the delete then answers 409, its message says they have already ended. Repeat the delete |
 | `DELETE /api/v1/admin/users/:id/two-factor` | administrator; not a scoped token | Reset two-step verification that no configured key opens (`204`). `GET /api/v1/admin/users` marks such a user with `two_factor_unreadable`. The authenticator secret and recovery codes are removed, so the user signs in with their password and, when their role requires it, enrolls again before getting in. `404` when the user has no two-step verification, `409` while the server can still check their codes. Resetting your own enrollment requires a browser session (an API token answers `403`) and `{"password":"..."}`; a wrong password answers `401` and repeated wrong passwords answer `429` |
 | `GET/DELETE /api/v1/admin/users/:id/tokens` | administrator | List a user's tokens, revoke all of them (404 for an unknown user) |
 | `GET /api/v1/admin/users/tokens` | administrator | List every user's tokens with `owner_name` and `owner_email`, newest first (`limit` default 50, max 100) |
