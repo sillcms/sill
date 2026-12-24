@@ -109,7 +109,7 @@ release_membership_lock() {
     wait "$membership_lock_pid" 2>/dev/null || true
   fi
   if [[ -n "$membership_lock_dir" ]]; then
-    rm -f "$membership_lock_dir/input" "$membership_lock_dir/psql.log"
+    rm -f "$membership_lock_dir/input" "$membership_lock_dir/psql.log" "$membership_lock_dir/pg_restore.log"
     rmdir "$membership_lock_dir" 2>/dev/null || true
   fi
 }
@@ -184,6 +184,19 @@ fail_restore_lock() {
   exit 1
 }
 
+# PostgreSQL quotes table rows after these labels, and a row can hold a password
+# hash. A value can contain line breaks and labels, so nothing after the first
+# one is safe to print.
+print_without_rows() {
+  awk '
+    /^(DETAIL|CONTEXT|LINE [0-9]+|Command was: INSERT)/ {
+      print "restore: the rest of this error is left out because it can quote table rows; the log of the PostgreSQL server has it"
+      exit
+    }
+    { print }
+  ' "$1" >&2
+}
+
 trap release_membership_lock EXIT
 take_membership_lock
 
@@ -249,8 +262,10 @@ if ((lock_state != 0)); then
 fi
 (
   pg_url_export TARGET
+  # print_without_rows looks for labels in English.
+  export LC_ALL=C
   exec pg_restore -w --dbname "$TARGET_DATABASE" --clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges --use-list="$list_file" "$dump_file"
-) &
+) 2>"$membership_lock_dir/pg_restore.log" &
 pg_restore_pid=$!
 lock_probe_delay=10
 while kill -0 "$pg_restore_pid" 2>/dev/null; do
@@ -273,6 +288,7 @@ while kill -0 "$pg_restore_pid" 2>/dev/null; do
 done
 pg_restore_status=0
 wait "$pg_restore_pid" 2>/dev/null || pg_restore_status=$?
+print_without_rows "$membership_lock_dir/pg_restore.log"
 if ((restore_lock_state != 0)); then
   fail_restore_lock "$restore_lock_state"
 fi
@@ -305,7 +321,8 @@ if [[ "$exact" != true ]]; then
     finish_args+=(-f "$sql_dir/revoke_tokens.sql" -c "SELECT pg_temp.revoke_tokens()")
   fi
 fi
-if ! pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 --single-transaction "${finish_args[@]}" >/dev/null; then
+# Terse errors quote no rows.
+if ! pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse --single-transaction "${finish_args[@]}" >/dev/null; then
   echo "restore: the database was restored, but its last steps failed: sign-ins and tokens from the dump may still work; run the script again with --force before you start the API" >&2
   exit 1
 fi

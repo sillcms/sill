@@ -91,6 +91,8 @@ CORS allows anonymous cross-origin reads: `Access-Control-Allow-Origin: *` and `
 
 `PUBLIC_API_RATE` is the per-client-IP token bucket rate in requests per minute (default 120). Exceeded requests return 429 with `Retry-After` and `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` headers. The immediate peer address is the client key unless it belongs to a CIDR in `TRUSTED_PROXIES`; only then is the rightmost untrusted address in `X-Forwarded-For` used. Because the default trusted proxy list is empty, clients cannot spoof the header to change their bucket. Setting `PUBLIC_API_RATE=0` disables the public API and makes its routes return 404.
 
+While a backup is being restored over the site, the front door answers from its cache, also with a copy older than 60 seconds. A request it has no copy for gets `503` with `Retry-After` (see [What answers during a restore](api.md#what-answers-during-a-restore)).
+
 Static rendering mode has no public content API: the same routes return 404 regardless of `PUBLIC_API_RATE`.
 
 ## Not-found beacon

@@ -52,8 +52,7 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 				return err
 			}
 			if fenced {
-				c.Set(fiber.HeaderRetryAfter, "300")
-				return fiber.NewError(fiber.StatusServiceUnavailable, "a backup is being restored; try again when it finishes")
+				return refuseForRestore(c)
 			}
 		}
 

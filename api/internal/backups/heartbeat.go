@@ -108,8 +108,17 @@ func (s *Store) heartbeat(ctx context.Context, report func(error), t heartbeatTi
 func (s *Store) refresh(ctx context.Context, host string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	_, err := s.pool.Exec(ctx, `INSERT INTO server_heartbeats (id, hostname, last_seen) VALUES ($1, $2, clock_timestamp())
-		ON CONFLICT (id) DO UPDATE SET last_seen = clock_timestamp()`, s.instance, host)
+	var replacing bool
+	// now() is older than what the statement sees, which stopReads relies on.
+	err := s.pool.QueryRow(ctx, `INSERT INTO server_heartbeats (id, hostname, last_seen) VALUES ($1, $2, now())
+		ON CONFLICT (id) DO UPDATE SET last_seen = now()
+		RETURNING EXISTS (SELECT 1 FROM restore_drills WHERE fenced AND status = 'running' AND stage = $3)`,
+		s.instance, host, stageRestoring).Scan(&replacing)
+	// The server that runs the restore knows better than an answer that may be
+	// from just before it.
+	if err == nil && !s.restoring.Load() {
+		s.readsStopped.Store(replacing)
+	}
 	return err
 }
 

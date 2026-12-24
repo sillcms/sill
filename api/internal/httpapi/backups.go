@@ -25,8 +25,7 @@ func restoreFence(b *backups.Store) fiber.Handler {
 		}
 		release, err := b.AdmitWrite(c.Context())
 		if errors.Is(err, backups.ErrFenced) {
-			c.Set(fiber.HeaderRetryAfter, "300")
-			return fiber.NewError(fiber.StatusServiceUnavailable, "a backup is being restored; try again when it finishes")
+			return refuseForRestore(c)
 		}
 		if err != nil {
 			return err
@@ -34,6 +33,22 @@ func restoreFence(b *backups.Store) fiber.Handler {
 		defer release()
 		return c.Next()
 	}
+}
+
+// stopReads refuses every request that reaches it while a restore replaces the
+// database, before anything reads a table that the restore needs.
+func stopReads(b *backups.Store) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if b != nil && b.ReadsStopped() {
+			return refuseForRestore(c)
+		}
+		return c.Next()
+	}
+}
+
+func refuseForRestore(c fiber.Ctx) error {
+	c.Set(fiber.HeaderRetryAfter, "300")
+	return fiber.NewError(fiber.StatusServiceUnavailable, "a backup is being restored; try again when it finishes")
 }
 
 func registerBackupRoutes(adm fiber.Router, d Deps) {

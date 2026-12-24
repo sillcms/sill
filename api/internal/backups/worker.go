@@ -1,6 +1,7 @@
 package backups
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	_ "embed"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -552,9 +554,8 @@ var keepAccountsSQL string
 var keptAdministrator = regexp.MustCompile(`kept administrator ([0-9a-f-]{36})`)
 
 // keepValidTokens fills the table revoke_tokens.sql reads. The fence refuses the
-// API's writes that end a token, and keep_accounts.sql, which runs first, holds
-// off the sill command's, so none ends after this and before the database is
-// replaced.
+// API's writes that end a token, and lockTables, which runs first, holds off the
+// sill command's, so none ends after this and before the database is replaced.
 const keepValidTokens = `INSERT INTO pg_temp.valid_tokens
 	SELECT t.token_hash FROM api_tokens t JOIN users u ON u.id = t.user_id AND u.deactivated_at IS NULL
 		WHERE t.expires_at IS NULL OR t.expires_at > now()
@@ -597,6 +598,92 @@ CREATE CONSTRAINT TRIGGER check_restore_lock AFTER INSERT ON pg_temp.restore_loc
 INSERT INTO pg_temp.restore_lock VALUES (:lock_key, :lock_pid, current_setting('search_path'));
 `
 
+// restoreLockWait is how long a restore tries to lock the tables it replaces,
+// and how long any later wait of it for a lock may take. A variable so that tests
+// can shorten it.
+var restoreLockWait = time.Minute
+
+// lockTables locks every table that pg_restore replaces before anything else
+// touches one. Whoever holds one of the tables can be waiting for another, so a
+// try that does not get them all lets go of all of them. Each wait of a try is
+// shorter than deadlock_timeout, a second by default, after which PostgreSQL
+// would end one of the two. It ends an autovacuum only after that second too, so
+// every fifth try waits longer.
+const lockTables = `SELECT set_config('sill.tables', :'tables', true), set_config('sill.lock_wait', :'lock_wait', true);
+DO $$
+DECLARE
+	give_up CONSTANT timestamptz := clock_timestamp() + current_setting('sill.lock_wait')::interval;
+	tries int := 0;
+BEGIN
+	LOOP
+		tries := tries + 1;
+		PERFORM set_config('lock_timeout', CASE WHEN tries % 5 = 0 THEN '2s' ELSE '400ms' END, true);
+		BEGIN
+			EXECUTE 'LOCK TABLE ' || current_setting('sill.tables') || ' IN ACCESS EXCLUSIVE MODE';
+			EXIT;
+		EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+			IF clock_timestamp() > give_up THEN
+				RAISE EXCEPTION 'the tables to replace stayed in use';
+			END IF;
+		END;
+		PERFORM pg_sleep(0.1);
+	END LOOP;
+	PERFORM set_config('lock_timeout', current_setting('sill.lock_wait'), true);
+END $$;
+`
+
+// replacedTables names, quoted for SQL, the tables of the database that the
+// restore list at listPath has. The names come from the catalog, never from input.
+func replacedTables(ctx context.Context, q querier, listPath string) (string, error) {
+	list, err := os.ReadFile(listPath)
+	if err != nil {
+		return "", err
+	}
+	rows, err := q.Query(ctx, `SELECT schemaname, tablename FROM pg_tables ORDER BY 1, 2`)
+	if err != nil {
+		return "", err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Schema, Table string }])
+	if err != nil {
+		return "", err
+	}
+	var quoted []string
+	for _, n := range names {
+		if bytes.Contains(list, []byte(" TABLE "+n.Schema+" "+n.Table+" ")) {
+			quoted = append(quoted, pgx.Identifier{n.Schema, n.Table}.Sanitize())
+		}
+	}
+	return strings.Join(quoted, ", "), nil
+}
+
+// copyScript copies the SQL that pg_restore writes to w. Its header turns
+// lock_timeout off; copyScript puts limit there instead.
+func copyScript(w io.Writer, script io.Reader, limit string) error {
+	const headerLines = 50
+	r := bufio.NewReader(script)
+	for range headerLines {
+		line, err := r.ReadString('\n')
+		found := line == "SET lock_timeout = 0;\n"
+		if found {
+			line = "SET lock_timeout = '" + limit + "';\n"
+		}
+		if _, werr := io.WriteString(w, line); werr != nil {
+			return werr
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if found {
+			break
+		}
+	}
+	_, err := io.Copy(w, r)
+	return err
+}
+
 // replaceDatabase restores the backup over the site's database in one
 // transaction, which only run id may commit, and only while lock is held.
 // pg_restore cannot check that in its own transaction, so it writes the SQL and
@@ -610,12 +697,18 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 			err = errors.Join(err, endRestoreSessions(endCtx, s.pool, session))
 		}
 	}()
+	tables, err := replacedTables(ctx, s.pool, listPath)
+	if err != nil {
+		return err
+	}
+	lockWait := strconv.FormatInt(restoreLockWait.Milliseconds(), 10) + "ms"
 	database := s.pool.Config().ConnConfig.Database
 	var dumpErr, sqlErr bytes.Buffer
 	sql := exec.CommandContext(ctx, "psql", "--no-psqlrc", "--quiet", "--no-password",
 		"--set=ON_ERROR_STOP=1", "--set=VERBOSITY=terse", "--set=run="+id.String(),
-		"--set=lock_key="+strconv.FormatInt(opsLockKey, 10), "--set=lock_pid="+strconv.Itoa(int(lock.pid)), "--dbname="+database)
-	sql.Env = append(pgEnv(s.pool, database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+session)
+		"--set=lock_key="+strconv.FormatInt(opsLockKey, 10), "--set=lock_pid="+strconv.Itoa(int(lock.pid)),
+		"--set=tables="+tables, "--set=lock_wait="+lockWait, "--dbname="+database)
+	sql.Env = append(pgEnv(s.pool, database), "PGOPTIONS=-c lock_timeout="+lockWait, "PGAPPNAME="+session)
 	sql.Stderr = &sqlErr
 	in, err := sql.StdinPipe()
 	if err != nil {
@@ -627,12 +720,20 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	// Without --single-transaction, pg_restore commits after large objects.
 	dump := exec.CommandContext(ctx, "pg_restore", "--file=-", "--single-transaction", "--clean", "--if-exists",
 		"--no-owner", "--no-privileges", "--use-list="+listPath, path)
-	dump.Stdout, dump.Stderr = in, &dumpErr
-	_, err = io.WriteString(in, holdRun+keepAccountsSQL+revokeTokensSQL+keepValidTokens)
+	dump.Stderr = &dumpErr
+	script, err := dump.StdoutPipe()
+	if err == nil {
+		_, err = io.WriteString(in, holdRun+lockTables+keepAccountsSQL+revokeTokensSQL+keepValidTokens)
+	}
+	if err == nil {
+		err = dump.Start()
+	}
 	if err == nil {
 		// pg_restore writes the COMMIT last. If it stops before that, psql's end
 		// rolls everything back.
-		err = dump.Run()
+		err = copyScript(in, script, lockWait)
+		_ = script.Close() // ends a pg_restore that psql no longer reads
+		err = errors.Join(dump.Wait(), err)
 	}
 	_ = in.Close()
 	// psql's error comes first: when it stops, pg_restore only loses its reader.
@@ -772,7 +873,8 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 		return stageError{"could not back up the current site; nothing was restored", err}
 	}
 
-	if err := s.stage(ctx, id, "restoring", 60); err != nil {
+	defer s.readsStopped.Store(false)
+	if err := s.stopReads(ctx, id); err != nil {
 		return err
 	}
 	// The marker keeps the trash purge from deleting restored trash on the
