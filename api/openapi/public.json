@@ -25,7 +25,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "description": "Key of a type in the content model; unknown keys are a 422."
+              "description": "Key of a type in the content model; unknown keys return an empty list with Cache-Control: no-store."
             }
           },
           {
@@ -401,7 +401,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Terms with counts of published entries",
+            "description": "Terms with counts of published entries whose type has pages",
             "content": {
               "application/json": {
                 "schema": {
@@ -487,7 +487,7 @@
     "/terms/{taxonomy}/{lang}/{slug}/entries": {
       "get": {
         "operationId": "listTermEntries",
-        "summary": "List published entries assigned to a term",
+        "summary": "List published entries with pages assigned to a term",
         "parameters": [
           {
             "$ref": "#/components/parameters/TaxonomyPath"
@@ -507,7 +507,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of published entries in the term archive, newest first",
+            "description": "A page of published entries with pages in the term archive, newest first",
             "content": {
               "application/json": {
                 "schema": {

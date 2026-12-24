@@ -8,6 +8,7 @@ import { HEADER_MENU, loadMenu, navLinks } from "../../lib/menus";
 import { isStaticOutput } from "../../lib/mode";
 import { homeSections, isHomeEntry } from "./home";
 import { isSection } from "../../lib/sections";
+import { displayFields } from "../../lib/entry-fields";
 import "./singular.css";
 import "./sections.css";
 
@@ -29,6 +30,7 @@ const dateFormat = new Intl.DateTimeFormat(entry.lang, { dateStyle: "medium" });
 const published = entry.type === "post" && entry.published_at ? new Date(entry.published_at) : null;
 const reportUnknown = (type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`);
 const sections = home ? homeSections(entry.body, reportUnknown) : [];
+const hasEntryFields = displayFields(entry, typeDef, entry.lang).length > 0;
 ---
 {home ? (
   <article class="business-home">
@@ -61,6 +63,13 @@ const sections = home ? homeSections(entry.body, reportUnknown) : [];
         </div>
       </section>
     ))}
+    {hasEntryFields && (
+      <section class="business-home-section">
+        <div class="business-home-section-inner">
+          <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
+        </div>
+      </section>
+    )}
   </article>
 ) : (
   <article class="business-article">

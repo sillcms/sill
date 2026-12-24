@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -58,10 +59,18 @@ type Payload struct {
 type Notifier struct {
 	client  *river.Client[pgx.Tx]
 	siteURL string
+	model   *model.Model
 }
 
 func NewNotifier(client *river.Client[pgx.Tx], siteURL string) *Notifier {
-	return &Notifier{client: client, siteURL: strings.TrimRight(siteURL, "/")}
+	return &Notifier{client: client, siteURL: strings.TrimRight(siteURL, "/"), model: content.DeclaredModel()}
+}
+
+// WithModel makes entry addresses follow the same model as the content store
+// a test or the server wired the notifier to.
+func (n *Notifier) WithModel(m *model.Model) *Notifier {
+	n.model = m
+	return n
 }
 
 // EntryEventTx queues one delivery per endpoint subscribed to event.
@@ -78,7 +87,7 @@ func (n *Notifier) EntryEventTx(ctx context.Context, tx pgx.Tx, event string, e 
 	if err != nil {
 		return err
 	}
-	url := redirects.EntryPath(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs)
+	url := redirects.EntryPathForModel(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs, n.model)
 	if url != "" { // Empty for a type without pages.
 		url = n.siteURL + url
 	}

@@ -13,6 +13,7 @@ import (
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/model"
 	"gocms/api/internal/releases"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
@@ -44,6 +45,7 @@ func withEvents(t *testing.T) func(*httpapi.Deps) {
 	return func(d *httpapi.Deps) {
 		d.ContentModel = m
 		d.Store = content.NewStore(d.Pool, &testdb.Notifier{}).WithModel(m)
+		d.Terms = terms.NewStore(d.Pool, &testdb.Notifier{}).WithModel(m)
 		d.Releases = releases.NewStore(d.Pool, d.Store)
 	}
 }

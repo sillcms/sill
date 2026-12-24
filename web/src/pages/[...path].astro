@@ -127,8 +127,6 @@ if (resolution.kind === "search") {
     ? (staticProps.archive ?? null)
     : await termArchive(wanted.taxonomy, wanted.lang, wanted.slug, PAGE_SIZE, pageOffset(wanted.page));
   if (!archive || !pageExists(wanted.page, archive.term.count ?? 0)) missing = true;
-  // An entry of a type without pages can carry a term, but has nowhere to link to.
-  if (archive) archive = { ...archive, entries: archive.entries.filter((item) => entryPath(item, langs, settings, model) !== "") };
 } else if (resolution.kind === "redirect") {
   return Astro.redirect(resolution.location, 301);
 }

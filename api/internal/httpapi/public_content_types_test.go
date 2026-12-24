@@ -83,8 +83,11 @@ func TestPublicAPICustomTypeFieldsFilterAndURL(t *testing.T) {
 	}
 
 	status, raw = request(t, app, http.MethodGet, "/api/public/v1/entries?lang=en&type=recipe", "", "")
-	if status != http.StatusUnprocessableEntity {
-		t.Fatalf("type=recipe status = %d body %s, want 422", status, raw)
+	if status != http.StatusOK {
+		t.Fatalf("type=recipe status = %d body %s, want the compatibility empty list", status, raw)
+	}
+	if list := publicPayload(t, raw)["data"].([]any); len(list) != 0 {
+		t.Fatalf("type=recipe list = %v, want empty", list)
 	}
 }
 

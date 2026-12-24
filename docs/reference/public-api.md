@@ -12,13 +12,13 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | `GET/HEAD /api/public/v1/content-model` | The declared content types and their public custom fields; see [Content types and custom fields](#content-types-and-custom-fields) |
 | `GET/HEAD /api/public/v1/terms?lang=&taxonomy=` | `{"data":[...]}` with categories or tags |
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug` | One term |
-| `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Published entries assigned to the term |
+| `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Published entries with pages assigned to the term |
 | `GET/HEAD /api/public/v1/menus/:location/:lang` | One public navigation menu tree |
 | `GET/HEAD /api/public/v1/globals/:lang` | `{"data":{"phone":"555 0100",...}}`: each public global's value in `lang`, or in the default language when `lang` has none. A global with no value in either is left out; an inactive language returns 404 |
 | `GET/HEAD /api/public/v1/settings` | Verification tags, SEO defaults, the default share image path, site address, maintenance mode, robots.txt override, analytics script settings (`provider` and `site_id`, or `null`) and per-language site settings (empty values omitted) |
 | `GET/HEAD /api/public/v1/search?q=&lang=&limit=` | Published entries matching `q`, best match first |
 
-Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's published-entry total. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422. Draft, scheduled, private and trashed entries are never returned. `type` on the entry list takes the key of any declared type, and an undeclared one returns 422; the detail route answers 404 for one.
+Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's total of published entries whose type has pages. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422. Draft, scheduled, private and trashed entries are never returned. `type` on the entry list takes the key of any declared type, and an unknown one returns an empty list with `Cache-Control: no-store`; the detail route answers 404 for one.
 
 The redirect table is not part of this API. The bundled static build reads it from the private API listener, and the front door returns 404 for `/api/public/v1/redirects`.
 

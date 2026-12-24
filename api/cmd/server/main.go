@@ -188,7 +188,7 @@ func main() {
 		notificationStore.SetEmailJobs(jobs)
 	}
 	notifier := deploy.NewNotifier(jobs, settings)
-	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
+	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL).WithModel(contentModel)
 	river.AddWorker(workers, media.NewPurgeWorker(pool, mediaDriver, notifier))
 	mediaStore := media.NewStore(pool, mediaDriver, notifier, jobs)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
@@ -200,13 +200,14 @@ func main() {
 	if err := contentStore.SyncMediaFields(ctx); err != nil {
 		fatal("media fields", err)
 	}
-	if err := contentStore.PublishModelChange(ctx); err != nil {
-		slog.Warn("publish after a content model change", "event", "content.model_change_publish_failed", "err", err)
+	river.AddWorker(workers, content.NewPublishModelWorker(contentStore))
+	if _, err := jobs.Insert(ctx, content.PublishModelArgs{}, nil); err != nil {
+		slog.Warn("queue publish after a content model change", "event", "content.model_change_publish_queue_failed", "err", err)
 	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
-	termStore := terms.NewStore(pool, notifier)
+	termStore := terms.NewStore(pool, notifier).WithModel(contentModel)
 	menuStore := menus.NewStore(pool, notifier)
 	redirectStore := redirects.NewStore(pool, notifier)
 	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, redirectStore, int64(cfg.MediaMaxMB)<<20))

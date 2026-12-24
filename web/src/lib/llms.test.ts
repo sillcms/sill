@@ -208,7 +208,12 @@ test("a site description that looks like a heading stays inside the summary quot
 });
 
 test("llms indexes leave out entries of a type without pages of its own", () => {
-  const event = makeEntry({ type: "event", slug: "meetup", title: "Meetup" });
+  const event = makeEntry({
+    type: "event",
+    slug: "meetup",
+    title: "Meetup",
+    seo: { canonical: "https://canonical.test/meetup" },
+  });
   const model = pagelessTypeModel();
   expect(llmsText([event], langs, site, "Site", "", undefined, model)).not.toContain("Meetup");
   expect(llmsText([event], langs, site, "Site", "", { languages: {}, agent_settings: { surfaces: { markdown_copies: false } } }, model)).not.toContain("Meetup");

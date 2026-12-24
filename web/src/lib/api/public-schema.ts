@@ -153,7 +153,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List published entries assigned to a term */
+        /** List published entries with pages assigned to a term */
         get: operations["listTermEntries"];
         put?: never;
         post?: never;
@@ -841,7 +841,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Terms with counts of published entries */
+            /** @description Terms with counts of published entries whose type has pages */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -905,7 +905,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of published entries in the term archive, newest first */
+            /** @description A page of published entries with pages in the term archive, newest first */
             200: {
                 headers: {
                     [name: string]: unknown;

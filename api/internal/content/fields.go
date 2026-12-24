@@ -692,6 +692,9 @@ const modelTag = "model:"
 func (s *Store) PublishModelChange(ctx context.Context) error {
 	tag := modelTag + s.model.Manifest().ModelHash
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('content.publish_model_change'))`); err != nil {
+			return err
+		}
 		var current, published bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag = $1),
 			EXISTS (SELECT 1 FROM purge_generations)`, tag).Scan(&current, &published); err != nil || current {

@@ -40,8 +40,6 @@ const shared = {
 };
 const posts = [...covered, shared];
 const home = { ...covered[0], id: "00000000-0000-4000-8000-000000000001", type: "page", slug: "home", title: "Fixture home", cover: null, terms: [] };
-// An entry with the term whose type the model does not declare, so it has no page.
-const pageless = { ...covered[0], id: "00000000-0000-4000-8000-000000000009", type: "retired-type", slug: "ada", title: "Ada without a page", cover: null };
 
 function json(res: import("node:http").ServerResponse, data: unknown, status = 200) {
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
@@ -59,7 +57,7 @@ function mockCMS(): Server {
       return json(res, { data: [home, ...posts].filter((candidate) => !type || candidate.type === type), next_cursor: null, counts: { en: posts.length } });
     }
     if (path === `${apiPrefix}/entries/post/en/shared`) return json(res, { data: shared });
-    if (path === `${apiPrefix}/terms/category/en/news/entries`) return json(res, { data: [pageless, ...posts], next_cursor: null, term, translations: [] });
+    if (path === `${apiPrefix}/terms/category/en/news/entries`) return json(res, { data: posts, next_cursor: null, term, translations: [] });
     if (path === `${apiPrefix}/terms`) return json(res, { data: [term], next_cursor: null });
     if (path === `${apiPrefix}/redirects`) return json(res, { data: [] });
     return json(res, { error: "not found" }, 404);
@@ -138,6 +136,5 @@ test("pages carry a media tag for every image they show, and a share image's ver
       expect(copies(path).filter((url) => !url.includes("v=a1b2c3d4")), `${theme} ${path}`).toEqual([]);
     }
     expect(pages["/category/news/"]).toContain("Post 1");
-    expect(pages["/category/news/"]).not.toContain("Ada without a page");
   }
 }, 240_000);

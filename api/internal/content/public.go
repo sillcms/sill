@@ -70,6 +70,11 @@ func CollectPublicEntries(rows pgx.Rows, err error) ([]Entry, error) {
 // declared type; a nil cursor starts at the newest entry. With fb, the page also
 // holds the default language's entries that lang lacks.
 func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit int, cursor *PublishedCursor, fb Fallback) ([]Entry, bool, error) {
+	if typ != "" {
+		if _, ok := s.model.Type(typ); !ok {
+			return []Entry{}, false, nil
+		}
+	}
 	if limit <= 0 {
 		limit = 50
 	}

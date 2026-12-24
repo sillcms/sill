@@ -131,22 +131,20 @@ func TestMCPWritesCountAgainstTheSaveLimit(t *testing.T) {
 	}
 }
 
-// An unknown type is refused, so no cache keeps a copy for each: the front door
-// stores only a 200.
 func TestUnknownPublicTypeIsNotCacheable(t *testing.T) {
 	app, pool := newApp(t)
 	testdb.Reset(t, pool)
-	for typ, want := range map[string]int{"post": http.StatusOK, "unknown": http.StatusUnprocessableEntity} {
+	for typ, want := range map[string]bool{"post": false, "unknown": true} {
 		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/public/v1/entries?lang=en&type="+typ, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = res.Body.Close()
-		if res.StatusCode != want {
-			t.Errorf("type %s = %d, want %d", typ, res.StatusCode, want)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("type %s = %d, want 200", typ, res.StatusCode)
 		}
-		if cc := res.Header.Get(fiber.HeaderCacheControl); want == http.StatusOK && strings.Contains(cc, "no-store") {
-			t.Errorf("type %s: Cache-Control %q, want a list that caches keep", typ, cc)
+		if got := strings.Contains(res.Header.Get(fiber.HeaderCacheControl), "no-store"); got != want {
+			t.Errorf("type %s: Cache-Control %q, want no-store %v", typ, res.Header.Get(fiber.HeaderCacheControl), want)
 		}
 	}
 }

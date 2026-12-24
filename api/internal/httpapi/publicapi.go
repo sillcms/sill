@@ -139,7 +139,9 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		typ := publicapi.Query(c, publicapi.QueryType)
 		if typ != "" {
 			if _, ok := publicContentModel(d).Type(typ); !ok {
-				return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown type")
+				// Type keys are unbounded input, so the compatibility answer stays
+				// out of shared caches.
+				c.Set(fiber.HeaderCacheControl, "no-store")
 			}
 		}
 		var resolve bool

@@ -7,6 +7,11 @@ import "context"
 // languages have the same page number. With fb, each language also counts the
 // default language's entries it lacks, as ListPublishedKeyset lists them.
 func (s *Store) PublishedCounts(ctx context.Context, typ string, fb Fallback) (map[string]int64, error) {
+	if typ != "" {
+		if _, ok := s.model.Type(typ); !ok {
+			return map[string]int64{}, nil
+		}
+	}
 	query, args := `SELECT lang, count(*) FROM entries
 		WHERE status = 'published' AND (type = $1 OR ($1 = '' AND type = ANY($2::text[])))
 		GROUP BY lang`, []any{typ, s.model.TypeKeys()}

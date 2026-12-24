@@ -115,9 +115,10 @@ export function llmsText(
 }
 
 function canonicalURL(entry: Entry, langs: Language[], site: string | URL, settings?: SiteSettings, model?: ContentModel): string {
-  if (entry.seo.canonical) return entry.seo.canonical;
   const path = entryPath(entry, langs, settings, model);
-  return path ? absolute(path, site) : "";
+  if (!path) return "";
+  if (entry.seo.canonical) return entry.seo.canonical;
+  return absolute(path, site);
 }
 
 const cutLine = "Truncated: remaining entries omitted to stay under the 5 MB limit.\n";
