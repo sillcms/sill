@@ -354,28 +354,43 @@ type pinRefusal struct {
 	because uuid.UUID
 }
 
-// culprits returns the refused pins that are refused for no other refused pin.
-// When every one is refused for another, they stand in each other's way in a
-// circle, and it returns one of that circle.
-func culprits(pins []releasePin, refusals map[uuid.UUID]pinRefusal) (out []uuid.UUID) {
-	var next uuid.UUID
+// culprits returns the refused pins to leave out before the rest is looked at
+// again. First come the ones that no other pin is the cause of: they are wrong
+// whatever else goes. When every refusal has a cause, it returns one pin that
+// others wait for: one of a circle that stand in each other's way, or else one
+// that is refused for a pin that may go. Which of two pins that exclude each
+// other stays is not defined.
+func culprits(pins []releasePin, refusals map[uuid.UUID]pinRefusal) []uuid.UUID {
+	var wrong []uuid.UUID
 	for _, p := range pins {
-		refusal, refused := refusals[p.EntryID]
-		if !refused {
+		if refusal, ok := refusals[p.EntryID]; ok && (refusal.because == uuid.Nil || refusal.because == p.EntryID) {
+			wrong = append(wrong, p.EntryID)
+		}
+	}
+	if len(wrong) > 0 {
+		return wrong
+	}
+	for _, p := range pins {
+		if _, ok := refusals[p.EntryID]; !ok {
 			continue
 		}
-		next = p.EntryID
-		if _, ok := refusals[refusal.because]; !ok || refusal.because == p.EntryID {
-			out = append(out, p.EntryID)
+		last, circle := p.EntryID, true
+		for range refusals {
+			cause := refusals[last].because
+			if _, refused := refusals[cause]; !refused {
+				circle = false
+				break
+			}
+			last = cause
+		}
+		if circle {
+			return []uuid.UUID{last}
+		}
+		if wrong == nil {
+			wrong = []uuid.UUID{last}
 		}
 	}
-	if len(out) > 0 {
-		return out
-	}
-	for range refusals {
-		next = refusals[next].because
-	}
-	return []uuid.UUID{next}
+	return wrong
 }
 
 // endState is now with pins live and every entry that follows one of them, or

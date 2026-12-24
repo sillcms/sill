@@ -200,12 +200,13 @@ func TestSkipFailedKeepsEntriesThatSwapAUniqueValue(t *testing.T) {
 	for name, wrong := range map[string][2]string{
 		"a missing value and a wrong link": {`{}`, `{"role":"Host","partner":"FIRST"}`},
 		"two wrong links":                  {`{"role":"Host","partner":"FIRST"}`, `{"role":"Host","partner":"FIRST"}`},
+		"a link to one that is wrong":      {`{"role":"Host","guest":"BEN"}`, `{}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newReleaseFixture(t)
 			f.declare(t, model.Type{Key: "post"}, model.Type{Key: "person"},
 				model.Type{Key: "event", Fields: []model.Field{model.Text("code").Unique(), model.References("speakers", "person")}},
-				model.Type{Key: "talk", Fields: []model.Field{model.Text("role").Required(), model.Reference("partner", "person")}})
+				model.Type{Key: "talk", Fields: []model.Field{model.Text("role").Required(), model.Reference("partner", "person"), model.Reference("guest", "talk")}})
 			pinned := func(in content.Input) content.Entry {
 				e := f.live(t, in)
 				in.Title += " again"
@@ -223,7 +224,7 @@ func TestSkipFailedKeepsEntriesThatSwapAUniqueValue(t *testing.T) {
 					id          uuid.UUID
 					typ, fields string
 				}{
-					{first.ID, "event", `{"code":"Y","speakers":["ADA","BEN"]}`}, {second.ID, "event", `{"code":"X","speakers":["ADA","BEN"]}`},
+					{first.ID, "event", `{"code":"Y","speakers":["BEN","ADA"]}`}, {second.ID, "event", `{"code":"X","speakers":["BEN","ADA"]}`},
 					{ada.ID, "talk", wrong[0]}, {ben.ID, "talk", wrong[1]},
 				} {
 					if _, err := f.pool.Exec(t.Context(), `UPDATE `+table+` SET type = $2, fields = $3 WHERE entry_id = $1`, pin.id, pin.typ, ids.Replace(pin.fields)); err != nil {
