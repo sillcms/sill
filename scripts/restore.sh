@@ -327,10 +327,10 @@ fi
 if [[ "$exact" != true ]]; then
   cat <<'CHECKS'
 restore: the accounts are the ones in the dump. Check what changed after it was taken, because the script cannot know it:
+  - email addresses that were changed: the old address is back. Check it before you send a password reset
   - accounts that were deactivated or deleted: deactivate them again
   - roles that were lowered and publishing rights that were withdrawn: change them again
   - passkeys, single sign-on links and two-step methods that were removed or replaced: they work again
-  - email addresses that were changed: the old address is back, and password resets go to it
   - passwords that were changed: the old ones work again
 CHECKS
 fi
