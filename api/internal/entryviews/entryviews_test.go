@@ -75,8 +75,10 @@ func TestSetDefaultOnAViewDeletedMeanwhileIsNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The delete stays open, so SetDefault still sees the view and then waits
-	// for the row the foreign key points at.
-	tx, err := pool.Begin(ctx)
+	// for the row the foreign key points at. The open delete, SetDefault and
+	// the lock check each need their own connection.
+	race := testdb.OpenWithParam(t, pool, "pool_max_conns", "3")
+	tx, err := race.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +87,10 @@ func TestSetDefaultOnAViewDeletedMeanwhileIsNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- store.SetDefault(ctx, a, &v.ID) }()
+	go func() { done <- entryviews.NewStore(race, content.DeclaredModel()).SetDefault(ctx, a, &v.ID) }()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		var waiting bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		if err := race.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'
 				AND query LIKE 'INSERT INTO entry_view_defaults%')`).Scan(&waiting); err != nil {
 			t.Fatal(err)

@@ -131,7 +131,7 @@ prefers `text/markdown` gets the HTML page.
 `/llms.txt` summarizes the site and links each language's published pages and the newest 50 entries
 of every other type with pages at their markdown mirror URLs; its summary comes from `SITE_DESCRIPTION` or the home page's SEO
 description. `/llms-full.txt` contains every published entry as markdown, default language first, up
-to 5 MB. `/sitemap.md` lists every published entry's mirror URL as a markdown index. All three are
+to 5 MB. `/sitemap.md` lists the mirror URL of every published entry whose type has pages as a markdown index. All three are
 generated in live and static mode and depend on `site` plus the `list:<type>:<lang>` tags of
 every type in every active language. Each of these files and `/AGENTS.md` has its own
 switch in the stored agent settings; a file switched off answers `404`, and with markdown copies off

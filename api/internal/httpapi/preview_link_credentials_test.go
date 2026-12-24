@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -174,35 +175,53 @@ func TestPreviewLinksEndAtTheTokenLifetime(t *testing.T) {
 }
 
 func TestPreviewLinksFollowTheirOAuthGrant(t *testing.T) {
-	app, pool := newApp(t)
-	store := auth.NewStore(pool)
-	reader := opsUser(t, pool, "administrator")
-	userID := testdb.User(t, pool, "editor")
-	grant := previewOAuthGrant(t, pool, userID, auth.RoleEditor,
-		auth.CapEntriesRead, auth.CapEntriesEditOwn, auth.CapEntriesPublishOwn)
-	entryID, releaseID := previewTargets(t, app, pool, userID)
-	entryLink, releaseLink := createBothLinks(t, app, grant.accessToken, entryID, releaseID)
+	for _, tc := range []struct {
+		name string
+		end  func(t *testing.T, store *auth.Store, userID uuid.UUID, grant previewOAuth)
+	}{
+		{"access withdrawn", func(t *testing.T, store *auth.Store, userID uuid.UUID, grant previewOAuth) {
+			t.Helper()
+			if err := store.RevokeOAuthGrant(t.Context(), userID, grant.clientID); err != nil {
+				t.Fatalf("withdraw OAuth grant: %v", err)
+			}
+		}},
+		{"first refresh token replayed", func(t *testing.T, store *auth.Store, _ uuid.UUID, grant previewOAuth) {
+			t.Helper()
+			if _, err := store.RotateRefreshToken(t.Context(), grant.refreshToken, grant.clientID); !errors.Is(err, auth.ErrInvalidToken) {
+				t.Fatalf("replayed OAuth refresh token error = %v, want invalid token", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, pool := newApp(t)
+			store := auth.NewStore(pool)
+			reader := opsUser(t, pool, "administrator")
+			userID := testdb.User(t, pool, "editor")
+			grant := previewOAuthGrant(t, pool, userID, auth.RoleEditor,
+				auth.CapEntriesRead, auth.CapEntriesEditOwn, auth.CapEntriesPublishOwn)
+			entryID, releaseID := previewTargets(t, app, pool, userID)
+			entryLink, releaseLink := createBothLinks(t, app, grant.accessToken, entryID, releaseID)
 
-	expectOpen(t, app, entryLink.Token, http.StatusOK)
-	expectOpen(t, app, releaseLink.Token, http.StatusOK)
-	if _, err := pool.Exec(t.Context(), `UPDATE oauth_access_tokens SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND client_id = $2`, userID, grant.clientID); err != nil {
-		t.Fatalf("expire OAuth access token: %v", err)
-	}
-	expectOpen(t, app, entryLink.Token, http.StatusOK)
-	expectOpen(t, app, releaseLink.Token, http.StatusOK)
-	if _, err := store.RotateRefreshToken(t.Context(), grant.refreshToken, grant.clientID); err != nil {
-		t.Fatalf("rotate OAuth refresh token: %v", err)
-	}
-	expectOpen(t, app, entryLink.Token, http.StatusOK)
-	expectOpen(t, app, releaseLink.Token, http.StatusOK)
+			expectOpen(t, app, entryLink.Token, http.StatusOK)
+			expectOpen(t, app, releaseLink.Token, http.StatusOK)
+			if _, err := pool.Exec(t.Context(), `UPDATE oauth_access_tokens SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND client_id = $2`, userID, grant.clientID); err != nil {
+				t.Fatalf("expire OAuth access token: %v", err)
+			}
+			expectOpen(t, app, entryLink.Token, http.StatusOK)
+			expectOpen(t, app, releaseLink.Token, http.StatusOK)
+			if _, err := store.RotateRefreshToken(t.Context(), grant.refreshToken, grant.clientID); err != nil {
+				t.Fatalf("rotate OAuth refresh token: %v", err)
+			}
+			expectOpen(t, app, entryLink.Token, http.StatusOK)
+			expectOpen(t, app, releaseLink.Token, http.StatusOK)
 
-	if err := store.RevokeOAuthGrant(t.Context(), userID, grant.clientID); err != nil {
-		t.Fatalf("withdraw OAuth grant: %v", err)
+			tc.end(t, store, userID, grant)
+			expectOpen(t, app, entryLink.Token, http.StatusGone)
+			expectOpen(t, app, releaseLink.Token, http.StatusGone)
+			expectSuspended(t, app, reader, "/api/v1/admin/entries/"+entryID.String(), entryLink.ID)
+			expectSuspended(t, app, reader, "/api/v1/admin/releases/"+releaseID.String(), releaseLink.ID)
+		})
 	}
-	expectOpen(t, app, entryLink.Token, http.StatusGone)
-	expectOpen(t, app, releaseLink.Token, http.StatusGone)
-	expectSuspended(t, app, reader, "/api/v1/admin/entries/"+entryID.String(), entryLink.ID)
-	expectSuspended(t, app, reader, "/api/v1/admin/releases/"+releaseID.String(), releaseLink.ID)
 }
 
 func TestPreviewLinksEndWithAnExpiredOAuthGrant(t *testing.T) {
