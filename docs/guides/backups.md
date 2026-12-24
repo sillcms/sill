@@ -113,6 +113,7 @@ Restore the media files or bucket objects that correspond to the same point in t
 
 The accounts are the ones in the dump. The script cannot know what changed after it was taken, so it prints this list. Check it under Users as soon as the API runs:
 
+- **Email addresses that were changed:** check these before you send any password reset. The old address is back, and a reset goes to it. Confirm with each person, over a channel you already trust, that they still own the address. If they don't, deactivate the account and invite them at their new address.
 - **Accounts that were deactivated or deleted:** deactivate them again.
 - **Roles that were lowered and publishing rights that were withdrawn:** change them again.
 - **Passkeys, single sign-on links and two-step methods that were removed or replaced:** they work again. An administrator can turn off someone's two-step sign-in and send them a password reset; setting a new password removes all their passkeys and single sign-on links.
