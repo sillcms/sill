@@ -236,3 +236,95 @@ func TestEntriesImportDryRunRefusesARepeatedUniqueValue(t *testing.T) {
 		t.Errorf("dry run with distinct unique values = %d, %s %s, want the file to pass", code, stdout, stderr)
 	}
 }
+
+// The file is checked on its own, so it is refused for what every site refuses
+// and for nothing that depends on the site.
+func TestEntriesImportChecksTheFileAsASiteWould(t *testing.T) {
+	for name, tc := range map[string]struct {
+		field model.Field
+		lines []string
+		want  string
+	}{
+		"one number in two spellings": {model.Number("value").Unique(),
+			[]string{`"slug":"a","lang":"en","fields":{"value":1000}`, `"slug":"b","lang":"en","fields":{"value":1e3}`},
+			"line 2: Value is already used on line 1"},
+		"two numbers": {model.Number("value").Unique(),
+			[]string{`"slug":"a","lang":"en","fields":{"value":1}`, `"slug":"b","lang":"en","fields":{"value":1.5}`}, ""},
+		"two shared values in one group": {model.Text("value").Unique().NotTranslatable(),
+			[]string{`"slug":"a","lang":"en",GROUP,"fields":{"value":"A"}`, `"slug":"b","lang":"de",GROUP,"fields":{"value":"B"}`},
+			"line 2: Value is the same in every language, but line 1 has another value"},
+		"a shared value one language clears": {model.Text("value").NotTranslatable(),
+			[]string{`"slug":"a","lang":"en",GROUP,"fields":{"value":"A"}`, `"slug":"b","lang":"de",GROUP,"fields":{"value":null}`},
+			"line 2: Value is the same in every language, but line 1 has another value"},
+		// Which of the two is the source depends on the site's default language,
+		// and an entry in the trash is the source of none.
+		"another value in the trash": {model.Text("value").NotTranslatable(),
+			[]string{`"slug":"a","lang":"en",GROUP,"status":"trash","fields":{"value":"A"}`, `"slug":"b","lang":"de",GROUP,"fields":{"value":"B"}`}, ""},
+		"a file the site may lack, twice": {model.Media("value").Unique(),
+			[]string{`"slug":"a","lang":"en","fields":{"value":"ID1"}`, `"slug":"b","lang":"en","fields":{"value":"ID1"}`}, ""},
+		"a required file, twice": {model.Media("value").Unique().Required(),
+			[]string{`"slug":"a","lang":"en","fields":{"value":"ID1"}`, `"slug":"b","lang":"en","fields":{"value":"ID1"}`},
+			"line 2: Value is already used on line 1"},
+		"a file another entry requires, twice": {model.Media("value").Unique(),
+			[]string{`"slug":"a","lang":"en","fields":{"value":"ID1"}`, `"slug":"b","lang":"en","fields":{"value":"ID1"}`,
+				`"type":"person","slug":"c","lang":"en","fields":{"photo":"ID1"}`},
+			"line 2: Value is already used on line 1"},
+		"two shared files the site may lack": {model.Media("value").NotTranslatable(),
+			[]string{`"slug":"a","lang":"en",GROUP,"fields":{"value":"ID1"}`, `"slug":"b","lang":"de",GROUP,"fields":{"value":"ID2"}`}, ""},
+		"an entry in the file, twice": {model.References("value", "event").Unique(),
+			[]string{`"slug":"a","lang":"en","fields":{"value":["ID1","ID2"]}`, `"slug":"b","lang":"en","fields":{"value":["ID1","ID2"]}`,
+				`"id":"ID1","slug":"c","lang":"en"`},
+			"line 2: Value is already used on line 1"},
+		"a link to another type": {model.Reference("value", "person"),
+			[]string{`"slug":"a","lang":"en","fields":{"value":"ID1"}`, `"id":"ID1","slug":"b","lang":"en"`},
+			"line 1: Value must link to an existing person, but line 2 is of type event"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			declare := func(key string, fields ...model.Field) model.Type {
+				return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+			}
+			m, err := model.New(declare("person", model.Media("photo").Required()), declare("event", tc.field))
+			if err != nil {
+				t.Fatal(err)
+			}
+			declared := content.DeclaredModel
+			content.DeclaredModel = func() *model.Model { return m }
+			t.Cleanup(func() { content.DeclaredModel = declared })
+			fill := strings.NewReplacer("GROUP", `"translation_group":"`+uuid.NewString()+`"`, "ID1", uuid.NewString(), "ID2", uuid.NewString())
+			var file strings.Builder
+			for _, line := range tc.lines {
+				file.WriteString(`{"type":"event","title":"T",` + fill.Replace(line) + "}\n")
+			}
+			_, _, err = importEntries(t.Context(), nil, strings.NewReader(file.String()), true)
+			if got := fmt.Sprint(err); tc.want == "" && err != nil || tc.want != "" && got != tc.want {
+				t.Errorf("dry run = %s, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Both entries lose the link, so neither has a value that has to be unique.
+func TestEntriesImportDropsARepeatedUniqueLinkTheSiteLacks(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	m := eventModel(t, model.Media("poster").Unique())
+	declared := content.DeclaredModel
+	content.DeclaredModel = func() *model.Model { return m }
+	t.Cleanup(func() { content.DeclaredModel = declared })
+	poster := uuid.NewString()
+	file := filepath.Join(t.TempDir(), "entries.jsonl")
+	lines := `{"type":"event","slug":"a","lang":"en","title":"A","fields":{"poster":"` + poster + `"}}
+{"type":"event","slug":"b","lang":"en","title":"B","fields":{"poster":"` + poster + `"}}
+`
+	if err := os.WriteFile(file, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"entries", "import", file}, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "event/en/a fields.poster, event/en/b fields.poster") {
+		t.Fatalf("import = %d, %s, want both links left out", code, stderr.String())
+	}
+	var kept int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM entries WHERE fields = '{}'`).Scan(&kept); err != nil || kept != 2 {
+		t.Errorf("entries without a poster = %d, %v, want 2", kept, err)
+	}
+}

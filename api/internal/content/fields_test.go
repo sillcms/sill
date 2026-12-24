@@ -1129,3 +1129,128 @@ func TestSharedEditSurvivesANewTranslationSource(t *testing.T) {
 		wantFields(t, "scheduled draft", got.Fields, `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
 	})
 }
+
+// An entry has to be able to leave the public site whatever its draft holds.
+// The other languages keep the shared value, so the entry does too, and the
+// draft's stays in a revision.
+func TestUnpublishKeepsSharedFieldsEqual(t *testing.T) {
+	wantKept := func(t *testing.T, f fieldsFixture, id uuid.UUID, fields, inRevision string) {
+		t.Helper()
+		got, err := f.SetStatusAs(t.Context(), id, "draft", nil, f.editor)
+		if err != nil {
+			t.Fatalf("unpublish: %v", err)
+		}
+		wantFields(t, "unpublished entry", got.Fields, fields)
+		revisions, err := f.ListRevisions(t.Context(), id)
+		if err != nil || len(revisions) == 0 {
+			t.Fatalf("revisions = %v, %v", revisions, err)
+		}
+		draft, err := f.GetRevision(t.Context(), id, revisions[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantFields(t, "newest revision", draft.Fields, inRevision)
+		if !strings.Contains(draft.Note, "shared fields") {
+			t.Errorf("revision note = %q, want it to say why the shared value was not kept", draft.Note)
+		}
+	}
+	t.Run("another entry became the source", func(t *testing.T) {
+		f, _, draft, _ := pendingSharedEdit(t)
+		wantKept(t, f, draft.ID, `{"venue":"Halle","starts_on":"2027-01-31","level":"low"}`,
+			`{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
+	})
+	t.Run("a live translation may not change", func(t *testing.T) {
+		f := newFieldsFixture(t)
+		f.german(t)
+		if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+			t.Fatal(err)
+		}
+		source := f.publish(t, f.create(t, event("source", "en", `{"venue":"Hall","starts_on":"2027-01-31"}`)))
+		translation := func(slug, lang string) content.Entry {
+			in := event(slug, lang, `{"venue":"Halle"}`)
+			in.TranslationGroup = &source.TranslationGroup
+			return f.create(t, in)
+		}
+		// The first translation may take the new value and the live one may not.
+		quelle := translation("quelle", "de")
+		live := f.publish(t, translation("origine", "fr"))
+		f.save(t, source.ID, event("source", "en", `{"venue":"Barn","starts_on":"2027-02-28"}`))
+		f.requireApproval(t, true)
+		wantKept(t, f, source.ID, `{"venue":"Barn","starts_on":"2027-01-31","level":"low"}`,
+			`{"venue":"Barn","starts_on":"2027-02-28","level":"low"}`)
+		for _, id := range []uuid.UUID{quelle.ID, live.ID} {
+			got, err := f.Get(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantFields(t, got.Lang+" translation", got.Fields, `{"venue":"Halle","starts_on":"2027-01-31","level":"low"}`)
+		}
+	})
+}
+
+func TestUnpublishKeepsFieldsUnderTheLimit(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Textarea("notes"), model.Textarea("terms").NotTranslatable())
+	f.german(t)
+	long := strings.Repeat("a", 150<<10)
+	onSite, draft := `{"notes":"short","terms":"`+long+`"}`, `{"notes":"`+long+`","terms":"short"}`
+	source := f.publish(t, f.create(t, event("big", "en", onSite)))
+	in := event("gross", "de", `{"notes":"kurz"}`)
+	in.TranslationGroup = &source.TranslationGroup
+	f.publish(t, f.create(t, in))
+	f.save(t, source.ID, event("big", "en", draft))
+	f.requireApproval(t, true)
+
+	got, err := f.SetStatusAs(t.Context(), source.ID, "draft", nil, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := content.StoredSize(got.Fields); size > content.MaxFieldsBytes {
+		t.Errorf("fields take %d KiB, more than the limit", size>>10)
+	}
+	wantFields(t, "unpublished entry", got.Fields, onSite)
+	revisions, err := f.ListRevisions(t.Context(), source.ID)
+	if err != nil || len(revisions) == 0 {
+		t.Fatalf("revisions = %v, %v", revisions, err)
+	}
+	kept, err := f.GetRevision(t.Context(), source.ID, revisions[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "newest revision", kept.Fields, draft)
+}
+
+// One save can change an entry's language and a shared value, and the new
+// language decides whether the entry is the source.
+func TestSharedSourceFollowsTheSavedLanguage(t *testing.T) {
+	setup := func(t *testing.T) (fieldsFixture, content.Entry) {
+		t.Helper()
+		f := newFieldsFixture(t)
+		f.german(t)
+		if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+			t.Fatal(err)
+		}
+		return f, f.create(t, event("quelle", "de", `{"venue":"Halle","starts_on":"2027-01-31"}`))
+	}
+	join := func(t *testing.T, f fieldsFixture, slug, lang string, group uuid.UUID) content.Entry {
+		t.Helper()
+		in := event(slug, lang, `{"venue":"Hall"}`)
+		in.TranslationGroup = &group
+		return f.create(t, in)
+	}
+	t.Run("the source leaves the default language", func(t *testing.T) {
+		f, german := setup(t)
+		english := join(t, f, "source", "en", german.TranslationGroup)
+		_, err := f.Save(t.Context(), english.ID, event("source", "fr", `{"starts_on":"2027-02-28"}`), f.editor, content.SaveOptions{})
+		wantRefused(t, "shared change with a move to French", err, "fields.starts_on", "same in every language")
+	})
+	t.Run("a translation takes the default language", func(t *testing.T) {
+		f, german := setup(t)
+		french := join(t, f, "source", "fr", german.TranslationGroup)
+		f.save(t, french.ID, event("source", "en", `{"starts_on":"2027-02-28"}`))
+		got, err := f.Get(t.Context(), german.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantFields(t, "German entry", got.Fields, `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
+	})
+}
