@@ -316,6 +316,44 @@ func TestJobWithoutItsLockCannotStart(t *testing.T) {
 	}
 }
 
+// The lock's session can also end after recovery, right before the job starts its run.
+func TestARunDoesNotStartOnADeadSession(t *testing.T) {
+	for _, tc := range []struct {
+		table string
+		start func(context.Context, opsLock, uuid.UUID) error
+	}{
+		{"backups", func(ctx context.Context, lock opsLock, id uuid.UUID) error {
+			_, err := startBackup(ctx, lock.conn, id)
+			return err
+		}},
+		{"restore_drills", func(ctx context.Context, lock opsLock, id uuid.UUID) error {
+			_, _, err := startRun(ctx, lock.conn, id)
+			return err
+		}},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			s, pool, _ := newTestStore(t)
+			id := queueBackupRow(t, pool)
+			if tc.table == "restore_drills" {
+				id = queueDrillRow(t, pool, id)
+			}
+			lock, err := s.lockOps(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.release()
+			loseLock(t, s, pool, true, false)(t.Context())
+			if err := tc.start(t.Context(), lock, id); err == nil {
+				t.Error("the job started without its lock")
+			}
+			var status string
+			if err := pool.QueryRow(t.Context(), `SELECT status FROM `+tc.table+` WHERE id = $1`, id).Scan(&status); err != nil || status != "queued" {
+				t.Errorf("status = %q, %v, want queued", status, err)
+			}
+		})
+	}
+}
+
 // stoppedAfterPut calls stop once the file is stored.
 type stoppedAfterPut struct {
 	storage.Driver
