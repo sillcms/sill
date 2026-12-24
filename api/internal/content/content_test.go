@@ -17,7 +17,7 @@ import (
 
 func listPublished(t *testing.T, store *content.Store, lang, typ string) []content.Entry {
 	t.Helper()
-	entries, _, err := store.ListPublishedKeyset(t.Context(), lang, typ, 100, nil, content.Fallback{})
+	entries, _, err := store.ListPublishedKeyset(t.Context(), lang, typ, 100, 0, nil, content.Fallback{})
 	if err != nil {
 		t.Fatalf("ListPublishedKeyset: %v", err)
 	}

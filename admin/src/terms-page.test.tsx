@@ -8,10 +8,12 @@ import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import type { ContentModel } from './content-model';
 import { Route as TermsRoute } from './routes/_app/terms/index';
-import { SlotContext } from './shell/Shell';
+import { ContentLanguage, SlotContext } from './shell/Shell';
 import { profileFor } from './test-capabilities';
 import { BUILT_IN_MODEL, TAXONOMY_MODEL } from './test-content-model';
 import type { AdminTerm } from './terms';
+import { showToast } from './toast';
+import { Toasts } from './Toasts';
 
 // The real terms screen over a terms API that keeps what it is sent.
 
@@ -43,6 +45,8 @@ function answer(method: string, url: URL, body: Partial<AdminTerm> & { term_ids?
   const path = url.pathname.replace('/api/v1/admin', '');
   const id = /^\/terms\/([^/]+)/.exec(path)?.[1];
   if (path === '/content-model') return Response.json({ data: model });
+  // As the API answers an editor.
+  if (path === '/languages') return Response.json({ title: 'forbidden' }, { status: 403 });
   if (path === '/site') return Response.json({ data: { languages: [{ code: 'en' }, { code: 'he' }] } });
   if (path === '/terms' && method === 'GET') {
     const [taxonomy, lang] = [url.searchParams.get('taxonomy'), url.searchParams.get('lang')];
@@ -105,7 +109,7 @@ afterEach(async () => {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
 
-async function open(url: string, who: Profile = profileFor('editor')) {
+async function open(url: string, who: Profile = profileFor('editor'), contentLanguage?: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData(sessionQuery.queryKey, who);
   const { component, validateSearch } = TermsRoute.options;
@@ -123,7 +127,9 @@ async function open(url: string, who: Profile = profileFor('editor')) {
     mounted.render(
       <QueryClientProvider client={queryClient}>
         <SlotContext.Provider value={{ action }}>
-          <RouterProvider router={router} />
+          <ContentLanguage.Provider value={contentLanguage}>
+            <RouterProvider router={router} />
+          </ContentLanguage.Provider>
         </SlotContext.Provider>
       </QueryClientProvider>,
     ),
@@ -212,6 +218,31 @@ test('an editor creates a topic under another one, and the list shows the tree',
   await click('[role="dialog"] button', 'Create');
   expect(lastWrite()).toMatchObject({ request: 'POST /terms', body: { taxonomy: 'topic', lang: 'en', slug: 'policy', name: 'Policy', parent_id: 'climate' } });
   expect(rows()).toEqual(['Climate', '— Policy', 'Energy']);
+});
+
+test('the first term of a taxonomy starts in the language of the top bar, with the languages of the site to choose from', async () => {
+  terms = [];
+  await open('/terms?taxonomy=topic', profileFor('editor'), 'he');
+  await click('button', 'New topic');
+  expect(field('Language').querySelector('input')?.value).toBe('he');
+  expect(all('[role="dialog"] datalist option').map((o) => o.getAttribute('value'))).toEqual(['en', 'he']);
+  expect(hasParentField()).toBe(true);
+  await fill('Name', 'Climate');
+  await click('[role="dialog"] button', 'Create');
+  expect(lastWrite()).toMatchObject({ request: 'POST /terms', body: { taxonomy: 'topic', lang: 'he', name: 'Climate' } });
+});
+
+test('focus stays on a moved row while a message shows', async () => {
+  await open('/terms?taxonomy=topic&lang=en');
+  const messages = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => messages.render(<Toasts />));
+  await act(async () => showToast('Saved “Climate”.'));
+  expect(document.querySelector('.ui-toast')).not.toBeNull();
+  named('button', 'Move Climate down').focus();
+  await click('button', 'Move Climate down');
+  // The row reached the end, so its other button takes the focus.
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Move Climate up');
+  await act(async () => messages.unmount());
 });
 
 test('an editor renames, reorders, translates, merges and deletes topics', async () => {

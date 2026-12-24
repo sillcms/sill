@@ -261,17 +261,25 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-4);
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--r-full);
+  min-height: 24px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 12px;
   background: var(--draft-bg);
   color: var(--draft-fg);
   font-size: var(--text-xs);
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
+/* 24 px to press, without making the chip larger. */
 .ui-chip button {
   display: flex;
+  flex: none;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px 0 4px;
+  margin: -3px -8px -3px -4px;
 }
 
 /* Filter pill: dashed while empty, solid on the muted fill once it holds a value. */
@@ -1045,6 +1053,65 @@ textarea.ui-inp {
 }
 
 /* Tabs and segmented */
+@property --fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes ui-fade-start {
+  to {
+    --fade-start: var(--sp-32);
+  }
+}
+
+@keyframes ui-fade-end {
+  from {
+    --fade-end: var(--sp-32);
+  }
+}
+
+/* An edge fades while more tabs are beyond it. The scroll timeline is inactive in a row
+   that fits, so nothing fades there. Base UI measures a tab's place from the nearest
+   positioned element, which has to be the row, and keeps a focused tab out of the fades
+   by the scroll padding. The timeline ignores the 1s, but without a time the build's
+   minifier writes 0s, and the first tab is always faded (#925). */
+.ui-tabs,
+.ui-ptabs {
+  position: relative;
+  scroll-padding-inline: var(--sp-32);
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+}
+
+/* Without a scroll timeline the animations would run once and leave the first tab faded. */
+@supports (animation-timeline: scroll()) {
+  .ui-tabs,
+  .ui-ptabs {
+    animation:
+      ui-fade-start 1s linear both,
+      ui-fade-end 1s linear both;
+    animation-timeline: scroll(self inline);
+    animation-range:
+      0 var(--sp-32),
+      calc(100% - var(--sp-32)) 100%;
+  }
+}
+
+/* Inside the tab, because the row clips what is outside it. */
+.ui-tab:focus-visible,
+.ui-ptab:focus-visible {
+  outline-offset: -3px;
+}
+
 .ui-tabs {
   display: flex;
   gap: var(--sp-2);

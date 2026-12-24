@@ -169,40 +169,54 @@ export const languages = async () => (await get<{ data: Language[] }>("/language
 export const contentModel = async () => (await get<{ data: ContentModel }>("/content-model")).data;
 
 type EntriesPage = { data: Entry[]; next_cursor: string | null; counts: Record<string, number> };
+type ListPosition = { limit: number; page?: number; cursor?: string | null };
 
-const entriesPageRaw = async (lang: string, type: string, limit: number, cursor?: string, resolveMedia = false) =>
+const positionQuery = ({ limit, page, cursor }: ListPosition) => `limit=${limit}${page ? `&page=${page}` : ""}${cursor ? `&cursor=${esc(cursor)}` : ""}`;
+
+// Only a numbered page uses the counts; reading a whole list leaves them out.
+const entriesPageRaw = async (lang: string, type: string, position: ListPosition, resolveMedia = false) =>
   await get<EntriesPage>(
-    `/entries?lang=${esc(lang)}&type=${esc(type)}&limit=${limit}${cursor ? `&cursor=${esc(cursor)}` : ""}${resolveMedia ? "&resolve_media=true" : ""}`,
+    `/entries?lang=${esc(lang)}&type=${esc(type)}&${positionQuery(position)}${position.page ? "" : "&counts=false"}${resolveMedia ? "&resolve_media=true" : ""}`,
   );
 
-// The public API is keyset-paged. The site's numbered pages keep their offsets
-// by reading forward only as far as the page they render, and a page past the
-// end stops at the first answer, which has the count of the whole list.
-async function readRows<Page extends EntriesPage, Gone extends null = never>(
-  read: (limit: number, cursor?: string) => Promise<Page | Gone>,
+// How far into a list the API numbers pages: MaxPagedEntries in
+// api/internal/publicapi/routes.go.
+const maxPagedEntries = 100_000;
+
+// One numbered page of a list, with one request. Only a page further into a
+// list than the API numbers them reads on with the cursor from the last
+// numbered one.
+async function readPage<Page extends EntriesPage, Gone extends null = never>(
+  read: (position: ListPosition) => Promise<Page | Gone>,
   total: (first: Page) => number | undefined,
   limit: number,
-  offset: number,
+  page: number,
 ): Promise<{ first: Page; rows: Entry[] } | Gone> {
-  const needed = offset + limit;
-  const first = await read(Math.min(100, needed));
+  const numbered = Math.min(page, Math.floor(maxPagedEntries / limit));
+  const first = await read({ limit, page: numbered });
   if (first === null) return first;
+  const skipped = (page - numbered) * limit;
   const rows = [...first.data];
-  let cursor = offset > 0 && offset >= (total(first) ?? 0) ? null : first.next_cursor;
-  while (cursor && rows.length < needed) {
-    const page = await read(Math.min(100, needed - rows.length), cursor);
-    if (page === null) return page;
-    rows.push(...page.data);
-    cursor = page.next_cursor;
+  let cursor = (page - 1) * limit < (total(first) ?? 0) ? first.next_cursor : null;
+  while (cursor && rows.length < skipped + limit) {
+    const next = await read({ limit: Math.min(100, skipped + limit - rows.length), cursor });
+    if (next === null) return next;
+    rows.push(...next.data);
+    cursor = next.next_cursor;
   }
-  return { first, rows: rows.slice(offset, needed) };
+  return { first, rows: rows.slice(skipped, skipped + limit) };
 }
 
-const readEntries = (lang: string, type: string, limit: number, offset: number, resolveMedia = false) =>
-  readRows<EntriesPage>((size, cursor) => entriesPageRaw(lang, type, size, cursor, resolveMedia), (first) => first.counts[lang], limit, offset);
-
-const allEntries = async (lang: string, type: string, resolveMedia: boolean) =>
-  (await readEntries(lang, type, Number.POSITIVE_INFINITY, 0, resolveMedia)).rows;
+async function allEntries(lang: string, type: string, resolveMedia: boolean): Promise<Entry[]> {
+  const rows: Entry[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: EntriesPage = await entriesPageRaw(lang, type, { limit: 100, cursor }, resolveMedia);
+    rows.push(...page.data);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return rows;
+}
 
 const newestFirst = (a: Entry, b: Entry) => (b.published_at ?? "").localeCompare(a.published_at ?? "") || b.id.localeCompare(a.id);
 
@@ -217,8 +231,8 @@ export const entries = async (lang = "", type = "", { resolveMedia = false } = {
 };
 
 // One numbered page of published entries plus the published count per language.
-export const entriesPage = async (lang: string, type: string, limit: number, offset: number) => {
-  const { first, rows } = await readEntries(lang, type, limit, offset);
+export const entriesPage = async (lang: string, type: string, limit: number, page: number) => {
+  const { first, rows } = await readPage<EntriesPage>((position) => entriesPageRaw(lang, type, position), (answer) => answer.counts[lang], limit, page);
   return { data: rows, counts: first.counts };
 };
 
@@ -279,13 +293,11 @@ export async function terms(): Promise<Term[]> {
 
 type TermArchivePage = EntriesPage & { term: Term; translations: TermTranslation[] };
 
-const termArchivePage = async (taxonomy: Taxonomy, lang: string, slug: string, limit: number, cursor?: string) =>
-  await getOptional<TermArchivePage>(
-    `/terms/${esc(taxonomy)}/${esc(lang)}/${esc(slug)}/entries?limit=${limit}${cursor ? `&cursor=${esc(cursor)}` : ""}`,
-  );
+const termArchivePage = async (taxonomy: Taxonomy, lang: string, slug: string, position: ListPosition) =>
+  await getOptional<TermArchivePage>(`/terms/${esc(taxonomy)}/${esc(lang)}/${esc(slug)}/entries?${positionQuery(position)}`);
 
-export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string, limit: number, offset: number): Promise<TermArchive | null> {
-  const list = await readRows<TermArchivePage, null>((size, cursor) => termArchivePage(taxonomy, lang, slug, size, cursor), (first) => first.term.count, limit, offset);
+export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string, limit: number, page: number): Promise<TermArchive | null> {
+  const list = await readPage<TermArchivePage, null>((position) => termArchivePage(taxonomy, lang, slug, position), (first) => first.term.count, limit, page);
   return list && { term: list.first.term, entries: list.rows, translations: list.first.translations };
 }
 

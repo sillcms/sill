@@ -6433,6 +6433,72 @@
         }
       }
     },
+    "/api/v1/admin/cache/stats": {
+      "get": {
+        "operationId": "getCacheStats",
+        "summary": "Page cache hit rate, this period against the one before",
+        "description": "Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read.",
+        "tags": [
+          "meta"
+        ],
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "description": "Length of each period in hours, 1 to 336. 24 when neither parameter is sent.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 336
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Length of each period in days, 1 to 14.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 14
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CacheStats"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/cache/clear": {
       "post": {
         "operationId": "clearCache",
@@ -7140,11 +7206,19 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "home_redirects"
                   ],
                   "properties": {
                     "data": {
                       "$ref": "#/components/schemas/SiteSettings"
+                    },
+                    "home_redirects": {
+                      "type": "array",
+                      "description": "Redirects a person manages that win over a homepage the settings choose, also while that homepage is not published yet. Empty for a caller without redirects:manage. source_path is the redirect's source, which can be a pattern.",
+                      "items": {
+                        "$ref": "#/components/schemas/HomeRedirect"
+                      }
                     }
                   }
                 }
@@ -20051,6 +20125,21 @@
           "updated_at"
         ]
       },
+      "HomeRedirect": {
+        "type": "object",
+        "required": [
+          "lang",
+          "source_path"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "source_path": {
+            "type": "string"
+          }
+        }
+      },
       "RedirectSaved": {
         "type": "object",
         "required": [
@@ -23824,6 +23913,59 @@
           "email": {
             "type": "string",
             "format": "email"
+          }
+        }
+      },
+      "CacheStats": {
+        "type": "object",
+        "required": [
+          "hours",
+          "current",
+          "previous",
+          "page_cache"
+        ],
+        "properties": {
+          "hours": {
+            "type": "integer",
+            "description": "Length of each period in hours"
+          },
+          "current": {
+            "$ref": "#/components/schemas/CacheHitPeriod"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/CacheHitPeriod"
+          },
+          "page_cache": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "static"
+            ],
+            "description": "`off` with PAGE_CACHE=off. `static` in static mode, where built files answer visitors instead of the page cache."
+          }
+        }
+      },
+      "CacheHitPeriod": {
+        "type": "object",
+        "required": [
+          "hits",
+          "misses",
+          "hit_rate"
+        ],
+        "properties": {
+          "hits": {
+            "type": "integer"
+          },
+          "misses": {
+            "type": "integer"
+          },
+          "hit_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Hits divided by hits and misses, 0 to 1, or null when there were none"
           }
         }
       },

@@ -6,6 +6,7 @@ import { can } from '../../capabilities';
 import { publishingAccess } from '../../deploys';
 import { formatDateTime } from '../../format';
 import {
+  cacheStatsQuery,
   cappedCount,
   dismissSetupChecklist,
   durationText,
@@ -19,6 +20,7 @@ import {
   publishingSummaryQuery,
   scheduledTime,
   setupChecklistQuery,
+  type CacheStats,
   type DeployLiveState,
   type DeployRun,
   type MyAssignments,
@@ -433,31 +435,82 @@ function MetricsCard() {
   const total = query.data.total;
   const empty = total.current === 0 && total.previous === 0;
   return (
-    <Card title="Metrics" description="Posts published, 7 days against the 7 before.">
-      {empty ? (
-        <p className="hm-empty">No posts were published in the last 7 days.</p>
-      ) : (
-        <>
-          <div className="hm-metric-main">
-            <span className="hm-big ui-num">{total.current}</span>
-            <span className="hm-meta">{total.previous} in the previous 7 days</span>
-          </div>
-          {query.data.languages.length > 0 && (
-            <dl className="pg-dl">
-              {query.data.languages.map((row) => (
-                <div className="pg-dl-row" key={row.lang}>
-                  <dt>{row.lang}</dt>
-                  <dd className="ui-num">
-                    {row.current} now · {row.previous} before
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </>
-      )}
+    <Card title="Metrics" description="The last 7 days against the 7 before.">
+      <section className="hm-section hm-metric" aria-label="Posts published">
+        <h3>Posts published</h3>
+        {empty ? (
+          <p className="hm-empty">No posts were published in the last 7 days.</p>
+        ) : (
+          <>
+            <div className="hm-metric-main">
+              <span className="hm-big ui-num">{total.current}</span>
+              <span className="hm-meta">{total.previous} in the previous 7 days</span>
+            </div>
+            {query.data.languages.length > 0 && (
+              <dl className="pg-dl">
+                {query.data.languages.map((row) => (
+                  <div className="pg-dl-row" key={row.lang}>
+                    <dt>{row.lang}</dt>
+                    <dd className="ui-num">
+                      {row.current} now · {row.previous} before
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </>
+        )}
+      </section>
+      <CacheHitRate />
     </Card>
   );
+}
+
+function CacheHitRate() {
+  const query = useQuery(cacheStatsQuery);
+  if (query.isError) {
+    if (isForbidden(query.error)) return null;
+    return <LoadError what="the page cache hit rate" onRetry={() => void query.refetch()} />;
+  }
+  return (
+    <section className="hm-section hm-metric" aria-label="Page cache hit rate">
+      <h3>Page cache hit rate</h3>
+      {query.data ? (
+        <CacheHitRateValue stats={query.data} />
+      ) : (
+        <>
+          <span className="ui-sr">Loading the page cache hit rate</span>
+          <span className="pg-skel" aria-hidden />
+        </>
+      )}
+    </section>
+  );
+}
+
+function CacheHitRateValue({ stats }: { stats: CacheStats }) {
+  const now = stats.current.hit_rate;
+  const before = stats.previous.hit_rate;
+  if (stats.page_cache === 'off') return <p className="hm-empty">The page cache is turned off on the server.</p>;
+  if (stats.page_cache === 'static' && now === null) {
+    return <p className="hm-empty">Visitors get the pages of the last build, so this site does not use the page cache.</p>;
+  }
+  return (
+    <>
+      {now === null ? (
+        <p className="hm-empty">No page requests reached Sill in the last 7 days. New ones show up here within a minute or two.</p>
+      ) : (
+        <div className="hm-metric-main">
+          <span className="hm-big ui-num">{percent(now)}</span>
+          <span className="hm-meta">{before === null ? 'No page requests' : percent(before)} in the previous 7 days</span>
+        </div>
+      )}
+      <p className="hm-meta">With a CDN in front of the site, pages the CDN answers itself never reach Sill and are not counted.</p>
+    </>
+  );
+}
+
+function percent(rate: number): string {
+  return `${Math.round(rate * 100)}%`;
 }
 
 const healthLabels = {

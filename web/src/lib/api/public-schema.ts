@@ -636,6 +636,8 @@ export interface components {
         LimitQuery: number;
         /** @description Opaque cursor from the previous response's next_cursor field */
         CursorQuery: string;
+        /** @description Number of the page of limit entries to return, instead of cursor. It holds the same entries as following next_cursor that far. page times limit may be at most 100000; read further with next_cursor. A page past the end has empty data and is sent with Cache-Control: no-store. */
+        PageQuery: number;
         LangPath: string;
         SlugPath: string;
         TaxonomyPath: string;
@@ -656,6 +658,10 @@ export interface operations {
                 limit?: components["parameters"]["LimitQuery"];
                 /** @description Opaque cursor from the previous response's next_cursor field */
                 cursor?: components["parameters"]["CursorQuery"];
+                /** @description Number of the page of limit entries to return, instead of cursor. It holds the same entries as following next_cursor that far. page times limit may be at most 100000; read further with next_cursor. A page past the end has empty data and is sent with Cache-Control: no-store. */
+                page?: components["parameters"]["PageQuery"];
+                /** @description When false, counts is an empty object and the entries are not counted. Set it when reading a list with cursor. */
+                counts?: boolean;
                 /** @description When true, body image blocks get the media library's alt text, caption, blurhash and dominant colour, as on the single-entry route. The static export sets it; other list readers leave it off and skip the media query. */
                 resolve_media?: boolean;
             };
@@ -913,6 +919,8 @@ export interface operations {
                 limit?: components["parameters"]["LimitQuery"];
                 /** @description Opaque cursor from the previous response's next_cursor field */
                 cursor?: components["parameters"]["CursorQuery"];
+                /** @description Number of the page of limit entries to return, instead of cursor. It holds the same entries as following next_cursor that far. page times limit may be at most 100000; read further with next_cursor. A page past the end has empty data and is sent with Cache-Control: no-store. */
+                page?: components["parameters"]["PageQuery"];
             };
             header?: never;
             path: {

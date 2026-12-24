@@ -67,9 +67,10 @@ func CollectPublicEntries(rows pgx.Rows, err error) ([]Entry, error) {
 
 // ListPublishedKeyset returns one page of published entries in one language,
 // newest first, and whether another page follows it. Empty typ includes every
-// declared type; a nil cursor starts at the newest entry. With fb, the page also
-// holds the default language's entries that lang lacks.
-func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit int, cursor *PublishedCursor, fb Fallback) ([]Entry, bool, error) {
+// declared type; a nil cursor starts at the newest entry, and offset skips that
+// many entries from the start. With fb, the page also holds the default
+// language's entries that lang lacks.
+func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit, offset int, cursor *PublishedCursor, fb Fallback) ([]Entry, bool, error) {
 	if typ != "" {
 		if _, ok := s.model.Type(typ); !ok {
 			return []Entry{}, false, nil
@@ -87,16 +88,20 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
-	langFilter, args := `lang = $1`, []any{lang, typ, publishedAt, id, limit + 1, s.model.TypeKeys()}
+	langFilter, args := `lang = $1`, []any{lang, typ, publishedAt, id, limit + 1, s.model.TypeKeys(), offset}
 	if fb.appliesTo(lang) {
-		langFilter = `(lang = $1 OR (lang = $7 AND type = ANY($8::text[]) AND ` + untranslatedIn + `))`
+		langFilter = `(lang = $1 OR (lang = $8 AND type = ANY($9::text[]) AND ` + untranslatedIn + `))`
 		args = append(args, fb.Lang, fb.Types)
 	}
+	// PostgreSQL computes the selected columns of rows it skips too, share image
+	// lookup included, so the skipping is done on ids alone.
 	entries, err := CollectPublicEntries(s.pool.Query(ctx, `SELECT `+PublicEntryCols+` FROM entries
-		WHERE status = 'published' AND `+langFilter+` AND (type = $2 OR ($2 = '' AND type = ANY($6::text[])))
-		AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
-		ORDER BY published_at DESC, id DESC
-		LIMIT $5`, args...))
+		WHERE id = ANY(ARRAY(SELECT id FROM entries
+			WHERE status = 'published' AND `+langFilter+` AND (type = $2 OR ($2 = '' AND type = ANY($6::text[])))
+			AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
+			ORDER BY published_at DESC, id DESC
+			LIMIT $5 OFFSET $7))
+		ORDER BY published_at DESC, id DESC`, args...))
 	if err != nil {
 		return nil, false, err
 	}

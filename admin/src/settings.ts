@@ -6,6 +6,7 @@ import { api } from './api';
 
 export type SiteSettings = components['schemas']['SiteSettings'];
 export type SiteSettingsInput = components['schemas']['SiteSettingsInput'];
+export type HomeRedirect = components['schemas']['HomeRedirect'];
 type SeoTypeTemplates = components['schemas']['SeoTypeTemplates'];
 
 export const settingsQuery = queryOptions({
@@ -18,7 +19,15 @@ export const settingsQuery = queryOptions({
 });
 
 export function saveSettings(input: SiteSettingsInput) {
-  return api<{ data: SiteSettings }>('/settings', { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
+  return api<{ data: SiteSettings; home_redirects: HomeRedirect[] }>('/settings', { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function settingsSavedMessage(homeRedirects: readonly HomeRedirect[]): string {
+  const sources = [...new Set(homeRedirects.map((r) => r.source_path))];
+  if (sources.length === 0) return 'Settings saved.';
+  return sources.length === 1
+    ? `Settings saved. Visitors don’t see the homepage you chose, because the redirect from ${sources[0]} comes first. Change or delete it under Redirects.`
+    : `Settings saved. Visitors don’t see the homepages you chose, because the redirects from ${sources.join(', ')} come first. Change or delete them under Redirects.`;
 }
 
 const uuidOrEmpty = z.string().uuid('Choose an entry from the list.').or(z.literal(''));

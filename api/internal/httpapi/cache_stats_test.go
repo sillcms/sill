@@ -1,0 +1,116 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/httpapi"
+	"gocms/api/internal/settings"
+	"gocms/api/internal/sitecache"
+	"gocms/api/internal/testdb"
+)
+
+func addHits(t *testing.T, pool *pgxpool.Pool, daysAgo, hits, misses int) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO cache_hit_hours (hour, instance_id, lane, hits, misses, stale, bypass)
+		VALUES (date_trunc('hour', now(), 'UTC') - make_interval(days => $1), $2, 'pages', $3, $4, 0, 0)`,
+		daysAgo, uuid.New(), hits, misses); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCacheStatsAfterAMissAndAHit(t *testing.T) {
+	pool := testdb.Open(t)
+	hits := sitecache.NewHitCounter(pool)
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) { d.CacheHits = hits })
+	renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("X-Cache-Tags", "site")
+	}))
+	t.Cleanup(renderer.Close)
+	site, err := sitecache.NewApp(sitecache.Config{
+		Origin: renderer.URL, Cache: sitecache.NewMemoryStore(1 << 20), Timeout: time.Second, Hits: hits,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if status, _ := request(t, site, http.MethodGet, "/about/", "", ""); status != http.StatusOK {
+			t.Fatalf("GET /about/ = %d", status)
+		}
+	}
+	if err := hits.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const none = `{"hits":0,"misses":0,"hit_rate":null}`
+	want := `{"data":{"hours":24,"current":{"hits":1,"misses":1,"hit_rate":0.5},"previous":` + none + `,"page_cache":"on"}}`
+	for _, query := range []string{"", "?hours=24", "?days=1"} {
+		if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/cache/stats"+query, adminToken, ""); status != http.StatusOK || string(raw) != want {
+			t.Errorf("GET /cache/stats%s = %d %s, want 200 %s", query, status, raw, want)
+		}
+	}
+}
+
+func TestCacheStatsComparesTheWeekBefore(t *testing.T) {
+	app, pool := newApp(t)
+	addHits(t, pool, 0, 90, 10)
+	addHits(t, pool, 9, 1, 3)
+	want := `{"data":{"hours":168,"current":{"hits":90,"misses":10,"hit_rate":0.9},"previous":{"hits":1,"misses":3,"hit_rate":0.25},"page_cache":"on"}}`
+	if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/cache/stats?days=7", adminToken, ""); status != http.StatusOK || string(raw) != want {
+		t.Errorf("GET /cache/stats?days=7 = %d %s, want 200 %s", status, raw, want)
+	}
+	for _, query := range []string{"hours=0", "hours=337", "hours=day", "days=0", "days=15", "days=7&hours=24"} {
+		if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/cache/stats?"+query, adminToken, ""); status != http.StatusUnprocessableEntity {
+			t.Errorf("?%s = %d %s, want 422", query, status, raw)
+		}
+	}
+}
+
+func TestCacheStatsSaysWhenThePageCacheIsNotUsed(t *testing.T) {
+	pool := testdb.Open(t)
+	for _, tc := range []struct {
+		want   string
+		static bool
+		off    bool
+	}{{"on", false, false}, {"off", false, true}, {"static", true, false}, {"static", true, true}} {
+		app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+			d.CacheOff = tc.off
+			if tc.static {
+				d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
+				d.Settings.StaticBuilds = true
+				d.Settings.DefaultRenderMode = settings.RenderStatic
+			}
+		})
+		_, raw := request(t, app, http.MethodGet, "/api/v1/admin/cache/stats", adminToken, "")
+		var body struct {
+			Data struct {
+				PageCache string `json:"page_cache"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("%v: %s", err, raw)
+		}
+		if body.Data.PageCache != tc.want {
+			t.Errorf("static %v, off %v: page_cache = %q, want %q", tc.static, tc.off, body.Data.PageCache, tc.want)
+		}
+	}
+}
+
+func TestCacheStatsNeedsEntriesRead(t *testing.T) {
+	app, pool := newApp(t)
+	token, _, err := auth.NewStore(pool).IssueToken(t.Context(), testdb.User(t, pool, "administrator"), auth.Credential{},
+		auth.NewToken{Name: "media", Scopes: []string{string(auth.CapMediaUpload)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/cache/stats?hours=24", token, ""); status != http.StatusForbidden {
+		t.Errorf("media-only token = %d %s, want 403", status, raw)
+	}
+}

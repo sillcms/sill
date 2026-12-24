@@ -20,7 +20,6 @@ const router = createRouter({
   routeTree,
   context: { queryClient },
   defaultErrorComponent: RouteError,
-  defaultViewTransition: true,
 });
 
 declare module '@tanstack/react-router' {

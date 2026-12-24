@@ -282,6 +282,11 @@ func main() {
 		slog.Warn("signed bot flush", "event", "botauth.seen_flush_failed", "err", err)
 	})
 
+	cacheHits := sitecache.NewHitCounter(pool)
+	stopCacheHits := cacheHits.Start(time.Minute, func(err error) {
+		slog.Warn("cache hit count flush", "event", "cache.hit_flush_failed", "err", err)
+	})
+
 	var publicSettings sitesettings.PublicSource = settingsStore
 	// The front door reads maintenance mode and robots.txt from this cache on
 	// every request, so it exists even when the page cache is off.
@@ -359,6 +364,7 @@ func main() {
 		LogRequests:    cfg.LogRequests,
 		ReadyCheck:     pool.Ping,
 		MeterProvider:  logging.MeterProvider(),
+		Hits:           cacheHits,
 		BotAuthKey:     signingKey,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
@@ -463,6 +469,7 @@ func main() {
 		Analytics:          analyticsStore,
 		ReadinessLocal:     cfg.Environment != "production",
 		SignedBots:         signedBots,
+		CacheHits:          cacheHits,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
@@ -498,7 +505,7 @@ func main() {
 			adminEventsHub.Close()
 			return nil
 		}
-		stopThenForget(shutdown, stopHeartbeat, closeAdminEvents, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop, stopSignedBots)
+		stopThenForget(shutdown, stopHeartbeat, closeAdminEvents, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop, stopSignedBots, stopCacheHits)
 	}()
 
 	go func() {

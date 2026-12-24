@@ -253,6 +253,11 @@
   box-sizing: border-box;
 }
 
+/* Keeps the pills off the border once they take several lines; one line stays 36 px. */
+.ed-fgrid dd:has(.ui-chip) {
+  padding-block: 5px;
+}
+
 .ed-fgrid dd:focus-within {
   border-color: var(--line3);
 }
@@ -1542,7 +1547,7 @@ button.ed-seo-check:focus-visible {
   }
 
   .shell-page:has(.ed-side[data-sheet]) {
-    view-transition-name: none;
+    isolation: auto;
   }
 
   .ed-side[data-sheet] .ui-ptabs {
@@ -1585,7 +1590,8 @@ button.ed-seo-check:focus-visible {
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 10;
+    /* Over the text toolbar's 20, under a sheet's 30. */
+    z-index: 25;
     padding: 10px 12px 22px;
     border-top: 1px solid var(--line);
     background: var(--bg);

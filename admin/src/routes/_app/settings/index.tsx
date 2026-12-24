@@ -13,6 +13,7 @@ import { mediaDetailQuery } from '../../../media';
 import { type AdminSite, siteQuery } from '../../../nav';
 import {
   saveSettings,
+  settingsSavedMessage,
   SettingsFormSchema,
   type SettingsFormValues,
   settingsFormValues,
@@ -103,13 +104,13 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
   const save = useMutation({
     mutationFn: (values: SettingsFormValues) => saveSettings(settingsInput(values, readUpdatedAt)),
     meta: { errorToast: false },
-    onSuccess: (saved) => {
+    onSuccess: ({ data: saved, home_redirects }) => {
       queryClient.setQueryData(settingsQuery.queryKey, saved);
       void queryClient.invalidateQueries({ queryKey: siteQuery.queryKey });
       setReadUpdatedAt(saved.updated_at);
       setConflict(false);
       reset(settingsFormValues(saved, codes));
-      showToast('Settings saved.');
+      showToast(settingsSavedMessage(section === 'general' ? home_redirects : []));
     },
     onError: (err) => {
       if (err instanceof ApiError && err.status === 409) {

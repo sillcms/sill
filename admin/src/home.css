@@ -205,6 +205,16 @@
   flex-wrap: wrap;
 }
 
+.hm-metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.hm-metric > :is(h3, p) {
+  margin: 0;
+}
+
 .hm-health li {
   align-items: center;
   padding-block-end: var(--sp-8);

@@ -122,6 +122,15 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 			return err
 		}
 		rows.Close()
+		if len(published) > 0 {
+			dropped, err := redirects.DropHomeRedirectsTx(ctx, tx, content.DeclaredModel())
+			if err != nil {
+				return err
+			}
+			if dropped {
+				tags = append(tags, "redirects")
+			}
+		}
 		// Publishing ends any review round, as content's publish paths do.
 		if err := content.EndReviewsTx(ctx, tx, ids); err != nil {
 			return err

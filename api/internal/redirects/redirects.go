@@ -499,7 +499,9 @@ func EntryPathReservedForModel(e EntryRef, langs []Language, m *model.Model) boo
 // It only changes redirects earlier moves of the same entry created, unless
 // manageRedirects is set; a redirect anyone else owns at the new path fails the
 // move with a ValidationError. The redirect stays under the URL prefix of the
-// entry's language while that language is switched off.
+// entry's language while that language is switched off. A move into another
+// language that is switched off records none and leaves those that lead to the
+// old address as they are: visitors can't open the new one.
 func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, before, after EntryRef, manageRedirects bool) error {
 	return RecordEntryMoveForModelTx(ctx, tx, entryID, before, after, manageRedirects, declaredPathModel())
 }
@@ -547,6 +549,15 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 		// The page now lives at `to`: a redirect away from it would loop (a -> b, then b -> a).
 		if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to); err != nil {
 			return err
+		}
+	}
+	if before.Lang != after.Lang {
+		active, err := ActiveLanguages(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if homePath(after.Lang, active) == "" {
+			return nil
 		}
 	}
 	// Collapse chains: anything that pointed at the old path now points at the new one.

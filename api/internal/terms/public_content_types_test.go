@@ -48,7 +48,7 @@ func TestPublicTermArchivePagesOnlyEntriesWithPages(t *testing.T) {
 		insert("talk", fmt.Sprintf("pageless-talk-%02d", i), start.Add(time.Duration(i+1)*time.Hour))
 	}
 
-	entries, more, err := store.ListEntriesKeyset(t.Context(), term.ID, 10, nil)
+	entries, more, err := store.ListEntriesKeyset(t.Context(), term.ID, 10, 0, nil)
 	if err != nil {
 		t.Fatalf("ListEntriesKeyset: %v", err)
 	}

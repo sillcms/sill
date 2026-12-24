@@ -31,7 +31,7 @@ import {
   Users,
   UserRound,
 } from 'lucide-react';
-import { createContext, lazy, type ReactNode, Suspense, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, lazy, type ReactNode, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminEvents, useAdminEventsLive } from '../admin-events';
 import { logout, type Profile } from '../api';
@@ -143,6 +143,26 @@ export function PageAction({ children }: { children: ReactNode }) {
   return <PageSlot name="action">{children}</PageSlot>;
 }
 
+// Fades a new screen in when the path changes; a filter, tab or page of the
+// same screen changes only the search and gets no fade. It fades the page
+// itself: a view transition shows a picture of the page while it runs, and
+// every click until it ends is lost.
+function useScreenFade() {
+  const page = useRef<HTMLElement>(null);
+  // The path on screen, not the one asked for, which changes before its loader is done.
+  const path = useRouterState({ select: (s) => s.matches.at(-1)?.pathname });
+  const shown = useRef(path);
+  useLayoutEffect(() => {
+    if (shown.current === path) return;
+    shown.current = path;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // A screen with a section menu of its own keeps that menu still.
+    const body = page.current?.querySelector('[data-screen-body]') ?? page.current;
+    body?.animate({ opacity: [0, 1] }, { duration: 200, easing: 'ease-out' });
+  }, [path]);
+  return page;
+}
+
 export function Shell({ user, children }: { user: Profile; children: ReactNode }) {
   useAdminEvents();
   const [sidebar, setSidebar] = useStoredState('sill.sidebar', 'full');
@@ -157,6 +177,7 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
   const counts = useQuery({ ...countsQuery(requestedLang), enabled: !site.isPending });
   const lang = shellLanguage(storedLang, site.data, counts.data?.lang);
   const location = useRouterState({ select: (s) => s.location });
+  const page = useScreenFade();
   const model = useQuery(contentModelQuery);
   const groups = navGroups(user, counts.data, model.data);
   const entryId = entryIdFromPath(location.pathname);
@@ -224,7 +245,7 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
               </div>
               <RouteProgress />
             </header>
-            <main className="shell-page">{children}</main>
+            <main ref={page} className="shell-page">{children}</main>
           </div>
         </div>
       </ContentLanguage.Provider>
