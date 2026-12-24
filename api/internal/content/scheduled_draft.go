@@ -31,6 +31,9 @@ func (s *Store) ScheduleDraft(ctx context.Context, id uuid.UUID, publishAt time.
 		if err := requireApprovalTx(ctx, tx, id); err != nil {
 			return Entry{}, err
 		}
+		if err := s.checkReservedPathTx(ctx, tx, before, d.in); err != nil {
+			return Entry{}, err
+		}
 		version := before.Version + 1
 		userID := u.ID
 		scheduledBy := &userID
@@ -86,6 +89,9 @@ func (s *Store) CancelScheduledDraft(ctx context.Context, id uuid.UUID, u *auth.
 func (s *Store) inScheduleTx(ctx context.Context, id uuid.UUID, u *auth.User,
 	fn func(pgx.Tx, Entry, draft) (Entry, error)) (Entry, error) {
 	e, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
@@ -170,6 +176,9 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 			return markNeedsReview("the user who scheduled the change can no longer publish this entry")
 		}
 		_, err = s.writeLockedTx(ctx, tx, before, scheduler, false, nil, scheduler.Has(auth.CapRedirectsManage), func(tx pgx.Tx) (Entry, error) {
+			if err := s.checkReservedPathTx(ctx, tx, before, d.in); err != nil {
+				return Entry{}, err
+			}
 			base := before.draftBase(d.in, scheduler)
 			base.unattended = true
 			if err := s.resolveFieldsTx(ctx, tx, &d.in, base); err != nil {

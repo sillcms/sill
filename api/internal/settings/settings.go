@@ -31,6 +31,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/model"
+	"gocms/api/internal/redirects"
 )
 
 // ValidationError is safe to show to API callers.
@@ -86,6 +87,9 @@ type Settings struct {
 	AgentSettingsUnreadable bool            `json:"agent_settings_unreadable,omitempty"`
 	AIPolicyDefault         AIPolicyDefault `json:"ai_policy_default"`
 	UpdatedAt               *time.Time      `json:"updated_at,omitempty"`
+	// HomeRedirects, set by Put only, names the redirects a person manages that
+	// hide a chosen homepage.
+	HomeRedirects []redirects.HomeRedirect `json:"-"`
 }
 
 // LanguageFallback says, per content type, what a language shows for an entry
@@ -539,7 +543,8 @@ func nullable(s string) *string {
 // Put replaces all settings and records the site-wide publish tag in the same
 // transaction: the site name and verification tags appear on every page, so
 // every page is republished. A change of the effective render mode is logged
-// with the actor who made it.
+// with the actor who made it. A redirect that an entry or term move left at the
+// root of a language whose chosen homepage is published is removed.
 func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
@@ -549,6 +554,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 	}
 	var modeBefore string
 	after, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
+		if err := redirects.LockHomepagesTx(ctx, tx); err != nil {
+			return Settings{}, err
+		}
 		var err error
 		if modeBefore, err = s.lockedRenderMode(ctx, tx); err != nil {
 			return Settings{}, err
@@ -617,8 +625,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				return Settings{}, mapErr(err, "languages."+lang+".home_entry_id")
 			}
 		}
+		if _, err := redirects.DropHomeRedirectsTx(ctx, tx, s.model); err != nil {
+			return Settings{}, err
+		}
 		after, err := get(ctx, tx)
 		if err != nil {
+			return Settings{}, err
+		}
+		if after.HomeRedirects, err = redirects.HomeRedirectsTx(ctx, tx); err != nil {
 			return Settings{}, err
 		}
 		change := deploy.ChangeFor(ctx, "Updated site settings")

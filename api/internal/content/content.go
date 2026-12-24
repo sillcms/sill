@@ -1108,6 +1108,14 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 			return writeResult{}, fmt.Errorf("record entry redirect: %w", err)
 		}
 	}
+	redirectsChanged := entryMoved
+	if e.Status == "published" {
+		dropped, err := redirects.DropHomeRedirectsTx(ctx, tx, s.model)
+		if err != nil {
+			return writeResult{}, fmt.Errorf("remove redirects at the language root: %w", err)
+		}
+		redirectsChanged = redirectsChanged || dropped
+	}
 	var tags []string
 	if before.Status == "published" || e.Status == "published" {
 		if !deleted {
@@ -1122,7 +1130,7 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 				}
 			}
 		}
-		tags = PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
+		tags = PublicChangeTags(before, e, deleted, inMenu, redirectsChanged, termTags)
 	}
 	// Queued here, not in the caller, so a release publish emits the same live
 	// event per entry as a single write.
@@ -1229,13 +1237,13 @@ func TagsForChange(before, after Entry, deleted bool) []string {
 
 // PublicChangeTags returns every cache tag a write to a public entry purges:
 // TagsForChange, the term archives in termTags, "site" when an entry in a menu
-// moves in or out of navigation, and "redirects" when moved added a redirect.
-func PublicChangeTags(before, after Entry, deleted, inMenu, moved bool, termTags []string) []string {
+// moves in or out of navigation, and "redirects" when the write changed one.
+func PublicChangeTags(before, after Entry, deleted, inMenu, redirectsChanged bool, termTags []string) []string {
 	tags := append(TagsForChange(before, after, deleted), termTags...)
 	if inMenu && navigationChanged(before, after, deleted) {
 		tags = append(tags, "site")
 	}
-	if moved {
+	if redirectsChanged {
 		tags = append(tags, "redirects")
 	}
 	return tags

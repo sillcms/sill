@@ -63,7 +63,7 @@ export function AgentPolicyForm({ settings, children }: { settings: SiteSettings
     mutationKey: saveKey,
     mutationFn: (next: AgentPolicyFormValues) => saveSettings(agentPolicyInput(base, next, base.updated_at)),
     meta: { errorToast: false },
-    onSuccess: (saved) => {
+    onSuccess: ({ data: saved }) => {
       queryClient.setQueryData(settingsQuery.queryKey, saved);
       void queryClient.invalidateQueries({ queryKey: reachabilityQuery.queryKey });
       setBase(saved);

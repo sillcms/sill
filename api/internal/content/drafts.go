@@ -318,7 +318,11 @@ func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 				return Entry{}, err
 			}
 		}
-		// Another entry's schedule may have reserved the address since the draft was saved.
+		// A language or another entry's schedule may have reserved the address
+		// since the draft was saved.
+		if err := s.checkReservedPathTx(ctx, tx, before, d.in); err != nil {
+			return Entry{}, err
+		}
 		if movesTo(before, d.in) {
 			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, d.in, u); err != nil {
 				return Entry{}, err

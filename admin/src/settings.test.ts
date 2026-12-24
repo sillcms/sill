@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { createFormControl, type UseFormSetError } from 'react-hook-form';
 import { ApiError } from './api';
 import { applyServerErrors } from './form-errors';
-import { type SettingsFormValues, type SiteSettings, settingsFormValues, settingsInput, settingsServerFields } from './settings';
+import { type SettingsFormValues, type SiteSettings, settingsFormValues, settingsInput, settingsSavedMessage, settingsServerFields } from './settings';
 
 function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   return {
@@ -146,4 +146,12 @@ test('a server error for a language home page lands on that language field', () 
   const placed = applyServerErrors(err, setError, settingsServerFields(['en', 'fr']));
   expect(placed).toBe(true);
   expect(calls).toEqual(['languages.fr.home_entry_id']);
+});
+
+test('a save names each redirect that hides a chosen homepage once', () => {
+  expect(settingsSavedMessage([])).toBe('Settings saved.');
+  expect(settingsSavedMessage([{ lang: 'de', source_path: '/*' }, { lang: 'en', source_path: '/*' }])).toBe(
+    'Settings saved. Visitors don’t see the homepage you chose, because the redirect from /* comes first. Change or delete it under Redirects.',
+  );
+  expect(settingsSavedMessage([{ lang: 'de', source_path: '/de/' }, { lang: 'en', source_path: '/' }])).toContain('the redirects from /de/, / come first');
 });
