@@ -1338,6 +1338,17 @@ func (d *putHook) PutNew(ctx context.Context, key string, r io.Reader, size int6
 	return d.Creator.PutNew(ctx, key, r, size, mime)
 }
 
+// everyPut calls before ahead of every file the import stores.
+type everyPut struct {
+	storage.Creator
+	before func()
+}
+
+func (d *everyPut) PutNew(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	d.before()
+	return d.Creator.PutNew(ctx, key, r, size, mime)
+}
+
 type deleteHook struct {
 	storage.Creator
 	keys []string
@@ -1537,6 +1548,74 @@ func TestEntriesImportBundleWaitsForAPendingFileDelete(t *testing.T) {
 	}
 	if code, _, stderr := importBundleForTest(t, fixture.bundle); code != 0 {
 		t.Fatalf("import after the delete ran: code = %d, stderr %q", code, stderr)
+	}
+}
+
+// The cleanup job of a media replace that failed can queue the delete of a file
+// after the import planned. The delete may already have run when the import commits.
+func TestEntriesImportBundleRefusesAFileDeletedWhileItRan(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		runs bool
+	}{{"the delete is queued", false}, {"the delete has run", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, driver := bundleTarget(t)
+			useEventMediaModel(t)
+			fixture := writeCollisionBundle(t)
+			jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			purge := media.PurgeDeletedArgs{ID: fixture.coverID, Key: fixture.coverKey}
+			finish := func() {
+				t.Helper()
+				worker := media.NewPurgeWorker(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+				if err := worker.Work(t.Context(), &river.Job[media.PurgeDeletedArgs]{Args: purge}); err != nil {
+					t.Error(err)
+				}
+				if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'purge_deleted_media'`); err != nil {
+					t.Error(err)
+				}
+			}
+			// The delete of the file before the import is no reason to refuse it.
+			if _, err := jobs.Insert(t.Context(), purge, nil); err != nil {
+				t.Fatal(err)
+			}
+			finish()
+
+			// The cover is stored before the poster.
+			puts := 0
+			hook := &everyPut{Creator: driver, before: func() {
+				if puts++; puts != 2 {
+					return
+				}
+				if !hasObject(t, driver, fixture.coverKey) {
+					t.Error("the cover is not stored yet, so the test shows nothing")
+				}
+				if _, err := jobs.Insert(t.Context(), purge, nil); err != nil {
+					t.Error(err)
+				}
+				if tc.runs {
+					finish()
+				}
+			}}
+			verified := verifyTestBundle(t, fixture.bundle)
+			if err := importVerifiedForTest(t, pool, verified, hook); err == nil || !strings.Contains(err.Error(), "run the import again") {
+				t.Errorf("import = %v, want it refused", err)
+			}
+			if entries, mediaRows := countEntriesAndMedia(t, pool); entries != 0 || mediaRows != 0 {
+				t.Errorf("entries/media = %d/%d, want none, since the cover's file is there = %v", entries, mediaRows, hasObject(t, driver, fixture.coverKey))
+			}
+			if !tc.runs {
+				finish()
+			}
+			if err := importVerifiedForTest(t, pool, verified, driver); err != nil {
+				t.Errorf("import after the delete ran: %v", err)
+			}
+			if !hasObject(t, driver, fixture.coverKey) {
+				t.Error("the cover's row has no file")
+			}
+		})
 	}
 }
 

@@ -99,8 +99,9 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArg
 	return errors.Join(append(deleteErrs, settleErr, w.sweepPendingObjects(ctx))...)
 }
 
-// settleReplaces finishes the replaces that could not do it themselves. One that
-// still runs holds its row, so settling waits for it and then finds it in step.
+// settleReplaces finishes the replaces that could not do it themselves. It leaves
+// out a file kept by one that can still run: a broken database session ends the
+// row's lock but not the write to the storage. A later run settles that one.
 //
 // A file whose storage does not answer can use up the time of a run. Each run
 // therefore starts after the last file that had its full time, and the first run
@@ -112,30 +113,15 @@ func (w *CleanupWorker) settleReplaces(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit)
 	defer cancel()
-	var keys []string
-	for after := ""; ; {
-		objects, err := lister.List(ctx, replaceKeyPrefix, after, sweepPageSize)
-		if err != nil {
-			return err
-		}
-		for _, object := range objects {
-			if _, ok := keptFor(object.Key); ok {
-				keys = append(keys, object.Key)
-			}
-		}
-		if len(objects) < sweepPageSize {
-			break
-		}
-		after = objects[len(objects)-1].Key
-	}
+	keys, listErr := listKept(ctx, lister, time.Now().Add(-replaceLimit()))
 	if len(keys) == 0 {
-		return nil
+		return listErr
 	}
 	start := rand.IntN(len(keys))
 	if w.tried != "" {
 		start = max(0, slices.IndexFunc(keys, func(key string) bool { return key > w.tried }))
 	}
-	var errs []error
+	errs := []error{listErr}
 	for i, key := range slices.Concat(keys[start:], keys[:start]) {
 		if ctx.Err() != nil {
 			return errors.Join(append(errs, fmt.Errorf("%d more kept files wait for the next run: %w", len(keys)-i, ctx.Err()))...)
@@ -149,6 +135,31 @@ func (w *CleanupWorker) settleReplaces(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// listKept returns the files that replaces kept before cutoff. With an error come
+// the files of the pages before it. It takes at most half the time of
+// settleReplaces, which leaves the rest to settle them when the storage stops
+// answering.
+func listKept(ctx context.Context, lister storage.Lister, cutoff time.Time) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit/2)
+	defer cancel()
+	var keys []string
+	for after := ""; ; {
+		objects, err := lister.List(ctx, replaceKeyPrefix, after, sweepPageSize)
+		if err != nil {
+			return keys, fmt.Errorf("list the files that media replaces kept: %w", err)
+		}
+		for _, object := range objects {
+			if _, ok := keptFor(object.Key); ok && object.LastModified.Before(cutoff) {
+				keys = append(keys, object.Key)
+			}
+		}
+		if len(objects) < sweepPageSize {
+			return keys, nil
+		}
+		after = objects[len(objects)-1].Key
+	}
 }
 
 // sweepPendingObjects removes pending/ objects that no pending row owns. A signed

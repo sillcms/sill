@@ -45,7 +45,7 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
 	// A recovery that starts early can use what the work left of its time.
-	settleCtx, cancelSettle := context.WithTimeout(ctx, storageWorkLimit+storageCleanupLimit)
+	settleCtx, cancelSettle := context.WithTimeout(ctx, replaceLimit())
 	defer cancelSettle()
 	ctx, cancel := context.WithTimeout(settleCtx, storageWorkLimit)
 	defer cancel()
@@ -288,14 +288,23 @@ func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept st
 			_, wasRead := errors.AsType[otherSumError](fileErr)
 			switch {
 			case keptErr == nil:
+				if err := checkLocked(ctx, tx, item.ID); err != nil {
+					return Item{}, err
+				}
 				if err := s.copyObject(ctx, kept, item.StorageKey, item.MIME); err != nil {
 					if sumErr := s.checkSum(ctx, item.StorageKey, item.SHA256); sumErr != nil {
 						return Item{}, errors.Join(err, sumErr)
 					}
 				}
 				change = mediaChange(ctx, user, "Put back file '"+item.Filename+"' after a failed replace")
+			case isMissingMarker(keptErr) && errors.Is(fileErr, storage.ErrNotFound):
+				// Nothing is deleted: a shared network disk can say this for a while
+				// about a file that is there, and that one can be the row's own.
 			// A file that can't be read stays: after a commit it is the row's own.
-			case isMissingMarker(keptErr) && (wasRead || errors.Is(fileErr, storage.ErrNotFound)):
+			case isMissingMarker(keptErr) && wasRead:
+				if err := checkLocked(ctx, tx, item.ID); err != nil {
+					return Item{}, err
+				}
 				if err := s.driver.Delete(ctx, item.StorageKey); err != nil && !errors.Is(err, storage.ErrNotFound) {
 					return Item{}, err
 				}
@@ -311,6 +320,16 @@ func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept st
 	}
 	s.discard(ctx, kept)
 	return item, nil
+}
+
+// checkLocked returns an error when tx lost its connection while it read the
+// storage. The row's lock is then gone too, and another replace can have stored its
+// file. A connection that breaks after this answer is not noticed.
+func checkLocked(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM media WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
+		return fmt.Errorf("check the lock on media %s: %w", id, err)
+	}
+	return nil
 }
 
 // discard deletes a temporary file under pendingKeyPrefix. It does not wait long
