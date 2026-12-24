@@ -143,6 +143,7 @@ Commands:
   entries list [--type <type>] [--lang <code>] [--status <status>] [--limit <n>]
   entries export [--lang <code>]
   entries import [--dry-run] <file.jsonl>
+  entries import [--dry-run] --bundle <directory-or-zip>
   model lock [--file <model.lock.json>]
   model check [--file <model.lock.json>]
   model orphans

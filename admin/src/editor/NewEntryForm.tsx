@@ -50,7 +50,7 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
   const [{ type: openedType, fields: openedFields }] = useState(() => ({ type, fields }));
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { here, stillAt, offer } = useCreatedEntry();
+  const { here, sameUser, stillAt, offer } = useCreatedEntry();
   const { data: session } = useQuery(sessionQuery);
   const [typist] = useState(() => session && typistOf(session));
   const form = useForm<NewEntryValues>({
@@ -77,6 +77,7 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
     meta: { errorToast: false },
     onMutate: here,
     onSuccess: (entry, _sent, from) => {
+      if (!sameUser(from)) return;
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       invalidateEntryWrites(queryClient);
       if (stillAt(from)) void navigate({ to: '/entries/$id', params: { id: entry.id }, replace: true, ignoreBlocker: true });

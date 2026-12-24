@@ -876,8 +876,9 @@ func (s *Store) restoredFields(r Revision, t model.TypeDef) (json.RawMessage, er
 // to an entry in the same import follows it to its new id. A file or entry this
 // site does not have is left out and named in dropped, or refuses the import
 // when the field is required. A reference to an entry of another type refuses
-// it always, as in a save.
-func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, imported map[uuid.UUID]importedEntry) (dropped []string, err error) {
+// it always, as in a save. files are the files that count as being here
+// although they have no row yet.
+func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, imported map[uuid.UUID]importedEntry, files map[uuid.UUID]bool) (dropped []string, err error) {
 	t, changes, err := in.checkFields(s.model)
 	if err != nil {
 		return nil, err
@@ -895,7 +896,7 @@ func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, importe
 			if err != nil {
 				return nil, err
 			}
-			known = func(id uuid.UUID) (uuid.UUID, bool) { _, ok := found[id]; return id, ok }
+			known = func(id uuid.UUID) (uuid.UUID, bool) { _, ok := found[id]; return id, ok || files[id] }
 		case model.KindReference:
 			types, err := entryTypesTx(ctx, tx, ids)
 			if err != nil {

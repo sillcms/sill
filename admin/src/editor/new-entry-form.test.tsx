@@ -7,7 +7,7 @@ import { act, type ReactNode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sessionQuery } from '../api';
 import { contentModelQuery } from '../content-model';
-import type { EntryInput } from '../entries';
+import { type EntryInput, entryKeys } from '../entries';
 import { profileFor } from '../test-capabilities';
 import { Route as NewEntryRoute } from '../routes/_app/entries/new';
 import { ContentLanguage } from '../shell/Shell';
@@ -207,6 +207,29 @@ test('an entry created after the person left is offered in a toast, and their ne
   expect(document.body.textContent).toContain('Other editor asks');
   await act(async () => action.unmount());
   await page.unmount();
+});
+
+test('an entry created after its author signed out is not shown to the next person on the tab', async () => {
+  for (const next of [undefined, { ...profileFor('contributor'), id: 'u2' }]) {
+    const release = holdCreation();
+    const page = await mount();
+    await type('input[name="title"]', 'Meetup');
+    await type('#field-venue', 'Barn');
+    await create();
+    await page.go('/other');
+    await press('Leave');
+    await act(async () => {
+      page.client.clear();
+      if (next) page.client.setQueryData(sessionQuery.queryKey, next);
+    });
+    await release();
+    expect(posts).toHaveLength(1);
+    expect(page.client.getQueryData(entryKeys.detail('new1'))).toBeUndefined();
+    expect(toasts).toEqual([]);
+    await page.unmount();
+    document.body.innerHTML = '';
+    posts = [];
+  }
 });
 
 test('an entry created while the next page loads does not take the person elsewhere', async () => {
