@@ -686,7 +686,7 @@ function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (pe
 // `editing` is true while quick edit is open over the list, with text in it.
 function NewEntryAction({ type, lang, editing }: { type: Entry['type'] | undefined; lang: string | undefined; editing: boolean }) {
   const navigate = useNavigate();
-  const { here, stillAt, offer } = useCreatedEntry();
+  const { here, sameUser, stillAt, offer } = useCreatedEntry();
   const queryClient = useQueryClient();
   const { data: session } = useQuery(sessionQuery);
   const { data: model } = useQuery(contentModelQuery);
@@ -708,6 +708,7 @@ function NewEntryAction({ type, lang, editing }: { type: Entry['type'] | undefin
       }),
     onMutate: here,
     onSuccess: (entry, _sent, from) => {
+      if (!sameUser(from)) return;
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
       if (stillAt(from) && !editing) void navigate({ to: '/entries/$id', params: { id: entry.id } });
