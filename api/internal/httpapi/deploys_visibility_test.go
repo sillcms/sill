@@ -149,8 +149,10 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 		if status != fiber.StatusOK {
 			t.Errorf("a token without %s gets %d %s, want 200", c, status, raw)
 		}
-		if strings.Contains(strings.ToLower(string(raw)), entry) {
-			t.Errorf("a token without %s reads what the runs name", c)
+		for _, named := range []string{entry, failed} {
+			if strings.Contains(strings.ToLower(string(raw)), named) {
+				t.Errorf("a token without %s reads %q from the runs", c, named)
+			}
 		}
 	}
 
