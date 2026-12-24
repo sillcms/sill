@@ -309,6 +309,10 @@ func wordpressDatabaseConfig(dsn logging.Secret, received *wordpressReceived) (*
 	cfg.Logger = &mysql.NopLogger{}
 	// A server could ask for any file this process can read.
 	cfg.AllowAllFiles = false
+	// Compressed data would pass wordpressReceiveLimit before it is unpacked.
+	if err := cfg.Apply(mysql.EnableCompression(false)); err != nil {
+		return nil, err
+	}
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 10 * time.Second
 	}

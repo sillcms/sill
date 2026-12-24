@@ -129,13 +129,16 @@ func TestSnapshotWordPressDatabaseStopsAnEndlessPacket(t *testing.T) {
 	}
 }
 
-func TestWordPressDatabaseAddressCannotAllowFileReads(t *testing.T) {
-	cfg, err := wordpressDatabaseConfig("user:pass@tcp(127.0.0.1:3306)/wordpress?allowAllFiles=true", &wordpressReceived{})
+func TestWordPressDatabaseAddressCannotLoosenTheLimits(t *testing.T) {
+	cfg, err := wordpressDatabaseConfig("user:pass@tcp(127.0.0.1:3306)/wordpress?allowAllFiles=true&compress=true", &wordpressReceived{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.AllowAllFiles {
 		t.Error("the server can ask for any local file")
+	}
+	if dsn := cfg.FormatDSN(); strings.Contains(dsn, "compress=true") {
+		t.Errorf("compression is on in %q", dsn)
 	}
 }
 
