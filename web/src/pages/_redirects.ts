@@ -1,8 +1,8 @@
 // Build-time endpoint for the redirect format used by Cloudflare Pages and Netlify.
 // Astro ignores underscore routes in src/pages; astro.config.mjs injects this one.
 import type { APIRoute } from "astro";
-import { contentModel, languages, redirects, terms, type ContentModel, type Language, type Redirect, type Term } from "../lib/cms";
-import { entryListPath, listableTypes, termPath } from "../lib/paths";
+import { contentModel, languages, redirects, siteSettings, terms, type ContentModel, type Language, type Redirect, type SiteSettings, type Term } from "../lib/cms";
+import { entryListPath, entryPath, homePath, listableTypes, termPath } from "../lib/paths";
 import { fallbackHeader } from "../lib/redirect-fallbacks";
 
 const redirectStatuses = new Set([301, 302, 307]);
@@ -106,6 +106,16 @@ export const firstPageLines = (langs: Language[], allTerms: Pick<Term, "taxonomy
     ...allTerms.filter((term) => langs.some((lang) => lang.code === term.lang)).map((term) => termPath(term, langs)),
   ].map((base) => `${base}page/1/ ${base} 301`);
 
+// An entry chosen as a language's homepage is exported at the language root only.
+// Server mode redirects its own address there.
+export const homeLines = (langs: Language[], settings: SiteSettings | undefined, model?: ContentModel) =>
+  langs.flatMap(({ code: lang }) => {
+    const chosen = settings?.languages[lang]?.home;
+    const own = chosen ? entryPath({ ...chosen, lang }, langs, undefined, model) : "";
+    const root = homePath(lang, langs);
+    return own && own !== root ? [`${own} ${root} 301`] : [];
+  });
+
 // Mirrors the API's sourcePattern.match for a request path.
 export const sourceMatches = (source: string, path: string) => {
   const pattern = parseSource(source);
@@ -130,9 +140,9 @@ export const fallbackLines = (fallbacks: Redirect[], rules: Redirect[], generate
     .filter((line): line is string => line !== null);
 };
 
-export const redirectsFile = (all: Redirect[], langs: Language[], allTerms: Term[], model?: ContentModel) => {
+export const redirectsFile = (all: Redirect[], langs: Language[], allTerms: Term[], model?: ContentModel, settings?: SiteSettings) => {
   const rules = all.filter((r) => !r.only_when_missing);
-  const generated = firstPageLines(langs, allTerms, model);
+  const generated = [...homeLines(langs, settings, model), ...firstPageLines(langs, allTerms, model)];
   const fallbacks = fallbackLines(
     all.filter((r) => r.only_when_missing),
     rules,
@@ -159,6 +169,6 @@ export const redirectsFile = (all: Redirect[], langs: Language[], allTerms: Term
 };
 
 export const GET: APIRoute = async () => {
-  const [all, langs, allTerms, model] = await Promise.all([redirects(), languages(), terms(), contentModel()]);
-  return new Response(redirectsFile(all, langs, allTerms, model), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  const [all, langs, allTerms, model, settings] = await Promise.all([redirects(), languages(), terms(), contentModel(), siteSettings()]);
+  return new Response(redirectsFile(all, langs, allTerms, model, settings), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 };
