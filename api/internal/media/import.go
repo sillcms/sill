@@ -1,9 +1,13 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strings"
@@ -78,6 +82,38 @@ type ImportText struct {
 	Caption string `json:"caption"`
 }
 
+// maxImportTexts is above the number of languages a site can sensibly have.
+const maxImportTexts = 200
+
+// ImportTexts reads at most maxImportTexts texts. An empty one takes 3 bytes in
+// the file and 16 times that in memory, so more are refused before they are read.
+type ImportTexts []ImportText
+
+func (texts *ImportTexts) UnmarshalJSON(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	start, err := decoder.Token()
+	if err != nil || start == nil {
+		return err
+	}
+	if start != json.Delim('[') {
+		return errors.New("translations must be a list")
+	}
+	var out ImportTexts
+	for decoder.More() {
+		if len(out) == maxImportTexts {
+			return fmt.Errorf("a file can have at most %d translations", maxImportTexts)
+		}
+		var text ImportText
+		if err := decoder.Decode(&text); err != nil {
+			return err
+		}
+		out = append(out, text)
+	}
+	*texts = out
+	return nil
+}
+
 // BundleMedia is one media.jsonl row in an export bundle. UploadedBy and
 // FolderID describe the source library only; an import does not carry them.
 type BundleMedia struct {
@@ -97,7 +133,7 @@ type BundleMedia struct {
 	FocalX     *float64     `json:"focal_x"`
 	FocalY     *float64     `json:"focal_y"`
 	URL        string       `json:"url"`
-	Texts      []ImportText `json:"translations,omitempty"`
+	Texts      ImportTexts  `json:"translations,omitempty"`
 }
 
 // ImportItem is one validated bundle file ready to insert. Upload is derived

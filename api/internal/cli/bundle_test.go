@@ -645,7 +645,7 @@ func TestVerifyBundleLimits(t *testing.T) {
 	}{
 		{"file count", append([]bundleMember{{Path: "manifest.json"}}, make([]bundleMember, maxBundleFiles+1)...), "over the limit"},
 		{"uncompressed size", []bundleMember{{Path: "media/2026/01/a.png", Size: maxBundleBytes + 1}}, "uncompresses"},
-		{"manifest size", []bundleMember{{Path: "manifest.json", Size: 16<<20 + 1}}, "over the limit"},
+		{"manifest size", []bundleMember{{Path: "manifest.json", Size: 4<<20 + 1}}, "over the limit"},
 		{"media list size", []bundleMember{{Path: "media.jsonl", Size: 64<<20 + 1}}, "over the limit"},
 		{"entries size", []bundleMember{{Path: "entries.jsonl", Size: 256<<20 + 1}}, "over the limit"},
 	} {
@@ -655,6 +655,37 @@ func TestVerifyBundleLimits(t *testing.T) {
 				t.Fatalf("verify error = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestVerifyBundleTakesTheManifestOfTheMostFiles(t *testing.T) {
+	id := uuid.New()
+	file := manifestFile("media/2026/01/"+uuid.NewString()+"/"+id.String()+".webp", []byte("x"), &id)
+	file.Size = 1 << 30
+	raw, err := json.MarshalIndent(exports.Manifest{Files: slices.Repeat([]exports.ManifestFile{file}, maxBundleFiles)}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit := maxBundleTextBytes["manifest.json"]; int64(len(raw)) > limit {
+		t.Errorf("a manifest of %d files takes %d bytes, over the limit of %d", maxBundleFiles, len(raw), limit)
+	}
+}
+
+func TestParseBundleMediaLimitsTranslations(t *testing.T) {
+	row := func(texts int) io.Reader {
+		return strings.NewReader(`{"filename":"a.png","translations":[` + strings.TrimSuffix(strings.Repeat(`{"lang":"de","alt":"Bild"},`, texts), ",") + "]}\n")
+	}
+	rows, err := parseBundleMedia(row(200))
+	if err != nil || len(rows) != 1 || len(rows[0].Texts) != 200 || rows[0].Texts[199].Alt != "Bild" {
+		t.Errorf("200 translations = %d rows, %v, want them all", len(rows), err)
+	}
+	if _, err := parseBundleMedia(row(201)); err == nil || !strings.Contains(err.Error(), "line 1") || !strings.Contains(err.Error(), "at most 200 translations") {
+		t.Errorf("201 translations = %v, want them refused with their line", err)
+	}
+	for texts, refused := range map[string]bool{`null`: false, `[]`: false, `{}`: true, `[{"language":"de"}]`: true} {
+		if _, err := parseBundleMedia(strings.NewReader(`{"translations":` + texts + "}\n")); (err != nil) != refused {
+			t.Errorf("translations %s = %v, want refused = %v", texts, err, refused)
+		}
 	}
 }
 
