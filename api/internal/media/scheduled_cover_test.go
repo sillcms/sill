@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,45 @@ func TestCoverOfScheduledWorkNeedsThePublishRight(t *testing.T) {
 				t.Errorf("delete by an editor who may publish: %v", err)
 			}
 		})
+	}
+}
+
+// The same holds for a file the scheduled work shows in its body, as its share
+// image or in a custom field.
+func TestFileInScheduledWorkNeedsThePublishRight(t *testing.T) {
+	const key = "2026/12/123e4567-e89b-42d3-a456-426614174000.png"
+	for use, values := range map[string][3]string{
+		"body":        {`[{"_type":"image","src":"/media/` + key + `"}]`, `{}`, `{}`},
+		"share image": {`[]`, `{"og_image":"/media/` + key + `"}`, `{}`},
+		"field":       {`[]`, `{}`, `{"poster":"$file"}`},
+	} {
+		for form, schedule := range map[string]string{
+			"entry": `UPDATE entries SET body = $2, seo = $3, fields = $4, status = 'scheduled', publish_at = now() + interval '1 day' WHERE id = $1`,
+			"change": `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, fields, publish_at)
+				VALUES ($1, 'post', 'covered', 'en', 'Covered', $2, $3, $4, now() + interval '1 day')`,
+			"release": `INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, type, lang, title, slug, body, seo, fields, release_status)
+				VALUES ($1, $1, 'new', 1, 0, 'post', 'en', 'Covered', 'covered', $2, $3, $4, 'scheduled')`,
+		} {
+			t.Run(use+" of "+form, func(t *testing.T) {
+				f := newCoverFixture(t)
+				f.exec(t, `UPDATE entries SET cover_media_id = NULL WHERE id = $1`, f.entry)
+				f.exec(t, `UPDATE media SET storage_key = $2 WHERE id = $1`, f.file, key)
+				if form == "release" {
+					f.exec(t, `INSERT INTO releases (id, name, status, publish_at) VALUES ($1, 'Launch', 'scheduled', now() + interval '1 day')`, f.entry)
+				}
+				f.exec(t, schedule, f.entry, values[0], values[1], strings.Replace(values[2], "$file", f.file.String(), 1))
+				if _, err := f.store.Replace(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); !errors.Is(err, db.ErrConflict) {
+					t.Errorf("replace by the uploader = %v, want a conflict", err)
+				}
+				if err := f.store.Delete(t.Context(), f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
+					t.Errorf("delete by the uploader = %v, want a conflict", err)
+				}
+				editor := &auth.User{ID: testdb.User(t, f.pool, "editor"), Role: auth.RoleEditor}
+				if err := f.store.Delete(t.Context(), f.file, editor); err != nil {
+					t.Errorf("delete by an editor who may publish: %v", err)
+				}
+			})
+		}
 	}
 }
 
