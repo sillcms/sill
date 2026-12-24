@@ -24,7 +24,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Analytics:** connect a Plausible site, a visits summary and top pages on Home, and the site's script settings.
 - **Media:** replace a file in place while keeping its id, text and address; versioned resized-image URLs after a replace; a usage index with an unused filter; folders and search in the media picker; focal points.
 - **WordPress import:** posts, pages, authors, categories and tags; media; navigation menus; permalinks preserved with 301 redirects; Gutenberg blocks converted to Portable Text; scans run in resumable passes. `sill wordpress scan` and `sill wordpress import` read a WordPress MySQL or MariaDB database instead of an export file; the address comes from `WORDPRESS_DATABASE_URL`, and nothing is written to that database.
-- **Declared content types on the site:** a published entry of a declared type has a page at its type's address, and the type has a list page, in live and static mode. Sitemap, RSS, `llms.txt`, Markdown copies and search include them. A theme can add `single-<type>.astro` and `archive-<type>.astro`. The public API accepts any declared `type` and serves the public part of the model at `GET /api/public/v1/content-model`. When the API starts with another model, it publishes the whole site again. See [On the public site](docs/guides/content-types.md#on-the-public-site).
+- **Declared content types on the site:** a type with a `URLPattern` has a page for each published entry and a list page (`/{slug}` patterns have no list), in live and static mode. Sitemap, RSS, `llms.txt` and Markdown copies include them, and so does search when the type has `Search` on. A theme can add `single-<type>.astro` and `archive-<type>.astro`. The public API accepts any declared `type` and serves the public part of the model at `GET /api/public/v1/content-model`. When the API starts with another model, it publishes the whole site again. See [On the public site](docs/guides/content-types.md#on-the-public-site).
 - **Move content with its media:** `sill entries import --bundle <directory-or-zip>` imports a JSON export made with media. It checks every file's size and hash before the first write, keeps ids and addresses that are free, and can be run again after a failure. See [Move content with an export bundle](docs/guides/backups.md#move-content-with-an-export-bundle).
 - **Warning before you are signed out:** five minutes before an idle session ends, every open admin tab shows a countdown with **Stay signed in**. When a session has ended, a sign-in dialog opens over the page, and unsaved text is still there after the same user signs in.
 - **Publishing history for editors:** editors can read the history, live state and single runs. A run shows only the names they may open elsewhere.
@@ -52,7 +52,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 ### Changed
 
 - **Breaking for integrations:** a scoped or OAuth token gets `403` when it creates, invites or reactivates a user, changes a role or publishing permission, or changes the sign-in policies. See [Check before you upgrade](docs/api/upgrading.md#check-before-you-upgrade), which also covers the next six points.
-- An `Idempotency-Key` answers only the session, token or app that used it first; the same key from another credential gets `422`. Keys from before the upgrade also get `422` until their 24 hours are over.
+- An `Idempotency-Key` answers only the session, token or app that used it first. When the same user sends it to the same route with another credential, the answer is `422`. Keys from before the upgrade also get `422` until their 24 hours are over.
 - A request body can have at most 3 MiB, uploads and imports excepted, an entry body 2 MiB of JSON, and the `seo` object 64 KiB.
 - A scheduled entry without a recorded scheduler goes back to draft when it is due. That is every scheduled entry from `sill entries import`.
 - The API does not start with an OpenID Connect issuer on plain `http`, unless it is on the same machine, or with a query or fragment in `SITE_URL`. A provider on another host whose token or key address is on the server itself is refused.
@@ -65,7 +65,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - An entries export names its admin-only values, and an import stops when the target would show one to everyone. An older `sill` refuses such a line.
 - The API opens up to 20 database connections instead of one per CPU (`pool_max_conns` in `DATABASE_URL` changes it), and gives up on a lock after 10 seconds. Servers that start together no longer migrate at the same time.
 - The front door drops query parameters that a public API route does not read, so equal requests share one cached answer.
-- While viewing as another user, only content and site changes are allowed; everything else answers `403`.
+- While viewing as another user, only content and site changes can be saved; other writes answer `403`. Reading, going back and signing out still work.
 - The API now reads `SITE_NAME` (default `Sill`), as the site does, to check page titles. A custom name must be set on both the API and the site services.
 - `SITE_NOINDEX=1` now wins over a custom `robots.txt` stored in Site settings: the site serves `Disallow: /` and `X-Robots-Tag: noindex, nofollow`. Set it on both the API and the site services.
 - A static export now serves the stored custom `robots.txt`, as server mode does.
@@ -89,7 +89,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
-- Every template of the three bundled themes passes axe's WCAG 2.2 AA rules in light and dark and at 320 px, and a test keeps it so. Header submenus and phone menus close on Escape and give focus back, and focus rings and search fields have enough contrast.
+- Every template of the three bundled themes passes axe's WCAG 2.2 AA rules on desktop and at 320 px, in each color scheme the theme has, and a test keeps it so. Header submenus and phone menus close on Escape and give focus back, and focus rings and search fields have enough contrast.
 - A restore that is interrupted finishes or fails on its own, and only while its server still holds the lock for it. While the database is being replaced, every server answers reads and writes with `503` and `Retry-After`, and the admin comes back by itself.
 - A slow deploy hook no longer holds up cache purges, and a publish that runs again does not call a hook twice for the same changes.
 - An address purge no longer clears the cached public API answers after a restart.
@@ -115,7 +115,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Withdrawing an app's access, or revoking all of a user's tokens, also ends a sign-in or refresh that is under way and codes that were not used yet. Lowering a user's role ends those codes too.
 - The front door sends the renderer the path it checked, and answers `404` for every other spelling of the image endpoint, so the image cache and its limits always apply.
 - A restore from the admin does not bring back access that ended after the backup: tokens, app access, invitations and share links that no longer worked stay revoked. `scripts/restore.sh` can't know what ended, so it revokes them all unless you pass `--keep-tokens`.
-- A preview link ends with the API token or app that made it, when its creator may no longer preview the entry, and never shows more than the token's scopes allowed.
+- A new preview link ends with the API token or app that made it, and never shows more than the token's scopes allowed. Any preview link stops when its creator may no longer preview the entry. Links made before the upgrade don't name a token, so turn off the ones you no longer trust.
 - Changing or resetting a password, or deactivating the user, cancels a pending email change. A confirmed email change ends the reset links sent to the old address.
 - Single sign-on connects an existing account by email only when it is not an administrator's. With Google it also has to be a Workspace account or a Gmail address.
 - All confirmations with the current password or a two-step code share one limit of 10 in 15 minutes per user.
