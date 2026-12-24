@@ -94,9 +94,6 @@ func TestPublicManifestDropsAdminOnlyFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	public := m.PublicManifest()
-	if public.ModelHash != m.Manifest().ModelHash {
-		t.Fatalf("public model_hash = %q, want the manifest hash %q", public.ModelHash, m.Manifest().ModelHash)
-	}
 	if len(public.Types) != 1 || len(public.Types[0].Fields) != 1 || public.Types[0].Fields[0].Key != "venue" {
 		t.Fatalf("public fields = %#v, want only venue", public.Types[0].Fields)
 	}
@@ -106,6 +103,39 @@ func TestPublicManifestDropsAdminOnlyFields(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "cost_center") {
 		t.Fatalf("public manifest = %s, want no admin-only field", raw)
+	}
+}
+
+func TestPublicManifestHashCoversOnlyWhatItShows(t *testing.T) {
+	public := func(fields ...model.Field) model.Manifest {
+		t.Helper()
+		m, err := model.New(event(fields...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.PublicManifest()
+	}
+	base := public(model.Text("venue").Help("Ask the front desk"))
+	if raw, err := json.Marshal(base); err != nil || strings.Contains(string(raw), "front desk") {
+		t.Errorf("public manifest = %s, %v, want no help text", raw, err)
+	}
+	for name, got := range map[string]model.Manifest{
+		"an admin-only field": public(model.Text("venue"), model.Text("cost_center").AdminOnly()),
+		"another help text":   public(model.Text("venue").Help("Ask the owner")),
+	} {
+		if got.ModelHash != base.ModelHash {
+			t.Errorf("%s changed the public model_hash", name)
+		}
+	}
+	if got := public(model.Text("venue").MaxLength(9)); got.ModelHash == base.ModelHash {
+		t.Error("the public model_hash did not change with a public field")
+	}
+	plain, err := model.New(event(model.Text("venue")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.PublicManifest().ModelHash != plain.Manifest().ModelHash {
+		t.Error("with nothing to leave out, the public and admin model_hash differ")
 	}
 }
 

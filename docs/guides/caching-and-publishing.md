@@ -322,6 +322,10 @@ A `media:<id>` tag finds the file only while the media item exists, so deleting 
 tag is never sent it. A deploy webhook receives it with the other tags. A `MEDIA_PUBLIC_URL` on
 another host is outside the CDN that purges the site, so its objects are not purged.
 
+The site links an image copy with the file's version (`v`), and the purge lists the versions the file had. The CDN
+stores a request with any other version too, so in this mode it may keep a copy that has a version for one hour
+(`s-maxage=3600`), and then asks the front door again. Browsers keep their year.
+
 Public API, redirect and `every-publish` tags have no URL form. Public API and redirect
 responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address
 of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the

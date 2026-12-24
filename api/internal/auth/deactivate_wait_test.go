@@ -85,6 +85,22 @@ func TestDeactivationEndsAccessBeforeItWaits(t *testing.T) {
 	}
 }
 
+// A save that names the user holds up deleting them, not the end of their access.
+func TestDeletionEndsAccessBeforeItWaits(t *testing.T) {
+	pool := testdb.Open(t)
+	store, id := userWithToken(t, pool, "author")
+	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, id)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := store.DeleteUser(ctx, id); err == nil {
+		t.Fatal("the deletion did not wait for the row that names the user")
+	}
+	if n := tokens(t, pool, id); n != 0 {
+		t.Fatalf("tokens while the deletion waits = %d, want 0", n)
+	}
+}
+
 func TestRefusedDeactivationKeepsTheLastAdministratorsAccess(t *testing.T) {
 	pool := testdb.Open(t)
 	testdb.Reset(t, pool)

@@ -191,8 +191,11 @@ func roleRank(role Role) int {
 	}
 }
 
+// DeleteUser removes a user and what is theirs alone. Like DeactivateUser it
+// ends their access first and is a conflict when another write keeps them or an
+// entry that names them locked. The last active administrator cannot be deleted.
 func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.afterEndingAccess(ctx, id, func(tx pgx.Tx) error {
 		work, err := lockScheduledWorkTx(ctx, tx, id, true)
 		if err != nil {
 			return err
@@ -227,10 +230,12 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 
 // keepAnAdministrator refuses a change that would take away the last active
 // administrator. Locking every administrator row makes concurrent demotions
-// wait for each other, so two of them cannot both see a second admin. Call it
-// before locking the user, so that all of them take the rows in id order.
+// wait for each other, so two of them cannot both see a second admin. It locks
+// the leaving user in the same statement, so that every change takes the rows in
+// id order whether or not that user is an administrator.
 func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) error {
-	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR NO KEY UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id, role = 'administrator' AND deactivated_at IS NULL FROM users
+		WHERE role = 'administrator' OR id = $1 ORDER BY id FOR NO KEY UPDATE`, leaving)
 	if err != nil {
 		return err
 	}
@@ -238,12 +243,12 @@ func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) erro
 	others, isAdmin := 0, false
 	for rows.Next() {
 		var id uuid.UUID
-		var active bool
-		if err := rows.Scan(&id, &active); err != nil {
+		var activeAdmin bool
+		if err := rows.Scan(&id, &activeAdmin); err != nil {
 			return err
 		}
 		switch {
-		case !active:
+		case !activeAdmin:
 		case id == leaving:
 			isAdmin = true
 		default:

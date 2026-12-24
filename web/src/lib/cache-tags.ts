@@ -1,14 +1,17 @@
 // Cache tags shared with the Go front door. Keep this free of Astro APIs so
 // the exact contract is unit-testable with Bun.
 import type { Entry, PTBlock, Term, TermTranslation } from "./cms";
+import { mediaPublicBase } from "./media";
 import { columnBlocks, isObj, objects, sectionEmpty, sectionHidden, text } from "./sections";
 
 const mediaID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function mediaTag(src: string): string {
+// The tag of an upload, addressed under /media/ or under MEDIA_PUBLIC_URL; ""
+// for any other image.
+export function mediaTag(src: string, publicBase = mediaPublicBase): string {
   try {
     const url = new URL(src, "https://cms.invalid");
-    if (!url.pathname.startsWith("/media/")) return "";
+    if (!url.pathname.startsWith("/media/") && !(publicBase && src.startsWith(publicBase))) return "";
     const name = url.pathname.split("/").pop() ?? "";
     const dot = name.lastIndexOf(".");
     const id = dot >= 0 ? name.slice(0, dot) : name;
@@ -52,7 +55,7 @@ function mediaSrcs(blocks: PTBlock[], found: Set<string>): void {
 export function mediaCacheTags(blocks: PTBlock[] = []): string[] {
   const srcs = new Set<string>();
   mediaSrcs(blocks, srcs);
-  return [...new Set([...srcs].map(mediaTag).filter(Boolean))];
+  return [...new Set([...srcs].map((src) => mediaTag(src)).filter(Boolean))];
 }
 
 // A page without its own og_image or a cover shows the default share image, so
@@ -82,7 +85,7 @@ export function entryCacheTags(
 // image, so a change to either media item must purge them.
 export function entryImageCacheTags(entries: Partial<Pick<Entry, "cover" | "seo">>[]): string[] {
   const srcs = entries.flatMap((entry) => [entry.cover?.url ?? "", entry.seo?.og_image ?? ""]);
-  return [...new Set(srcs.map(mediaTag).filter(Boolean))];
+  return [...new Set(srcs.map((src) => mediaTag(src)).filter(Boolean))];
 }
 
 export function listCacheTags(type: string, lang: string): string[] {
