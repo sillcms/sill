@@ -78,10 +78,10 @@ export function ReferenceField({
   });
 
   // A match that is gone since the first page moves the later ones up, past the
-  // place where the next page starts. The total tells, and then all are read again.
+  // place where the next page starts, so all pages are read again.
   const loadMore = async () => {
-    const { data, refetch } = await choices.fetchNextPage();
-    if (new Set(data?.pages.map((page) => page.total)).size > 1) await refetch();
+    const { isSuccess, refetch } = await choices.fetchNextPage();
+    if (isSuccess) await refetch();
   };
   const pick = (next: string[]) => {
     const added = next.filter((one) => !ids.includes(one));

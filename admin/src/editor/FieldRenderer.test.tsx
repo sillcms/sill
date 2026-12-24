@@ -488,7 +488,8 @@ test('every match can be reached, also when one is edited meanwhile: the last ro
     await settle();
     expect(offered()).toHaveLength(60);
     expect(moreRow()).toBeUndefined();
-    expect(asked).toEqual(['25 from 0', '25 from 25', '25 from 25', '25 from 50']);
+    const again = (pages: number) => Array.from({ length: pages }, (_, i) => `25 from ${i * 25}`);
+    expect(asked).toEqual(['25 from 0', '25 from 25', '25 from 25', ...again(2), '25 from 50', ...again(3)]);
     expect(q<HTMLInputElement>('#field-speakers input').value).toBe('lee');
     expect(page.changed()).toEqual({});
     const last = options().at(-1);
@@ -499,11 +500,21 @@ test('every match can be reached, also when one is edited meanwhile: the last ro
   }
 });
 
-test('a match that is gone between two pages hides no other one', async () => {
+test('a match that is gone between two pages hides no other one, also when another one came', async () => {
+  for (const came of [[], [person('older', 'Lee', { slug: 'older' })]]) {
+    await loadsTheLastMatch(came);
+    document.body.innerHTML = '';
+  }
+});
+
+async function loadsTheLastMatch(came: ReturnType<typeof person>[]) {
   const lees = Array.from({ length: 26 }, (_, i) => person(`lee${i}`, 'Lee', { slug: `lee-${i}` }));
   answerLists((params) => {
     const from = Number(params.get('offset'));
-    if (from > 0 && lees.length === 26) lees.shift();
+    if (from > 0 && lees[0]?.id === 'lee0') {
+      lees.shift();
+      lees.push(...came);
+    }
     return Response.json({ data: lees.slice(from, from + 25), total: lees.length });
   });
   const page = await mount({}, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
@@ -513,14 +524,14 @@ test('a match that is gone between two pages hides no other one', async () => {
     if (!row) throw new Error('no row that loads more');
     await press(row);
     await settle();
-    expect(offered()).toHaveLength(25);
-    const last = options().at(-1);
+    expect(offered()).toHaveLength(25 + came.length);
+    const last = options()[24];
     if (last) await press(last);
     expect(page.changed()).toEqual({ speakers: ['lee25'] });
   } finally {
     await page.unmount();
   }
-});
+}
 
 test('an entry deleted or closed to the reader since it was last read shows no title, and another failure keeps it', async () => {
   const seed = (client: QueryClient) => {
