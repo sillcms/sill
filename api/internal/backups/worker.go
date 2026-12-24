@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -90,6 +91,11 @@ func (w *BackupWorker) Timeout(*river.Job[BackupArgs]) time.Duration { return 2 
 
 func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) error {
 	lock, err := w.store.lockOps(ctx)
+	started := false
+	if err == nil {
+		defer lock.release()
+		started, err = startBackup(ctx, lock.conn, job.Args.BackupID)
+	}
 	if err != nil {
 		// The job is not retried, so the row must not stay queued.
 		_, _ = w.store.pool.Exec(context.WithoutCancel(ctx), `UPDATE backups
@@ -97,23 +103,30 @@ func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) err
 		notifyBackup(context.WithoutCancel(ctx), w.store.pool, job.Args.BackupID, "failed")
 		return err
 	}
-	defer lock.release()
-	ctx, stopWatching := lock.watch(ctx)
-	defer stopWatching()
-	return w.store.runBackup(ctx, job.Args.BackupID)
-}
-
-// runBackup writes backup id unless it already finished. A backup that lost its
-// operations lock keeps the status recovery gave it.
-func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE backups SET status = 'running', started_at = now(), progress = 10, error = ''
-		WHERE id = $1 AND status IN ('queued', 'running')`, id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
+	if !started {
 		return nil
 	}
+	ctx, stopWatching := lock.watch(ctx)
+	defer stopWatching()
+	return w.store.writeBackup(ctx, job.Args.BackupID)
+}
+
+// startBackup marks backup id running and reports false when it already
+// finished. It runs on the session that holds the operations lock: a job that
+// lost the lock must not start after the next job marked the unfinished ones
+// failed, because nothing would stop it from recording success.
+func startBackup(ctx context.Context, lock querier, id uuid.UUID) (bool, error) {
+	err := lock.QueryRow(ctx, `UPDATE backups SET status = 'running', started_at = now(), progress = 10, error = ''
+		WHERE id = $1 AND status IN ('queued', 'running') RETURNING id`, id).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// writeBackup writes backup id, which is marked running. A backup that lost its
+// operations lock keeps the status recovery gave it.
+func (s *Store) writeBackup(ctx context.Context, id uuid.UUID) error {
 	notifyBackup(ctx, s.pool, id, "running")
 	key, size, versions, counts, err := s.dump(ctx, id)
 	if err != nil {
@@ -132,6 +145,7 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 	defer cancel()
 	err = nameLostLock(ctx, "backup", ctx.Err())
 	if !errors.Is(err, errLockLost) {
+		var tag pgconn.CommandTag
 		tag, err = s.pool.Exec(recordCtx, `UPDATE backups
 			SET status = 'succeeded', progress = 100, file_key = $2, size_bytes = $3, schema_versions = $4,
 				schema_version = coalesce((SELECT max(v) FROM unnest($4::bigint[]) v), 0), table_counts = $5,
@@ -268,7 +282,13 @@ func (w *RunWorker) Timeout(*river.Job[RunArgs]) time.Duration { return 3 * time
 
 func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	s := w.store
+	var kind string
+	var backupID uuid.UUID
 	lock, err := s.lockOps(ctx)
+	if err == nil {
+		defer lock.release()
+		kind, backupID, err = startRun(ctx, lock.conn, job.Args.RunID)
+	}
 	if err != nil {
 		// The job is not retried, so the row must not stay queued.
 		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE restore_drills
@@ -276,17 +296,8 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 		notifyBackup(context.WithoutCancel(ctx), s.pool, job.Args.RunID, "failed")
 		return err
 	}
-	defer lock.release()
-	var kind string
-	var backupID uuid.UUID
-	// Delete refuses a backup a queued run uses, so backup_id is set here.
-	err = s.pool.QueryRow(ctx, `UPDATE restore_drills SET status = 'running', started_at = now(), progress = 0
-		WHERE id = $1 AND status = 'queued' RETURNING kind, backup_id`, job.Args.RunID).Scan(&kind, &backupID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if kind == "" {
 		return nil
-	}
-	if err != nil {
-		return err
 	}
 	notifyBackup(ctx, s.pool, job.Args.RunID, "running")
 	if kind == "drill" {
@@ -305,6 +316,19 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 		return s.finishRun(ctx, job.Args.RunID, "failed", nil, 0, 0, err, reasonFor(err, kind+" failed"))
 	}
 	return nil
+}
+
+// startRun marks a queued drill or restore running, on the session that holds the
+// operations lock for the reason startBackup gives. The kind is empty when the
+// run is no longer queued.
+func startRun(ctx context.Context, lock querier, id uuid.UUID) (kind string, backupID uuid.UUID, err error) {
+	// Delete refuses a backup a queued run uses, so backup_id is set here.
+	err = lock.QueryRow(ctx, `UPDATE restore_drills SET status = 'running', started_at = now(), progress = 0
+		WHERE id = $1 AND status = 'queued' RETURNING kind, backup_id`, id).Scan(&kind, &backupID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", uuid.Nil, nil
+	}
+	return kind, backupID, err
 }
 
 func (s *Store) stage(ctx context.Context, id uuid.UUID, stage string, progress int) error {
@@ -674,8 +698,11 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO backups (id, kind, created_by)
-			SELECT $1, 'pre_restore', created_by FROM restore_drills WHERE id = $2 RETURNING id`, newID, id).Scan(&preID); err != nil {
+		// Recovery marks this run failed before the backups, so it waits for
+		// this transaction or leaves no running restore to back up for.
+		if err := tx.QueryRow(ctx, `INSERT INTO backups (id, kind, created_by, status, started_at, progress)
+			SELECT $1, 'pre_restore', created_by, 'running', now(), 10 FROM restore_drills
+			WHERE id = $2 AND status = 'running' FOR UPDATE RETURNING id`, newID, id).Scan(&preID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE restore_drills SET pre_restore_backup = $2 WHERE id = $1`, id, preID)
@@ -684,7 +711,7 @@ func (s *Store) restore(ctx context.Context, lock opsLock, id, backupID uuid.UUI
 	if err != nil {
 		return err
 	}
-	if err := s.runBackup(ctx, preID); err != nil {
+	if err := s.writeBackup(ctx, preID); err != nil {
 		return stageError{"could not back up the current site; nothing was restored", err}
 	}
 

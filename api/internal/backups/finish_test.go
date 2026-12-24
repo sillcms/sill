@@ -43,6 +43,13 @@ func countSessions(t *testing.T, pool *pgxpool.Pool) int {
 	return n
 }
 
+func runBackup(ctx context.Context, s *Store, id uuid.UUID) error {
+	if _, err := startBackup(ctx, s.pool, id); err != nil {
+		return err
+	}
+	return s.writeBackup(ctx, id)
+}
+
 func backUp(t *testing.T, s *Store, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
 	requireTools(t)
@@ -53,7 +60,7 @@ func backUp(t *testing.T, s *Store, pool *pgxpool.Pool) uuid.UUID {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind) VALUES ($1, 'manual')`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runBackup(t.Context(), id); err != nil {
+	if err := runBackup(t.Context(), s, id); err != nil {
 		t.Fatalf("backup: %v", err)
 	}
 	return id

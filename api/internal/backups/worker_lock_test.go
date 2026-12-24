@@ -164,7 +164,7 @@ func TestBackupWithoutItsLockKeepsRecoverysStatus(t *testing.T) {
 		work    func(context.Context, *Store, uuid.UUID) error
 	}{
 		{"noticed", true, workBackup},
-		{"not noticed yet", false, func(ctx context.Context, s *Store, id uuid.UUID) error { return s.runBackup(ctx, id) }},
+		{"not noticed yet", false, func(ctx context.Context, s *Store, id uuid.UUID) error { return runBackup(ctx, s, id) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requireTools(t)
@@ -190,6 +190,45 @@ func TestBackupWithoutItsLockKeepsRecoverysStatus(t *testing.T) {
 	}
 }
 
+// Nothing marks a queued run failed when the next job takes the lock over, so
+// the job that lost it must not start the run after that.
+func TestJobWithoutItsLockCannotStart(t *testing.T) {
+	for _, tc := range []struct {
+		table string
+		start func(context.Context, opsLock, uuid.UUID) error
+	}{
+		{"backups", func(ctx context.Context, lock opsLock, id uuid.UUID) error {
+			_, err := startBackup(ctx, lock.conn, id)
+			return err
+		}},
+		{"restore_drills", func(ctx context.Context, lock opsLock, id uuid.UUID) error {
+			_, _, err := startRun(ctx, lock.conn, id)
+			return err
+		}},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			s, pool, _ := newTestStore(t)
+			id := queueBackupRow(t, pool)
+			if tc.table == "restore_drills" {
+				id = queueDrillRow(t, pool, id)
+			}
+			lock, err := s.lockOps(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.release()
+			loseLock(t, s, pool, true, false)(t.Context())
+			if err := tc.start(t.Context(), lock, id); err == nil {
+				t.Error("the job started without its lock")
+			}
+			var status string
+			if err := pool.QueryRow(t.Context(), `SELECT status FROM `+tc.table+` WHERE id = $1`, id).Scan(&status); err != nil || status != "queued" {
+				t.Errorf("status = %q, %v, want queued", status, err)
+			}
+		})
+	}
+}
+
 // stoppedAfterPut calls stop once the file is stored.
 type stoppedAfterPut struct {
 	storage.Driver
@@ -208,7 +247,7 @@ func TestBackupStoppedAfterItsFileIsStoredNamesTheFile(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	s.driver = stoppedAfterPut{s.driver, func(context.Context) { stop() }}
 	id := queueBackupRow(t, pool)
-	if err := s.runBackup(ctx, id); err != nil {
+	if err := runBackup(ctx, s, id); err != nil {
 		t.Error(err)
 	}
 	var status, key string
