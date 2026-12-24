@@ -162,3 +162,43 @@ func TestEntryPathCannotTakeReservedRoutes(t *testing.T) {
 		t.Fatalf("blog index redirected to %q %d", target, code)
 	}
 }
+
+func TestMovedPageHomeLeavesTheChosenHomepageAlone(t *testing.T) {
+	testdb.Open(t)
+	app, pool := testApp(t)
+	author := tokenFor(t, pool, "author")
+	home := publishedPageIn(t, app, author, "en", "home")
+	start := publishedPageIn(t, app, tokenFor(t, pool, "editor"), "en", "start")
+	rename := func(slug string) {
+		t.Helper()
+		if status, raw := putLive(t, app, pool, home, author,
+			map[string]any{"type": "page", "slug": slug, "lang": "en", "title": "Home"}); status != http.StatusOK {
+			t.Fatalf("rename to %s: %d %s", slug, status, raw)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		chosen uuid.UUID
+	}{{"another page", start}, {"the page itself", home}} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := pool.Exec(t.Context(), `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ('en', $1)
+				ON CONFLICT (lang) DO UPDATE SET home_entry_id = $1`, tc.chosen); err != nil {
+				t.Fatal(err)
+			}
+			rename("home-moved")
+			if status, location, _ := visit(t, pool, "/"); status != http.StatusOK {
+				t.Errorf("/ answers %d to %q, want the chosen homepage", status, location)
+			}
+			rename("home")
+		})
+	}
+
+	// Without a chosen homepage the page was the homepage, so visitors follow it.
+	if _, err := pool.Exec(t.Context(), `UPDATE site_language_settings SET home_entry_id = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	rename("home-moved")
+	if target, _, _ := redirectAt(t, pool, "/"); target != "/home-moved/" {
+		t.Errorf("redirect at / = %q, want /home-moved/", target)
+	}
+}

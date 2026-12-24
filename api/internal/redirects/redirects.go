@@ -520,6 +520,19 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 	if from == to || to == "" {
 		return nil
 	}
+	if before.Type == "page" && before.Slug == "home" {
+		// The language root serves the homepage chosen in the settings, whatever
+		// its slug, so it is not the old address of this page.
+		var chosen bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries
+			WHERE lang = $1 AND status = 'published' AND type = ANY($2) AND `+IsHomepage+`)`,
+			before.Lang, m.PageTypeKeys()).Scan(&chosen); err != nil {
+			return err
+		}
+		if chosen {
+			from = ""
+		}
+	}
 	var owner *uuid.UUID
 	err = tx.QueryRow(ctx, `SELECT entry_id FROM redirects WHERE source_path = $1 FOR UPDATE`, to).Scan(&owner)
 	switch {
