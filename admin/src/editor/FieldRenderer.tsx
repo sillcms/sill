@@ -8,7 +8,7 @@ import type { ContentField } from '../content-model';
 import { mediaDetailQuery } from '../media';
 import { isImage } from '../media-library';
 import { siteQuery } from '../nav';
-import { IconButton } from '../ui/Button';
+import { Button, IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { Combobox } from '../ui/Combobox';
 import { dateTimeInZone, zonedInstant } from '../ui/date-time';
@@ -106,7 +106,7 @@ export function FieldRenderer(props: ControlProps) {
 
 function DateTimeControl({ field, id, value, onChange, disabled, error }: ControlProps) {
   const { data: session } = useQuery(sessionQuery);
-  const { data: site, isPending } = useQuery(siteQuery);
+  const { data: site, isError, refetch } = useQuery(siteQuery);
   const timeZone = scheduleTimeZone(site?.timezone, session?.time_zone);
   const stored = text(value);
   const moment = Date.parse(stored);
@@ -120,7 +120,7 @@ function DateTimeControl({ field, id, value, onChange, disabled, error }: Contro
         value={shown}
         timeZone={timeZone}
         // A time picked before the site's zone is known would mean another moment.
-        disabled={disabled || isPending}
+        disabled={disabled || !site}
         {...(error && { error })}
         onChange={(picked) => {
           const result = zonedInstant(picked, timeZone);
@@ -128,6 +128,14 @@ function DateTimeControl({ field, id, value, onChange, disabled, error }: Contro
         }}
       />
       {stored && !disabled && <Remove label={`Clear ${field.label}`} onClick={() => onChange('')} />}
+      {isError && !site && !disabled && (
+        <p className="ui-help">
+          Could not load the site’s time zone.{' '}
+          <Button size="sm" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </p>
+      )}
     </div>
   );
 }

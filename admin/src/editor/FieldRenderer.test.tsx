@@ -268,6 +268,35 @@ test('a date and time waits for the site time zone, which decides what a picked 
   }
 });
 
+test('a date and time stays closed when the site time zone cannot be read, until a retry reads it', async () => {
+  const answer = globalThis.fetch;
+  let down = true;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (!String(input).endsWith('/site')) return answer(input, init);
+      if (down) return new Response('{}', { status: 500 });
+      return Response.json({ data: { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', languages: [] } });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount({ doors_open: '2027-01-31T08:00:00Z' }, { siteLoaded: false });
+  try {
+    await settle();
+    const trigger = () => q<HTMLButtonElement>('#field-doors_open .dtp-trigger');
+    expect(trigger().disabled).toBe(true);
+    expect(row('doors_open').textContent).toContain('Could not load the site’s time zone.');
+    down = false;
+    const retry = [...row('doors_open').querySelectorAll('button')].find((b) => b.textContent === 'Retry');
+    if (!retry) throw new Error('no Retry');
+    await click(retry);
+    await settle();
+    expect(trigger().disabled).toBe(false);
+    expect(trigger().textContent).toContain('09:00');
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('a time the clock change skips is refused instead of moved', async () => {
   const page = await mount({ doors_open: '2027-03-28T10:00:00Z' });
   try {

@@ -655,6 +655,23 @@ test('an entry New creates after the person left the list does not take them to 
   await page.unmount();
 });
 
+test('an entry New creates after the person opened another view does not take them out of it', async () => {
+  const [createReady, answer] = gate();
+  const pages = { id: LIVE, name: 'Live pages', shared: false, can_edit: true, config: { type: 'page' } };
+  const server = backend({ createReady, views: [pages] });
+  const page = await mount('/entries');
+  const action = () => document.querySelector<HTMLButtonElement>('.el-new-full');
+  await settle(() => action() !== null && !action()?.disabled);
+  await act(async () => action()?.click());
+  await settle(() => server.created.length === 1);
+  await act(async () => page.router.history.push(`/entries?view=${LIVE}`));
+  await settle(() => page.router.state.location.search.view === LIVE);
+  answer();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(page.router.state.location.pathname).toBe('/entries');
+  await page.unmount();
+});
+
 test('an entry New creates while quick edit is open does not close it', async () => {
   const [createReady, answer] = gate();
   const row: Entry = {
