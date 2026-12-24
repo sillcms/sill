@@ -92,12 +92,13 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 
 	// The files of a failed import stay: another import may already use them once
 	// this one lost its lock, and the next run takes the ones it finds.
-	stored := 0
+	var stored []string
 	failed := func(err error) error {
-		if stored == 0 {
+		if len(stored) == 0 {
 			return err
 		}
-		return errors.Join(err, writef(stderr, "%d new media files stay in storage; running the import again uses them\n", stored))
+		return errors.Join(err, writef(stderr, "%d new media files may be in storage already, public at these addresses; running the import again uses them:\n%s\n",
+			len(stored), strings.Join(stored, "\n")))
 	}
 	for _, planned := range writes {
 		upload, err := readBundleMedia(verified.source, planned.item.ID, planned.file, verified.maxUpload)
@@ -109,10 +110,14 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 		if err := lock.Ping(ctx); err != nil {
 			return failed(fmt.Errorf("lost the bundle import lock: %w", err))
 		}
-		if err := driver.PutNew(ctx, planned.targetKey, bytes.NewReader(upload.Data), upload.Size, upload.MIME); err != nil {
+		err = driver.PutNew(ctx, planned.targetKey, bytes.NewReader(upload.Data), upload.Size, upload.MIME)
+		// A write that fails can have stored the file, unless another one was there.
+		if !errors.Is(err, storage.ErrExists) {
+			stored = append(stored, "/media/"+planned.targetKey)
+		}
+		if err != nil {
 			return failed(fmt.Errorf("store media %s: %w", planned.item.ID, err))
 		}
-		stored++
 	}
 
 	var dropped []string
@@ -123,6 +128,9 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 			return err
 		}
 		if err := checkBundleLanguages(ctx, tx, verified); err != nil {
+			return err
+		}
+		if err := content.LockImportGroupsTx(ctx, tx, missing); err != nil {
 			return err
 		}
 		if err := checkReusedBundleEntriesTx(ctx, tx, reused); err != nil {

@@ -1505,6 +1505,78 @@ func TestEntriesImportBundleWaitsForAPendingFileDelete(t *testing.T) {
 	}
 }
 
+// Deleting a file locks the entries that use it before the file.
+func TestEntriesImportBundleLocksTranslationsBeforeReusedMedia(t *testing.T) {
+	pool, driver := bundleTarget(t)
+	_, row, png := validTestBundle(t)
+	insertCollisionMedia(t, pool, driver, row.ID, row.StorageKey, png)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix) VALUES ('de', 'Deutsch', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	source, err := content.NewStore(pool, &testdb.Notifier{}).Create(t.Context(), content.Input{Type: "post", Slug: "source", Lang: "en", Title: "Source"}, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeTestBundle(t, dir, `{"type":"post","slug":"quelle","lang":"de","title":"Quelle","body":[],"seo":{},"translation_group":"`+source.TranslationGroup.String()+`"}`+"\n",
+		[]media.BundleMedia{row}, []testBundleFile{{path: "media/" + row.StorageKey, data: png}}, nil)
+	verified := verifyTestBundle(t, dir)
+	testdb.LocksInOrder(t, pool, func() error { return importVerifiedForTest(t, pool, verified, driver) },
+		`SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`, source.ID, `SELECT 1 FROM media WHERE id = $1 FOR UPDATE`, row.ID)
+}
+
+// brokenPut fails to store the file at key, with or without having stored it.
+type brokenPut struct {
+	storage.Creator
+	key    string
+	stores bool
+	err    error
+}
+
+func (d brokenPut) PutNew(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	if key != d.key {
+		return d.Creator.PutNew(ctx, key, r, size, mime)
+	}
+	if d.stores {
+		if err := d.Creator.PutNew(ctx, key, r, size, mime); err != nil {
+			return err
+		}
+	}
+	return d.err
+}
+
+func TestEntriesImportBundleNamesTheFilesItMayHaveStored(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stores bool
+		err    error
+		named  bool
+	}{
+		"the answer is lost":     {true, errors.New("connection reset"), true},
+		"another file was there": {false, storage.ErrExists, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool, driver := bundleTarget(t)
+			useEventMediaModel(t)
+			fixture := writeCollisionBundle(t)
+			verified := verifyTestBundle(t, fixture.bundle)
+			var stderr bytes.Buffer
+			notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
+			second := brokenPut{Creator: driver, key: fixture.posterKey, stores: tc.stores, err: tc.err}
+			if err := runVerifiedBundleImport(t.Context(), verified, pool, content.NewStore(pool, notifier),
+				media.NewStore(pool, driver, notifier, nil), second, io.Discard, &stderr); !errors.Is(err, tc.err) {
+				t.Fatalf("import = %v, want %v", err, tc.err)
+			}
+			if !strings.Contains(stderr.String(), "/media/"+fixture.coverKey+"\n") {
+				t.Errorf("message = %q, want it to name the stored file", stderr.String())
+			}
+			if got := strings.Contains(stderr.String(), "/media/"+fixture.posterKey+"\n"); got != tc.named {
+				t.Errorf("message = %q, want the file whose write failed named = %v", stderr.String(), tc.named)
+			}
+		})
+	}
+}
+
 // Deleting them could take a file from another import that already uses it.
 func TestEntriesImportBundleKeepsItsFilesWhenEntriesFail(t *testing.T) {
 	pool, driver := bundleTarget(t)

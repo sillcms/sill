@@ -116,3 +116,17 @@ func TestImportEntriesRefusesPublishedWhileApprovalRequired(t *testing.T) {
 		t.Fatalf("import draft and private while approval is required: %v", err)
 	}
 }
+
+// Deleting a file locks the entries that use it before the file.
+func TestImportLocksTranslationsBeforeMedia(t *testing.T) {
+	f := newFieldsFixture(t)
+	f.german(t)
+	cover := f.media(t, "image/png")
+	source := f.create(t, validInput("source", "en"))
+	german := withGroup(validInput("quelle", "de"), source)
+	german.CoverMediaID = content.OptionalID{Set: true, ID: &cover}
+	testdb.LocksInOrder(t, f.pool, func() error {
+		_, err := f.ImportEntries(t.Context(), []content.ImportEntry{{Input: german}})
+		return err
+	}, `SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`, source.ID, `SELECT 1 FROM media WHERE id = $1 FOR UPDATE`, cover)
+}

@@ -62,6 +62,10 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 	if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 		return nil, nil, err
 	}
+	// Creating an entry locks the files it names, so the entries come first.
+	if err := LockImportGroupsTx(ctx, tx, items); err != nil {
+		return nil, nil, err
+	}
 	langs, err := redirects.ActiveLanguages(ctx, tx)
 	if err != nil {
 		return nil, nil, err
@@ -102,7 +106,8 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 		}
 	}
 	// An entry the site had is the source of its group, so it may not change
-	// until the imported ones have its shared values.
+	// until the imported ones have its shared values. A group can have got one
+	// since the lock above.
 	if err := lockTranslationsTx(ctx, tx, ids...); err != nil {
 		return nil, nil, err
 	}
@@ -140,6 +145,19 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 		}
 	}
 	return entries, dropped, nil
+}
+
+// LockImportGroupsTx locks the entries the site already has in the translation
+// groups that items join, by id. A caller whose transaction locks media before
+// ImportEntriesTx calls it ahead of that, in the order db.InTx gives.
+func LockImportGroupsTx(ctx context.Context, tx pgx.Tx, items []ImportEntry) error {
+	var groups []uuid.UUID
+	for _, item := range items {
+		if group := item.Input.TranslationGroup; group != nil {
+			groups = append(groups, *group)
+		}
+	}
+	return lockGroupsTx(ctx, tx, groups...)
 }
 
 // ImportedLinksTx returns in with the cover, files and entry references an
