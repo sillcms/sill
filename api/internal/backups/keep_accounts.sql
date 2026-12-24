@@ -1,6 +1,6 @@
 -- A restore from the admin changes nobody's way to sign in and gives nobody more
 -- access than they had just before it. This part runs before pg_restore and
--- copies every table that signing in reads, which the fence keeps from changing.
+-- copies every table that signing in reads.
 -- pg_temp.keep_accounts() puts the copies in the restored tables and compares
 -- accounts by id. The copies hold password hashes and two-step secrets, so they
 -- are temporary tables that end with the transaction.
@@ -8,8 +8,13 @@ DO $$
 DECLARE
 	name text;
 BEGIN
+	-- The sill command writes past the fence. With the tables locked, a change it
+	-- makes from here on waits and then goes into the restored tables. A role
+	-- change locks releases and entries before the account, so they come first.
+	LOCK TABLE releases, entries IN ACCESS EXCLUSIVE MODE;
 	FOREACH name IN ARRAY ARRAY['users', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
 		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy'] LOOP
+		EXECUTE format('LOCK TABLE %I IN ACCESS EXCLUSIVE MODE', name);
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
 END $$;

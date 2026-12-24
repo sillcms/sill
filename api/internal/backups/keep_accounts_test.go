@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -312,6 +314,102 @@ func TestPasswordChangedAfterTheBackupStays(t *testing.T) {
 		if _, err := users.Login(t.Context(), emails[i], old, auth.LoginMetadata{}); !errors.Is(err, auth.ErrInvalidCredentials) {
 			t.Errorf("%s signs in with the password in the backup: err = %v, want ErrInvalidCredentials", name, err)
 		}
+	}
+}
+
+// holdPgRestore keeps the pg_restore of the next restore from writing its first
+// statement until the test calls the func it returns.
+func holdPgRestore(t *testing.T) (resume func()) {
+	t.Helper()
+	real, err := exec.LookPath("pg_restore")
+	if err != nil {
+		t.Skip("pg_restore is not installed")
+	}
+	bin := t.TempDir()
+	resumed := filepath.Join(bin, "resumed")
+	tool := "#!/bin/sh\ncase \"$*\" in *--file=-*) while [ ! -e '" + resumed + "' ]; do sleep 0.05; done;; esac\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "pg_restore"), []byte(tool), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() {
+		if err := os.WriteFile(resumed, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// The sill command writes to the database directly, so the fence does not stop
+// it.
+func TestAccessTakenAwayWhileTheRestoreStartsStaysAway(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db, users := site{t, pool}, auth.NewStore(pool)
+	admin, demoted, unenrolled := db.user("administrator"), db.user("administrator"), db.user("editor")
+	db.setTwoStep(unenrolled, "removed")
+	appToken := "access-" + demoted.String()
+	hash := auth.HashToken(appToken)
+	db.exec(`INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'App', '{}') ON CONFLICT DO NOTHING`, appClient)
+	db.exec(`INSERT INTO oauth_access_tokens (token_hash, family_id, user_id, client_id, scopes, expires_at)
+		VALUES ($1, $2, $2, $3, '{}', now() + interval '1 hour')`, hash[:], demoted, appClient)
+	backupID := backUp(t, s, pool)
+	run := uuid.New()
+	db.exec(`INSERT INTO restore_drills (id, kind, backup_id, created_by) VALUES ($1, 'restore', $2, $3)`, run, backupID, admin)
+
+	resume := holdPgRestore(t)
+	restored := make(chan error, 1)
+	go func() { restored <- workRun(t.Context(), s, run) }()
+	waitUntil := func(what string, happened func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); !happened(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				resume()
+				t.Fatalf("waited too long for %s", what)
+			}
+		}
+	}
+	sessions := func(where string) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND `+where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	waitUntil("the restore to copy the accounts", func() bool {
+		return sessions(`application_name LIKE '`+restoreSession+`%' AND state = 'idle in transaction'
+			AND state_change < clock_timestamp() - interval '500 milliseconds'`) == 1
+	})
+	var returned atomic.Int32
+	changed := make(chan error, 2)
+	for _, change := range []func() error{
+		func() error { _, err := users.UpdateUserRole(t.Context(), demoted, auth.RoleEditor); return err },
+		func() error { return users.RemoveTwoFactor(t.Context(), unenrolled) },
+	} {
+		go func() {
+			err := change()
+			returned.Add(1)
+			changed <- err
+		}()
+	}
+	waitUntil("the changes to finish or to wait for the restore", func() bool {
+		return int(returned.Load())+sessions(`wait_event_type = 'Lock'`) == 2
+	})
+	resume()
+	if err := <-restored; err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	for range 2 {
+		if err := <-changed; err != nil {
+			t.Errorf("a change made while the restore started: %v", err)
+		}
+	}
+	if got := db.account(demoted); got != "editor" {
+		t.Errorf("the account demoted while the restore started = %q, want editor", got)
+	}
+	if n := db.texts(`SELECT 'two-step' FROM user_totp WHERE user_id = $1`, unenrolled); len(n) != 0 {
+		t.Error("two-step sign-in that was removed while the restore started is back")
+	}
+	if _, err := users.ResolveOAuthToken(t.Context(), appToken); err == nil {
+		t.Error("the app token that ended with the higher role works again")
 	}
 }
 
