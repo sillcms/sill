@@ -26,6 +26,31 @@ Each successful build is written to a new directory under `STATIC_OUTPUT_DIR/bui
 
 Draft previews need the live renderer. In static mode the front door answers `/preview/<token>` as the static build would, with the 404 page, and a static export has no preview route. To preview drafts, switch the site to `live` on a host that runs the renderer.
 
+### Search in static mode
+
+A static build writes a search index to `pagefind/` next to the pages. The search page of each language, such as `/search/` and `/he/search/`, downloads the parts of the index that a search needs and searches them in the visitor's browser with [Pagefind](https://pagefind.app) 1.5.0 (MIT license). No search reaches the API, so search works on a host that has only the exported files, and while the API is down. The program that writes the index is installed with the other packages in `web/`; the build does not download it.
+
+- **What it finds.** The title and the text of every published entry in an active language, when its type has `Search` on and its page is not `noindex`. Menus, headers, footers and list pages are not searched. The text is what the page shows, so a visible custom field is found even when it is not marked `Searchable()`, which live mode requires.
+- **When it changes.** The index belongs to the build, so a published change is found once the next build succeeds. When the index cannot be written, the build fails and the previous site stays online.
+- **Languages.** A search page finds entries in its own language only. English and Arabic words are found in many other forms of the same word, for example "مكتبة" in a text that has "المكتبة". Pagefind has no such rules for Hebrew. It finds a Hebrew word as it is written, and longer words that start with it: "הילד" finds "הילדים", and "ילדים" does not.
+- **Without JavaScript.** The search page says that search needs JavaScript and shows no form. The rest of the site works without it.
+- **Size.** Measured on a laptop with 1,000 posts of about 400 words each: the index added 3.1 MB to the export (16.3 to 19.6 MB in all) and about 1.2 seconds to a 2.2-second build. A visitor's first search downloaded 139 KB, and later ones 25 to 57 KB.
+
+The front door sends no `Content-Security-Policy` for the site. If your host or proxy sends one, search needs these two directives:
+
+- `script-src 'self' 'wasm-unsafe-eval'`: Pagefind is a script on your own site that runs WebAssembly. `'wasm-unsafe-eval'` allows WebAssembly and not `eval()`, so `'unsafe-eval'` is not needed, and neither is `'unsafe-inline'`.
+- `connect-src 'self'`: the script downloads the index from your own site.
+
+The repository's tests run the home page and the search of each bundled theme under this strict policy. It assumes that media is on the site's own origin. Add the origins that your site loads anything else from, such as analytics:
+
+```text
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'
+```
+
+When the policy blocks the index, the search page reports that it could not download it and offers to try again.
+
+A theme with a `Search` template of its own shows static search with the `StaticSearch` component; see `web/src/components/StaticSearch.astro` and the bundled themes' `search.astro`.
+
 ### Static mode on other hosts
 
 A static export can also be served by another host: a CI build with `OUTPUT=static` triggered by a deploy hook from `DEPLOY_HOOKS` or the legacy `DEPLOY_HOOK_URL`, uploaded to Netlify, Cloudflare Pages or a plain file host. The front door then no longer sees visitors' page requests, so some features depend on the host:
@@ -38,6 +63,7 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 | Media (`/media/...`) | served by the front door | page links point at `CMS_MEDIA_URL` or `MEDIA_PUBLIC_URL`, so that origin must be public; resized images are files in the export | same as Netlify | same as Netlify |
 | Not-found log | yes, recorded by the front door | through the beacon below | through the beacon below | through the beacon below |
 | Draft previews | no | no | no | no |
+| [Search](#search-in-static-mode) | yes, in the browser | yes, in the browser | yes, in the browser | yes, in the browser |
 
 Image placeholders (the blurred preview shown while a photo loads) are inline `data:` images. A `Content-Security-Policy` on the host must allow `data:` in `img-src`, or browsers block them and the image space stays empty until the photo arrives.
 

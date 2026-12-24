@@ -3,6 +3,7 @@ import node from "@astrojs/node";
 import { fileURLToPath } from "node:url";
 import { buildReport } from "./src/lib/build-report.ts";
 import { pruneBuildFallbacks } from "./src/lib/redirect-fallbacks.ts";
+import { searchIndex } from "./src/lib/search-index.ts";
 
 const output = process.env.OUTPUT === "static" ? "static" : "server";
 const outDir = process.env.ASTRO_OUT_DIR ?? "./dist";
@@ -71,7 +72,7 @@ export default defineConfig({
   build: {
     inlineStylesheets: "never",
   },
-  integrations: [policyFiles(), ...(reportPath ? [buildReport(reportPath)] : [])],
+  integrations: [policyFiles(), ...(output === "static" ? [searchIndex()] : []), ...(reportPath ? [buildReport(reportPath)] : [])],
   // Resizing is only allowed for the media host baked in here, so pages must use the same one.
   vite: {
     build: {

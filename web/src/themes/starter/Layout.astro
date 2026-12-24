@@ -8,7 +8,6 @@ import GlobalsFooter from "../../components/GlobalsFooter.astro";
 import { loadGlobals } from "../../lib/globals";
 import type { LanguageLink } from "../../lib/language-links";
 import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks, type NavLink } from "../../lib/menus";
-import { isStaticOutput } from "../../lib/mode";
 import { blogPath, homePath, searchPath } from "../../lib/paths";
 import { siteNameFor, verificationMeta } from "../../lib/site";
 import "./layout.css";
@@ -35,7 +34,7 @@ const headerLinks = navLinks(headerMenu, [
 const searchNavLink = { label: "Search", href: searchPath(lang, langs), newTab: false, children: [], lang: "en" };
 const hasNavHref = (links: NavLink[], href: string): boolean =>
   links.some((link) => link.href === href || hasNavHref(link.children, href));
-if (!isStaticOutput && !hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
+if (!hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
 const footerLinks = navLinks(footerMenu, []);
 ---
 <!doctype html>

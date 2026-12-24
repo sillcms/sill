@@ -9,7 +9,8 @@ interface Props {
   model: ContentModel;
   query: string;
   result?: SearchResult | undefined;
+  indexed?: boolean;
 }
-const { lang, langs, settings, model, query, result } = Astro.props;
+const { lang, langs, settings, model, query, result, indexed = false } = Astro.props;
 ---
-<SearchResults lang={lang} langs={langs} settings={settings} model={model} query={query} result={result} />
+<SearchResults lang={lang} langs={langs} settings={settings} model={model} query={query} result={result} indexed={indexed} />

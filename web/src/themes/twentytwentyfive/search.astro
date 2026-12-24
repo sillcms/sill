@@ -1,5 +1,7 @@
 ---
 import type { ContentModel, Language, SearchResult, SiteSettings } from "../../lib/cms";
+import StaticSearch from "../../components/StaticSearch.astro";
+import { isStaticOutput } from "../../lib/mode";
 import { entryPath, searchPath } from "../../lib/paths";
 import SearchForm from "./SearchForm.astro";
 import "./archive.css";
@@ -11,18 +13,29 @@ interface Props {
   model: ContentModel;
   query: string;
   result?: SearchResult | undefined;
+  indexed?: boolean;
 }
-const { lang, langs, settings, model, query, result } = Astro.props;
+const { lang, langs, settings, model, query, result, indexed = false } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "long" });
 const hits = result?.ok ? result.hits : [];
 const refused = result?.ok === false && result.reason === "invalid";
 ---
-<section class="tt5-list" lang="en">
+<section class="tt5-list" lang="en" data-static-search={isStaticOutput ? "" : undefined}>
   <header class="tt5-content tt5-list-heading">
     <h1>{query ? <>Matches for “<span lang={lang}>{query}</span>”</> : "Look something up"}</h1>
     <SearchForm action={searchPath(lang, langs)} query={query} lang={lang} errorId={refused ? "tt5-search-error" : undefined} />
   </header>
-  {!query ? (
+  {isStaticOutput ? (
+    <StaticSearch lang={lang} indexed={indexed} textClass="tt5-content tt5-empty" listClass="tt5-posts">
+      <Fragment slot="prompt">Type a word or two to look through every published page and post.</Fragment>
+      <Fragment slot="none">Nothing on the site matches those words. Other or fewer words may turn something up.</Fragment>
+      <li class="tt5-post">
+        <h2 class="tt5-content tt5-post-title"><a data-hit-title></a></h2>
+        <p class="tt5-content tt5-post-excerpt" data-hit-excerpt></p>
+        <p class="tt5-content tt5-post-date"><a><time data-hit-date="long"></time></a></p>
+      </li>
+    </StaticSearch>
+  ) : !query ? (
     <p class="tt5-content tt5-empty">Type a word or two to look through every published page and post.</p>
   ) : !result ? null : !result.ok ? (
     <p id="tt5-search-error" class="tt5-content tt5-empty" role="alert">

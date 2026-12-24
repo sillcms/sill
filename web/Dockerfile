@@ -17,7 +17,8 @@ RUN bun run build
 FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS deps
 WORKDIR /app
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile --production
+# Only a static build runs Pagefind, and its program adds over 50 MB.
+RUN bun install --frozen-lockfile --production && rm -rf node_modules/pagefind node_modules/@pagefind
 
 FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS runtime
 ENV NODE_ENV=production \

@@ -1,0 +1,25 @@
+[data-static-search] [hidden] {
+  display: none;
+}
+
+/* Without scripts the page shows the <noscript> text alone, not a form that does nothing. */
+@media (scripting: none) {
+  [data-static-search] :is(form[role="search"], [data-search-state]) {
+    display: none;
+  }
+}
+
+/* The list below brings its own space. */
+[data-static-search] [data-search-state="found"] {
+  padding-block-end: 0;
+}
+
+.search-retry {
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+}

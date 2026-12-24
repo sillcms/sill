@@ -30,7 +30,7 @@ export type ListProps = {
   prev?: string | undefined;
   next?: string | undefined;
 };
-export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; model: ContentModel; query: string; result?: SearchResult | undefined };
+export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; model: ContentModel; query: string; result?: SearchResult | undefined; /** In a static export: whether the search index has pages in lang. */ indexed?: boolean };
 export type NotFoundProps = { langs: Language[]; settings: SiteSettings };
 
 export interface Theme {

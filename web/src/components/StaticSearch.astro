@@ -1,0 +1,36 @@
+---
+// The results part of a static export's search page, for the search template of
+// any theme. The theme puts data-static-search on the element that holds this
+// component and its search form, and passes its words in the "prompt" and
+// "none" slots and its list item in the default slot. The script fills the
+// item's links, [data-hit-title], [data-hit-excerpt] and <time data-hit-date>.
+import "./static-search.css";
+
+interface Props {
+  lang: string;
+  indexed: boolean;
+  textClass: string;
+  listClass: string;
+}
+const { lang, indexed, textClass, listClass } = Astro.props;
+---
+<div role="status" data-search-indexed={indexed ? "" : undefined}>
+  <p class={textClass} data-search-state="prompt"><slot name="prompt" /></p>
+  <p class={textClass} data-search-state="loading" hidden>Searching…</p>
+  <p class={textClass} data-search-state="none" hidden><slot name="none" /></p>
+  <p class={textClass} data-search-state="found" hidden><bdi data-search-summary></bdi></p>
+</div>
+<div role="alert">
+  <p class={textClass} data-search-state="failed" hidden>
+    Search could not download its index. Check your connection. <button class="search-retry" type="button" data-search-retry>Try again</button>
+  </p>
+</div>
+<ol class={listClass} lang={lang} data-search-list hidden></ol>
+<template data-search-hit><slot /></template>
+<noscript>
+  <p class={textClass}>Search on this site runs in your browser and needs JavaScript, which is turned off. The menu and the links on each page work without it.</p>
+</noscript>
+<script>
+  import { initStaticSearch } from "../scripts/static-search";
+  initStaticSearch();
+</script>
