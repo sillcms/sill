@@ -61,7 +61,9 @@ func TestEntryPath(t *testing.T) {
 		{"prefixed home", EntryRef{Type: "page", Slug: "home", Lang: "de"}, "/de/"},
 		{"prefixed page", EntryRef{Type: "page", Slug: "about", Lang: "de"}, "/de/about/"},
 		{"prefixed post", EntryRef{Type: "post", Slug: "hallo", Lang: "de"}, "/de/blog/hallo/"},
-		{"unknown language", EntryRef{Type: "page", Slug: "about", Lang: "fr"}, "/about/"},
+		{"home in a language left out", EntryRef{Type: "page", Slug: "home", Lang: "fr"}, ""},
+		{"page in a language left out", EntryRef{Type: "page", Slug: "about", Lang: "fr"}, ""},
+		{"homepage in a language left out", EntryRef{Type: "post", Slug: "salut", Lang: "fr", Homepage: true}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -69,6 +71,25 @@ func TestEntryPath(t *testing.T) {
 				t.Fatalf("EntryPath() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestListAndTermPathsNeedTheirLanguage(t *testing.T) {
+	for _, tc := range []struct{ lang, list, term, blog, home string }{
+		{"en", "/blog/", "/tag/go/", "/blog/", "/"},
+		{"de", "/de/blog/", "/de/tag/go/", "/de/blog/", "/de/"},
+		{"fr", "", "", "", ""},
+	} {
+		for name, got := range map[string][2]string{
+			"EntryListPath": {EntryListPath("post", tc.lang, twoLanguages), tc.list},
+			"TermPath":      {TermPath(TermRef{Taxonomy: "tag", Slug: "go", Lang: tc.lang}, twoLanguages), tc.term},
+			"BlogPath":      {BlogPath(tc.lang, twoLanguages), tc.blog},
+			"HomePath":      {HomePath(tc.lang, twoLanguages), tc.home},
+		} {
+			if got[0] != got[1] {
+				t.Errorf("%s in %s = %q, want %q", name, tc.lang, got[0], got[1])
+			}
+		}
 	}
 }
 

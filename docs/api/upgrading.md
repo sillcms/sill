@@ -15,6 +15,7 @@ Sill has no tagged release yet, so these notes are for anyone who runs an earlie
 | have a query or a fragment in `SITE_URL` | Remove it, or the API does not start. |
 | restore backups from the admin | Install `psql` on the server, of the same major version as `pg_dump` and `pg_restore`. The Docker image has it. |
 | store media in a bucket | The bucket has to support `CopyObject` and the `If-None-Match` header. AWS S3, R2 and MinIO do. No new permission is needed. |
+| have, or had, a language switched off, or chose a homepage in Settings | Nothing. The upgrade removes redirects that moved entries left outside the prefix of a language that is still switched off. After it, open **Redirects** and look for others, marked *auto: created when an entry moved*, that hide a live page: one from `/` while Settings choose a homepage, or one of an entry in a language you switched on again with neither address under its prefix. Delete those. The mark is gone once the entry is deleted. If you publish to static files or use a CDN, publish the site again. |
 | run several API servers | Each opens up to 20 database connections. Set `pool_max_conns` in `DATABASE_URL` when that is more than the database allows. |
 
 ## Removed `/api/v1/public` and `PUBLIC_TOKEN`

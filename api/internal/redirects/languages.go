@@ -85,8 +85,20 @@ func withMirror(m addressMove) []addressMove {
 	return []addressMove{m, {from: from, to: to, entryID: m.entryID}}
 }
 
+// homePath is the home of a language, which every address in it starts with, or
+// "" when langs leaves the language out: an address without its prefix would be
+// one of the default language's.
 func homePath(code string, langs []Language) string {
-	return EntryPath(EntryRef{Type: "page", Slug: "home", Lang: code}, langs)
+	for _, l := range langs {
+		if l.Code != code {
+			continue
+		}
+		if prefix := urlPrefix(l); prefix != "" {
+			return "/" + prefix + "/"
+		}
+		return "/"
+	}
+	return ""
 }
 
 func urlPrefix(lang Language) string {

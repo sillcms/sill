@@ -689,6 +689,9 @@ A redirect also reports `entry_id` when an entry's URL change created it, `creat
 `hits_30d`, the times the front door served it in the last 30 days. Hits are counted in memory and
 written every 30 seconds, so the newest hits show up after the next write.
 
+When a published entry's URL changes, the old one redirects to the new one. Both keep the URL prefix
+of the entry's language while that language is switched off.
+
 A redirect applies before the site serves anything at its source, so an editor's rule wins over a live
 page. A redirect a WordPress import wrote reports `only_when_missing: true`, yields to any matching
 editor pattern, and applies only where the site would otherwise answer `404`: a page, file, markdown

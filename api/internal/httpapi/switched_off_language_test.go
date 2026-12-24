@@ -1,0 +1,127 @@
+package httpapi
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/content"
+	"gocms/api/internal/redirects"
+	"gocms/api/internal/sitecache"
+	"gocms/api/internal/testdb"
+)
+
+// germanSwitchedOff opens a clean database with English as the default
+// language and German at /de/, switched off.
+func germanSwitchedOff(t *testing.T) (*fiber.App, *pgxpool.Pool) {
+	t.Helper()
+	testdb.Open(t)
+	app, pool := testApp(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix, active) VALUES ('de', 'Deutsch', 'de', false)
+		ON CONFLICT (code) DO UPDATE SET url_prefix = 'de', active = false`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de") })
+	return app, pool
+}
+
+// publishedPageIn creates and publishes a page as the user the token belongs to.
+func publishedPageIn(t *testing.T, app *fiber.App, token, lang, slug string) uuid.UUID {
+	t.Helper()
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", token,
+		map[string]any{"type": "page", "slug": slug, "lang": lang, "title": slug})
+	if status != http.StatusCreated {
+		t.Fatalf("create %s page %s: %d %s", lang, slug, status, raw)
+	}
+	id := decodeData[content.Entry](t, raw).ID
+	if status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+id.String()+"/status", token,
+		map[string]any{"status": "published"}); status != http.StatusOK {
+		t.Fatalf("publish %s page %s: %d %s", lang, slug, status, raw)
+	}
+	return id
+}
+
+// visit asks a front door over pool's redirects for path. Its renderer answers
+// every address with a page that names the address.
+func visit(t *testing.T, pool *pgxpool.Pool, path string) (status int, location, body string) {
+	t.Helper()
+	renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "page at "+r.URL.Path)
+	}))
+	defer renderer.Close()
+	table, err := sitecache.NewRedirectCache(t.Context(), redirects.NewStore(pool, &testdb.Notifier{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	door, err := sitecache.NewApp(sitecache.Config{
+		Origin: renderer.URL, Cache: sitecache.NewMemoryStore(1 << 20), Redirects: table, Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := door.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header.Get("Location"), string(raw)
+}
+
+func TestMoveInASwitchedOffLanguageLeavesOtherAddressesAlone(t *testing.T) {
+	app, pool := germanSwitchedOff(t)
+	author := tokenFor(t, pool, "author")
+	for _, tc := range []struct{ slug, sitePath, oldPath, newPath string }{
+		{"home", "/", "/de/", "/de/home-moved/"},
+		{"about", "/about/", "/de/about/", "/de/about-moved/"},
+	} {
+		t.Run(tc.slug, func(t *testing.T) {
+			id := publishedPageIn(t, app, author, "de", tc.slug)
+			if status, raw := putLive(t, app, pool, id, author,
+				map[string]any{"type": "page", "slug": tc.slug + "-moved", "lang": "de", "title": tc.slug}); status != http.StatusOK {
+				t.Fatalf("move: %d %s", status, raw)
+			}
+			if status, location, body := visit(t, pool, tc.sitePath); status != http.StatusOK || body != "page at "+tc.sitePath {
+				t.Errorf("%s answers %d %q to %q, want the site's own page", tc.sitePath, status, body, location)
+			}
+			if target, code, _ := redirectAt(t, pool, tc.oldPath); target != tc.newPath || code != http.StatusMovedPermanently {
+				t.Errorf("redirect at %s = %q %d, want %s 301", tc.oldPath, target, code, tc.newPath)
+			}
+		})
+	}
+}
+
+// A caller with redirects:manage replaces the redirect at an entry's new
+// address and points redirects to the old one at the new one, so an address
+// without the language's prefix would change redirects of other pages.
+func TestEditorMoveInASwitchedOffLanguageKeepsManagedRedirects(t *testing.T) {
+	app, pool := germanSwitchedOff(t)
+	editor := tokenFor(t, pool, "editor")
+	managed := map[string]string{"/kontakt/": "/contact/", "/firma/": "/team/"}
+	for source, target := range managed {
+		if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/redirects", editor,
+			map[string]any{"source_path": source, "target": target, "status": 301}); status != http.StatusCreated {
+			t.Fatalf("create redirect %s: %d %s", source, status, raw)
+		}
+	}
+	id := publishedPageIn(t, app, editor, "de", "team")
+	if status, raw := putLive(t, app, pool, id, editor,
+		map[string]any{"type": "page", "slug": "kontakt", "lang": "de", "title": "Kontakt"}); status != http.StatusOK {
+		t.Fatalf("move: %d %s", status, raw)
+	}
+	for source, want := range managed {
+		if target, _, _ := redirectAt(t, pool, source); target != want {
+			t.Errorf("managed redirect at %s = %q, want %s", source, target, want)
+		}
+	}
+}

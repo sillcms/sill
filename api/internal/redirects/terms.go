@@ -26,14 +26,15 @@ func TermPath(t TermRef, langs []Language) string {
 }
 
 // TermPathForModel is TermPath for a model a test or store was given. A term of
-// a taxonomy that is not declared, or has no archives, has no address: "".
+// a taxonomy that is not declared, or has no archives, has no address: "". Nor
+// has a term in a language langs leaves out.
 func TermPathForModel(t TermRef, langs []Language, m *model.Model) string {
 	taxonomy, _ := m.Taxonomy(t.Taxonomy)
-	path := taxonomy.TermPath(t.Slug)
-	if path == "" {
+	path, home := taxonomy.TermPath(t.Slug), homePath(t.Lang, langs)
+	if path == "" || home == "" {
 		return ""
 	}
-	return "/" + languagePrefix(t.Lang, langs) + strings.TrimPrefix(path, "/")
+	return home + strings.TrimPrefix(path, "/")
 }
 
 // DeletedTermTarget is where the archive address of a deleted term leads: the
@@ -53,8 +54,8 @@ func DeletedTermTarget(t TermRef, langs []Language, m *model.Model) string {
 	return homePath(t.Lang, langs)
 }
 
-// AllLanguages returns every configured language, active or not. Term
-// redirects, webhooks and menus use it to derive addresses, because a term or
+// AllLanguages returns every configured language, active or not. Redirects,
+// reserved addresses, webhooks and menus are derived from it, because a term or
 // entry in an inactive language still has its own prefix and never lived at the
 // default language's address.
 func AllLanguages(ctx context.Context, q Querier) ([]Language, error) {
