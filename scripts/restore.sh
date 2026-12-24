@@ -326,12 +326,13 @@ else
 fi
 if [[ "$exact" != true ]]; then
   cat <<'CHECKS'
-restore: the accounts are the ones in the dump. Check what changed after it was taken, because the script cannot know it:
-  - email addresses that were changed: the old address is back. Check it before you send a password reset
+restore: the accounts are the ones in the dump. Start the API with MAIL_DRIVER and OIDC_ISSUER_URL empty until you have checked the email addresses, because password resets go to them. Check what changed after the dump was taken, because the script cannot know it:
+  - email addresses that were changed: the old address is back. Check it before you turn email on
   - accounts that were deactivated or deleted: deactivate them again
   - roles that were lowered and publishing rights that were withdrawn: change them again
   - passkeys, single sign-on links and two-step methods that were removed or replaced: they work again
   - passwords that were changed: the old ones work again
+  - settings that limit access: the Security page, required approval and the webhooks are the ones in the dump
 CHECKS
 fi
 printf 'restore complete\n'

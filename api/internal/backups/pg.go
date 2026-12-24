@@ -27,6 +27,8 @@ func pgEnv(pool *pgxpool.Pool, database string) []string {
 		"PGUSER="+cc.User,
 		"PGPASSWORD="+cc.Password,
 		"PGDATABASE="+database,
+		// withoutRows looks for labels in English.
+		"LC_ALL=C",
 	)
 	if u, err := url.Parse(pool.Config().ConnString()); err == nil {
 		q := u.Query()
@@ -58,10 +60,25 @@ type toolError struct {
 }
 
 func newToolError(tool string, err error, stderr string) *toolError {
+	stderr = withoutRows(stderr)
 	if len(stderr) > 2000 {
 		stderr = stderr[:2000]
 	}
 	return &toolError{tool: tool, err: err, stderr: strings.TrimSpace(stderr)}
+}
+
+// rowDetail matches the start of the first part of a tool's output that can
+// quote a table row.
+var rowDetail = regexp.MustCompile(`(?m)^(?:DETAIL|CONTEXT):`)
+
+// withoutRows cuts a tool's output before the first DETAIL or CONTEXT, because
+// PostgreSQL quotes table rows there and a row can hold a password hash. A value
+// can contain line breaks and labels, so nothing after that is safe to keep.
+func withoutRows(stderr string) string {
+	if at := rowDetail.FindStringIndex(stderr); at != nil {
+		return stderr[:at[0]]
+	}
+	return stderr
 }
 
 func (e *toolError) Error() string { return e.tool + ": " + e.err.Error() + ": " + e.stderr }
