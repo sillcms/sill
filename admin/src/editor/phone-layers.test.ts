@@ -59,8 +59,10 @@ function layers(css: string): string {
 test('on a phone the bottom bar stays in front of the text toolbar', async () => {
   const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text();
   const css = (await Promise.all(['../ui/tokens.css', '../ui/ui.css', '../styles.css', '../shell/shell.css', './editor.css'].map(read))).join('\n');
-  await using view = new Bun.WebView({ width: 390, height: 844, backend: process.platform === 'darwin' ? 'webkit' : { type: 'chrome', url: false } });
+  await using view = new Bun.WebView({ backend: process.platform === 'darwin' ? 'webkit' : { type: 'chrome', url: false } });
   await view.navigate('data:text/html,<!doctype html><title>Layers</title><body></body>');
+  // After the page opens: Chrome counts its own toolbar in the size a new view is given.
+  await view.resize(390, 844);
   const seen: unknown = JSON.parse(String(await view.evaluate(`(${layers.toString()})(${JSON.stringify(css)})`)));
   expect(seen).toEqual({
     width: 390,

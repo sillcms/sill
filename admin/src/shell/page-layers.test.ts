@@ -23,8 +23,10 @@ function topBarOver(css: string): string {
 test('on a phone the top bar covers what a screen raises, except a full-screen sheet', async () => {
   const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text();
   const css = (await Promise.all(['../ui/tokens.css', '../ui/ui.css', './shell.css', '../editor/editor.css', '../media-library.css'].map(read))).join('\n');
-  await using view = new Bun.WebView({ width: 390, height: 844, backend: process.platform === 'darwin' ? 'webkit' : { type: 'chrome', url: false } });
+  await using view = new Bun.WebView({ backend: process.platform === 'darwin' ? 'webkit' : { type: 'chrome', url: false } });
   await view.navigate('data:text/html,<!doctype html><title>Layers</title><body></body>');
+  // After the page opens: Chrome counts its own toolbar in the size a new view is given.
+  await view.resize(390, 844);
   const seen: unknown = JSON.parse(String(await view.evaluate(`(${topBarOver.toString()})(${JSON.stringify(css)})`)));
   expect(seen).toEqual({ raised: true, entrySheet: false, fileSheet: false });
 }, 30_000);
