@@ -40,6 +40,7 @@ export const mediaKeys = {
   lists: () => [...mediaKeys.all, 'list'] as const,
   list: (filters: MediaFilters) => [...mediaKeys.lists(), filters] as const,
   detail: (id: string) => [...mediaKeys.all, 'detail', id] as const,
+  chosen: (id: string) => [...mediaKeys.detail(id), 'chosen'] as const,
   usage: (id: string) => [...mediaKeys.all, 'usage', id] as const,
   text: (id: string, lang: string) => [...mediaKeys.all, 'text', id, lang] as const,
   folders: (parentId: string | null) => [...mediaKeys.all, 'folders', parentId] as const,
@@ -96,6 +97,22 @@ export const mediaDetailQuery = (id: string, fetcher: Fetcher = fetch) =>
   queryOptions({
     queryKey: mediaKeys.detail(id),
     queryFn: async ({ signal }) => (await api<{ data: MediaDetail }>(`/media/${storedIdSegment(id)}`, { signal }, fetcher)).data,
+  });
+
+// A file that content names, or null once it is deleted. Null is an answer: a
+// refetch that fails later keeps it, and would keep the file if the 404 had been
+// an error.
+export const chosenMediaQuery = (id: string, fetcher: Fetcher = fetch) =>
+  queryOptions({
+    queryKey: mediaKeys.chosen(id),
+    queryFn: async ({ signal }) => {
+      try {
+        return (await api<{ data: MediaDetail }>(`/media/${storedIdSegment(id)}`, { signal }, fetcher)).data;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
   });
 
 export const mediaUsageQuery = (id: string, fetcher: Fetcher = fetch) =>

@@ -5,7 +5,7 @@ import { ApiError, sessionQuery } from '../api';
 import { scheduleTimeZone } from '../calendar';
 import { can } from '../capabilities';
 import type { ContentField } from '../content-model';
-import { mediaDetailQuery } from '../media';
+import { chosenMediaQuery } from '../media';
 import { isImage } from '../media-library';
 import { siteQuery } from '../nav';
 import { Button, IconButton } from '../ui/Button';
@@ -154,14 +154,13 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
   const { data: session } = useQuery(sessionQuery);
   const mediaId = text(value);
   const mayRead = can(session, 'media:upload');
-  const file = useQuery({ ...mediaDetailQuery(mediaId), enabled: mayRead && mediaId !== '' });
+  const file = useQuery({ ...chosenMediaQuery(mediaId), enabled: mayRead && mediaId !== '' });
   // A query that fails or is switched off keeps the file it read before, which
-  // is deleted or which this person may no longer see.
-  const gone = file.error instanceof ApiError && file.error.status === 404;
+  // this person may no longer see.
   const refused = file.error instanceof ApiError && file.error.status === 403;
-  const media = !mayRead || gone || refused ? undefined : file.data;
+  const media = !mayRead || refused ? undefined : file.data;
   const [picking, setPicking] = useState(false);
-  const name = media?.filename ?? (mayRead && file.isPending ? 'Loading…' : refused ? "File you can't see" : file.isError ? 'File not found' : 'File chosen');
+  const name = media?.filename ?? (mayRead && file.isPending ? 'Loading…' : refused ? "File you can't see" : file.isError || file.data === null ? 'File not found' : 'File chosen');
   const locked = disabled || !mayRead;
   const choose = () => setPicking(true);
   return (
