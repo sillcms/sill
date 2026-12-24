@@ -92,11 +92,11 @@ A role change signs the user out of the admin. A demotion also deletes their OAu
 
 ## Entry commands
 
-### `sill entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]`
+### `sill entries list [--type <type>] [--lang <code>] [--status <status>] [--limit <n>]`
 
 Lists entries in a table with `ID`, `TYPE`, `LANG`, `STATUS`, `SLUG`, `TITLE` and `UPDATED_AT` columns. Every flag is optional:
 
-- `--type`: `post` or `page`.
+- `--type`: a declared content type, such as `post` or `page`.
 - `--lang`: a configured language code.
 - `--status`: `draft`, `scheduled`, `published`, `private` or `trash`.
 - `--limit`: maximum rows. Zero and negative values use the default 50; values above 100 are clamped to 100.
@@ -117,8 +117,15 @@ Check the exit code before using the file; a failed export can leave a partial f
 
 Imports the JSON Lines format written by `entries export`; each line must contain exactly one JSON object. The file argument is required.
 
-`--dry-run` validates the file and prints `validated <n> entries` without opening the database. It catches malformed JSON, unknown top-level entry fields, invalid values that do not depend on the target database, and the first invalid line's line number. It does not catch database-dependent problems.
+`--dry-run` validates the file and prints `validated <n> entries` without opening the database. It catches malformed JSON, unknown top-level entry fields, invalid values that do not depend on the target database (a repeated id, a unique value on two lines of one type and language, two values for a shared field in one translation group, a translation that clears a required shared field, and a link to an entry of another type in the file included), and the first invalid line's line number. It does not catch database-dependent problems. One of them is a unique, optional link that two lines share: a target without that file or entry drops both links, and one that has it refuses the import.
 
-Without `--dry-run`, the command creates every entry in one transaction. If any line fails, no entries are written. Imported entries receive new ids and no author. Their type, language, slug, translation group, title, body, SEO fields, excerpt, cover reference, status, `published_at` and `publish_at` are preserved where valid. A cover reference whose media id is absent from the target library is dropped, with the affected entries listed on stderr. An existing entry with the same type, language and slug conflicts and fails the import. A line without `status` imports as a draft, and a `scheduled` line needs a `publish_at` in the future, so an older export whose schedules have passed fails the dry run. A schedule publishes as the user who made it, and an imported one has none: it goes back to draft when it is due unless someone schedules the entry again in the admin. The number of these entries is written to stderr.
+Without `--dry-run`, the command creates every entry in one transaction. If any line fails, no entries are written. Imported entries receive new ids and no author. Their type, language, slug, translation group, title, body, SEO fields, excerpt, cover reference, status, `published_at` and `publish_at` are preserved where valid. A cover reference whose media id is absent from the target library is dropped, with the affected entries listed on stderr. Custom field values (`fields`) are checked against the content model in the binary. A reference to an entry in the same file follows it to its new id; an optional link to a file or entry the target lacks is dropped and listed on stderr as `type/lang/slug fields.key`, and a link to an entry of another type fails the import. Two lines with the same `id` fail it too. A custom field with one value for all languages must match the translation already on the site, or the import fails; a translation may leave it out when its source, on the site or in the file, has it. `--dry-run` uses a source in the file, but cannot tell whether one on the site has the value. An existing entry with the same type, language and slug conflicts and fails the import. A line without `status` imports as a draft, and a `scheduled` line needs a `publish_at` in the future, so an older export whose schedules have passed fails the dry run. A schedule publishes as the user who made it, and an imported one has none: it goes back to draft when it is due unless someone schedules the entry again in the admin. The number of these entries is written to stderr.
 
 A published import has site effects: the publish notification and outgoing `entry.published` webhooks are queued in the database for the server to process. If the site requires editorial approval, published entries cannot be imported; import them as drafts or turn `require_approval` off for the import.
+
+## Content model commands
+
+- `sill model check [--file <path>]` compares the content types declared in the code with `api/internal/model/model.lock.json`. It exits 1 and names each type and field whose change can hurt stored entries. It needs a checkout, not a database.
+- `sill model lock [--file <path>]` writes that file. Run it after a model change and commit it with the change; it is also how an intended break is accepted.
+- `sill model orphans` lists, per type and key, how many entries hold a custom field value the model in the binary no longer declares.
+- `sill model prune` prints the same list. With `--yes` it removes those values from entries, working drafts and releases for good. Run `orphans` first, with the version of `sill` that matches the deployed site, and take a backup.

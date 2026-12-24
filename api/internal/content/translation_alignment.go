@@ -46,12 +46,15 @@ type TranslationAlignment struct {
 	// RecordedSourceVersion is the source version the translation was last
 	// brought up to date with. It is nil when none was recorded, and the
 	// *Changed fields and ChangedBlocks then say nothing: ChangedBlocks is nil.
-	RecordedSourceVersion *int          `json:"recorded_source_version"`
-	TitleChanged          bool          `json:"title_changed"`
-	SEOChanged            bool          `json:"seo_changed"`
-	ExcerptChanged        bool          `json:"excerpt_changed"`
-	CoverChanged          bool          `json:"cover_changed"`
-	ChangedBlocks         []BlockChange `json:"changed_blocks"`
+	RecordedSourceVersion *int `json:"recorded_source_version"`
+	TitleChanged          bool `json:"title_changed"`
+	SEOChanged            bool `json:"seo_changed"`
+	ExcerptChanged        bool `json:"excerpt_changed"`
+	CoverChanged          bool `json:"cover_changed"`
+	// FieldsChanged covers the custom fields each language has its own value
+	// for. A shared field reaches the translation by itself.
+	FieldsChanged bool          `json:"fields_changed"`
+	ChangedBlocks []BlockChange `json:"changed_blocks"`
 }
 
 // recordSourceRevisionTx stores the group's source, as it is now with its
@@ -61,7 +64,8 @@ func recordSourceRevisionTx(ctx context.Context, tx pgx.Tx, ids ...uuid.UUID) er
 	_, err := tx.Exec(ctx, `UPDATE entries t SET source_version = s.version,
 			source_title = COALESCE(d.title, s.title), source_body = COALESCE(d.body, s.body),
 			source_seo = COALESCE(d.seo, s.seo), source_excerpt = COALESCE(d.excerpt, s.excerpt),
-			source_cover_media_id = CASE WHEN d.entry_id IS NULL THEN s.cover_media_id ELSE d.cover_media_id END
+			source_cover_media_id = CASE WHEN d.entry_id IS NULL THEN s.cover_media_id ELSE d.cover_media_id END,
+			source_fields = COALESCE(d.fields, s.fields), source_type = COALESCE(d.type, s.type)
 		FROM entries s JOIN languages l ON l.code = s.lang AND l.is_default
 		LEFT JOIN entry_drafts d ON d.entry_id = s.id
 		WHERE t.id = ANY($1) AND s.translation_group = t.translation_group AND s.id <> t.id`, ids)
@@ -75,25 +79,30 @@ func recordSourceRevisionTx(ctx context.Context, tx pgx.Tx, ids ...uuid.UUID) er
 // entry in the default language to translate from.
 func (s *Store) TranslationAlignment(ctx context.Context, id uuid.UUID) (TranslationAlignment, error) {
 	var a TranslationAlignment
-	var body, recordedBody, sourceBody []byte
+	var body, recordedBody, sourceBody, recordedFields, sourceFields []byte
+	var recordedType string
+	var sourceType *string
 	var sourceID *uuid.UUID
 	var sourceVersion *int
 	err := s.pool.QueryRow(ctx, `SELECT COALESCE(d.body, t.body), t.source_version, t.source_body,
 			s.id, s.author_id, s.version, s.body,
 			t.source_title IS DISTINCT FROM s.title, t.source_seo IS DISTINCT FROM s.seo,
-			t.source_excerpt IS DISTINCT FROM s.excerpt, t.source_cover_media_id IS DISTINCT FROM s.cover_media_id
+			t.source_excerpt IS DISTINCT FROM s.excerpt, t.source_cover_media_id IS DISTINCT FROM s.cover_media_id,
+			t.source_type, t.source_fields, s.type, s.fields
 		FROM entries t
 		LEFT JOIN entry_drafts d ON d.entry_id = t.id
 		LEFT JOIN LATERAL (SELECT s.id, s.author_id, s.version, COALESCE(sd.title, s.title) AS title,
 				COALESCE(sd.body, s.body) AS body, COALESCE(sd.seo, s.seo) AS seo, COALESCE(sd.excerpt, s.excerpt) AS excerpt,
-				CASE WHEN sd.entry_id IS NULL THEN s.cover_media_id ELSE sd.cover_media_id END AS cover_media_id
+				CASE WHEN sd.entry_id IS NULL THEN s.cover_media_id ELSE sd.cover_media_id END AS cover_media_id,
+				COALESCE(sd.fields, s.fields) AS fields, COALESCE(sd.type, s.type) AS type
 			FROM entries s
 			JOIN languages l ON l.code = s.lang AND l.is_default
 			LEFT JOIN entry_drafts sd ON sd.entry_id = s.id
 			WHERE s.translation_group = t.translation_group AND s.id <> t.id) s ON true
 		WHERE t.id = $1`, id).Scan(&body, &a.RecordedSourceVersion, &recordedBody,
 		&sourceID, &a.SourceAuthorID, &sourceVersion, &sourceBody,
-		&a.TitleChanged, &a.SEOChanged, &a.ExcerptChanged, &a.CoverChanged)
+		&a.TitleChanged, &a.SEOChanged, &a.ExcerptChanged, &a.CoverChanged,
+		&recordedType, &recordedFields, &sourceType, &sourceFields)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -116,6 +125,7 @@ func (s *Store) TranslationAlignment(ctx context.Context, id uuid.UUID) (Transla
 		a.TitleChanged, a.SEOChanged, a.ExcerptChanged, a.CoverChanged = false, false, false, false
 		return a, nil
 	}
+	a.FieldsChanged = s.translatableFieldsChanged(Entry{Type: recordedType, fields: recordedFields}, Entry{Type: *sourceType, fields: sourceFields})
 	// Both bodies come out of jsonb, which writes them in one canonical form,
 	// so equal blocks have equal text.
 	var recorded, current []json.RawMessage

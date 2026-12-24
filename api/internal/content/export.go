@@ -28,7 +28,7 @@ func (s *Store) ExportPage(ctx context.Context, lang string, after uuid.UUID, li
 	if err != nil {
 		return nil, err
 	}
-	return s.draftFlags(ctx, list)
+	return s.draftFlags(ctx, s.showAll(list))
 }
 
 // ExportJSONL writes entries in lang, or all languages when lang is "", to w

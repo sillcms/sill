@@ -1940,7 +1940,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise."
+        "description": "Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Scheduling is a 422 when custom fields of that draft could not be published; for draft, private and trash the entry then keeps the values it had on the site, and a revision keeps the draft's. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise."
       }
     },
     "/api/v1/admin/entries/{id}/assignees": {
@@ -12792,7 +12792,7 @@
       "post": {
         "operationId": "publishRelease",
         "summary": "Publish every entry in a release",
-        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.",
+        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, has custom fields that cannot go live as they were pinned, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.",
         "tags": [
           "releases"
         ],
@@ -15735,6 +15735,13 @@
             "type": "boolean",
             "description": "Whether the field is kept out of everything the public can read."
           },
+          "was": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys the field had before it was renamed, latest first. Entries not saved since still hold the value under one of them; responses show it under key."
+          },
           "default": {
             "type": [
               "string",
@@ -17751,6 +17758,22 @@
           "seo": {
             "$ref": "#/components/schemas/Seo"
           },
+          "fields": {
+            "type": "object",
+            "description": "Admin reads and write responses only: the values of the custom fields the entry's type declares (see content-model), by field key. A field without a value is absent, and one whose default was cleared is null. A write response to a token without entries:read leaves out admin-only fields.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
+          },
           "published_at": {
             "type": "string",
             "format": "date-time"
@@ -17999,6 +18022,22 @@
             "description": "The live entry's cover image; absent when it has none."
           },
           "excerpt": {"type": "string"},
+          "fields": {
+            "type": "object",
+            "description": "The live entry's custom field values, by field key.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
+          },
           "cover": {
             "type": "object",
             "description": "Admin reads only, present when the live entry has a cover image.",
@@ -18044,6 +18083,22 @@
           },
           "seo": {
             "$ref": "#/components/schemas/Seo"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
           },
           "publish_at": {
             "type": "string",
@@ -18310,7 +18365,7 @@
       },
       "TranslationAlignment": {
         "type": "object",
-        "required": ["source_entry_id", "source_version", "paragraphs_total", "paragraphs_translated", "recorded_source_version", "title_changed", "seo_changed", "excerpt_changed", "cover_changed", "changed_blocks"],
+        "required": ["source_entry_id", "source_version", "paragraphs_total", "paragraphs_translated", "recorded_source_version", "title_changed", "seo_changed", "excerpt_changed", "cover_changed", "fields_changed", "changed_blocks"],
         "properties": {
           "source_entry_id": {"type": "string", "format": "uuid", "description": "The default-language entry in the translation group."},
           "source_version": {"type": "integer", "description": "The source entry's version now."},
@@ -18321,6 +18376,10 @@
           "seo_changed": {"type": "boolean", "description": "The source SEO fields differ from the recorded ones; false when none was recorded."},
           "excerpt_changed": {"type": "boolean", "description": "The source excerpt differs from the recorded one; false when none was recorded."},
           "cover_changed": {"type": "boolean", "description": "The source cover differs from the recorded one; false when none was recorded."},
+          "fields_changed": {
+            "type": "boolean",
+            "description": "A translatable custom field of the source differs from the recorded one; false when none was recorded."
+          },
           "changed_blocks": {
             "type": ["array", "null"],
             "description": "Places where the source body differs from the recorded one; null when none was recorded.",
@@ -18363,6 +18422,13 @@
             "type": "string",
             "enum": ["draft", "scheduled", "published", "private", "trash"],
             "description": "The entry's publication status; present with entry_id."
+          },
+          "untranslated_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the translatable custom fields that are empty here while the default-language entry has a value. Absent when there are none."
           },
           "updated_at": {
             "type": "string",
@@ -18562,6 +18628,22 @@
           "seo": {
             "$ref": "#/components/schemas/Seo"
           },
+          "fields": {
+            "type": "object",
+            "description": "The version's custom field values that the entry's type declares today, by field key.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
+          },
           "author_id": {
             "type": "string",
             "format": "uuid"
@@ -18599,7 +18681,7 @@
           "note",
           "actor_type"
         ],
-        "description": "List responses omit body and seo"
+        "description": "List responses omit body, seo and fields"
       },
       "EntryActor": {
         "type": "object",
@@ -19690,7 +19772,7 @@
           },
           "slot": {
             "type": "string",
-            "enum": ["cover", "body", "share image"]
+            "enum": ["cover", "body", "share image", "field"]
           },
           "updated_at": {
             "type": "string",
@@ -22983,7 +23065,7 @@
         "required": [
           "title",
           "excerpt",
-          "body"
+          "body", "fields"
         ],
         "properties": {
           "title": {
@@ -22991,6 +23073,22 @@
           },
           "excerpt": {
             "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Custom field values by field key.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
           },
           "body": {
             "description": "The entry body blocks"
@@ -23006,7 +23104,7 @@
           "latest",
           "title_changed",
           "excerpt_changed",
-          "body_changed"
+          "body_changed", "fields_changed"
         ],
         "properties": {
           "entry_id": {
@@ -23029,6 +23127,10 @@
           "excerpt_changed": {
             "type": "boolean",
             "description": "The pinned and latest excerpts differ."
+          },
+          "fields_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest custom fields differ."
           },
           "body_changed": {
             "type": "boolean",

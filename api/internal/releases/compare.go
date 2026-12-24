@@ -18,11 +18,12 @@ import (
 	"gocms/api/internal/db"
 )
 
-// Version is the text of one version of an entry.
+// Version is the text and custom fields of one version of an entry.
 type Version struct {
 	Title   string          `json:"title"`
 	Excerpt string          `json:"excerpt"`
 	Body    json.RawMessage `json:"body"`
+	Fields  json.RawMessage `json:"fields"`
 }
 
 // Comparison puts an entry's pinned version next to its latest one: the
@@ -32,11 +33,12 @@ type Comparison struct {
 	ChangedSincePin bool      `json:"changed_since_pin"`
 	Pinned          Version   `json:"pinned"`
 	Latest          Version   `json:"latest"`
-	// TitleChanged, ExcerptChanged and BodyChanged say which text differs
-	// between the two versions.
+	// TitleChanged, ExcerptChanged, BodyChanged and FieldsChanged say what
+	// differs between the two versions.
 	TitleChanged   bool `json:"title_changed"`
 	ExcerptChanged bool `json:"excerpt_changed"`
 	BodyChanged    bool `json:"body_changed"`
+	FieldsChanged  bool `json:"fields_changed"`
 }
 
 // jsonEqual reports whether a and b hold the same JSON value, whatever their
@@ -98,11 +100,13 @@ func exactNumbers(v any) (any, error) {
 func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *auth.User) (Comparison, error) {
 	var c Comparison
 	var authorID *uuid.UUID
-	err := s.pool.QueryRow(ctx, `SELECT e.author_id, re.title, re.excerpt, re.body,
+	var pinnedFields json.RawMessage
+	var pinnedType string
+	err := s.pool.QueryRow(ctx, `SELECT e.author_id, re.title, re.excerpt, re.body, re.fields, re.type,
 			(e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version)
 		FROM release_entries re JOIN entries e ON e.id = re.entry_id
 		WHERE re.release_id = $1 AND re.entry_id = $2`, releaseID, entryID).
-		Scan(&authorID, &c.Pinned.Title, &c.Pinned.Excerpt, &c.Pinned.Body, &c.ChangedSincePin)
+		Scan(&authorID, &c.Pinned.Title, &c.Pinned.Excerpt, &c.Pinned.Body, &pinnedFields, &pinnedType, &c.ChangedSincePin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Access comes first, so a 403 or 404 does not say whether the entry
 		// is in the release.
@@ -119,10 +123,19 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 		return Comparison{}, err
 	}
 	c.EntryID = entryID
-	c.Latest = Version{Title: latest.Title, Excerpt: latest.Excerpt, Body: latest.Body}
+	c.Latest = Version{Title: latest.Title, Excerpt: latest.Excerpt, Body: latest.Body, Fields: latest.Fields}
+	// The pin is shown as the type it publishes, which the entry may have left.
+	pinned := latest
+	pinned.Type = pinnedType
+	pinned, err = s.content.WithStoredFields(pinned, pinnedType, pinnedFields)
+	if err != nil {
+		return Comparison{}, err
+	}
+	c.Pinned.Fields = pinned.Fields
 	c.TitleChanged = c.Pinned.Title != c.Latest.Title
 	c.ExcerptChanged = c.Pinned.Excerpt != c.Latest.Excerpt
 	c.BodyChanged = !jsonEqual(c.Pinned.Body, c.Latest.Body)
+	c.FieldsChanged = !jsonEqual(c.Pinned.Fields, c.Latest.Fields)
 	return c, nil
 }
 
@@ -155,7 +168,7 @@ func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use strin
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
-		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, releaseID).Scan(&status)
+		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR NO KEY UPDATE`, releaseID).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -193,9 +206,9 @@ func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use strin
 				kind = "update"
 			}
 			_, err = tx.Exec(ctx, `UPDATE release_entries SET kind = $3, pinned_version = $4, pinned_terms_version = $5,
-				type = $6, lang = $7, title = $8, slug = $9, body = $10, seo = $11, cover_media_id = $12, excerpt = $13
+				type = $6, lang = $7, title = $8, slug = $9, body = $10, seo = $11, cover_media_id = $12, excerpt = $13, fields = $14
 				WHERE release_id = $1 AND entry_id = $2`,
-				releaseID, entryID, kind, entry.Version, termsVersion, entry.Type, entry.Lang, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt)
+				releaseID, entryID, kind, entry.Version, termsVersion, entry.Type, entry.Lang, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, entry.StoredFields())
 		}
 		if err != nil {
 			return err
@@ -257,7 +270,7 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 	if creator == nil {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.type, re.lang, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt
+	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.type, re.lang, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.fields
 		FROM release_entries re WHERE re.release_id = $1 ORDER BY re.added_at, re.entry_id`, releaseID)
 	if err != nil {
 		return nil, err
@@ -272,11 +285,12 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 		body, seo json.RawMessage
 		cover     *uuid.UUID
 		excerpt   string
+		fields    json.RawMessage
 	}
 	var pins []pin
 	for rows.Next() {
 		var p pin
-		if err := rows.Scan(&p.id, &p.typ, &p.lang, &p.title, &p.slug, &p.body, &p.seo, &p.cover, &p.excerpt); err != nil {
+		if err := rows.Scan(&p.id, &p.typ, &p.lang, &p.title, &p.slug, &p.body, &p.seo, &p.cover, &p.excerpt, &p.fields); err != nil {
 			return nil, err
 		}
 		pins = append(pins, p)
@@ -294,6 +308,9 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 			continue
 		}
 		e.Type, e.Lang, e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt = p.typ, p.lang, p.title, p.slug, p.body, p.seo, p.cover, p.excerpt
+		if e, err = s.content.WithStoredFields(e, p.typ, p.fields); err != nil {
+			return nil, err
+		}
 		entries = append(entries, e)
 	}
 	return entries, nil

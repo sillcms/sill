@@ -89,9 +89,10 @@ type Usage struct {
 	Hidden int   `json:"hidden"`
 }
 
-// Usage lists the entries that show the file as their cover, in their body or
-// as their share image, most recently changed first. Slot is "cover", "body"
-// or "share image", the first that applies. It reads media_references, which
+// Usage lists the entries that show the file as their cover, in their
+// body, as their share image or in a custom field, most recently changed
+// first. Slot is "cover", "body", "share image" or "field", the first that
+// applies. It reads media_references, which
 // holds each entry's saved draft as well as its live row, so an edit saved
 // but not yet published counts. Entries the user may not open in the admin (auth.CanAccessEntry),
 // and every entry when the user lacks entries:read, are left out of Uses and
@@ -115,12 +116,12 @@ func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage
 	// Visible rows sort first, and the window count runs before LIMIT, so the
 	// first row carries the hidden count even when no row is visible.
 	rows, err := s.pool.Query(ctx, `WITH r AS (
-			SELECT entry_id,min(CASE slot WHEN 'cover' THEN 1 WHEN 'body' THEN 2 ELSE 3 END) AS rank
+			SELECT entry_id,min(CASE slot WHEN 'cover' THEN 1 WHEN 'body' THEN 2 WHEN 'share_image' THEN 3 ELSE 4 END) AS rank
 			FROM media_references WHERE media_id=$1 GROUP BY entry_id
 		), m AS (
 			SELECT e.id,COALESCE(d.title,e.title) AS title,e.type,e.lang,e.status,
 				GREATEST(e.updated_at,COALESCE(d.updated_at,e.updated_at)) AS updated_at,
-				CASE r.rank WHEN 1 THEN 'cover' WHEN 2 THEN 'body' ELSE 'share image' END AS slot,
+				CASE r.rank WHEN 1 THEN 'cover' WHEN 2 THEN 'body' WHEN 3 THEN 'share image' ELSE 'field' END AS slot,
 				COALESCE($3::boolean OR e.author_id=$4,false) AS visible
 			FROM r JOIN entries e ON e.id=r.entry_id LEFT JOIN entry_drafts d ON d.entry_id=e.id
 		)

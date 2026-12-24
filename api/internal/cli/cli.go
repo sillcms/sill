@@ -80,6 +80,24 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			printMainUsage(stderr)
 			return 2
 		}
+	case "model":
+		if len(args) < 2 {
+			printMainUsage(stderr)
+			return 2
+		}
+		switch args[1] {
+		case "lock":
+			err = lockModel(args[2:], stdout, stderr)
+		case "check":
+			err = checkModel(args[2:], stdout, stderr)
+		case "orphans":
+			err = listOrphans(args[2:], stdout, stderr)
+		case "prune":
+			err = pruneOrphans(args[2:], stdout, stderr)
+		default:
+			printMainUsage(stderr)
+			return 2
+		}
 	case "wordpress":
 		if len(args) < 2 {
 			printMainUsage(stderr)
@@ -122,9 +140,13 @@ Commands:
   users list
   users import <wp-users.json>
   user set-role <email> <role>
-  entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]
+  entries list [--type <type>] [--lang <code>] [--status <status>] [--limit <n>]
   entries export [--lang <code>]
   entries import [--dry-run] <file.jsonl>
+  model lock [--file <model.lock.json>]
+  model check [--file <model.lock.json>]
+  model orphans
+  model prune [--yes]
   wordpress scan [--table-prefix wp_]
   wordpress import [--create-accounts] <scan-run-id>`)
 }

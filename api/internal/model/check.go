@@ -4,13 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/mail"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
-	"unicode/utf8"
 )
 
 // BuiltInColumns are the entry list columns every type has: the title and the
@@ -87,6 +83,7 @@ func check(types []TypeDef) error {
 			}
 			checkField(f, reportField)
 		}
+		checkRenames(t, report)
 
 		if len(t.ListColumns) == 0 {
 			report("at least one list column is needed")
@@ -101,6 +98,25 @@ func check(types []TypeDef) error {
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// checkRenames refuses a Was key that is in use, since its stored values would
+// belong to two fields.
+func checkRenames(t TypeDef, report func(format string, args ...any)) {
+	seen := map[string]bool{}
+	for _, f := range t.Fields {
+		for _, key := range f.Was {
+			switch _, declared := t.field(key); {
+			case !keyPattern.MatchString(key):
+				report("field %q: Was(%q) is not a field key", f.Key, key)
+			case declared:
+				report("field %q: Was(%q) names a field the type still declares", f.Key, key)
+			case seen[key]:
+				report("field %q: Was(%q) is declared twice", f.Key, key)
+			}
+			seen[key] = true
+		}
+	}
 }
 
 // keyProblem says what is wrong with a type or field key, or "".
@@ -142,6 +158,9 @@ func checkField(f FieldDef, report func(format string, args ...any)) {
 			report(`allowed MIME type %q must look like "image/png" or "image/*"`, m)
 		}
 	}
+	if f.Unique && f.Default != nil {
+		report("a unique field cannot have a default: two entries would share it")
+	}
 	if f.Default != nil {
 		if msg := defaultProblem(f); msg != "" {
 			report("the default %s", msg)
@@ -182,72 +201,10 @@ func checkOptions(f FieldDef, report func(format string, args ...any)) {
 
 // defaultProblem says why the field would refuse its own default, or "".
 func defaultProblem(f FieldDef) string {
-	switch v := f.Default.(type) {
-	case float64:
-		switch {
-		case math.IsNaN(v) || math.IsInf(v, 0):
-			return "must be a finite number"
-		case f.Min != nil && v < *f.Min, f.Max != nil && v > *f.Max:
-			return "is outside min and max"
-		}
-	case []string:
-		if f.Required && len(v) == 0 {
-			return "is empty, but the field is required"
-		}
-		if f.MinItems != nil && len(v) < *f.MinItems || f.MaxItems != nil && len(v) > *f.MaxItems {
-			return "has fewer or more items than allowed"
-		}
-		for i, value := range v {
-			if !hasOption(f, value) {
-				return fmt.Sprintf("%q is not one of the options", value)
-			}
-			if slices.Contains(v[:i], value) {
-				return fmt.Sprintf("lists %q twice", value)
-			}
-		}
-	case string:
-		if f.Required && strings.TrimSpace(v) == "" {
-			return "is empty, but the field is required"
-		}
-		return textDefaultProblem(f, v)
+	if f.Required && blank(f.Default) {
+		return "is empty, but the field is required"
 	}
-	return ""
-}
-
-func textDefaultProblem(f FieldDef, v string) string {
-	switch f.Kind {
-	case KindSelect:
-		if !hasOption(f, v) {
-			return fmt.Sprintf("%q is not one of the options", v)
-		}
-		return ""
-	case KindDate:
-		if _, err := time.Parse(time.DateOnly, v); err != nil {
-			return "must be a date such as 2027-01-31"
-		}
-		return ""
-	case KindDateTime:
-		if _, err := time.Parse(time.RFC3339, v); err != nil {
-			return "must be a time such as 2027-01-31T09:00:00Z"
-		}
-		return ""
-	case KindURL:
-		if u, err := url.Parse(v); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
-			return "must be an absolute http or https URL"
-		}
-	case KindEmail:
-		if a, err := mail.ParseAddress(v); err != nil || a.Address != v {
-			return "must be an email address"
-		}
-	}
-	n := utf8.RuneCountInString(v)
-	switch {
-	case f.MinLength != nil && n < *f.MinLength, f.MaxLength != nil && n > *f.MaxLength:
-		return "is shorter or longer than allowed"
-	case f.Pattern != "" && !regexp.MustCompile(f.Pattern).MatchString(v):
-		return "does not match the pattern"
-	}
-	return ""
+	return valueProblem(f, f.Default)
 }
 
 func hasOption(f FieldDef, value string) bool {

@@ -45,7 +45,13 @@ func parseIfMatch(s string) (int, bool) {
 
 func entryWithETag(c fiber.Ctx, e content.Entry) error {
 	c.Set(fiber.HeaderETag, strconv.Quote(strconv.Itoa(e.Version)))
-	return c.JSON(fiber.Map{"data": e})
+	return sendEntry(c, fiber.StatusOK, e)
+}
+
+// sendEntry answers with the entry as the caller may see it.
+func sendEntry(c fiber.Ctx, status int, e content.Entry) error {
+	u, _ := auth.UserFromContext(c)
+	return sendData(c, status, e.ForReader(u))
 }
 
 func registerDraftRoutes(adm fiber.Router, d Deps) {

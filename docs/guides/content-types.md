@@ -4,8 +4,9 @@ Content types and their custom fields are declared in Go, one file per type in `
 the declarations when it starts and serves them, read-only, at `GET /api/v1/admin/content-model`. A change to the model is
 a code change: no screen, route or table edits it.
 
-Entries are still limited to the types `post` and `page`, and do not store custom field values yet. A new type or field
-appears in the manifest, but no entry can use it until [#770](https://github.com/sillcms/sill/issues/770) lands.
+An entry of a declared type stores its custom field values and returns them as `fields` in the admin API. The admin
+screens for them, the public API and the site's templates follow in
+[#772](https://github.com/sillcms/sill/issues/772) to [#774](https://github.com/sillcms/sill/issues/774).
 
 ## Add a type
 
@@ -44,7 +45,15 @@ appears in the manifest, but no entry can use it until [#770](https://github.com
    cd api && go test ./internal/model/...
    ```
 
-4. Build and restart the API. The manifest lists the type:
+   It also asks for a new lock file; see [When the model changes](#when-the-model-changes).
+
+4. Record the new model and commit `api/internal/model/model.lock.json` with your change:
+
+   ```sh
+   go run ./cmd/sill model lock
+   ```
+
+5. Build and restart the API. The manifest lists the type:
 
    ```sh
    curl -H "Authorization: Bearer $CMS_TOKEN" http://localhost:8795/api/v1/admin/content-model
@@ -97,8 +106,9 @@ Every kind also takes these:
 | `Required()` | An entry needs a value |
 | `NotTranslatable()` | All translations of an entry share one value. Without it each language has its own |
 | `Searchable()` | The value is part of entry search |
-| `Unique()` | No two entries of the type in one language share a value |
-| `AdminOnly()` | The field stays out of everything the public can read |
+| `Unique()` | No two entries of the type in one language share a value. Cannot go with `Default` |
+| `Was(oldKeys...)` | The keys the field had before it was renamed. See [When the model changes](#when-the-model-changes) |
+| `AdminOnly()` | The field stays out of everything the public can read. An API token without `entries:read` can neither read nor set it |
 
 An option on a kind that does not take it, such as `MaxLength` on a number, does not compile.
 
@@ -107,3 +117,138 @@ An option on a kind that does not take it, such as `MaxLength` on a number, does
 A type or field key is ASCII snake_case, starts with a letter and has at most 63 characters. Names an entry already uses
 are reserved: its columns (`id`, `type`, `slug`, `title`, `body`, `status` and the rest), `fields`, the built-in list
 columns above and `all`.
+
+## How entries store values
+
+An entry write sends the values as `fields`, an object keyed by field key:
+
+```sh
+curl -X POST http://localhost:8795/api/v1/admin/entries \
+  -H "Authorization: Bearer $CMS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"type":"event","slug":"meetup","lang":"en","title":"Meetup","fields":{"venue":"Town hall","starts_on":"2027-01-31"}}'
+```
+
+The API refuses a value its field does not take with `422` and names the field, such as `fields.venue`. See
+[Custom fields](../reference/api.md#custom-fields) for what a save keeps, clears and refuses.
+
+- **Drafts, revisions, releases and scheduled changes** carry the values like the title and body.
+- **Changing an entry's type** keeps the values of fields both types declare under the same key and drops the others. A value
+  that was admin-only stays behind too, unless the field is admin-only in the new type. To get dropped values back, change
+  the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save. An API token
+  without `entries:read` cannot change to a type that drops an admin-only field
+  or makes a public one admin-only.
+- **A link** is checked when the entry that has it is saved or published. An entry that changes its type does not change the
+  ones that link to it, not even when a release writes them. They keep the link, and their next save
+  is refused until it goes to an entry of the right type. So is publishing a working draft or a release with it; publishing
+  an entry that has no working draft changes only its status.
+- **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
+  stored as `null`.
+- **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that
+  sends or publishes its fields checks them against the new declaration.
+- **A field that leaves the code** is no longer returned, but its stored values stay, so adding the field back brings them
+  back.
+- **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
+  and copied to the other languages, entries in the trash included. When that entry is live, the copy is made when its
+  draft is published, also to a live translation: whoever may publish the default-language entry decides the shared values of
+  every language. The change is refused when it would take a translation's fields over the 256 KiB limit, or copy a link to
+  an entry that changed type. The author of
+  a translation therefore sees the shared values of its source, admin-only ones included, even when they may not open the
+  source entry. A working draft can change a shared field and then become a translation, as when the first default-language
+  entry is written afterwards. Saving or publishing that draft is refused until it sends the source's value, or the source
+  is given the draft's.
+  An entry in the trash is the one to change only when no translation of its type is outside the trash. When a new
+  status, language or type makes an entry that one, its values are copied as after a save, or the change is refused with the
+  reason. An entry that changes to a type its translations already have takes their values.
+  A release is refused when a pinned entry would go live with another shared value than it was pinned with. This also
+  happens when the release itself changes the value on the default-language entry: publish that entry first, then pin the
+  translation again.
+  With a shared admin-only field in the type, a new entry could clear a value in the trash that its author may not see. So it
+  is refused for a user who may not open the entry in the trash, for an API token without `entries:read`, and in a release or
+  a scheduled change for everyone: restore the entry in the trash or delete it for good, or publish the draft yourself. Such a
+  token also cannot change an entry to a type that another translation has. Taking an entry off the site then keeps its old
+  type.
+- **A release** is checked as it will leave the site, with all its entries live and their translations in step. The order of
+  its entries therefore does not matter: a link may go to an entry that gets the right type in the same release.
+- **Unpublishing or trashing** an entry is never refused for its custom fields. When its working draft holds values that could
+  not be published, such as a link to an entry that changed type, the entry keeps the draft's title and body with the values
+  it had on the site. If only a shared field is in the way, the shared fields together keep the values the other languages have;
+  trashing an entry always does this while a translation is outside the trash. When the draft also changes the language or
+  type and the values are not allowed there, the entry keeps its own language, type and slug. A revision with a note keeps
+  the draft's version. Scheduling a published entry checks its draft as publishing does, and refuses it.
+- **Numbers** are stored as they were sent. One whose value would change when a JSON client reads it as a 64-bit float,
+  such as `9007199254740993` or `1e-400`, is refused. Up to 15 digits written without an exponent always fit; use a text
+  field for longer ones.
+- **`Unique()`** counts working drafts and trashed entries as well. Duplicating an entry leaves unique fields empty, so an
+  entry whose type has a field that is both unique and required cannot be duplicated. A value in use is refused, so
+  whoever may set the field can find out that some entry has a value, also an entry they cannot open. This goes for
+  admin-only fields too.
+- **`Searchable()`** adds text, numbers and option labels to entry search. An admin-only field is found by the admin search
+  only. When the API starts, it updates the search text of stored entries to the declared fields. Until then, public search
+  leaves out an entry whose text is out of date, so a field that is admin-only or gone now is not found or shown. Search
+  answers cached with the old text are purged with the update.
+- **A file in a media field** counts as used in the media library. After a change to a type's media fields, the API updates
+  these counts when it starts.
+- **Export and import** keep the values. An import points a reference at the new id of an entry in the same file. A link to
+  a file or entry the site does not have is left out and reported, unless the field is required; then the import is refused.
+  Everything else is checked as in a save: a file of a type the field does not allow, a link to an entry of another type, a
+  unique value that is taken, or a shared value that differs between languages refuses the import. This goes for entries in
+  the trash too. A translation may leave
+  out a required shared field that its source has, but not clear it. Two entries in one file cannot have the same `id`. An
+  entry already on the site keeps its shared values.
+  A WordPress (WXR) export has no custom fields.
+
+## When the model changes
+
+`api/internal/model/model.lock.json` is a snapshot of the declared types. Commit a new one with every model change, so the
+pull request shows what changed. Two commands work with it, from the `api` directory:
+
+```sh
+go run ./cmd/sill model check   # compares the code with the snapshot
+go run ./cmd/sill model lock    # writes a new snapshot
+```
+
+`model check` exits with an error and names the type and field when a change can hurt entries that are already stored:
+
+| Change | What to do instead |
+| --- | --- |
+| A field or type is removed | For a renamed field, declare `Was("old_key")`. Move or delete a type's entries first |
+| A field's kind, target type or single/list form changes | Add a field with another key |
+| A field is required without a default, and is new or was optional | Add `Default`, or drop `Required`. A unique field takes no default, so drop `Required` |
+| An optional field with a default becomes required | Drop `Required`: entries that cleared the default have no value |
+| A smaller maximum, a larger minimum, a new pattern, fewer file types, a removed option | Keep the old limit or option |
+| A field becomes unique, or stops being translatable | Check the stored values first |
+| A field stops being admin-only | Add a field with another key. The stored values would become public |
+| `Was` loses a key | Keep the key |
+| `Was` puts the values of two fields into one | Keep both fields. An entry with both values would lose one |
+
+A new field that is optional or has a default, a wider limit and a new option pass. `go test ./internal/model/...`, and so
+`scripts/check.sh`, fails on the same changes and also when the snapshot is out of date. When a break is intended, run
+`sill model lock` and commit the new snapshot in the same pull request: the reviewer sees the break in its diff.
+
+### Rename a field
+
+Give the field its new key and name the old one:
+
+```go
+model.Text("place").Required().MaxLength(120).Was("venue"),
+```
+
+An entry that has its value under `venue` shows it as `place`, and its next save moves it. Clients use only the new key; the
+API refuses `venue`. When you rename the field again, list both keys, latest first: `Was("place", "venue")`. Search text and
+the media library follow the value.
+
+### Remove leftover values
+
+Values of a removed field stay in the database, unseen, until you remove them. Run these with the version of `sill` that is
+deployed, since they compare the database with the model in the binary:
+
+```sh
+sill model orphans       # type, key and how many entries hold it
+sill model prune         # the same list; removes nothing
+sill model prune --yes   # removes the values from entries, working drafts and releases
+```
+
+`prune --yes` cannot be undone. It skips keys a field names in `Was`. Revisions keep the values they were saved with.
+
+Do not give the key of a removed admin-only field to a field everyone can read: values stored under it, in entries or in
+revisions, would show there.

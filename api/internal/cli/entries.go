@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/model"
 )
 
 type entriesListOptions struct {
@@ -26,9 +29,9 @@ type entriesListOptions struct {
 }
 
 func parseEntriesListArgs(args []string, stderr io.Writer) (entriesListOptions, error) {
-	flags := newFlagSet("sill entries list", "usage: sill entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]", stderr)
+	flags := newFlagSet("sill entries list", "usage: sill entries list [--type <type>] [--lang <code>] [--status <status>] [--limit <n>]", stderr)
 	var opts entriesListOptions
-	flags.StringVar(&opts.typ, "type", "", "post or page")
+	flags.StringVar(&opts.typ, "type", "", "a declared content type, such as post or page")
 	flags.StringVar(&opts.lang, "lang", "", "language code")
 	flags.StringVar(&opts.status, "status", "", "draft, scheduled, published, private or trash")
 	flags.IntVar(&opts.limit, "limit", 0, "maximum entries, clamped to 100")
@@ -160,16 +163,26 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer pool.Close()
-	items, coverless, err := importEntries(ctx, store, file, false)
+	items, dropped, err := importEntries(ctx, store, file, false)
 	if err != nil {
 		return err
 	}
+	// ImportEntries names a lost link after the entry: "post/en/a fields.speaker".
+	links := slices.DeleteFunc(slices.Clone(dropped), func(d string) bool { return !strings.Contains(d, " ") })
+	coverless := slices.DeleteFunc(dropped, func(d string) bool { return strings.Contains(d, " ") })
 	if len(coverless) > 0 {
 		if err := writef(stderr, "%d entries imported without their cover image, which is not in this media library: %s\n",
 			len(coverless), strings.Join(coverless, ", ")); err != nil {
 			return fmt.Errorf("write output: %w", err)
 		}
 	}
+	if len(links) > 0 {
+		if err := writef(stderr, "%d custom field links left out, because this site does not have the file or entry: %s\n",
+			len(links), strings.Join(links, ", ")); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+	}
+
 	scheduled := 0
 	for _, item := range items {
 		if item.Status == "scheduled" {
@@ -191,6 +204,8 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 func importEntries(ctx context.Context, store *content.Store, input io.Reader, dryRun bool) ([]content.ImportEntry, []string, error) {
 	reader := bufio.NewReader(input)
 	items := []content.ImportEntry{}
+	lines := map[uuid.UUID]int{}
+	itemLines := []int{}
 	for lineNumber := 1; ; lineNumber++ {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) != 0 {
@@ -198,25 +213,152 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			if len(bytes.TrimSpace(line)) == 0 {
 				err = errors.New("empty line")
 			}
+			if first, repeated := lines[item.SourceID]; err == nil && repeated && item.SourceID != uuid.Nil {
+				err = fmt.Errorf("the id is already used on line %d", first)
+			}
 			if err != nil {
+				// The first invalid line is the one to name.
+				if earlier := checkFile(items, itemLines); earlier != nil {
+					return items, nil, earlier
+				}
 				return items, nil, fmt.Errorf("line %d: %w", lineNumber, err)
 			}
 			items = append(items, item)
+			itemLines = append(itemLines, lineNumber)
+			lines[item.SourceID] = lineNumber
 		}
 		if errors.Is(readErr, io.EOF) {
+			if err := checkFile(items, itemLines); err != nil {
+				return items, nil, err
+			}
 			if dryRun {
 				return items, nil, nil
 			}
-			coverless, err := store.ImportEntries(ctx, items)
+			dropped, err := store.ImportEntries(ctx, items)
 			if err != nil {
 				return nil, nil, err
 			}
-			return items, coverless, nil
+			return items, dropped, nil
 		}
 		if readErr != nil {
 			return items, nil, fmt.Errorf("read import: %w", readErr)
 		}
 	}
+}
+
+// checkFile refuses what an import of items would refuse on any site and only
+// the lines together show: a link to an entry of another type, two values for a
+// shared field in one translation group, and a unique value used twice in one
+// type and language.
+func checkFile(items []content.ImportEntry, lines []int) error {
+	type fileValue struct {
+		raw  json.RawMessage
+		line int
+	}
+	inFile := map[uuid.UUID]int{}
+	for i, item := range items {
+		if item.SourceID != uuid.Nil {
+			inFile[item.SourceID] = i
+		}
+	}
+	// A site without the target of a required link refuses the whole file, so
+	// every site that takes the file has these.
+	required := map[string]bool{}
+	for _, item := range items {
+		t, _ := content.DeclaredModel().Type(item.Input.Type)
+		sent, err := model.ParseValues(item.Input.Fields)
+		if err != nil {
+			continue // named with its line below
+		}
+		for _, f := range t.Fields {
+			if f.Required && (f.Kind == model.KindMedia || f.Kind == model.KindReference) {
+				for _, id := range f.IDs(sent) {
+					required[string(f.Kind)+id.String()] = true
+				}
+			}
+		}
+	}
+	// sure is what every site keeps of a value, in one form for equal values. An
+	// import leaves an optional link out where the site lacks its target.
+	sure := func(f model.FieldDef, raw json.RawMessage) string {
+		if (f.Kind != model.KindMedia && f.Kind != model.KindReference) || f.Required {
+			return jsonbForm(raw)
+		}
+		var kept []string
+		for _, id := range f.IDs(model.Values{f.Key: raw}) {
+			if _, ok := inFile[id]; required[string(f.Kind)+id.String()] || ok && f.Kind == model.KindReference {
+				kept = append(kept, id.String())
+			}
+		}
+		return strings.Join(kept, " ")
+	}
+	sharedKey := func(item content.ImportEntry, f model.FieldDef) string {
+		if f.Translatable || item.Input.TranslationGroup == nil {
+			return ""
+		}
+		return strings.Join([]string{item.Input.Type, item.Input.TranslationGroup.String(), f.Key}, "\x00")
+	}
+	values := make([]model.Values, len(items))
+	shared := map[string]fileValue{}
+	for i, item := range items {
+		t, _ := content.DeclaredModel().Type(item.Input.Type)
+		sent, err := model.ParseValues(item.Input.Fields)
+		if err == nil {
+			values[i], err = t.Check(sent)
+		}
+		if err != nil {
+			return fmt.Errorf("line %d: %w", lines[i], err)
+		}
+		for _, f := range t.Fields {
+			key := sharedKey(item, f)
+			if raw, ok := values[i][f.Key]; ok && key != "" && shared[key].line == 0 {
+				shared[key] = fileValue{raw, lines[i]}
+			}
+		}
+	}
+	unique := map[string]int{}
+	for i, item := range items {
+		t, _ := content.DeclaredModel().Type(item.Input.Type)
+		for _, f := range t.Fields {
+			raw, sent := values[i][f.Key]
+			if f.Kind == model.KindReference {
+				for _, id := range f.IDs(values[i]) {
+					if target, ok := inFile[id]; ok && items[target].Input.Type != f.TargetType {
+						return fmt.Errorf("line %d: %s must link to an existing %s, but line %d is of type %s",
+							lines[i], f.Label, f.TargetType, lines[target], items[target].Input.Type)
+					}
+				}
+			}
+			if first, ok := shared[sharedKey(item, f)]; ok {
+				if !sent {
+					raw = first.raw
+				} else if sure(f, raw) != sure(f, first.raw) {
+					return fmt.Errorf("line %d: %s is the same in every language, but line %d has another value", lines[i], f.Label, first.line)
+				}
+			}
+			if !f.Unique || sure(f, raw) == "" {
+				continue
+			}
+			key := strings.Join([]string{item.Input.Type, item.Input.Lang, f.Key, jsonbForm(raw)}, "\x00")
+			if first, ok := unique[key]; ok {
+				return fmt.Errorf("line %d: %s is already used on line %d", lines[i], f.Label, first)
+			}
+			unique[key] = lines[i]
+		}
+	}
+	return nil
+}
+
+// jsonbForm is a checked field value in a form that is the same for values
+// PostgreSQL holds equal, as 1000 and 1e3 are, and empty for none.
+func jsonbForm(raw json.RawMessage) string {
+	if string(raw) == "null" {
+		return ""
+	}
+	if n, ok := new(big.Rat).SetString(string(raw)); ok {
+		return n.RatString()
+	}
+	return string(raw)
 }
 
 func readImportEntry(line []byte) (content.ImportEntry, error) {
@@ -241,11 +383,12 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 		PublishAt:    entry.PublishAt,
 		CoverMediaID: content.OptionalID{Set: true, ID: entry.CoverMediaID},
 		Excerpt:      &entry.Excerpt,
+		Fields:       entry.Fields,
 	}
 	if entry.TranslationGroup != uuid.Nil {
 		in.TranslationGroup = &entry.TranslationGroup
 	}
-	if err := in.Validate(); err != nil {
+	if err := in.ValidateFor(content.DeclaredModel()); err != nil {
 		return content.ImportEntry{}, err
 	}
 	status := entry.Status
@@ -263,5 +406,5 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 			return content.ImportEntry{}, errors.New("publish_at must be in the future when status is scheduled")
 		}
 	}
-	return content.ImportEntry{Input: in, Status: status, PublishedAt: entry.PublishedAt}, nil
+	return content.ImportEntry{Input: in, Status: status, PublishedAt: entry.PublishedAt, SourceID: entry.ID}, nil
 }

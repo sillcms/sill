@@ -61,6 +61,7 @@ type entryInput struct {
 	Title            string          `json:"title"`
 	Body             json.RawMessage `json:"body,omitempty"`
 	SEO              json.RawMessage `json:"seo,omitempty"`
+	Fields           json.RawMessage `json:"fields,omitempty"`
 	PublishAt        *time.Time      `json:"publish_at,omitempty"`
 }
 
@@ -436,6 +437,10 @@ func addTool[In, Out any](server *mcp.Server, writes *auth.RateLimiter, tools *[
 			return nil, toolOutput[Out]{}, safeToolError(ctx, name, err)
 		}
 		withoutReviewFields(&out)
+		if e, ok := any(&out).(*content.Entry); ok {
+			u, _ := userFromRequest(req)
+			*e = e.ForReader(u)
+		}
 		return nil, toolOutput[Out]{Data: out}, nil
 	})
 }
@@ -500,6 +505,7 @@ func (in entryInput) contentInput() (content.Input, error) {
 		Title:     in.Title,
 		Body:      in.Body,
 		SEO:       in.SEO,
+		Fields:    in.Fields,
 		PublishAt: in.PublishAt,
 	}
 	if in.TranslationGroup != "" {
@@ -548,7 +554,7 @@ var idSchema = schema(map[string]any{
 }, "id")
 
 var listEntriesSchema = schema(map[string]any{
-	"type":              map[string]any{"type": "string", "enum": []string{"post", "page"}, "description": "optional entry type filter"},
+	"type":              stringSchema("optional entry type filter, such as post or page"),
 	"lang":              stringSchema("optional language filter"),
 	"status":            map[string]any{"type": "string", "enum": []string{"draft", "scheduled", "published", "private", "trash"}, "description": "optional status filter"},
 	"q":                 stringSchema("optional case-insensitive text matched against title and slug"),
@@ -577,25 +583,27 @@ var listMediaSchema = schema(map[string]any{
 })
 
 var entrySchema = schema(map[string]any{
-	"type":              map[string]any{"type": "string", "enum": []string{"post", "page"}},
+	"type":              stringSchema("a content type the site declares, such as post or page"),
 	"slug":              stringSchema("lowercase URL slug"),
 	"lang":              stringSchema("language code"),
 	"translation_group": idStringSchema("optional existing translation group"),
 	"title":             stringSchema("entry title"),
 	"body":              map[string]any{"type": "array", "description": "Portable Text blocks"},
 	"seo":               map[string]any{"type": "object", "description": "SEO metadata"},
+	"fields":            map[string]any{"type": "object", "description": "custom field values by field key; one left out keeps its value, null clears it"},
 	"publish_at":        map[string]any{"type": "string", "format": "date-time", "description": "optional scheduled publish time"},
 }, "type", "slug", "lang", "title")
 
 var updateEntrySchema = schema(map[string]any{
 	"id":                idStringSchema("entry id"),
-	"type":              map[string]any{"type": "string", "enum": []string{"post", "page"}},
+	"type":              stringSchema("a content type the site declares, such as post or page"),
 	"slug":              stringSchema("lowercase URL slug"),
 	"lang":              stringSchema("language code"),
 	"translation_group": idStringSchema("optional existing translation group"),
 	"title":             stringSchema("entry title"),
 	"body":              map[string]any{"type": "array", "description": "Portable Text blocks"},
 	"seo":               map[string]any{"type": "object", "description": "SEO metadata"},
+	"fields":            map[string]any{"type": "object", "description": "custom field values by field key; one left out keeps its value, null clears it"},
 	"publish_at":        map[string]any{"type": "string", "format": "date-time", "description": "optional scheduled publish time"},
 	"expected_version":  map[string]any{"type": "integer", "minimum": 1, "description": "optional version read from get_entry; a stale one fails"},
 }, "id", "type", "slug", "lang", "title")

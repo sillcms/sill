@@ -95,26 +95,34 @@ func (s *Store) SearchEntries(ctx context.Context, q SearchQuery) ([]EntryHit, e
 	return hits, err
 }
 
+// adminSearch is the search vector of the entries row aliased e with the text
+// of its admin-only fields. That text stays out of e.search, which the public
+// search reads.
+const adminSearch = `(CASE WHEN e.fields_admin_text = '' THEN e.search
+	ELSE e.search || setweight(to_tsvector(entry_search_config(e.lang), e.fields_admin_text), 'C') END)`
+
 func (s *Store) searchEntries(ctx context.Context, lang, query string, authorID *uuid.UUID, limit int) ([]EntryHit, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]EntryHit, error) {
-		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, searchStatementTimeout); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, searchTimeout.String()); err != nil {
 			return nil, err
 		}
 		// The headline re-parses the body, so it runs only on the limited rows.
 		rows, err := tx.Query(ctx, `WITH hits AS (
-				SELECT e.id, e.title, e.lang, e.status, e.body, e.updated_at,
+				SELECT e.id, e.title, e.lang, e.status, e.body, e.fields_text, e.fields_admin_text, e.updated_at,
 					websearch_to_tsquery(entry_search_config(e.lang), $2) AS query,
-					ts_rank(e.search, websearch_to_tsquery(entry_search_config(e.lang), $2)) AS rank
+					ts_rank(`+adminSearch+`, websearch_to_tsquery(entry_search_config(e.lang), $2)) AS rank
 				FROM entries e
 				WHERE e.status <> 'trash'
 				  AND ($1 = '' OR e.lang = $1)
 				  AND ($3::uuid IS NULL OR e.author_id = $3)
-				  AND e.search @@ websearch_to_tsquery(entry_search_config(e.lang), $2)
+				  AND `+adminSearch+` @@ websearch_to_tsquery(entry_search_config(e.lang), $2)
 				ORDER BY rank DESC, e.updated_at DESC, e.id
 				LIMIT $4
 			)
 			SELECT h.id, h.title, h.lang, h.status,
-				ts_headline(entry_search_config(h.lang), entry_plain_text(h.body), h.query,
+				ts_headline(entry_search_config(h.lang), entry_plain_text(h.body)
+					|| CASE WHEN h.fields_text <> '' THEN ' ' || h.fields_text ELSE '' END
+					|| CASE WHEN h.fields_admin_text <> '' THEN ' ' || h.fields_admin_text ELSE '' END, h.query,
 					'StartSel="",StopSel="",MaxWords=25,MinWords=10,MaxFragments=1'),
 				h.rank
 			FROM hits h

@@ -9,6 +9,7 @@ import (
 	"io"
 	"path"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +18,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
 )
@@ -242,8 +244,8 @@ func (in *Input) validate() error {
 		return ValidationError{Msg: "langs must list at most 100 languages", Field: "langs"}
 	}
 	for _, t := range in.Types {
-		if t != "post" && t != "page" {
-			return ValidationError{Msg: "types must be post or page", Field: "types"}
+		if _, ok := content.DeclaredModel().Type(t); !ok {
+			return ValidationError{Msg: "types must be one of " + strings.Join(content.DeclaredModel().TypeKeys(), ", "), Field: "types"}
 		}
 	}
 	in.Types = sortedSet(in.Types)
