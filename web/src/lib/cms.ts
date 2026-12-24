@@ -175,38 +175,50 @@ const entriesPageRaw = async (lang: string, type: string, limit: number, cursor?
   );
 
 // The public API is keyset-paged. The site's numbered pages keep their offsets
-// by reading forward only as far as the page they render.
-const keysetLimit = (needed: number, fetched: number) => Math.min(100, needed - fetched);
-
-async function entriesThrough(lang: string, type: string, needed: number, resolveMedia = false): Promise<EntriesPage> {
-  const data: Entry[] = [];
-  let counts: Record<string, number> = {};
-  let cursor: string | undefined;
-  do {
-    const page = await entriesPageRaw(lang, type, keysetLimit(needed, data.length), cursor, resolveMedia);
-    data.push(...page.data);
-    counts = page.counts;
-    cursor = page.next_cursor ?? undefined;
-  } while (cursor && data.length < needed);
-  return { data, counts, next_cursor: cursor ?? null };
+// by reading forward only as far as the page they render, and a page past the
+// end stops at the first answer, which has the count of the whole list.
+async function readRows<Page extends EntriesPage, Gone extends null = never>(
+  read: (limit: number, cursor?: string) => Promise<Page | Gone>,
+  total: (first: Page) => number | undefined,
+  limit: number,
+  offset: number,
+): Promise<{ first: Page; rows: Entry[] } | Gone> {
+  const needed = offset + limit;
+  const first = await read(Math.min(100, needed));
+  if (first === null) return first;
+  const rows = [...first.data];
+  let cursor = offset > 0 && offset >= (total(first) ?? 0) ? null : first.next_cursor;
+  while (cursor && rows.length < needed) {
+    const page = await read(Math.min(100, needed - rows.length), cursor);
+    if (page === null) return page;
+    rows.push(...page.data);
+    cursor = page.next_cursor;
+  }
+  return { first, rows: rows.slice(offset, needed) };
 }
+
+const readEntries = (lang: string, type: string, limit: number, offset: number, resolveMedia = false) =>
+  readRows<EntriesPage>((size, cursor) => entriesPageRaw(lang, type, size, cursor, resolveMedia), (first) => first.counts[lang], limit, offset);
+
+const allEntries = async (lang: string, type: string, resolveMedia: boolean) =>
+  (await readEntries(lang, type, Number.POSITIVE_INFINITY, 0, resolveMedia)).rows;
 
 const newestFirst = (a: Entry, b: Entry) => (b.published_at ?? "").localeCompare(a.published_at ?? "") || b.id.localeCompare(a.id);
 
 // With resolveMedia, body images carry the media library's text and
 // placeholders, as on the single-entry route; static entry pages need them.
 export const entries = async (lang = "", type = "", { resolveMedia = false } = {}) => {
-  if (lang) return (await entriesThrough(lang, type, Number.POSITIVE_INFINITY, resolveMedia)).data;
+  if (lang) return allEntries(lang, type, resolveMedia);
   const langs = await languages();
-  const lists = await Promise.all(langs.map((language) => entriesThrough(language.code, type, Number.POSITIVE_INFINITY, resolveMedia)));
+  const lists = await Promise.all(langs.map((language) => allEntries(language.code, type, resolveMedia)));
   // A language's list can borrow default-language entries; each entry counts once, under its own language.
-  return lists.flatMap((list, index) => list.data.filter((entry) => entry.lang === langs[index]?.code)).sort(newestFirst);
+  return lists.flatMap((list, index) => list.filter((entry) => entry.lang === langs[index]?.code)).sort(newestFirst);
 };
 
 // One numbered page of published entries plus the published count per language.
 export const entriesPage = async (lang: string, type: string, limit: number, offset: number) => {
-  const page = await entriesThrough(lang, type, offset + limit);
-  return { data: page.data.slice(offset, offset + limit), counts: page.counts };
+  const { first, rows } = await readEntries(lang, type, limit, offset);
+  return { data: rows, counts: first.counts };
 };
 
 export const menu = async (location: string, lang: string) =>
@@ -272,18 +284,8 @@ const termArchivePage = async (taxonomy: Taxonomy, lang: string, slug: string, l
   );
 
 export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string, limit: number, offset: number): Promise<TermArchive | null> {
-  const needed = offset + limit;
-  const first = await termArchivePage(taxonomy, lang, slug, keysetLimit(needed, 0));
-  if (!first) return null;
-  const data = [...first.data];
-  let cursor = first.next_cursor ?? undefined;
-  while (cursor && data.length < needed) {
-    const page = await termArchivePage(taxonomy, lang, slug, keysetLimit(needed, data.length), cursor);
-    if (!page) return null;
-    data.push(...page.data);
-    cursor = page.next_cursor ?? undefined;
-  }
-  return { term: first.term, entries: data.slice(offset, needed), translations: first.translations };
+  const list = await readRows<TermArchivePage, null>((size, cursor) => termArchivePage(taxonomy, lang, slug, size, cursor), (first) => first.term.count, limit, offset);
+  return list && { term: list.first.term, entries: list.rows, translations: list.first.translations };
 }
 
 export async function publishedEntry(

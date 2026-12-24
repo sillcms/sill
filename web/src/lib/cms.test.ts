@@ -218,6 +218,54 @@ describe("keyset-backed site reads", () => {
     expect(new URL(mustAt(calls, 1), "https://cms.test").searchParams.get("limit")).toBe("5");
   });
 
+  // Answers like the public API: at most limit rows after the cursor, with the count of the whole list.
+  function longList(total: number) {
+    const rows = Array.from({ length: total }, (_, index) => entry(index));
+    const calls: string[] = [];
+    const answer = async (input: URL | Request | string) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname + url.search);
+      const start = Number(url.searchParams.get("cursor") ?? 0);
+      const end = start + Number(url.searchParams.get("limit"));
+      const [, taxonomy, lang, slug] = /\/terms\/([^/]+)\/([^/]+)\/([^/]+)\/entries$/.exec(url.pathname) ?? [];
+      return Response.json({
+        data: rows.slice(start, end),
+        next_cursor: end < total ? String(end) : null,
+        ...(taxonomy
+          ? { term: { id: "term-1", taxonomy, lang, slug, name: "News", description: "", translation_group: "tg", count: total }, translations: [] }
+          : { counts: { [url.searchParams.get("lang") ?? ""]: total } }),
+      });
+    };
+    return { rows, calls, fetcher: Object.assign(answer, { preconnect: globalThis.fetch.preconnect }) };
+  }
+
+  const listKinds: [string, (offset: number) => Promise<Entry[] | undefined>][] = [
+    ["blog", async (offset) => (await entriesPage("en", "post", 10, offset)).data],
+    ["declared type", async (offset) => (await entriesPage("de", "event", 10, offset)).data],
+    ["category", async (offset) => (await termArchive("category", "en", "news", 10, offset))?.entries],
+    ["tag", async (offset) => (await termArchive("tag", "de", "news", 10, offset))?.entries],
+    ["declared taxonomy", async (offset) => (await termArchive("topic", "en", "news", 10, offset))?.entries],
+  ];
+
+  test.each(listKinds)("a %s page past the end costs one API request", async (_kind, read) => {
+    const { calls, fetcher } = longList(5000);
+    await withFetch(fetcher, async () => {
+      // The first page past the end, then the highest page number a path can carry.
+      for (const offset of [5000, 9_999_980]) {
+        calls.length = 0;
+        expect(await read(offset)).toEqual([]);
+        expect(calls).toHaveLength(1);
+      }
+    });
+  });
+
+  test.each(listKinds)("a %s page that exists has its own rows, up to the last one", async (_kind, read) => {
+    const { rows, fetcher } = longList(995);
+    await withFetch(fetcher, async () => {
+      for (const offset of [0, 390, 980, 990]) expect(await read(offset)).toEqual(rows.slice(offset, offset + 10));
+    });
+  });
+
   test("publishedEntry reads embedded translations and terms", async () => {
     const value = {
       ...entry(1),
