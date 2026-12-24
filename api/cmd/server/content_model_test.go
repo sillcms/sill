@@ -83,8 +83,11 @@ func TestServerPublishesItsModelOnlyOnceItListens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopped := make(chan error, 1)
-	go func() { stopped <- app.Listener(free, quiet) }()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = app.Listener(free, quiet) // ends with an error when free is closed
+	}()
 	defer func() {
 		_ = free.Close()
 		<-stopped
