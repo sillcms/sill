@@ -8,11 +8,13 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
@@ -402,6 +404,59 @@ func TestSkipFailedLetsOneOfACircleGo(t *testing.T) {
 	_, skipped, err := f.store.PublishAvailable(t.Context(), r.ID, nil, f.editor)
 	if err != nil || len(skipped) != 1 {
 		t.Errorf("skipped = %+v (%v), want one of the two", skipped, err)
+	}
+}
+
+type queryCount struct{ atomic.Int64 }
+
+func (q *queryCount) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	q.Add(1)
+	return ctx
+}
+
+func (*queryCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// Each three persons become talks that link to the next as a person, so one of
+// the three can go. The work to find that out grows with the number of entries,
+// not with its square.
+func TestReleaseChecksManyCirclesInOneGo(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "person"},
+		model.Type{Key: "talk", Fields: []model.Field{model.Reference("partner", "person")}})
+	var queries queryCount
+	config := f.pool.Config()
+	config.ConnConfig.Tracer = &queries
+	counted, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(counted.Close)
+	store := releases.NewStore(counted, f.content)
+	publish := func(circles int) int64 {
+		t.Helper()
+		var ids []uuid.UUID
+		in := func(i int) content.Input {
+			return content.Input{Type: "person", Slug: fmt.Sprintf("p-%d-%d", circles, i), Lang: "en", Title: "Person"}
+		}
+		for i := range 3 * circles {
+			ids = append(ids, f.live(t, in(i)).ID)
+		}
+		for i, id := range ids {
+			talk := in(i)
+			talk.Type = "talk"
+			f.save(t, id, withFields(talk, `{"partner":"`+ids[i/3*3+(i+1)%3].String()+`"}`))
+		}
+		r := f.releaseOf(t, ids...)
+		queries.Store(0)
+		_, err := store.Publish(t.Context(), r.ID, nil, f.editor)
+		var conflict content.PublishConflictError
+		if !errors.As(err, &conflict) || len(conflict.Blockers) != 2*circles {
+			t.Fatalf("publish %d circles = %v, want two blockers of each", circles, err)
+		}
+		return queries.Load()
+	}
+	if few, many := publish(4), publish(16); many > 5*few {
+		t.Errorf("%d queries for 12 entries and %d for 48, want about four times as many", few, many)
 	}
 }
 

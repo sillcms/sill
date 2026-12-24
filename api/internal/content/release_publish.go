@@ -282,6 +282,8 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 		return end, nil, err
 	}
 	going := slices.Clone(pins)
+	// waited is the pins that were refused because of a pin.
+	waited := map[uuid.UUID][]uuid.UUID{}
 	for state := end; ; {
 		refusals, err := s.pinRefusalsTx(ctx, tx, state, going)
 		if err != nil {
@@ -289,6 +291,9 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 		}
 		if len(refusals) == 0 {
 			break
+		}
+		for id, refusal := range refusals {
+			waited[refusal.because] = append(waited[refusal.because], id)
 		}
 		wrong := culprits(going, refusals)
 		going = slices.DeleteFunc(going, func(p releasePin) bool { return slices.Contains(wrong, p.EntryID) })
@@ -317,21 +322,28 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 			}
 			reason := own.problem
 			if reason == "" {
-				refusals, err := s.pinRefusalsTx(ctx, tx, state, going)
+				// One that was refused because of p is likely to be so again, which
+				// saves a look at the others.
+				others := slices.Clone(going)
+				slices.SortStableFunc(others, func(a, b releasePin) int {
+					rank := func(g releasePin) int {
+						if slices.Contains(waited[p.EntryID], g.EntryID) {
+							return 0
+						}
+						return 1
+					}
+					return rank(a) - rank(b)
+				})
+				other, err := s.firstRefusalTx(ctx, tx, state, others)
 				if err != nil {
 					return end, nil, err
 				}
-				if len(refusals) == 0 {
+				if other.problem == "" {
 					going, added = with, true
 					continue
 				}
 				// The reader of this reason may not be allowed to see the other entry.
-				for _, g := range going {
-					if other, ok := refusals[g.EntryID]; ok {
-						reason = "it does not go with another entry of the release: " + other.problem
-						break
-					}
-				}
+				reason = "it does not go with another entry of the release: " + other.problem
 			}
 			blockers = append(blockers, PublishBlocker{EntryID: p.EntryID, Title: p.before.Title, Reason: "cannot go live: " + reason})
 		}
@@ -356,6 +368,17 @@ func (s *Store) pinRefusalsTx(ctx context.Context, tx pgx.Tx, end groupState, pi
 	return refusals, nil
 }
 
+// firstRefusalTx is the refusal of the first of pins that may not go live in
+// end, empty when they all may.
+func (s *Store) firstRefusalTx(ctx context.Context, tx pgx.Tx, end groupState, pins []releasePin) (pinRefusal, error) {
+	for _, p := range pins {
+		if refusal, err := s.pinRefusalTx(ctx, tx, end, p); err != nil || refusal.problem != "" {
+			return refusal, err
+		}
+	}
+	return pinRefusal{}, nil
+}
+
 // pinRefusal is why a pin may not go live, empty when it may, and the entry of
 // the release whose pin is the cause, if one is.
 type pinRefusal struct {
@@ -365,10 +388,10 @@ type pinRefusal struct {
 
 // culprits returns the refused pins to leave out before the rest is looked at
 // again. First come the ones that no other pin is the cause of: they are wrong
-// whatever else goes. When every refusal has a cause, it returns one pin that
-// others wait for: one of a circle that stand in each other's way, or else one
-// that is refused for a pin that may go. Which of two pins that exclude each
-// other stays is not defined.
+// whatever else goes. When every refusal has a cause, a pin is left out if its
+// cause goes, and goes if its cause is left out. Of a circle that stand in each
+// other's way, the first one looked at is taken to go. Which of two pins that
+// exclude each other stays is not defined.
 func culprits(pins []releasePin, refusals map[uuid.UUID]pinRefusal) []uuid.UUID {
 	var wrong []uuid.UUID
 	for _, p := range pins {
@@ -379,24 +402,19 @@ func culprits(pins []releasePin, refusals map[uuid.UUID]pinRefusal) []uuid.UUID 
 	if len(wrong) > 0 {
 		return wrong
 	}
+	out := map[uuid.UUID]bool{}
+	var leave func(id uuid.UUID) bool
+	leave = func(id uuid.UUID) bool {
+		refusal, refused := refusals[id]
+		if _, seen := out[id]; refused && !seen {
+			out[id] = false
+			out[id] = !leave(refusal.because)
+		}
+		return out[id]
+	}
 	for _, p := range pins {
-		if _, ok := refusals[p.EntryID]; !ok {
-			continue
-		}
-		last, circle := p.EntryID, true
-		for range refusals {
-			cause := refusals[last].because
-			if _, refused := refusals[cause]; !refused {
-				circle = false
-				break
-			}
-			last = cause
-		}
-		if circle {
-			return []uuid.UUID{last}
-		}
-		if wrong == nil {
-			wrong = []uuid.UUID{last}
+		if leave(p.EntryID) {
+			wrong = append(wrong, p.EntryID)
 		}
 	}
 	return wrong
