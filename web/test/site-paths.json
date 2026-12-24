@@ -5,6 +5,10 @@
     { "code": "de", "url_prefix": "de", "is_default": false, "direction": "ltr" },
     { "code": "pt-br", "url_prefix": "pt/br", "is_default": false, "direction": "ltr" }
   ],
+  "taxonomies": [
+    { "key": "topic", "label": "Topics", "singular": "topic", "plural": "topics", "nested": true, "types": ["post"], "url_pattern": "/topics/{slug}" },
+    { "key": "series", "label": "Series", "singular": "series", "plural": "series", "nested": false, "types": ["post"], "url_pattern": "" }
+  ],
   "entries": [
     { "type": "page", "slug": "home", "lang": "en", "path": "/" },
     { "type": "page", "slug": "home", "lang": "de", "path": "/de/" },
@@ -17,7 +21,11 @@
   ],
   "terms": [
     { "taxonomy": "category", "slug": "news", "lang": "en", "path": "/category/news/" },
-    { "taxonomy": "tag", "slug": "go", "lang": "de", "path": "/de/tag/go/" }
+    { "taxonomy": "tag", "slug": "go", "lang": "de", "path": "/de/tag/go/" },
+    { "taxonomy": "topic", "slug": "climate", "lang": "en", "path": "/topics/climate/" },
+    { "taxonomy": "topic", "slug": "clima", "lang": "pt-br", "path": "/pt/br/topics/clima/" },
+    { "taxonomy": "series", "slug": "part-one", "lang": "en", "path": "" },
+    { "taxonomy": "undeclared", "slug": "climate", "lang": "en", "path": "" }
   ],
   "homes": [
     { "lang": "en", "path": "/" },

@@ -1,8 +1,10 @@
+import { isBuiltinTaxonomy } from "../lib/paths";
+
 export type TemplateContext =
   | { kind: "single"; type: string; slug: string }
   | { kind: "page"; slug: string }
   | { kind: "archive"; type: string }
-  | { kind: "taxonomy"; taxonomy: "category" | "tag"; slug: string }
+  | { kind: "taxonomy"; taxonomy: string; slug: string }
   | { kind: "search" }
   | { kind: "not-found" };
 
@@ -15,7 +17,10 @@ export function templateCandidates(context: TemplateContext): string[] {
     case "archive":
       return [`archive-${context.type}`, "archive", "index"];
     case "taxonomy":
-      return [`${context.taxonomy}-${context.slug}`, context.taxonomy, "archive", "index"];
+      // The prefix keeps a declared key such as "search" from naming another template.
+      return isBuiltinTaxonomy(context.taxonomy)
+        ? [`${context.taxonomy}-${context.slug}`, context.taxonomy, "archive", "index"]
+        : [`taxonomy-${context.taxonomy}-${context.slug}`, `taxonomy-${context.taxonomy}`, "archive", "index"];
     case "search":
       return ["search", "index"];
     case "not-found":

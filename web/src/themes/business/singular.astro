@@ -1,6 +1,7 @@
 ---
 import PortableText from "../../components/PortableText.astro";
 import EntryFields from "../../components/EntryFields.astro";
+import EntryTerms from "../../components/EntryTerms.astro";
 import type { ContentModel, ContentType, Entry, Language, SiteSettings } from "../../lib/cms";
 import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
 import CmsImage from "../../components/CmsImage.astro";
@@ -9,6 +10,7 @@ import { isStaticOutput } from "../../lib/mode";
 import { homeSections, isHomeEntry } from "./home";
 import { isSection } from "../../lib/sections";
 import { displayFields } from "../../lib/entry-fields";
+import { entryTermGroups } from "../../lib/terms";
 import "./singular.css";
 import "./sections.css";
 
@@ -19,7 +21,7 @@ interface Props {
   model: ContentModel;
   typeDef?: ContentType | undefined;
 }
-const { entry, settings, typeDef } = Astro.props;
+const { entry, langs, settings, model, typeDef } = Astro.props;
 const home = isHomeEntry(entry, settings);
 const headerMenu = home ? await loadMenu(HEADER_MENU, entry.lang) : null;
 const cta = home ? navLinks(headerMenu, []).find((link) => link.href) : undefined;
@@ -30,7 +32,7 @@ const dateFormat = new Intl.DateTimeFormat(entry.lang, { dateStyle: "medium" });
 const published = entry.type === "post" && entry.published_at ? new Date(entry.published_at) : null;
 const reportUnknown = (type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`);
 const sections = home ? homeSections(entry.body, reportUnknown) : [];
-const hasEntryFields = displayFields(entry, typeDef, entry.lang).length > 0;
+const hasDetails = displayFields(entry, typeDef, entry.lang).length > 0 || entryTermGroups(entry, langs, model).length > 0;
 ---
 {home ? (
   <article class="business-home">
@@ -63,10 +65,11 @@ const hasEntryFields = displayFields(entry, typeDef, entry.lang).length > 0;
         </div>
       </section>
     ))}
-    {hasEntryFields && (
+    {hasDetails && (
       <section class="business-home-section">
         <div class="business-home-section-inner">
           <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
+          <EntryTerms entry={entry} langs={langs} model={model} />
         </div>
       </section>
     )}
@@ -82,5 +85,6 @@ const hasEntryFields = displayFields(entry, typeDef, entry.lang).length > 0;
     )}
     <PortableText blocks={entry.body} onUnknown={reportUnknown} />
     <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
+    <EntryTerms entry={entry} langs={langs} model={model} />
   </article>
 )}

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Language } from "./cms";
-import { modelWithEvent } from "../../test/content-model";
+import { modelWithEvent, modelWithTopic } from "../../test/content-model";
 import { resolveRequestPath } from "./resolve";
 
 const langs: Language[] = [
@@ -93,4 +93,21 @@ test("rejects page numbers that are not canonical", () => {
   for (const path of ["/blog/page/0/", "/blog/page/02/", "/blog/page/x/", "/blog/page/1234567/", "/blog/pages/2/", "/category/news/page/01/", "/category/news/page/2/3/"]) {
     expect(resolveRequestPath(path, langs)).toEqual({ kind: "not-found" });
   }
+});
+
+test("resolves a declared taxonomy's archives from its URL pattern", () => {
+  const resolve = (path: string) => resolveRequestPath(path, langs, undefined, modelWithTopic());
+  expect(resolve("/topics/climate/")).toEqual({ kind: "term", taxonomy: "topic", lang: "en", slug: "climate", page: 1 });
+  expect(resolve("/de/topics/klima/page/2/")).toEqual({ kind: "term", taxonomy: "topic", lang: "de", slug: "klima", page: 2 });
+  expect(resolve("/de/topics/klima/page/1/")).toEqual({ kind: "redirect", location: "/de/topics/klima/" });
+  expect(resolve("/topics/climate/page/01/")).toEqual({ kind: "not-found" });
+  expect(resolve("/topics/Climate/")).toEqual({ kind: "not-found" });
+  // The address above the archives belongs to a page.
+  expect(resolve("/topics/")).toEqual({ kind: "entry", type: "page", lang: "en", slug: "topics" });
+  expect(resolve("/category/news/")).toEqual({ kind: "term", taxonomy: "category", lang: "en", slug: "news", page: 1 });
+});
+
+test("a taxonomy has no archives at its key, without a URL pattern or undeclared", () => {
+  for (const path of ["/topic/climate/", "/series/part-one/"]) expect(resolveRequestPath(path, langs, undefined, modelWithTopic())).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/topics/climate/", langs, undefined, modelWithEvent())).toEqual({ kind: "not-found" });
 });

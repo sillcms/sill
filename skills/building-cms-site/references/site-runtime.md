@@ -27,7 +27,8 @@ Astro files in a theme also resolve by WordPress-style template name. The first 
 | post | `single-post-<slug>.astro`, `single-post.astro`, `single.astro`, `singular.astro`, `index.astro` |
 | page | `page-<slug>.astro`, `page.astro`, `singular.astro`, `index.astro` |
 | blog archive | `archive-post.astro`, `archive.astro`, `index.astro` |
-| term archive | `<taxonomy>-<slug>.astro`, `<taxonomy>.astro` (`category-news.astro`, `tag.astro`), `archive.astro`, `index.astro` |
+| category or tag archive | `<taxonomy>-<slug>.astro`, `<taxonomy>.astro` (`category-news.astro`, `tag.astro`), `archive.astro`, `index.astro` |
+| declared taxonomy's archive | `taxonomy-<key>-<slug>.astro`, `taxonomy-<key>.astro` (`taxonomy-topic.astro`), `archive.astro`, `index.astro` |
 | search | `search.astro`, `index.astro` |
 | 404 | `404.astro`, `index.astro` |
 

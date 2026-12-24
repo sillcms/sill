@@ -71,3 +71,14 @@ export function pagelessTypeModel(): ContentModel {
   const base = modelWithEvent();
   return { ...base, types: base.types.map((type) => (type.key === "event" ? { ...type, url_pattern: "" } : type)) };
 }
+
+// modelWithEvent plus topics on posts and events, and series, which have no archives.
+export function modelWithTopic(): ContentModel {
+  return {
+    ...modelWithEvent(),
+    taxonomies: [
+      { key: "topic", label: "Topics", singular: "topic", plural: "topics", nested: true, types: ["post", "event"], url_pattern: "/topics/{slug}" },
+      { key: "series", label: "Series", singular: "series", plural: "series", nested: false, types: ["post"], url_pattern: "" },
+    ],
+  };
+}
