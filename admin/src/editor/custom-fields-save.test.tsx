@@ -224,7 +224,9 @@ test('custom fields typed before the session ended are offered again and saved o
   await act(async () => sessionState.end());
   // The page is closed while signed out, and someone saves another field meanwhile.
   await page.unmount();
-  expect(readDrafts(localStorage, 'u1', 'e1')[0]?.draft.values.fields).toMatchObject({ venue: '', directions: 'Door C' });
+  const kept = readDrafts(localStorage, 'u1', 'e1')[0]?.draft;
+  expect(kept?.values.fields).toEqual({ venue: '', directions: 'Door C' });
+  expect(Object.keys(kept?.base.fields ?? {}).sort()).toEqual(['directions', 'venue']);
   await act(async () => sessionState.signedIn());
   expect(saves).toEqual([]);
   server = { ...server, fields: { ...server.fields, seats: 60 }, version: 5 };
