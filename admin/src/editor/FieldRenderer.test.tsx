@@ -177,7 +177,7 @@ test('every field shows its label, its help text and whether it is required', as
     expect(label.textContent).toContain('(required)');
     expect(row('directions').textContent).not.toContain('(required)');
     // Only the field the site never shows says so.
-    expect(EVENT_FIELDS.map((f) => f.key).filter((key) => row(key).textContent?.includes('Not public'))).toEqual(['budget_note']);
+    expect(EVENT_FIELDS.map((f) => f.key).filter((key) => row(key).textContent?.includes(' Not public'))).toEqual(['budget_note']);
     expect(q(`#${venue.getAttribute('aria-describedby')}`).textContent).toBe('The name on the door.');
   } finally {
     await page.unmount();

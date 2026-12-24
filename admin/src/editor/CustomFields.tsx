@@ -182,8 +182,13 @@ function Row({
           <span>
             {field.label}
             {field.required && <RequiredMark />}
+            {field.admin_only && (
+              <>
+                {' '}
+                <Badge>Not public</Badge>
+              </>
+            )}
           </span>
-          {field.admin_only && <Badge>Not public</Badge>}
         </>
       }
       description={
