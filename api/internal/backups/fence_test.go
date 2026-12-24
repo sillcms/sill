@@ -531,9 +531,21 @@ func (d *dumpNames) Put(ctx context.Context, key string, r io.Reader, size int64
 }
 
 func TestRecoveryDeletesTheDumpsAKilledServerLeft(t *testing.T) {
+	t.Run("in two directories", func(t *testing.T) {
+		recoveryDeletesUnfinishedDumps(t, t.TempDir(), t.TempDir())
+	})
+	t.Run("with the backups as the temporary directory", func(t *testing.T) {
+		dir := t.TempDir()
+		recoveryDeletesUnfinishedDumps(t, filepath.Join(dir, "backups"), dir)
+	})
+}
+
+func recoveryDeletesUnfinishedDumps(t *testing.T, temp, dir string) {
 	s, pool, _ := newTestStore(t)
-	t.Setenv("TMPDIR", t.TempDir())
-	dir := t.TempDir()
+	if err := os.MkdirAll(temp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", temp)
 	local, err := storage.NewLocal(dir)
 	if err != nil {
 		t.Fatal(err)

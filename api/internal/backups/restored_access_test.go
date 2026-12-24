@@ -343,11 +343,26 @@ func TestRestoreScriptEndsTheDumpsSignInsAndTokens(t *testing.T) {
 				}
 			}
 
-			// The server that starts next finds no unfinished backup to clean up.
+			// Recovery also marks the backup failed, but it gives the file a day on
+			// which it is deleted. A row without one shows that the script did it.
+			scriptFailedIt := func(when string) {
+				t.Helper()
+				var status, reason string
+				var finished, expires *time.Time
+				if err := restored.QueryRow(t.Context(), `SELECT status, error, finished_at, expires_at FROM backups WHERE id = $1`, backupID).
+					Scan(&status, &reason, &finished, &expires); err != nil {
+					t.Fatal(err)
+				}
+				if status != "failed" || reason != "the backup stopped before it finished" || finished == nil || expires != nil {
+					t.Errorf("%s the restored backup is %s (%q), finished %v, expires %v; want the script to have marked it failed, with no expiry", when, status, reason, finished, expires)
+				}
+			}
+			scriptFailedIt("before the server starts")
 			next := NewStore(restored, s.jobs, s.driver, Config{Media: s.driver})
 			if err := NewMaintenanceWorker(next).Work(t.Context(), &river.Job[MaintenanceArgs]{JobRow: &rivertype.JobRow{}}); err != nil {
 				t.Fatal(err)
 			}
+			scriptFailedIt("after the server started")
 			f, err := s.driver.Open(t.Context(), b.fileKey)
 			if err != nil {
 				t.Fatalf("the restored backup's file is gone after the server started: %v", err)

@@ -512,16 +512,20 @@ var (
 // operations lock. A job that lost it can still be writing, so files younger
 // than any job can run stay.
 func deleteUnfinishedDumps(ctx context.Context, backupDir string) {
-	for dir, name := range map[string]*regexp.Regexp{
-		os.TempDir(): unfinishedDumpName,
-		filepath.Dir(filepath.Join(backupDir, backupKey(uuid.Nil))): unfinishedUploadName,
+	// Both can be the same directory.
+	for _, left := range []struct {
+		dir  string
+		name *regexp.Regexp
+	}{
+		{os.TempDir(), unfinishedDumpName},
+		{filepath.Dir(filepath.Join(backupDir, backupKey(uuid.Nil))), unfinishedUploadName},
 	} {
-		files, err := os.ReadDir(dir)
+		files, err := os.ReadDir(left.dir)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			logDumpNotDeleted(ctx, dir, err)
+			logDumpNotDeleted(ctx, left.dir, err)
 		}
 		for _, f := range files {
-			if !name.MatchString(f.Name()) {
+			if !left.name.MatchString(f.Name()) {
 				continue
 			}
 			info, err := f.Info()
@@ -529,10 +533,10 @@ func deleteUnfinishedDumps(ctx context.Context, backupDir string) {
 				continue
 			}
 			if err == nil {
-				err = os.Remove(filepath.Join(dir, f.Name()))
+				err = os.Remove(filepath.Join(left.dir, f.Name()))
 			}
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				logDumpNotDeleted(ctx, dir, err)
+				logDumpNotDeleted(ctx, left.dir, err)
 			}
 		}
 	}

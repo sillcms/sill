@@ -12,14 +12,14 @@ These backups hold the database only, like the scripts below. A drill restores a
 
 A restore ends every session, password-reset link, email-confirmation link and unfinished sign-in. An API token, connected app, invitation or share link works after the restore only if it is in the backup and still worked just before the restore: one that was revoked or used up after the backup, or whose user was deactivated, stays ended. A share link made with a token or an app ends with it.
 
-Accounts come from the backup, passwords included, but nobody gets more access than just before the restore. Sill compares accounts by id:
+Accounts come from the backup, but a restore changes nobody's way to sign in and gives nobody more access than just before it. Sill compares accounts by id:
 
-- An account that was deactivated or deleted after the backup is deactivated after the restore.
+- An account signs in as it did just before the restore: with the same email address, password, two-step sign-in, unused recovery codes, passkeys and single sign-on links. A password that was changed after the backup stays changed.
+- An account that was deactivated or deleted after the backup is deactivated after the restore. A deleted one also comes back without a password or any other way to sign in, and with its id in front of its email address if another account has that address now.
 - An account keeps the lower of its two roles, and a publishing right that was withdrawn stays withdrawn.
-- A passkey or single sign-on link works only if it is in the backup and still existed just before the restore.
-- Two-step sign-in is as it was just before the restore, with used recovery codes used.
+- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore.
 
-If that would leave no active administrator who can sign in, the administrator who started the restore stays one, with the password and sign-in methods they had, and the server logs `backups.administrator_kept` with the `user_id`. If that person lost the role while the restore waited, it is the oldest account that still had it. When you undo a restore by restoring the backup it took first, accounts that did not exist in between are deactivated; reactivate them under Users.
+If that would leave no active administrator who could sign in just before the restore, the administrator who started it stays one, and the server logs `backups.administrator_kept` with the `user_id`. If that person lost the role or every way to sign in while the restore waited, it is the oldest administrator who could still sign in. When you undo a restore by restoring the backup it took first, accounts that did not exist in between are deactivated and have no password; reactivate them under Users and send each a password reset.
 
 When a server stops during a backup, that backup is marked failed. If its file was already stored, the file is complete and stays in `BACKUP_DIR` for `BACKUP_RETENTION`, like any other. The scratch database of a drill that was interrupted is dropped when a server starts or within an hour. Sill marks each scratch database with a comment when it creates it and drops only databases that carry its own mark. Unfinished dumps that a stopped server left in the temporary directory or in `BACKUP_DIR` are deleted once they are 6 hours old. If the server cannot finish an interrupted restore, the site stays in maintenance mode with writes stopped, and the server logs `backups.unfence_failed` with the restore's `run_id` on every attempt. That also holds when a newer restore ends in the meantime. Scheduled backups still run.
 
@@ -95,7 +95,7 @@ scripts/restore.sh --keep-tokens backups/cms-backup-20261208T094225Z.dump
 
 With `--keep-tokens`, revoke by hand every token and link that ended after the dump was taken; until then it works again.
 
-The script also clears the shared page cache in Redis, if you use one: the next API server to start purges every page in it. A dump of a backup from the admin lists that backup as still running. The script marks it failed in the restored database, so that the server does not delete its file as an unfinished one. `pg_restore` alone does none of this, so use the script.
+The script also clears the shared page cache in Redis, if you use one: the next API server to start purges every page in it. A dump of a backup from the admin lists that backup as still running. The script marks it failed in the restored database, so that the server does not delete its file after `BACKUP_RETENTION`. `pg_restore` alone does none of this, so use the script.
 
 Restore the media files or bucket objects that correspond to the same point in time. If the database is restored without matching media files, media rows can point at missing files; if media files are restored without the matching database, objects can exist in storage without a media row.
 

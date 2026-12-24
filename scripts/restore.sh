@@ -283,7 +283,7 @@ fi
 rm -f "$list_file"
 
 # The dump of a backup from the admin still names that backup as running, and a
-# server that finds one deletes its file as unfinished.
+# server that finds one deletes its file after BACKUP_RETENTION.
 finish_args=(
   -c "DO \$\$
 BEGIN
