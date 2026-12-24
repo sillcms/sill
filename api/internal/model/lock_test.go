@@ -1,7 +1,9 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,6 +106,71 @@ func TestBreaks(t *testing.T) {
 	}
 	if got := m.Breaks(lock); len(got) != 2 || !strings.HasPrefix(got[0], `type "person" was removed`) {
 		t.Errorf("breaks without two types = %q, want both named", got)
+	}
+}
+
+func TestLockHoldsWhatTheCheckNeeds(t *testing.T) {
+	low, high := Option{Value: "low", Label: "Low"}, Option{Value: "high", Label: "High"}
+	lock := func(types ...Type) string {
+		t.Helper()
+		m, err := New(types...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := m.LockJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	person := Type{Key: "person", Label: "People", Singular: "person", Plural: "people", Icon: "user", ListColumns: []string{"title"}}
+	got := lock(Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box", ListColumns: []string{"title"},
+		Fields: []Field{Text("venue").Required().MaxLength(120).Default("Hall").Was("place", "hall"), Select("level", low, high)}}, person)
+	// Another order, other words and switches, and another default.
+	same := lock(person, Type{Key: "event", Label: "Meetups", Singular: "meetup", Plural: "meetups", Icon: "calendar", Drafts: true,
+		URLPattern: "/events/{slug}", ListColumns: []string{"title", "venue"},
+		Fields: []Field{Select("level", high, Option{Value: "low", Label: "Beginner"}).Help("How hard"),
+			Text("venue").Label("Where").Searchable().Required().MaxLength(120).Default("Barn").Was("place", "hall")}})
+	if got != same {
+		t.Errorf("the same rules gave two locks:\n%s\n%s", got, same)
+	}
+	want := `{"types":[{"key":"event","fields":[` +
+		`{"key":"level","kind":"select","required":false,"translatable":true,"unique":false,"admin_only":false,"has_default":false,"options":["high","low"]},` +
+		`{"key":"venue","kind":"text","was":["place","hall"],"required":true,"translatable":true,"unique":false,"admin_only":false,"has_default":true,"max_length":120}]},` +
+		`{"key":"person","fields":[]}]}`
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, []byte(got)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(compact.String()) != want {
+		t.Errorf("lock = %s, want %s", compact.String(), want)
+	}
+}
+
+func TestParseLockRefusesTheEarlierFormat(t *testing.T) {
+	for name, field := range map[string]string{
+		"required field with a default": `{"key":"a","kind":"text","required":true,"default":"x"}`,
+		"select with options":           `{"key":"a","kind":"select","required":false,"options":[{"value":"low","label":"Low"}]}`,
+	} {
+		_, err := ParseLock([]byte(`{"types":[{"key":"event","label":"Events","fields":[` + field + `]}]}`))
+		if err == nil || !strings.Contains(err.Error(), "earlier format") || !strings.Contains(err.Error(), "sill model lock") {
+			t.Errorf("%s: ParseLock = %v, want the earlier format refused with how to write the lock again", name, err)
+		}
+	}
+}
+
+func TestChanges(t *testing.T) {
+	_, lock := lockWith(t, Text("a").MaxLength(5), Text("b"))
+	m, own := lockWith(t, Text("a").MaxLength(9), Text("c").Was("b"), Text("d"))
+	want := []string{`type "event": field "a" has other rules`, `type "event": field "c" is new`, `type "event": field "d" is new`}
+	if got := m.Changes(lock); !slices.Equal(got, want) {
+		t.Errorf("changes = %q, want %q", got, want)
+	}
+	if got := m.Changes(own); len(got) != 0 {
+		t.Errorf("changes after a new lock = %q, want none", got)
+	}
+	if got := m.Changes(Lock{Types: lock.Types[:2]}); len(got) != 4 || got[3] != `type "place" is new` {
+		t.Errorf("changes with a type the lock lacks = %q, want it named last", got)
 	}
 }
 
