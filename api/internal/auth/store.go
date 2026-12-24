@@ -286,20 +286,24 @@ func (s *Store) RevokeToken(ctx context.Context, userID, tokenID uuid.UUID) erro
 	return nil
 }
 
-// RevokeAllTokens deletes every token the user holds.
+// RevokeAllTokens deletes every token the user holds and every unused app
+// sign-in code. It locks the user's row first, as revokeSignIns does and for the
+// same reason.
 func (s *Store) RevokeAllTokens(ctx context.Context, userID uuid.UUID) error {
-	var exists bool
-	err := s.pool.QueryRow(ctx, `WITH revoked_api AS (DELETE FROM api_tokens WHERE user_id = $1),
-		revoked_access AS (DELETE FROM oauth_access_tokens WHERE user_id = $1),
-		revoked_refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id = $1)
-		SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&exists)
-	if err != nil {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, `WITH api AS (DELETE FROM api_tokens WHERE user_id = $1),
+			codes AS (DELETE FROM oauth_authorization_codes WHERE user_id = $1),
+			access AS (DELETE FROM oauth_access_tokens WHERE user_id = $1)
+			DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, userID)
 		return err
-	}
-	if !exists {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 // ResolveToken authenticates a plaintext cms_ token. The stored and computed
