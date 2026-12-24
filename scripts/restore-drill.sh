@@ -113,7 +113,7 @@ if [[ ${#dump_files[@]} -ne 1 ]]; then
   exit 1
 fi
 
-if ! RESTORE_DATABASE_URL="$scratch_url" scripts/restore.sh "${dump_files[0]}" >"$work_dir/restore.out"; then
+if ! RESTORE_DATABASE_URL="$scratch_url" scripts/restore.sh --exact "${dump_files[0]}" >"$work_dir/restore.out"; then
   cat "$work_dir/restore.out" >&2
   echo "restore drill: restore failed" >&2
   exit 1

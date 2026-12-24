@@ -7,8 +7,9 @@ import "./globals-footer.css";
 
 interface Props {
   globals: Globals;
+  lang: string;
 }
-const { globals } = Astro.props;
+const { globals, lang } = Astro.props;
 const address = globalText(globals, "address");
 const phone = globalText(globals, "phone");
 const email = globalText(globals, "email");
@@ -27,8 +28,8 @@ const dial = phone.replace(/[^\d+]/g, "");
       </address>
     )}
     {social.length > 0 && (
-      <ul class="site-globals-social" aria-label="Social links">
-        {social.map((link) => <li><a href={safeHref(link.href)}>{link.label}</a></li>)}
+      <ul class="site-globals-social" aria-label="Social links" lang="en">
+        {social.map((link) => <li lang={lang}><a href={safeHref(link.href)}>{link.label}</a></li>)}
       </ul>
     )}
     {footerText && <p class="site-globals-text">{footerText}</p>}

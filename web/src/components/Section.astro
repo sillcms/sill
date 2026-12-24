@@ -36,7 +36,6 @@ const internalId = `section:${`${text(block._key)}.${position}`.replace(/[^A-Za-
 const headingId = `${internalId}heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
 const kicker = sectionLabel(block);
-const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command", sectionComparison: "Comparison" };
 const classes = sectionClasses(block);
 const chosen = sectionStyle(block, getTheme().sectionStyles);
 if (chosen) classes.push(`cms-section-style-${chosen.key}`);
@@ -62,14 +61,14 @@ const quote = { text: text(block.quote).trim(), name: text(block.name).trim(), r
 const known = isKnownSection(type);
 if (!known) onUnknown(type);
 const empty = sectionEmpty(block);
-const label = heading ? undefined : labels[type];
 const key = text(block._key);
-const comparisonCaption = `${heading || label || "Comparison"} table`;
+// Under the page's h1 a card's title cannot be an h3 without an h2 above it.
+const CardTitle = heading ? "h3" : "h2";
 const live = isLivePreview();
 const marks = live && key ? { "data-sill-section": key, "data-sill-type": type } : {};
 ---
 {known && !empty && (
-  <section id={anchored ? id : undefined} class={classes.join(" ")} aria-labelledby={heading ? headingId : undefined} aria-label={label} {...marks}>
+  <section id={anchored ? id : undefined} class={classes.join(" ")} aria-labelledby={heading ? headingId : undefined} {...marks}>
     <div class="cms-section-inner">
       {StyleComponent && kicker && <p class="cms-section-label" {...editable("label")}>{kicker}</p>}
       {StyleComponent && <StyleComponent block={block} id={id} headingId={headingId} styleKey={styleKey} />}
@@ -106,7 +105,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
             <li class="cms-card">
               {card.image && <CmsImage class="cms-card-image" src={card.image.src} alt={card.image.alt} display={card.image} original={card.image} placeholder={card.image} version={card.image.version} mark={editable(`cards.${card.index}.image.alt`)} />}
               {card.badge && <span class="cms-badge" {...editable(`cards.${card.index}.badge`)}>{card.badge}</span>}
-              <h3 {...editable(`cards.${card.index}.title`)}>{card.href && !card.linkLabel ? <a href={card.href}>{card.title}</a> : card.title}</h3>
+              <CardTitle {...editable(`cards.${card.index}.title`)}>{card.href && !card.linkLabel ? <a href={card.href}>{card.title}</a> : card.title}</CardTitle>
               {card.text.trim() && <p {...editable(`cards.${card.index}.text`, { multiline: true })}>{card.text}</p>}
               {card.linkLabel && <a class="cms-card-link" href={card.href} {...editable(`cards.${card.index}.linkLabel`)}>{card.linkLabel}</a>}
             </li>
@@ -159,7 +158,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
           {/* The heading above stays in view while the table scrolls; the caption names the table for screen readers. */}
           <div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby={`${internalId}caption`}>
             <table class="cms-comparison">
-              <caption id={`${internalId}caption`} class="cms-visually-hidden">{comparisonCaption}</caption>
+              <caption id={`${internalId}caption`} class="cms-visually-hidden">{heading} <span lang="en">{heading ? "table" : "Comparison table"}</span></caption>
               <thead>
                 <tr>
                   <td></td>
@@ -180,7 +179,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
                       <td class={comparison.columns[i]?.highlighted ? `cms-comparison-${cell.value} cms-comparison-highlight` : `cms-comparison-${cell.value}`} {...(cell.value === "text" ? editable(`rows.${row.index}.cells.${i}.text`) : {})}>
                         {cell.value === "text"
                           ? cell.text
-                          : <><span class="cms-comparison-icon" aria-hidden="true"></span><span class="cms-visually-hidden">{comparisonWords[cell.value]}</span></>}
+                          : <><span class="cms-comparison-icon" aria-hidden="true"></span><span class="cms-visually-hidden" lang="en">{comparisonWords[cell.value]}</span></>}
                       </td>
                     ))}
                   </tr>

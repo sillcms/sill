@@ -19,12 +19,14 @@ function addButton(box: HTMLElement) {
   if (!code || box.querySelector("button")) return;
   const button = document.createElement("button");
   button.type = "button";
+  button.lang = "en";
   button.className = "cms-copy-button";
   button.textContent = "Copy";
   const labelId = box.dataset.labelId;
   if (labelId) button.setAttribute("aria-describedby", labelId);
   const status = document.createElement("span");
   status.className = "cms-copy-status";
+  status.lang = "en";
   status.setAttribute("role", "status");
   box.append(button, status);
 
