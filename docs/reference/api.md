@@ -517,7 +517,9 @@ Create, update, autosave, the MCP entry tools and `sill entries import` take `fi
 A field marked admin-only is left out of a write response when the token lacks `entries:read`. Such a token cannot set one
 either: a save that sends it is a `422` on the field, whatever the value. Nor can it change an entry to a type that drops an
 admin-only field, or that makes a field of the old type admin-only: that is a `422` on `type`, whether or not the entry has a
-value for it. Restoring a revision is the exception: it brings back every value of that version, so it can clear an admin-only
+value for it. While an entry in the trash is the only one of a type in its translation group and the type has a shared
+admin-only field, such a token cannot create or save another entry of the group as that type, or publish a draft that has it:
+that is a `422` on `type` too, because the entry in the trash would get the new values. Restoring a revision is the exception: it brings back every value of that version, so it can clear an admin-only
 field that was empty then.
 
 A save that changes the entry's `type` keeps the values of fields both types declare under the same key. The rest are
