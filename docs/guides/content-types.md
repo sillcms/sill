@@ -137,6 +137,9 @@ The API refuses a value its field does not take with `422` and names the field, 
   the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save. An API token
   without `entries:read` cannot change to a type that drops an admin-only field
   or makes a public one admin-only.
+- **A link** is checked when the entry that has it is saved or published. An entry that changes its type does not change the
+  ones that link to it, not even when a release or a copied shared value writes them. They keep the link, and their next save
+  or publish is refused until it goes to an entry of the right type.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
   stored as `null`.
 - **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that
@@ -237,7 +240,7 @@ deployed, since they compare the database with the model in the binary:
 ```sh
 sill model orphans       # type, key and how many entries hold it
 sill model prune         # the same list; removes nothing
-sill model prune --yes   # removes the values from entries and working drafts
+sill model prune --yes   # removes the values from entries, working drafts and releases
 ```
 
 `prune --yes` cannot be undone. It skips keys a field names in `Was`. Revisions keep the values they were saved with.

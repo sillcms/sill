@@ -278,6 +278,32 @@ func TestReleaseKeepsAdminOnlyValuesInTheTrash(t *testing.T) {
 	}
 }
 
+// A release holds its own copy of each entry, so pruning has to reach it too.
+func TestPrunedFieldDoesNotComeBackWithARelease(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "event", Fields: []model.Field{model.Text("venue"), model.Text("memo")}})
+	in := content.Input{Type: "event", Slug: "one", Lang: "en", Title: "One", Fields: json.RawMessage(`{"venue":"Hall","memo":"x"}`)}
+	e := f.live(t, in)
+	in.Title = "One again"
+	f.save(t, e.ID, in)
+	r := f.releaseOf(t, e.ID)
+
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "event", Fields: []model.Field{model.Text("venue")}})
+	if _, err := f.content.PruneOrphanedFields(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Publish(t.Context(), r.ID, nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	var fields, title string
+	if err := f.pool.QueryRow(t.Context(), `SELECT fields, title FROM entries WHERE id = $1`, e.ID).Scan(&fields, &title); err != nil {
+		t.Fatal(err)
+	}
+	if title != "One again" || strings.Contains(fields, "memo") {
+		t.Errorf("published %q with %s, want the pinned title without the pruned field", title, fields)
+	}
+}
+
 // The reason stays with an entry whose reader may not be allowed to see the
 // others, so it does not name them. Each of the three links to the next as a
 // person, so one that is fine by itself can still not go with another.
