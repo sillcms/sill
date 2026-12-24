@@ -121,7 +121,6 @@ func TestLosingTheLockStopsTheTool(t *testing.T) {
 			if !stopped {
 				t.Errorf("%s still running 5s after the %s lost its lock", tc.tool, tc.kind)
 			}
-			cancel()
 			finishWait := 5 * time.Second
 			if tc.kind == "drill" {
 				// The drill drops its scratch database without the job's context, which a
@@ -136,6 +135,7 @@ func TestLosingTheLockStopsTheTool(t *testing.T) {
 			case <-time.After(finishWait):
 				t.Errorf("the %s job still running %v after %s stopped", tc.kind, finishWait, tc.tool)
 			}
+			cancel()
 			var status, reason string
 			if err := pool.QueryRow(t.Context(), `SELECT status, error FROM `+tc.table+` WHERE id = $1`, id).Scan(&status, &reason); err != nil {
 				t.Fatal(err)

@@ -55,8 +55,20 @@ export function errorText(err: unknown): string {
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
 // Signing in and out is about whoever's session the browser holds, not about
-// the page's user.
-const changesSession = (path: string) => /^\/session(\/|$)/.test(path);
+// the page's user. The profile lives under /session too, and its writes are
+// about that user.
+const changesSession = (path: string, method: string) =>
+  path === '/session' ? method === 'POST' || method === 'DELETE' : /^\/session\/(two-factor|passkey)(\/|$)/.test(path);
+
+type PageOwner = ReturnType<typeof pageOwner.get>;
+
+// Settles while the page still belongs to owner, and never once it does not. A
+// page without a user has nobody to protect.
+export async function whileOwnedBy(owner: PageOwner): Promise<void> {
+  if (owner.typist === undefined) return;
+  await owner.held;
+  if (pageOwner.get() !== owner) await new Promise<never>(() => {});
+}
 
 // Every write names the user its page was opened for. Once that page is over,
 // after a sign-out or for another user, its answer reaches nobody: the promise
@@ -65,12 +77,11 @@ const changesSession = (path: string) => /^\/session(\/|$)/.test(path);
 // tab's sign-out covers the page, the answer waits for the same user.
 export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetcher = fetch): Promise<T> {
   const owner = pageOwner.get();
-  if (!init.method || init.method === 'GET' || owner.typist === undefined || changesSession(path)) return request(path, init, fetcher);
+  if (!init.method || init.method === 'GET' || owner.typist === undefined || changesSession(path, init.method)) return request(path, init, fetcher);
   try {
     return await request(path, { ...init, headers: { 'X-CMS-User': owner.typist, ...init.headers } }, fetcher);
   } finally {
-    await owner.held;
-    if (pageOwner.get() !== owner) await new Promise<never>(() => {});
+    await whileOwnedBy(owner);
   }
 }
 

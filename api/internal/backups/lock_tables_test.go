@@ -84,6 +84,21 @@ func TestNoLockWaitOfARestoreIsWithoutALimit(t *testing.T) {
 	}
 }
 
+func TestACancelledLockStepSaysSo(t *testing.T) {
+	tx, replaced := startReplacing(t, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `LOCK TABLE media IN ACCESS SHARE MODE`)
+		return err
+	})
+	var cancelled bool
+	if err := tx.QueryRow(t.Context(), `SELECT coalesce(bool_or(pg_cancel_backend(pid)), false) FROM pg_stat_activity
+		WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE '%sill.lock_wait%'`).Scan(&cancelled); err != nil || !cancelled {
+		t.Fatalf("no lock step to cancel: %v", err)
+	}
+	if err := <-replaced; err == nil || !strings.Contains(err.Error(), "canceling statement due to user request") {
+		t.Errorf("a cancelled lock step: %v", err)
+	}
+}
+
 // The other session gives up one table after another, each before the restore's
 // wait for it runs out, so a single try goes on past the limit and gets them all.
 func TestRestoreGivesUpATryThatGoesOnPastTheLimit(t *testing.T) {

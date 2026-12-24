@@ -434,7 +434,11 @@ func TestReplaceChecksTheTypeAgainAfterItsUpload(t *testing.T) {
 		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
 		replaced <- err
 	}()
-	<-gate.entered
+	select {
+	case <-gate.entered:
+	case err := <-replaced:
+		t.Fatalf("replace ended before its upload: %v", err)
+	}
 	key := strings.TrimSuffix(item.StorageKey, ".png") + ".jpg"
 	if err := f.driver.Put(t.Context(), key, bytes.NewReader(jpg.Bytes()), int64(jpg.Len()), "image/jpeg"); err != nil {
 		t.Fatal(err)
