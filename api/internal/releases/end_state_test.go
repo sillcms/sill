@@ -602,8 +602,12 @@ func withFields(in content.Input, fields string) content.Input {
 	return in
 }
 
-// randomSite makes random writes to a few translation groups and checks after
-// each that the shared fields, unique values and links still hold.
+// randomSite makes random writes to a few translation groups. After each it
+// checks that the entries of one type in a group have the same shared fields,
+// that a unique value is used once in a type and language, working drafts
+// included, and that a link an entry or a working draft just got goes to a
+// person. Shared fields of working drafts are not checked: a draft may have a
+// value of its own.
 type randomSite struct {
 	releaseFixture
 	*rand.Rand
@@ -939,13 +943,21 @@ func (s *randomSite) check(t *testing.T, step string) {
 			codes[key] = e.ID
 		}
 		// A person may become a post later, so a link counts when it is written.
-		if before := s.rows[e.ID]; before.Type == e.Type && string(before.Fields) == string(e.Fields) {
-			continue
-		}
-		for _, id := range v.Speakers {
-			if now[id].Type != "person" {
-				t.Errorf("%s: %s/%s was written with a link to a %s", step, e.Lang, e.Slug, now[id].Type)
+		wantPersons := func(what string, speakers []uuid.UUID) {
+			for _, id := range speakers {
+				if now[id].Type != "person" {
+					t.Errorf("%s: %s of %s/%s was written with a link to a %s", step, what, e.Lang, e.Slug, now[id].Type)
+				}
 			}
+		}
+		before := s.rows[e.ID]
+		if before.Type != e.Type || string(before.Fields) != string(e.Fields) {
+			wantPersons("the entry", v.Speakers)
+		}
+		// Another shared field can reach a draft that keeps an old link.
+		draft := parse(e.DraftFields).Speakers
+		if before.DraftType != e.DraftType || !slices.Equal(parse(before.DraftFields).Speakers, draft) {
+			wantPersons("the draft", draft)
 		}
 	}
 	for id, got := range s.events {
