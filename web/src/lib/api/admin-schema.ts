@@ -11166,7 +11166,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["SiteSettings"];
-                        /** @description Redirects a person manages that win over a homepage the settings choose, also while that homepage is not published yet. source_path is the redirect's source, which can be a pattern. */
+                        /** @description Redirects a person manages that win over a homepage the settings choose, also while that homepage is not published yet. Empty for a caller without redirects:manage. source_path is the redirect's source, which can be a pattern. */
                         home_redirects: components["schemas"]["HomeRedirect"][];
                     };
                 };

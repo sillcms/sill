@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
 )
 
@@ -33,6 +34,10 @@ func registerSettingsRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": s, "home_redirects": s.HomeRedirects})
+		homeRedirects := s.HomeRedirects
+		if !u.Has(auth.CapRedirectsManage) {
+			homeRedirects = []redirects.HomeRedirect{}
+		}
+		return c.JSON(fiber.Map{"data": s, "home_redirects": homeRedirects})
 	})
 }

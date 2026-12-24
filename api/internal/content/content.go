@@ -1109,7 +1109,7 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 		}
 	}
 	redirectsChanged := entryMoved
-	if e.Status == "published" && (before.Status != "published" || entryMoved) {
+	if e.Status == "published" {
 		dropped, err := redirects.DropHomeRedirectsTx(ctx, tx, s.model)
 		if err != nil {
 			return writeResult{}, fmt.Errorf("remove redirects at the language root: %w", err)

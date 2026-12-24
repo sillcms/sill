@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/scheduler"
@@ -119,6 +120,41 @@ func TestChosenHomepageRemovesTheRedirectAtItsRoot(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An upgraded site can have such a redirect while its homepage is live.
+func TestPublishingALiveHomepageAgainRemovesTheRedirectAtItsRoot(t *testing.T) {
+	testdb.Open(t)
+	app, pool := testApp(t)
+	admin := tokenFor(t, pool, "administrator")
+	start := publishedPageIn(t, app, admin, "en", "start")
+	chooseHomepage(t, app, admin, "en", start)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO redirects (id, source_path, target, status, entry_id)
+		VALUES ($1, '/', '/welcome/', 301, $2)`, uuid.New(), start); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := putLive(t, app, pool, start, admin,
+		map[string]any{"type": "page", "slug": "start", "lang": "en", "title": "A new title"}); status != http.StatusOK {
+		t.Fatalf("publish the change: %d %s", status, raw)
+	}
+	if status, location, _ := visit(t, pool, "/"); status != http.StatusOK {
+		t.Errorf("/ answers %d to %q, want the chosen homepage", status, location)
+	}
+}
+
+func TestHomeRedirectsNeedRedirectsManage(t *testing.T) {
+	testdb.Open(t)
+	app, pool := testApp(t)
+	admin := tokenFor(t, pool, "administrator")
+	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/redirects", admin,
+		map[string]any{"source_path": "/", "target": "https://example.org/", "status": 302}); status != http.StatusCreated {
+		t.Fatalf("create redirect: %d %s", status, raw)
+	}
+	start := publishedPageIn(t, app, admin, "en", "start")
+	settingsOnly, _ := scopedToken(t, pool, auth.RoleAdministrator, auth.CapSettingsManage)
+	if got := chooseHomepage(t, app, settingsOnly, "en", start); len(got) > 0 {
+		t.Errorf("home_redirects for a token without redirects:manage = %v, want none", got)
 	}
 }
 

@@ -700,7 +700,8 @@ A redirect that such a move left at a language root, or at the root's Markdown c
 `/de.md`), is removed when the settings choose a homepage for that language and the homepage is
 published, whichever comes last. A redirect that a person made or changed stays and wins over the
 homepage. Saving the settings reports it in `home_redirects`, also while the homepage is not
-published yet, and the admin names it after the save.
+published yet, and the admin names it after the save. The list is empty for a caller without
+`redirects:manage`.
 
 A redirect applies before the site serves anything at its source, so an editor's rule wins over a live
 page. A redirect a WordPress import wrote reports `only_when_missing: true`, yields to any matching
