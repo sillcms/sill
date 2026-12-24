@@ -779,29 +779,33 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
-// otherImagePath reports a raw path, which the front door reads as path, that
-// the renderer could route to its image
-// endpoint although the front door does not see /_image/: Astro decodes a
-// path until it stops changing, so an escaped percent sign can hide the name.
-// Site paths never need one. Astro also reads repeated slashes as one, and a
-// backslash as a slash.
+// otherImagePath reports a path the renderer could route to its image endpoint
+// although the front door does not see /_image/. raw is the path as it was sent,
+// and path is how the front door reads it and passes it on; the two differ when
+// an escape is malformed. Astro decodes a path until it stops changing and reads
+// repeated slashes as one, so an escaped percent sign can hide the name. Site
+// paths never need one.
 func otherImagePath(raw, path string) bool {
-	if strings.Contains(raw, "%25") {
-		return true
-	}
-	decoded := raw
-	for range 10 {
-		next, err := url.PathUnescape(decoded)
-		if err != nil || next == decoded {
-			break
+	for _, p := range []string{raw, path} {
+		if strings.Contains(p, "%25") {
+			return true
 		}
-		decoded = next
+		for range 10 {
+			next, err := url.PathUnescape(p)
+			if err != nil || next == p {
+				break
+			}
+			p = next
+		}
+		if strings.HasPrefix(p, "/_image") && p != "/_image/" {
+			return true
+		}
+		clean := pathpkg.Clean("/" + strings.ReplaceAll(p, `\`, "/"))
+		if strings.HasPrefix(clean, "/_image") && path != "/_image/" {
+			return true
+		}
 	}
-	if strings.HasPrefix(decoded, "/_image") && decoded != "/_image/" {
-		return true
-	}
-	clean := pathpkg.Clean("/" + strings.ReplaceAll(decoded, `\`, "/"))
-	return strings.HasPrefix(clean, "/_image") && path != "/_image/"
+	return false
 }
 
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {

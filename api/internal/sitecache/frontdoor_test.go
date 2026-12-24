@@ -926,6 +926,19 @@ func TestImageEndpointHasOneSpelling(t *testing.T) {
 			}
 		}
 	}
+	// A malformed escape does not parse as a URL.
+	for _, path := range []string{"/%%35Fimage/", "/%5%46image/", "/%2%355Fimage/"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.URL.Opaque = path + query
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 3 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, resp.StatusCode)
+		}
+	}
 	if got := renders.Load(); got != 0 {
 		t.Fatalf("renderer calls = %d, want 0", got)
 	}
