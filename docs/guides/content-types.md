@@ -289,15 +289,16 @@ to the admin. An editor who had the admin open reloads the page to see it.
   mark on required ones. A value the API refuses shows its message under the field. Autosave waits while a required field is
   empty.
 - **Fields shared by all languages** are read-only on a translation, with a link to the default-language entry.
-- **Media fields** open a picker that lists only files of the types in `AllowedMIMETypes`, images and documents alike. A user
-  without the `media:upload` permission sees whether a file is chosen and cannot change it.
+- **Media fields** open a picker that lists only files of the types in `AllowedMIMETypes`, images and documents alike, the
+  newest 50 first; **Load more** gets the next ones. A user without the `media:upload` permission sees whether a file is
+  chosen and cannot change it.
 - **Reference fields** search the target type by title or slug, without the entries in the trash, and show each match with its
   stage and language, 25 at a time; **Load more** at the end of the matches gets the next ones. The chosen entries are listed
   in their stored order. In a field that takes several, buttons on each one move it up or down.
 - **A link to a deleted entry** shows as "Missing" and stays until the editor removes it. The API refuses every save of an entry
   with such a link, so the editor asks for it to be removed. An entry in the trash is still there: its title shows, with the
   stage Trash.
-- **Admin-only fields** show to everyone who can open the entry in the admin.
+- **Admin-only fields** show to everyone who can open the entry in the admin, with the mark "Not public".
 - **Entry list.** The columns are those of `ListColumns`. Under **View**, an editor can show, hide and move all built-in columns and
   the type's fields, and sort by a field with `Sortable()`. A reference column names the first three entries it links to. The
   choice of columns for a declared type stays in the browser; to keep it on the account, or share it, save a view.

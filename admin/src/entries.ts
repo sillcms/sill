@@ -83,14 +83,53 @@ export const entryListQuery = (filters: EntryListFilters) =>
   });
 
 // The same list read page after page, for a picker that keeps the pages it has.
-// Newest first: in the default order an entry edited between two pages moves
-// to the front and is on neither.
+// Each page starts after the last entry of the one before, so an entry that is
+// created, edited or deleted meanwhile moves no other one off its page.
 export const entryPagesQuery = (filters: Omit<EntryListFilters, 'page' | 'sort'>) =>
   infiniteQueryOptions({
     queryKey: [...entryKeys.lists(), 'pages', filters] as const,
-    queryFn: ({ signal, pageParam }) => api<EntryPage>(`/entries?${entryListParams({ ...filters, sort: '-created_at', page: pageParam })}`, { signal }),
-    initialPageParam: 1,
-    getNextPageParam: (last, _pages, page) => (page * filters.perPage < last.total ? page + 1 : undefined),
+    queryFn: ({ signal, pageParam }) => {
+      const params = entryListParams({ ...filters, sort: '-created_at', page: 1 });
+      if (pageParam) params.set('cursor', pageParam);
+      return api<EntryPage>(`/entries?${params}`, { signal });
+    },
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next_cursor,
+  });
+
+export type LinkedEntry = components['schemas']['LinkedEntry'];
+
+// As many ids as the API takes in one request.
+const LINKS_PER_REQUEST = 50;
+let batch: { ids: string[]; links: Promise<Record<string, LinkedEntry>> } | undefined;
+
+// Asks for one more linked entry in the request that everything asked for at
+// the same moment shares.
+function linksWith(id: string) {
+  if (!batch || batch.ids.length === LINKS_PER_REQUEST) {
+    const ids: string[] = [];
+    const read = async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+      if (batch?.ids === ids) batch = undefined;
+      return (await api<{ data: Record<string, LinkedEntry> }>(`/entries/links?ids=${ids.join()}`)).data;
+    };
+    batch = { ids, links: read() };
+  }
+  batch.ids.push(id);
+  return batch.links;
+}
+
+// What a reference field shows of an entry it links to, and null when there is
+// no such entry. An older declaration may have left any text in the field, and
+// one id the API can't read refuses the whole request.
+export const linkedEntryQuery = (id: string) =>
+  queryOptions({
+    queryKey: [...entryKeys.lists(), 'link', id] as const,
+    queryFn: async () => {
+      if (!z.guid().safeParse(id).success) return null;
+      const key = id.toLowerCase();
+      return (await linksWith(key))[key] ?? null;
+    },
   });
 
 export const entryQuery = (id: string) =>

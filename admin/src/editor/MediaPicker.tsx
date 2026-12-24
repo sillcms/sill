@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { FileText } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { type Media, type MediaFolder, type MediaFolderPage, mediaFoldersQuery, mediaListQuery } from '../media';
+import { type Media, type MediaFolder, type MediaFolderPage, mediaFoldersQuery, mediaPagesQuery } from '../media';
 import { isImage, typeLabel } from '../media-library';
 import { Button } from '../ui/Button';
 import { Dialog, DialogClose } from '../ui/Overlay';
@@ -32,13 +32,21 @@ export function MediaPicker({
   // lists images from every folder.
   const [path, setPath] = useState<Crumb[]>([]);
   const current = path.at(-1);
-  const list = useQuery({
-    ...mediaListQuery({ page: 1, q: q.trim() || undefined, folderId: current?.id, mime: accept }),
+  const list = useInfiniteQuery({
+    ...mediaPagesQuery({ q: q.trim() || undefined, folderId: current?.id, mime: accept }),
     enabled: open,
   });
   const folders = useQuery({ ...mediaFoldersQuery(current?.id ?? null), enabled: open });
-  const files = list.data?.data ?? [];
-  const more = (list.data?.total ?? 0) - files.length;
+  const files = list.data?.pages.flatMap((page) => page.data) ?? [];
+  // Load more goes away with the last page, so focus moves on to the first
+  // file it added.
+  const grid = useRef<HTMLUListElement>(null);
+  const addedFrom = useRef(0);
+  useEffect(() => {
+    if (addedFrom.current === 0 || files.length <= addedFrom.current) return;
+    grid.current?.children[addedFrom.current]?.querySelector('button')?.focus();
+    addedFrom.current = 0;
+  }, [files.length]);
   const noun = accept.length > 0 && accept.every((mime) => mime.startsWith('image/')) ? 'images' : 'files';
 
   return (
@@ -54,18 +62,28 @@ export function MediaPicker({
         </DialogClose>
       }
     >
-      <FolderNav path={path} folders={folders} onOpen={setPath} />
+      <FolderNav
+        path={path}
+        folders={folders}
+        onOpen={(next) => {
+          addedFrom.current = 0;
+          setPath(next);
+        }}
+      />
       {/* Not the kit's Input: inside a form row that one takes the row's label and error. */}
       <input
         className="ui-inp"
         aria-label={current ? `Search ${current.name}` : 'Search media'}
         placeholder="Search file name"
         value={q}
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => {
+          addedFrom.current = 0;
+          setQ(e.target.value);
+        }}
       />
       {list.isPending ? (
         <p className="ed-muted">Loading…</p>
-      ) : list.isError ? (
+      ) : list.isError && !list.isFetchNextPageError ? (
         <p role="alert" className="ed-muted">
           Could not load media.
         </p>
@@ -75,7 +93,7 @@ export function MediaPicker({
         </p>
       ) : (
         <>
-          <ul className="ed-media-grid">
+          <ul ref={grid} className="ed-media-grid">
             {files.map((m) => (
               <li key={m.id}>
                 <button
@@ -99,7 +117,19 @@ export function MediaPicker({
               </li>
             ))}
           </ul>
-          {more > 0 && <p className="ed-muted">{more} more. Search for a file name to find them.</p>}
+          {list.hasNextPage && (
+            <Button
+              aria-disabled={list.isFetchingNextPage}
+              onClick={() => {
+                if (list.isFetchingNextPage) return;
+                addedFrom.current = files.length;
+                void list.fetchNextPage();
+              }}
+            >
+              {list.isFetchingNextPage ? 'Loading…' : list.isFetchNextPageError ? 'Could not load more. Try again' : 'Load more'} (
+              {list.data?.pages.at(-1)?.remaining ?? 0} left)
+            </Button>
+          )}
         </>
       )}
     </Dialog>

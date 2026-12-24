@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
 import { api, ApiError, storedIdSegment, type Fetcher } from './api';
 
@@ -61,6 +61,16 @@ export const mediaListQuery = (filters: MediaFilters, fetcher: Fetcher = fetch) 
   queryOptions({
     queryKey: mediaKeys.list(filters),
     queryFn: ({ signal }) => api<MediaPage>(mediaListPath(filters), { signal }, fetcher),
+  });
+
+// The same list read page after page, newest first, for a picker that keeps the pages it has.
+export const mediaPagesQuery = (filters: Omit<MediaFilters, 'page' | 'sort'>, fetcher: Fetcher = fetch) =>
+  infiniteQueryOptions({
+    queryKey: [...mediaKeys.lists(), 'pages', filters] as const,
+    queryFn: ({ signal, pageParam }) =>
+      api<MediaPage>(`${mediaListPath({ ...filters, page: 1 })}${pageParam && `&cursor=${encodeURIComponent(pageParam)}`}`, { signal }, fetcher),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next_cursor,
   });
 
 // mediaFoldersQuery lists every folder directly under parentId, or the
