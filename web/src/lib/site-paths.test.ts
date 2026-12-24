@@ -2,7 +2,7 @@
 // which the cdn publisher uses to purge by URL.
 import { expect, test } from "bun:test";
 import cases from "../../test/site-paths.json";
-import type { Language } from "./cms";
+import { builtinContentModel, type Language } from "./cms";
 import { feedPath } from "./feed";
 import { markdownMirrorPath } from "./markdown";
 import { PAGE_SIZE, pagedPath } from "./pagination";
@@ -17,7 +17,7 @@ test("shared site path cases match the web path rules", () => {
     const settings = c.homepage ? { languages: { [c.lang]: { home: { type, slug: c.slug } } } } : undefined;
     expect(entryPath({ type, slug: c.slug, lang: c.lang }, langs, settings)).toBe(c.path);
   }
-  for (const c of cases.terms) expect(termPath(c, langs)).toBe(c.path);
+  for (const c of cases.terms) expect(termPath(c, langs, { ...builtinContentModel, taxonomies: cases.taxonomies })).toBe(c.path);
   for (const c of cases.homes) expect(homePath(c.lang, langs)).toBe(c.path);
   for (const c of cases.blogs) expect(blogPath(c.lang, langs)).toBe(c.path);
   for (const c of cases.paged) expect(pagedPath(c.base, c.page)).toBe(c.path);

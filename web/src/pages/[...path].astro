@@ -14,7 +14,7 @@ import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib
 import { isStaticOutput } from "../lib/mode";
 import { entryListPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
-import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo } from "../lib/terms";
+import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo, taxonomyEyebrow } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageExists, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
 import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
@@ -36,7 +36,7 @@ export const getStaticPaths = (async () => {
     props: { langs, all, settings, model, resolution: { kind: "archive", type, lang, page } },
   }));
   const archivePages = await Promise.all(
-    staticTermPages(allTerms, langs).map(({ path, term, page }) =>
+    staticTermPages(allTerms, langs, model).map(({ path, term, page }) =>
       termArchive(term.taxonomy, term.lang, term.slug, PAGE_SIZE, pageOffset(page)).then((archive) => ({ archive, page, path })),
     ),
   );
@@ -182,7 +182,7 @@ const languageLinks = entry
       current: version.lang === entry!.lang,
     }))
   : archive
-    ? archiveVersions(archive, langs, (resolution as TermResolution).page)
+    ? archiveVersions(archive, langs, (resolution as TermResolution).page, model)
     : resolution.kind === "archive" && !missing
     ? pagedVersions(
         langs.map((lang) => ({ lang: lang.code, href: entryListPath(resolution.type, lang.code, langs, model), current: lang.code === resolution.lang })),
@@ -195,7 +195,7 @@ const languageLinks = entry
 
 const absolute = (path: string) => new URL(path, Astro.site ?? Astro.url).href;
 const listPage = resolution.kind === "archive" || resolution.kind === "term" ? resolution.page : 1;
-const listBase = archive ? termPath(archive.term, langs) : resolution.kind === "archive" ? entryListPath(resolution.type, resolution.lang, langs, model) : "";
+const listBase = archive ? termPath(archive.term, langs, model) : resolution.kind === "archive" ? entryListPath(resolution.type, resolution.lang, langs, model) : "";
 const listTotal = archive ? (archive.term.count ?? 0) : resolution.kind === "archive" ? (listCounts[resolution.lang] ?? 0) : 0;
 const listNav = listBase ? pageNeighbours(listBase, listPage, listTotal) : {};
 const listUrl = listBase ? absolute(pagedPath(listBase, listPage)) : "";
@@ -209,7 +209,7 @@ const archiveWords =
     : {};
 const typeArchiveAlternates = resolution.kind === "archive" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
 const archiveRobotsContent = archive ? archiveRobots(archive.term, settings.seo_templates, archive.entries.length === 0) : "";
-const archiveLinks = archive ? archiveAlternates(archive, langs, listPage, settings.seo_templates) : [];
+const archiveLinks = archive ? archiveAlternates(archive, langs, listPage, settings.seo_templates, model) : [];
 const archiveSeo = archive
   ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang), settings.languages[archive.term.lang]?.description)
   : undefined;
@@ -250,7 +250,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
       model={model}
       settings={settings}
       lang={archive.term.lang}
-      eyebrow={archive.term.taxonomy === "category" ? "Category" : "Tag"}
+      eyebrow={taxonomyEyebrow(archive.term.taxonomy, model)}
       title={archive.term.name}
       description={archive.term.description}
       empty="Nothing has been published here yet."

@@ -2,6 +2,7 @@
 import type { ContentModel, ContentType, Entry as CmsEntry, Language, SiteSettings } from "../../lib/cms";
 import PortableText from "../../components/PortableText.astro";
 import EntryFields from "../../components/EntryFields.astro";
+import EntryTerms from "../../components/EntryTerms.astro";
 import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
 import CmsImage from "../../components/CmsImage.astro";
 import { isStaticOutput } from "../../lib/mode";
@@ -14,7 +15,7 @@ interface Props {
   model: ContentModel;
   typeDef?: ContentType | undefined;
 }
-const { entry, typeDef } = Astro.props;
+const { entry, langs, model, typeDef } = Astro.props;
 const { cover } = entry;
 const heroCandidate = heroImageSrc(cover?.url || entry.seo.og_image || (entry.type === "page" && entry.slug === "home" ? "/hero.svg" : ""), mediaOrigin, Astro.site?.origin);
 const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
@@ -26,4 +27,5 @@ const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroC
   <h1>{entry.title}</h1>
   <PortableText blocks={entry.body} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />
   <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
+  <EntryTerms entry={entry} langs={langs} model={model} />
 </article>

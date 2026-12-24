@@ -103,7 +103,10 @@ export const commentLine = (r: Redirect) =>
 export const firstPageLines = (langs: Language[], allTerms: Pick<Term, "taxonomy" | "slug" | "lang">[], model?: ContentModel) =>
   [
     ...langs.flatMap((lang) => listableTypes(model).map((type) => entryListPath(type.key, lang.code, langs, model))),
-    ...allTerms.filter((term) => langs.some((lang) => lang.code === term.lang)).map((term) => termPath(term, langs)),
+    ...allTerms
+      .filter((term) => langs.some((lang) => lang.code === term.lang))
+      .map((term) => termPath(term, langs, model))
+      .filter((path) => path !== ""),
   ].map((base) => `${base}page/1/ ${base} 301`);
 
 // An entry chosen as a language's homepage is exported at the language root only.

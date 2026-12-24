@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import type { Entry, Language, Term } from "./cms";
 import { termPath } from "./paths";
 import { PAGE_SIZE } from "./pagination";
-import { archiveAlternates, archiveRobots, renderTermTemplate, resolveTermSeo, termNoindex, termVersions } from "./terms";
+import { modelWithTopic } from "../../test/content-model";
+import { archiveAlternates, archiveRobots, entryTermGroups, renderTermTemplate, resolveTermSeo, taxonomyEyebrow, termNoindex, termVersions } from "./terms";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -169,4 +170,43 @@ test("termNoindex follows the taxonomy's SEO default", () => {
   expect(termNoindex({ taxonomy: "tag" }, undefined)).toBe(false);
   expect(termNoindex({ taxonomy: "tag", seo: { robots: "index" } }, templates)).toBe(false);
   expect(termNoindex({ taxonomy: "category", seo: { robots: "NOINDEX" } }, templates)).toBe(true);
+});
+
+test("a declared taxonomy takes the site-wide templates only", () => {
+  const templates = {
+    title: "%title% · %site%",
+    tag: { title: "Tag %title%", description: "Tag description", noindex: true },
+    // A taxonomy may have the key of a content type, whose defaults are not its own.
+    event: { title: "Event %title%", noindex: true },
+  };
+  for (const taxonomy of ["topic", "event", "title"]) {
+    const term = { ...news, taxonomy, description: "Term description" };
+    expect(resolveTermSeo(term, templates, "My Site")).toEqual({ title: "News · My Site", description: "Term description" });
+    expect(archiveRobots(term, templates, false)).toBe("");
+  }
+  expect(archiveRobots({ taxonomy: "topic", seo: { robots: "noindex" } }, templates, false)).toBe("noindex");
+});
+
+test("a translated topic's archives link each other", () => {
+  const archive = { term: { ...news, taxonomy: "topic", slug: "climate", count: 1 }, entries: [post], translations: [{ id: "t2", lang: "de", slug: "klima", count: 1 }] };
+  expect(archiveAlternates(archive, langs, 1, undefined, modelWithTopic())).toEqual([
+    { hreflang: "en", href: "/topics/climate/" },
+    { hreflang: "de", href: "/de/topics/klima/" },
+    { hreflang: "x-default", href: "/topics/climate/" },
+  ]);
+});
+
+test("taxonomyEyebrow capitalises the singular", () => {
+  expect(["category", "tag", "topic"].map((taxonomy) => taxonomyEyebrow(taxonomy, modelWithTopic()))).toEqual(["Category", "Tag", "Topic"]);
+});
+
+test("entryTermGroups lists declared taxonomies by label, linked where there is an archive", () => {
+  const term = (taxonomy: string, slug: string, name: string) => ({ id: slug, taxonomy, slug, name });
+  const terms = [term("category", "news", "News"), term("series", "part-one", "Part one"), term("tag", "go", "Go"), term("topic", "klima", "Klima"), term("topic", "meer", "Meer")];
+  expect(entryTermGroups({ lang: "de", terms }, langs, modelWithTopic())).toEqual([
+    { key: "topic", label: "Topics", terms: [{ name: "Klima", href: "/de/topics/klima/" }, { name: "Meer", href: "/de/topics/meer/" }] },
+    { key: "series", label: "Series", terms: [{ name: "Part one", href: "" }] },
+  ]);
+  expect(entryTermGroups({ lang: "de", terms: terms.slice(0, 1) }, langs, modelWithTopic())).toEqual([]);
+  expect(entryTermGroups({ lang: "de", terms }, langs, { model_hash: "", types: [] })).toEqual([]);
 });

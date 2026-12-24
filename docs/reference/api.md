@@ -613,7 +613,7 @@ The term routes work for a declared taxonomy as they do for categories, with the
 
 An entry's term counts only while its taxonomy is declared and covers the entry's type. Otherwise it is left out of the entry's terms, the counts, the public API and exports. For an entry with a working draft, the admin goes by the draft's type. The assignment stays stored, also when the entry's terms are replaced, and counts again once the taxonomy covers the type.
 
-The bundled site shows categories and tags only; its archive pages for declared taxonomies are tracked in [issue 7](https://github.com/sillcms/sill/issues/7).
+The bundled site serves the archives and shows an entry's terms on its page; see [Add a taxonomy](../guides/content-types.md#add-a-taxonomy).
 
 ### Translations
 
