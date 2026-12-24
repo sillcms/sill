@@ -285,6 +285,23 @@ func checkFile(items []content.ImportEntry, lines []int) error {
 			inFile[item.SourceID] = i
 		}
 	}
+	// A site without the target of a required link refuses the whole file, so
+	// every site that takes the file has these.
+	required := map[string]bool{}
+	for _, item := range items {
+		t, _ := content.DeclaredModel().Type(item.Input.Type)
+		sent, err := model.ParseValues(item.Input.Fields)
+		if err != nil {
+			continue // named with its line below
+		}
+		for _, f := range t.Fields {
+			if f.Required && (f.Kind == model.KindMedia || f.Kind == model.KindReference) {
+				for _, id := range f.IDs(sent) {
+					required[string(f.Kind)+id.String()] = true
+				}
+			}
+		}
+	}
 	// sure is what every site keeps of a value, in one form for equal values. An
 	// import leaves an optional link out where the site lacks its target.
 	sure := func(f model.FieldDef, raw json.RawMessage) string {
@@ -293,16 +310,14 @@ func checkFile(items []content.ImportEntry, lines []int) error {
 		}
 		var kept []string
 		for _, id := range f.IDs(model.Values{f.Key: raw}) {
-			if _, ok := inFile[id]; ok && f.Kind == model.KindReference {
+			if _, ok := inFile[id]; required[string(f.Kind)+id.String()] || ok && f.Kind == model.KindReference {
 				kept = append(kept, id.String())
 			}
 		}
 		return strings.Join(kept, " ")
 	}
-	// An entry in the trash is no source for the others, and whether it follows
-	// one depends on the site's default language, so it takes no part.
 	sharedKey := func(item content.ImportEntry, f model.FieldDef) string {
-		if f.Translatable || item.Input.TranslationGroup == nil || item.Status == "trash" {
+		if f.Translatable || item.Input.TranslationGroup == nil {
 			return ""
 		}
 		return strings.Join([]string{item.Input.Type, item.Input.TranslationGroup.String(), f.Key}, "\x00")

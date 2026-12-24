@@ -1,6 +1,11 @@
 import { QueryClient } from '@tanstack/react-query';
-import { expect, test } from 'bun:test';
-import { preferencesQuery, preferenceWriter, type UserPreferences } from './preferences';
+import { afterEach, expect, test } from 'bun:test';
+import { focusModeWriter, preferencesQuery, type UserPreferences } from './preferences';
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -8,21 +13,18 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 // the user navigates to another entry and toggles there.
 test('a write left by a previous editor cannot overwrite the next editor toggle', async () => {
   const queryClient = new QueryClient();
-  const stored: UserPreferences[] = [];
+  const stored: boolean[] = [];
   const releases: Array<() => void> = [];
-  const save = (value: UserPreferences) =>
+  const save = (enabled: boolean) =>
     new Promise<UserPreferences>((resolve) => {
       releases.push(() => {
-        stored.push(value);
-        resolve(value);
+        stored.push(enabled);
+        resolve({ editor_focus_mode: enabled });
       });
     });
-  const on: UserPreferences = { editor_focus_mode: true };
-  const off: UserPreferences = { editor_focus_mode: false };
-
-  preferenceWriter(queryClient, 'u1', save)(on);
+  focusModeWriter(queryClient, 'u1', save)(true);
   // The first editor unmounts; the second gets the writer for the same user.
-  preferenceWriter(queryClient, 'u1', save)(off);
+  focusModeWriter(queryClient, 'u1', save)(false);
   await flush();
 
   expect(releases).toHaveLength(1);
@@ -32,13 +34,34 @@ test('a write left by a previous editor cannot overwrite the next editor toggle'
   releases[1]?.();
   await flush();
 
-  expect(stored).toEqual([on, off]);
-  expect(queryClient.getQueryData(preferencesQuery.queryKey)).toEqual(off);
+  expect(stored).toEqual([true, false]);
+  expect(queryClient.getQueryData(preferencesQuery.queryKey)).toEqual({ editor_focus_mode: false });
 });
 
 test('each signed-in user gets their own writer', () => {
   const queryClient = new QueryClient();
-  const save = async (value: UserPreferences) => value;
-  expect(preferenceWriter(queryClient, 'u1', save)).toBe(preferenceWriter(queryClient, 'u1', save));
-  expect(preferenceWriter(queryClient, 'u1', save)).not.toBe(preferenceWriter(queryClient, 'u2', save));
+  const save = async (enabled: boolean): Promise<UserPreferences> => ({ editor_focus_mode: enabled });
+  expect(focusModeWriter(queryClient, 'u1', save)).toBe(focusModeWriter(queryClient, 'u1', save));
+  expect(focusModeWriter(queryClient, 'u1', save)).not.toBe(focusModeWriter(queryClient, 'u2', save));
+});
+
+test('a focus mode toggle keeps a language another tab saved after this one loaded', async () => {
+  const queryClient = new QueryClient();
+  let stored: UserPreferences = { admin_locale: '', home_sections: [], editor_focus_mode: false };
+  queryClient.setQueryData(preferencesQuery.queryKey, stored);
+  globalThis.fetch = Object.assign(
+    async (_: RequestInfo | URL, init?: RequestInit) => {
+      const body: UserPreferences = JSON.parse(String(init?.body));
+      stored = init?.method === 'PATCH' ? { ...stored, ...body } : body;
+      return Response.json({ data: stored });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  stored = { ...stored, admin_locale: 'he' };
+
+  focusModeWriter(queryClient, 'u1')(true);
+  await flush();
+
+  expect(stored).toEqual({ admin_locale: 'he', home_sections: [], editor_focus_mode: true });
+  expect(queryClient.getQueryData(preferencesQuery.queryKey)).toEqual(stored);
 });

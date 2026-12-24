@@ -12,12 +12,12 @@ import './preview-links.css';
 function statusLabel(link: PreviewLink): { tone: 'ok' | 'warn' | 'default'; label: string } {
   if (link.status === 'active') return { tone: 'ok', label: 'On' };
   if (link.status === 'expired') return { tone: 'warn', label: 'Expired' };
-  if (link.status === 'suspended') return { tone: 'warn', label: 'Paused' };
+  if (link.status === 'suspended') return { tone: 'warn', label: 'Ended' };
   return { tone: 'default', label: 'Off' };
 }
 
 // The share links of an entry or a release. Without revoke the list is
-// read-only. suspended says why a paused link doesn't open.
+// read-only. suspended says why an ended link doesn't open.
 export function PreviewLinkList({
   links,
   revoke,

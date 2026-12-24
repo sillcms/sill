@@ -557,7 +557,7 @@ export interface paths {
         put?: never;
         /**
          * Publish, schedule or unpublish an entry
-         * @description Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise.
+         * @description Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Scheduling is a 422 when custom fields of that draft could not be published; for draft, private and trash the entry then keeps the values it had on the site, and a revision keeps the draft's. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise.
          */
         post: operations["setEntryStatus"];
         delete?: never;
@@ -3139,7 +3139,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for an entry
-         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link answers as a missing one.
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link does not open. A link made with a personal API token ends when that token is revoked or expires. One made through an OAuth app ends when the app's grant is withdrawn or expires; the expiry or rotation of one access token does not end it.
          */
         post: operations["createPreviewLink"];
         delete?: never;
@@ -3315,7 +3315,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for a whole release
-         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened and within the scopes of the token that made the link, if any: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened and within the scopes of the token that made the link, if any: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link does not open. A link made with a personal API token ends when that token is revoked or expires. One made through an OAuth app ends when the app's grant is withdrawn or expires; the expiry or rotation of one access token does not end it.
          */
         post: operations["createReleasePreviewLink"];
         delete?: never;
@@ -3375,7 +3375,7 @@ export interface paths {
         put?: never;
         /**
          * Publish every entry in a release
-         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.
+         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, has custom fields that cannot go live as they were pinned, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.
          */
         post: operations["publishRelease"];
         delete?: never;
@@ -3794,7 +3794,7 @@ export interface paths {
         get: operations["getEntryView"];
         /**
          * Rename a saved view or replace its config
-         * @description Needs the view's owner, or settings:manage for a shared view.
+         * @description Needs the view's owner, or settings:manage for a shared view. Without config the stored one stays as it is.
          */
         put: operations["updateEntryView"];
         post?: never;
@@ -3862,14 +3862,18 @@ export interface paths {
         get: operations["getMyPreferences"];
         /**
          * Replace the signed-in user's admin preferences
-         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         * @description Replaces every preference; an omitted field is reset. Use PATCH to change one field. An unknown key is rejected.
          */
         put: operations["putMyPreferences"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change some of the signed-in user's admin preferences
+         * @description Changes only the fields sent and answers with every preference, so a write cannot undo another client's change to a different field. An unknown key is rejected.
+         */
+        patch: operations["patchMyPreferences"];
         trace?: never;
     };
     "/api/v1/admin/login-history": {
@@ -4414,9 +4418,12 @@ export interface components {
              * @description For an import run, the scan run it was started from
              */
             scan_run_id?: string | null;
-            /** @enum {string} */
-            source: "wxr";
-            /** @description Stable key the scanned object identities are stored under: the export's site URL, or its content hash when it carries none */
+            /**
+             * @description wxr for an uploaded export file, database for a snapshot the sill wordpress scan command read from the WordPress database
+             * @enum {string}
+             */
+            source: "wxr" | "database";
+            /** @description Stable key the scanned object identities are stored under: the site's canonical URL, or the artifact's content hash when it carries none */
             source_ref: string;
             filename: string;
             /** Format: int64 */
@@ -5507,8 +5514,10 @@ export interface components {
         };
         RedirectTestResult: {
             path: string;
-            /** @description The rule that wins for path */
+            /** @description The rule that wins for path. One with only_when_missing applies only while path has no page; see source_entry */
             rule: components["schemas"]["Redirect"] | null;
+            /** @description The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages */
+            source_entry: components["schemas"]["RedirectTargetEntry"] | null;
             /** @description The winning rule's target with path's parameters filled in */
             target?: string;
             chain: components["schemas"]["RedirectHop"][];
@@ -5843,7 +5852,7 @@ export interface components {
             /** Format: date-time */
             revoked_at: string | null;
             /**
-             * @description A list reports suspended while the user who made the link is gone, deactivated or may no longer share what it shows: the link does not open. It opens again if they get that right back, unless it is turned off.
+             * @description A list reports suspended while the user who made the link is gone, deactivated or may no longer share what it shows, or while the personal API token or OAuth grant that made it no longer works: the link does not open. When suspension comes only from the user's rights, it opens again if they get that right back, unless it is turned off.
              * @enum {string}
              */
             status: "active" | "expired" | "revoked" | "suspended";
@@ -6575,6 +6584,10 @@ export interface components {
             /** @description Only read on create. */
             shared?: boolean;
             config: components["schemas"]["EntryViewConfig"];
+        };
+        EntryViewUpdate: {
+            name: string;
+            config?: components["schemas"]["EntryViewConfig"];
         };
         EntryView: {
             /** Format: uuid */
@@ -15116,7 +15129,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EntryViewInput"];
+                "application/json": components["schemas"]["EntryViewUpdate"];
             };
         };
         responses: {
@@ -15271,6 +15284,36 @@ export interface operations {
         };
     };
     putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    patchMyPreferences: {
         parameters: {
             query?: never;
             header?: never;

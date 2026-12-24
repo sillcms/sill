@@ -90,26 +90,30 @@ func TestArchiveCollisionsMatchWebCases(t *testing.T) {
 	for _, fallback := range []string{"default", "hide"} {
 		exec(`INSERT INTO site_settings (id, post_language_fallback) VALUES (true, $1)
 			ON CONFLICT (id) DO UPDATE SET post_language_fallback = EXCLUDED.post_language_fallback`, fallback)
-		tx, err := pool.Begin(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, c := range contract.Archives.Cases {
-			answer := c.Answer
-			if fallback == "hide" && c.WithoutFallback != "" {
-				answer = c.WithoutFallback
-			}
-			served, err := publicSitePathServedTx(t.Context(), tx, c.Path, refs)
+		func() {
+			tx, err := pool.Begin(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := answer != "missing"; served != want {
-				t.Errorf("post_language_fallback %q: the public site answers %s with %q, but the import collision check reports served = %v; update redirects.ArchivePage or publicSitePathServedTx to match web/test/site-paths.json",
-					fallback, c.Path, answer, served)
+			defer func() {
+				if err := tx.Rollback(t.Context()); err != nil {
+					t.Errorf("roll back archive case transaction: %v", err)
+				}
+			}()
+			for _, c := range contract.Archives.Cases {
+				answer := c.Answer
+				if fallback == "hide" && c.WithoutFallback != "" {
+					answer = c.WithoutFallback
+				}
+				served, err := publicSitePathServedTx(t.Context(), tx, c.Path, refs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := answer != "missing"; served != want {
+					t.Errorf("post_language_fallback %q: the public site answers %s with %q, but the import collision check reports served = %v; update redirects.ArchivePage or publicSitePathServedTx to match web/test/site-paths.json",
+						fallback, c.Path, answer, served)
+				}
 			}
-		}
-		if err := tx.Rollback(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		}()
 	}
 }

@@ -83,7 +83,7 @@ func TestRestoreWaitsForAnAdmittedUpload(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'running')`, id); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = backups.Unfence(s, context.Background(), id) })
+	t.Cleanup(func() { _ = s.Recover(context.Background()) })
 
 	status := make(chan int, 1)
 	go func() {
@@ -111,6 +111,13 @@ func TestRestoreWaitsForAnAdmittedUpload(t *testing.T) {
 		}
 		if fenced {
 			break
+		}
+		select {
+		case err := <-done:
+			close(held.release)
+			<-status
+			t.Fatalf("fence returned (%v) while an admitted upload was still writing", err)
+		default:
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the fence did not go up")

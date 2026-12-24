@@ -125,7 +125,9 @@ export async function createEntryView(input: ViewInput): Promise<EntryView> {
   return z.object({ data: EntryView }).parse(body).data;
 }
 
-export async function updateEntryView(id: string, input: ViewInput): Promise<void> {
+// Without config the stored one stays, so a rename never drops a setting this
+// version of the admin does not know.
+export async function updateEntryView(id: string, input: { name: string; config?: ViewConfig }): Promise<void> {
   await api(`/entry-views/${id}`, { method: 'PUT', body: JSON.stringify(input) });
 }
 

@@ -222,6 +222,64 @@ func waitForReleaseLockWaiter(t *testing.T, pool *pgxpool.Pool, done <-chan erro
 	}
 }
 
+// A save that updates its pin twice makes PostgreSQL check the release row while
+// the save holds the entry the other side waits for.
+func TestSavingAPinnedEntryDoesNotDeadlockWithItsRelease(t *testing.T) {
+	for name, act := range map[string]func(f releaseFixture, releaseID, entryID uuid.UUID) error{
+		"publish": func(f releaseFixture, releaseID, _ uuid.UUID) error {
+			_, err := f.store.Publish(context.Background(), releaseID, nil, f.editor)
+			return err
+		},
+		"schedule": func(f releaseFixture, releaseID, _ uuid.UUID) error {
+			_, err := f.store.Schedule(context.Background(), releaseID, time.Now().Add(time.Hour), nil, f.editor)
+			return err
+		},
+		"add again": func(f releaseFixture, releaseID, entryID uuid.UUID) error {
+			_, _, err := f.store.AddEntry(context.Background(), releaseID, entryID, f.editor)
+			return err
+		},
+		"use latest": func(f releaseFixture, releaseID, entryID uuid.UUID) error {
+			_, err := f.store.Use(context.Background(), releaseID, entryID, "latest", f.editor)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReleaseFixture(t)
+			entry := f.entry(t, "deadlock-"+uuid.NewString()[:8], "Saved")
+			release, err := f.store.Create(t.Context(), "Deadlock", f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+				t.Fatal(err)
+			}
+
+			save, err := f.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = save.Rollback(context.Background()) }()
+			if _, err := save.Exec(t.Context(), `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, entry.ID); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- act(f, release.ID, entry.ID) }()
+			waitForReleaseLockWaiter(t, f.pool, done)
+			for range 2 {
+				if _, err := save.Exec(t.Context(), `UPDATE release_entries SET pinned_version = pinned_version WHERE entry_id = $1`, entry.ID); err != nil {
+					t.Fatalf("the save's own pin update: %v", err)
+				}
+			}
+			if err := save.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Errorf("after the save: %v", err)
+			}
+		})
+	}
+}
+
 func TestAddEntryChecksTheEditRightWhenThePinCommits(t *testing.T) {
 	f := newReleaseFixture(t)
 	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
@@ -855,13 +913,12 @@ func TestReleaseKeepsSharedEditWhenTheSourceChanges(t *testing.T) {
 	}
 	_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
 	var conflict content.PublishConflictError
-	if !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || !strings.Contains(conflict.Blockers[0].Reason, "Room was changed here") {
+	if !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || !strings.Contains(conflict.Blockers[0].Reason, "Room is pinned with a value that would not go live") {
 		t.Errorf("publish = %v %+v, want the release refused naming the field", err, conflict.Blockers)
 	}
 }
 
-// The pins are applied one by one, and a link has to hold once all of them are,
-// whichever comes first.
+// A link has to hold once the whole release is live, whichever pin comes first.
 func TestReleaseChecksLinksAgainstItsOwnTypeChanges(t *testing.T) {
 	for _, targetFirst := range []bool{true, false} {
 		t.Run(fmt.Sprintf("target first %t", targetFirst), func(t *testing.T) {
@@ -923,7 +980,7 @@ func TestReleaseChecksLinksAgainstItsOwnTypeChanges(t *testing.T) {
 }
 
 // Two pins can hold one unique value once their working drafts have moved on.
-// Whichever is applied second sees the first, so no order lets both go live.
+// Only one of them can go live.
 func TestReleaseRefusesOneUniqueValueInTwoPins(t *testing.T) {
 	f := newReleaseFixture(t)
 	m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box",
@@ -963,5 +1020,208 @@ func TestReleaseRefusesOneUniqueValueInTwoPins(t *testing.T) {
 	}
 	if _, err = f.store.Publish(t.Context(), release.ID, nil, f.editor); err == nil || !strings.Contains(err.Error(), "Code is already used") {
 		t.Errorf("publish = %v, want the second pin refused for its code", err)
+	}
+}
+
+// Publishing the source of a shared field changes its translations, before or
+// after their own pins are applied. A pin has to go live as it is, so the
+// release goes through only when its pins agree.
+func TestReleaseComparesSharedFieldsWithWhatItWrites(t *testing.T) {
+	type pair struct {
+		releaseFixture
+		release         releases.Release
+		english, german content.Entry
+	}
+	setup := func(t *testing.T, sourceFirst, agree bool) pair {
+		t.Helper()
+		f := newReleaseFixture(t)
+		m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box",
+			ListColumns: []string{"title"}, Fields: []model.Field{model.Text("room").NotTranslatable()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.content.WithModel(m)
+		if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+			t.Fatal(err)
+		}
+		inputs := map[string]content.Input{
+			"en": {Type: "event", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A"}`)},
+			"de": {Type: "event", Slug: "treffen", Lang: "de", Title: "Treffen", Fields: json.RawMessage(`{"room":"A"}`)},
+		}
+		live := map[string]content.Entry{}
+		create := func(lang string, group *uuid.UUID) {
+			t.Helper()
+			in := inputs[lang]
+			in.TranslationGroup = group
+			e, err := f.content.Create(t.Context(), in, f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if live[lang], err = f.content.SetStatus(t.Context(), e.ID, "published"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save := func(lang, title, room string) {
+			t.Helper()
+			in := inputs[lang]
+			in.Title, in.Fields = title, json.RawMessage(`{"room":"`+room+`"}`)
+			if _, err := f.content.Save(t.Context(), live[lang].ID, in, f.editor, content.SaveOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Pins are applied in the order the entries were created in.
+		order := []string{"en", "de"}
+		if !sourceFirst {
+			order = []string{"de", "en"}
+		}
+		create(order[0], nil)
+		if agree {
+			// Without an English entry the German one is the source, so its draft
+			// can take a value of its own.
+			save("de", "Neu", "B")
+		}
+		group := live[order[0]].TranslationGroup
+		create(order[1], &group)
+		if !agree {
+			save("de", "Neu", "A")
+		}
+		save("en", "New", "B")
+		release, err := f.store.Create(t.Context(), "Shared", f.editor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range live {
+			if _, _, err := f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return pair{f, release, live["en"], live["de"]}
+	}
+	wantLive := func(t *testing.T, f pair, id uuid.UUID, title, room string) {
+		t.Helper()
+		e, err := f.content.Get(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Title != title || !strings.Contains(string(e.Fields), `"`+room+`"`) {
+			t.Errorf("live %s entry = %q %s, want %q in room %s", e.Lang, e.Title, e.Fields, title, room)
+		}
+	}
+	const reason = "Room is pinned with a value that would not go live"
+	for _, sourceFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("another value, source first %t", sourceFirst), func(t *testing.T) {
+			f := setup(t, sourceFirst, false)
+			f.notify.Reset()
+			_, err := f.store.Publish(t.Context(), f.release.ID, nil, f.editor)
+			var conflict content.PublishConflictError
+			if !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || conflict.Blockers[0].EntryID != f.german.ID ||
+				!strings.Contains(conflict.Blockers[0].Reason, reason) {
+				t.Errorf("publish = %v, want the German pin refused for its room", err)
+			}
+			wantLive(t, f, f.english.ID, "Meeting", "A")
+			wantLive(t, f, f.german.ID, "Treffen", "A")
+			if calls := len(f.notify.Calls()); calls != 0 {
+				t.Errorf("deploys queued = %d, want none", calls)
+			}
+		})
+	}
+	t.Run("the refused pin is skipped", func(t *testing.T) {
+		f := setup(t, true, false)
+		f.makeDue(t, f.release.ID)
+		if err := f.store.PublishDue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		failed, err := f.store.Get(t.Context(), f.release.ID, f.editor)
+		if err != nil || failed.Status != "failed" {
+			t.Fatalf("scheduled release = %s, %v, want it failed", failed.Status, err)
+		}
+		f.notify.Reset()
+		_, skipped, err := f.store.PublishAvailable(t.Context(), f.release.ID, nil, f.editor)
+		if err != nil || len(skipped) != 1 || skipped[0].EntryID != f.german.ID || !strings.Contains(skipped[0].Reason, reason) {
+			t.Fatalf("publish what can go = %+v, %v, want the German pin skipped", skipped, err)
+		}
+		wantLive(t, f, f.english.ID, "New", "B")
+		wantLive(t, f, f.german.ID, "Treffen", "B")
+		if calls := len(f.notify.Calls()); calls != 1 {
+			t.Errorf("deploys queued = %d, want 1", calls)
+		}
+	})
+	t.Run("the pins agree", func(t *testing.T) {
+		f := setup(t, false, true)
+		events := entryEvents{}
+		f.content.WithEntryEvents(events)
+		if _, err := f.store.Publish(t.Context(), f.release.ID, nil, f.editor); err != nil {
+			t.Fatal(err)
+		}
+		wantLive(t, f, f.english.ID, "New", "B")
+		wantLive(t, f, f.german.ID, "Neu", "B")
+		for _, id := range []uuid.UUID{f.english.ID, f.german.ID} {
+			if got := events[id]; len(got) != 1 || !strings.Contains(string(got[0].StoredFields()), `"B"`) {
+				t.Errorf("entry %s has %d events, want one with room B", id, len(got))
+			}
+		}
+	})
+}
+
+// Neither of two translations that change type has the new one before the
+// release. The default language is the source of the shared fields all the same,
+// and the pin that is refused is the other one.
+func TestReleaseOfTwoTypeChangesDoesNotDependOnTheOrder(t *testing.T) {
+	for _, tc := range []struct {
+		order        [2]string
+		german, want string
+	}{
+		{[2]string{"en", "de"}, `{}`, "Room is pinned with a value that would not go live"},
+		{[2]string{"de", "en"}, `{}`, "Room is pinned with a value that would not go live"},
+		{[2]string{"en", "de"}, `{"room":"B"}`, ""},
+		{[2]string{"de", "en"}, `{"room":"B"}`, ""},
+	} {
+		t.Run(tc.order[0]+" first, German fields "+tc.german, func(t *testing.T) {
+			f := newReleaseFixture(t)
+			declare := func(key string, fields ...model.Field) model.Type {
+				return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+			}
+			m, err := model.New(declare("post"), declare("event", model.Text("room").NotTranslatable()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.content.WithModel(m)
+			if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+				t.Fatal(err)
+			}
+			release, err := f.store.Create(t.Context(), "Types", f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var group *uuid.UUID
+			live := map[string]uuid.UUID{}
+			for _, lang := range tc.order {
+				e, err := f.content.Create(t.Context(), content.Input{Type: "post", Slug: "meeting", Lang: lang, Title: lang, TranslationGroup: group}, f.editor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.content.SetStatus(t.Context(), e.ID, "published"); err != nil {
+					t.Fatal(err)
+				}
+				group, live[lang] = &e.TranslationGroup, e.ID
+			}
+			for lang, fields := range map[string]string{"en": `{"room":"B"}`, "de": tc.german} {
+				in := content.Input{Type: "event", Slug: "meeting", Lang: lang, Title: lang, Fields: json.RawMessage(fields)}
+				if _, err := f.content.Save(t.Context(), live[lang], in, f.editor, content.SaveOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := f.store.AddEntry(t.Context(), release.ID, live[lang], f.editor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
+			if got := fmt.Sprint(err); tc.want == "" && err != nil || !strings.Contains(got, tc.want) {
+				t.Errorf("publish = %s, want %q", got, tc.want)
+			}
+			var conflict content.PublishConflictError
+			if errors.As(err, &conflict) && (len(conflict.Blockers) != 1 || conflict.Blockers[0].EntryID != live["de"]) {
+				t.Errorf("refused = %+v, want the German entry %s", conflict.Blockers, live["de"])
+			}
+		})
 	}
 }

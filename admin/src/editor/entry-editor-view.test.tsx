@@ -1105,6 +1105,7 @@ const withdrawn: Profile = { ...me, role: 'author', can_publish: false, ...witho
 const off = (sel: string) => q(sel).matches(':disabled, textarea[readonly]') || q(sel).closest('fieldset[disabled]') !== null;
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith(name));
+const menuItem = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === name);
 const need = (name: string) => {
   const found = button(name);
   if (!found) throw new Error(`no button ${name}`);
@@ -1144,10 +1145,12 @@ test('a scheduled entry the user may not publish is read-only as a whole', async
 
     await click(need('More actions'));
     expect(button('Save a revision')).toBeUndefined();
-    for (const name of ['Preview', 'Comments', 'History', 'Move to trash']) {
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent?.trim().startsWith(name));
+    for (const name of ['Preview', 'Comments', 'History']) {
+      const item = menuItem(name);
       expect([name, item !== undefined && !item.matches(':disabled, [aria-disabled="true"]')]).toEqual([name, true]);
     }
+    // Trashing takes the publish right, so the API would answer 403.
+    expect(menuItem('Move to trash')).toBeUndefined();
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 
     await openRevision();
@@ -1208,6 +1211,7 @@ test('a publisher edits a scheduled entry as before', async () => {
 
     await click(need('More actions'));
     expect(button('Save a revision')).toBeDefined();
+    expect(menuItem('Move to trash')).toBeDefined();
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await openRevision();
     expect(button('Restore this revision')).toBeDefined();

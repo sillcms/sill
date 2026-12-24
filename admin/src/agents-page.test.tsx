@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type ReadinessResult, readinessQuery } from './agent-readiness';
+import { ReadinessPanel } from './agent-readiness-panel';
 import { type Profile, sessionQuery } from './api';
 import { formatDateTime } from './format';
 import { seoCheckQuery } from './seo-check';
@@ -225,7 +226,9 @@ test('the last run shows the score, the time and each check by group', async () 
   expect(html).toContain('2 of 3 checks pass. Checked ');
   expect(html).toContain('against https://example.org.');
   expect(html).toMatch(/<button[^>]*>Run again<\/button>/);
-  expect(html.indexOf('What agents may do')).toBeLessThan(html.indexOf('What agents can read'));
+  const headings = ['What agents may do', 'What agents can read'].map((title) => html.indexOf(`<h3>${title}</h3>`));
+  expect(headings).not.toContain(-1);
+  expect(headings).toEqual([...headings].sort((a, b) => a - b));
   expect(html).toContain('Switch llms.txt on.');
   // Only the failing check links to its card, and the card has that id.
   expect(count(html, 'How to fix')).toBe(1);
@@ -305,6 +308,72 @@ async function settle(check: () => boolean, what: string) {
   }
   throw new Error(`timed out waiting for ${what}`);
 }
+
+test('a failing check with no card here says that no setting changes it', async () => {
+  const failing = lastRun.checks.map((c) => ({ ...c, status: 'fail' as const }));
+  const html = await renderAgents('administrator', {}, { ...lastRun, checks: failing });
+  expect(count(html, 'How to fix')).toBe(2);
+  expect(html).toContain('Remove it. No setting in the admin changes this.');
+  expect(count(html, 'No setting in the admin changes this.')).toBe(1);
+});
+
+test('Run goes from the 404 of a site never checked, through the busy state, to the score and the cooldown', async () => {
+  const calls: string[] = [];
+  let answerRun: (r: Response) => void = () => {};
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const call = `${init?.method ?? 'GET'} ${String(input)}`;
+      calls.push(call);
+      if (call === 'GET /api/v1/admin/agent-readiness') return Response.json({ detail: 'no run yet' }, { status: 404 });
+      if (call !== 'POST /api/v1/admin/agent-readiness/run') throw new Error(`unexpected ${call}`);
+      return new Promise<Response>((resolve) => {
+        answerRun = resolve;
+      });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const client = new QueryClient();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  const run = () => {
+    const found = host.querySelector('button');
+    if (!found) throw new Error('no run button');
+    return found;
+  };
+  try {
+    await act(async () => {
+      mounted.render(
+        <QueryClientProvider client={client}>
+          <ReadinessPanel />
+        </QueryClientProvider>,
+      );
+    });
+    await settle(() => host.textContent?.includes('Not run yet') === true, 'the empty state');
+    expect(run().textContent).toBe('Run');
+
+    await act(async () => run().click());
+    await settle(() => run().textContent === 'Running…', 'the busy state');
+    expect(run().disabled).toBe(true);
+    expect(host.querySelector('section')?.getAttribute('aria-busy')).toBe('true');
+    await act(async () => run().click());
+    await act(async () => answerRun(Response.json({ data: lastRun })));
+    await settle(() => run().textContent === 'Run again', 'the result');
+    expect(host.textContent).toContain('67/100');
+    expect(calls.filter((c) => c.startsWith('POST'))).toHaveLength(1);
+
+    await act(async () => run().click());
+    await settle(() => run().textContent === 'Running…', 'the second run');
+    await act(async () => answerRun(Response.json({ detail: 'too many' }, { status: 429, headers: { 'Retry-After': '42' } })));
+    await settle(() => host.querySelector('[role="alert"]') !== null, 'the refusal');
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Try again in 42 seconds.');
+    expect(host.textContent).toContain('67/100');
+    expect(run().disabled).toBe(false);
+  } finally {
+    await act(async () => mounted.unmount());
+    host.remove();
+  }
+});
 
 test('a failed refresh keeps the cached signed bots and warns that they may be stale', async () => {
   const bot: SignedBot = {

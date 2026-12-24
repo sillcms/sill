@@ -86,7 +86,7 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 		('succeeded', 'hook', 'Ran the internal-build deploy hook', '', 'internal-build', NULL, NULL, now()),
 		('succeeded', 'hook', 'Published ''Secret plan''', '', 'internal-build', NULL, NULL, now()),
 		('succeeded', 'publish', 'Updated global ''Unannounced banner''', '', '', $1, $2, now()),
-		('failed', 'publish', 'Updated ''Secret plan''', '/secret-plan/index.html', '', $1, $2, now())`, person.ID, impersonator.ID); err != nil {
+		('failed', 'publish', 'Updated ''Secret plan''', '/missing-render/index.html', '', $1, $2, now())`, person.ID, impersonator.ID); err != nil {
 		t.Fatalf("insert runs: %v", err)
 	}
 	var failedID int64
@@ -99,6 +99,7 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 	// What each response names when the caller may see everything.
 	const (
 		entry    = "secret"
+		failed   = "missing-render"
 		redirect = "zebra-old"
 		global   = "unannounced banner"
 		language = "pt-br"
@@ -107,9 +108,9 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 		viewer   = "robin root"
 	)
 	names := map[string][]string{
-		list: {entry, redirect, global, language, hook, actor, viewer},
-		live: {entry, global, actor, viewer},
-		one:  {entry, actor, viewer},
+		list: {entry, failed, redirect, global, language, hook, actor, viewer},
+		live: {entry, failed, global, actor, viewer},
+		one:  {entry, failed, actor, viewer},
 	}
 	for _, tc := range []struct {
 		name   string
@@ -117,14 +118,14 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 		status int
 		sees   []string
 	}{
-		{"administrator", admin, fiber.StatusOK, []string{entry, redirect, global, language, hook, actor, viewer}},
-		{"editor", editor, fiber.StatusOK, []string{entry, redirect, actor, viewer}},
+		{"administrator", admin, fiber.StatusOK, []string{entry, failed, redirect, global, language, hook, actor, viewer}},
+		{"editor", editor, fiber.StatusOK, []string{entry, failed, redirect, actor, viewer}},
 		{"editor token with deploys:run only", runOnly, fiber.StatusOK, nil},
 		{"editor token with deploys:run and entries:edit_any", runAndEntries, fiber.StatusOK, nil},
 		{"editor token without entries:read and media:upload", runAndManage, fiber.StatusOK, nil},
 		{"editor token with deploys:run and entries:read", runAndPeople, fiber.StatusOK, []string{actor, viewer}},
 		{"administrator token with deploys:manage only", manageOnly, fiber.StatusOK, []string{hook}},
-		{"administrator token without settings:manage", manageAndText, fiber.StatusOK, []string{entry, redirect, hook, actor, viewer}},
+		{"administrator token without settings:manage", manageAndText, fiber.StatusOK, []string{entry, failed, redirect, hook, actor, viewer}},
 		{"editor token without deploys:run", noDeploys, fiber.StatusForbidden, nil},
 		{"author", author, fiber.StatusForbidden, nil},
 	} {
@@ -144,7 +145,11 @@ func TestDeployHistoryNamesOnlyWhatTheCallerMaySee(t *testing.T) {
 	}
 
 	for c, token := range lacksOne {
-		if _, raw := apiRequest(t, app, http.MethodGet, list, token, nil); strings.Contains(strings.ToLower(string(raw)), entry) {
+		status, raw := apiRequest(t, app, http.MethodGet, list, token, nil)
+		if status != fiber.StatusOK {
+			t.Errorf("a token without %s gets %d %s, want 200", c, status, raw)
+		}
+		if strings.Contains(strings.ToLower(string(raw)), entry) {
 			t.Errorf("a token without %s reads what the runs name", c)
 		}
 	}

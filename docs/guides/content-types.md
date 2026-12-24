@@ -135,7 +135,8 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **Changing an entry's type** keeps the values of fields both types declare under the same key and drops the others. A value
   that was admin-only stays behind too, unless the field is admin-only in the new type. To get dropped values back, change
   the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save. An API token
-  without `entries:read` cannot change to a type that drops an admin-only field.
+  without `entries:read` cannot change to a type that drops an admin-only field
+  or makes a public one admin-only.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
   stored as `null`.
 - **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that
@@ -143,13 +144,26 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **A field that leaves the code** is no longer returned, but its stored values stay, so adding the field back brings them
   back.
 - **`NotTranslatable()`** fields are changed on the default-language entry (or the group's oldest entry when there is none)
-  and copied to the other languages. When that entry is live, the copy is made when its draft is published. The change is
-  refused when it would take a translation's fields over the 256 KiB limit. The author of a translation therefore sees the
-  shared values of its source, admin-only ones included, even when they may not open the source entry. A working draft can
-  change a shared field and then become a translation, as when the first default-language entry is written afterwards.
-  Saving or publishing that draft is refused until it sends the source's value, or the source is given the draft's.
-  Unpublishing an entry is never refused for a shared field: when its draft holds a value that the other languages cannot
-  take at that moment, the entry keeps the value they have, and a revision with a note keeps the draft's.
+  and copied to the other languages, entries in the trash included. When that entry is live, the copy is made when its
+  draft is published. The change is refused when it would take a translation's fields over the 256 KiB limit. The author of
+  a translation therefore sees the shared values of its source, admin-only ones included, even when they may not open the
+  source entry. A working draft can change a shared field and then become a translation, as when the first default-language
+  entry is written afterwards. Saving or publishing that draft is refused until it sends the source's value, or the source
+  is given the draft's.
+  An entry in the trash is the one to change only when no translation of its type is outside the trash. When a new
+  status, language or type makes an entry that one, its values are copied as after a save, or the change is refused with the
+  reason. An entry that changes to a type its translations already have takes their values.
+  A release is refused when a pinned entry would go live with another shared value than it was pinned with. This also
+  happens when the release itself changes the value on the default-language entry: publish that entry first, then pin the
+  translation again.
+- **A release** is checked as it will leave the site, with all its entries live and their translations in step. The order of
+  its entries therefore does not matter: a link may go to an entry that gets the right type in the same release.
+- **Unpublishing or trashing** an entry is never refused for its custom fields. When its working draft holds values that could
+  not be published, such as a link to an entry that changed type, the entry keeps the draft's title and body with the values
+  it had on the site. If only a shared field is in the way, that field alone keeps the value the other languages have;
+  trashing an entry always does this while a translation is outside the trash. When the draft also changes the language or
+  type and the values are not allowed there, the entry keeps its own language, type and slug. A revision with a note keeps
+  the draft's version. Scheduling a published entry checks its draft as publishing does, and refuses it.
 - **Numbers** are stored as they were sent. One whose value would change when a JSON client reads it as a 64-bit float,
   such as `9007199254740993` or `1e-400`, is refused. Up to 15 digits written without an exponent always fit; use a text
   field for longer ones.
@@ -166,7 +180,8 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **Export and import** keep the values. An import points a reference at the new id of an entry in the same file. A link to
   a file or entry the site does not have is left out and reported, unless the field is required; then the import is refused.
   Everything else is checked as in a save: a file of a type the field does not allow, a link to an entry of another type, a
-  unique value that is taken, or a shared value that differs between languages refuses the import. A translation may leave
+  unique value that is taken, or a shared value that differs between languages refuses the import. This goes for entries in
+  the trash too. A translation may leave
   out a required shared field that its source has, but not clear it. Two entries in one file cannot have the same `id`. An
   entry already on the site keeps its shared values.
   A WordPress (WXR) export has no custom fields.
