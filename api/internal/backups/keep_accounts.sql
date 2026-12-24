@@ -13,23 +13,34 @@ BEGIN
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
 END $$;
--- Sill refuses a passkey that it marked as cloned.
+-- Accounts that can sign in whatever the server's settings are: with a password,
+-- which no setting turns off, and with a recovery code if two-step sign-in is on.
+-- An authenticator app, a passkey and a single sign-on link each depend on a
+-- setting that the database does not hold. Sign-in looks for the address in lower
+-- case.
 CREATE TEMP TABLE could_sign_in ON COMMIT DROP AS SELECT u.id FROM users u
-	WHERE u.deactivated_at IS NULL AND (u.password_hash IS NOT NULL
-		OR EXISTS (SELECT FROM passkey_credentials p WHERE p.user_id = u.id AND NOT p.clone_warning)
-		OR EXISTS (SELECT FROM user_identities i WHERE i.user_id = u.id));
--- The administrator to keep when no other is left: the one who started the
--- restore, or the oldest if that one lost the role or every way to sign in while
--- the restore waited.
-CREATE TEMP TABLE last_administrator ON COMMIT DROP AS SELECT u.id FROM users u
-	WHERE u.role = 'administrator' AND u.deactivated_at IS NULL
-	ORDER BY u.id IN (SELECT id FROM pg_temp.could_sign_in) DESC,
-		u.id = (SELECT created_by FROM restore_drills WHERE id = :'run') DESC NULLS LAST, u.created_at, u.id
-	LIMIT 1;
+	WHERE u.deactivated_at IS NULL AND u.password_hash IS NOT NULL AND u.email = lower(btrim(u.email))
+		AND NOT EXISTS (SELECT FROM user_totp t WHERE t.user_id = u.id AND t.enabled AND t.recovery_code_hashes = '[]');
+-- The administrators to keep when no other is sure to be able to sign in: the one
+-- who started the restore, and the one with the best way to sign in if that is
+-- someone else. Sill refuses a passkey that it marked as cloned.
+CREATE TEMP TABLE last_administrators ON COMMIT DROP AS
+	WITH administrators AS (SELECT u.id, u.created_at,
+			coalesce(u.id = (SELECT created_by FROM restore_drills WHERE id = :'run'), false) AS started_it,
+			u.id IN (SELECT id FROM pg_temp.could_sign_in) AS is_sure,
+			u.password_hash IS NOT NULL
+				OR EXISTS (SELECT FROM passkey_credentials p WHERE p.user_id = u.id AND NOT p.clone_warning)
+				OR EXISTS (SELECT FROM user_identities i WHERE i.user_id = u.id) AS has_a_way
+		FROM users u WHERE u.role = 'administrator' AND u.deactivated_at IS NULL)
+	SELECT id FROM administrators WHERE started_it
+	UNION (SELECT id FROM administrators ORDER BY is_sure DESC, has_a_way DESC, started_it DESC, created_at, id LIMIT 1);
 CREATE FUNCTION pg_temp.keep_accounts() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
 	roles CONSTANT text[] := ARRAY['contributor', 'author', 'editor', 'administrator'];
-	kept uuid;
+	kept uuid[];
+	account uuid;
+	address text;
+	free_address text;
 	name text;
 BEGIN
 	UPDATE users u SET deactivated_at = now()
@@ -41,19 +52,30 @@ BEGIN
 		WHERE b.id = u.id AND u.can_publish AND NOT b.can_publish;
 	IF NOT EXISTS (SELECT FROM users u JOIN pg_temp.could_sign_in b ON b.id = u.id
 		WHERE u.role = 'administrator' AND u.deactivated_at IS NULL) THEN
-		SELECT id INTO kept FROM pg_temp.last_administrator;
+		SELECT array_agg(l.id) INTO kept FROM pg_temp.last_administrators l WHERE NOT EXISTS
+			(SELECT FROM users u WHERE u.id = l.id AND u.role = 'administrator' AND u.deactivated_at IS NULL);
 	END IF;
 
-	-- The backup can have an account's address on another account.
-	UPDATE users u SET email = u.id || '.' || u.email FROM pg_temp.users_before b
-		WHERE b.email = u.email AND b.id <> u.id AND (b.id = kept OR EXISTS (SELECT FROM users k WHERE k.id = b.id));
+	-- The backup can have an account's address on another account, which gets one
+	-- that no account has now or is about to get back.
+	FOR account, address IN SELECT u.id, u.email FROM users u JOIN pg_temp.users_before b ON b.email = u.email
+		WHERE b.id <> u.id AND (b.id = ANY(kept) OR EXISTS (SELECT FROM users k WHERE k.id = b.id)) LOOP
+		LOOP
+			free_address := gen_random_uuid() || '.' || address;
+			EXIT WHEN NOT EXISTS (SELECT FROM users u WHERE u.email = free_address)
+				AND NOT EXISTS (SELECT FROM pg_temp.users_before b WHERE b.email = free_address);
+		END LOOP;
+		UPDATE users u SET email = free_address WHERE u.id = account;
+	END LOOP;
 	IF kept IS NOT NULL THEN
 		-- The backup can hold neither the account nor its picture.
 		UPDATE pg_temp.users_before SET avatar_media_id = NULL;
-		INSERT INTO users SELECT * FROM pg_temp.users_before WHERE id = kept
+		INSERT INTO users SELECT * FROM pg_temp.users_before WHERE id = ANY(kept)
 			ON CONFLICT (id) DO UPDATE SET role = excluded.role, deactivated_at = NULL;
-		-- replaceDatabase logs this message.
-		RAISE WARNING 'kept administrator %', kept;
+		FOREACH account IN ARRAY kept LOOP
+			-- replaceDatabase logs this message.
+			RAISE WARNING 'kept administrator %', account;
+		END LOOP;
 	END IF;
 
 	-- Each account's sign-in comes whole from the copies. With only a part of it,

@@ -75,6 +75,13 @@ func (s site) addIdentity(user uuid.UUID) uuid.UUID {
 	return id
 }
 
+// onlyLink leaves user a single sign-on link as the only way to sign in.
+func (s site) onlyLink(user uuid.UUID) {
+	s.Helper()
+	s.exec(`UPDATE users SET password_hash = NULL WHERE id = $1`, user)
+	s.addIdentity(user)
+}
+
 func (s site) setTwoStep(user uuid.UUID, secret string, recoveryCodes ...string) {
 	s.Helper()
 	s.exec(`INSERT INTO user_totp (user_id, secret_ciphertext, recovery_code_hashes, enabled) VALUES ($1, $2, to_jsonb(coalesce($3::text[], '{}')), true)
@@ -120,6 +127,15 @@ func (s site) wantSignIn(before []string, accounts ...uuid.UUID) {
 			s.Errorf("the restore brought back %s", v)
 		}
 	}
+}
+
+func keptInLog(logs *syncBuffer) []string {
+	var ids []string
+	for _, line := range regexp.MustCompile(`event=backups\.administrator_kept .*user_id=(\S+)`).FindAllStringSubmatch(logs.String(), -1) {
+		ids = append(ids, line[1])
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func sorted(ids ...uuid.UUID) []string {
@@ -340,23 +356,23 @@ func TestRestoreNeverLeavesTheSiteWithoutAnAdministrator(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// before sets the site up for the backup and since changes it afterwards.
-		// since returns who starts the restore, who must be able to sign in and who
-		// else is an administrator.
+		// since returns who starts the restore, who keeps the role and who else is
+		// an administrator.
 		before func(site) []uuid.UUID
-		since  func(site, *auth.Store, []uuid.UUID) (starter, kept uuid.UUID, others []uuid.UUID)
+		since  func(site, *auth.Store, []uuid.UUID) (starter uuid.UUID, kept, others []uuid.UUID)
 	}{
 		{"who was an editor in the backup", func(db site) []uuid.UUID {
 			return []uuid.UUID{db.user("administrator"), db.user("editor")}
-		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, uuid.UUID, []uuid.UUID) {
+		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
 			db.exec(`UPDATE users SET role = 'administrator', password_hash = 'new' WHERE id = $1`, ids[1])
 			if _, err := users.DeactivateUser(db.Context(), ids[0]); err != nil {
 				db.Fatal(err)
 			}
-			return ids[1], ids[1], nil
+			return ids[1], ids[1:], nil
 		}},
 		{"who is not in the backup and has another account's address", func(db site) []uuid.UUID {
 			return []uuid.UUID{db.user("administrator")}
-		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, uuid.UUID, []uuid.UUID) {
+		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
 			starter := db.user("administrator")
 			db.exec(`UPDATE users SET password_hash = NULL, avatar_media_id = NULL WHERE id = $1`, starter)
 			db.addPasskey(starter)
@@ -370,36 +386,80 @@ func TestRestoreNeverLeavesTheSiteWithoutAnAdministrator(t *testing.T) {
 				db.Fatal(err)
 			}
 			db.exec(`UPDATE users SET email = $2 WHERE id = $1`, starter, email)
-			return starter, starter, nil
+			return starter, []uuid.UUID{starter}, nil
 		}},
 		{"other than one whose only passkey was cloned", func(db site) []uuid.UUID {
 			cloned := db.user("administrator")
 			db.exec(`UPDATE users SET password_hash = NULL WHERE id = $1`, cloned)
 			db.addPasskey(cloned)
 			return []uuid.UUID{cloned, db.user("editor")}
-		}, func(db site, _ *auth.Store, ids []uuid.UUID) (uuid.UUID, uuid.UUID, []uuid.UUID) {
+		}, func(db site, _ *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
 			db.exec(`UPDATE passkey_credentials SET clone_warning = true`)
 			db.exec(`UPDATE users SET role = 'administrator' WHERE id = $1`, ids[1])
-			return ids[1], ids[1], ids[:1]
+			return ids[1], ids[1:], ids[:1]
 		}},
 		{"other than one who cannot sign in", func(db site) []uuid.UUID {
 			return []uuid.UUID{db.user("administrator"), db.user("editor"), db.user("editor")}
-		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, uuid.UUID, []uuid.UUID) {
+		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
 			db.exec(`UPDATE users SET role = 'administrator' WHERE id = ANY($1)`, ids[1:])
 			db.exec(`UPDATE users SET password_hash = NULL WHERE id = $1`, ids[1])
 			if _, err := users.UpdateUser(db.Context(), ids[0], auth.UserChange{Role: &editor}); err != nil {
 				db.Fatal(err)
 			}
-			return ids[0], ids[2], nil
+			return ids[0], ids[2:], nil
 		}},
 		{"other than one demoted while the restore waited", func(db site) []uuid.UUID {
 			return []uuid.UUID{db.user("administrator"), db.user("editor")}
-		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, uuid.UUID, []uuid.UUID) {
+		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
 			db.exec(`UPDATE users SET role = 'administrator' WHERE id = $1`, ids[1])
 			if _, err := users.UpdateUser(db.Context(), ids[0], auth.UserChange{Role: &editor}); err != nil {
 				db.Fatal(err)
 			}
-			return ids[0], ids[1], nil
+			return ids[0], ids[1:], nil
+		}},
+		{"who was deactivated in the backup", func(db site) []uuid.UUID {
+			ids := []uuid.UUID{db.user("administrator"), db.user("administrator")}
+			db.exec(`UPDATE users SET deactivated_at = now() WHERE id = $1`, ids[1])
+			return ids
+		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
+			if _, err := users.ReactivateUser(db.Context(), ids[1]); err != nil {
+				db.Fatal(err)
+			}
+			if _, err := users.DeactivateUser(db.Context(), ids[0]); err != nil {
+				db.Fatal(err)
+			}
+			return ids[1], ids[1:], nil
+		}},
+		{"who started it and one with a password", func(db site) []uuid.UUID {
+			linked, starter := db.user("administrator"), db.user("editor")
+			db.onlyLink(linked)
+			db.onlyLink(starter)
+			return []uuid.UUID{linked, starter, db.user("editor")}
+		}, func(db site, _ *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
+			db.exec(`UPDATE users SET role = 'administrator' WHERE id = ANY($1)`, ids[1:])
+			return ids[1], ids[1:], ids[:1]
+		}},
+		{"who started it where nobody has a password", func(db site) []uuid.UUID {
+			linked, older, starter := db.user("administrator"), db.user("editor"), db.user("editor")
+			for _, id := range []uuid.UUID{linked, older, starter} {
+				db.onlyLink(id)
+			}
+			return []uuid.UUID{linked, older, starter}
+		}, func(db site, _ *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
+			db.exec(`UPDATE users SET role = 'administrator' WHERE id = ANY($1)`, ids[1:])
+			return ids[2], ids[2:], ids[:1]
+		}},
+		{"with a link before one with nothing", func(db site) []uuid.UUID {
+			nothing, linked := db.user("editor"), db.user("editor")
+			db.onlyLink(linked)
+			return []uuid.UUID{db.user("administrator"), nothing, linked}
+		}, func(db site, users *auth.Store, ids []uuid.UUID) (uuid.UUID, []uuid.UUID, []uuid.UUID) {
+			db.exec(`UPDATE users SET role = 'administrator' WHERE id = ANY($1)`, ids[1:])
+			db.exec(`UPDATE users SET password_hash = NULL WHERE id = $1`, ids[1])
+			if _, err := users.UpdateUser(db.Context(), ids[0], auth.UserChange{Role: &editor}); err != nil {
+				db.Fatal(err)
+			}
+			return ids[0], ids[2:], nil
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -408,14 +468,119 @@ func TestRestoreNeverLeavesTheSiteWithoutAnAdministrator(t *testing.T) {
 			ids := tc.before(db)
 			backupID := backUp(t, s, pool)
 			starter, kept, others := tc.since(db, auth.NewStore(pool), ids)
-			before := db.signIn(kept)
+			before := db.signIn(kept...)
 			restoreAs(t, s, pool, starter, backupID)
-			if got, want := db.texts(`SELECT id::text FROM users WHERE role = 'administrator' AND deactivated_at IS NULL`), sorted(append([]uuid.UUID{kept}, others...)...); !slices.Equal(got, want) {
+			if got, want := db.texts(`SELECT id::text FROM users WHERE role = 'administrator' AND deactivated_at IS NULL`), sorted(slices.Concat(kept, others)...); !slices.Equal(got, want) {
 				t.Errorf("active administrators = %v, want %v", got, want)
 			}
-			db.wantSignIn(before, kept)
-			if !strings.Contains(logs.String(), "event=backups.administrator_kept") || !strings.Contains(logs.String(), "user_id="+kept.String()) {
-				t.Errorf("the log does not name the administrator that was kept:\n%s", logs)
+			db.wantSignIn(before, kept...)
+			if got, want := keptInLog(logs), sorted(kept...); !slices.Equal(got, want) {
+				t.Errorf("the log names %v as kept, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Whether a passkey, a single sign-on link or an authenticator app works depends
+// on settings that the database does not hold.
+func TestOnlyAPasswordThatNeedsNoServerSettingCountsForAnAdministrator(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		signIn func(site, uuid.UUID)
+		counts bool
+	}{
+		{"password", func(site, uuid.UUID) {}, true},
+		{"password and two-step sign-in with a recovery code", func(db site, id uuid.UUID) { db.setTwoStep(id, "secret", "code") }, true},
+		{"password and two-step sign-in without recovery codes", func(db site, id uuid.UUID) { db.setTwoStep(id, "secret") }, false},
+		{"single sign-on link", site.onlyLink, false},
+		{"passkey", func(db site, id uuid.UUID) {
+			db.exec(`UPDATE users SET password_hash = NULL WHERE id = $1`, id)
+			db.addPasskey(id)
+		}, false},
+		// Sign-in looks for the address in lower case.
+		{"password with an address in capitals", func(db site, id uuid.UUID) {
+			db.exec(`UPDATE users SET email = 'Admin@Example.test' WHERE id = $1`, id)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, pool, _ := newTestStore(t)
+			db, logs := site{t, pool}, captureLogs(t)
+			admin, promoted := db.user("administrator"), db.user("editor")
+			tc.signIn(db, admin)
+			backupID := backUp(t, s, pool)
+			db.exec(`UPDATE users SET role = 'administrator' WHERE id = $1`, promoted)
+			before := db.signIn(admin, promoted)
+			restoreAs(t, s, pool, admin, backupID)
+
+			role, kept := "administrator", sorted(promoted)
+			if tc.counts {
+				role, kept = "editor", nil
+			}
+			if got := db.account(promoted); got != role {
+				t.Errorf("the administrator promoted since the backup = %q, want %q", got, role)
+			}
+			if got := db.account(admin); got != "administrator" {
+				t.Errorf("the backup's administrator = %q", got)
+			}
+			if got := keptInLog(logs); !slices.Equal(got, kept) {
+				t.Errorf("the log names %v as kept, want %v", got, kept)
+			}
+			db.wantSignIn(before, admin, promoted)
+		})
+	}
+}
+
+func TestRestoreFindsAFreeAddressForADeletedAccount(t *testing.T) {
+	const address = "alice@example.test"
+	for _, tc := range []struct {
+		name string
+		// inBackup is whether the address that starts with the deleted account's id
+		// was already taken when the backup was made.
+		inBackup bool
+	}{{"its id's address is in the backup", true}, {"its id's address was taken since", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, pool, _ := newTestStore(t)
+			db, users := site{t, pool}, auth.NewStore(pool)
+			setEmail := func(id uuid.UUID, email string) {
+				t.Helper()
+				db.exec(`UPDATE users SET email = $2 WHERE id = $1`, id, email)
+			}
+			admin, deleted, heir, taker := db.user("administrator"), db.user("editor"), db.user("editor"), db.user("editor")
+			disabled, capital, small := db.user("editor"), db.user("editor"), db.user("editor")
+			setEmail(deleted, address)
+			setEmail(disabled, "disabled@example.test")
+			setEmail(capital, "Case@Example.test")
+			setEmail(small, "case@example.test")
+			if tc.inBackup {
+				setEmail(taker, deleted.String()+"."+address)
+			}
+			backupID := backUp(t, s, pool)
+
+			if err := users.DeleteUser(t.Context(), deleted); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := users.DeactivateUser(t.Context(), disabled); err != nil {
+				t.Fatal(err)
+			}
+			setEmail(heir, address)
+			if !tc.inBackup {
+				setEmail(taker, deleted.String()+"."+address)
+			}
+			// Three accounts, one of them deactivated, pass their addresses on in a circle.
+			setEmail(capital, "moving@example.test")
+			setEmail(small, "Case@Example.test")
+			setEmail(disabled, "case@example.test")
+			setEmail(capital, "disabled@example.test")
+			accounts := []uuid.UUID{admin, heir, taker, disabled, capital, small}
+			before := db.signIn(accounts...)
+			restoreAs(t, s, pool, admin, backupID)
+
+			db.wantSignIn(before, accounts...)
+			if got := db.texts(`SELECT email FROM users WHERE id = $1`, deleted); len(got) != 1 || got[0] == address || !strings.HasSuffix(got[0], "."+address) {
+				t.Errorf("address of the deleted account = %v, want it to end in .%s", got, address)
+			}
+			if got := db.account(deleted); got != "editor, disabled" {
+				t.Errorf("deleted account = %q, want it disabled", got)
 			}
 		})
 	}

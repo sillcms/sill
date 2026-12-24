@@ -641,8 +641,8 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	if err != nil {
 		return newToolError("pg_restore", err, dumpErr.String())
 	}
-	if kept := keptAdministrator.FindStringSubmatch(sqlErr.String()); kept != nil {
-		slog.WarnContext(ctx, "the restore left no administrator who can sign in, so one from just before it keeps the role",
+	for _, kept := range keptAdministrator.FindAllStringSubmatch(sqlErr.String(), -1) {
+		slog.WarnContext(ctx, "the restore left no administrator who is sure to be able to sign in, so one from just before it keeps the role",
 			"event", "backups.administrator_kept", "run_id", id, "user_id", kept[1])
 	}
 	return nil

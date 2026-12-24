@@ -15,11 +15,19 @@ A restore ends every session, password-reset link, email-confirmation link and u
 Accounts come from the backup, but a restore changes nobody's way to sign in and gives nobody more access than just before it. Sill compares accounts by id:
 
 - An account signs in as it did just before the restore: with the same email address, password, two-step sign-in, unused recovery codes, passkeys and single sign-on links. A password that was changed after the backup stays changed.
-- An account that was deactivated or deleted after the backup is deactivated after the restore. A deleted one also comes back without a password or any other way to sign in, and with its id in front of its email address if another account has that address now.
+- An account that was deactivated or deleted after the backup is deactivated after the restore. A deleted one also comes back without a password or any other way to sign in, and with a random id in front of its email address if another account has that address now.
 - An account keeps the lower of its two roles, and a publishing right that was withdrawn stays withdrawn.
 - The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore.
 
-If that would leave no active administrator who could sign in just before the restore, the administrator who started it stays one, and the server logs `backups.administrator_kept` with the `user_id`. If that person lost the role or every way to sign in while the restore waited, it is the oldest administrator who could still sign in. When you undo a restore by restoring the backup it took first, accounts that did not exist in between are deactivated and have no password; reactivate them under Users and send each a password reset.
+Before it finishes, a restore checks that one of the active administrators in the backup can still sign in. Only a password counts, together with an unused recovery code if the account uses two-step sign-in. An authenticator app, a passkey or a single sign-on link does not count, because each depends on the server's settings. If nobody passes the check:
+
+- The administrator who started the restore stays one.
+- If that person does not pass the check either, or lost the role while the restore waited, the oldest administrator from just before the restore who passes it stays one too.
+- If there is none and the person who started the restore lost the role, the oldest administrator with any way to sign in stays one.
+
+The server logs `backups.administrator_kept` with the `user_id` for each account that stays an administrator this way although the backup gives it a lower role or does not have it. Check under Users whether it should keep the role.
+
+When you undo a restore by restoring the backup it took first, accounts that did not exist in between are deactivated and have no password; reactivate them under Users and send each a password reset.
 
 When a server stops during a backup, that backup is marked failed. If its file was already stored, the file is complete and stays in `BACKUP_DIR` for `BACKUP_RETENTION`, like any other. The scratch database of a drill that was interrupted is dropped when a server starts or within an hour. Sill marks each scratch database with a comment when it creates it and drops only databases that carry its own mark. Unfinished dumps that a stopped server left in the temporary directory or in `BACKUP_DIR` are deleted once they are 6 hours old. If the server cannot finish an interrupted restore, the site stays in maintenance mode with writes stopped, and the server logs `backups.unfence_failed` with the restore's `run_id` on every attempt. That also holds when a newer restore ends in the meantime. Scheduled backups still run.
 
@@ -35,9 +43,9 @@ Use both in production:
 - **Self-hosted PostgreSQL:** archive WAL to storage off the database host with a tool made for it, such as pgBackRest or WAL-G. The compose file does not set this up: `archive_mode` is off. A `pg_dump` file can't serve as the base backup.
 - **Logical dumps:** keep taking them, and copy them off the database host. They restore into another server or PostgreSQL version, and Sill can drill them.
 
-Recover into a new database server rather than over the old one, stop the API, point `DATABASE_URL` at the recovered server and start the API again. Uploaded media are not in the WAL, so recover `MEDIA_DIR` or the bucket to the same moment.
+Recover into a new database server rather than over the old one. Stop the API first: an upload that it accepts during the recovery would be lost. Recover the database, and `MEDIA_DIR` or the bucket to the same moment, because uploaded media are not in the WAL. Then run the command below, point `DATABASE_URL` at the recovered server and start the API.
 
-The recovered database also holds the sessions, API tokens and share links of that moment, including any that ended since. If a backup was running at that moment, it still says so. Before you start the API on it, run this command from a checkout of Sill, with `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` set for the recovered server:
+The recovered database also holds the sessions, API tokens and share links of that moment, including any that ended since. If a backup was running at that moment, it still says so. Run this command from a checkout of Sill, with `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` set for the recovered server:
 
 ```sh
 psql -1 -v ON_ERROR_STOP=1 -f api/internal/backups/sign_out.sql \
