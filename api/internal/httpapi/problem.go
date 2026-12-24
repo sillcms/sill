@@ -129,6 +129,9 @@ func mapError(err error) errorMapping {
 		return errorMapping{status: fiber.StatusConflict, detail: err.Error(), code: "conflict"}
 	case errors.Is(err, auth.ErrInvalidToken):
 		return errorMapping{status: fiber.StatusUnauthorized, detail: "unauthorized", code: "unauthorized"}
+	case db.IsUnstorableText(err):
+		// Any text of the request can reach a query, so no route checks it first.
+		return errorMapping{status: fiber.StatusUnprocessableEntity, detail: "text in the request is not valid UTF-8 or has a NUL character", code: "validation"}
 	}
 	return mapping
 }
