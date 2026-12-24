@@ -117,14 +117,23 @@ func writeEntriesExport(ctx context.Context, store *content.Store, lang string, 
 type entriesImportOptions struct {
 	dryRun bool
 	file   string
+	bundle string
 }
 
 func parseEntriesImportArgs(args []string, stderr io.Writer) (entriesImportOptions, error) {
-	flags := newFlagSet("sill entries import", "usage: sill entries import [--dry-run] <file.jsonl>", stderr)
+	flags := newFlagSet("sill entries import", "usage: sill entries import [--dry-run] <file.jsonl>\n       sill entries import [--dry-run] --bundle <directory-or-zip>", stderr)
 	var opts entriesImportOptions
 	flags.BoolVar(&opts.dryRun, "dry-run", false, "validate without writing")
+	flags.StringVar(&opts.bundle, "bundle", "", "export bundle directory or zip")
 	if err := parseFlags(flags, args); err != nil {
 		return opts, err
+	}
+	if opts.bundle != "" {
+		if flags.NArg() != 0 {
+			flags.Usage()
+			return opts, errUsage
+		}
+		return opts, nil
 	}
 	if flags.NArg() != 1 {
 		flags.Usage()
@@ -138,6 +147,9 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 	opts, err := parseEntriesImportArgs(args, stderr)
 	if err != nil {
 		return err
+	}
+	if opts.bundle != "" {
+		return importBundleCommand(opts, stdout, stderr)
 	}
 	file, err := os.Open(opts.file)
 	if err != nil {
@@ -167,6 +179,16 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := reportImportWarnings(items, dropped, stderr); err != nil {
+		return err
+	}
+	if err := writef(stdout, "imported %d entries\n", len(items)); err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+	return nil
+}
+
+func reportImportWarnings(items []content.ImportEntry, dropped []string, stderr io.Writer) error {
 	// ImportEntries names a lost link after the entry: "post/en/a fields.speaker".
 	links := slices.DeleteFunc(slices.Clone(dropped), func(d string) bool { return !strings.Contains(d, " ") })
 	coverless := slices.DeleteFunc(dropped, func(d string) bool { return strings.Contains(d, " ") })
@@ -195,13 +217,22 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("write output: %w", err)
 		}
 	}
-	if err := writef(stdout, "imported %d entries\n", len(items)); err != nil {
-		return fmt.Errorf("write output: %w", err)
-	}
 	return nil
 }
 
 func importEntries(ctx context.Context, store *content.Store, input io.Reader, dryRun bool) ([]content.ImportEntry, []string, error) {
+	items, err := parseImportEntries(input)
+	if err != nil || dryRun {
+		return items, nil, err
+	}
+	dropped, err := store.ImportEntries(ctx, items)
+	if err != nil {
+		return nil, nil, err
+	}
+	return items, dropped, nil
+}
+
+func parseImportEntries(input io.Reader) ([]content.ImportEntry, error) {
 	reader := bufio.NewReader(input)
 	items := []content.ImportEntry{}
 	lines := map[uuid.UUID]int{}
@@ -219,9 +250,9 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			if err != nil {
 				// The first invalid line is the one to name.
 				if earlier := checkFile(items, itemLines); earlier != nil {
-					return items, nil, earlier
+					return items, earlier
 				}
-				return items, nil, fmt.Errorf("line %d: %w", lineNumber, err)
+				return items, fmt.Errorf("line %d: %w", lineNumber, err)
 			}
 			items = append(items, item)
 			itemLines = append(itemLines, lineNumber)
@@ -229,19 +260,12 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 		}
 		if errors.Is(readErr, io.EOF) {
 			if err := checkFile(items, itemLines); err != nil {
-				return items, nil, err
+				return items, err
 			}
-			if dryRun {
-				return items, nil, nil
-			}
-			dropped, err := store.ImportEntries(ctx, items)
-			if err != nil {
-				return nil, nil, err
-			}
-			return items, dropped, nil
+			return items, nil
 		}
 		if readErr != nil {
-			return items, nil, fmt.Errorf("read import: %w", readErr)
+			return items, fmt.Errorf("read import: %w", readErr)
 		}
 	}
 }

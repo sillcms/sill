@@ -62,7 +62,9 @@ func (w *PurgeWorker) Work(ctx context.Context, job *river.Job[PurgeDeletedArgs]
 	a := job.Args
 	// Every write stores under a fresh attempt key, even one that reuses the
 	// deleted row's id (attemptKey), so only a restored backup brings the key
-	// back. Its file is in use again and must stay.
+	// back. Its file is in use again and must stay. A bundle import stores
+	// files under the keys it names, and refuses one that this job still has to
+	// delete (ImportCandidatesTx).
 	var inUse bool
 	if err := w.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE storage_key = $1)`, a.Key).Scan(&inUse); err != nil {
 		return fmt.Errorf("look up media key: %w", err)

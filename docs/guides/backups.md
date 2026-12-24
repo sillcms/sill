@@ -119,6 +119,18 @@ The accounts are the ones in the dump. The script cannot know what changed after
 - **Passkeys, single sign-on links and two-step methods that were removed or replaced:** they work again. An administrator can turn off someone's two-step sign-in and send them a password reset; setting a new password removes all their passkeys and single sign-on links.
 - **Passwords that were changed:** the old ones work again. Send a password reset.
 
+## Move content with an export bundle
+
+A JSON export made with `include_media` is not a full backup: it holds entries and the media they reference, not users, settings, terms, menus or the rest of the database. It is useful for moving content to another Sill site. Download the export zip, or extract it into a directory, then run:
+
+```sh
+cd api
+go run ./cmd/sill entries import --dry-run --bundle /path/to/export.zip
+go run ./cmd/sill entries import --bundle /path/to/export.zip
+```
+
+The import verifies the bundle before writing, including every file's size and SHA-256 from `manifest.json`, and applies the normal upload checks to each media file. It accepts at most 10,000 files and 4 GiB, with `entries.jsonl` up to 256 MiB. A media file whose storage key is not one Sill would give it is refused. When a media ID or storage key in the bundle belongs to the same file already in the target library, the import uses the existing media item rather than duplicating it; a different file under the same media ID or storage key stops the import. When the media have alt text or captions, both sites need the same default language. Running the same import again writes nothing. When an import stops with an error, media files it already stored stay in storage, and entries and media items are added all together or not at all. After an error in the last step, such as a lost connection, they can already be there. In every case, run the import again: it adds what is missing. This does not replace database dumps and media storage backups, which the rest of this guide covers.
+
 ## Run the restore drill
 
 The drill proves that the dump can be restored, without touching the test database. It backs up `TEST_DATABASE_URL`, creates a scratch database on the same PostgreSQL server, restores into it, compares the table list, compares exact row counts for every table, compares the applied goose migration versions, and drops the scratch database. It restores with `scripts/restore.sh --exact`, which leaves the sessions and tokens in place so that the row counts match. It still starts the days of the trash again and marks a backup that the dump lists as running failed. Never start the API on a database restored with `--exact`.
