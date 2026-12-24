@@ -232,6 +232,9 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 		}
 	}
 	if roleRank(role) < roleRank(previous) {
+		if _, err := tx.Exec(ctx, `DELETE FROM oauth_authorization_codes WHERE user_id = $1`, id); err != nil {
+			return User{}, err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, id); err != nil {
 			return User{}, err
 		}
