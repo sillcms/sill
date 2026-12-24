@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ContentField, ContentType } from './content-model';
 import type { EntrySort, EntryStatus } from './entries';
 import { formatMonthDay } from './format';
 
@@ -59,7 +60,7 @@ export function clampPage(page: number, total: number, perPage: number): number 
   return Math.min(page, Math.max(1, Math.ceil(total / perPage)));
 }
 
-export type SortField = 'updated_at' | 'created_at' | 'title' | 'publish_date';
+export type SortField = 'updated_at' | 'created_at' | 'title' | 'publish_date' | `fields.${string}`;
 
 export const SORT_FIELDS: Array<{ value: SortField; label: string }> = [
   { value: 'updated_at', label: 'Updated' },
@@ -68,30 +69,56 @@ export const SORT_FIELDS: Array<{ value: SortField; label: string }> = [
   { value: 'publish_date', label: 'Publish date' },
 ];
 
+// SORT_FIELDS and the custom fields the content model marks sortable.
+export function sortFields(fields: readonly ContentField[]): typeof SORT_FIELDS {
+  return [...SORT_FIELDS, ...fields.filter((f) => f.sortable).map((f) => ({ value: `fields.${f.key}` as const, label: f.label }))];
+}
+
+const isFieldSort = (value: string): value is `fields.${string}` => value.startsWith('fields.');
+
+// The custom field that sort names, or undefined for a built-in sort.
+export function sortedField(sort: EntrySort | undefined): string | undefined {
+  const value = sort?.replace(/^-/, '') ?? '';
+  return isFieldSort(value) ? value.slice('fields.'.length) : undefined;
+}
+
 export function splitSort(sort: EntrySort | undefined): { field: SortField; descending: boolean } {
   const value = sort ?? '-updated_at';
-  const descending = value.startsWith('-');
-  const field = SORT_FIELDS.find((f) => f.value === value.replace(/^-/, ''))?.value ?? 'updated_at';
-  return { field, descending };
+  const name = value.replace(/^-/, '');
+  const field = isFieldSort(name) ? name : (SORT_FIELDS.find((f) => f.value === name)?.value ?? 'updated_at');
+  return { field, descending: value.startsWith('-') };
 }
 
 export function joinSort(field: SortField, descending: boolean): EntrySort {
-  switch (field) {
-    case 'updated_at':
-      return descending ? '-updated_at' : 'updated_at';
-    case 'created_at':
-      return descending ? '-created_at' : 'created_at';
-    case 'title':
-      return descending ? '-title' : 'title';
-    case 'publish_date':
-      return descending ? '-publish_date' : 'publish_date';
+  return descending ? `-${field}` : field;
+}
+
+// What the two directions of a sort are called, the descending one first.
+export function sortWords(field: SortField, kind: ContentField['kind'] | undefined): [string, string] {
+  switch (kind) {
+    case undefined:
+      return field === 'title' ? ['Z–A', 'A–Z'] : ['Newest', 'Oldest'];
+    case 'text':
+    case 'textarea':
+    case 'url':
+    case 'email':
+      return ['Z–A', 'A–Z'];
+    case 'date':
+    case 'datetime':
+      return ['Latest', 'Earliest'];
+    case 'number':
+      return ['Highest', 'Lowest'];
+    default:
+      return ['Descending', 'Ascending'];
   }
 }
 
+// The columns every list can show besides the name. A custom field is a column
+// too, by its key, which is never one of these.
 export const COLUMN_IDS = ['stage', 'author', 'note', 'by', 'updated', 'tags', 'categories', 'lang', 'published'] as const;
-export type ColumnId = (typeof COLUMN_IDS)[number];
+export type BuiltInColumn = (typeof COLUMN_IDS)[number];
 
-export const COLUMN_LABELS: Record<ColumnId, string> = {
+export const COLUMN_LABELS: Record<BuiltInColumn, string> = {
   stage: 'Stage',
   author: 'Author',
   note: 'Revision note',
@@ -103,29 +130,38 @@ export const COLUMN_LABELS: Record<ColumnId, string> = {
   published: 'Publish date',
 };
 
-const ColumnSchema = z.object({ id: z.enum(COLUMN_IDS), shown: z.boolean() });
+export const isBuiltIn = (id: string): id is BuiltInColumn => COLUMN_IDS.some((c) => c === id);
 
-export type Column = z.infer<typeof ColumnSchema>;
+export const Column = z.object({ id: z.string(), shown: z.boolean() });
+export type Column = z.infer<typeof Column>;
 
 export const DEFAULT_COLUMNS: Column[] = COLUMN_IDS.map((id) => ({
   id,
   shown: id === 'stage' || id === 'author' || id === 'note' || id === 'by' || id === 'updated',
 }));
 
+// The columns of one type's list before anyone chose: the ones the type
+// declares in its order, then every other column it could show, hidden. The
+// title is always the first column, so it is not one of them.
+export function defaultColumns(type: ContentType | undefined, fields: readonly ContentField[]): Column[] {
+  if (!type) return DEFAULT_COLUMNS;
+  const known = [...COLUMN_IDS, ...fields.map((f) => f.key)];
+  const declared = type.list_columns.filter((id) => known.includes(id));
+  return [...declared.map((id) => ({ id, shown: true })), ...known.filter((id) => !declared.includes(id)).map((id) => ({ id, shown: false }))];
+}
+
 // Saved column choices made whole: the saved order and visibility, minus
 // anything unknown or repeated, with every column the choice lacks added at
 // the end in its default state, so a column added later is never lost.
-export function completeColumns(saved: readonly { id: string; shown: boolean }[] | undefined): Column[] {
+export function completeColumns(saved: readonly Column[] | undefined, defaults: readonly Column[] = DEFAULT_COLUMNS): Column[] {
   const out: Column[] = [];
-  for (const c of saved ?? []) {
-    const parsed = ColumnSchema.safeParse(c);
-    if (parsed.success && !out.some((o) => o.id === parsed.data.id)) out.push(parsed.data);
+  for (const c of [...(saved ?? []), ...defaults]) {
+    if (defaults.some((d) => d.id === c.id) && !out.some((o) => o.id === c.id)) out.push(c);
   }
-  for (const c of DEFAULT_COLUMNS) if (!out.some((o) => o.id === c.id)) out.push(c);
   return out;
 }
 
-export function moveColumn(columns: readonly Column[], id: ColumnId, by: -1 | 1): Column[] {
+export function moveColumn(columns: readonly Column[], id: string, by: -1 | 1): Column[] {
   const from = columns.findIndex((c) => c.id === id);
   const to = from + by;
   const next = [...columns];
@@ -137,7 +173,7 @@ export function moveColumn(columns: readonly Column[], id: ColumnId, by: -1 | 1)
 }
 
 // Drops the column `id` where `target` is, for drag and drop.
-export function moveColumnTo(columns: readonly Column[], id: ColumnId, target: ColumnId): Column[] {
+export function moveColumnTo(columns: readonly Column[], id: string, target: string): Column[] {
   const from = columns.findIndex((c) => c.id === id);
   const to = columns.findIndex((c) => c.id === target);
   const moving = columns[from];
@@ -148,9 +184,9 @@ export function moveColumnTo(columns: readonly Column[], id: ColumnId, target: C
   return next;
 }
 
-// "48 entries", "1 entry".
-export function entryCount(total: number): string {
-  return `${total} ${total === 1 ? 'entry' : 'entries'}`;
+// "48 entries", or "1 event" in a list of one type.
+export function entryCount(total: number, type?: Pick<ContentType, 'singular' | 'plural'>): string {
+  return `${total} ${total === 1 ? (type?.singular ?? 'entry') : (type?.plural ?? 'entries')}`;
 }
 
 // A new entry gets a placeholder slug the editor renames; the suffix keeps

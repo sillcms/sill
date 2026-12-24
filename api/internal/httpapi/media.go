@@ -126,7 +126,11 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 				return media.ValidationError{Msg: "unused must be true or false", Field: "unused"}
 			}
 		}
-		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Kind: c.Query("type"), MissingAlt: missingAlt, Unused: unused, Sort: c.Query("sort"), Limit: limit, Offset: offset})
+		var mimes []string
+		if raw := c.Query("mime"); raw != "" {
+			mimes = strings.Split(raw, ",")
+		}
+		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Kind: c.Query("type"), MIME: mimes, MissingAlt: missingAlt, Unused: unused, Sort: c.Query("sort"), Limit: limit, Offset: offset})
 		if err != nil {
 			return err
 		}

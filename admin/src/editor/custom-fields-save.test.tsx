@@ -42,7 +42,7 @@ const event: Entry = {
   source_changed: false,
   excerpt: '',
 };
-const english: TranslationProgress = { lang: 'en', name: 'English', entry_exists: true, entry_id: 'e1', status: 'draft', translation_status: 'done', source_changed: false };
+const english: TranslationProgress = { type: 'event', lang: 'en', name: 'English', entry_exists: true, entry_id: 'e1', status: 'draft', translation_status: 'done', source_changed: false };
 const german: TranslationProgress = { ...english, lang: 'de', name: 'Deutsch', entry_id: 'e2' };
 
 type Sent = { title: string; fields?: NonNullable<Entry['fields']> };

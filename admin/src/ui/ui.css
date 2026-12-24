@@ -205,6 +205,13 @@
   --dot: var(--pub-dot);
 }
 
+.ui-stage-trash {
+  background: var(--fill);
+  border-color: var(--line3);
+  color: var(--sub);
+  --dot: var(--mut);
+}
+
 .ui-badge {
   display: inline-flex;
   align-items: center;

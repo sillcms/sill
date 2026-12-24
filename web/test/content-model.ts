@@ -54,7 +54,7 @@ export function modelWithEvent(fields: ContentField[] = []): ContentModel {
 }
 
 export function textField(key: string, label = key): ContentField {
-  return { key, kind: "text", label, required: false, translatable: true, searchable: false, unique: false, admin_only: false };
+  return { key, kind: "text", label, required: false, translatable: true, searchable: false, unique: false, admin_only: false, sortable: false };
 }
 
 // modelWithEvent plus talks, which have entries but no pages.

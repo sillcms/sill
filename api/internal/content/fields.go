@@ -135,18 +135,8 @@ func (e Entry) ForReader(u *auth.User) Entry {
 
 // MediaFieldIDs returns the media items e's custom fields name.
 func (s *Store) MediaFieldIDs(e Entry) []uuid.UUID {
-	t, _ := s.model.Type(e.Type)
-	values, err := model.ParseValues(e.fields)
-	if err != nil {
-		return nil
-	}
-	var ids []uuid.UUID
-	for _, f := range t.Fields {
-		if f.Kind == model.KindMedia {
-			ids = append(ids, f.IDs(values)...)
-		}
-	}
-	return ids
+	// A media field holds one id.
+	return s.fieldIDs(e, model.KindMedia, 1)
 }
 
 // ValidateFor is Validate plus the content model: the type is declared, the

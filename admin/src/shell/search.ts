@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../../web/src/lib/api/admin-schema';
 import { api } from '../api';
+import { type ContentModel, typeLabel } from '../content-model';
 import { type NavGroup, navHref } from '../nav';
 import { settingDestination, settingsSections } from '../settings-sections';
 
@@ -23,14 +24,14 @@ export function shellSearchQuery(q: string, lang: string | undefined) {
   });
 }
 
-export function searchItems(data: ShellSearch | undefined, groups: NavGroup[], query: string): SearchItem[] {
+export function searchItems(data: ShellSearch | undefined, groups: NavGroup[], query: string, model?: ContentModel): SearchItem[] {
   const navigation = groups.flatMap((group) => group.items);
   const sections = navigation.some((item) => item.to === '/settings')
     ? settingsSections.filter((section) => !navigation.some((item) => item.to === section.to)) : [];
   const term = query.trim().toLowerCase();
   return [
     ...(data?.entries.map((entry) => ({
-      id: `entry:${entry.id}`, label: entry.title || entry.slug, detail: `/${entry.type === 'page' ? 'pages' : 'posts'}/${entry.slug}`,
+      id: `entry:${entry.id}`, label: entry.title || entry.slug, detail: `${typeLabel(model, entry.type)} · /${entry.slug}`,
       href: `/entries/${encodeURIComponent(entry.id)}`, group: 'Entries', lang: entry.lang, status: entry.status,
     })) ?? []),
     ...(data?.media.map((file) => ({

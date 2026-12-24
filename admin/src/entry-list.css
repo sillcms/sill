@@ -218,6 +218,17 @@
   color: var(--sub);
 }
 
+/* One line per value, so a long one never makes its row taller. The whole text
+   stays in the page and in the title. */
+.el-field {
+  display: block;
+  max-width: 240px;
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .el-lang {
   color: var(--sub);
   font-family: var(--font-mono);
@@ -238,13 +249,6 @@
   align-items: center;
   gap: var(--sp-8);
   white-space: nowrap;
-}
-
-.ui-stage-trash {
-  background: var(--fill);
-  border-color: var(--line3);
-  color: var(--sub);
-  --dot: var(--mut);
 }
 
 .el-compact .ui-tbl td {
@@ -518,6 +522,21 @@
 
 .el-card-top .el-title {
   min-width: 0;
+}
+
+.el-card-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-12);
+  color: var(--sub);
+  font-size: var(--text-xs);
+}
+
+.el-card-fields > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .el-card-time {

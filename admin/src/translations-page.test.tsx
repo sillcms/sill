@@ -1,13 +1,15 @@
 /// <reference types="bun" />
-import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import { capabilitiesFor, editsOwnPublished, profileFor } from './test-capabilities';
 import './test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sessionQuery } from './api';
+import { contentModelQuery } from './content-model';
 import { Route as TranslationsRoute } from './routes/_app/translations/index';
+import { EVENT_MODEL } from './test-content-model';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -63,6 +65,54 @@ test('an author sees the translations notice without a request the API would ref
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(host.textContent).toContain('The translation overview is for editors and administrators.');
     expect(requested.filter((url) => url.includes('/translations/summary'))).toEqual([]);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
+test('the overview names each group by its type and filters by every type the code declares', async () => {
+  const requested: URL[] = [];
+  const group = (type: string) => ({
+    translation_group: type,
+    type,
+    languages: [{ lang: 'en', name: 'English', entry_exists: true, entry_id: `${type}1`, title: type, type, status: 'draft' }],
+  });
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      requested.push(url);
+      if (url.pathname.endsWith('/translations/summary')) {
+        return Response.json({ data: [{ lang: 'en', done: 0, total: 3, not_started: 0, source_changed: 0, in_progress: 0, needs_review: 0 }] });
+      }
+      return Response.json({ data: [group('post'), group('event'), group('person')] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(sessionQuery.queryKey, profileFor('administrator'));
+  client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
+  const { component, validateSearch } = TranslationsRoute.options;
+  if (!component) throw new Error('the translations route has no component');
+  const root = createRootRoute();
+  const page = createRoute({ getParentRoute: () => root, id: '/_app', component: Outlet });
+  const overview = createRoute({ getParentRoute: () => page, path: '/translations/', validateSearch, component });
+  const router = createRouter({ routeTree: root.addChildren([page.addChildren([overview])]), history: createMemoryHistory({ initialEntries: ['/translations?type=event'] }) });
+  await router.load();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  try {
+    await act(async () => {
+      mounted.render(
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect([...host.querySelectorAll('.tl-entry-meta')].map((el) => el.textContent)).toEqual(['Post', 'Event', 'Person']);
+    expect(requested.find((url) => url.pathname.endsWith('/translations'))?.searchParams.get('type')).toBe('event');
+    expect(host.querySelector('[aria-label="Translation filters"]')?.textContent).toContain('Events');
   } finally {
     await act(async () => mounted.unmount());
   }

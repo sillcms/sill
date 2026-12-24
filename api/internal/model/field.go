@@ -41,6 +41,7 @@ type FieldDef struct {
 	Searchable   bool   `json:"searchable"`
 	Unique       bool   `json:"unique"`
 	AdminOnly    bool   `json:"admin_only"`
+	Sortable     bool   `json:"sortable"`
 	// Was holds the keys the field had before, latest first.
 	Was []string `json:"was,omitempty"`
 	// Default is a string, float64, bool or []string, depending on the kind.
@@ -144,6 +145,10 @@ func (f *TextField) MaxLength(n int) *TextField { f.def.MaxLength = &n; return f
 // and $ to match the whole value.
 func (f *TextField) Pattern(expr string) *TextField { f.def.Pattern = expr; return f }
 
+// Sortable lets the entry list sort by the field. A select sorts in the order
+// of its options. The kinds that hold a list, a file or a link do not take it.
+func (f *TextField) Sortable() *TextField { f.def.Sortable = true; return f }
+
 // NumberField is a number field.
 type NumberField struct{ base[NumberField] }
 
@@ -162,6 +167,8 @@ func (f *NumberField) Min(n float64) *NumberField { f.def.Min = &n; return f }
 // Max is the largest value allowed.
 func (f *NumberField) Max(n float64) *NumberField { f.def.Max = &n; return f }
 
+func (f *NumberField) Sortable() *NumberField { f.def.Sortable = true; return f }
+
 // BooleanField is a yes or no field.
 type BooleanField struct{ base[BooleanField] }
 
@@ -172,6 +179,8 @@ func Boolean(key string) *BooleanField {
 }
 
 func (f *BooleanField) Default(value bool) *BooleanField { f.def.Default = value; return f }
+
+func (f *BooleanField) Sortable() *BooleanField { f.def.Sortable = true; return f }
 
 // DateField is a date or datetime field.
 type DateField struct{ base[DateField] }
@@ -193,6 +202,8 @@ func DateTime(key string) *DateField {
 // Default is written in the field's own form, such as "2027-01-31" for a date.
 func (f *DateField) Default(value string) *DateField { f.def.Default = value; return f }
 
+func (f *DateField) Sortable() *DateField { f.def.Sortable = true; return f }
+
 // SelectField is a field with one value from a list.
 type SelectField struct{ base[SelectField] }
 
@@ -205,6 +216,8 @@ func Select(key string, options ...Option) *SelectField {
 
 // Default is the value, not the label, of one of the options.
 func (f *SelectField) Default(value string) *SelectField { f.def.Default = value; return f }
+
+func (f *SelectField) Sortable() *SelectField { f.def.Sortable = true; return f }
 
 // MultiselectField is a field with any number of values from a list.
 type MultiselectField struct{ base[MultiselectField] }

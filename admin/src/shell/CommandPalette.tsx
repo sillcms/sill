@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import { ArrowDown, ArrowRight, ArrowUp, CornerDownLeft, FileText, Image, Maximize2, Search, Settings, X } from 'lucide-react';
 import { Fragment, useEffect, useState } from 'react';
+import { contentModelQuery } from '../content-model';
 import type { NavGroup } from '../nav';
 import { Badge, Kbd, StageBadge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
@@ -82,8 +83,9 @@ function PaletteResults({ groups, lang, onChoose, onCommand }: { groups: NavGrou
     return () => clearTimeout(timer);
   }, [term]);
   const query = useQuery({ ...shellSearchQuery(settled, lang), enabled: settled !== '' && term === settled && lang !== undefined });
+  const { data: model } = useQuery(contentModelQuery);
   const waiting = term !== settled || (term !== '' && (lang === undefined || query.isPending));
-  const results = searchItems(term === settled && term !== '' ? query.data : undefined, groups, term);
+  const results = searchItems(term === settled && term !== '' ? query.data : undefined, groups, term, model);
   const commands = useShellCommands().filter((command) => command.label.toLowerCase().includes(term.toLowerCase()));
   const items: PaletteItem[] = [
     ...commands.map((command) => ({ id: `command:${command.id}`, label: command.label, detail: command.detail, group: 'Commands' as const, command })),

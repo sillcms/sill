@@ -4,8 +4,8 @@ import { ArrowRight, FileText, Plus, TriangleAlert } from 'lucide-react';
 import { z } from 'zod';
 import { ApiError, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
-import { contentModelQuery } from '../../../content-model';
-import { entryKeys, entryQuery } from '../../../entries';
+import { contentModelQuery, typeLabel } from '../../../content-model';
+import { entryKeys, entryQuery, EntryTypeKey } from '../../../entries';
 import { invalidateEntryWrites } from '../../../nav';
 import {
   createTranslation,
@@ -30,7 +30,7 @@ import '../../../translations.css';
 
 const TranslationSearch = z.object({
   page: z.number().int().positive().default(1).catch(1),
-  type: z.enum(['page', 'post']).optional().catch(undefined),
+  type: EntryTypeKey.optional().catch(undefined),
   missing: z.string().trim().min(1).optional().catch(undefined),
   source_changed: z.boolean().optional().catch(undefined),
 });
@@ -82,6 +82,10 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
   const overview = useQuery({ ...translationOverviewQuery(search), placeholderData: keepPreviousData });
+  const { data: model } = useQuery(contentModelQuery);
+  const types = (model?.types ?? []).map((type) => ({ value: type.key, label: type.label }));
+  const unlisted = search.type && !types.some((type) => type.value === search.type) ? [{ value: search.type, label: typeLabel(model, search.type) }] : [];
+  const typeOptions = [{ value: 'all', label: 'All content types' }, ...types, ...unlisted];
   const rows = overview.data ?? [];
   const defaultLanguage = summary[0]?.lang;
   const names = new Map(rows[0]?.languages.map((language) => [language.lang, language.name]));
@@ -139,8 +143,8 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
         </div>
       ) : <EmptyState title="Add another language to start translating">An administrator can enable additional languages in Settings.</EmptyState>}
       <div className="tl-filters" aria-label="Translation filters">
-        <Select label="Content type" value={search.type ?? 'all'} onValueChange={(type) => update({ type: type === 'page' || type === 'post' ? type : undefined })}
-          options={[{ value: 'all', label: 'All content types' }, { value: 'page', label: 'Pages' }, { value: 'post', label: 'Posts' }]} />
+        <Select label="Content type" value={search.type ?? 'all'} onValueChange={(type) => update({ type: type === 'all' ? undefined : type })}
+          options={typeOptions} />
         <Select label="Missing in" value={search.missing ?? 'all'} onValueChange={(missing) => update({ missing: missing === 'all' ? undefined : missing })}
           options={[{ value: 'all', label: 'Any language' }, ...summary.map((language) => ({ value: language.lang, label: name(language.lang) }))]} />
         <Select label="Source changes" value={search.source_changed === undefined ? 'all' : String(search.source_changed)}
@@ -168,7 +172,7 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
                 return <tr key={group.translation_group}>
                   <th scope="row" className="tl-entry">
                     {source?.entry_id ? <Link to="/entries/$id" params={{ id: source.entry_id }}><FileText size={16} aria-hidden /><bdi>{source.title || 'Untitled'}</bdi></Link> : <span>Entry unavailable</span>}
-                    <span className="tl-entry-meta">{group.type === 'page' ? 'Page' : 'Post'}{source && source.lang !== defaultLanguage && ` · Original in ${source.lang.toUpperCase()}`}</span>
+                    <span className="tl-entry-meta">{typeLabel(model, group.type)}{source && source.lang !== defaultLanguage && ` · Original in ${source.lang.toUpperCase()}`}</span>
                   </th>
                   {summary.map((language) => {
                     const translation = group.languages.find((item) => item.lang === language.lang);

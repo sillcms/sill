@@ -6,10 +6,12 @@ import { MenuRowContent } from './Menu';
 
 export type ComboItem = { value: string; label: string; meta?: ReactNode };
 
-type Row = ComboItem | CreateRow;
+type MoreRow = { more: string };
+type Row = ComboItem | CreateRow | MoreRow;
 
-const rowLabel = (row: Row) => (isCreateRow(row) ? row.create : row.label);
-const rowKey = (row: Row) => (isCreateRow(row) ? `create:${row.create}` : row.value);
+const isMoreRow = (row: Row): row is MoreRow => 'more' in row;
+const rowLabel = (row: Row) => (isMoreRow(row) ? row.more : isCreateRow(row) ? row.create : row.label);
+const rowKey = (row: Row) => (isMoreRow(row) ? 'more:' : isCreateRow(row) ? `create:${row.create}` : row.value);
 
 // Multi-select with chips. When the typed text names no existing item, a last
 // row offers to create it; `onCreate` gets the text and decides what to add.
@@ -25,6 +27,9 @@ export function Combobox({
   disabled = false,
   hideLabel = false,
   closeOnPick = false,
+  hideChips = false,
+  onSearch,
+  more,
 }: {
   label: string;
   items: ComboItem[];
@@ -39,11 +44,22 @@ export function Combobox({
   hideLabel?: boolean;
   // For a field that takes one value, where a pick is the end of the choice.
   closeOnPick?: boolean;
+  // For a field that lists the chosen items itself.
+  hideChips?: boolean;
+  // For items the server searches: it gets what is typed, and `items` holds the
+  // matches, shown as they are. A value outside them is not in onValueChange.
+  onSearch?: (query: string) => void;
+  // For a list that does not hold every match: a last row that asks for the next ones.
+  more?: { label: string; meta: string; onPick: () => void } | undefined;
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
-  const rows: Row[] = onCreate ? withCreateRow(items, query, (item) => item.label) : items;
+  const search = (next: string) => {
+    setQuery(next);
+    onSearch?.(next);
+  };
+  const rows: Row[] = onCreate ? withCreateRow(items, query, (item) => item.label) : more ? [...items, { more: more.label }] : items;
   const selected = value.flatMap((one) => {
     const item = items.find((choice) => choice.value === one);
     return item ? [item] : [];
@@ -57,15 +73,28 @@ export function Combobox({
       onOpenChange={setOpen}
       disabled={disabled}
       value={selected}
-      onValueChange={(next) => {
+      onValueChange={(next, details) => {
+        // Base UI empties the field when Escape is pressed with the list closed.
+        // The key goes on to close the dialog around it instead.
+        if (details.reason === 'escape-key') {
+          details.allowPropagation();
+          return;
+        }
+        if (next.some(isMoreRow)) {
+          // Base UI closes a searched list and empties the field after a pick.
+          details.cancel();
+          more?.onPick();
+          return;
+        }
         const created = next.find(isCreateRow);
         if (created && onCreate) onCreate(created.create);
-        else onValueChange(next.flatMap((row) => (isCreateRow(row) ? [] : [row.value])));
-        setQuery('');
+        else onValueChange(next.flatMap((row) => (isCreateRow(row) || isMoreRow(row) ? [] : [row.value])));
+        search('');
         if (closeOnPick) setOpen(false);
       }}
       inputValue={query}
-      onInputValueChange={setQuery}
+      onInputValueChange={search}
+      {...(onSearch && { filter: null })}
       itemToStringLabel={rowLabel}
       itemToStringValue={rowKey}
       isItemEqualToValue={(a, b) => rowKey(a) === rowKey(b)}
@@ -75,26 +104,28 @@ export function Combobox({
           {label}
         </label>
         <BaseCombobox.InputGroup className="ui-inp ui-cbx">
-          <BaseCombobox.Chips className="ui-cbx-chips">
-            <BaseCombobox.Value>
-              {(chosen: Row[]) =>
-                chosen.map((row) => (
-                  <BaseCombobox.Chip key={rowKey(row)} className="ui-chip" aria-label={rowLabel(row)}>
-                    {rowLabel(row)}
-                    {!disabled && (
-                      <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
-                        <X size={12} className="ui-icon" aria-hidden />
-                      </BaseCombobox.ChipRemove>
-                    )}
-                  </BaseCombobox.Chip>
-                ))
-              }
-            </BaseCombobox.Value>
-          </BaseCombobox.Chips>
+          {!hideChips && (
+            <BaseCombobox.Chips className="ui-cbx-chips">
+              <BaseCombobox.Value>
+                {(chosen: Row[]) =>
+                  chosen.map((row) => (
+                    <BaseCombobox.Chip key={rowKey(row)} className="ui-chip" aria-label={rowLabel(row)}>
+                      {rowLabel(row)}
+                      {!disabled && (
+                        <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
+                          <X size={12} className="ui-icon" aria-hidden />
+                        </BaseCombobox.ChipRemove>
+                      )}
+                    </BaseCombobox.Chip>
+                  ))
+                }
+              </BaseCombobox.Value>
+            </BaseCombobox.Chips>
+          )}
           <BaseCombobox.Input
             id={id}
             className="ui-cbx-input"
-            {...(placeholder !== undefined && selected.length === 0 && { placeholder })}
+            {...(placeholder !== undefined && (hideChips || selected.length === 0) && { placeholder })}
           />
         </BaseCombobox.InputGroup>
       </div>
@@ -104,7 +135,11 @@ export function Combobox({
             <BaseCombobox.Empty className="ui-empty-row">{emptyText}</BaseCombobox.Empty>
             <BaseCombobox.List>
               {(row: Row) =>
-                isCreateRow(row) ? (
+                isMoreRow(row) ? (
+                  <BaseCombobox.Item key={rowKey(row)} value={row} className="ui-mi ui-mi-create">
+                    <MenuRowContent meta={more?.meta}>{row.more}</MenuRowContent>
+                  </BaseCombobox.Item>
+                ) : isCreateRow(row) ? (
                   <BaseCombobox.Item key={rowKey(row)} value={row} className="ui-mi ui-mi-create">
                     <MenuRowContent lead={<Plus size={16} className="ui-icon" />}>
                       Create {createNoun} “{row.create}”

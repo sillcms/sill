@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { errorText, type Profile, sessionQuery } from '../../../api';
 import { type BulkRefusal, bulkRefusalText } from '../../../bulk';
 import { can } from '../../../capabilities';
-import { contentModelQuery, contentType, visibleFields } from '../../../content-model';
+import { type ContentField, type ContentType, contentModelQuery, contentType, visibleFields } from '../../../content-model';
+import { scheduleTimeZone } from '../../../calendar';
 import { useCreatedEntry } from '../../../editor/created-entry';
 import { defaultFieldValues, missingFields, newFields } from '../../../editor/custom-fields';
 import { canPickTags, canPublish, reviewBadge } from '../../../editor/view';
@@ -18,37 +19,41 @@ import {
   type Entry,
   entryKeys,
   entryListQuery,
+  EntrySort,
   EntryTypeKey,
   type EntryPage,
   type EntryStatus,
   PAGE_SIZES,
   type PageSize,
   setStatus,
-  SORTS,
   STATUSES,
 } from '../../../entries';
 import {
+  type BuiltInColumn,
   clampPage,
-  COLUMN_IDS,
+  Column,
   COLUMN_LABELS,
-  type Column,
   completeColumns,
-  type ColumnId,
+  defaultColumns,
   entersTrash,
   entryCount,
   entryLanguages,
+  isBuiltIn,
   joinSort,
   moveColumn,
   moveColumnTo,
   purgeLabel,
   relativeTime,
-  SORT_FIELDS,
   type SortField,
+  sortedField,
+  sortFields,
+  sortWords,
   splitSort,
   STAGES,
   TRASH_NOTICE,
   untitledSlug,
 } from '../../../entry-list';
+import { fieldText, type FieldTextContext } from '../../../entry-field-text';
 import { EntryViewsMenu } from '../../../entry-views-menu';
 import {
   type ColumnScope,
@@ -65,7 +70,7 @@ import {
 } from '../../../entry-views';
 import { formatDateTime } from '../../../format';
 import { PageAction, useContentLanguage } from '../../../shell/Shell';
-import { invalidateEntryWrites } from '../../../nav';
+import { invalidateEntryWrites, siteQuery } from '../../../nav';
 import { type AdminTerm, everyTermQuery, selectionLanguage } from '../../../terms';
 import { showToast } from '../../../toast';
 import { QuickEditDrawer } from '../../../QuickEdit';
@@ -91,7 +96,7 @@ const EntrySearch = z.object({
   tag: z.uuid().optional().catch(undefined),
   category: z.uuid().optional().catch(undefined),
   q: z.string().min(1).optional().catch(undefined),
-  sort: z.enum(SORTS).optional().catch(undefined),
+  sort: EntrySort.optional().catch(undefined),
   view: z.uuid().optional().catch(undefined),
   // The filters were changed after the view opened, so the address carries them all.
   modified: z.literal(true).optional().catch(undefined),
@@ -135,6 +140,16 @@ function parsePerPage(raw: string | null): PageSize {
   return PAGE_SIZES.find((n) => String(n) === raw) ?? 50;
 }
 
+// Columns chosen on declared types' lists, by type. The API stores choices for
+// posts, pages and all entries only, so these stay in the browser.
+function parseTypeColumns(raw: string | null): Record<string, Column[]> {
+  try {
+    return z.record(z.string(), z.array(Column)).catch({}).parse(JSON.parse(raw ?? '{}'));
+  } catch {
+    return {};
+  }
+}
+
 function EntriesPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -143,11 +158,25 @@ function EntriesPage() {
   const contentLanguage = useContentLanguage();
   const views = useQuery(entryViewsQuery);
   const activeView = views.data?.views.find((v) => v.id === search.view);
-  // A view in the address supplies the filters until the person changes one.
-  const filters = effectiveFilters(search, activeView);
+  const session = useQuery(sessionQuery);
+  const model = useQuery(contentModelQuery);
+  const saved = effectiveFilters(search, activeView);
+  const type = contentType(model.data, saved.type);
+  const fields = visibleFields(type, session.data);
+  // A view in the address supplies the filters until the person changes one. A
+  // sort by a field the type does not sort by, as in an old address, is dropped.
+  const customSort = sortedField(saved.sort);
+  const noSuchSort = customSort !== undefined && !fields.some((f) => f.key === customSort && f.sortable);
+  const filters = noSuchSort ? { ...saved, sort: undefined } : saved;
+  // Until the model and the account are here, a sort they offer looks like one they do not.
+  const dropSort = noSuchSort && search.sort !== undefined && model.data !== undefined && session.data !== undefined;
+  useEffect(() => {
+    if (dropSort) void navigate({ search: (prev) => ({ ...prev, sort: undefined }), replace: true });
+  }, [dropSort, navigate]);
   const languages = entryLanguages(contentLanguage, filters.lang);
   const scope = columnScope(filters.type);
-  const savedColumns = useQuery(entryColumnsQuery(scope));
+  const savedColumns = useQuery({ ...entryColumnsQuery(scope ?? 'all'), enabled: scope !== undefined });
+  const [typeColumns, setTypeColumns] = useStored('sill.entries.columns', parseTypeColumns);
   const [perPage, setPerPage] = useStored('sill.entries.perPage', parsePerPage);
   const [compact, setCompact] = useStored('sill.entries.compact', (raw) => raw === 'true');
   // Columns edited where they cannot be kept: in a view that saved columns, or
@@ -155,10 +184,12 @@ function EntriesPage() {
   const [local, setLocal] = useState<{ key: string; columns: Column[] }>();
   // The key holds the view's saved columns, so a view saved again elsewhere
   // shows its new columns rather than an older edit.
-  const localKey = activeView?.config.columns ? `view:${activeView.id}:${JSON.stringify(activeView.config.columns)}` : `type:${scope}`;
+  const localKey = activeView?.config.columns ? `view:${activeView.id}:${JSON.stringify(activeView.config.columns)}` : `type:${filters.type ?? 'all'}`;
   const canSave = views.data?.canSave ?? false;
+  const chosenColumns = scope ? savedColumns.data : new Map(Object.entries(typeColumns)).get(filters.type ?? '');
   const columns = completeColumns(
-    (local?.key === localKey ? local.columns : undefined) ?? activeView?.config.columns ?? savedColumns.data ?? undefined,
+    (local?.key === localKey ? local.columns : undefined) ?? activeView?.config.columns ?? chosenColumns ?? undefined,
+    defaultColumns(type, fields),
   );
   // Column saves run one at a time, and each sends the newest choice for its
   // scope when it starts, so a slow earlier save can never land last. The
@@ -181,8 +212,12 @@ function EntriesPage() {
     },
   });
   function changeColumns(next: Column[]) {
-    if (activeView?.config.columns || !canSave) {
+    if (activeView?.config.columns || (scope && !canSave)) {
       setLocal({ key: localKey, columns: next });
+      return;
+    }
+    if (!scope) {
+      if (filters.type) setTypeColumns({ ...typeColumns, [filters.type]: next });
       return;
     }
     pendingColumns.current.set(scope, next);
@@ -191,12 +226,17 @@ function EntriesPage() {
     saveColumns.mutate(scope);
   }
   const waitingForView = Boolean(search.view) && views.isPending;
+  // Only the model knows whether a custom sort is one the type takes, and which columns a declared type has.
+  const waitingForSort = model.isPending && customSort !== undefined;
+  const waitingForColumns = model.isPending && scope === undefined;
   const list = useQuery({
     ...entryListQuery({ ...filters, page: search.page, lang: languages.list, perPage }),
-    placeholderData: keepPreviousData,
-    enabled: languages.list !== undefined && !waitingForView,
+    // The rows before stay while the next ones load, but not under another
+    // type's name and columns, and "none found" is no answer to the next question.
+    placeholderData: (before, query) => (before?.data.length && query?.queryKey[2].type === filters.type ? before : undefined),
+    enabled: languages.list !== undefined && !waitingForView && !waitingForSort,
   });
-  const page = list.data;
+  const page = waitingForSort || waitingForColumns ? undefined : list.data;
   const rows = page?.data ?? [];
   const [picked, setSelected] = useState<string[]>([]);
   // A refetch can drop a picked entry from the list. Only rows on screen count
@@ -205,7 +245,7 @@ function EntriesPage() {
   const selected = pickedRows.map((e) => e.id);
   // Forget the others, or an entry that comes back would be selected unasked.
   if (!list.isPlaceholderData && selected.length < picked.length) setSelected(selected);
-  const session = useQuery(sessionQuery);
+  const site = useQuery(siteQuery);
   const canTag = session.data ? canPickTags(session.data) : false;
   const canReassign = session.data ? can(session.data, 'entries:edit_any') : false;
   // In a mixed selection the API refuses the other entries one by one.
@@ -343,12 +383,19 @@ function EntriesPage() {
     }
   }
 
-  const { data: model } = useQuery(contentModelQuery);
-  const title = contentType(model, filters.type)?.label ?? (filters.type === 'page' ? 'Pages' : filters.type === 'post' ? 'Posts' : 'Entries');
+  const title = type?.label ?? (filters.type === 'page' ? 'Pages' : filters.type === 'post' ? 'Posts' : 'Entries');
   const filtered = Boolean(filters.status || filters.author || filters.tag || filters.category || filters.q);
   const currentView: ViewConfig = { ...filters, columns };
   const shown = columns.filter((c) => c.shown);
-  const empty = <Empty filtered={filtered} onClear={() => setFilter(NO_FILTERS)} />;
+  const empty = <Empty type={type} canCreate={can(session.data, 'entries:create')} filtered={filtered} onClear={() => setFilter(NO_FILTERS)} />;
+  const fieldOf = new Map(fields.map((f) => [f.key, f]));
+  const labelOf = (id: string) => (isBuiltIn(id) ? COLUMN_LABELS[id] : (fieldOf.get(id)?.label ?? id));
+  const context: FieldTextContext = {
+    links: page?.links,
+    files: page?.files,
+    readsMedia: can(session.data, 'media:upload'),
+    timeZone: scheduleTimeZone(site.data?.timezone, session.data?.time_zone),
+  };
   const allOnPage = rows.length > 0 && rows.every((e) => selected.includes(e.id));
   const someOnPage = rows.some((e) => selected.includes(e.id));
 
@@ -357,7 +404,7 @@ function EntriesPage() {
       <NewEntryAction type={waitingForView ? undefined : (filters.type ?? 'post')} lang={languages.create} editing={quickEdit !== undefined} />
       <div className="el-ph">
         <h1 id="el-title">{title}</h1>
-        <p className="ui-num">{page ? entryCount(page.total) : ' '}</p>
+        <p className="ui-num">{page ? entryCount(page.total, type) : ' '}</p>
       </div>
 
       <div className="el-bar">
@@ -375,20 +422,14 @@ function EntriesPage() {
           <TagFilter page={page} value={filters.tag} onChange={(tag) => setFilter({ tag })} />
         </div>
         <span className="el-grow" />
-        {/* The API stores views for posts, pages and all entries only. */}
-        {(!filters.type || filters.type === scope) && (
-          <EntryViewsMenu
-            activeId={search.view}
-            modified={Boolean(search.modified)}
-            current={currentView}
-            onOpen={openView}
-          />
-        )}
+        <EntryViewsMenu activeId={search.view} modified={Boolean(search.modified)} current={currentView} onOpen={openView} />
         {!phone && (
           <ViewMenu
             sort={filters.sort}
             onSort={(sort) => setFilter({ sort })}
             columns={columns}
+            fields={fields}
+            labelOf={labelOf}
             onColumns={changeColumns}
             perPage={perPage}
             onPerPage={(n) => {
@@ -438,6 +479,8 @@ function EntriesPage() {
           stale={list.isPlaceholderData}
           now={now}
           empty={empty}
+          fields={shown.flatMap((c) => fieldOf.get(c.id) ?? [])}
+          context={context}
           profile={session.data}
           busy={statusChange.isPending || duplicate.isPending}
           onStatus={(entry, status) => statusChange.mutate({ id: entry.id, status })}
@@ -462,21 +505,16 @@ function EntriesPage() {
                 <SortableHeader field="title" sort={filters.sort} onSort={(sort) => setFilter({ sort })}>
                   Name
                 </SortableHeader>
-                {shown.map((c) =>
-                  c.id === 'updated' || c.id === 'published' ? (
-                    <SortableHeader
-                      key={c.id}
-                      field={c.id === 'updated' ? 'updated_at' : 'publish_date'}
-                      sort={filters.sort}
-                      onSort={(sort) => setFilter({ sort })}
-                      end
-                    >
-                      {COLUMN_LABELS[c.id]}
+                {shown.map((c) => {
+                  const field = columnSort(c.id, fieldOf);
+                  return field ? (
+                    <SortableHeader key={c.id} field={field} sort={filters.sort} onSort={(sort) => setFilter({ sort })} end={isBuiltIn(c.id)}>
+                      {labelOf(c.id)}
                     </SortableHeader>
                   ) : (
-                    <th key={c.id}>{COLUMN_LABELS[c.id]}</th>
-                  ),
-                )}
+                    <th key={c.id}>{labelOf(c.id)}</th>
+                  );
+                })}
                 <th className="el-act">
                   <span className="ui-sr">Actions</span>
                 </th>
@@ -519,9 +557,14 @@ function EntriesPage() {
                       <span className="el-slug">/{entry.slug}</span>
                     </Link>
                   </td>
-                  {shown.map((c) => (
-                    <Cell key={c.id} column={c.id} entry={entry} now={now} />
-                  ))}
+                  {shown.map((c) => {
+                    const field = fieldOf.get(c.id);
+                    return field ? (
+                      <FieldCell key={c.id} text={fieldText(field, entry.fields?.[field.key], context)} />
+                    ) : (
+                      isBuiltIn(c.id) && <Cell key={c.id} column={c.id} entry={entry} now={now} />
+                    );
+                  })}
                   <td className="el-act">
                     <RowMenu
                       entry={entry}
@@ -630,7 +673,7 @@ function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disa
 function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (person: Person) => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const people = useQuery({ ...peopleQuery(q.trim()), enabled: open, placeholderData: keepPreviousData });
+  const people = useQuery({ ...peopleQuery(q.trim()), enabled: open });
   const options = people.data ?? [];
 
   return (
@@ -881,6 +924,8 @@ function ViewMenu({
   sort,
   onSort,
   columns,
+  fields,
+  labelOf,
   onColumns,
   perPage,
   onPerPage,
@@ -890,6 +935,8 @@ function ViewMenu({
   sort: Search['sort'];
   onSort: (sort: Search['sort']) => void;
   columns: Column[];
+  fields: readonly ContentField[];
+  labelOf: (id: string) => string;
   onColumns: (columns: Column[]) => void;
   perPage: PageSize;
   onPerPage: (perPage: PageSize) => void;
@@ -897,7 +944,8 @@ function ViewMenu({
   onCompact: (compact: boolean) => void;
 }) {
   const { field, descending } = splitSort(sort);
-  const words = field === 'title' ? ['Z–A', 'A–Z'] : ['Newest', 'Oldest'];
+  const sorts = sortFields(fields);
+  const words = sortWords(field, fields.find((f) => f.key === sortedField(sort))?.kind);
   return (
     <Popover
       label="View options"
@@ -913,10 +961,10 @@ function ViewMenu({
       <div className="el-view-sort">
         <Select
           label="Sort by"
-          options={SORT_FIELDS}
+          options={sorts}
           value={field}
           onValueChange={(next) => {
-            const f = SORT_FIELDS.find((s) => s.value === next)?.value;
+            const f = sorts.find((s) => s.value === next)?.value;
             if (f) onSort(joinSort(f, descending));
           }}
         />
@@ -947,17 +995,16 @@ function ViewMenu({
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              const from = COLUMN_IDS.find((id) => id === e.dataTransfer.getData('text/plain'));
-              if (from) onColumns(moveColumnTo(columns, from, c.id));
+              onColumns(moveColumnTo(columns, e.dataTransfer.getData('text/plain'), c.id));
             }}
           >
             <GripVertical size={14} className="ui-icon" aria-hidden />
-            <span className="el-grow">{COLUMN_LABELS[c.id]}</span>
+            <span className="el-grow">{labelOf(c.id)}</span>
             <Switch checked={c.shown} onCheckedChange={(on) => onColumns(columns.map((x) => (x.id === c.id ? { ...x, shown: on } : x)))}>
-              <span className="ui-sr">Show {COLUMN_LABELS[c.id]}</span>
+              <span className="ui-sr">Show {labelOf(c.id)}</span>
             </Switch>
             <ColumnMover
-              id={c.id}
+              name={labelOf(c.id)}
               first={i === 0}
               last={i === columns.length - 1}
               onMove={(by) => onColumns(moveColumn(columns, c.id, by))}
@@ -986,8 +1033,7 @@ function ViewMenu({
   );
 }
 
-function ColumnMover({ id, first, last, onMove }: { id: ColumnId; first: boolean; last: boolean; onMove: (by: -1 | 1) => void }) {
-  const name = COLUMN_LABELS[id];
+function ColumnMover({ name, first, last, onMove }: { name: string; first: boolean; last: boolean; onMove: (by: -1 | 1) => void }) {
   return (
     <span className="el-move">
       <IconButton label={`Move ${name} up`} disabled={first} onClick={() => onMove(-1)}>
@@ -998,6 +1044,13 @@ function ColumnMover({ id, first, last, onMove }: { id: ColumnId; first: boolean
       </IconButton>
     </span>
   );
+}
+
+// What clicking a column's header sorts by, or undefined for a column without a sort.
+function columnSort(id: string, fields: ReadonlyMap<string, ContentField>): SortField | undefined {
+  if (id === 'updated') return 'updated_at';
+  if (id === 'published') return 'publish_date';
+  return fields.get(id)?.sortable ? `fields.${id}` : undefined;
 }
 
 function SortableHeader({
@@ -1015,8 +1068,8 @@ function SortableHeader({
 }) {
   const current = splitSort(sort);
   const on = current.field === field;
-  // Names start A–Z; dates start newest first.
-  const firstDescending = field !== 'title';
+  // The built-in dates start newest first; names and custom fields start with the lowest.
+  const firstDescending = field !== 'title' && !field.startsWith('fields.');
   const sorted = on ? (current.descending ? 'descending' : 'ascending') : undefined;
   return (
     <SortHeader
@@ -1029,7 +1082,17 @@ function SortableHeader({
   );
 }
 
-function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Date }) {
+function FieldCell({ text }: { text: string }) {
+  return (
+    <td>
+      <span className="el-field" title={text}>
+        {text}
+      </span>
+    </td>
+  );
+}
+
+function Cell({ column, entry, now }: { column: BuiltInColumn; entry: Entry; now: Date }) {
   switch (column) {
     case 'stage':
       return (
@@ -1169,6 +1232,8 @@ function EntryCards({
   stale,
   now,
   empty,
+  fields,
+  context,
   profile,
   busy,
   onQuickEdit,
@@ -1180,6 +1245,9 @@ function EntryCards({
   stale: boolean;
   now: Date;
   empty: ReactNode;
+  // The custom fields among the shown columns.
+  fields: readonly ContentField[];
+  context: FieldTextContext;
   profile: Profile | undefined;
   busy: boolean;
   onQuickEdit: (entry: Entry) => void;
@@ -1216,6 +1284,7 @@ function EntryCards({
               <PurgeNote entry={entry} now={now} className="el-card-time" />
               <span className="el-slug">/{entry.slug}</span>
             </span>
+            <CardFields entry={entry} fields={fields} context={context} />
           </Link>
           <span className="el-card-actions">
             <RowMenu
@@ -1234,19 +1303,47 @@ function EntryCards({
   );
 }
 
-function Empty({ filtered, onClear }: { filtered: boolean; onClear: () => void }) {
+function CardFields({ entry, fields, context }: { entry: Entry; fields: readonly ContentField[]; context: FieldTextContext }) {
+  const values = fields.map((f) => ({ field: f, text: fieldText(f, entry.fields?.[f.key], context) })).filter((v) => v.text !== '');
+  if (values.length === 0) return null;
+  return (
+    <span className="el-card-fields">
+      {values.map(({ field, text }) => (
+        <span key={field.key}>
+          {field.label}: {text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Empty({
+  type,
+  canCreate,
+  filtered,
+  onClear,
+}: {
+  type: ContentType | undefined;
+  canCreate: boolean;
+  filtered: boolean;
+  onClear: () => void;
+}) {
+  const plural = type?.plural ?? 'entries';
+  if (filtered) {
+    return (
+      <div className="el-state">
+        <p>No {plural} match these filters.</p>
+        <Button size="sm" onClick={onClear}>
+          Clear filters
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="el-state">
-      {filtered ? (
-        <>
-          <p>No entries match these filters.</p>
-          <Button size="sm" onClick={onClear}>
-            Clear filters
-          </Button>
-        </>
-      ) : (
-        <p>Nothing here yet. Use “New” to write the first one.</p>
-      )}
+      <p>
+        No {plural} yet. {canCreate ? `“New ${type?.singular ?? 'post'}” starts your first one.` : 'They show up here once someone adds one.'}
+      </p>
     </div>
   );
 }

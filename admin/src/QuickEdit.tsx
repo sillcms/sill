@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { ApiError, errorText, type Profile } from './api';
 import { can } from './capabilities';
+import { contentModelQuery, contentType } from './content-model';
 import { canPickTags, entryStage } from './editor/view';
 import { type Entry, entryKeys, entryQuery } from './entries';
 import { saveEntry, StaleVersionError, typistOf } from './entry-save';
@@ -187,6 +188,7 @@ function QuickEditForm({
   const canReassign = profile ? can(profile, 'entries:edit_any') : false;
   const canTag = profile ? canPickTags(profile) : false;
   const site = useQuery(siteQuery);
+  const model = useQuery(contentModelQuery);
   const allTags = useQuery({ ...everyTermQuery('tag', entry.lang), enabled: canTag });
   const loadedTagIds = useMemo(
     () => (terms ?? entry.tags ?? []).filter((t) => t.taxonomy === 'tag').map((t) => t.id),
@@ -278,7 +280,8 @@ function QuickEditForm({
   const titleValue = watch('title');
   const slugValue = watch('slug');
   const excerptValue = watch('excerpt');
-  const addressPrefix = entry.type === 'post' ? '/posts/' : '/';
+  const pattern = contentType(model.data, entry.type)?.url_pattern ?? '/{slug}';
+  const addressPrefix = pattern.replace('{slug}', '');
   const siteUrl = (site.data?.site_url ?? '').replace(/\/$/, '');
   const address = `${siteUrl}${addressPrefix}${slugValue}`;
 
@@ -295,7 +298,7 @@ function QuickEditForm({
       <Field label="Title" error={errors.title?.message} count={{ length: byteLength(titleValue ?? ''), max: 500, unit: 'bytes' }}>
         <Input maxLength={500} {...register('title')} />
       </Field>
-      <Field label="Address" description={address} error={errors.slug?.message}>
+      <Field label="Address" {...(pattern && { description: address })} error={errors.slug?.message}>
         <div className="qe-address">
           <span>{addressPrefix}</span>
           <Input className="ui-mono" dir="ltr" maxLength={200} {...register('slug')} />

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/model"
 )
 
 const (
@@ -85,9 +86,12 @@ type List struct {
 	CanShare      bool       `json:"can_share"`
 }
 
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool  *pgxpool.Pool
+	model *model.Model
+}
 
-func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+func NewStore(pool *pgxpool.Pool, m *model.Model) *Store { return &Store{pool: pool, model: m} }
 
 const cols = `v.id, v.name, v.owner_id IS NULL, v.config, v.owner_id, v.created_by, v.updated_by, v.created_at, v.updated_at`
 
@@ -181,12 +185,12 @@ func cleanName(name string) (string, error) {
 	return name, nil
 }
 
-func clean(in Input) (string, json.RawMessage, error) {
+func (s *Store) clean(in Input) (string, json.RawMessage, error) {
 	name, err := cleanName(in.Name)
 	if err != nil {
 		return "", nil, err
 	}
-	cfg, err := ParseConfig(in.Config)
+	cfg, err := ParseConfig(in.Config, s.model)
 	if err != nil {
 		return "", nil, err
 	}
@@ -205,7 +209,7 @@ func isUnique(err error) bool {
 // Create saves a view. A shared view needs a.ManageShared; the caller
 // checks that first so the refusal is a 403.
 func (s *Store) Create(ctx context.Context, a Actor, in Input) (View, error) {
-	name, cfg, err := clean(in)
+	name, cfg, err := s.clean(in)
 	if err != nil {
 		return View{}, err
 	}
@@ -256,7 +260,7 @@ func (s *Store) Update(ctx context.Context, a Actor, id uuid.UUID, in Input) (Vi
 	if in.Config == nil {
 		name, err = cleanName(in.Name)
 	} else {
-		name, cfg, err = clean(in)
+		name, cfg, err = s.clean(in)
 	}
 	if err != nil {
 		return View{}, err
@@ -355,7 +359,7 @@ func (s *Store) SetColumns(ctx context.Context, a Actor, contentType string, col
 	if err := validType(contentType); err != nil {
 		return err
 	}
-	if err := ValidateColumns(cols, "columns"); err != nil {
+	if err := validateColumns(s.model, contentType, cols, "columns"); err != nil {
 		return err
 	}
 	if len(cols) == 0 {

@@ -6,6 +6,7 @@ import {
   COLUMN_LABELS,
   completeColumns,
   DEFAULT_COLUMNS,
+  defaultColumns,
   entersTrash,
   entryCount,
   entryLanguages,
@@ -14,9 +15,12 @@ import {
   moveColumnTo,
   purgeLabel,
   relativeTime,
+  sortedField,
+  sortFields,
   splitSort,
   untitledSlug,
 } from './entry-list';
+import { EVENT_FIELDS, EVENT_TYPE } from './test-content-model';
 
 describe('relativeTime', () => {
   const now = new Date(2026, 11, 10, 15, 0, 0);
@@ -121,9 +125,35 @@ describe('entryListParams', () => {
   });
 });
 
+describe('a declared type', () => {
+  const shown = (columns: ReturnType<typeof completeColumns>) => columns.filter((c) => c.shown).map((c) => c.id);
+  const defaults = defaultColumns({ ...EVENT_TYPE, list_columns: ['title', 'venue', 'gone', 'stage'] }, EVENT_FIELDS);
+
+  test('starts with the columns its code declares and offers every other one', () => {
+    expect(shown(defaults)).toEqual(['venue', 'stage']);
+    expect(defaults.map((c) => c.id)).toContain('seats');
+    expect(defaults.map((c) => c.id)).toContain('updated');
+  });
+
+  test('a saved choice wins, less a field the type no longer has', () => {
+    const saved = [{ id: 'seats', shown: true }, { id: 'dress_code', shown: true }, { id: 'venue', shown: false }];
+    expect(shown(completeColumns(saved, defaults))).toEqual(['seats', 'stage']);
+  });
+
+  test('sorts by the fields its code marks sortable', () => {
+    expect(sortFields(EVENT_FIELDS).at(-1)).toEqual({ value: 'fields.starts_on', label: 'Starts on' });
+    expect(sortFields(EVENT_FIELDS)).toHaveLength(5);
+    expect(splitSort('-fields.starts_on')).toEqual({ field: 'fields.starts_on', descending: true });
+    expect(joinSort('fields.starts_on', true)).toBe('-fields.starts_on');
+    expect([sortedField('-fields.starts_on'), sortedField('-title'), sortedField(undefined)]).toEqual(['starts_on', undefined, undefined]);
+  });
+});
+
 test('entryCount', () => {
   expect(entryCount(1)).toBe('1 entry');
   expect(entryCount(48)).toBe('48 entries');
+  expect(entryCount(1, EVENT_TYPE)).toBe('1 event');
+  expect(entryCount(0, EVENT_TYPE)).toBe('0 events');
 });
 
 test('untitledSlug is a valid slug', () => {

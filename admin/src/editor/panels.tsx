@@ -6,7 +6,7 @@ import { useController, useFormContext } from 'react-hook-form';
 import { policySwitches } from '../ai-crawlers';
 import { sessionQuery } from '../api';
 import { can } from '../capabilities';
-import { contentModelQuery } from '../content-model';
+import { contentModelQuery, contentType } from '../content-model';
 import {
   type Entry,
   entryKeys,
@@ -63,6 +63,8 @@ export function SeoPanel({
     enabled: session.data ? can(session.data, 'settings:manage') : false,
   });
   const site = useQuery(siteQuery);
+  const { data: model } = useQuery(contentModelQuery);
+  const noun = contentType(model, entry.type)?.singular ?? 'entry';
   const [picking, setPicking] = useState(false);
   const tagline = settings.data?.languages[entry.lang]?.tagline ?? '';
   const [title, description, robots, ogImage, slug, body, coverId, aiUsage] = watch([
@@ -223,8 +225,8 @@ export function SeoPanel({
         Hide from search engines
       </Switch>
       <fieldset className="ed-ai-usage" aria-describedby="seo-ai-usage-help">
-        <legend className="ui-label">AI usage for this page</legend>
-        <span id="seo-ai-usage-help" className="ui-help">Sets this page and its Markdown copy only. Settings → Agents sets the rest of the site.</span>
+        <legend className="ui-label">AI usage for this {noun}</legend>
+        <span id="seo-ai-usage-help" className="ui-help">Sets this {noun} and its Markdown copy only. Settings → Agents sets the rest of the site.</span>
         {policySwitches.map(({ key: use, label }) => (
           <Select
             key={use}

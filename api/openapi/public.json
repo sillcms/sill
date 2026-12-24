@@ -1697,7 +1697,8 @@
           "translatable",
           "searchable",
           "unique",
-          "admin_only"
+          "admin_only",
+          "sortable"
         ],
         "properties": {
           "key": {
@@ -1744,6 +1745,10 @@
           "admin_only": {
             "type": "boolean",
             "description": "Whether the field is kept out of everything the public can read."
+          },
+          "sortable": {
+            "type": "boolean",
+            "description": "Whether the entry list in the admin can sort by the field."
           },
           "was": {
             "type": "array",

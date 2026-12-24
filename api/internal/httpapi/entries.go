@@ -13,9 +13,12 @@ import (
 )
 
 type translationProgressResponse struct {
-	Lang              string          `json:"lang"`
-	Name              string          `json:"name"`
-	EntryExists       bool            `json:"entry_exists"`
+	Lang        string `json:"lang"`
+	Name        string `json:"name"`
+	EntryExists bool   `json:"entry_exists"`
+	// Type is there for an entry the caller may not open too: the shared
+	// fields of a translation follow an entry of the same type.
+	Type              string          `json:"type,omitempty"`
 	EntryID           *uuid.UUID      `json:"entry_id,omitempty"`
 	Title             string          `json:"title,omitempty"`
 	Status            string          `json:"status,omitempty"`
@@ -32,7 +35,7 @@ type translationProgressResponse struct {
 func redactTranslationProgress(u *auth.User, list []content.TranslationProgress) []translationProgressResponse {
 	out := make([]translationProgressResponse, 0, len(list))
 	for _, item := range list {
-		progress := translationProgressResponse{Lang: item.Lang, Name: item.Name, EntryExists: item.EntryID != nil}
+		progress := translationProgressResponse{Lang: item.Lang, Name: item.Name, EntryExists: item.EntryID != nil, Type: item.Type}
 		if item.EntryID == nil || auth.CanAccessEntry(u, item.AuthorID) {
 			sourceChanged := item.SourceChanged
 			progress.EntryID = item.EntryID
@@ -108,6 +111,13 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.ImportedHTML = &imported
 		}
+		if raw := c.Query("in_trash"); raw != "" {
+			inTrash, err := strconv.ParseBool(raw)
+			if err != nil {
+				return content.ValidationError{Msg: "in_trash must be true or false", Field: "in_trash"}
+			}
+			f.InTrash = &inTrash
+		}
 		f.ReviewState = c.Query("review_state")
 		if raw := c.Query("assignee"); raw != "" {
 			assignee, err := uuid.Parse(raw)
@@ -164,6 +174,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID
 		}
+		f.FileNames = u.Has(auth.CapMediaUpload)
 		page, err := d.Store.ListPage(c.Context(), f)
 		if err != nil {
 			return err

@@ -3,7 +3,9 @@ package media
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -27,7 +29,13 @@ const (
 	maxFilenameRunes   = 100
 	// MaxMoveIDs caps one bulk move, like the admin list page size.
 	MaxMoveIDs = 100
+	// maxListTypes caps ListFilter.MIME: each type is one more pattern to match
+	// against every file.
+	maxListTypes = 50
 )
+
+// listType is a file type or family as a media field declares it.
+var listType = regexp.MustCompile(`^[a-z]+/(\*|[a-z0-9][a-z0-9.+-]*)$`)
 
 // Folder is one media library folder with the counts the library needs for its
 // folder tiles and empty states. Counts cover direct children only.
@@ -79,6 +87,9 @@ type ListFilter struct {
 	// Kind is "image", "document" (every file that is not an image) or "" for
 	// both.
 	Kind string
+	// MIME keeps only files of these types, each a full type ("image/png") or a
+	// family ("image/*"), as a media field allows them. Empty keeps all.
+	MIME []string
 	// MissingAlt keeps only images whose alt text in Lang is empty.
 	MissingAlt bool
 	// Unused keeps only files that no entry or draft uses.
@@ -479,6 +490,14 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	default:
 		return Page{}, ValidationError{Msg: "type must be image or document", Field: "type"}
 	}
+	if len(f.MIME) > maxListTypes {
+		return Page{}, ValidationError{Msg: fmt.Sprintf("mime takes at most %d types", maxListTypes), Field: "mime"}
+	}
+	for _, m := range f.MIME {
+		if !listType.MatchString(m) {
+			return Page{}, ValidationError{Msg: "mime takes types such as application/pdf and families such as image/*", Field: "mime"}
+		}
+	}
 	order, ok := listOrder[f.Sort]
 	if !ok {
 		return Page{}, ValidationError{Msg: "sort must be newest, oldest, name or size", Field: "sort"}
@@ -488,16 +507,25 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)
 		AND ($6='' OR ($6='image')=(m.mime LIKE 'image/%'))
 		AND (NOT $7 OR (m.mime LIKE 'image/%' AND COALESCE(mt.alt,m.alt)=''))
-		AND (NOT $8 OR NOT EXISTS (SELECT 1 FROM media_references r WHERE r.media_id=m.id))`
+		AND (NOT $8 OR NOT EXISTS (SELECT 1 FROM media_references r WHERE r.media_id=m.id))
+		AND (cardinality($9::text[])=0 OR m.mime LIKE ANY($9))`
+	mimes := make([]string, len(f.MIME))
+	for i, m := range f.MIME {
+		family, all := strings.CutSuffix(m, "*")
+		mimes[i] = likeEscaper.Replace(family)
+		if all {
+			mimes[i] += "%"
+		}
+	}
 	page := Page{}
 	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint `+from,
-		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused).Scan(&page.Total, &page.TotalBytes); err != nil {
+		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused, mimes).Scan(&page.Total, &page.TotalBytes); err != nil {
 		return Page{}, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
 		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id,m.focal_x,m.focal_y
-		`+from+` ORDER BY `+order+` LIMIT $9 OFFSET $10`,
-		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused, f.Limit, f.Offset)
+		`+from+` ORDER BY `+order+` LIMIT $10 OFFSET $11`,
+		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused, mimes, f.Limit, f.Offset)
 	if err != nil {
 		return Page{}, err
 	}

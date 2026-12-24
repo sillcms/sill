@@ -253,6 +253,40 @@ test('the bulk bar offers a status change only when the user may publish a selec
   }
 });
 
+test('Change author offers nobody from an earlier search while the next one is on its way', async () => {
+  backend('administrator', mine);
+  const server = globalThis.fetch;
+  const found = Promise.withResolvers<void>();
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (!url.pathname.endsWith('/users')) return server(input, init);
+      if (url.searchParams.get('q') === 'zed') await found.promise;
+      return Response.json({ data: [url.searchParams.get('q') === 'zed' ? { id: 'u9', name: 'Zed' } : { id: 'u2', name: 'Ada' }] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount();
+  try {
+    await until(() => rowBox('Winter menu') !== undefined, 'the list');
+    await click(rowBox('Winter menu'));
+    await click(button('Change author…'));
+    const people = () => [...document.querySelectorAll('.el-tag-pop li')].map((li) => li.querySelector('.el-person')?.lastChild?.textContent);
+    await until(() => people().includes('Ada'), 'the first people');
+    const input = document.querySelector<HTMLInputElement>('.el-tag-pop input');
+    await act(async () => {
+      if (!input) return;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'zed');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(people()).toEqual([]);
+    found.resolve();
+    await until(() => people().includes('Zed'), 'the person searched for');
+  } finally {
+    await page.unmount();
+  }
+});
+
 async function menuOf(title: string): Promise<string[]> {
   await click([...document.querySelectorAll<HTMLElement>('button')].find((b) => b.getAttribute('aria-label') === `Actions for ${title}`));
   const items = () => [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent?.trim() ?? '');

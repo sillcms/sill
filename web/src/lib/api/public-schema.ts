@@ -538,6 +538,8 @@ export interface components {
             unique: boolean;
             /** @description Whether the field is kept out of everything the public can read. */
             admin_only: boolean;
+            /** @description Whether the entry list in the admin can sort by the field. */
+            sortable: boolean;
             /** @description Keys the field had before it was renamed, latest first. Entries not saved since still hold the value under one of them; responses show it under key. */
             was?: string[];
             /** @description A number for number, a boolean for boolean, an array of option values for multiselect, a string for the other kinds that take one. */

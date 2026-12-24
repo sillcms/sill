@@ -921,6 +921,18 @@ button.ed-seo-check:focus-visible {
   background: var(--muted);
 }
 
+.ed-media-item > .ed-media-file {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 4px;
+  background: var(--muted);
+}
+
 .ed-media-item span {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -5,9 +5,11 @@ import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FormProvider, useForm } from 'react-hook-form';
 import { type Profile, sessionQuery } from '../api';
+import { contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
 import { type SiteSettings, settingsQuery } from '../settings';
 import { type EntryFormValues, formValues } from './form';
+import { EVENT_MODEL } from '../test-content-model';
 import { SeoPanel } from './panels';
 
 function profile(role: Profile['role']): Profile {
@@ -117,13 +119,14 @@ test('the AI usage rows name the site value next to Follow the site', () => {
     languages: {},
   };
   client.setQueryData(settingsQuery.queryKey, settings);
+  client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
 
   const html = renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <Harness />
     </QueryClientProvider>,
   );
-  expect(html).toContain('AI usage for this page');
+  expect(html).toContain('AI usage for this post');
   expect(html).toContain('Follow the site (search: not allowed)');
   expect(html).toContain('Follow the site (AI input: allowed)');
   expect(html).toContain('Follow the site (training: not allowed)');

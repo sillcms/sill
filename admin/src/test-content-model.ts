@@ -12,11 +12,14 @@ export function field(key: string, kind: ContentField['kind'], options: Partial<
     searchable: false,
     unique: false,
     admin_only: false,
+    sortable: false,
     ...options,
   };
 }
 
-const type = (key: string, label: string, icon: string, fields: ContentField[] = []): ContentType => ({
+const BUILT_IN_COLUMNS = ['title', 'stage', 'author', 'note', 'by', 'updated'];
+
+const type = (key: string, label: string, icon: string, fields: ContentField[] = [], list_columns = BUILT_IN_COLUMNS): ContentType => ({
   key,
   label,
   singular: key,
@@ -28,7 +31,7 @@ const type = (key: string, label: string, icon: string, fields: ContentField[] =
   search: true,
   seo: true,
   url_pattern: `/${key}s/{slug}`,
-  list_columns: ['title'],
+  list_columns,
   fields,
 });
 
@@ -37,7 +40,7 @@ export const EVENT_FIELDS: ContentField[] = [
   field('directions', 'textarea'),
   field('seats', 'number', { min: 1, max: 500 }),
   field('free', 'boolean'),
-  field('starts_on', 'date', { translatable: false }),
+  field('starts_on', 'date', { translatable: false, sortable: true }),
   field('doors_open', 'datetime'),
   field('level', 'select', { options: [{ value: 'intro', label: 'Introduction' }, { value: 'expert', label: 'Expert' }] }),
   field('topics', 'multiselect', {
@@ -55,7 +58,7 @@ export const EVENT_FIELDS: ContentField[] = [
 
 export const POST_TYPE = type('post', 'Posts', 'newspaper');
 export const PAGE_TYPE = type('page', 'Pages', 'file-text');
-export const EVENT_TYPE = type('event', 'Events', 'calendar-days', EVENT_FIELDS);
+export const EVENT_TYPE = type('event', 'Events', 'calendar-days', EVENT_FIELDS, ['title', 'venue', 'starts_on']);
 export const PERSON_TYPE = type('person', 'People', 'user-round');
 
 export const BUILT_IN_MODEL: ContentModel = { model_hash: 'a', types: [POST_TYPE, PAGE_TYPE] };

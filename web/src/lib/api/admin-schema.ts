@@ -332,7 +332,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a review_state that is not one of its values, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a review_state that is not one of its values, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change, imported_html or in_trash that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -4154,6 +4154,8 @@ export interface components {
             unique: boolean;
             /** @description Whether the field is kept out of everything the public can read. */
             admin_only: boolean;
+            /** @description Whether GET /entries takes sort=fields.<key> for the type. */
+            sortable: boolean;
             /** @description Keys the field had before it was renamed, latest first. Entries not saved since still hold the value under one of them; responses show it under key. */
             was?: string[];
             /** @description A number for number, a boolean for boolean, an array of option values for multiselect, a string for the other kinds that take one. */
@@ -4295,8 +4297,7 @@ export interface components {
             id: string;
             title: string;
             lang: string;
-            /** @enum {string} */
-            type: "post" | "page";
+            type: string;
             flags: components["schemas"]["SeoCheckFlag"][];
         };
         SeoCheckFlag: {
@@ -5130,6 +5131,8 @@ export interface components {
             name: string;
             /** @description True when an entry exists in this language, including one the caller cannot access. */
             entry_exists: boolean;
+            /** @description The entry's content type, also of an entry the caller cannot access: a translation follows an entry of its own type for the fields that are not translatable. */
+            type?: string;
             /**
              * Format: uuid
              * @description Present when an entry exists in this language and the caller may access it.
@@ -5177,11 +5180,8 @@ export interface components {
         TranslationGroupOverview: {
             /** Format: uuid */
             translation_group: string;
-            /**
-             * @description The default-language entry's type, or the oldest entry's when the group has none.
-             * @enum {string}
-             */
-            type: "post" | "page";
+            /** @description The default-language entry's type, or the oldest entry's when the group has none. */
+            type: string;
             /** @description Every active language, default first. */
             languages: components["schemas"]["TranslationProgress"][];
         };
@@ -5926,8 +5926,7 @@ export interface components {
         AssignedEntry: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            type: "post" | "page";
+            type: string;
             lang: string;
             title: string;
             status: string;
@@ -5937,8 +5936,7 @@ export interface components {
         ReviewWaitingEntry: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            type: "post" | "page";
+            type: string;
             lang: string;
             title: string;
             status: string;
@@ -5991,8 +5989,7 @@ export interface components {
             entries: {
                 /** Format: uuid */
                 id: string;
-                /** @enum {string} */
-                type: "post" | "page";
+                type: string;
                 lang: string;
                 slug: string;
                 title: string;
@@ -6555,14 +6552,14 @@ export interface components {
             time_zone?: string;
         };
         EntryViewColumn: {
-            /** @enum {string} */
-            id: "stage" | "author" | "note" | "by" | "updated" | "tags" | "categories" | "lang" | "published";
+            /** @description stage, author, note, by, updated, tags, categories, lang, published, or a custom field of the content type by its key */
+            id: string;
             shown: boolean;
         };
         /** @description Search, filters, sort and columns of the entries list, at most 8 KB. Unknown keys and invalid values are a 422. */
         EntryViewConfig: {
-            /** @enum {string} */
-            type?: "post" | "page";
+            /** @description A declared content type */
+            type?: string;
             lang?: string;
             /** @enum {string} */
             status?: "draft" | "scheduled" | "published" | "private" | "trash";
@@ -6573,8 +6570,8 @@ export interface components {
             /** Format: uuid */
             category?: string;
             q?: string;
-            /** @enum {string} */
-            sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date" | "scheduled_at";
+            /** @description A sort value GET /entries takes for the view's type */
+            sort?: string;
             /** @description Each column at most once */
             columns?: components["schemas"]["EntryViewColumn"][];
         };
@@ -7582,6 +7579,8 @@ export interface operations {
                 scheduled_change?: boolean;
                 /** @description true lists only entries whose body holds an importedHtml block left by an import; false excludes them */
                 imported_html?: boolean;
+                /** @description true lists only entries in the trash; false leaves them out */
+                in_trash?: boolean;
                 /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
                 /** @description Lists only entries in this review state; any other value is a 422 */
@@ -7602,8 +7601,8 @@ export interface operations {
                 publish_from?: string;
                 /** @description End of the publish window, inclusive RFC 3339 time. The window is at most 62 days and must not end before publish_from, or the request fails with 422 */
                 publish_to?: string;
-                /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first */
-                sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date" | "scheduled_at";
+                /** @description A leading - sorts newest or last first. fields.<key> sorts by a custom field that the content model marks sortable and needs type; entries without a value come last in both directions. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first */
+                sort?: string | ("-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date" | "scheduled_at") | unknown;
             };
             header?: never;
             path?: never;
@@ -7664,6 +7663,23 @@ export interface operations {
                             /** Format: int64 */
                             count: number;
                         }[];
+                        /** @description The entries that reference fields of the listed entries link to, by id, for the first three links of each field. An id that is missing here belongs to an entry that no longer exists. Absent when there are none */
+                        links?: {
+                            [key: string]: {
+                                title?: string;
+                                /** @enum {string} */
+                                status?: "draft" | "scheduled" | "published" | "private" | "trash";
+                                lang?: string;
+                                /** @description true, and nothing else, for an entry the caller cannot access */
+                                restricted?: boolean;
+                            };
+                        };
+                        /** @description The files in media fields of the listed entries, by id. Only for a caller with media:upload; absent when there are none */
+                        files?: {
+                            [key: string]: {
+                                filename: string;
+                            };
+                        };
                     };
                 };
             };
@@ -8643,6 +8659,8 @@ export interface operations {
                 folder_id?: string;
                 /** @description image lists image files only; document lists every other file. Omitted lists both. */
                 type?: "image" | "document";
+                /** @description Comma-separated file types, each a full type such as application/pdf or a family such as image/*, as a media field lists them in allowed_mime_types. Only files of one of them are listed. At most 50. */
+                mime?: string;
                 /** @description true lists only images whose alt text in lang is empty. */
                 missing_alt?: boolean;
                 /** @description true lists only files that no entry or saved draft uses as its cover, in its body or as its share image. */

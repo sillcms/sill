@@ -6,7 +6,7 @@ import { markTranslationUpToDate, sharedSource, sourceOf, type TranslationProgre
 
 const de = { lang: 'de' };
 const en = { lang: 'en' };
-const de1 = { lang: 'de', status: 'draft' } as const;
+const de1 = { lang: 'de', status: 'draft', type: 'page' } as const;
 
 test('the source is the default-language member the caller can open', () => {
   const list: TranslationProgress[] = [
@@ -24,8 +24,8 @@ test('no source when the default language has no entry, or one the caller cannot
 });
 
 test('shared fields follow the default-language entry, and one in the trash follows a translation outside it', () => {
-  const item = (lang: string, status: Entry['status']): TranslationProgress => ({ lang, name: lang, entry_exists: true, entry_id: `${lang}1`, status });
-  const followed = (lang: string, status: Entry['status'], list: TranslationProgress[]) => sharedSource({ lang, status }, list)?.entry_id;
+  const item = (lang: string, status: Entry['status'], type = 'event'): TranslationProgress => ({ lang, name: lang, entry_exists: true, entry_id: `${lang}1`, status, type });
+  const followed = (lang: string, status: Entry['status'], list: TranslationProgress[]) => sharedSource({ lang, status, type: 'event' }, list)?.entry_id;
   const live = [item('en', 'draft'), item('de', 'draft')];
   expect(followed('de', 'draft', live)).toBe('en1');
   expect(followed('en', 'draft', live)).toBeUndefined();
@@ -36,6 +36,9 @@ test('shared fields follow the default-language entry, and one in the trash foll
   expect(followed('de', 'trash', allTrashed)).toBe('en1');
   expect(followed('en', 'trash', allTrashed)).toBeUndefined();
   expect(sharedSource(de1, undefined)).toBeUndefined();
+  // In a group of two types, the other type's entries have other fields.
+  expect(followed('de', 'draft', [item('en', 'draft', 'page'), item('de', 'draft')])).toBeUndefined();
+  expect(followed('en', 'trash', [item('en', 'trash'), item('de', 'draft', 'page'), item('fr', 'draft')])).toBe('fr1');
 });
 
 const source: Entry = {

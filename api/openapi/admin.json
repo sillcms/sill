@@ -843,7 +843,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a review_state that is not one of its values, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.",
+        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a review_state that is not one of its values, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change, imported_html or in_trash that is not boolean, or a malformed date or month is a 422.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -908,6 +908,14 @@
               "type": "boolean"
             },
             "description": "true lists only entries whose body holds an importedHtml block left by an import; false excludes them"
+          },
+          {
+            "name": "in_trash",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true lists only entries in the trash; false leaves them out"
           },
           {
             "name": "assignee",
@@ -977,10 +985,13 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"],
+              "anyOf": [
+                {"enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"]},
+                {"pattern": "^-?fields\\.[a-z][a-z0-9_]{0,62}$"}
+              ],
               "default": "-updated_at"
             },
-            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first"
+            "description": "A leading - sorts newest or last first. fields.<key> sorts by a custom field that the content model marks sortable and needs type; entries without a value come last in both directions. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first"
           }
         ],
         "responses": {
@@ -1052,6 +1063,28 @@
                           "count": {"type": "integer", "format": "int64"}
                         },
                         "required": ["id", "name", "count"]
+                      }
+                    },
+                    "links": {
+                      "type": "object",
+                      "description": "The entries that reference fields of the listed entries link to, by id, for the first three links of each field. An id that is missing here belongs to an entry that no longer exists. Absent when there are none",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "title": {"type": "string"},
+                          "status": {"type": "string", "enum": ["draft", "scheduled", "published", "private", "trash"]},
+                          "lang": {"type": "string"},
+                          "restricted": {"type": "boolean", "description": "true, and nothing else, for an entry the caller cannot access"}
+                        }
+                      }
+                    },
+                    "files": {
+                      "type": "object",
+                      "description": "The files in media fields of the listed entries, by id. Only for a caller with media:upload; absent when there are none",
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": ["filename"],
+                        "properties": {"filename": {"type": "string"}}
                       }
                     }
                   }
@@ -2654,6 +2687,15 @@
             "schema": {
               "type": "string",
               "enum": ["image", "document"]
+            }
+          },
+          {
+            "name": "mime",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated file types, each a full type such as application/pdf or a family such as image/*, as a media field lists them in allowed_mime_types. Only files of one of them are listed. At most 50.",
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -15700,7 +15742,8 @@
           "translatable",
           "searchable",
           "unique",
-          "admin_only"
+          "admin_only",
+          "sortable"
         ],
         "properties": {
           "key": {
@@ -15747,6 +15790,10 @@
           "admin_only": {
             "type": "boolean",
             "description": "Whether the field is kept out of everything the public can read."
+          },
+          "sortable": {
+            "type": "boolean",
+            "description": "Whether GET /entries takes sort=fields.<key> for the type."
           },
           "was": {
             "type": "array",
@@ -16204,11 +16251,7 @@
             "type": "string"
           },
           "type": {
-            "type": "string",
-            "enum": [
-              "post",
-              "page"
-            ]
+            "type": "string"
           },
           "flags": {
             "type": "array",
@@ -18416,6 +18459,10 @@
             "type": "boolean",
             "description": "True when an entry exists in this language, including one the caller cannot access."
           },
+          "type": {
+            "type": "string",
+            "description": "The entry's content type, also of an entry the caller cannot access: a translation follows an entry of its own type for the fields that are not translatable."
+          },
           "entry_id": {
             "type": "string",
             "format": "uuid",
@@ -18493,7 +18540,6 @@
           "translation_group": {"type": "string", "format": "uuid"},
           "type": {
             "type": "string",
-            "enum": ["post", "page"],
             "description": "The default-language entry's type, or the oldest entry's when the group has none."
           },
           "languages": {
@@ -20778,7 +20824,7 @@
         "required": ["id", "type", "lang", "title", "status", "due_at"],
         "properties": {
           "id": {"type": "string", "format": "uuid"},
-          "type": {"type": "string", "enum": ["post", "page"]},
+          "type": {"type": "string"},
           "lang": {"type": "string"},
           "title": {"type": "string"},
           "status": {"type": "string"},
@@ -20790,7 +20836,7 @@
         "required": ["id", "type", "lang", "title", "status", "submitted_at"],
         "properties": {
           "id": {"type": "string", "format": "uuid"},
-          "type": {"type": "string", "enum": ["post", "page"]},
+          "type": {"type": "string"},
           "lang": {"type": "string"},
           "title": {"type": "string"},
           "status": {"type": "string"},
@@ -20943,11 +20989,7 @@
                   "format": "uuid"
                 },
                 "type": {
-                  "type": "string",
-                  "enum": [
-                    "post",
-                    "page"
-                  ]
+                  "type": "string"
                 },
                 "lang": {
                   "type": "string"
@@ -22487,7 +22529,7 @@
         "additionalProperties": false,
         "required": ["id", "shown"],
         "properties": {
-          "id": {"type": "string", "enum": ["stage", "author", "note", "by", "updated", "tags", "categories", "lang", "published"]},
+          "id": {"type": "string", "description": "stage, author, note, by, updated, tags, categories, lang, published, or a custom field of the content type by its key"},
           "shown": {"type": "boolean"}
         }
       },
@@ -22496,14 +22538,14 @@
         "additionalProperties": false,
         "description": "Search, filters, sort and columns of the entries list, at most 8 KB. Unknown keys and invalid values are a 422.",
         "properties": {
-          "type": {"type": "string", "enum": ["post", "page"]},
+          "type": {"type": "string", "description": "A declared content type"},
           "lang": {"type": "string", "maxLength": 35, "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$"},
           "status": {"type": "string", "enum": ["draft", "scheduled", "published", "private", "trash"]},
           "author": {"type": "string", "format": "uuid"},
           "tag": {"type": "string", "format": "uuid"},
           "category": {"type": "string", "format": "uuid"},
           "q": {"type": "string", "maxLength": 200},
-          "sort": {"type": "string", "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"]},
+          "sort": {"type": "string", "description": "A sort value GET /entries takes for the view's type"},
           "columns": {"type": "array", "items": {"$ref": "#/components/schemas/EntryViewColumn"}, "description": "Each column at most once"}
         }
       },

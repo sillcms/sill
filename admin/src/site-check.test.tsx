@@ -9,8 +9,10 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import type { Profile } from './api';
+import { contentModelQuery } from './content-model';
 import { entriesToFix, type SeoCheckCode, type SeoCheckReport, seoCheckCodes, seoCheckKeys, seoCheckPath, seoCheckQuery } from './seo-check';
 import { keepWithinFilter, lastPage, SiteCheckSection } from './site-check';
+import { EVENT_MODEL } from './test-content-model';
 
 function profile(role: Profile['role'], capabilities = capabilitiesFor(role)): Profile {
   return {
@@ -44,6 +46,7 @@ const ENTRY = '11111111-1111-4111-8111-111111111111';
 
 async function render(me: Profile, data: SeoCheckReport | undefined, flag?: SeoCheckCode, page = 1): Promise<string> {
   const client = new QueryClient();
+  client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
   if (data) client.setQueryData(seoCheckQuery({ flag, page }).queryKey, data);
   const root = createRootRoute();
   const view = createRoute({
@@ -84,6 +87,12 @@ test('one entry missing its description is counted, listed and linked to its SEO
   // Only flags with entries get a filter, besides All problems.
   expect(html).toContain('href="/settings/agents?flag=seo_description_missing&amp;page=1"');
   expect(html).not.toContain('flag=share_image_missing');
+});
+
+test('each entry is named by its own type', async () => {
+  const row = (type: string) => ({ id: ENTRY.replace('1', String(type.length)), title: type, lang: 'en', type, flags: [{ code: 'seo_description_missing' as const }] });
+  const html = await render(profile('administrator'), report({ total: 3, data: [row('post'), row('event'), row('person')] }));
+  expect([...html.matchAll(/data-label="Type">([^<]*)</g)].map((m) => m[1])).toEqual(['Post', 'Event', 'Person']);
 });
 
 test('with nothing flagged the section says Nothing to fix', async () => {
