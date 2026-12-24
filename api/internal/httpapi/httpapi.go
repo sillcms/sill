@@ -167,6 +167,8 @@ func New(d Deps) *fiber.App {
 		readyCheck = d.Pool.Ping
 	}
 	app.Get("/readyz", health.Ready(readyCheck))
+	// After the two probes: a host must not restart the server during a restore.
+	app.Use(stopReads(d.Backups))
 	registerOAuthRoutes(app, d)
 	app.All("/mcp", adaptor.HTTPHandler(mcpserver.NewHandler(mcpserver.Deps{
 		Auth:         d.Auth,

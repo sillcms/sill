@@ -233,6 +233,71 @@ func (s *Store) fence(ctx context.Context, id uuid.UUID) error {
 	}
 }
 
+// stageRestoring is the stage of a run that replaces the site's database.
+const stageRestoring = "restoring"
+
+// ReadsStopped reports, from memory, whether a restore replaces the database, so
+// that the API refuses reads too. A read holds one table while it waits for the
+// next, and enough of them can keep the restore from getting the tables.
+func (s *Store) ReadsStopped() bool { return s.readsStopped.Load() }
+
+// stopReads makes every server refuse reads before run id replaces the database.
+// This server does at once. The others look for a restore before each heartbeat
+// and report the time of that look once they have acted on it, see refresh. So
+// stopReads waits until each reports a look from after the stage was set, or has
+// been silent for so long that it no longer counts as running.
+func (s *Store) stopReads(ctx context.Context, id uuid.UUID) error {
+	s.readsStopped.Store(true)
+	if err := s.stage(ctx, id, stageRestoring, 60); err != nil {
+		return err
+	}
+	var since time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&since); err != nil {
+		return err
+	}
+	for {
+		var behind int
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM server_heartbeats
+			WHERE id <> $1 AND last_seen <= $2 AND last_seen > now() - make_interval(secs => $3)`,
+			s.instance, since, heartbeatFresh.Seconds()).Scan(&behind); err != nil {
+			return err
+		}
+		if behind == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// acceptReads ends stopReads for run id on this server, unless another server's
+// restore, which this one may already have confirmed to, replaces the database by
+// now. Without an answer the next heartbeat decides.
+func (s *Store) acceptReads(ctx context.Context, id uuid.UUID) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), heartbeatTimeout)
+	defer cancel()
+	s.readsMu.Lock()
+	defer s.readsMu.Unlock()
+	_, another, err := s.lookForRestore(ctx, id)
+	if err != nil {
+		slog.WarnContext(ctx, "reads stay refused until the next heartbeat", "event", "backups.accept_reads_failed", "err", err)
+		return
+	}
+	s.readsStopped.Store(another)
+}
+
+// lookForRestore reports whether a run other than except replaces the database,
+// and when it looked.
+func (s *Store) lookForRestore(ctx context.Context, except uuid.UUID) (looked time.Time, replacing bool, err error) {
+	// now() is older than what the statement sees.
+	err = s.pool.QueryRow(ctx, `SELECT now(), EXISTS (SELECT 1 FROM restore_drills
+		WHERE fenced AND status = 'running' AND stage = $1 AND id <> $2)`, stageRestoring, except).Scan(&looked, &replacing)
+	return looked, replacing, err
+}
+
 // liftFence is the only way a write fence comes down, for the restore that
 // raised it and for Recover alike. It undoes what the restore changed for the
 // site: it resumes the queues it paused, lifts the fence and puts maintenance

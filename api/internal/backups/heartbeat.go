@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -105,12 +106,37 @@ func (s *Store) heartbeat(ctx context.Context, report func(error), t heartbeatTi
 	}
 }
 
+// refresh reads whether a restore replaces the database, refuses or accepts reads
+// accordingly, and only then writes the heartbeat. last_seen is the time of that
+// look, not of the write: stopReads takes a last_seen after its own start as proof
+// that this server refuses reads.
 func (s *Store) refresh(ctx context.Context, host string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	_, err := s.pool.Exec(ctx, `INSERT INTO server_heartbeats (id, hostname, last_seen) VALUES ($1, $2, clock_timestamp())
-		ON CONFLICT (id) DO UPDATE SET last_seen = clock_timestamp()`, s.instance, host)
+	looked, err := s.followRestore(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `INSERT INTO server_heartbeats (id, hostname, last_seen) VALUES ($1, $2, $3)
+		ON CONFLICT (id) DO UPDATE SET last_seen = $3`, s.instance, host, looked)
 	return err
+}
+
+// followRestore refuses or accepts reads by whether a restore replaces the
+// database, and returns when it looked.
+func (s *Store) followRestore(ctx context.Context) (time.Time, error) {
+	s.readsMu.Lock()
+	defer s.readsMu.Unlock()
+	looked, replacing, err := s.lookForRestore(ctx, uuid.Nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	// The server that runs a restore knows better than a no that may be from just
+	// before it. A yes can also be about another server's restore.
+	if replacing || !s.restoring.Load() {
+		s.readsStopped.Store(replacing)
+	}
+	return looked, nil
 }
 
 func (s *Store) forgetStopped(ctx context.Context, timeout time.Duration) error {
