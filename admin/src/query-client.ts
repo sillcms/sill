@@ -15,7 +15,7 @@ declare module '@tanstack/react-query' {
 // onSignedOut runs when the session ends while the editor is signed in.
 export function createQueryClient(onSignedOut: () => void = () => {}) {
   const queryClient: QueryClient = new QueryClient({
-    queryCache: new QueryCache({ onError: recheckSession }),
+    queryCache: new QueryCache({ onError: onQueryError }),
     mutationCache: new MutationCache({ onError: onMutationError }),
     defaultOptions: {
       queries: {
@@ -40,6 +40,15 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
     const session = queryClient.getQueryState(sessionQuery.queryKey);
     if (error.status === 401 && session?.error instanceof ApiError && session.error.status === 401) return;
     void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true }, { cancelRefetch: false });
+  }
+
+  // A screen that swaps itself for an error message would unmount a form with
+  // unsaved text while the sign-in dialog is open, so a 401 leaves an answer
+  // already on screen as it is; signing in again refetches it.
+  function onQueryError(error: Error, query: Query<unknown, unknown, unknown>) {
+    recheckSession(error, query);
+    if (query.queryHash === hashKey(sessionQuery.queryKey) || query.state.data === undefined) return;
+    if (error instanceof ApiError && error.status === 401) query.setState({ status: 'success', error: null });
   }
 
   function onMutationError(error: Error, _variables: unknown, _result: unknown, mutation: Mutation<unknown, unknown, unknown>) {

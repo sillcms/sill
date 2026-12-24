@@ -74,10 +74,18 @@ func typeBreaks(old, t TypeDef) []string {
 	}
 	for _, f := range t.Fields {
 		if _, ok := known[f.Key]; !ok && f.Required && f.Default == nil {
-			out = append(out, fmt.Sprintf("field %q is new and required, but has no default: existing entries cannot be saved without it. Add Default or drop Required", f.Key))
+			out = append(out, fmt.Sprintf("field %q is new and required, but has no default: existing entries cannot be saved without it. %s", f.Key, withoutRequired(f)))
 		}
 	}
 	return out
+}
+
+// withoutRequired says how to keep entries without a value for f savable.
+func withoutRequired(f FieldDef) string {
+	if f.Unique {
+		return "Drop Required"
+	}
+	return "Add Default or drop Required"
 }
 
 func (t TypeDef) renamedFrom(key string) (FieldDef, bool) {
@@ -109,8 +117,12 @@ func fieldBreaks(old, f FieldDef) []string {
 			report("no longer declares Was(%q): entries not saved since that rename lose the value. Keep the old key in Was", key)
 		}
 	}
-	if f.Required && f.Default == nil && (!old.Required || old.Default != nil) {
-		report("is now required without a default: entries without a value cannot be saved. Add Default or drop Required")
+	switch {
+	case f.Required && f.Default == nil && (!old.Required || old.Default != nil):
+		report("is now required without a default: entries without a value cannot be saved. %s", withoutRequired(f))
+	// A cleared default is stored as null, which the default does not replace.
+	case f.Required && !old.Required && old.Default != nil:
+		report("is now required: entries that cleared its default cannot be saved. Drop Required")
 	}
 	if f.Unique && !old.Unique {
 		report("is now unique: entries that share a value cannot be saved")

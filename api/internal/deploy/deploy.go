@@ -30,6 +30,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/adminevents"
+	"gocms/api/internal/db"
 )
 
 type StaticDeployArgs struct {
@@ -48,7 +49,9 @@ type StaticDeployArgs struct {
 // its job rather than in pending_publish_changes, because the worker folds
 // every pending change into one run credited to the newest.
 type RetryRun struct {
-	ID      uuid.UUID  `json:"id"`
+	ID uuid.UUID `json:"id"`
+	// Of is the deploys row the caller asked to run again.
+	Of      int64      `json:"of,omitempty"`
 	Kind    string     `json:"kind"`
 	ActorID *uuid.UUID `json:"actor_id"`
 	Summary string     `json:"summary"`
@@ -100,6 +103,11 @@ type PublishEvent struct {
 	// batch that did not come from a named change.
 	ActorID *uuid.UUID
 	Summary string
+	// jobID is the River job that runs the batch and lastChange the id of the
+	// newest pending change in it, so a publisher can tell a retried batch from
+	// a new one. jobID is zero outside a job.
+	jobID      int64
+	lastChange int64
 	// static is the render mode the worker read once for this run, so the
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
@@ -160,7 +168,7 @@ const KindTagsOnly = "tags_only"
 
 // KindRepurge, as the Kind of the Change a write passes, records a marker
 // that no run counts or names. A run that drains only markers repeats the
-// purge of a change an earlier run took, so the worker records it as
+// purge of a change that has a history row already, so the worker records it as
 // KindCachePurge, which history lists only when it fails. It is separate from
 // KindTagsOnly so a purge that has no earlier run to repeat, such as a cache
 // clear, still runs as a retryable publish: KindTagsOnly leaves a marker too,
@@ -346,6 +354,35 @@ func LatestPurgeGeneration(ctx context.Context, pool *pgxpool.Pool) (uint64, err
 	return uint64(generation), nil
 }
 
+// RaisePurgeGeneration moves the durable purge generation past seen, the
+// generation a shared page cache has reached, and records tag as purged there.
+// It does nothing unless the durable generation is behind, which happens when
+// the database was replaced by an older copy; purges at generations the cache
+// has already passed would leave its pages in place.
+func RaisePurgeGeneration(ctx context.Context, pool *pgxpool.Pool, seen uint64, tag string) error {
+	if _, err := pool.Exec(ctx, `WITH tick AS (UPDATE purge_generation_state SET generation = $1::bigint + 1
+			WHERE id = true AND generation < $1::bigint RETURNING generation)
+		INSERT INTO purge_generations (tag, generation) SELECT $2, generation FROM tick
+		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)`,
+		int64(seen), tag); err != nil { //nolint:gosec // generations come from a bigint column
+		return fmt.Errorf("raise purge generation: %w", err)
+	}
+	return nil
+}
+
+// RecordPurge records tag as purged at the current durable purge generation
+// and returns that generation, without allocating a new one.
+func RecordPurge(ctx context.Context, pool *pgxpool.Pool, tag string) (uint64, error) {
+	var generation int64
+	if err := pool.QueryRow(ctx, `INSERT INTO purge_generations (tag, generation)
+		SELECT $1, generation FROM purge_generation_state WHERE id = true
+		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)
+		RETURNING generation`, tag).Scan(&generation); err != nil {
+		return 0, fmt.Errorf("record purge of %s: %w", tag, err)
+	}
+	return uint64(generation), nil
+}
+
 // Trigger queues a publish now without naming a change, for the initial static build.
 func (n *Notifier) Trigger(ctx context.Context) error {
 	_, err := n.client.Insert(ctx, StaticDeployArgs{Reason: "manual"}, nil)
@@ -364,10 +401,32 @@ func (n *Notifier) TriggerTx(ctx context.Context, tx pgx.Tx, change Change) erro
 	return err
 }
 
-// RetryTx queues change as a run of its own in tx. The worker records it as
-// one history row with exactly this kind, actor and summary.
-func (n *Notifier) RetryTx(ctx context.Context, tx pgx.Tx, change Change) error {
-	retry := &RetryRun{ID: uuid.New(), Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary, ImpersonatorID: change.ImpersonatorID}
+// ErrRetryQueued refuses a retry while another retry of the same run has not
+// finished.
+var ErrRetryQueued = db.Conflict("a retry of this deploy run is already queued")
+
+// RetryTx queues run runID again as change, a run of its own, in tx. The
+// worker records it as one history row with exactly this kind, actor and
+// summary. It returns ErrRetryQueued while an earlier retry of the run is
+// unfinished, or while the run is itself a retry River will still attempt
+// again.
+func (n *Notifier) RetryTx(ctx context.Context, tx pgx.Tx, runID int64, change Change) error {
+	// The row lock makes two retries of one run take turns.
+	var jobID *int64
+	if err := tx.QueryRow(ctx, `SELECT job_id FROM deploys WHERE id = $1 FOR UPDATE`, runID).Scan(&jobID); err != nil {
+		return fmt.Errorf("lock deploy run %d for a retry: %w", runID, err)
+	}
+	var queued bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job
+		WHERE kind = $1 AND state NOT IN ('completed', 'cancelled', 'discarded')
+		AND ((args->'retry'->>'of')::bigint = $2 OR (id = $3 AND args->'retry' IS NOT NULL)))`,
+		StaticDeployArgs{}.Kind(), runID, jobID).Scan(&queued); err != nil {
+		return fmt.Errorf("check queued retries of deploy run %d: %w", runID, err)
+	}
+	if queued {
+		return ErrRetryQueued
+	}
+	retry := &RetryRun{ID: uuid.New(), Of: runID, Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary, ImpersonatorID: change.ImpersonatorID}
 	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual", Retry: retry}, nil)
 	return err
 }
@@ -421,6 +480,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
 		ActorID: run.actorID, Summary: run.summary, static: mode, report: report,
 	}
+	if job.JobRow != nil {
+		event.jobID = job.ID
+	}
+	if n := len(run.changes); n != 0 {
+		event.lastChange = run.changes[n-1].id
+	}
 	notifyDeploy(ctx, w.pool, run.id, "running")
 
 	publishErr := w.publish(ctx, event)
@@ -439,7 +504,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	}
 	slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", run.id)
 	if job.Args.Retry != nil {
-		// Pending work has its own job; snoozing would run the retry twice.
+		// Pending work runs in a job of its own; snoozing would run the retry
+		// twice. The retry has succeeded, so a failure here must not fail it.
+		if err := w.queuePending(ctx); err != nil {
+			slog.ErrorContext(ctx, "queue pending publish work after a retry", "event", "deploy.pending_queue_failed", "deploy_id", run.id, "err", err)
+		}
 		return nil
 	}
 
@@ -452,6 +521,32 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		return river.JobSnooze(w.settings.Debounce)
 	}
 	return nil
+}
+
+// queuePending queues an ordinary publish for work that is still pending.
+// While the job that recorded the work is alive the insert folds into it; when
+// that job has used up its attempts, nothing else would publish the work until
+// the next change.
+func (w *Worker) queuePending(ctx context.Context) error {
+	pending, err := pendingWork(ctx, w.pool)
+	if err != nil || !pending {
+		return err
+	}
+	rows, err := w.pool.Query(ctx, `SELECT tag FROM pending_publish_tags`)
+	if err != nil {
+		return err
+	}
+	tags, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		return err
+	}
+	_, err = client.Insert(ctx, StaticDeployArgs{Reason: "content_changed", AddressPurge: pathTagsOnly(tags)},
+		&river.InsertOpts{ScheduledAt: time.Now().Add(w.settings.Debounce)})
+	return err
 }
 
 func notifyDeploy(ctx context.Context, pool *pgxpool.Pool, id int64, status string) {
@@ -556,14 +651,16 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	if job.Args.Retry != nil {
 		return w.startRetryRun(ctx, job.Args.Retry, jobID, buildsStatic)
 	}
+	var interrupted []int64
 	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		if err := lockPendingTx(ctx, tx); err != nil {
 			return err
 		}
-		recovered, err := recoverInterruptedTx(ctx, tx, jobID)
+		recovered, ids, err := recoverInterruptedTx(ctx, tx, jobID)
 		if err != nil {
 			return err
 		}
+		interrupted = ids
 		drainedTags, err := drainPendingTagsTx(ctx, tx)
 		if err != nil {
 			return err
@@ -618,6 +715,9 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start deploy run: %w", err)
 	}
+	for _, id := range interrupted {
+		notifyDeploy(ctx, w.pool, id, "failed")
+	}
 	if r.actorID != nil {
 		if err := creditRunActor(ctx, w.pool, r.id, *r.actorID); err != nil {
 			return startedRun{}, fmt.Errorf("credit deploy actor: %w", err)
@@ -635,6 +735,7 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
 	}
+	var interrupted []int64
 	err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		// The caller is written with the row, after locking the user the way
 		// creditRunActor does, so no stop can leave the row without it. The user
@@ -654,8 +755,12 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 			}
 		}
 		if jobID != nil {
-			if _, err := tx.Exec(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL
-				WHERE job_id = $2 AND status = 'running'`, interruptedReason, *jobID); err != nil {
+			rows, err := tx.Query(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL
+				WHERE job_id = $2 AND status = 'running' RETURNING id`, interruptedReason, *jobID)
+			if err != nil {
+				return err
+			}
+			if interrupted, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
 				return err
 			}
 		}
@@ -665,6 +770,9 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 	})
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
+	}
+	for _, id := range interrupted {
+		notifyDeploy(ctx, w.pool, id, "failed")
 	}
 	if w.retryStartedHook != nil {
 		if err := w.retryStartedHook(ctx, r.id); err != nil {
@@ -706,35 +814,38 @@ func creditRunActor(ctx context.Context, pool *pgxpool.Pool, runID int64, actor 
 }
 
 // recoverInterruptedTx marks every interrupted run failed and returns the work
-// its payload held. A run counts as interrupted when its River job is no longer
+// their payloads held and their ids. A run counts as interrupted when its River job is no longer
 // running, or when it belongs to this job's earlier attempt.
 //
 // The failed row keeps its attribution. A worker that stopped after startRun
 // committed but before creditRunActor left actor_id null, so it is credited
 // from the payload's actor while that user still exists.
-func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPayload, error) {
+func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPayload, []int64, error) {
 	rows, err := tx.Query(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL,
 			actor_id = COALESCE(deploys.actor_id, (SELECT u.id FROM users u
 				WHERE u.id = NULLIF(old.payload->>'actor_id', '')::uuid FOR KEY SHARE OF u))
 		FROM (SELECT id, payload FROM deploys
-			WHERE status = 'running' AND payload IS NOT NULL
+			WHERE status = 'running' AND payload IS NOT NULL AND kind <> 'hook'
 			AND (($2::bigint IS NOT NULL AND job_id = $2) OR NOT EXISTS (
 				SELECT 1 FROM river_job j WHERE j.id = deploys.job_id AND j.state = 'running'))
 			FOR UPDATE) old
 		WHERE deploys.id = old.id
-		RETURNING old.payload`, interruptedReason, jobID)
+		RETURNING old.id, old.payload`, interruptedReason, jobID)
 	if err != nil {
-		return nil, fmt.Errorf("recover interrupted deploys: %w", err)
+		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}
+	var ids []int64
 	payloads, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (runPayload, error) {
+		var id int64
 		var payload runPayload
-		err := row.Scan(&payload)
+		err := row.Scan(&id, &payload)
+		ids = append(ids, id)
 		return payload, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("recover interrupted deploys: %w", err)
+		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}
-	return payloads, nil
+	return payloads, ids, nil
 }
 
 // drainPendingTagsTx takes every pending tag. lockPendingTx holds the table
@@ -832,6 +943,9 @@ func describeRun(reason string, changes []pendingChange, tags []payloadTag) Chan
 		}
 	}
 	if len(counted) == 0 && len(changes) != 0 && !tagsOnly && reason != "manual" {
+		if len(tags) != 0 && payloadTagsOnly(true, tags) {
+			return Change{Kind: KindCachePurge, Summary: "Purged single addresses"}
+		}
 		return Change{Kind: KindCachePurge, Summary: "Purged cached pages again"}
 	}
 	changes = counted

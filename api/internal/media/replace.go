@@ -32,10 +32,40 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
 	mime := storage.Sniff(data)
-	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
+	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit)
+	defer cancel()
+	var item Item
+	for range 5 {
+		item, err = s.replace(ctx, id, data, mime, user)
+		if !errors.Is(err, errNewCover) {
+			break
+		}
+	}
+	if err != nil {
+		return Item{}, err
+	}
+	return item, nil
+}
+
+func (s *Store) replace(ctx context.Context, id uuid.UUID, data []byte, mime string, user *auth.User) (Item, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
+		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
+			return Item{}, err
+		}
+		// Refused here, a user without the right holds no lock that a save waits
+		// for. The locked row is checked again below.
+		if err := checkManageTx(ctx, tx, id, user); err != nil {
+			return Item{}, err
+		}
+		// The entries that already use the file cannot be scheduled while the
+		// check below runs. They come before the file, in the order db.InTx gives.
+		locked, err := entryIDs(ctx, tx, coveredEntries+` FOR NO KEY UPDATE`, id)
+		if err != nil {
+			return Item{}, err
+		}
 		var key, current, oldVersion string
 		var owner *uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT storage_key,mime,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &current, &oldVersion, &owner)
+		err = tx.QueryRow(ctx, `SELECT storage_key,mime,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &current, &oldVersion, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Item{}, ErrNotFound
 		}
@@ -44,6 +74,22 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		}
 		if !canManage(user, owner) {
 			return Item{}, ErrForbidden
+		}
+		covered, err := entryIDs(ctx, tx, coveredEntries, id)
+		if err != nil {
+			return Item{}, err
+		}
+		inOrder := make(map[uuid.UUID]bool, len(locked))
+		for _, entry := range locked {
+			inOrder[entry] = true
+		}
+		for _, entry := range covered {
+			if !inOrder[entry] {
+				return Item{}, errNewCover
+			}
+		}
+		if err := checkScheduledCoverTx(ctx, tx, id, user); err != nil {
+			return Item{}, err
 		}
 		if _, ok := allowed[mime]; !ok || mime != current {
 			return Item{}, ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", current), Field: "file"}
@@ -71,8 +117,4 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		return m, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, oldVersion),
 			mediaChange(ctx, user, "Replaced file '"+m.Filename+"'"))
 	})
-	if err != nil {
-		return Item{}, err
-	}
-	return item, nil
 }

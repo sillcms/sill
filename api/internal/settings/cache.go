@@ -45,8 +45,8 @@ type CDNStatus struct {
 	LastPurge  *PurgeResult `json:"last_purge"`
 }
 
-// PurgeResult is the latest deploys run that ran the publishers; a cache
-// clear row only queues one.
+// PurgeResult is the latest deploys run that ran the publishers; the row of a
+// cache clear or an address purge only queues one.
 type PurgeResult struct {
 	Status     string     `json:"status"`
 	StartedAt  time.Time  `json:"started_at"`
@@ -145,7 +145,8 @@ const (
 
 // PurgePaths drops the cached copies of the given site addresses, in this
 // instance, the shared store and the CDN, through the same publish that
-// clears a changed page. Each path must start with "/" but not "//".
+// clears a changed page. Each path must start with "/" but not "//". The purge
+// is its own cache_purge run in the history, credited to actor.
 func (s *Store) PurgePaths(ctx context.Context, actor uuid.UUID, paths []string) error {
 	if len(paths) == 0 || len(paths) > MaxPurgePaths {
 		return ValidationError{Msg: fmt.Sprintf("paths must list 1 to %d addresses", MaxPurgePaths), Field: "paths"}
@@ -161,19 +162,37 @@ func (s *Store) PurgePaths(ctx context.Context, actor uuid.UUID, paths []string)
 		tags = append(tags, deploy.PathTag(p))
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		summary := fmt.Sprintf("Purged %d addresses", len(paths))
-		if len(paths) == 1 {
-			summary = fmt.Sprintf("Purged the address %s", paths[0])
+		if err := deploy.RecordAddressPurgeTx(ctx, tx, actor, addressPurgeSummary(paths)); err != nil {
+			return fmt.Errorf("record address purge run: %w", err)
 		}
-		change := deploy.ChangeFor(ctx, summary)
-		change.ActorID = &actor
-		return s.notify.PublicContentChangedTx(ctx, tx, tags, change)
+		return s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.Change{Kind: deploy.KindRepurge})
 	})
 	if err != nil {
 		return fmt.Errorf("queue cache purge: %w", err)
 	}
 	logging.FromContext(ctx).InfoContext(ctx, "cached pages purged", "event", "cache.paths_purged", "actor_id", actor, "paths", paths)
 	return nil
+}
+
+// maxPurgeSummary bounds, in characters, the addresses one summary lists.
+const maxPurgeSummary = 500
+
+// addressPurgeSummary lists the purged addresses. A list past maxPurgeSummary
+// ends in a count of the rest.
+func addressPurgeSummary(paths []string) string {
+	if len(paths) == 1 {
+		return "Purged the address " + paths[0]
+	}
+	list, size := paths[0], utf8.RuneCountInString(paths[0])
+	for i, p := range paths[1:] {
+		size += len(", ") + utf8.RuneCountInString(p)
+		if size > maxPurgeSummary {
+			list += fmt.Sprintf(" and %d more", len(paths)-1-i)
+			break
+		}
+		list += ", " + p
+	}
+	return fmt.Sprintf("Purged %d addresses: %s", len(paths), list)
 }
 
 // SetCDNPurge turns CDN purging on or off. It calls no deploy notifier: the
@@ -260,7 +279,7 @@ func (s *Store) readCacheStatus(ctx context.Context, q querier) (CacheStatus, er
 		FROM (SELECT 1) one
 		LEFT JOIN cache_clear_state c ON c.id = true
 		LEFT JOIN users u ON u.id = c.cleared_by
-		LEFT JOIN LATERAL (SELECT status, started_at, finished_at FROM deploys WHERE kind NOT IN ('cache_clear', 'hook') ORDER BY id DESC LIMIT 1) d ON true`).
+		LEFT JOIN LATERAL (SELECT status, started_at, finished_at FROM deploys WHERE kind NOT IN ('cache_clear', 'hook') AND (kind <> 'cache_purge' OR job_id IS NOT NULL) ORDER BY id DESC LIMIT 1) d ON true`).
 		Scan(&out.LastClearedAt, &actorID, &actorName, &actorEmail, &out.CDN.Enabled, &purgeStatus, &purgeStarted, &purgeFinished)
 	if err != nil {
 		return CacheStatus{}, fmt.Errorf("read cache clear state: %w", err)

@@ -14,10 +14,14 @@ import { NewEntryForm } from './NewEntryForm';
 
 const realFetch = globalThis.fetch;
 let posts: EntryInput[] = [];
+let typists: (string | null)[] = [];
+let signedInAs = 'u1';
 let taken: string[] = [];
 let refuse: { field: string; message: string } | undefined;
 beforeEach(() => {
   posts = [];
+  typists = [];
+  signedInAs = 'u1';
   taken = [];
   refuse = undefined;
   globalThis.fetch = Object.assign(
@@ -25,6 +29,9 @@ beforeEach(() => {
       if (init?.method !== 'POST') return Response.json({ data: [], total: 0 });
       const sent: EntryInput = JSON.parse(String(init.body));
       posts.push(sent);
+      const typist = new Headers(init.headers).get('X-CMS-User');
+      typists.push(typist);
+      if (typist !== signedInAs) return Response.json({ detail: 'This was typed as another user, so it was not saved.', code: 'user_changed' }, { status: 409 });
       if (taken.includes(sent.slug)) return Response.json({ detail: 'an entry with this type, language and slug already exists' }, { status: 409 });
       if (refuse) return Response.json({ detail: refuse.message, errors: [refuse] }, { status: 422 });
       return Response.json({ data: { ...sent, id: 'new1', status: 'draft', version: 1 } }, { status: 201 });
@@ -133,5 +140,18 @@ test('a title used before still gets an address of its own', async () => {
   await create();
   expect(posts.map((p) => p.slug)).toEqual(['meetup', expect.stringMatching(/^meetup-[a-z0-9]{6}$/)]);
   expect(page.path()).toBe('/entries/new1');
+  await page.unmount();
+});
+
+test('an entry typed before another tab signed in as someone else is refused, and the text stays', async () => {
+  const page = await mount();
+  await type('input[name="title"]', 'Meetup');
+  await type('#field-venue', 'Barn');
+  signedInAs = 'u2';
+  await create();
+  expect(typists).toEqual(['u1']);
+  expect(document.body.textContent).toContain('This was typed as another user');
+  expect(q<HTMLInputElement>('#field-venue').value).toBe('Barn');
+  expect(page.path()).toBe('/');
   await page.unmount();
 });

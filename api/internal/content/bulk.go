@@ -295,8 +295,7 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 	}
 }
 
-// copiedFields is src's custom fields for a copy, with the unique ones cleared:
-// left out, one would take its default.
+// copiedFields is src's custom fields for a copy, without the unique ones.
 func (s *Store) copiedFields(src Entry) (json.RawMessage, error) {
 	t, _ := s.model.Type(src.Type)
 	stored, err := model.ParseValues(src.fields)
@@ -309,7 +308,7 @@ func (s *Store) copiedFields(src Entry) (json.RawMessage, error) {
 			return nil, refuseField(f, "must be unique and is required, so this entry cannot be duplicated")
 		}
 		if f.Unique {
-			values[f.Key] = json.RawMessage("null")
+			delete(values, f.Key)
 		}
 	}
 	return values.JSON()
@@ -336,7 +335,9 @@ func copyTitle(title string) string {
 func (s *Store) copySlug(ctx context.Context, src Entry) (string, error) {
 	// Room for "-copy-NNN" within the 200-character slug limit.
 	base := strings.TrimRight(src.Slug[:min(len(src.Slug), 190)], "-") + "-copy"
-	rows, err := s.pool.Query(ctx, `SELECT slug FROM entries WHERE type = $1 AND lang = $2 AND (slug = $3 OR slug LIKE $3 || '-%')`,
+	rows, err := s.pool.Query(ctx, `SELECT slug FROM (SELECT type, lang, slug FROM entries
+		UNION ALL SELECT type, lang, slug FROM `+reservedAddressesSQL+` r) a
+		WHERE type = $1 AND lang = $2 AND (slug = $3 OR slug LIKE $3 || '-%')`,
 		src.Type, src.Lang, base)
 	if err != nil {
 		return "", err

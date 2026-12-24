@@ -579,6 +579,7 @@ func TestOIDCHostedDomainClaimOfAnotherTypeStillSignsIn(t *testing.T) {
 // that was registered with a work address.
 func TestOIDCGoogleAllowedDomainNeedsHostedDomain(t *testing.T) {
 	const google = "https://accounts.google.com"
+	const googleHostOnly = "accounts.google.com"
 	p := oidctest.New(t)
 	for _, tc := range []struct {
 		name, issuer, email string
@@ -590,6 +591,8 @@ func TestOIDCGoogleAllowedDomainNeedsHostedDomain(t *testing.T) {
 		{"no hosted domain claim", google, "ada@corp.example", nil, []string{"corp.example"}, OIDCRefusedDomain},
 		{"hosted domain that is not a string", google, "ada@corp.example", true, []string{"corp.example"}, OIDCRefusedDomain},
 		{"workspace account", google, "ada@corp.example", "corp.example", []string{"corp.example"}, ""},
+		{"personal account on the host-only issuer", googleHostOnly, "ada@corp.example", "", []string{"corp.example"}, OIDCRefusedDomain},
+		{"workspace account on the host-only issuer", googleHostOnly, "ada@corp.example", "corp.example", []string{"corp.example"}, ""},
 		{"workspace account on a secondary domain", google, "ada@corp.example", "parent.example", []string{"corp.example"}, ""},
 		{"hosted domain allowed but email domain not", google, "ada@other.example", "corp.example", []string{"corp.example"}, OIDCRefusedDomain},
 		{"gmail address", google, "ada@gmail.com", "", []string{"gmail.com"}, ""},
@@ -606,6 +609,125 @@ func TestOIDCGoogleAllowedDomainNeedsHostedDomain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Linking by email needs an address Google itself manages, with or without
+// allowed domains: a Workspace account or Gmail.
+func TestOIDCGoogleLinksByEmailOnlyForManagedAddresses(t *testing.T) {
+	p := oidctest.New(t)
+	for _, tc := range []struct {
+		name, issuer, email string
+		hd                  any
+		want                string
+	}{
+		{"no hosted domain", googleIssuer, "ada@corp.example", nil, OIDCRefusedNotLinked},
+		{"no hosted domain on the host-only issuer", googleIssuerHost, "ada@corp.example", "", OIDCRefusedNotLinked},
+		{"workspace account", googleIssuer, "ada@corp.example", "corp.example", ""},
+		{"gmail address", googleIssuer, "ada@gmail.com", nil, ""},
+		{"another provider", "https://id.example", "ada@corp.example", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, pool := oidcTestStore(t, p, OIDCPolicy{LinkVerifiedEmail: true})
+			u, err := store.CreateUser(t.Context(), tc.email, "Ada", RoleEditor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := oidcIdentity{issuer: tc.issuer, subject: "subject-1", email: tc.email,
+				claims: oidcClaims{Email: tc.email, EmailVerified: true, Name: "Ada", HostedDomain: tc.hd}}
+			res, err := store.signInWithOIDC(t.Context(), store.oidc, id, nil, nil, LoginMetadata{})
+			if tc.want == "" {
+				if err != nil || res.User.ID != u.ID {
+					t.Fatalf("signed in as %s (err %v), want %s", res.User.ID, err, u.ID)
+				}
+				return
+			}
+			if got := refusalReason(err); got != tc.want {
+				t.Fatalf("refusal = %q (err %v), want %q", got, err, tc.want)
+			}
+			if _, identities, sessions, managed := oidcCounts(t, pool); identities != 0 || sessions != 0 || managed != 0 {
+				t.Fatalf("identities, sessions, managed = %d, %d, %d; want none", identities, sessions, managed)
+			}
+		})
+	}
+}
+
+func TestOIDCGoogleIssuerSpellingsAreOneAccount(t *testing.T) {
+	p := oidctest.New(t)
+	for _, tc := range []struct{ name, stored, token string }{
+		{"stored long, token short", googleIssuer, googleIssuerHost},
+		{"stored short, token long", googleIssuerHost, googleIssuer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, pool := oidcTestStore(t, p, OIDCPolicy{InviteOnly: true})
+			u, err := store.CreateUser(t.Context(), "ada@corp.example", "Ada", RoleEditor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+				VALUES (gen_random_uuid(), $1, $2, 'subject-1', 'ada@corp.example')`, u.ID, tc.stored); err != nil {
+				t.Fatal(err)
+			}
+			// The provider email has changed since, so only the identity finds the account.
+			id := oidcIdentity{issuer: tc.token, subject: "subject-1", email: "ada.new@corp.example",
+				claims: oidcClaims{EmailVerified: true, Name: "Ada", HostedDomain: "corp.example"}}
+			res, err := store.signInWithOIDC(t.Context(), store.oidc, id, nil, nil, LoginMetadata{})
+			if err != nil || res.User.ID != u.ID {
+				t.Fatalf("signed in as %s (err %v), want %s", res.User.ID, err, u.ID)
+			}
+			var identities int
+			var email string
+			if err := pool.QueryRow(t.Context(), `SELECT count(*), max(email) FROM user_identities`).Scan(&identities, &email); err != nil {
+				t.Fatal(err)
+			}
+			if identities != 1 || email != "ada.new@corp.example" {
+				t.Fatalf("identities = %d with email %q, want the one linked account updated", identities, email)
+			}
+		})
+	}
+	// Before new links had one spelling, a sign-in after an email change could
+	// link the second spelling to another account.
+	for _, tc := range []struct{ name, token, want string }{
+		{"both linked, token long", googleIssuer, "ada@corp.example"},
+		{"both linked, token short", googleIssuerHost, "grace@corp.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, pool := oidcTestStore(t, p, OIDCPolicy{InviteOnly: true})
+			for _, link := range []struct{ email, issuer string }{
+				{"ada@corp.example", googleIssuer},
+				{"grace@corp.example", googleIssuerHost},
+			} {
+				u, err := store.CreateUser(t.Context(), link.email, "Linked", RoleEditor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+					VALUES (gen_random_uuid(), $1, $2, 'subject-1', $3)`, u.ID, link.issuer, link.email); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := oidcIdentity{issuer: tc.token, subject: "subject-1", email: "ada.new@corp.example",
+				claims: oidcClaims{EmailVerified: true, Name: "Ada", HostedDomain: "corp.example"}}
+			res, err := store.signInWithOIDC(t.Context(), store.oidc, id, nil, nil, LoginMetadata{})
+			if err != nil || res.User.Email != tc.want {
+				t.Fatalf("signed in as %q (err %v), want %q", res.User.Email, err, tc.want)
+			}
+		})
+	}
+	t.Run("new links use the long form", func(t *testing.T) {
+		store, pool := oidcTestStore(t, p, OIDCPolicy{})
+		id := oidcIdentity{issuer: googleIssuerHost, subject: "subject-1", email: "ada@gmail.com",
+			claims: oidcClaims{EmailVerified: true, Name: "Ada"}}
+		if _, err := store.signInWithOIDC(t.Context(), store.oidc, id, nil, nil, LoginMetadata{}); err != nil {
+			t.Fatal(err)
+		}
+		var issuer string
+		if err := pool.QueryRow(t.Context(), `SELECT issuer FROM user_identities`).Scan(&issuer); err != nil {
+			t.Fatal(err)
+		}
+		if issuer != googleIssuer {
+			t.Fatalf("stored issuer = %q, want %q", issuer, googleIssuer)
+		}
+	})
 }
 
 func TestOIDCNeverLinksAnAdministratorByEmail(t *testing.T) {

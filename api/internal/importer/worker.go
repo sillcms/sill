@@ -46,11 +46,11 @@ func (e stageError) Error() string { return e.reason + ": " + e.err.Error() }
 func (e stageError) Unwrap() error { return e.err }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
-	var storageKey, sourceRef string
+	var storageKey, sourceRef, source string
 	err := w.pool.QueryRow(ctx, `UPDATE wordpress_import_runs
 		SET status = 'running', started_at = coalesce(started_at, now()), error = ''
 		WHERE id = $1 AND mode = 'scan' AND status NOT IN ('scanned', 'succeeded')
-		RETURNING storage_key, source_ref`, job.Args.RunID).Scan(&storageKey, &sourceRef)
+		RETURNING storage_key, source_ref, source`, job.Args.RunID).Scan(&storageKey, &sourceRef, &source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -84,23 +84,41 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 		events = 0
 		return nil
 	}
-	if err := scanWXR(ctx, file, offset, state, progress); err != nil {
-		return w.fail(ctx, job, stageError{"could not scan the export file", err})
-	}
-	if err := w.saveCheckpoint(ctx, job.Args.RunID, sourceRef, state, pending, lastOffset); err != nil {
-		return w.fail(ctx, job, stageError{"could not record the scan checkpoint", err})
-	}
-	permalinkFile, err := w.driver.Open(ctx, storageKey)
-	if err != nil {
-		return w.fail(ctx, job, stageError{"could not open the uploaded file", err})
-	}
-	mappings, err := scanPermalinkMappings(ctx, permalinkFile, sourceRef)
-	closeErr := permalinkFile.Close()
-	if err != nil {
-		return w.fail(ctx, job, stageError{"could not scan permalink mappings", err})
-	}
-	if closeErr != nil {
-		return w.fail(ctx, job, stageError{"could not scan permalink mappings", closeErr})
+	var mappings []PermalinkMapping
+	if source == "database" {
+		snapshot, decodeErr := decodeDatabaseSnapshot(file)
+		if decodeErr != nil {
+			return w.fail(ctx, job, stageError{"could not scan the export file", decodeErr})
+		}
+		if err := scanDatabaseDocument(ctx, snapshot.document, offset, state, progress); err != nil {
+			return w.fail(ctx, job, stageError{"could not scan the export file", err})
+		}
+		if err := w.saveCheckpoint(ctx, job.Args.RunID, sourceRef, state, pending, lastOffset); err != nil {
+			return w.fail(ctx, job, stageError{"could not record the scan checkpoint", err})
+		}
+		mappings, err = permalinkMappingsFromDocument(ctx, snapshot.document, sourceRef)
+		if err != nil {
+			return w.fail(ctx, job, stageError{"could not scan permalink mappings", err})
+		}
+	} else {
+		if err := scanWXR(ctx, file, offset, state, progress); err != nil {
+			return w.fail(ctx, job, stageError{"could not scan the export file", err})
+		}
+		if err := w.saveCheckpoint(ctx, job.Args.RunID, sourceRef, state, pending, lastOffset); err != nil {
+			return w.fail(ctx, job, stageError{"could not record the scan checkpoint", err})
+		}
+		permalinkFile, err := w.driver.Open(ctx, storageKey)
+		if err != nil {
+			return w.fail(ctx, job, stageError{"could not open the uploaded file", err})
+		}
+		mappings, err = scanPermalinkMappings(ctx, permalinkFile, sourceRef)
+		closeErr := permalinkFile.Close()
+		if err != nil {
+			return w.fail(ctx, job, stageError{"could not scan permalink mappings", err})
+		}
+		if closeErr != nil {
+			return w.fail(ctx, job, stageError{"could not scan permalink mappings", closeErr})
+		}
 	}
 	report := state.report()
 	report.Permalinks.Objects = mappings

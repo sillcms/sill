@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
 )
 
 const staticBuildLockKey int64 = 0x676f636d737462
@@ -73,19 +75,11 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	timeout := p.buildTimeout()
 	apiURL := staticValueOr(p.APIURL, "http://localhost:8795")
 
-	conn, err := p.Pool.Acquire(ctx)
+	lock, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
 	if err != nil {
 		return fmt.Errorf("static build lock: %w", err)
 	}
-	defer conn.Release()
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, staticBuildLockKey)
-		cancel()
-	}()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, staticBuildLockKey); err != nil {
-		return fmt.Errorf("static build lock: %w", err)
-	}
+	defer db.CloseSession(lock)
 
 	buildsDir := filepath.Join(outputDir, "builds")
 	if err := os.MkdirAll(buildsDir, 0o755); err != nil {
@@ -96,6 +90,13 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	buildDir := filepath.Join(buildsDir, name)
 
 	imageCache := filepath.Join(outputDir, "astro-cache")
+	// The build lock covers the report too. One left by a build that was cut
+	// short must not name a page of this build.
+	reportPath := filepath.Join(outputDir, buildReportName)
+	if err := os.RemoveAll(reportPath); err != nil {
+		return fmt.Errorf("remove the last build report: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(reportPath) }()
 	buildCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(buildCtx, "sh", "-c", buildCmd)
@@ -106,7 +107,8 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		"ASTRO_OUT_DIR": buildDir,
 		// Outside builds/, so the images Astro converted for one build are
 		// reused by the next instead of encoded again.
-		"ASTRO_CACHE_DIR": imageCache,
+		"ASTRO_CACHE_DIR":    imageCache,
+		"ASTRO_BUILD_REPORT": reportPath,
 	})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -141,7 +143,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		event.report.setPages(nil, &progress.done)
 		return &BuildError{
 			TimedOut: errors.Is(buildCtx.Err(), context.DeadlineExceeded),
-			Page:     progress.failedPage(),
+			Page:     failedPage(reportPath),
 			err:      base,
 		}
 	}
@@ -273,7 +275,7 @@ func staticEnvWith(base []string, values map[string]string) []string {
 			out = append(out, item)
 		}
 	}
-	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "ASTRO_CACHE_DIR"} {
+	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "ASTRO_CACHE_DIR", "ASTRO_BUILD_REPORT"} {
 		out = append(out, key+"="+values[key])
 	}
 	return out

@@ -1,16 +1,17 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { errorText } from '../api';
 import { entryKeys } from '../entries';
 import { applyServerErrors } from '../form-errors';
 import { formatDateTime } from '../format';
-import { COMMENT_MAX, type ReviewThread, replyToThread, setThreadResolved, THREAD_PAGE, threadsQuery } from '../review';
+import { COMMENT_MAX, type ReviewThread, type ThreadAnchor, replyToThread, setThreadResolved, THREAD_PAGE, threadsQuery } from '../review';
 import { Button } from '../ui/Button';
 import { Field, FormAlert, Textarea } from '../ui/Field';
 import { Dialog } from '../ui/Overlay';
+import { commentDrafts } from './comment-drafts';
 
 const CommentSchema = z.object({
   body: z
@@ -161,18 +162,27 @@ function ReplyForm({
     reset,
     watch,
     formState: { errors },
-  } = useForm<CommentValues>({ resolver: zodResolver(CommentSchema), defaultValues: { body: '' } });
+    setValue,
+  } = useForm<CommentValues>({ resolver: zodResolver(CommentSchema), defaultValues: { body: commentDrafts.reply(entryId, threadId) } });
   const reply = useMutation({
     mutationFn: (body: string) => replyToThread(entryId, threadId, body),
     meta: { errorToast: false },
     onSuccess: () => {
-      reset();
+      // Empty, not the defaults: a box mounted after a restore starts with the kept text.
+      reset({ body: '' });
+      commentDrafts.setReply(entryId, threadId, '');
       onAnnounce('Reply posted.');
       void queryClient.invalidateQueries({ queryKey: entryKeys.threads(entryId) });
     },
     onError: (err) => applyServerErrors(err, setError, ['body']),
   });
   const body = watch('body');
+  // The text is kept in memory so a session that ends under it can save it.
+  useEffect(() => commentDrafts.setReply(entryId, threadId, body), [entryId, threadId, body]);
+  const restored = useSyncExternalStore(commentDrafts.subscribe, commentDrafts.epoch, commentDrafts.epoch);
+  useEffect(() => {
+    if (restored > 0) setValue('body', commentDrafts.reply(entryId, threadId));
+  }, [restored, entryId, threadId, setValue]);
   return (
     <form id={formId} className="ed-reply" noValidate onSubmit={handleSubmit((v) => reply.mutate(v.body))}>
       <FormAlert errors={errors} />
@@ -190,18 +200,20 @@ function ReplyForm({
 
 // The first comment of a new thread, on the text selected in the body.
 export function NewCommentDialog({
-  quote,
+  entryId,
+  anchor,
   onOpenChange,
   onPost,
 }: {
-  quote: string | null;
+  entryId: string;
+  anchor: ThreadAnchor | null;
   onOpenChange: (open: boolean) => void;
   onPost: (body: string) => Promise<unknown>;
 }) {
   const [tooLong, setTooLong] = useState(false);
   return (
     <Dialog
-      open={quote !== null}
+      open={anchor !== null}
       onOpenChange={onOpenChange}
       title="Comment"
       footer={
@@ -213,17 +225,19 @@ export function NewCommentDialog({
         </>
       }
     >
-      {quote !== null && <NewCommentForm quote={quote} onPost={onPost} onTooLong={setTooLong} />}
+      {anchor !== null && <NewCommentForm entryId={entryId} anchor={anchor} onPost={onPost} onTooLong={setTooLong} />}
     </Dialog>
   );
 }
 
 function NewCommentForm({
-  quote,
+  entryId,
+  anchor,
   onPost,
   onTooLong,
 }: {
-  quote: string;
+  entryId: string;
+  anchor: ThreadAnchor;
   onPost: (body: string) => Promise<unknown>;
   onTooLong: (tooLong: boolean) => void;
 }) {
@@ -233,8 +247,10 @@ function NewCommentForm({
     setError,
     watch,
     formState: { errors, isSubmitting },
-  } = useForm<CommentValues>({ resolver: zodResolver(CommentSchema), defaultValues: { body: '' } });
+  } = useForm<CommentValues>({ resolver: zodResolver(CommentSchema), defaultValues: { body: commentDrafts.thread(entryId)?.body ?? '' } });
   const body = watch('body');
+  // The text is kept in memory so a session that ends under it can save it.
+  useEffect(() => commentDrafts.setThread(entryId, anchor, body), [entryId, anchor, body]);
   const over = commentTooLong(body);
   // The Post button sits in the dialog's footer, outside this form.
   useEffect(() => onTooLong(over), [over, onTooLong]);
@@ -253,7 +269,7 @@ function NewCommentForm({
       })}
     >
       <FormAlert errors={errors} />
-      <blockquote className="ed-quote">{quote}</blockquote>
+      <blockquote className="ed-quote">{anchor.quote}</blockquote>
       <Field label="Comment" error={errors.body?.message} count={{ length: body.length, max: COMMENT_MAX }}>
         <Textarea rows={4} autoFocus {...register('body')} />
       </Field>

@@ -109,10 +109,44 @@ func TestEntryFieldsOverHTTP(t *testing.T) {
 		t.Errorf("public entry = %d %s, want 200 without custom fields", status, raw)
 	}
 
-	// The talk type shows the field to everyone.
+	// The talk type shows the field to everyone, so the change would clear it.
 	version++ // Publishing moved it.
 	status, saved = put(`{"type":"talk","slug":"meetup","lang":"en","title":"Meetup"}`)
-	if status != http.StatusOK || !strings.Contains(saved, `"type":"talk"`) || strings.Contains(saved, "C-7") {
-		t.Errorf("type change by a token without entries:read = %d %s, want 200 without the admin-only value", status, saved)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(saved, `"field":"type"`) || strings.Contains(saved, "C-7") {
+		t.Errorf("type change by a token without entries:read = %d %s, want 422 on type without the value", status, saved)
+	}
+}
+
+// Keys belong to the user, whose tokens can have different rights.
+func TestKeyedEntryCreateIsNotReplayedToATokenThatMayNotRead(t *testing.T) {
+	app, pool := newApp(t, withEvents(t))
+	users, editor := auth.NewStore(pool), testdb.User(t, pool, "editor")
+	full := issue(t, users, editor, auth.NewToken{Name: "full"})
+	writer := issue(t, users, editor, auth.NewToken{Name: "writer", Scopes: []string{string(auth.CapEntriesCreate)}})
+	create := func(token string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/entries",
+			strings.NewReader(`{"type":"event","slug":"meetup","lang":"en","title":"Meetup","fields":{"venue":"Hall","cost_center":"C-7"}}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "meetup")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(raw)
+	}
+	for _, attempt := range []string{"first", "repeated"} {
+		if status, raw := create(full); status != http.StatusCreated || !strings.Contains(raw, "C-7") {
+			t.Fatalf("%s create = %d %s, want 201 with every field", attempt, status, raw)
+		}
+	}
+	if status, raw := create(writer); status != http.StatusUnprocessableEntity || strings.Contains(raw, "C-7") {
+		t.Errorf("the same request by a token without entries:read = %d %s, want 422 without the stored answer", status, raw)
 	}
 }

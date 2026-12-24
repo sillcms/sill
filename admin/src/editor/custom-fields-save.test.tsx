@@ -15,6 +15,8 @@ import { SlotContext } from '../shell/Shell';
 import { capabilitiesFor, profileFor } from '../test-capabilities';
 import { EVENT_MODEL, EVENT_TYPE } from '../test-content-model';
 import type { TranslationProgress } from '../translations';
+import { sessionState } from '../session-expiry';
+import { readDrafts } from './draft-store';
 import { EntryEditor } from './EntryEditor';
 
 // The real EntryEditor on an entry of a declared type, against an API that
@@ -205,6 +207,29 @@ test('a field changed elsewhere meanwhile is not overwritten', async () => {
   expect(document.body.textContent).toContain('Changed elsewhere');
   expect(server.fields?.venue).toBe('Castle');
   await page.unmount();
+});
+
+test('custom fields typed before the session ended are offered again and saved once restored', async () => {
+  const page = await mount();
+  await type('venue', '');
+  await type('directions', 'Door C');
+  await act(async () => sessionState.end());
+  // The page is closed while signed out, and someone saves another field meanwhile.
+  await page.unmount();
+  expect(readDrafts(localStorage, 'u1', 'e1')[0]?.draft.values.fields).toMatchObject({ venue: '', directions: 'Door C' });
+  await act(async () => sessionState.signedIn());
+  expect(saves).toEqual([]);
+  server = { ...server, fields: { ...server.fields, seats: 60 }, version: 5 };
+  const again = await mount();
+  expect([...document.querySelectorAll('.ed-kept li')].map((li) => li.textContent)).toEqual(['Venue changed', 'Directions changed']);
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.ed-kept button')].find((b) => b.textContent === 'Restore')?.click());
+  expect(q<HTMLInputElement>('#field-venue').value).toBe('');
+  expect(q<HTMLTextAreaElement>('#field-directions').value).toBe('Door C');
+  expect(q<HTMLInputElement>('#field-seats').value).toBe('60');
+  await type('venue', 'Barn');
+  await save();
+  expect(saves.map((s) => s.fields)).toEqual([{ venue: 'Barn', directions: 'Door C' }]);
+  await again.unmount();
 });
 
 test('a contributor sees the fields of an event someone else wrote and cannot change them', async () => {

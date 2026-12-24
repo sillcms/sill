@@ -248,7 +248,7 @@ export interface paths {
         };
         /**
          * Deploy history, newest first
-         * @description A cache_purge run repeats the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind a cache clear. The history lists one only when it failed.
+         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started by hand are empty. Without entries:read or users:manage, actor and impersonator are null.
          */
         get: operations["listDeploys"];
         put?: never;
@@ -272,7 +272,7 @@ export interface paths {
         };
         /**
          * The run visitors see
-         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it.
+         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it. Access and hidden fields are as in GET /api/v1/admin/deploys.
          */
         get: operations["getLiveDeploy"];
         put?: never;
@@ -292,7 +292,7 @@ export interface paths {
         };
         /**
          * One deploy run
-         * @description A non-numeric or unknown id is a 404.
+         * @description A non-numeric or unknown id is a 404. Access and hidden fields are as in GET /api/v1/admin/deploys.
          */
         get: operations["getDeploy"];
         put?: never;
@@ -314,7 +314,7 @@ export interface paths {
         put?: never;
         /**
          * Run a past deploy again
-         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
+         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
          */
         post: operations["retryDeploy"];
         delete?: never;
@@ -362,7 +362,10 @@ export interface paths {
          */
         put: operations["updateEntry"];
         post?: never;
-        /** Delete an entry */
+        /**
+         * Delete an entry
+         * @description Deletes the entry for good. While it goes live later (it is scheduled, its working draft is, or a scheduled release holds it) the caller must also be able to publish it.
+         */
         delete: operations["deleteEntry"];
         options?: never;
         head?: never;
@@ -554,7 +557,7 @@ export interface paths {
         put?: never;
         /**
          * Publish, schedule or unpublish an entry
-         * @description Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise.
+         * @description Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Scheduling is a 422 when custom fields of that draft could not be published; for draft, private and trash the entry then keeps the values it had on the site, and a revision keeps the draft's. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise.
          */
         post: operations["setEntryStatus"];
         delete?: never;
@@ -915,7 +918,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a file's bytes
-         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace or a delete of the same file waits for this one. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
+         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A second replace of the same file waits for this one; a delete waits up to a second. 409 when the file is the cover of an entry that goes live later and the caller may not publish that entry. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
          */
         put: operations["replaceMediaFile"];
         post?: never;
@@ -980,7 +983,10 @@ export interface paths {
         get: operations["getMedia"];
         put?: never;
         post?: never;
-        /** Delete media */
+        /**
+         * Delete media
+         * @description Deletes the file. 409 with nothing changed when the file stays in use by another request for more than a second, or when it is the cover of an entry that goes live later and the caller may not publish that entry.
+         */
         delete: operations["deleteMedia"];
         options?: never;
         head?: never;
@@ -1559,6 +1565,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/expiry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When the browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. Asking does not count as activity, so the admin can poll it to warn before an idle session ends. Only for the session cookie; tokens get 404 */
+        get: operations["getSessionExpiry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/email-change": {
         parameters: {
             query?: never;
@@ -1663,7 +1686,7 @@ export interface paths {
         put?: never;
         /**
          * Clear the cached copies of single addresses
-         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. The publishing history lists each call as a cache_purge run of its own, credited to the caller. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.
          */
         post: operations["purgeCachePaths"];
         delete?: never;
@@ -1721,7 +1744,7 @@ export interface paths {
         };
         /**
          * List verified bots seen on the public site
-         * @description Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots: and at most 16 of one directory host: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps the 16 most recent bots of a directory host and at most 10,000 in all; bots seen once go first, then the oldest last_seen. agent and key_id are text the bot chose, not an identity. Needs settings:manage.
+         * @description Web Bot Auth bots whose signature verified on a public request in the last 30 days, most recently seen first. Only the key id, the declared key directory host and counters are kept; a bot is one key id on one directory host. The front door counts in memory and normally writes every 15 s. It holds at most 1,000 distinct unsaved bots, and at most 16 of one directory host: a request from a bot not among them is dropped while that many wait. A failed write delays visibility until a later write succeeds; a batch still unsaved after an hour is dropped. The table keeps the 16 most recent bots of a directory host and at most 10,000 in all; bots seen once go first, then the oldest last_seen. agent and key_id are text the bot chose, not an identity. Needs settings:manage.
          */
         get: operations["listSignedBots"];
         put?: never;
@@ -2360,7 +2383,7 @@ export interface paths {
         };
         /**
          * List globals
-         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals.
+         * @description Needs settings:manage, entries:edit_own or entries:edit_any, so editors can insert a value in a text block. Without settings:manage the list leaves out hidden (public: false) globals. The list is in key order and paged: limit defaults to 50 and is clamped to 100. To read it all, pass the last key received as after until a page comes back short; unlike an offset, this skips no global when one is deleted in between.
          */
         get: operations["listGlobals"];
         put?: never;
@@ -2887,7 +2910,7 @@ export interface paths {
         put?: never;
         /**
          * Deactivate a user
-         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change, in one transaction. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422).
+         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold and any pending email change. Their entries and media stay. What they scheduled stops, and so does every schedule of an entry they wrote and could publish: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. The last active administrator cannot be deactivated (422) and keeps their access. When another write keeps the account, a session or token of the user, or the scheduled work locked for more than 5 seconds the call is a 409 and the user stays active; try again. An administrator then keeps their sessions and tokens; those of any other user have ended, unless one of them or a change of their role to administrator was what stayed locked.
          */
         post: operations["deactivateUser"];
         delete?: never;
@@ -2928,7 +2951,7 @@ export interface paths {
         post?: never;
         /**
          * Reset a user's two-step verification that no server key opens
-         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403.
+         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
          */
         delete: operations["resetUserTwoFactor"];
         options?: never;
@@ -3088,7 +3111,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule or reschedule an entry draft change
-         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason "approval required" without one.
+         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. 409 when the draft moves the entry to an address, or to a language of its translation group, that another entry has or other scheduled work reserves. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason "approval required" without one.
          */
         post: operations["scheduleEntryDraft"];
         /**
@@ -3116,7 +3139,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for an entry
-         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link answers as a missing one.
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link does not open. A link made with a personal API token ends when that token is revoked or expires. One made through an OAuth app ends when the app's grant is withdrawn or expires; the expiry or rotation of one access token does not end it.
          */
         post: operations["createPreviewLink"];
         delete?: never;
@@ -3292,7 +3315,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for a whole release
-         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link answers as a missing one.
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened and within the scopes of the token that made the link, if any: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link does not open. A link made with a personal API token ends when that token is revoked or expires. One made through an OAuth app ends when the app's grant is withdrawn or expires; the expiry or rotation of one access token does not end it.
          */
         post: operations["createReleasePreviewLink"];
         delete?: never;
@@ -3310,7 +3333,7 @@ export interface paths {
         };
         /**
          * List a release's preview share links, newest first
-         * @description Needs entries:read and access to the release. Tokens are not returned; they are shown only when a link is created.
+         * @description Needs entries:read. The release's owner, or a user who may edit any entry, sees all of its links; anyone else only the links they made. Tokens are not returned; they are shown only when a link is created.
          */
         get: operations["listReleasePreviewLinks"];
         put?: never;
@@ -3352,7 +3375,7 @@ export interface paths {
         put?: never;
         /**
          * Publish every entry in a release
-         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. Requires entries:publish_own.
+         * @description Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, has custom fields that cannot go live as they were pinned, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.
          */
         post: operations["publishRelease"];
         delete?: never;
@@ -3372,7 +3395,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule a release
-         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. A release that changed since expected_updated_at gets 409. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. The release also fails as soon as the scheduling user loses that right, or an author of an entry in it can no longer publish. Requires entries:publish_own.
+         * @description Sets the time the release publishes and records the caller as the user it publishes as. An open, scheduled or failed release can be scheduled; scheduling again moves the time and clears a failure. The caller must be able to publish every entry, as for publish. A release that changed since expected_updated_at gets 409, and so does one that moves an entry to an address that another entry has or other scheduled work reserves. At that time a job on the scheduler queue publishes every entry or none, while the scheduled_publishing site setting is on. It checks again that the scheduling user exists, is active and may publish each entry. When not, or when an entry is not ready, the release becomes failed with the reasons and nothing is published. The release also fails as soon as the scheduling user loses that right, or an author of an entry in it can no longer publish. Requires entries:publish_own.
          */
         post: operations["scheduleRelease"];
         delete?: never;
@@ -3633,7 +3656,7 @@ export interface paths {
         };
         /**
          * Stream live admin invalidation events over Server-Sent Events
-         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin from another host. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity; a reconnect without a preceding rotate means events may have been missed.
+         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject a Sec-Fetch-Site other than same-origin and, when Sec-Fetch-Site is absent, an Origin that is neither the request's scheme and host nor the configured admin origin. Streams send a rotate event and close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity. Nothing sent while a stream is disconnected is replayed, including across the planned close, so clients refetch after every reconnect; repeated database errors in the stream's session check close it.
          */
         get: operations["streamAdminEvents"];
         put?: never;
@@ -3771,7 +3794,7 @@ export interface paths {
         get: operations["getEntryView"];
         /**
          * Rename a saved view or replace its config
-         * @description Needs the view's owner, or settings:manage for a shared view.
+         * @description Needs the view's owner, or settings:manage for a shared view. Without config the stored one stays as it is.
          */
         put: operations["updateEntryView"];
         post?: never;
@@ -3839,14 +3862,18 @@ export interface paths {
         get: operations["getMyPreferences"];
         /**
          * Replace the signed-in user's admin preferences
-         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         * @description Replaces every preference; an omitted field is reset. Use PATCH to change one field. An unknown key is rejected.
          */
         put: operations["putMyPreferences"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change some of the signed-in user's admin preferences
+         * @description Changes only the fields sent and answers with every preference, so a write cannot undo another client's change to a different field. An unknown key is rejected.
+         */
+        patch: operations["patchMyPreferences"];
         trace?: never;
     };
     "/api/v1/admin/login-history": {
@@ -3875,7 +3902,10 @@ export interface paths {
         };
         /** Read session lifetime policy */
         get: operations["getSessionPolicy"];
-        /** Replace session lifetime policy */
+        /**
+         * Replace session lifetime policy
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putSessionPolicy"];
         post?: never;
         delete?: never;
@@ -4036,7 +4066,10 @@ export interface paths {
         };
         /** Read the roles required to use two-step verification */
         get: operations["getTwoFactorPolicy"];
-        /** Replace the roles required to use two-step verification */
+        /**
+         * Replace the roles required to use two-step verification
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putTwoFactorPolicy"];
         post?: never;
         delete?: never;
@@ -4057,7 +4090,10 @@ export interface paths {
          * @description Administrators (settings.manage) get the full policy. Every other signed-in user gets PasswordPolicySummary, so a password form can say what will be accepted.
          */
         get: operations["getPasswordPolicy"];
-        /** Replace password policy */
+        /**
+         * Replace password policy
+         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         */
         put: operations["putPasswordPolicy"];
         post?: never;
         delete?: never;
@@ -4382,9 +4418,12 @@ export interface components {
              * @description For an import run, the scan run it was started from
              */
             scan_run_id?: string | null;
-            /** @enum {string} */
-            source: "wxr";
-            /** @description Stable key the scanned object identities are stored under: the export's site URL, or its content hash when it carries none */
+            /**
+             * @description wxr for an uploaded export file, database for a snapshot the sill wordpress scan command read from the WordPress database
+             * @enum {string}
+             */
+            source: "wxr" | "database";
+            /** @description Stable key the scanned object identities are stored under: the site's canonical URL, or the artifact's content hash when it carries none */
             source_ref: string;
             filename: string;
             /** Format: int64 */
@@ -5475,8 +5514,10 @@ export interface components {
         };
         RedirectTestResult: {
             path: string;
-            /** @description The rule that wins for path */
+            /** @description The rule that wins for path. One with only_when_missing applies only while path has no page; see source_entry */
             rule: components["schemas"]["Redirect"] | null;
+            /** @description The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages */
+            source_entry: components["schemas"]["RedirectTargetEntry"] | null;
             /** @description The winning rule's target with path's parameters filled in */
             target?: string;
             chain: components["schemas"]["RedirectHop"][];
@@ -5664,9 +5705,9 @@ export interface components {
             status: "running" | "succeeded" | "failed";
             /** @description The administrator who made the change while viewing the admin as actor; null otherwise. */
             impersonator?: components["schemas"]["DeployActor"] | null;
-            /** @description Null for a system change, a write not named yet, or a user since deleted. */
+            /** @description Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people. */
             actor: components["schemas"]["DeployActor"] | null;
-            /** @description What changed in this run; empty on rows recorded before summaries were. */
+            /** @description What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names. */
             summary: string;
             /** Format: date-time */
             started_at: string;
@@ -5763,6 +5804,11 @@ export interface components {
             password_change_due: boolean;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
+            /**
+             * Format: date-time
+             * @description When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH.
+             */
+            session_expires_at?: string;
             /** @description Set while an administrator views the admin as this user through the calling session. */
             impersonation?: components["schemas"]["Impersonation"] | null;
         };
@@ -5806,7 +5852,7 @@ export interface components {
             /** Format: date-time */
             revoked_at: string | null;
             /**
-             * @description A list reports suspended while the user who made the link is gone, deactivated or may no longer share what it shows: the link does not open. It opens again if they get that right back, unless it is turned off.
+             * @description A list reports suspended while the user who made the link is gone, deactivated or may no longer share what it shows, or while the personal API token or OAuth grant that made it no longer works: the link does not open. When suspension comes only from the user's rights, it opens again if they get that right back, unless it is turned off.
              * @enum {string}
              */
             status: "active" | "expired" | "revoked" | "suspended";
@@ -6048,7 +6094,7 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required" | "gone" | "approval_required";
+            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "user_changed" | "precondition_required" | "gone" | "approval_required";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {
@@ -6539,6 +6585,10 @@ export interface components {
             shared?: boolean;
             config: components["schemas"]["EntryViewConfig"];
         };
+        EntryViewUpdate: {
+            name: string;
+            config?: components["schemas"]["EntryViewConfig"];
+        };
         EntryView: {
             /** Format: uuid */
             id: string;
@@ -6564,7 +6614,7 @@ export interface components {
             total: number;
             /** @description The default view itself, whichever page it sits on */
             default_view: components["schemas"]["EntryView"] | null;
-            /** @description The caller may write personal views (preferences:manage_own) */
+            /** @description The caller may write personal views (preferences:manage_own). False while an administrator views the admin as another user. */
             can_save: boolean;
             /** @description The caller may also write shared views (settings:manage) */
             can_share: boolean;
@@ -7631,6 +7681,8 @@ export interface operations {
             header?: {
                 /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Who typed the entry, as on PUT /entries/{id}. When it names anyone but the caller, nothing is created and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
             };
             path?: never;
             cookie?: never;
@@ -7655,7 +7707,15 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
+            /** @description The slug is taken (code conflict), or X-CMS-User names someone other than the caller (code user_changed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -7698,6 +7758,8 @@ export interface operations {
             header: {
                 /** @description The entry version the edit is based on, as one strong quoted entity tag, e.g. "3". Anything else (unquoted, weak W/"3", a list, *) is refused with 400; a missing header gets 428. */
                 "If-Match": string;
+                /** @description Who typed the changes: a user id, followed by / and the administrator's id when typed while viewing as that user. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
             };
             path: {
                 id: components["parameters"]["Id"];
@@ -7727,7 +7789,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The slug is taken (code conflict), or the entry changed since it was loaded (code stale_version, with current_version) */
+            /** @description The slug is taken (code conflict), the entry changed since it was loaded (code stale_version, with current_version), or X-CMS-User names someone other than the caller (code user_changed) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8520,7 +8582,10 @@ export interface operations {
     setEntryTerms: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Who typed the changes, as on PUT /entries/{id}. When it names anyone but the caller, nothing is saved and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -8553,7 +8618,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description The terms changed since version was read (code conflict), or X-CMS-User names someone other than the caller (code user_changed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -8955,6 +9028,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
@@ -10351,6 +10425,34 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSessionExpiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: date-time */
+                            expires_at: string;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -11935,7 +12037,13 @@ export interface operations {
     };
     listGlobals: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                /** @description Return only globals whose key sorts after this one; empty starts at the first */
+                after?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11955,6 +12063,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -13210,6 +13319,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -13242,7 +13352,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Current account password; required when the caller resets their own enrollment */
+                    password?: string;
+                };
+            };
+        };
         responses: {
             /** @description Two-step verification was reset */
             204: {
@@ -13256,6 +13373,8 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -13784,6 +13903,8 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Lists only releases in these statuses, separated by commas; an unknown one is a 422. counts still covers every release */
+                status?: ("open" | "scheduled" | "publishing" | "published" | "failed")[];
             };
             header?: never;
             path?: never;
@@ -13806,6 +13927,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -14108,6 +14230,7 @@ export interface operations {
             query?: {
                 /** @description Default 50, at most 100 */
                 limit?: number;
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path: {
@@ -14182,6 +14305,11 @@ export interface operations {
                      * @default false
                      */
                     skip_failed?: boolean;
+                    /**
+                     * Format: date-time
+                     * @description The release's updated_at as last read. 409 when the release changed since, so that nobody publishes entries or versions they did not see. Leave it out to skip this check.
+                     */
+                    expected_updated_at?: string;
                 };
             };
         };
@@ -15011,7 +15139,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EntryViewInput"];
+                "application/json": components["schemas"]["EntryViewUpdate"];
             };
         };
         responses: {
@@ -15166,6 +15294,36 @@ export interface operations {
         };
     };
     putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    patchMyPreferences: {
         parameters: {
             query?: never;
             header?: never;

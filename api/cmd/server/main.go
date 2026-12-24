@@ -134,6 +134,7 @@ func main() {
 	analyticsStore := analytics.NewStore(pool)
 	river.AddWorker(workers, analytics.NewSyncWorker(analyticsStore, analytics.NewClient(cfg.AnalyticsAPIURL, cfg.AnalyticsAPIKey)))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
+	river.AddWorker(workers, media.NewDeletedSweepWorker(pool))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
 	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
@@ -156,18 +157,21 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault: {MaxWorkers: 2},
 			"deploy":           {MaxWorkers: 1},
+			deploy.HookQueue:   {MaxWorkers: 1},
+			media.PurgeQueue:   {MaxWorkers: 2},
 			scheduler.Queue:    {MaxWorkers: 1},
 			"webhooks":         {MaxWorkers: 4},
 			exports.Queue:      {MaxWorkers: 1},
 			importer.Queue:     {MaxWorkers: 1},
 			backups.Queue:      {MaxWorkers: 1},
 		},
-		Workers: workers,
+		Workers:                     workers,
+		DiscardedJobRetentionPeriod: media.DiscardedJobRetention,
 	})
 	if err != nil {
 		fatal("river", err)
@@ -193,6 +197,9 @@ func main() {
 	if err := contentStore.RefreshSearchText(ctx); err != nil {
 		slog.Warn("search text refresh", "event", "content.search_text_refresh_failed", "err", err)
 	}
+	if err := contentStore.SyncMediaFields(ctx); err != nil {
+		fatal("media fields", err)
+	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
@@ -212,9 +219,14 @@ func main() {
 	river.AddWorker(workers, backups.NewBackupWorker(backupStore))
 	river.AddWorker(workers, backups.NewRunWorker(backupStore))
 	river.AddWorker(workers, backups.NewMaintenanceWorker(backupStore))
-	if err := backupStore.Recover(ctx); err != nil {
+	recoverFailed := func(err error) {
 		slog.Warn("backup recovery", "event", "backups.recover_failed", "err", err)
 	}
+	if err := backupStore.Recover(ctx); err != nil {
+		recoverFailed(err)
+	}
+	// Started before the heartbeat, whose registration waits for the fence.
+	go backupStore.KeepRecovering(ctx, backups.RecoverInterval, recoverFailed)
 	// The heartbeat has its own context: it must keep running while shutdown
 	// waits for writers, and its row must survive a failed shutdown.
 	heartbeat, cancelHeartbeat := context.WithCancel(context.Background())
@@ -389,6 +401,8 @@ func main() {
 			fatal("single sign-on configuration", err)
 		}
 	}
+	previewStore := previews.NewStore(pool)
+	previewStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	app := httpapi.New(httpapi.Deps{
 		Pool:               pool,
 		Store:              contentStore,
@@ -410,7 +424,7 @@ func main() {
 		Globals:            globals.NewStore(pool, notifier),
 		Terms:              termStore,
 		Webhooks:           webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
-		Previews:           previews.NewStore(pool),
+		Previews:           previewStore,
 		TrustedProxies:     trustedProxies,
 		PublicSearchRate:   cfg.PublicSearchRate,
 		SiteKey:            siteKey,

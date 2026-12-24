@@ -53,8 +53,8 @@ func EditedLangTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, liveLang st
 // save, so the scheduler does not publish terms its scheduler never saw.
 // Callers hold the entry row locked and have validated termIDs.
 func SaveDraftTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, termIDs []uuid.UUID, editorID *uuid.UUID) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, cover_media_id, excerpt, updated_by, has_terms)
-		SELECT id, type, slug, lang, title, body, seo, cover_media_id, excerpt, $2, true FROM entries WHERE id = $1
+	if _, err := tx.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, cover_media_id, excerpt, fields, updated_by, has_terms)
+		SELECT id, type, slug, lang, title, body, seo, cover_media_id, excerpt, fields, $2, true FROM entries WHERE id = $1
 		ON CONFLICT (entry_id) DO UPDATE SET has_terms = true, updated_at = now(), updated_by = EXCLUDED.updated_by,
 			needs_review = entry_drafts.publish_at IS NOT NULL,
 			needs_review_reason = CASE WHEN entry_drafts.publish_at IS NULL THEN NULL

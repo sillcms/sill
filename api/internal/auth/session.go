@@ -356,10 +356,17 @@ func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string
 	return err
 }
 
+// activeSessionWhere matches an open session. From the pre-restore backup until
+// the restore's fence is lifted no session counts as open: everyone was signed
+// out before it, and the rows a restore brings in belong to the backup. Those
+// are older than the restore and never count, so a pg_restore that commits
+// after its fence was lifted brings no session back.
 const activeSessionWhere = `
 		s.expires_at > now()
 		AND s.last_seen_at > now() - make_interval(secs => p.idle_seconds)
-		AND s.created_at + make_interval(secs => p.absolute_seconds) > now()`
+		AND s.created_at + make_interval(secs => p.absolute_seconds) > now()
+		AND NOT EXISTS (SELECT 1 FROM restore_drills r
+			WHERE r.pre_restore_backup IS NOT NULL AND (r.fenced OR r.started_at >= s.created_at))`
 
 const sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
 		s.ip_address, s.user_agent, s.token_created_at, s.token_hash,
@@ -540,6 +547,38 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (s
 	}
 	sess.tokenHash = newHash
 	return raw, nil
+}
+
+// sessionEnds is when a session ends without further activity: the earliest
+// of its idle timeout, absolute lifetime and stored expiry.
+const sessionEnds = `LEAST(s.expires_at, s.last_seen_at + make_interval(secs => p.idle_seconds),
+		s.created_at + make_interval(secs => p.absolute_seconds))`
+
+// ExtendSession counts now as activity on an open session and returns when it
+// ends. Unlike ResolveSession it moves last_seen_at even within the minute, so
+// "Stay signed in" always buys the full idle time.
+func (s *Store) ExtendSession(ctx context.Context, id uuid.UUID) (time.Time, error) {
+	return s.sessionEnd(ctx, `UPDATE admin_sessions s SET last_seen_at = now()
+		FROM session_policy p
+		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere+`
+		RETURNING `+sessionEnds, id)
+}
+
+// SessionEndsAt returns when an open session ends without counting the call
+// as activity.
+func (s *Store) SessionEndsAt(ctx context.Context, id uuid.UUID) (time.Time, error) {
+	return s.sessionEnd(ctx, `SELECT `+sessionEnds+`
+		FROM admin_sessions s CROSS JOIN session_policy p
+		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere, id)
+}
+
+func (s *Store) sessionEnd(ctx context.Context, query string, id uuid.UUID) (time.Time, error) {
+	var ends time.Time
+	err := s.pool.QueryRow(ctx, query, id).Scan(&ends)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, ErrInvalidToken
+	}
+	return ends, err
 }
 
 // DeleteSession signs the session out, ending an impersonation it holds in

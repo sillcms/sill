@@ -1,9 +1,13 @@
 import type { Entry, EntryInput } from './entries';
 import { saveEntry, StaleVersionError } from './entry-save';
+import { sessionState } from './session-expiry';
 
 export type SaverOptions<T> = {
   id: string;
   version: number | undefined;
+  // Whoever opened the editor (see typistOf), fixed for its life: a save after
+  // someone else signed in still names the user who typed it.
+  typist: string | undefined;
   // Reads what to send when the save starts, not when it was asked for, so a
   // queued save carries the latest edits. Null sends nothing.
   read: (autosave: boolean) => { input: EntryInput; sent: T } | null;
@@ -13,7 +17,7 @@ export type SaverOptions<T> = {
 };
 
 // What a save came to. ok is false when the PUT failed (error holds why) and
-// when nothing was sent: the saver had stopped, or read gave nothing to send.
+// when nothing was sent: the saver or the session had stopped saves, or read gave nothing to send.
 export type SaveResult = { ok: true; saved: Entry } | { ok: false; error?: unknown };
 
 export type EntrySaver = {
@@ -41,11 +45,11 @@ export function createEntrySaver<T>(opts: SaverOptions<T>): EntrySaver {
   };
 
   async function send(autosave: boolean): Promise<SaveResult> {
-    if (stopped) return { ok: false };
+    if (stopped || sessionState.get().savesStopped) return { ok: false };
     const next = opts.read(autosave);
     if (!next) return { ok: false };
     try {
-      const saved = await saveEntry(opts.id, next.input, { version: saver.version, autosave });
+      const saved = await saveEntry(opts.id, next.input, { version: saver.version, autosave, typist: opts.typist });
       saver.version = saved.version;
       opts.onSaved(saved, autosave, next.sent);
       return { ok: true, saved };

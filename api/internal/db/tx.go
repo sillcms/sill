@@ -36,3 +36,11 @@ func InTx[T any](ctx context.Context, b Beginner, fn func(pgx.Tx) (T, error)) (T
 	}
 	return out, nil
 }
+
+// AllowSlowWorkTx lets tx sit idle while its caller does slow work, such as a
+// storage write, between queries. It lasts until the transaction ends, and
+// PostgreSQL then sets no limit, so work that can stall needs a deadline on ctx.
+func AllowSlowWorkTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SET LOCAL idle_in_transaction_session_timeout = 0`)
+	return err
+}

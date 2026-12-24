@@ -100,7 +100,8 @@ func (b *base[B]) NotTranslatable() *B { b.def.Translatable = false; return b.se
 // Searchable adds the value to entry search.
 func (b *base[B]) Searchable() *B { b.def.Searchable = true; return b.self }
 
-// Unique refuses a value another entry of the type has in the same language.
+// Unique refuses a value another entry of the type has in the same language. It
+// cannot go with Default, which would give two entries the same value.
 func (b *base[B]) Unique() *B { b.def.Unique = true; return b.self }
 
 // AdminOnly keeps the field out of everything the public can read.

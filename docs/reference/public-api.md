@@ -17,7 +17,7 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | `GET/HEAD /api/public/v1/settings` | Verification tags, SEO defaults, the default share image path, site address, maintenance mode, robots.txt override, analytics script settings (`provider` and `site_id`, or `null`) and per-language site settings (empty values omitted) |
 | `GET/HEAD /api/public/v1/search?q=&lang=&limit=` | Published entries matching `q`, best match first |
 
-Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's published-entry total. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422. Draft, scheduled, private and trashed entries are never returned.
+Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's published-entry total. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422. An unknown `type` returns an empty list with `Cache-Control: no-store`. Draft, scheduled, private and trashed entries are never returned.
 
 The redirect table is not part of this API. The bundled static build reads it from the private API listener, and the front door returns 404 for `/api/public/v1/redirects`.
 
@@ -70,7 +70,7 @@ curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&cursor=<next_c
 
 ## Caching, CORS and rate limits
 
-Anonymous `GET` responses that succeed are cached at the front door for 60 seconds and, except for search (above), carry:
+Anonymous `GET` responses that succeed are cached at the front door for 60 seconds, one copy for all requests that differ only in unknown parameters or in a `limit` with the same effect. The empty list for an unknown `type` is the exception: it is sent with `Cache-Control: no-store` and is not stored. Except for search (above), the cached responses carry:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=300

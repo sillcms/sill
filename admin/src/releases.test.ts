@@ -1,8 +1,8 @@
 /// <reference types="bun" />
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { canAddToRelease } from './editor/view';
 import { NameSchema } from './release-ui';
-import { fetchReleases, inTab, mayChangeEntries, mayChooseVersion, mayManage, mayRemove, readiness, type Release, tabCount } from './releases';
+import { fetchReleases, inTab, mayChangeEntries, mayChooseVersion, mayManage, mayRemove, publishRelease, readiness, type Release, tabCount } from './releases';
 import { holder, withoutPublishing } from './test-capabilities';
 
 const ME = 'me';
@@ -79,22 +79,31 @@ describe('fetchReleases', () => {
   // 100 newer published releases, then the one open release.
   const all = [...Array.from({ length: 100 }, (_, i) => release(i, 'published')), release(100, 'open')];
   const counts = { open: 1, scheduled: 0, publishing: 0, published: 100, failed: 0 };
-  const pages = (offsets: number[]) => async (offset: number) => {
-    offsets.push(offset);
-    return { data: all.slice(offset, offset + 100), counts };
+  // Answers as the API does: filter, then page.
+  const server = (queries: string[]) => async (query: string) => {
+    queries.push(query);
+    const params = new URLSearchParams(query);
+    const only = params.get('status')?.split(',');
+    const offset = Number(params.get('offset'));
+    return { data: all.filter((r) => !only || only.includes(r.status)).slice(offset, offset + Number(params.get('limit'))), counts };
   };
-  test('an open release behind 100 newer ones is reached on the next page', async () => {
-    const offsets: number[] = [];
-    const open = await fetchReleases('open', pages(offsets));
+  test('an open release behind 100 newer ones comes in one filtered request', async () => {
+    const queries: string[] = [];
+    const open = await fetchReleases('open', server(queries));
     expect(open.data.map((r) => r.id)).toEqual(['r100']);
-    expect(offsets).toEqual([0, 100]);
-    expect((await fetchReleases('joinable', pages([]))).data.map((r) => r.id)).toEqual(['r100']);
+    expect(queries).toEqual(['limit=100&offset=0&status=open']);
+    expect((await fetchReleases('joinable', server([]))).data.map((r) => r.id)).toEqual(['r100']);
+  });
+  test('Scheduled asks for publishing releases too, and All sends no filter', async () => {
+    const queries: string[] = [];
+    await fetchReleases('scheduled', server(queries));
+    expect(queries).toEqual(['limit=100&offset=0&status=scheduled,publishing']);
+    expect((await fetchReleases('all', server([]))).data).toHaveLength(101);
   });
   test('stops once the tab holds every release counts names', async () => {
-    const offsets: number[] = [];
-    const published = await fetchReleases('published', pages(offsets));
-    expect(published.data).toHaveLength(100);
-    expect(offsets).toEqual([0]);
+    const queries: string[] = [];
+    expect((await fetchReleases('published', server(queries))).data).toHaveLength(100);
+    expect(queries).toHaveLength(1);
   });
 });
 
@@ -109,4 +118,24 @@ test('readiness reads as the list shows it', () => {
   expect(readiness({ status: 'open', entry_count: 5, ready_count: 4 })).toBe('4 of 5 ready');
   expect(readiness({ status: 'scheduled', entry_count: 3, ready_count: 3 })).toBe('All 3 ready');
   expect(readiness({ status: 'published', entry_count: 3, ready_count: 2 })).toBe('3 entries');
+});
+
+describe('publishRelease', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test('sends the version the user looked at', async () => {
+    let sent: unknown;
+    globalThis.fetch = Object.assign(
+      async (_: RequestInfo | URL, init?: RequestInit) => {
+        sent = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ data: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    await publishRelease('r1', true, '2026-12-23T10:00:00Z');
+    expect(sent).toEqual({ skip_failed: true, expected_updated_at: '2026-12-23T10:00:00Z' });
+  });
 });

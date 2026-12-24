@@ -27,6 +27,7 @@ GET /api/v1/admin/session/oidc 1
 GET /api/v1/admin/session/oidc/start 1
 GET /api/v1/admin/session/oidc/callback 1
 GET /api/v1/admin/events 4
+GET /api/v1/admin/session/expiry 2
 GET /api/v1/admin 2
 GET /api/v1/admin/session 1
 GET /api/v1/admin/sessions 2
@@ -211,7 +212,7 @@ POST /api/v1/admin/imports/wordpress/runs/:id/retry 2
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 4
 POST /api/v1/admin/entries/bulk 2
-POST /api/v1/admin/entries/:id/duplicate 2
+POST /api/v1/admin/entries/:id/duplicate 3
 POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/releases 3
 POST /api/v1/admin/releases/:id/entries 2
@@ -245,9 +246,9 @@ PUT /api/public/v1 1
 PUT /api/public/v1 1
 PUT /api/v1/admin 2
 PUT /api/v1/admin/session/password 1
-PUT /api/v1/admin/security/session-policy 2
-PUT /api/v1/admin/security/two-factor-policy 2
-PUT /api/v1/admin/security/password-policy 2
+PUT /api/v1/admin/security/session-policy 3
+PUT /api/v1/admin/security/two-factor-policy 3
+PUT /api/v1/admin/security/password-policy 3
 PUT /api/v1/admin/security/oidc-policy 3
 PUT /api/v1/admin/session/avatar 1
 PUT /api/v1/admin/me/preferences 2
@@ -330,6 +331,7 @@ PATCH /api/public/v1 1
 PATCH /api/v1/admin/security/passkeys/:id 1
 PATCH /api/v1/admin 2
 PATCH /api/v1/admin/session 1
+PATCH /api/v1/admin/me/preferences 2
 PATCH /api/v1/admin/notifications 2
 PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2

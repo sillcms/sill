@@ -1,12 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate } from '@tanstack/react-router';
+import { useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { ApiError } from '../api';
+import { ApiError, sessionQuery } from '../api';
 import type { ContentField, ContentType } from '../content-model';
 import { createEntry, type EntryInput, entryKeys } from '../entries';
 import { untitledSlug } from '../entry-list';
+import { typistOf } from '../entry-save';
 import { applyServerErrors } from '../form-errors';
 import { invalidateEntryWrites } from '../nav';
 import { slugify } from '../slug';
@@ -32,12 +34,12 @@ type NewEntryValues = z.infer<ReturnType<typeof newEntrySchema>>;
 
 // Two entries of a type and language cannot share a slug, but they may share a
 // title, as a monthly meetup does. The second one gets a random ending.
-async function createWithFreeSlug(input: EntryInput) {
+async function createWithFreeSlug(input: EntryInput, typist: string | undefined) {
   try {
-    return await createEntry(input);
+    return await createEntry(input, typist);
   } catch (err) {
-    if (!(err instanceof ApiError && err.status === 409)) throw err;
-    return createEntry({ ...input, slug: `${input.slug.slice(0, 180)}-${untitledSlug().slice('untitled-'.length)}` });
+    if (!(err instanceof ApiError && err.status === 409) || err.problem.code === 'user_changed') throw err;
+    return createEntry({ ...input, slug: `${input.slug.slice(0, 180)}-${untitledSlug().slice('untitled-'.length)}` }, typist);
   }
 }
 
@@ -46,6 +48,8 @@ async function createWithFreeSlug(input: EntryInput) {
 export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields: ContentField[]; lang: string | undefined }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { data: session } = useQuery(sessionQuery);
+  const [typist] = useState(() => session && typistOf(session));
   const form = useForm<NewEntryValues>({
     resolver: zodResolver(newEntrySchema(fields)),
     defaultValues: { title: '', fields: defaultFieldValues(fields) },
@@ -66,7 +70,7 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
         body: [],
         seo: {},
         fields: newFields(fields, values.fields),
-      }),
+      }, typist),
     meta: { errorToast: false },
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);

@@ -94,7 +94,8 @@ export function AgentPreviews({
                 return (
                   <>
                     <span className="ui-label" id="ag-serp-label">Search result</span>
-                    <SearchPreview labelledBy="ag-serp-label" path={path} title={card.title} description={card.description} />                  </>
+                    <SearchPreview labelledBy="ag-serp-label" path={path} title={card.title} description={card.description} />
+                  </>
                 );
               })}
             </div>

@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 )
 
 // goesLiveLaterSQL reports whether the entries row aliased e goes live later
@@ -20,6 +21,21 @@ const goesLiveLaterSQL = `(e.status = 'scheduled'
 // auth.CanSaveEntry. A nil u is an internal caller. Callers hold the entry row
 // locked, so a schedule made meanwhile is either seen here or waits.
 func CheckSaveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, u *auth.User) error {
+	return checkScheduledTx(ctx, tx, entryID, u, auth.CanSaveEntry)
+}
+
+// checkDeleteTx is ErrForbidden unless u may delete the entry, by
+// auth.CanDeleteEntry and, while it goes live later, the right to publish it:
+// deleting it takes it out of what someone scheduled. A nil u is an internal
+// caller. Callers hold the entry row locked.
+func checkDeleteTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, u *auth.User) error {
+	return checkScheduledTx(ctx, tx, entryID, u, func(u *auth.User, authorID *uuid.UUID, status string, scheduled bool) bool {
+		return auth.CanDeleteEntry(u, authorID, status) && (!scheduled || auth.CanPublishEntry(u, authorID))
+	})
+}
+
+func checkScheduledTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, u *auth.User,
+	allowed func(u *auth.User, authorID *uuid.UUID, status string, scheduled bool) bool) error {
 	if u == nil {
 		return nil
 	}
@@ -30,10 +46,87 @@ func CheckSaveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, u *auth.User
 		Scan(&authorID, &status, &scheduled); err != nil {
 		return err
 	}
-	if !auth.CanSaveEntry(u, authorID, status, scheduled) {
+	if !allowed(u, authorID, status, scheduled) {
 		return ErrForbidden
 	}
 	return nil
+}
+
+// ErrAddressReserved reports a type, language and slug, or a language of a
+// translation group, that another entry's scheduled change or release needs.
+var ErrAddressReserved = db.Conflict("a scheduled change or release of another entry needs this address; choose another slug")
+
+// reservedAddressesSQL lists the addresses that working drafts and release pins
+// take when they go live. An entry scheduled itself holds its address already.
+const reservedAddressesSQL = `(SELECT d.entry_id, d.type, d.lang, d.slug, e.translation_group
+		FROM entry_drafts d JOIN entries e ON e.id = d.entry_id WHERE d.publish_at IS NOT NULL
+	UNION ALL
+	SELECT m.entry_id, m.type, m.lang, m.slug, e.translation_group
+		FROM release_entries m JOIN entries e ON e.id = m.entry_id
+		WHERE m.release_status = 'scheduled')`
+
+// lockAddressesSQL locks, until the transaction ends, the address and the
+// language in the translation group of each row of addresses(type, lang, slug,
+// translation_group), which the statement defines. Whoever takes or reserves an
+// address locks it, in key order and after any entry, and only then checks in a
+// new statement that it is free.
+const lockAddressesSQL = `SELECT pg_advisory_xact_lock(key) FROM (
+	SELECT hashtextextended('entry_address:' || type || '/' || lang || '/' || slug, 0) AS key FROM addresses
+	UNION SELECT hashtextextended('entry_language:' || translation_group::text || '/' || lang, 0) FROM addresses
+	ORDER BY key) k`
+
+// ReserveAddressesTx locks the addresses that the scheduled drafts and release
+// pins of entries ids take when they go live. It is ErrConflict when another
+// entry has one that its entry moves to, and ErrAddressReserved when other
+// scheduled work does. Call it after the write that schedules them, with the
+// entries locked.
+func ReserveAddressesTx(ctx context.Context, tx pgx.Tx, ids ...uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `WITH addresses AS (SELECT * FROM `+reservedAddressesSQL+` r WHERE r.entry_id = ANY($1)) `+lockAddressesSQL, ids); err != nil {
+		return err
+	}
+	var taken, reserved bool
+	if err := tx.QueryRow(ctx, `WITH reserved AS `+reservedAddressesSQL+`,
+		moving AS (SELECT r.* FROM reserved r JOIN entries e ON e.id = r.entry_id
+			WHERE r.entry_id = ANY($1) AND (r.type, r.lang, r.slug) <> (e.type, e.lang, e.slug))
+		SELECT EXISTS (SELECT 1 FROM moving m JOIN entries o ON o.id <> m.entry_id AND o.lang = m.lang
+				AND (o.type = m.type AND o.slug = m.slug OR o.translation_group = m.translation_group)),
+			EXISTS (SELECT 1 FROM moving m JOIN reserved o ON o.entry_id <> m.entry_id AND o.lang = m.lang
+				AND (o.type = m.type AND o.slug = m.slug OR o.translation_group = m.translation_group))`,
+		ids).Scan(&taken, &reserved); err != nil {
+		return err
+	}
+	switch {
+	case taken:
+		return ErrConflict
+	case reserved:
+		return ErrAddressReserved
+	}
+	return nil
+}
+
+// checkAddressFreeTx locks in's address, and its language in group, for entry
+// id to take. It is ErrAddressReserved when scheduled work of another entry
+// takes either.
+func checkAddressFreeTx(ctx context.Context, tx pgx.Tx, id, group uuid.UUID, in Input) error {
+	if _, err := tx.Exec(ctx, `WITH addresses AS (SELECT $1::text AS type, $2::text AS lang, $3::text AS slug, $4::uuid AS translation_group) `+
+		lockAddressesSQL, in.Type, in.Lang, in.Slug, group); err != nil {
+		return err
+	}
+	var reserved bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+reservedAddressesSQL+` r WHERE r.entry_id <> $1
+		AND ((r.type = $2 AND r.lang = $3 AND r.slug = $4) OR (r.translation_group = $5 AND r.lang = $3)))`,
+		id, in.Type, in.Lang, in.Slug, group).Scan(&reserved); err != nil {
+		return err
+	}
+	if reserved {
+		return ErrAddressReserved
+	}
+	return nil
+}
+
+// movesTo reports whether in gives e another address.
+func movesTo(e Entry, in Input) bool {
+	return e.Type != in.Type || e.Lang != in.Lang || e.Slug != in.Slug
 }
 
 // keepScheduleTx carries the approval, the scheduled working draft and the

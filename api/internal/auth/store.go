@@ -32,6 +32,11 @@ type User struct {
 	// Agent names the API token or OAuth app a request authenticated with; it
 	// is empty for a person signed in to the admin.
 	Agent string `json:"-"`
+	// APITokenID is the personal API token the request authenticated with, and
+	// OAuthFamilyID the OAuth grant's token family. Both are nil in a browser
+	// session.
+	APITokenID    *uuid.UUID `json:"-"`
+	OAuthFamilyID *uuid.UUID `json:"-"`
 }
 
 type Token struct {
@@ -225,7 +230,7 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 // wait for each other, so two of them cannot both see a second admin. Call it
 // before locking the user, so that all of them take the rows in id order.
 func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) error {
-	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR NO KEY UPDATE`)
 	if err != nil {
 		return err
 	}
@@ -338,14 +343,24 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	tok.ExpiresSoon = expiresSoon(tok.ExpiresAt, time.Now())
 	u.ReadOnly = tok.Access != AccessReadWrite
 	u.Agent = tokenAgent(tok)
-	if tok.Scopes != nil {
-		// A name no role has grants nothing in Has, so it needs no check here.
-		u.Scopes = make(map[Capability]bool, len(tok.Scopes))
-		for _, name := range tok.Scopes {
-			u.Scopes[Capability(name)] = true
-		}
-	}
+	u.Scopes = StoredScopes(tok.Scopes)
+	tokenID := tok.ID
+	u.APITokenID = &tokenID
 	return &u, &tok, nil
+}
+
+// StoredScopes is the User.Scopes for scope names read from the database: nil,
+// which narrows nothing, for nil names. A name no role has grants nothing in
+// User.Has, so names are not checked.
+func StoredScopes(names []string) map[Capability]bool {
+	if names == nil {
+		return nil
+	}
+	scopes := make(map[Capability]bool, len(names))
+	for _, name := range names {
+		scopes[Capability(name)] = true
+	}
+	return scopes
 }
 
 func tokenAgent(tok Token) string {

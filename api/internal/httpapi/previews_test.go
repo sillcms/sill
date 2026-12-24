@@ -258,13 +258,13 @@ func TestPreviewLinkEndsWithItsCreatorsAccess(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			creator := testdb.User(t, pool, string(tt.role))
-			token, _, err := store.CreateToken(t.Context(), creator, "test", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			owner := token
-			if tt.role == auth.RoleEditor {
-				owner = tokenFor(t, pool, "author")
+			owner := tokenFor(t, pool, "author")
+			if tt.role == auth.RoleAuthor {
+				var err error
+				owner, _, err = store.CreateToken(t.Context(), creator, "test", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", owner,
 				map[string]any{"type": "post", "slug": "ends-" + uuid.NewString()[:8], "lang": "en", "title": "Unpublished"})
@@ -272,12 +272,13 @@ func TestPreviewLinkEndsWithItsCreatorsAccess(t *testing.T) {
 				t.Fatalf("create entry: %d %s", status, raw)
 			}
 			entry := decodeData[content.Entry](t, raw).ID
-			status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+entry.String()+"/preview-links", token, nil)
-			if status != http.StatusCreated {
-				t.Fatalf("create link: %d %s", status, raw)
+			// Create takes the same credential-free user a browser session resolves to.
+			_, previewToken, err := previews.NewStore(pool).Create(t.Context(), entry, &auth.User{ID: creator, Role: tt.role}, nil)
+			if err != nil {
+				t.Fatalf("create link: %v", err)
 			}
 			open := func() (int, []byte) {
-				return apiRequest(t, app, http.MethodPost, "/api/public/v1/preview", "", map[string]any{"token": decodeData[previewLinkResponse](t, raw).Token})
+				return apiRequest(t, app, http.MethodPost, "/api/public/v1/preview", "", map[string]any{"token": previewToken})
 			}
 			if status, body := open(); status != http.StatusOK {
 				t.Fatalf("open before: %d %s, want 200", status, body)
@@ -292,8 +293,8 @@ func TestPreviewLinkEndsWithItsCreatorsAccess(t *testing.T) {
 			release := uuid.New()
 			for _, sql := range []string{
 				`INSERT INTO releases (id, name) VALUES ($1, 'Release')`,
-				`INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, release_status)
-					SELECT $1, id, 'new', version, 1, title, slug, body, seo, 'open' FROM entries WHERE id = '` + entry.String() + `'`,
+				`INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, type, lang, title, slug, body, seo, release_status)
+					SELECT $1, id, 'new', version, 1, type, lang, title, slug, body, seo, 'open' FROM entries WHERE id = '` + entry.String() + `'`,
 				`INSERT INTO preview_links (id, release_id, token_hash, created_by, expires_at)
 					SELECT gen_random_uuid(), $1::uuid, decode(md5($1::uuid::text), 'hex'), created_by, expires_at FROM preview_links WHERE entry_id = '` + entry.String() + `'`,
 			} {

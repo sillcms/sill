@@ -13,6 +13,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
@@ -48,7 +49,7 @@ func holdOpsLock(t *testing.T, pool *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { closeSession(conn) })
+	t.Cleanup(func() { db.CloseSession(conn) })
 	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_lock($1)`, opsLockKey); err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +61,13 @@ func TestRecoverUndoesTheFenceOfACrashedRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM river_queue WHERE name = 'fence_test'`) })
-	id := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, maintenance_before) VALUES ($1, 'restore', 'running', false)`, id); err != nil {
+	// A restore records the backup it takes first before it replaces anything.
+	id, preID := uuid.New(), uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind, status) VALUES ($1, 'pre_restore', 'succeeded')`, preID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, maintenance_before, pre_restore_backup)
+		VALUES ($1, 'restore', 'running', false, $2)`, id, preID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := site.SetMaintenance(t.Context(), true); err != nil {
@@ -98,8 +104,12 @@ func TestRecoverUndoesTheFenceOfACrashedRestore(t *testing.T) {
 	}
 
 	// The worker's session dies with its server.
-	closeSession(conn)
+	db.CloseSession(conn)
 	release()
+	// PostgreSQL drops the lock a moment after the connection closes.
+	if _, err := pool.Exec(t.Context(), `SELECT pg_advisory_xact_lock($1)`, opsLockKey); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +180,7 @@ func TestFenceWaitsForWritesAdmittedBeforeIt(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'running')`, id); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.unfence(context.Background(), id) })
+	t.Cleanup(func() { _ = s.Recover(context.Background()) })
 	release, err := s.AdmitWrite(t.Context())
 	if err != nil {
 		t.Fatal(err)

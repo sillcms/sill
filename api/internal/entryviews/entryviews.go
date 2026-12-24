@@ -53,7 +53,8 @@ type Actor struct {
 }
 
 // Input is the body of a create or update. Shared only matters on create: a
-// view never moves between personal and shared.
+// view never moves between personal and shared. An update without Config keeps
+// the stored one.
 type Input struct {
 	Name   string          `json:"name"`
 	Shared bool            `json:"shared"`
@@ -172,10 +173,18 @@ func (s *Store) Get(ctx context.Context, a Actor, id uuid.UUID) (View, error) {
 	return v, nil
 }
 
-func clean(in Input) (string, json.RawMessage, error) {
-	name := strings.TrimSpace(in.Name)
+func cleanName(name string) (string, error) {
+	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > maxNameRunes {
-		return "", nil, ValidationError{Msg: fmt.Sprintf("name must be 1 to %d characters", maxNameRunes), Field: "name"}
+		return "", ValidationError{Msg: fmt.Sprintf("name must be 1 to %d characters", maxNameRunes), Field: "name"}
+	}
+	return name, nil
+}
+
+func clean(in Input) (string, json.RawMessage, error) {
+	name, err := cleanName(in.Name)
+	if err != nil {
+		return "", nil, err
 	}
 	cfg, err := ParseConfig(in.Config)
 	if err != nil {
@@ -237,11 +246,18 @@ func (s *Store) Create(ctx context.Context, a Actor, in Input) (View, error) {
 	return v, nil
 }
 
-// Update renames a view and replaces its config. The caller may change only
+// Update renames a view and, when in has a Config, replaces its config. The caller may change only
 // their own personal views, and shared ones with ManageShared; anything else
 // is ErrForbidden.
 func (s *Store) Update(ctx context.Context, a Actor, id uuid.UUID, in Input) (View, error) {
-	name, cfg, err := clean(in)
+	var name string
+	var cfg json.RawMessage
+	var err error
+	if in.Config == nil {
+		name, err = cleanName(in.Name)
+	} else {
+		name, cfg, err = clean(in)
+	}
 	if err != nil {
 		return View{}, err
 	}
@@ -249,7 +265,7 @@ func (s *Store) Update(ctx context.Context, a Actor, id uuid.UUID, in Input) (Vi
 		return View{}, err
 	}
 	v, err := scan(s.pool.QueryRow(ctx, `WITH v AS (
-			UPDATE entry_views SET name = $2, config = $3, updated_by = $4, updated_at = now()
+			UPDATE entry_views SET name = $2, config = coalesce($3, config), updated_by = $4, updated_at = now()
 			WHERE id = $1 RETURNING *)
 		SELECT `+cols+` FROM v`, id, name, cfg, a.ID), a)
 	if isUnique(err) {
@@ -302,6 +318,10 @@ func (s *Store) SetDefault(ctx context.Context, a Actor, id *uuid.UUID) error {
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO entry_view_defaults (user_id, view_id) VALUES ($1, $2)
 		ON CONFLICT (user_id) DO UPDATE SET view_id = EXCLUDED.view_id`, a.ID, *id)
+	if db.IsForeignKeyViolation(err) {
+		// The view was deleted after Get saw it.
+		return db.NotFound("entry view not found")
+	}
 	if err != nil {
 		return fmt.Errorf("set default entry view: %w", err)
 	}

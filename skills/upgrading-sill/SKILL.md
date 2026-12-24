@@ -75,7 +75,7 @@ Use these steps for the service layout in [Deploy to Railway](../../docs/guides/
    ```
 
    Use the install's exact service name when it is not `api`. Deploy the target renderer and API while the old API is down. Once the target migration run has started, do not start the old API again to restore service.
-4. Watch the `api` deploy logs until startup finishes. Keep the health check on `/readyz` and the public domain on the front-door port `8080`, as the guide configures them. When the diff adds no migrations, still deploy the target API and renderer close together rather than leaving them on different refs.
+4. Watch the `api` deploy logs until startup finishes. Keep the health check on `/readyz` and the public domain on the front-door port `8080`, as the guide configures them. When the diff adds no migrations, still deploy the target API and renderer close together rather than leaving them on different refs. While an old and a new API run side by side, a deploy hook delivery waiting in the queue can be called twice; keep hooks switched off or make their receiver idempotent during that overlap.
 
 ## A host running the binary directly
 

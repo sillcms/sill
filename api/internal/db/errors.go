@@ -50,3 +50,9 @@ func Constraint(err error) string {
 func IsUniqueViolation(err error) bool     { return SQLState(err) == "23505" }
 func IsForeignKeyViolation(err error) bool { return SQLState(err) == "23503" }
 func IsCheckViolation(err error) bool      { return SQLState(err) == "23514" }
+
+// IsDeadlock reports whether PostgreSQL ended a transaction to break a deadlock.
+func IsDeadlock(err error) bool { return SQLState(err) == "40P01" }
+
+// IsLockTimeout reports whether a statement gave up waiting for a lock.
+func IsLockTimeout(err error) bool { return SQLState(err) == "55P03" }

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -13,6 +14,102 @@ import (
 	"gocms/api/internal/globals"
 	"gocms/api/internal/testdb"
 )
+
+func TestGlobalsListIsPaged(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := t.Context()
+	authStore := auth.NewStore(pool)
+	admin, _, err := authStore.IssueToken(ctx, testdb.User(t, pool, "administrator"), auth.Credential{}, auth.NewToken{Name: "globals"})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	editor, _, err := authStore.IssueToken(ctx, testdb.User(t, pool, "editor"), auth.Credential{}, auth.NewToken{Name: "globals"})
+	if err != nil {
+		t.Fatalf("create editor token: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO globals (key, label, type, public, "values")
+		SELECT 'zzpage_' || substr(md5(n::text), 1, 20), 'zz page ' || n, 'text', true, '{}'::jsonb
+		FROM generate_series(1, 105) n`); err != nil {
+		t.Fatalf("insert globals: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO globals (key, label, type, public, "values")
+		VALUES ('zzpage_0hidden', 'zz page hidden', 'text', false, '{}'::jsonb)`); err != nil {
+		t.Fatalf("insert hidden global: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM globals WHERE key LIKE 'zzpage\_%'`) })
+	var hiddenPosition, publicRows int
+	if err := pool.QueryRow(ctx, `WITH ordered AS (
+		SELECT key, (row_number() OVER (ORDER BY key))::int AS position FROM globals
+	) SELECT position FROM ordered WHERE key = 'zzpage_0hidden'`).Scan(&hiddenPosition); err != nil {
+		t.Fatalf("locate hidden fixture: %v", err)
+	}
+	if hiddenPosition > 100 {
+		t.Fatalf("hidden fixture sorts at row %d, want it inside the first 100", hiddenPosition)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM globals WHERE public`).Scan(&publicRows); err != nil {
+		t.Fatalf("count public globals: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals", admin, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("default list status = %d body %s, want 200", status, raw)
+	}
+	if got := len(decodeData[[]globals.Global](t, raw)); got != 50 {
+		t.Fatalf("default list length = %d, want 50", got)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=500", admin, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("clamped list status = %d body %s, want 200", status, raw)
+	}
+	page := decodeData[[]globals.Global](t, raw)
+	if len(page) != 100 {
+		t.Fatalf("clamped list length at offset zero = %d, want the maximum 100", len(page))
+	}
+	adminPage := page
+
+	// The hidden row sorts inside the first 100 rows; filtering it after LIMIT
+	// would leave an editor's page short and shift the rows OFFSET counts.
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=100", editor, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("editor list status = %d body %s, want 200", status, raw)
+	}
+	page = decodeData[[]globals.Global](t, raw)
+	if len(page) != 100 || strings.Contains(string(raw), "zzpage_0hidden") {
+		t.Fatalf("editor first page length = %d body %s, want 100 public rows without the hidden one", len(page), raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=100&offset=100", editor, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("editor second page status = %d body %s, want 200", status, raw)
+	}
+	second := decodeData[[]globals.Global](t, raw)
+	if want := min(max(publicRows-100, 0), 100); len(second) != want {
+		t.Fatalf("editor second page length = %d, want the %d public rows after the first 100", len(second), want)
+	}
+
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=1&offset=1", admin, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("limit 1 offset 1 status = %d body %s, want 200", status, raw)
+	}
+	if one := decodeData[[]globals.Global](t, raw); len(one) != 1 || one[0].ID != adminPage[1].ID {
+		t.Fatalf("limit 1 offset 1 = %s, want only the second global %s", raw, adminPage[1].Key)
+	}
+
+	// Paging after a key keeps its place when that global and an earlier one
+	// are deleted between two pages; an offset would skip two rows here.
+	if _, err := pool.Exec(ctx, `DELETE FROM globals WHERE id = ANY($1)`, []uuid.UUID{adminPage[97].ID, adminPage[98].ID}); err != nil {
+		t.Fatalf("delete between pages: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?limit=1&after="+adminPage[98].Key, admin, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("after a deleted key status = %d body %s, want 200", status, raw)
+	}
+	if one := decodeData[[]globals.Global](t, raw); len(one) != 1 || one[0].ID != adminPage[99].ID {
+		t.Fatalf("after a deleted key = %s, want only the next global %s", raw, adminPage[99].Key)
+	}
+	if status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/globals?after=%00", admin, nil); status != fiber.StatusUnprocessableEntity {
+		t.Fatalf("after with a NUL byte status = %d body %s, want 422", status, raw)
+	}
+}
 
 func TestGlobalsAPI(t *testing.T) {
 	app, pool := testApp(t)
@@ -33,8 +130,10 @@ func TestGlobalsAPI(t *testing.T) {
 
 	key := "phone_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
 	body := map[string]any{"key": key, "label": "Phone", "type": "text", "values": map[string]any{"en": "555 0100"}}
-	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", editor, body); status != fiber.StatusForbidden {
-		t.Fatalf("editor create status = %d body %s, want 403", status, raw)
+	for name, tok := range map[string]string{"editor": editor, "author": author, "media-only token": mediaOnly} {
+		if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", tok, body); status != fiber.StatusForbidden {
+			t.Fatalf("%s create status = %d body %s, want 403", name, status, raw)
+		}
 	}
 	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", admin, body)
 	if status != fiber.StatusCreated {
@@ -126,7 +225,7 @@ func TestGlobalsAPI(t *testing.T) {
 	// The body stores the reference only, so neither the public entry nor
 	// search carries the value, whatever later happens to the global.
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/page/en/contact-"+key[6:], "", nil)
-	if status != fiber.StatusOK || strings.Contains(string(raw), "0199") || !strings.Contains(string(raw), `"_type":"global"`) {
+	if status != fiber.StatusOK || strings.Contains(string(raw), "555 0199") || !strings.Contains(string(raw), `"_type":"global"`) {
 		t.Fatalf("public entry status = %d body %s, want the reference without the value", status, raw)
 	}
 	if status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/search?q=0199&lang=en", "", nil); status != fiber.StatusOK || strings.Contains(string(raw), entryID.String()) {

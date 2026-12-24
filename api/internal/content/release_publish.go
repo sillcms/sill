@@ -15,6 +15,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -33,14 +34,11 @@ type PinnedEntry struct {
 	SEO                json.RawMessage
 	CoverMediaID       *uuid.UUID
 	Excerpt            string
-	// Fields is the entry's StoredFields at the pin, and FieldsType its type
-	// then. Type is its type now.
-	Fields     json.RawMessage
-	FieldsType string
+	// Fields is the entry's StoredFields at the pin.
+	Fields json.RawMessage
 }
 
-func (s *Store) pinnedInput(p PinnedEntry) (Input, error) {
-	fields, err := s.carryFields(p.FieldsType, p.Type, p.Fields)
+func (p PinnedEntry) input() Input {
 	return Input{
 		Type:         p.Type,
 		Slug:         p.Slug,
@@ -50,8 +48,8 @@ func (s *Store) pinnedInput(p PinnedEntry) (Input, error) {
 		SEO:          p.SEO,
 		CoverMediaID: OptionalID{Set: true, ID: p.CoverMediaID},
 		Excerpt:      &p.Excerpt,
-		fields:       fields,
-	}, err
+		fields:       p.Fields,
+	}
 }
 
 // PublishBlocker is one entry that keeps a release from publishing. Reason is
@@ -82,9 +80,10 @@ func (e PublishConflictError) Unwrap() error { return db.ErrConflict }
 // PublishPinnedTx publishes every pinned entry in tx, or none of them. Every
 // entry must still be at its pinned version, outside the trash, approved when
 // the site requires approval, and a published entry must still have its
-// working draft. u must be allowed to publish every entry. Exactly one deploy
-// is queued for the batch, recorded in the deploy history as one change by u
-// that names releaseName.
+// working draft and go live with the shared custom fields it was pinned with.
+// Anything else is a PublishConflictError, which leaves tx as it was. u must be
+// allowed to publish every entry. Exactly one deploy is queued for the batch,
+// recorded in the deploy history as one change by u that names releaseName.
 func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedEntry, u *auth.User, releaseName string) error {
 	pins := slices.Clone(pinned)
 	slices.SortFunc(pins, func(a, b PinnedEntry) int {
@@ -119,39 +118,35 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	if err != nil {
 		return err
 	}
-	blockers, err := s.publishBlockersTx(ctx, tx, pins, before, termsVersions)
+	ready, blockers, err := readyPinsTx(ctx, tx, pins, before, termsVersions)
 	if err != nil {
 		return err
 	}
-	if len(blockers) > 0 {
+	end, refused, err := s.releaseEndTx(ctx, tx, ready)
+	if err != nil {
+		return err
+	}
+	if blockers = append(blockers, refused...); len(blockers) > 0 {
 		return PublishConflictError{Blockers: blockers}
 	}
 
-	tags := []string{}
-	events := []entryEvent{}
-	for i, pin := range pins {
-		result, err := s.publishPinnedEntryTx(ctx, tx, pin, before[i], u)
-		if err != nil {
-			return fmt.Errorf("%q cannot be published: %w", pin.Title, err)
-		}
-		tags = append(tags, result.tags...)
-		events = append(events, result.events...)
-	}
-	change := deploy.Change{Kind: deploy.KindPublish, Summary: fmt.Sprintf("Published release '%s'", releaseName)}
+	result := writeResult{change: deploy.Change{Kind: deploy.KindPublish, Summary: fmt.Sprintf("Published release '%s'", releaseName)}}
 	if u != nil {
-		change.ActorID = &u.ID
+		result.change.ActorID = &u.ID
 	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, tags, change); err != nil {
-		return fmt.Errorf("queue publish: %w", err)
-	}
-	if s.events != nil {
-		for _, event := range events {
-			if err := s.events.EntryEventTx(ctx, tx, event.name, event.entry); err != nil {
-				return fmt.Errorf("queue webhooks: %w", err)
-			}
+	for _, p := range ready {
+		m := end.member(p.EntryID)
+		written, err := s.publishPinnedEntryTx(ctx, tx, p, m, u)
+		if err != nil {
+			return fmt.Errorf("%q cannot be published: %w", p.Title, err)
+		}
+		result.tags = append(result.tags, written.tags...)
+		result.events = append(result.events, written.events...)
+		if err := s.writeFollowersTx(ctx, tx, m.followers, u, &result); err != nil {
+			return err
 		}
 	}
-	return nil
+	return s.queueTx(ctx, tx, result)
 }
 
 func entryTermsVersionsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry) (map[uuid.UUID]int, error) {
@@ -176,51 +171,72 @@ func entryTermsVersionsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry) (m
 	return versions, rows.Err()
 }
 
-func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) ([]PublishBlocker, error) {
-	blockers := []PublishBlocker{}
+// releasePin is a pin that can go live as far as its entry alone is concerned.
+type releasePin struct {
+	PinnedEntry
+	before Entry
+	// kept is the newer content that stays as the entry's working draft, nil
+	// when there is none.
+	kept *draft
+}
+
+// readyPinsTx sorts out the pins that cannot go live whatever else the release
+// holds, and says why.
+func readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) (ready []releasePin, blockers []PublishBlocker, err error) {
 	for i, pin := range pins {
 		e := before[i]
+		block := func(reason string) {
+			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: reason})
+		}
 		// Trashing moves the version, so it is checked first to name the
 		// reason a person can act on.
 		if e.Status == "trash" {
-			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "is in the trash"})
+			block("is in the trash")
 			continue
 		}
 		if e.Version != pin.PinnedVersion || termsVersions[e.ID] != pin.PinnedTermsVersion {
-			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "changed since it was pinned"})
+			block("changed since it was pinned")
 			continue
 		}
+		newest := draft{in: entryInput(e), updatedAt: e.UpdatedAt}
 		if e.Status == "published" {
-			var hasDraft bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id = $1)`, e.ID).Scan(&hasDraft); err != nil {
-				return nil, err
+			var ok bool
+			if newest, ok, err = draftTx(ctx, tx, e.ID, "FOR UPDATE"); err != nil {
+				return nil, nil, err
 			}
-			if !hasDraft {
-				blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "has no working draft"})
+			if !ok {
+				block("has no working draft")
 				continue
 			}
 		}
 		approved, err := approvalCurrentTx(ctx, tx, e.ID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !approved {
-			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "needs approval"})
+			block("needs approval")
 		}
-		if reason, err := s.unpublishableReasonTx(ctx, tx, pin, e); err != nil {
-			return nil, err
-		} else if reason != "" {
-			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: reason})
+		reason, err := unpublishableReasonTx(ctx, tx, pin, e)
+		if err != nil {
+			return nil, nil, err
 		}
+		if reason != "" {
+			block(reason)
+		}
+		if !approved || reason != "" {
+			continue
+		}
+		p := releasePin{PinnedEntry: pin, before: e}
+		if !sameContent(pin.input(), newest.in) {
+			p.kept = &newest
+		}
+		ready = append(ready, p)
 	}
-	return blockers, nil
+	return ready, blockers, nil
 }
 
-func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
-	in, err := s.pinnedInput(pin)
-	if err != nil {
-		return "", err
-	}
+func unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
+	in := pin.input()
 	if err := checkReservedPathTx(ctx, tx, in); err != nil {
 		var invalid ValidationError
 		if errors.As(err, &invalid) {
@@ -247,24 +263,215 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 		}
 		return "", err
 	}
-	if err := s.resolveFieldsTx(ctx, tx, &in, before.draftBase(in)); err != nil {
-		var invalid ValidationError
-		if errors.As(err, &invalid) {
-			return "cannot go live: " + invalid.Msg, nil
-		}
-		return "", err
-	}
 	return "", nil
 }
 
-func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, u *auth.User) (writeResult, error) {
-	in, err := s.pinnedInput(pin)
-	if err != nil {
-		return writeResult{}, err
+// releaseEndTx works out how the release of pins leaves its translation groups,
+// and names the pins whose custom fields may not go live in that state.
+func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) (groupState, []PublishBlocker, error) {
+	groups := make([]uuid.UUID, len(pins))
+	for i, p := range pins {
+		groups[i] = p.before.TranslationGroup
 	}
-	pinned := in
-	if err := s.resolveFieldsTx(ctx, tx, &in, before.draftBase(in)); err != nil {
-		return writeResult{}, err
+	now, err := groupStateTx(ctx, tx, groups...)
+	if err != nil {
+		return now, nil, err
+	}
+	end, err := s.endState(now, pins)
+	if err != nil {
+		return end, nil, err
+	}
+	going := slices.Clone(pins)
+	for state := end; ; {
+		refusals, err := s.pinRefusalsTx(ctx, tx, state, going)
+		if err != nil {
+			return end, nil, err
+		}
+		if len(refusals) == 0 {
+			break
+		}
+		wrong := culprits(going, refusals)
+		going = slices.DeleteFunc(going, func(p releasePin) bool { return slices.Contains(wrong, p.EntryID) })
+		if state, err = s.endState(now, going); err != nil {
+			return end, nil, err
+		}
+	}
+	// A pin left out can go after all when the one it stood against is out too.
+	// The ones that still cannot are named.
+	for {
+		var blockers []PublishBlocker
+		added := false
+		for _, p := range pins {
+			if slices.ContainsFunc(going, func(g releasePin) bool { return g.EntryID == p.EntryID }) {
+				continue
+			}
+			with := append(slices.Clone(going), p)
+			state, err := s.endState(now, with)
+			if err != nil {
+				return end, nil, err
+			}
+			refusals, err := s.pinRefusalsTx(ctx, tx, state, with)
+			if err != nil {
+				return end, nil, err
+			}
+			if len(refusals) == 0 {
+				going, added = with, true
+				continue
+			}
+			reason := refusals[p.EntryID].problem
+			for _, g := range going {
+				if other := refusals[g.EntryID]; reason == "" && other.problem != "" {
+					reason = fmt.Sprintf("together with %q: %s", g.before.Title, other.problem)
+				}
+			}
+			blockers = append(blockers, PublishBlocker{EntryID: p.EntryID, Title: p.before.Title, Reason: "cannot go live: " + reason})
+		}
+		if !added {
+			return end, blockers, nil
+		}
+	}
+}
+
+// pinRefusalsTx is why each of pins that may not go live in end may not.
+func (s *Store) pinRefusalsTx(ctx context.Context, tx pgx.Tx, end groupState, pins []releasePin) (map[uuid.UUID]pinRefusal, error) {
+	refusals := map[uuid.UUID]pinRefusal{}
+	for _, p := range pins {
+		refusal, err := s.pinRefusalTx(ctx, tx, end, p)
+		if err != nil {
+			return nil, err
+		}
+		if refusal.problem != "" {
+			refusals[p.EntryID] = refusal
+		}
+	}
+	return refusals, nil
+}
+
+// pinRefusal is why a pin may not go live, empty when it may, and the entry of
+// the release whose pin is the cause, if one is.
+type pinRefusal struct {
+	problem string
+	because uuid.UUID
+}
+
+// culprits returns the refused pins to leave out before the rest is looked at
+// again. First come the ones that no other pin is the cause of: they are wrong
+// whatever else goes. When every refusal has a cause, it returns one pin that
+// others wait for: one of a circle that stand in each other's way, or else one
+// that is refused for a pin that may go. Which of two pins that exclude each
+// other stays is not defined.
+func culprits(pins []releasePin, refusals map[uuid.UUID]pinRefusal) []uuid.UUID {
+	var wrong []uuid.UUID
+	for _, p := range pins {
+		if refusal, ok := refusals[p.EntryID]; ok && (refusal.because == uuid.Nil || refusal.because == p.EntryID) {
+			wrong = append(wrong, p.EntryID)
+		}
+	}
+	if len(wrong) > 0 {
+		return wrong
+	}
+	for _, p := range pins {
+		if _, ok := refusals[p.EntryID]; !ok {
+			continue
+		}
+		last, circle := p.EntryID, true
+		for range refusals {
+			cause := refusals[last].because
+			if _, refused := refusals[cause]; !refused {
+				circle = false
+				break
+			}
+			last = cause
+		}
+		if circle {
+			return []uuid.UUID{last}
+		}
+		if wrong == nil {
+			wrong = []uuid.UUID{last}
+		}
+	}
+	return wrong
+}
+
+// endState is now with pins live and every entry that follows one of them, or
+// that one of them follows, in step.
+func (s *Store) endState(now groupState, pins []releasePin) (groupState, error) {
+	end := now.clone()
+	for _, p := range pins {
+		m := end.member(p.EntryID)
+		m.pinned, m.status, m.version, m.draft = true, "published", version{p.Type, p.Lang, p.Fields}, nil
+		if p.kept != nil {
+			m.draft = &version{p.kept.in.Type, p.kept.in.Lang, p.kept.in.fields}
+		}
+	}
+	for _, p := range pins {
+		m := end.member(p.EntryID)
+		t, _ := s.model.Type(m.typ)
+		source := end.source(m.group, m.typ, nil)
+		if source == m {
+			var err error
+			if m.followers, err = s.follow(end, t, m); err != nil {
+				return end, err
+			}
+			continue
+		}
+		values, err := model.ParseValues(source.fields)
+		if err != nil {
+			return end, err
+		}
+		// The draft keeps what the editor changed after the pin, so only the pin
+		// is compared with the source.
+		if m.fields, m.changed, err = withShared(t, m.fields, values); err != nil {
+			return end, err
+		}
+	}
+	return end, nil
+}
+
+// pinRefusalTx says why p, or a translation that follows it, may not have the
+// custom fields it has in end, and is empty when they may. It leaves p's fields
+// in end as they are stored.
+func (s *Store) pinRefusalTx(ctx context.Context, tx pgx.Tx, end groupState, p releasePin) (pinRefusal, error) {
+	m := end.member(p.EntryID)
+	check := func() error {
+		t, err := checkType(s.model, m.typ)
+		if err != nil {
+			return err
+		}
+		if len(m.changed) > 0 {
+			return refuseFieldBecause(end.changedBy(end.source(m.group, m.typ, nil)), m.changed[0], "is pinned with a value that would not go live, because every language has the one of the entry this one translates: "+
+				"publish or change that entry first, then pin this one again")
+		}
+		values, err := model.ParseValues(m.fields)
+		if err != nil {
+			return err
+		}
+		fields, err := s.checkValuesTx(ctx, tx, t, t.Merge(values, nil), m.lang, m.id, end)
+		if err != nil {
+			return err
+		}
+		m.fields = fields
+		return s.checkFollowersTx(ctx, tx, t, m.followers, end)
+	}
+	err := check()
+	if invalid, ok := errors.AsType[ValidationError](err); ok {
+		return pinRefusal{invalid.Msg, invalid.because}, nil
+	}
+	return pinRefusal{}, err
+}
+
+// publishPinnedEntryTx puts p on the site with the custom fields of m, the
+// state the release leaves it in.
+func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, p releasePin, m *member, u *auth.User) (writeResult, error) {
+	before, in := p.before, p.input()
+	in.fields = m.fields
+	// The editor kept the pin while the content moved on: the pin goes live and
+	// the newer content stays as the working draft.
+	keepNewerTx := func(tx pgx.Tx) error {
+		if p.kept == nil {
+			return nil
+		}
+		return restoreDraftTx(ctx, tx, before.ID, *p.kept, u)
 	}
 	if before.Status == "published" {
 		manageRedirects := u == nil || u.Has(auth.CapRedirectsManage)
@@ -272,12 +479,8 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 			if err := applyDraftTermsTx(ctx, tx, before.ID); err != nil {
 				return Entry{}, err
 			}
-			taken, ok, err := takeDraftTx(ctx, tx, before.ID)
-			if err != nil {
+			if _, _, err := takeDraftTx(ctx, tx, before.ID); err != nil {
 				return Entry{}, err
-			}
-			if !ok {
-				return Entry{}, ErrNoDraft
 			}
 			if err := s.saveRevisionTx(ctx, tx, before, in, u); err != nil {
 				return Entry{}, err
@@ -286,12 +489,8 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 			if err != nil {
 				return Entry{}, err
 			}
-			// The editor kept the pin while the draft moved on: the pin goes
-			// live and the newer draft stays as the working draft.
-			if !sameContent(pinned, taken.in) {
-				if err := restoreDraftTx(ctx, tx, before.ID, taken, u); err != nil {
-					return Entry{}, err
-				}
+			if err := keepNewerTx(tx); err != nil {
+				return Entry{}, err
 			}
 			if err := recordChangeTx(ctx, tx, before.ID, u, nil); err != nil {
 				return Entry{}, err
@@ -310,14 +509,8 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedE
 		if err != nil {
 			return Entry{}, err
 		}
-		// The entry was edited in place after the pin, and that newer content
-		// is about to be overwritten: it goes live as the pin and the newer
-		// content stays as the working draft.
-		current := entryInput(before)
-		if !sameContent(pinned, current) {
-			if err := restoreDraftTx(ctx, tx, before.ID, draft{in: current, updatedAt: before.UpdatedAt}, u); err != nil {
-				return Entry{}, err
-			}
+		if err := keepNewerTx(tx); err != nil {
+			return Entry{}, err
 		}
 		if err := recordChangeTx(ctx, tx, before.ID, u, nil); err != nil {
 			return Entry{}, err

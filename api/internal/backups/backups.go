@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -176,6 +177,9 @@ type Store struct {
 	// gate is held for reading by every API write on this server and taken
 	// for writing by a restore once its fence is up; see AdmitWrite.
 	gate sync.RWMutex
+	// restoring is set while this server runs a restore, also after the restore
+	// lost its operations lock and is still stopping.
+	restoring atomic.Bool
 	// instance is this server's row in server_heartbeats; see Heartbeat.
 	instance uuid.UUID
 }
@@ -326,6 +330,9 @@ func (s *Store) queueBackup(ctx context.Context, tx pgx.Tx, kind string, userID 
 // queued or running backup, drill or restore cannot be deleted.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
+			return err
+		}
 		var status, key string
 		err := tx.QueryRow(ctx, `SELECT status, file_key FROM backups WHERE id = $1 FOR UPDATE`, id).Scan(&status, &key)
 		if errors.Is(err, pgx.ErrNoRows) {

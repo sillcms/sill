@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers the live preview, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers sign-in with Google Workspace, the live preview, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -17,6 +17,22 @@ The admin keeps a `redirect` value only when it is a path on the admin's own ori
 A backslash in the query string or hash is sent as `%5C`, because the API's single sign-on start refuses backslashes.
 
 A single sign-on started with a return target on another origin in `OIDC_RETURN_ORIGINS` returns there when no code is needed. When a code is needed, the callback leaves `redirect` out and the code step ends on `/`.
+
+## Let a Google Workspace domain sign in
+
+These rules let people who already have an account sign in with their Workspace address. The server needs Google as its provider first: set `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` as described in [Configuration](../reference/configuration.md).
+
+1. Open **Security** as an administrator and find **Single sign-on**.
+2. In **Allowed email domains**, enter every domain your people's email addresses use, one per line. Include secondary domains of the same Workspace.
+3. Turn on **Connect existing accounts by verified email**.
+4. Keep **Invite only** on, or turn it off to create an account for anyone in those domains the first time they sign in, with the **Role for new accounts** you choose.
+5. Choose **Save**.
+
+With Google, an address outside `gmail.com` and `googlemail.com` is connected to an existing account only when the Google account belongs to a Workspace. A personal Google account registered with a work address is not connected, also when **Allowed email domains** is empty. An administrator's account is never connected by email: administrators sign in with their password, a passkey, or a provider account that is already connected.
+
+## Save after someone else signs in
+
+Tabs of one browser share its session. When another user signs in while an entry is open in the editor or in quick edit, a save of the older text answers `This was typed as another user, so it was not saved.` The entry is unchanged and the text stays in the form. The same happens when an administrator starts or stops viewing the admin as another user between typing and saving.
 
 ## Page errors
 
@@ -35,6 +51,7 @@ The entry editor's Preview pane draws your unsaved edits with the active theme a
 - **The link is a bearer link.** The pane's address (`/preview/lp_…/`) shows the draft to anyone who holds it for as long as the session that sent it stays signed in, up to 30 minutes after the last send. The open pane sends again every few minutes, so it does not run out while you read. Do not paste the address elsewhere.
 - **Limits.** A draft over 512 KB is refused (`413`). One session holds at most 20 drafts, one editor's sessions together at most 8 MiB and the process at most 64 MiB. Past the draft limit that session's oldest drafts are dropped first; past a byte limit that editor's own oldest drafts are, from any of their sessions. Another editor's drafts are never dropped.
 - **Several API processes need sticky sessions.** Drafts are not shared between processes, so route the admin's `PUT .../live-preview` and the renderer's preview requests to the same process, or the frame shows "not found".
+- **Two tabs of one browser share one preview of the same entry.** The draft is keyed by the session and entry, not by the tab, so each pane can replace the fields the other one sent. The editor warns when it notices the entry open in another tab; use one tab for the live preview.
 - If you lose the right to edit the entry while the pane is open, the frame says so (`403`) instead of showing the draft.
 
 ## View the admin as another user
@@ -49,7 +66,7 @@ Only the current browser session changes. The user is not signed out, and their 
 
 Every admin screen shows a banner reading `Viewing as <name> (<reason>).` with an **Exit** button. **Exit** returns the session to your own account without signing in again. The session also returns to your account after 30 minutes, or when the user is deactivated, deleted or made an administrator. Signing out ends both the view and your own session.
 
-While viewing as someone, you cannot change their password, two-step verification, passkeys, API tokens, email, profile, sessions, preferences or notifications, approve access for a connected app, or start viewing as someone else. The API answers those requests with 403. Saved views and the entries list's columns are not blocked, so changes to them change what the user sees.
+While viewing as someone, you cannot change their password, two-step verification, passkeys, API tokens, email, profile, sessions, preferences, notifications, saved views or entries list columns, approve access for a connected app, or start viewing as someone else. The API answers those requests with 403.
 
 ### Read the View as log
 

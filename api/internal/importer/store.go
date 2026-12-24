@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -181,6 +182,59 @@ func (s *Store) CreateWXRScan(ctx context.Context, userID uuid.UUID, filename st
 	return run, nil
 }
 
+// CreateDatabaseScan stores one database snapshot as the scan run's
+// artifact. The snapshot was read by the CLI inside one read-only transaction;
+// from here on the scan and import pipeline is the same one a WXR upload uses.
+// The database address and password never enter the artifact, the run row or
+// the object storage key.
+func (s *Store) CreateDatabaseScan(ctx context.Context, userID uuid.UUID, snapshot DatabaseSnapshot) (Run, error) {
+	data, err := encodeDatabaseSnapshot(snapshot)
+	if err != nil {
+		return Run{}, err
+	}
+	if int64(len(data)) > MaxWXRBytes {
+		return Run{}, errWordPressDatabaseSize
+	}
+	id, err := db.NewID()
+	if err != nil {
+		return Run{}, err
+	}
+	key := KeyPrefix + "/" + id.String() + ".json"
+	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), "application/json"); err != nil {
+		return Run{}, err
+	}
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	sourceRef := canonicalSiteURL(snapshot.SiteURL)
+	if sourceRef == "" {
+		sourceRef = "database-sha256:" + sha
+	}
+	var createdBy *uuid.UUID
+	if userID != uuid.Nil {
+		createdBy = &userID
+	}
+	run, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Run, error) {
+		r, err := scanRun(tx.QueryRow(ctx, `INSERT INTO wordpress_import_runs
+			(id, mode, source, source_ref, filename, storage_key, sha256, size_bytes, created_by)
+			VALUES ($1, 'scan', 'database', $2, $3, $4, $5, $6, $7)
+			RETURNING `+cols+`, NULL, NULL, NULL, NULL`,
+			id, sourceRef, "wordpress-database.json", key, sha, int64(len(data)), createdBy))
+		if err != nil {
+			return Run{}, err
+		}
+		if _, err := s.jobs.InsertTx(ctx, tx, RunArgs{RunID: id}, nil); err != nil {
+			return Run{}, err
+		}
+		return r, nil
+	})
+	if err != nil {
+		// Same orphaned-object rule as the WXR upload path.
+		_ = s.driver.Delete(ctx, key)
+		return Run{}, err
+	}
+	return run, nil
+}
+
 // importForScan returns the import run started from scan, or ErrNotFound.
 func (s *Store) importForScan(ctx context.Context, scanID uuid.UUID) (Run, error) {
 	return scanRun(s.pool.QueryRow(ctx, `SELECT `+cols+`, c.phase, c.offset_bytes, c.elements_done, c.updated_at
@@ -217,8 +271,12 @@ func (s *Store) StartImport(ctx context.Context, userID, scanID uuid.UUID, creat
 	if err != nil {
 		return Run{}, err
 	}
-	key := KeyPrefix + "/" + id.String() + ".xml"
-	if err := s.driver.Put(ctx, key, source, scan.SizeBytes, "application/xml"); err != nil {
+	ext, mime := ".xml", "application/xml"
+	if scan.Source == "database" {
+		ext, mime = ".json", "application/json"
+	}
+	key := KeyPrefix + "/" + id.String() + ext
+	if err := s.driver.Put(ctx, key, source, scan.SizeBytes, mime); err != nil {
 		return Run{}, err
 	}
 	var createdBy *uuid.UUID
@@ -228,9 +286,9 @@ func (s *Store) StartImport(ctx context.Context, userID, scanID uuid.UUID, creat
 	run, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Run, error) {
 		r, err := scanRun(tx.QueryRow(ctx, `INSERT INTO wordpress_import_runs
 			(id, mode, scan_run_id, source, source_ref, filename, storage_key, sha256, size_bytes, created_by, create_accounts)
-			VALUES ($1, 'import', $2, 'wxr', $3, $4, $5, $6, $7, $8, $9)
+			VALUES ($1, 'import', $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			RETURNING `+cols+`, NULL, NULL, NULL, NULL`,
-			id, scanID, scan.SourceRef, scan.Filename, key, scan.SHA256, scan.SizeBytes, createdBy, createAccounts))
+			id, scanID, scan.Source, scan.SourceRef, scan.Filename, key, scan.SHA256, scan.SizeBytes, createdBy, createAccounts))
 		if err != nil {
 			return Run{}, err
 		}

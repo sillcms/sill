@@ -30,6 +30,7 @@ const (
 	// maxHostBots bounds the bots of one directory host, unsaved and in the
 	// table, so one host that keeps changing keys cannot fill the record. A
 	// directory lists at most maxDirectoryKeys keys at a time.
+	// The totals already bound a registrable domain spread over many hosts, so the cap stays per host.
 	maxHostBots    = maxDirectoryKeys
 	seenRetention  = 30 * 24 * time.Hour
 	flushRetention = 24 * time.Hour

@@ -125,8 +125,10 @@ export function cancelScheduledDraft(id: string) {
   return api<{ data: Entry }>(`/entries/${id}/draft/schedule`, { method: 'DELETE' }).then((r) => r.data);
 }
 
-export function createEntry(input: EntryInput) {
-  return api<{ data: Entry }>('/entries', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.data);
+// `typist` is sent as X-CMS-User, as in saveEntry, by a form whose text a person typed.
+export function createEntry(input: EntryInput, typist?: string) {
+  const init = { method: 'POST', body: JSON.stringify(input), headers: { ...(typist && { 'X-CMS-User': typist }) } };
+  return api<{ data: Entry }>('/entries', init).then((r) => r.data);
 }
 
 export function restoreRevision(id: string, rev: string) {

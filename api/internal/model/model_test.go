@@ -22,9 +22,9 @@ func event(fields ...model.Field) model.Type {
 func TestManifestShowsEveryKindWithItsOptions(t *testing.T) {
 	small, large := model.Option{Value: "s", Label: "Small"}, model.Option{Value: "l", Label: "Large"}
 	typ := event(
-		model.Text("venue").Label("Place").Help("Where it happens").Required().Searchable().Unique().
+		model.Text("venue").Label("Place").Help("Where it happens").Required().Searchable().
 			Default("Hall").MinLength(2).MaxLength(120).Pattern("^[A-Z]"),
-		model.Textarea("notes").AdminOnly().MaxLength(500),
+		model.Textarea("notes").Unique().AdminOnly().MaxLength(500),
 		model.Number("seats").NotTranslatable().Default(0).Min(0).Max(99.5),
 		model.Boolean("sold_out").Default(false),
 		model.Date("starts_on").Default("2027-01-31"),
@@ -53,9 +53,9 @@ func TestManifestShowsEveryKindWithItsOptions(t *testing.T) {
 	want := `[{"key":"event","label":"Events","singular":"event","plural":"events","icon":"calendar",
 		"drafts":true,"revisions":false,"preview":false,"search":false,"seo":true,
 		"url_pattern":"/events/{slug}","list_columns":["title","venue","starts_on"],"fields":[
-		{"key":"venue","kind":"text","label":"Place","help":"Where it happens","required":true,"translatable":true,"searchable":true,"unique":true,"admin_only":false,
+		{"key":"venue","kind":"text","label":"Place","help":"Where it happens","required":true,"translatable":true,"searchable":true,"unique":false,"admin_only":false,
 			"default":"Hall","min_length":2,"max_length":120,"pattern":"^[A-Z]"},
-		{"key":"notes","kind":"textarea","label":"Notes","required":false,"translatable":true,"searchable":false,"unique":false,"admin_only":true,"max_length":500},
+		{"key":"notes","kind":"textarea","label":"Notes","required":false,"translatable":true,"searchable":false,"unique":true,"admin_only":true,"max_length":500},
 		{"key":"seats","kind":"number","label":"Seats","required":false,"translatable":false,"searchable":false,"unique":false,"admin_only":false,"default":0,"min":0,"max":99.5},
 		{"key":"sold_out","kind":"boolean","label":"Sold out",` + flags + `,"default":false},
 		{"key":"starts_on","kind":"date","label":"Starts on",` + flags + `,"default":"2027-01-31"},
@@ -130,6 +130,7 @@ func TestNewRefusesAWrongDeclaration(t *testing.T) {
 		{"option twice", field(model.Select("size", yes, yes)), `option "yes" is listed twice`},
 		{"more items than options", field(model.Multiselect("sizes", yes).MinItems(2)), "min items 2 is more than the 1 options"},
 		{"MIME type", field(model.Media("poster").AllowedMIMETypes("png")), `allowed MIME type "png"`},
+		{"unique with a default", field(model.Text("venue").Unique().Default("Hall")), "a unique field cannot have a default"},
 		{"default outside the options", field(model.Select("size", yes).Default("no")), `the default must be one of the options`},
 		{"default item outside the options", field(model.Multiselect("sizes", yes).Default("no")), `the default has a value that is not one of the options`},
 		{"too few default items", field(model.Multiselect("sizes", yes).MinItems(1).Default()), "the default must have at least 1 item"},

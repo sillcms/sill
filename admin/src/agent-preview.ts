@@ -84,7 +84,7 @@ export function socialCard(entry: Entry, settings: Pick<SiteSettings, 'languages
 // default language), "blog/" for a post, a trailing slash, "/" for the home page.
 export function entryPublicPath(entry: Pick<Entry, 'type' | 'slug' | 'lang'>, languages: readonly AdminLanguage[]): string {
   const lang = languages.find((l) => l.code === entry.lang);
-  const prefix = lang && !lang.is_default && lang.url_prefix ? `${lang.url_prefix.replace(/^\/+|\/+$/g, '')}/` : '';
+  const prefix = lang && !lang.is_default && lang.url_prefix ? `${lang.url_prefix}/` : '';
   if (entry.type === 'page' && entry.slug === 'home') return `/${prefix}`;
   if (entry.type === 'post') return `/${prefix}blog/${entry.slug}/`;
   return `/${prefix}${entry.slug}/`;
@@ -104,14 +104,9 @@ export function searchResultPath(siteUrl: string | undefined, publicPath: string
   return [host, ...publicPath.split('/').filter(Boolean)].join(' › ');
 }
 
-// A root-relative share image is served by the public site, not the admin.
+// A relative share image is served by the public site, not the admin.
 // Undefined when it cannot be placed because the site address is not set.
 export function shareImageUrl(image: string, siteUrl: string | undefined): string | undefined {
-  if (image === '' || !image.startsWith('/') || image.startsWith('//')) return image;
-  if (!siteUrl) return undefined;
-  try {
-    return new URL(image, siteUrl).href;
-  } catch {
-    return undefined;
-  }
+  if (image === '' || URL.canParse(image)) return image;
+  return siteUrl && URL.canParse(image, siteUrl) ? new URL(image, siteUrl).href : undefined;
 }

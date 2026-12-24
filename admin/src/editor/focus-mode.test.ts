@@ -3,12 +3,10 @@ import '../test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import {
   escapeUnused,
-  FOCUS_MODE_EVENT,
   focusModeEscapeOwned,
   installEditorKeys,
   latestValueWriter,
   moveFocusForFocusMode,
-  withEditorFocusMode,
   wordCount,
 } from './focus-mode';
 
@@ -107,26 +105,10 @@ test('entering focus mode leaves an active editor field alone and otherwise focu
   expect(document.activeElement).toBe(body);
 });
 
-test('saving the focus mode preference keeps the other admin preferences', () => {
-  const previous = {
-    admin_locale: 'he',
-    home_sections: [{ id: 'drafts', visible: false }],
-    editor_focus_mode: false,
-  };
-  expect(withEditorFocusMode(previous, true)).toEqual({
-    admin_locale: 'he',
-    home_sections: [{ id: 'drafts', visible: false }],
-    editor_focus_mode: true,
-  });
-});
-
 test('word count includes title and rich body text but not structural values', () => {
   expect(wordCount(['A short title', [{ _type: 'block', children: [{ _type: 'span', text: 'Three more words' }] }]])).toBe(6);
 });
 
-test('the command palette event name is stable', () => {
-  expect(FOCUS_MODE_EVENT).toBe('sill:focus-mode');
-});
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 

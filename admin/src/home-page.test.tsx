@@ -97,8 +97,9 @@ test('an administrator sees the live site card and Hebrew entry titles keep thei
   expect(html).toContain('כותרת בעברית');
 });
 
-test('an editor does not see the live site card', async () => {
-  const html = await renderHome('editor');
+test('an editor sees the live site card and an author does not', async () => {
+  expect(await renderHome('editor')).toContain('Live site');
+  const html = await renderHome('author');
   expect(html).not.toContain('Live site');
   expect(html).not.toContain('Could not load the live site state');
   expect(html).toContain('Needs you');

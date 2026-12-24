@@ -3,6 +3,7 @@ package testdb
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -41,6 +42,26 @@ func Open(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+// OpenWithParam opens another pool to pool's database with one connection
+// parameter changed. The new pool shares the migrated data pool already has;
+// it does not migrate or reset the database again.
+func OpenWithParam(t *testing.T, pool *pgxpool.Pool, name, value string) *pgxpool.Pool {
+	t.Helper()
+	u, err := url.Parse(pool.Config().ConnString())
+	if err != nil {
+		t.Fatal("parse test database URL")
+	}
+	q := u.Query()
+	q.Set(name, value)
+	u.RawQuery = q.Encode()
+	changed, err := db.Open(t.Context(), u.String())
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(changed.Close)
+	return changed
+}
+
 // missingURLFails reports whether a missing TEST_DATABASE_URL is an error for
 // the given value of the CI environment variable.
 func missingURLFails(ci string) bool {
@@ -54,7 +75,7 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `TRUNCATE release_entries, releases, entry_revisions, entries, preview_links, terms, entry_terms, deploys, deploy_hook_settings, river_job, users, redirects, redirect_hit_days, signed_bots, signed_bot_flushes, not_found_log, not_found_events, pending_publish_tags, pending_publish_changes, purge_generations, media, media_folders, menus, menu_items, site_settings, webhook_endpoints, idempotency_keys, session_policy, password_policy, two_factor_policy, user_preferences, email_changes, integrations, analytics_daily, analytics_top_pages, analytics_sync, backups, restore_drills, oidc_policy, oidc_sign_in_states, cache_clear_state, trash_restore_marker, wordpress_import_runs, wordpress_import_checkpoints, wordpress_import_map RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE release_entries, releases, entry_revisions, entries, preview_links, terms, entry_terms, deploys, deploy_hook_settings, river_job, users, redirects, redirect_hit_days, signed_bots, signed_bot_flushes, not_found_log, not_found_events, pending_publish_tags, pending_publish_changes, purge_generations, media, media_folders, menus, menu_items, site_settings, webhook_endpoints, idempotency_keys, session_policy, password_policy, two_factor_policy, user_preferences, email_changes, integrations, analytics_daily, analytics_top_pages, analytics_sync, backups, restore_drills, oidc_policy, oidc_sign_in_states, cache_clear_state, trash_restore_marker, media_field_keys, wordpress_import_runs, wordpress_import_checkpoints, wordpress_import_map RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate test tables: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO session_policy (id) VALUES (true)`); err != nil {

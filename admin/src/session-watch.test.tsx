@@ -1,0 +1,362 @@
+/// <reference types="bun" />
+import './test-dom';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { noteActivity, recordExpiry, resetOwnSession, sessionState } from './session-expiry';
+import { type Profile, sessionQuery } from './api';
+import { SessionWatch, useSessionState } from './SessionDialogs';
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+
+const t0 = Date.parse('2026-12-20T10:00:00Z');
+const minute = 60_000;
+const iso = (at: number) => new Date(at).toISOString();
+const realFetch = globalThis.fetch;
+const realSetInterval = window.setInterval;
+
+let now = t0;
+let ticks: (() => void)[] = [];
+let asked: string[] = [];
+let answer: () => Response | Promise<Response> = () => new Response(null, { status: 503 });
+const cleanups: (() => Promise<void>)[] = [];
+
+beforeEach(() => {
+  now = t0;
+  setSystemTime(now);
+  ticks = [];
+  asked = [];
+  localStorage.clear();
+  resetOwnSession();
+  // The watcher's own one-second timer, run by hand; every other timer stays real.
+  const fake = (fn: () => void, ms: number) => {
+    if (ms !== 1000) return realSetInterval(fn, ms);
+    ticks.push(fn);
+    return 0;
+  };
+  Object.assign(window, { setInterval: fake });
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0]) => {
+      asked.push(new URL(String(input), 'http://localhost').pathname.replace('/api/v1/admin', ''));
+      return answer();
+    },
+    { preconnect: realFetch.preconnect },
+  );
+});
+afterEach(async () => {
+  for (const c of cleanups.splice(0)) await c();
+  sessionState.signedIn();
+  globalThis.fetch = realFetch;
+  Object.assign(window, { setInterval: realSetInterval });
+  setSystemTime();
+  localStorage.clear();
+  resetOwnSession();
+});
+
+async function second(count = 1) {
+  for (let i = 0; i < count; i++) {
+    now += 1000;
+    setSystemTime(now);
+    await act(async () => {
+      for (const t of ticks) t();
+    });
+  }
+}
+async function jump(ms: number) {
+  now += ms - 1000;
+  await second();
+}
+
+// Like the shell in routes/_app.tsx: the watcher beside a page keyed by the user.
+function Shell() {
+  const { page } = useSessionState();
+  return (
+    <>
+      <input key={page} aria-label="Any form" defaultValue="" />
+      <SessionWatch />
+    </>
+  );
+}
+
+async function mount(userId = 'u1', impersonationId?: string) {
+  const root = createRootRoute({ component: Shell });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
+  await router.load();
+  const host = document.body.appendChild(document.createElement('div'));
+  const mounted = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData<Profile>(sessionQuery.queryKey, profile(userId, undefined, impersonationId));
+  client.setQueryData(['entries'], 'old answer');
+  await act(async () =>
+    mounted.render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  );
+  cleanups.push(async () => {
+    await act(async () => mounted.unmount());
+    host.remove();
+  });
+  return client;
+}
+const impersonation = (id: string): NonNullable<Profile['impersonation']> => ({
+  id,
+  administrator_id: 'a1',
+  administrator_name: 'Admin',
+  target_id: 'u1',
+  target_name: 'Editor',
+  reason: 'check',
+  started_at: iso(t0),
+  expires_at: iso(t0 + 30 * minute),
+  ended_at: null,
+  end_cause: '',
+  active: true,
+});
+const profile = (id: string, expiresAt?: number, impersonationId?: string): Profile => ({
+  id,
+  email: `${id}@example.com`,
+  name: id,
+  role: 'editor',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  display_name: '',
+  time_zone: '',
+  theme: 'system',
+  avatar_media_id: null,
+  avatar_url: null,
+  email_managed_by: null,
+  password_change_due: false,
+  password_age_days: null,
+  can_publish: true,
+  capabilities: capabilitiesFor('editor'),
+  edits_own_published: editsOwnPublished('editor'),
+  ...(expiresAt && { session_expires_at: iso(expiresAt) }),
+  ...(impersonationId && { impersonation: impersonation(impersonationId) }),
+});
+const field = () => {
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Any form"]');
+  if (!input) throw new Error('no form');
+  return input;
+};
+// What another tab writes to the shared state.
+const stored = (change: object) => localStorage.setItem('sill.session', JSON.stringify({ ...JSON.parse(localStorage.getItem('sill.session') ?? '{}'), ...change }));
+const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+
+test('one dialog node stays from the first warning through a check that confirms the same expiry', async () => {
+  recordExpiry(iso(t0 + 6 * minute));
+  await mount();
+  expect(dialog()).toBeNull();
+  await jump(minute);
+  const first = dialog();
+  expect(first?.textContent).toContain('You will be signed out in 5:00');
+  // A request in another tab; the server says it did not move the expiry.
+  noteActivity(now + 500);
+  answer = () => Response.json({ data: { expires_at: iso(t0 + 6 * minute) } });
+  await second(3);
+  expect(asked).toEqual(['/session/expiry']);
+  expect(dialog()).toBe(first);
+  expect(dialog()?.textContent).toContain('You will be signed out in 4:57');
+});
+
+test('while checks fail, the warning stays and the checks spread out', async () => {
+  recordExpiry(iso(t0 + 6 * minute));
+  await mount();
+  await jump(minute);
+  const first = dialog();
+  answer = () => new Response(null, { status: 503 });
+  noteActivity(now + 500);
+  await second(60);
+  // At 1, 2, 4, 8, 16 and 32 seconds: each wait is twice the one before.
+  expect(asked.length).toBe(6);
+  expect(dialog()).toBe(first);
+});
+
+test('Stay in one tab closes the warning in another, and a sign-out opens the sign-in dialog', async () => {
+  recordExpiry(iso(t0 + 6 * minute));
+  await mount();
+  await jump(minute);
+  expect(dialog()?.textContent).toContain('Are you still there?');
+  // Another tab writes only to storage.
+  stored({ expiresAt: now + 6 * minute, checkedAt: now });
+  await second();
+  expect(dialog()).toBeNull();
+  expect(asked).toEqual([]);
+  stored({ endedAt: now, signedOutAt: now });
+  await second();
+  expect(dialog()?.textContent).toContain('Your session ended');
+  expect(sessionState.get()).toMatchObject({ ended: true, signedOut: true });
+});
+
+test('a 401 on the check at the expiry time opens the sign-in dialog', async () => {
+  recordExpiry(iso(t0 + 6 * minute));
+  await mount();
+  answer = () => Response.json({ detail: 'unauthorized' }, { status: 401 });
+  await jump(6 * minute);
+  await second();
+  expect(dialog()?.textContent).toContain('Your session ended');
+});
+
+test('when the clock runs ahead, successful checks spread out instead of asking every second', async () => {
+  recordExpiry(iso(t0 + 6 * minute));
+  await mount();
+  answer = () => Response.json({ data: { expires_at: iso(t0 + 6 * minute) } });
+  await jump(6 * minute);
+  expect(asked).toEqual(['/session/expiry']);
+  await second(10);
+  expect(asked.length).toBeLessThan(6);
+});
+
+for (const how of ['Stay signed in', 'Escape']) {
+  test(`${how} closes the warning when the session cannot get more time, which comes back once in the last minute`, async () => {
+    const end = t0 + 4 * minute;
+    recordExpiry(iso(end));
+    await mount();
+    answer = () => Response.json({ data: profile('u1', end) });
+    const stay = (name: string) =>
+      act(async () => {
+        if (how === 'Escape') document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        else [...document.querySelectorAll('button')].find((b) => b.textContent === name)?.click();
+      });
+    expect(dialog()).not.toBeNull();
+    await stay('Stay signed in');
+    await second();
+    expect(dialog()).toBeNull();
+    await jump(3 * minute);
+    expect(dialog()?.textContent).toContain("can't be extended");
+    await stay('Keep working');
+    await second(30);
+    expect(dialog()).toBeNull();
+  });
+}
+
+test('a tab that slept through a sign-out and the sign-in of someone else starts over for them', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  const mine = field();
+  answer = () => Response.json({ data: profile('u2', t0 + 90 * minute) });
+  // Every mark of the sign-out is older than the newest check.
+  now = t0 + 30 * minute;
+  stored({ endedAt: now - 2000, signedOutAt: now - 2000, checkedAt: now - 1000, expiresAt: t0 + 90 * minute, userId: 'u2' });
+  await second();
+  await second();
+  expect(field()).not.toBe(mine);
+  expect(client.getQueryData(sessionQuery.queryKey)?.id).toBe('u2');
+  expect(client.getQueryData<string>(['entries'])).toBeUndefined();
+});
+
+test('another impersonation of the same user starts the page over', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1', 'imp1');
+  const mine = field();
+  answer = () => Response.json({ data: profile('u1', t0 + 90 * minute, 'imp2') });
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u1', impersonationId: 'imp2' });
+  await second();
+  await second();
+  expect(field()).not.toBe(mine);
+});
+
+test('seeing another user stops saves before the session answer arrives', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  let answerSession: (() => void) | undefined;
+  answer = () =>
+    new Promise<Response>((resolve) => {
+      answerSession = () => resolve(Response.json({ data: profile('u2', t0 + 90 * minute) }));
+    });
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u2' });
+  await second();
+  expect(sessionState.get().savesStopped).toBe(true);
+  answerSession?.();
+  await second();
+});
+
+test('the sign-in dialog can check the session again without a sign-in in shared storage', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  const mine = field();
+  mine.value = 'typed';
+  await act(async () => sessionState.end());
+  answer = () => Response.json({ data: profile('u1', now + 60 * minute) });
+  const check = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Check sign-in again');
+  expect(check).toBeDefined();
+  await act(async () => check?.click());
+  await second();
+  expect(dialog()).toBeNull();
+  expect(field()).toBe(mine);
+  expect(field().value).toBe('typed');
+});
+
+test('a sign-out that was chosen hides the page behind an opaque backdrop', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  await act(async () => sessionState.end(true));
+  expect(dialog()?.textContent).toContain('Your session ended');
+  expect(document.querySelector('.ui-scrim')?.className).toContain('ui-scrim-opaque');
+  expect(dialog()?.textContent).not.toContain('Your unsaved changes stay on this page.');
+});
+
+test('a failed sign-in check shows its own error, not an older password error', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  await act(async () => sessionState.end());
+  answer = () => Response.json({ detail: 'The password is wrong.' }, { status: 401 });
+  const input = (id: string, value: string) => {
+    const el = document.querySelector<HTMLInputElement>(`#${id}`);
+    if (!el) throw new Error(`no ${id}`);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  await act(async () => {
+    input('session-email', 'u1@example.com');
+    input('session-password', 'wrong');
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign in')?.click();
+  });
+  expect(dialog()?.textContent).toContain('The password is wrong.');
+  answer = () => {
+    throw new TypeError('network down');
+  };
+  await act(async () => {
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Check sign-in again')?.click();
+  });
+  for (let i = 0; i < 20 && !dialog()?.textContent?.includes('Could not reach the server.'); i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  }
+  expect(dialog()?.textContent).toContain('Could not reach the server.');
+  expect(dialog()?.textContent).not.toContain('The password is wrong.');
+});
+
+test('Stay closes the warning even when the session request cannot reach the server', async () => {
+  recordExpiry(iso(t0 + 4 * minute));
+  await mount();
+  expect(dialog()).not.toBeNull();
+  answer = () => {
+    throw new TypeError('network down');
+  };
+  await act(async () => {
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Stay signed in')?.click();
+  });
+  await second();
+  expect(dialog()).toBeNull();
+});
+
+test('the same user signing in again keeps the form as typed and marks the data under it old', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  const mine = field();
+  mine.value = 'typed';
+  await act(async () => sessionState.end());
+  expect(dialog()?.textContent).toContain('Sign in again as u1@example.com');
+  now += 5000;
+  setSystemTime(now);
+  answer = () => Response.json({ data: profile('u1', now + 60 * minute) });
+  // Signed in on the sign-in page in another tab.
+  stored({ checkedAt: now, expiresAt: now + 60 * minute, userId: 'u1' });
+  await second();
+  await second();
+  expect(dialog()).toBeNull();
+  expect(field()).toBe(mine);
+  expect(field().value).toBe('typed');
+  expect(client.getQueryState(['entries'])?.isInvalidated).toBe(true);
+});

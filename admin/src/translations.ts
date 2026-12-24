@@ -112,12 +112,15 @@ export function sourceOf(entry: Pick<Entry, 'lang'>, translations: readonly Tran
   return source.entry_id;
 }
 
-// The entry that a translation's shared custom fields follow: the
-// default-language member of the group, which the list starts with. Undefined
-// for that entry itself, and for a group without one: the API then decides.
-export function sharedSource(entry: Pick<Entry, 'lang'>, translations: readonly TranslationProgress[] | undefined): TranslationProgress | undefined {
-  const source = translations?.[0];
-  return source && source.lang !== entry.lang && source.entry_exists && source.status !== 'trash' ? source : undefined;
+// The entry that an entry's shared custom fields follow: the default-language
+// member of the group, which the list starts with. One in the trash follows
+// any translation outside it instead. Undefined for the entry the others
+// follow, and for a group without a default-language one: the API then decides.
+export function sharedSource(entry: Pick<Entry, 'lang' | 'status'>, translations: readonly TranslationProgress[] = []): TranslationProgress | undefined {
+  const others = translations.filter((t) => t.entry_exists && t.lang !== entry.lang);
+  const live = others.filter((t) => t.status !== 'trash');
+  if (entry.status === 'trash' && live.length > 0) return live[0];
+  return (entry.status === 'trash' ? others : live).find((t) => t === translations[0]);
 }
 
 // A new translation starts as a draft copy of the source in the same group.

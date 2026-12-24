@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 
 	"gocms/api/openapi"
 )
@@ -137,6 +139,20 @@ func TestPublicAPIEntriesCanonicalQuerySharesOneCacheEntry(t *testing.T) {
 	}
 	if !strings.Contains(string(first), `"query":"lang=en&limit=100"`) {
 		t.Fatalf("upstream query = %s, want only the endpoint's parameters in contract order", first)
+	}
+}
+
+func TestPublicAPIClampedLimitsShareOneCacheEntry(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), nil)
+	for _, limit := range []string{"100", "101", "999999", "0100", "%2B100"} {
+		if status, _, body := request(t, app, http.MethodGet, "/api/public/v1/entries?lang=en&limit="+limit, nil); status != http.StatusOK {
+			t.Fatalf("limit %s = %d %s", limit, status, body)
+		}
+	}
+	if n := hits.Load(); n != 1 {
+		t.Fatalf("upstream hits = %d, want 1", n)
 	}
 }
 
@@ -364,6 +380,40 @@ func TestPublicAPIRateLimitUsesTrustedForwardedFor(t *testing.T) {
 	}
 	if status, _, _ := request(t, app, http.MethodGet, path, forwarded); status != http.StatusTooManyRequests {
 		t.Fatalf("repeat forwarded status = %d, want 429", status)
+	}
+}
+
+// A proxy may add its own X-Forwarded-For line instead of extending the one it
+// received (HAProxy's option forwardfor does), so all lines count, in order.
+func TestClientKeyReadsEveryForwardedForLine(t *testing.T) {
+	trusted, err := ParseTrustedProxies([]string{"10.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	for _, tc := range []struct {
+		name, remote string
+		lines        []string
+		want         string
+	}{
+		{"the last line names the client", "10.0.0.8", []string{"203.0.113.9", "198.51.100.7"}, "198.51.100.7"},
+		{"trusted hops on the last line are skipped", "10.0.0.8", []string{"203.0.113.9, 198.51.100.7", "10.0.0.9"}, "198.51.100.7"},
+		{"one line", "10.0.0.8", []string{"203.0.113.9, 198.51.100.7"}, "198.51.100.7"},
+		{"a last line that is not an address", "10.0.0.8", []string{"203.0.113.9", "unknown"}, "10.0.0.8"},
+		{"an untrusted peer", "192.0.2.10", []string{"203.0.113.9", "198.51.100.7"}, "192.0.2.10"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := &fasthttp.RequestCtx{}
+			raw.SetRemoteAddr(&net.TCPAddr{IP: net.ParseIP(tc.remote), Port: 443})
+			for _, line := range tc.lines {
+				raw.Request.Header.Add(fiber.HeaderXForwardedFor, line)
+			}
+			c := app.AcquireCtx(raw)
+			defer app.ReleaseCtx(c)
+			if got := ClientKey(c, trusted); got != tc.want {
+				t.Fatalf("ClientKey = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

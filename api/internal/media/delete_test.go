@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
@@ -161,9 +162,15 @@ func TestDeleteRepurgesWithoutASecondRunWhenTheWorkerRunsDuringTheObjectDelete(t
 		purges = append(purges, event.Tags)
 		return nil
 	}))
+	var jobID int64
 	work := func() {
 		t.Helper()
-		if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed"}}); err != nil {
+		jobID++
+		job := &river.Job[deploy.StaticDeployArgs]{
+			Args:   deploy.StaticDeployArgs{Reason: "content_changed"},
+			JobRow: &rivertype.JobRow{ID: jobID},
+		}
+		if err := worker.Work(t.Context(), job); err != nil {
 			t.Fatalf("deploy run: %v", err)
 		}
 	}

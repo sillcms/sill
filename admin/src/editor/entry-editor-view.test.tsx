@@ -9,14 +9,18 @@ import { type Profile, sessionQuery } from '../api';
 import { contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
 import { siteQuery } from '../nav';
-import { preferencesQuery } from '../preferences';
+import { preferencesQuery, type UserPreferences } from '../preferences';
 import type { PTObject } from '../pt/convert';
 import { startLiveEdit } from '../../../web/src/scripts/live-edit';
+import { shellCommands } from '../shell/commands';
 import { SlotContext } from '../shell/Shell';
 import { capabilitiesFor, editsOwnPublished, withoutPublishing } from '../test-capabilities';
 import { BUILT_IN_MODEL } from '../test-content-model';
 import { SAVE_REFUSED } from '../entry-save';
 import { EntryEditor } from './EntryEditor';
+import { sessionState } from '../session-expiry';
+import { readDrafts, saveDraft } from './draft-store';
+import { formValues } from './form';
 import { newToken } from './liveEditProtocol';
 import { sectionStylesQuery } from './section-styles';
 import { sectionType, setSectionKeySource } from './sections';
@@ -76,12 +80,17 @@ let puts: string[] = [];
 let liveBodies: unknown[] = [];
 // The bodies of the saves sent to the entry itself.
 let saves: unknown[] = [];
+// Who each of those saves says typed it, and whom the browser's session belongs to.
+let typists: (string | null)[] = [];
+let signedInAs = 'u1';
 let next = 0;
 beforeEach(() => {
   next = 0;
   puts = [];
   liveBodies = [];
   saves = [];
+  typists = [];
+  signedInAs = 'u1';
   told = [];
   localStorage.clear();
   setSectionKeySource(() => `k${++next}`);
@@ -95,6 +104,11 @@ beforeEach(() => {
       }
       if (init?.method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
         const sent: { body: Entry['body'] } = JSON.parse(String(init.body));
+        const typist = new Headers(init.headers).get('X-CMS-User');
+        typists.push(typist);
+        if (typist !== null && typist !== signedInAs) {
+          return Response.json({ status: 409, code: 'user_changed', detail: 'This was typed as another user, so it was not saved.' }, { status: 409 });
+        }
         saves.push(sent.body);
         return Response.json({ data: { ...entry, body: sent.body, version: 2 } });
       }
@@ -134,16 +148,16 @@ function phone(on: boolean) {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me) {
+async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me, prefs: UserPreferences = {}, preview = false) {
   localStorage.setItem(`sill.editor.view.${who.id}`, view);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, who);
-  client.setQueryData(preferencesQuery.queryKey, {});
+  client.setQueryData(preferencesQuery.queryKey, prefs);
   client.setQueryData(contentModelQuery.queryKey, BUILT_IN_MODEL);
   client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [] });
   client.setQueryData(sectionStylesQuery.queryKey, { theme: 'business', styles: {} });
   const root = createRootRoute();
-  const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} onReload={() => {}} /> });
+  const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} onReload={() => {}} startLivePreview={preview} /> });
   const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
   await router.load();
   const host = document.createElement('div');
@@ -162,7 +176,7 @@ async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who
   );
   await settle();
   await settle();
-  return { host, unmount: () => act(async () => mounted.unmount()) };
+  return { client, host, unmount: () => act(async () => mounted.unmount()) };
 }
 
 const q = <T extends HTMLElement>(sel: string): T => {
@@ -192,6 +206,60 @@ const selectHero = async () => {
   await act(async () => handle.focus());
   await settle();
 };
+
+test('the focus bar announces the save state, not the word count', async () => {
+  phone(false);
+  const page = await mount('form');
+  try {
+    await click(q('.ed-focus-button'));
+    expect(q('.ed').hasAttribute('data-focus')).toBe(true);
+    const bar = q('.ed-focus-bar');
+    expect(bar.getAttribute('role')).toBeNull();
+    const live = bar.querySelector('[role="status"]');
+    expect(live?.textContent).toBe('Saved to draft');
+    expect(live?.textContent).not.toContain('words');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('focus mode saved in the preferences is active when the editor opens again', async () => {
+  const { unmount } = await mount('form', entry, me, { editor_focus_mode: true });
+  try {
+    expect(document.querySelector('.ed[data-focus]')).not.toBeNull();
+    expect(document.querySelector('.ed-focus-button')?.getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    await unmount();
+  }
+});
+
+test('the live preview layout is gated by the same permission as the pane', async () => {
+  const withoutRead: Profile = { ...me, capabilities: me.capabilities.filter((capability) => capability !== 'entries:read') };
+  const { unmount } = await mount('form', entry, withoutRead, {}, true);
+  try {
+    expect(document.querySelector('.ed-live')).toBeNull();
+    expect(q('.ed').getAttribute('data-live')).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+test('the editor registers focus mode with the shell while it is mounted', async () => {
+  phone(false);
+  expect(shellCommands().some((command) => command.id === 'focus-mode')).toBe(false);
+  const page = await mount('form');
+  try {
+    const command = shellCommands().find((item) => item.id === 'focus-mode');
+    expect(command).toBeDefined();
+    expect(q('.ed').hasAttribute('data-focus')).toBe(false);
+    await act(async () => command?.run());
+    await settle();
+    expect(q('.ed').hasAttribute('data-focus')).toBe(true);
+  } finally {
+    await page.unmount();
+  }
+  expect(shellCommands().some((command) => command.id === 'focus-mode')).toBe(false);
+});
 
 test('a stored width below the narrow window minimum is raised to the width drawn', async () => {
   phone(false);
@@ -1040,6 +1108,7 @@ const withdrawn: Profile = { ...me, role: 'author', can_publish: false, ...witho
 const off = (sel: string) => q(sel).matches(':disabled, textarea[readonly]') || q(sel).closest('fieldset[disabled]') !== null;
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith(name));
+const menuItem = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === name);
 const need = (name: string) => {
   const found = button(name);
   if (!found) throw new Error(`no button ${name}`);
@@ -1079,10 +1148,12 @@ test('a scheduled entry the user may not publish is read-only as a whole', async
 
     await click(need('More actions'));
     expect(button('Save a revision')).toBeUndefined();
-    for (const name of ['Preview', 'Comments', 'History', 'Move to trash']) {
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent?.trim().startsWith(name));
+    for (const name of ['Preview', 'Comments', 'History']) {
+      const item = menuItem(name);
       expect([name, item !== undefined && !item.matches(':disabled, [aria-disabled="true"]')]).toEqual([name, true]);
     }
+    // Trashing takes the publish right, so the API would answer 403.
+    expect(menuItem('Move to trash')).toBeUndefined();
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 
     await openRevision();
@@ -1143,6 +1214,7 @@ test('a publisher edits a scheduled entry as before', async () => {
 
     await click(need('More actions'));
     expect(button('Save a revision')).toBeDefined();
+    expect(menuItem('Move to trash')).toBeDefined();
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await openRevision();
     expect(button('Restore this revision')).toBeDefined();
@@ -1152,4 +1224,66 @@ test('a publisher edits a scheduled entry as before', async () => {
   } finally {
     await page.unmount();
   }
+});
+
+test('Restore in the editor asks before it replaces a title typed since signing in', async () => {
+  phone(false);
+  const base = formValues(entry);
+  saveDraft(localStorage, me.id, entry.id, 'p1-1', { base, baseVersion: 1, values: { ...base, title: 'Kept title' } });
+  const { host, unmount } = await mount();
+  const button = (name: string) => {
+    const found = [...host.querySelectorAll<HTMLButtonElement>('.ed-kept button')].find((b) => b.textContent === name);
+    if (!found) throw new Error(`no ${name}`);
+    return found;
+  };
+  await setTitle('Typed since');
+  await click(button('Restore'));
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Typed since');
+  expect(document.activeElement).toBe(button('Restore, keep the newer Title'));
+  await click(button('Restore and replace the newer'));
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Kept title');
+  await unmount();
+});
+
+test('unsaved text is kept while signed out, and goes on saving once the same user is back', async () => {
+  phone(false);
+  const { unmount } = await mount();
+  await setTitle('Typed before');
+  await act(async () => sessionState.end());
+  expect(readDrafts(localStorage, me.id, entry.id)[0]?.draft.values.title).toBe('Typed before');
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 2200)));
+  expect(saves).toHaveLength(0);
+  await act(async () => sessionState.signedIn());
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Typed before');
+  expect(readDrafts(localStorage, me.id, entry.id)).toEqual([]);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 2200)));
+  expect(saves).toHaveLength(1);
+  await unmount();
+});
+
+test('a save before the tab notices another user names this one, so it is refused and the text stays', async () => {
+  phone(false);
+  const { client, unmount } = await mount();
+  await setTitle('Mine');
+  // Another tab changed the session; the session answer is new here too, but the watcher has not run.
+  signedInAs = 'u2';
+  await act(async () => client.setQueryData(sessionQuery.queryKey, { ...me, id: 'u2' }));
+  await pressSave();
+  expect(typists).toEqual(['u1']);
+  expect(saves).toHaveLength(0);
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Mine');
+  expect(document.body.textContent).toContain('This was typed as another user, so it was not saved.');
+  await unmount();
+});
+
+test("another user signing in sends none of this user's text and leaves a copy only under their name", async () => {
+  phone(false);
+  const { unmount } = await mount();
+  await setTitle('Mine');
+  await act(async () => sessionState.userChanged(false));
+  await unmount();
+  await settle();
+  expect(saves).toHaveLength(0);
+  expect(readDrafts(localStorage, me.id, entry.id)[0]?.draft.values.title).toBe('Mine');
+  expect(readDrafts(localStorage, 'u2', entry.id)).toEqual([]);
 });

@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
@@ -11,6 +11,11 @@ import type { Profile } from './api';
 import { Route as EntriesRoute } from './routes/_app/entries';
 import { ContentLanguage, SlotContext } from './shell/Shell';
 import { EVENT_MODEL } from './test-content-model';
+
+// These tests walk a whole page through many renders. A loaded machine can take
+// longer over one than Bun's five seconds, which says nothing about the page.
+// https://github.com/sillcms/sill/issues/739
+setDefaultTimeout(120_000);
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -67,7 +72,7 @@ function backend(
     defaultId?: string | null;
     canSave?: boolean;
     columns?: Record<string, unknown[]>;
-    columnDelays?: number[];
+    firstColumnWrite?: Promise<void>;
   } = {},
 ) {
   const state = {
@@ -80,8 +85,8 @@ function backend(
     columns: over.columns ?? {},
     lists: new Array<URLSearchParams>(),
     columnWrites: new Array<{ type: string; columns: unknown[] }>(),
-    // How long each column write takes, in order; later writes take none.
-    columnDelays: over.columnDelays ?? [],
+    // The first column write waits for this; later writes answer at once.
+    firstColumnWrite: over.firstColumnWrite,
     viewWrites: new Array<{ method: string; body: unknown }>(),
   };
   const ViewBody = z.object({ name: z.string(), shared: z.boolean().optional(), config: z.record(z.string(), z.unknown()) });
@@ -112,9 +117,9 @@ function backend(
       }
       const one = state.views.find((v) => path === `/entry-views/${v.id}`);
       if (one && init?.method === 'PUT') {
-        const body = ViewBody.parse(JSON.parse(String(init.body)));
+        const body = ViewBody.partial({ config: true }).parse(JSON.parse(String(init.body)));
         state.viewWrites.push({ method: 'PUT', body });
-        Object.assign(one, { name: body.name, config: body.config });
+        Object.assign(one, body);
         return new Response(null, { status: 204 });
       }
       if (path === '/entry-views') {
@@ -132,8 +137,9 @@ function backend(
       }
       if (path === '/entry-views/columns' && init?.method === 'PUT') {
         const body = z.object({ type: z.string(), columns: z.array(z.unknown()) }).parse(JSON.parse(String(init.body)));
-        const delay = state.columnDelays.shift() ?? 0;
-        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        const held = state.firstColumnWrite;
+        state.firstColumnWrite = undefined;
+        await held;
         state.columns[body.type] = body.columns;
         state.columnWrites.push(body);
         return new Response(null, { status: 204 });
@@ -179,9 +185,11 @@ async function mount(initial: string) {
   return { host, router, unmount: () => act(async () => reactRoot.unmount()) };
 }
 
+// Renders until done holds. The deadline only ends a wait that can never finish.
 async function settle(done: () => boolean) {
-  for (let i = 0; i < 100 && !done(); i++) {
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  const deadline = Date.now() + 60_000;
+  while (!done() && Date.now() < deadline) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   }
   expect(done()).toBe(true);
 }
@@ -260,14 +268,10 @@ test('a person who may not save preferences is not offered Save view', async () 
   const server = backend({ canSave: false });
   const page = await mount('/entries');
   await settle(() => server.lists.length > 0);
-  const picker = [...page.host.querySelectorAll('button')].find((b) => b.textContent?.includes('All entries'));
-  await act(async () => {
-    picker?.click();
-  });
-  await settle(() => document.querySelectorAll('[role="menuitem"]').length > 0);
-  const items = [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent);
-  expect(items).toContain('Live news');
-  expect(items.some((t) => t?.startsWith('Save view'))).toBe(false);
+  await press(page.host, 'All entries');
+  const items = () => [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent);
+  await settle(() => items().includes('Live news'));
+  expect(items().some((t) => t?.startsWith('Save view'))).toBe(false);
   await page.unmount();
 });
 
@@ -286,13 +290,11 @@ test('column choices are read from and saved to the server for the content type'
   expect(server.columnWrites).toEqual([]);
 });
 
-// Clicks a button in the page whose text includes the given words.
+// Clicks the page's button whose text includes the given words, once it shows.
 async function press(host: HTMLElement, text: string) {
-  const button = [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent?.includes(text));
-  if (!button) throw new Error(`no button "${text}"`);
-  await act(async () => {
-    button.click();
-  });
+  const button = () => [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent?.includes(text));
+  await settle(() => button() !== undefined);
+  await click(button());
 }
 
 // Clicks the open menu's item with exactly this text.
@@ -360,8 +362,9 @@ test('hiding Author, showing Tags and moving Updated by up is kept on the server
 });
 
 test('two quick column changes are stored in the order they were made', async () => {
-  // The first save is slow; the second must not land before it and be undone.
-  const server = backend({ columnDelays: [120] });
+  // The first save is held; the second must not land before it and be undone.
+  const first = Promise.withResolvers<void>();
+  const server = backend({ firstColumnWrite: first.promise });
   const page = await mount('/entries');
   await settle(() => headers(page.host).includes('Author'));
   await openColumns(page.host);
@@ -370,6 +373,9 @@ test('two quick column changes are stored in the order they were made', async ()
   // The first save is still on its way when the second change is made.
   expect(server.columnWrites).toEqual([]);
   await click(columnSwitch('Tags'));
+  await settle(() => headers(page.host).includes('Tags'));
+  expect(server.columnWrites).toEqual([]);
+  first.resolve();
   await settle(() => server.columnWrites.length === 2);
   await settle(() => headers(page.host).includes('Tags'));
   expect(server.columns.all).toContainEqual({ id: 'tags', shown: true });
@@ -473,5 +479,23 @@ test('a user who may not create entries is offered no New', async () => {
   const page = await mount('/entries?type=event');
   await settle(() => lastList(server)?.get('type') === 'event' && page.host.querySelector('h1')?.textContent === 'Events');
   expect(document.querySelector('.el-new-full')).toBeNull();
+  await page.unmount();
+});
+
+test('renaming a view sends its name alone, so nothing it saved is lost', async () => {
+  const server = backend();
+  const page = await mount(`/entries?view=${LIVE}`);
+  await press(page.host, 'Live news');
+  await choose('Rename…');
+  await settle(() => document.querySelector('form.el-views-form input') !== null);
+  const name = document.querySelector<HTMLInputElement>('form.el-views-form input');
+  await act(async () => {
+    if (!name) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'Newsroom');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(document.querySelector<HTMLElement>('form.el-views-form button[type="submit"]'));
+  await settle(() => server.viewWrites.length === 1);
+  expect(server.viewWrites).toEqual([{ method: 'PUT', body: { name: 'Newsroom' } }]);
   await page.unmount();
 });

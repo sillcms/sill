@@ -3,6 +3,7 @@ import { createFileRoute, Link, useRouter } from '@tanstack/react-router';
 import { Check, Circle } from 'lucide-react';
 import { sessionQuery } from '../../api';
 import { can } from '../../capabilities';
+import { publishingAccess } from '../../deploys';
 import { formatDateTime } from '../../format';
 import {
   cappedCount,
@@ -44,7 +45,7 @@ function Home() {
       </header>
       <div className="hm-grid">
         <SetupCard />
-        <LiveSiteCard allowed={can(user, 'deploys:manage')} />
+        <LiveSiteCard allowed={publishingAccess(user).history} />
         <NeedsYouCard />
         <PipelineCard lang={lang} />
         <ThisWeekCard lang={lang} />

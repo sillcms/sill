@@ -273,6 +273,12 @@ func lockTranslationsTx(ctx context.Context, tx pgx.Tx, ids ...uuid.UUID) error 
 	return err
 }
 
+// lockGroupTx is lockTranslationsTx for the group a new entry joins.
+func lockGroupTx(ctx context.Context, tx pgx.Tx, group uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE translation_group = $1 ORDER BY id FOR NO KEY UPDATE`, group)
+	return err
+}
+
 // lockWithTranslationsTx is lockTranslationsTx for one entry, which it returns
 // as it is once locked.
 func lockWithTranslationsTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) {
