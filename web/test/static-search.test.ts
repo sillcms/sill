@@ -215,9 +215,9 @@ test("without scripts the search page explains itself instead of showing a form"
   }
 });
 
-async function until(view: Bun.WebView, script: string): Promise<boolean> {
+async function until(view: Bun.WebView, script: string, want: string): Promise<boolean> {
   for (let attempt = 0; attempt < 200; attempt++) {
-    if (await view.evaluate<boolean>(script)) return true;
+    if ((await view.evaluate<unknown>(script)) === want) return true;
     await Bun.sleep(25);
   }
   return false;
@@ -228,7 +228,7 @@ async function visit(view: Bun.WebView, path: string): Promise<void> {
   await view.evaluate(`new Promise((done) => document.readyState === "complete" ? done(true) : addEventListener("load", () => done(true), { once: true }))`);
 }
 
-const shown = (state: string) => `[...document.querySelectorAll("[data-search-state]")].filter((item) => item.checkVisibility()).map((item) => item.dataset.searchState).join() === ${JSON.stringify(state)}`;
+const shownStates = `[...document.querySelectorAll("[data-search-state]")].filter((item) => item.checkVisibility()).map((item) => item.dataset.searchState).join()`;
 type Result = { href: string; text: string };
 const results = (view: Bun.WebView) =>
   view.evaluate<Result[]>(`[...document.querySelectorAll("[data-search-list] li")].map((item) => ({ href: item.querySelector("a").getAttribute("href"), text: item.textContent.replace(/\\s+/g, " ").trim() }))`);
@@ -247,7 +247,7 @@ for (const key of Object.keys(themes)) {
     await visit(view, "/");
     expect(await view.evaluate<boolean>(`[...document.querySelectorAll('header a[href="/search/"]')].some((link) => link.checkVisibility())`)).toBe(true);
     await visit(view, "/search/");
-    expect(await until(view, shown("prompt"))).toBe(true);
+    expect(await until(view, shownStates, "prompt")).toBe(true);
     expect(await axeProblems(view)).toEqual([]);
 
     // The keyboard alone, and the document stays: the mark is still on it afterwards.
@@ -255,7 +255,7 @@ for (const key of Object.keys(themes)) {
     await view.evaluate(`(window.mark = "same document", document.querySelector('input[name="q"]').focus())`);
     await view.type("lantern");
     await view.press("Enter");
-    expect(await until(view, shown("found"))).toBe(true);
+    expect(await until(view, shownStates, "found")).toBe(true);
     const found = await results(view);
     expect(found.map(({ href }) => href)).toEqual(["/blog/lantern/"]);
     expect(found[0]?.text).toContain("The old <lantern>");
@@ -268,14 +268,14 @@ for (const key of Object.keys(themes)) {
     // A word from the site name, a menu, another language, a noindex page, or an entry of a type outside search.
     for (const word of ["Zysitename", "Zymenu", "המגדלור", "Zynoindex", "Zymemo"]) {
       await visit(view, `/search/?${new URLSearchParams({ q: word })}`);
-      expect(await until(view, shown("none")), word).toBe(true);
+      expect(await until(view, shownStates, "none"), word).toBe(true);
       expect(await results(view), word).toEqual([]);
     }
 
     // "Harbour" is in a title only. The Arabic entry has "المكتبة", which Pagefind stores without its article.
     for (const [path, word, href] of [["/search/", "harbour", "/"], ["/he/search/", "הילדים", "/he/blog/gan/"], ["/ar/search/", "المكتبة", "/ar/blog/kitab/"], ["/ar/search/", "مكتبة", "/ar/blog/kitab/"]] as const) {
       await visit(view, `${path}?${new URLSearchParams({ q: word })}`);
-      expect(await until(view, shown("found")), path).toBe(true);
+      expect(await until(view, shownStates, "found"), path).toBe(true);
       expect((await results(view)).map((result) => result.href), path).toEqual([href]);
       // In a right-to-left line "1 result." would read ".result 1".
       expect(await view.evaluate<string>(`getComputedStyle(document.querySelector("[data-search-summary]")).direction`), path).toBe("ltr");
@@ -284,7 +284,7 @@ for (const key of Object.keys(themes)) {
     // German has no page in the index. Pagefind alone would answer from English.
     requests.length = 0;
     await visit(view, "/de/search/?q=lantern");
-    expect(await until(view, shown("none"))).toBe(true);
+    expect(await until(view, shownStates, "none")).toBe(true);
     expect(requests.filter((path) => path.startsWith("/pagefind/"))).toEqual([]);
 
     expect(violations).toEqual([]);
@@ -296,12 +296,12 @@ for (const key of Object.keys(themes)) {
     for (const part of ["/pagefind/pagefind.js", "/pagefind/pagefind-entry.json", "/pagefind/wasm.", "/pagefind/index/", "/pagefind/fragment/"]) {
       blocked = part;
       await visit(view, "/search/?q=lantern");
-      expect(await until(view, shown("failed")), part).toBe(true);
+      expect(await until(view, shownStates, "failed"), part).toBe(true);
       expect(await results(view), part).toEqual([]);
       if (part === "/pagefind/index/") expect(await axeProblems(view)).toEqual([]);
       blocked = "";
       await view.click("[data-search-retry]");
-      expect(await until(view, shown("found")), part).toBe(true);
+      expect(await until(view, shownStates, "found"), part).toBe(true);
       expect((await results(view)).map(({ href }) => href), part).toEqual(["/blog/lantern/"]);
       expect(await view.evaluate<string>("document.activeElement.name"), part).toBe("q");
     }
@@ -315,15 +315,19 @@ test("the newest search wins, and Back returns to the one before", async () => {
   await visit(view, "/search/");
   // The first of two searches gets its answer last, and must not write over the second.
   holdNextFragment = true;
-  const submit = (word: string) => view.evaluate(`(() => { const input = document.querySelector('input[name="q"]'); input.value = ${JSON.stringify(word)}; input.form.requestSubmit(); })()`);
+  const submit = async (word: string) => {
+    await view.evaluate(`document.querySelector('input[name="q"]').select()`);
+    await view.type(word);
+    await view.press("Enter");
+  };
   await submit("lantern");
   for (let attempt = 0; holdNextFragment && attempt < 200; attempt++) await Bun.sleep(25);
   await submit("gulls");
   const first = `document.querySelector("[data-search-list] a")?.getAttribute("href")`;
-  expect(await until(view, `${first} === "/"`)).toBe(true);
+  expect(await until(view, first, "/")).toBe(true);
   await Bun.sleep(700);
   expect(await view.evaluate<string>(`${first} + " " + location.search`)).toBe("/ ?q=gulls");
   await view.evaluate("history.back()");
-  expect(await until(view, `${first} === "/blog/lantern/"`)).toBe(true);
+  expect(await until(view, first, "/blog/lantern/")).toBe(true);
   expect(await view.evaluate<string>(`document.querySelector('input[name="q"]').value`)).toBe("lantern");
 });
