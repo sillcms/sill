@@ -5516,7 +5516,7 @@ export interface components {
             path: string;
             /** @description The rule that wins for path. One with only_when_missing applies only while path has no page; see source_entry */
             rule: components["schemas"]["Redirect"] | null;
-            /** @description The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages */
+            /** @description The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages. An entry that is not published is null for a caller without entries:read and entries:edit_any */
             source_entry: components["schemas"]["RedirectTargetEntry"] | null;
             /** @description The winning rule's target with path's parameters filled in */
             target?: string;
@@ -5524,6 +5524,7 @@ export interface components {
             loop: boolean;
             /** @description Site path the chain ends on; empty when it ends off the site, on 410 or 451, or in a loop */
             destination: string;
+            /** @description The entry at destination. One that is not published is null for a caller without entries:read and entries:edit_any */
             target_entry: components["schemas"]["RedirectTargetEntry"] | null;
         };
         RedirectRowResult: {

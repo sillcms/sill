@@ -19546,7 +19546,7 @@
                 "type": "null"
               }
             ],
-            "description": "The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages"
+            "description": "The entry at path, set only when rule has only_when_missing. While it is published a visitor gets its page, so chain does not follow the rule. Only entries are looked up, not files or archive pages. An entry that is not published is null for a caller without entries:read and entries:edit_any"
           },
           "target": {
             "type": "string",
@@ -19573,7 +19573,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The entry at destination. One that is not published is null for a caller without entries:read and entries:edit_any"
           }
         }
       },

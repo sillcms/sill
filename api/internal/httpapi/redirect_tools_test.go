@@ -125,3 +125,60 @@ func csvRequest(t *testing.T, app *fiber.App, path, token, body string) (int, []
 	}
 	return resp.StatusCode, raw
 }
+
+func TestRedirectTestNamesOnlyEntriesTheCallerMayRead(t *testing.T) {
+	app, pool := testApp(t)
+	testdb.Reset(t, pool)
+	authStore := auth.NewStore(pool)
+	_, editor := deployRetryToken(t, authStore, auth.RoleEditor, nil)
+	_, narrow := deployRetryToken(t, authStore, auth.RoleEditor, []string{string(auth.CapRedirectsManage)})
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO entries (id, translation_group, type, lang, slug, title, status, published_at)
+		SELECT id, id, 'page', 'en', slug, slug, status, CASE WHEN status = 'published' THEN now() END
+		FROM (VALUES (gen_random_uuid(), 'secret-plan', 'draft'), (gen_random_uuid(), 'other-plan', 'draft'),
+			(gen_random_uuid(), 'open-page', 'published')) AS v (id, slug, status)`)
+	exec(`INSERT INTO redirects (id, source_path, target, status, only_when_missing)
+		VALUES (gen_random_uuid(), '/secret-plan/', '/elsewhere/', 301, true), (gen_random_uuid(), '/to-open/', '/open-page/', 301, false)`)
+
+	for _, tc := range []struct {
+		name, token string
+		draft       bool
+	}{
+		{"editor", editor, true},
+		{"token with redirects:manage only", narrow, false},
+	} {
+		post := func(path string, body map[string]any) []byte {
+			t.Helper()
+			status, raw := apiRequest(t, app, http.MethodPost, path, tc.token, body)
+			if status != fiber.StatusOK && status != fiber.StatusCreated {
+				t.Fatalf("%s: POST %s = %d %s", tc.name, path, status, raw)
+			}
+			return raw
+		}
+		test := func(path string) redirects.TestResult {
+			t.Helper()
+			return decodeData[redirects.TestResult](t, post("/api/v1/admin/redirects/test", map[string]any{"path": path}))
+		}
+		var saved struct {
+			Check redirects.TestResult `json:"check"`
+		}
+		raw := post("/api/v1/admin/redirects", map[string]any{"source_path": "/plan-" + uuid.NewString() + "/", "target": "/other-plan/", "status": 301})
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			t.Fatal(err)
+		}
+		if got := test("/secret-plan/").SourceEntry != nil; got != tc.draft {
+			t.Errorf("%s: names the draft at the path = %v, want %v", tc.name, got, tc.draft)
+		}
+		if got := saved.Check.TargetEntry != nil; got != tc.draft {
+			t.Errorf("%s: a saved redirect names its draft target = %v, want %v", tc.name, got, tc.draft)
+		}
+		if test("/to-open/").TargetEntry == nil {
+			t.Errorf("%s: does not name the published target", tc.name)
+		}
+	}
+}
