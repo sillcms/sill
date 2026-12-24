@@ -44,6 +44,29 @@ process.exit(1);
   }
 });
 
+test("startRenderer bounds the wait for pipes a descendant inherits", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "renderer-server-pipes-"));
+  const entry = join(dir, "entry.mjs");
+  writeFileSync(entry, `import { spawn } from "node:child_process";
+const grandchild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {
+  stdio: ["ignore", "inherit", "inherit"],
+});
+grandchild.unref();
+process.exit(1);
+`);
+  try {
+    const startedAt = Date.now();
+    const error = await startRenderer(entry, { cwd: dir, env: { ...process.env }, ports: [await listeningPort()] }).then(
+      () => "",
+      (failure: unknown) => String(failure),
+    );
+    expect(error).toContain("renderer exited with 1");
+    expect(Date.now() - startedAt).toBeLessThan(6000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("startRenderer tries the next port when one is taken before the renderer starts", async () => {
   const dir = mkdtempSync(join(tmpdir(), "renderer-server-"));
   const entry = join(dir, "entry.mjs");

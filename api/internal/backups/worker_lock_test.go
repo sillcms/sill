@@ -122,19 +122,19 @@ func TestLosingTheLockStopsTheTool(t *testing.T) {
 				t.Errorf("%s still running 5s after the %s lost its lock", tc.tool, tc.kind)
 			}
 			cancel()
+			finishWait := 5 * time.Second
 			if tc.kind == "drill" {
 				// The drill drops its scratch database without the job's context, which a
-				// busy database can make slow. The tool's exit is the behavior under test.
-				return
+				// busy database can make slow.
+				finishWait = 20 * time.Second
 			}
 			select {
 			case err := <-done:
 				if err == nil {
 					t.Error("the job succeeded without its lock")
 				}
-			case <-time.After(5 * time.Second):
-				t.Errorf("the backup job still running 5s after %s stopped", tc.tool)
-				t.Log(<-done)
+			case <-time.After(finishWait):
+				t.Errorf("the %s job still running %v after %s stopped", tc.kind, finishWait, tc.tool)
 			}
 			var status, reason string
 			if err := pool.QueryRow(t.Context(), `SELECT status, error FROM `+tc.table+` WHERE id = $1`, id).Scan(&status, &reason); err != nil {

@@ -66,6 +66,17 @@ func (reader) read(c fiber.Ctx) error { c.Queries(); return nil }`, "EntriesRout
 type reader struct{ innerReader }
 func list(c fiber.Ctx) error { return reader{}.read(c) }
 func (innerReader) read(c fiber.Ctx) error { c.Queries(); return nil }`, "EntriesRoute reads the query with Queries"},
+		{"an outer method shadows the embedded type's method", clean + `type innerReader struct{}
+type reader struct{ innerReader }
+func list(c fiber.Ctx) error { return reader{}.read(c) }
+func (reader) read(c fiber.Ctx) error { return nil }
+func (innerReader) read(c fiber.Ctx) error { c.Queries(); return nil }`, ""},
+		{"a nearer embedded method shadows a deeper one", clean + `type innerReader struct{}
+type middleReader struct{ innerReader }
+type reader struct{ middleReader }
+func list(c fiber.Ctx) error { return reader{}.read(c) }
+func (middleReader) read(c fiber.Ctx) error { return nil }
+func (innerReader) read(c fiber.Ctx) error { c.Queries(); return nil }`, ""},
 		{"method on a variable", clean + `func list(c fiber.Ctx) error { r := reader{}; return r.read(c) }
 func (reader) read(c fiber.Ctx) error { c.Queries(); return nil }`, "EntriesRoute reads the query with Queries"},
 		{"same method name on another type", clean + `func list(c fiber.Ctx) error { return reader{}.read(c) }
@@ -132,25 +143,36 @@ func queryContractEmbeddedTypes(decls []ast.Decl) map[string][]string {
 	return embedded
 }
 
-func queryContractMethodReaches(receiver, owner string, embedded map[string][]string) bool {
-	if receiver == owner {
-		return true
-	}
-	seen := map[string]bool{}
-	var reaches func(string) bool
-	reaches = func(current string) bool {
-		if seen[current] {
-			return false
-		}
-		seen[current] = true
-		for _, inner := range embedded[current] {
-			if inner == owner || reaches(inner) {
-				return true
+func queryContractMethodBodies(receiver, name string, methods map[methodName][]ast.Node, embedded map[string][]string) []ast.Node {
+	if receiver == "" {
+		var bodies []ast.Node
+		for method, more := range methods {
+			if method.name == name {
+				bodies = append(bodies, more...)
 			}
 		}
-		return false
+		return bodies
 	}
-	return reaches(receiver)
+	seen := map[string]bool{receiver: true}
+	current := []string{receiver}
+	for len(current) != 0 {
+		var bodies []ast.Node
+		var next []string
+		for _, owner := range current {
+			bodies = append(bodies, methods[methodName{receiver: owner, name: name}]...)
+			for _, inner := range embedded[owner] {
+				if !seen[inner] {
+					seen[inner] = true
+					next = append(next, inner)
+				}
+			}
+		}
+		if len(bodies) != 0 {
+			return bodies
+		}
+		current = next
+	}
+	return nil
 }
 
 // queryContractTypeName names the type of a method's declared receiver.
@@ -178,8 +200,8 @@ func queryContractLiteralType(expr ast.Expr) string {
 
 // publicAPIQueryProblems reports the query reads that break the shared
 // contract in the code each public API route can reach. A method call on a
-// composite literal follows only that type's method; any other receiver follows
-// every method of the package with that name.
+// composite literal follows the nearest method through its embedded types; any
+// other receiver follows every method of the package with that name.
 func publicAPIQueryProblems(fset *token.FileSet, files []*ast.File, routeQueries map[string]map[string]bool) []string {
 	var problems []string
 	report := func(n ast.Node, format string, args ...any) {
@@ -256,12 +278,8 @@ func publicAPIQueryProblems(fset *token.FileSet, files []*ast.File, routeQueries
 				case *ast.SelectorExpr:
 					selected[n.Sel] = true
 					receiver := queryContractLiteralType(n.X)
-					for method, bodies := range methodBodies {
-						if method.name == n.Sel.Name && (receiver == "" || queryContractMethodReaches(receiver, method.receiver, embeddedTypes)) {
-							for _, body := range bodies {
-								visit(body)
-							}
-						}
+					for _, body := range queryContractMethodBodies(receiver, n.Sel.Name, methodBodies, embeddedTypes) {
+						visit(body)
 					}
 					switch n.Sel.Name {
 					case "Query", "HasQuery", "Queries", "QueryArgs", "QueryString", "OriginalURL", "RequestURI":
