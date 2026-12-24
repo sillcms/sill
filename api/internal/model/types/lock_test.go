@@ -8,8 +8,8 @@ import (
 	"gocms/api/internal/model"
 )
 
-// TestModelMatchesItsLock stops a model change whose lock is not in the same
-// commit, so every change shows in the diff of model.lock.json.
+// TestModelMatchesItsLock stops a change to a stored field or its rules whose
+// lock is not in the same commit, so the diff of model.lock.json shows it.
 func TestModelMatchesItsLock(t *testing.T) {
 	raw, err := os.ReadFile("../model.lock.json")
 	if err != nil {
@@ -31,7 +31,10 @@ func TestModelMatchesItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(raw, current) {
-		t.Error("model.lock.json does not match the declared types: run `go run ./cmd/sill model check` in api, then `go run ./cmd/sill model lock`, and commit the lock")
+		for _, line := range m.Changes(lock) {
+			t.Errorf("not in the lock yet: %s", line)
+		}
+		t.Error("model.lock.json does not match the declared types. If the change is intended, run `go run ./cmd/sill model lock` in api and commit the lock")
 	}
 	accessors, err := os.ReadFile("../../../../web/src/lib/declared-fields.ts")
 	if err != nil {

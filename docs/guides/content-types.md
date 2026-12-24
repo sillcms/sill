@@ -261,8 +261,10 @@ The API refuses a value its field does not take with `422` and names the field, 
 
 ## When the model changes
 
-`api/internal/model/model.lock.json` is a snapshot of the declared types. Commit a new one with every model change, so the
-pull request shows what changed. `web/src/lib/declared-fields.ts` is generated from the same declarations. Two commands
+`api/internal/model/model.lock.json` is a snapshot of the declared types: their keys, and each field's key, kind, rules and
+`Was` names. Labels, help, icons, switches, the order of types and fields and the value of a default are not in it, so
+changing those needs no new snapshot. Commit a new one with every other model change, so the pull request shows what
+changed. `web/src/lib/declared-fields.ts`, the theme helpers, is generated from the same declarations. Two commands
 work with them, from the `api` directory:
 
 ```sh
@@ -284,9 +286,11 @@ go run ./cmd/sill model lock    # writes a new snapshot and the theme helpers
 | `Was` loses a key | Keep the key |
 | `Was` puts the values of two fields into one | Keep both fields. An entry with both values would lose one |
 
-A new field that is optional or has a default, a wider limit and a new option pass. `go test ./internal/model/...`, and so
-`scripts/check.sh`, fails on the same changes and also when either file is out of date. When a break is intended, run
-`sill model lock` and commit the new snapshot in the same pull request: the reviewer sees the break in its diff.
+A new field that is optional or has a default, a wider limit and a new option pass; `model check` then names what is not in
+the snapshot yet. The Go test `TestModelMatchesItsLock`, which `scripts/check.sh` runs with the others, fails on the same
+breaks and also when the snapshot or the theme helpers are out of date. It prints what changed and the command to run.
+When a break is intended, run `sill model lock` and commit the new snapshot in the same pull request: the reviewer sees
+the break in its diff.
 
 When an API server starts with a changed model, it publishes the whole site once, so that no cached or static page keeps a
 field that is admin-only now. With several servers, the last one to start decides which model is published, and a static
@@ -312,11 +316,14 @@ deployed, since they compare the database with the model in the binary:
 
 ```sh
 sill model orphans       # type, key and how many entries hold it
-sill model prune         # the same list; removes nothing
+sill model prune         # the same list and how many values --yes would remove; removes nothing
 sill model prune --yes   # removes the values from entries, working drafts and releases
 ```
 
-`prune --yes` cannot be undone. It skips keys a field names in `Was`. Revisions keep the values they were saved with.
+`prune --yes` cannot be undone, so take a backup first. It skips keys a field names in `Was`. It works through 100 entries
+at a time and queues a publish for the published ones; if it stops with an error, run it again to remove the rest.
+
+Revisions keep the values they were saved with. Restoring a revision does not bring a removed value back.
 
 Do not give the key of a removed admin-only field to a field everyone can read: values stored under it, in entries or in
 revisions, would show there.

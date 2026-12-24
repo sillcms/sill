@@ -308,21 +308,27 @@ func TestPrunedFieldDoesNotComeBackWithARelease(t *testing.T) {
 // A publish that already read the release would write the pruned value back.
 func TestPruneWaitsForAReleaseThatIsBeingPublished(t *testing.T) {
 	f := newReleaseFixture(t)
-	f.declare(t, model.Type{Key: "post"})
-	e := f.live(t, content.Input{Type: "post", Slug: "one", Lang: "en", Title: "One"})
-	f.save(t, e.ID, content.Input{Type: "post", Slug: "one", Lang: "en", Title: "One again"})
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "event", Fields: []model.Field{model.Text("memo")}})
+	in := content.Input{Type: "event", Slug: "one", Lang: "en", Title: "One"}
+	e := f.live(t, in)
+	in.Fields = json.RawMessage(`{"memo":"x"}`)
+	f.save(t, e.ID, in)
 	r := f.releaseOf(t, e.ID)
-	publishing, err := f.pool.Begin(t.Context())
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "event"})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	publishing, err := f.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = publishing.Rollback(t.Context()) }()
-	if _, err := publishing.Exec(t.Context(), `SELECT 1 FROM releases WHERE id = $1 FOR NO KEY UPDATE`, r.ID); err != nil {
+	if _, err := publishing.Exec(ctx, `SELECT 1 FROM releases WHERE id = $1 FOR NO KEY UPDATE`, r.ID); err != nil {
 		t.Fatal(err)
 	}
 	pruned := make(chan error, 1)
 	go func() {
-		_, err := f.content.PruneOrphanedFields(t.Context())
+		_, err := f.content.PruneOrphanedFields(ctx)
 		pruned <- err
 	}()
 	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
@@ -331,16 +337,22 @@ func TestPruneWaitsForAReleaseThatIsBeingPublished(t *testing.T) {
 			t.Fatalf("prune = %v before the publish ended, want it to wait", err)
 		default:
 		}
-		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM releases WHERE status%')`).Scan(&waiting); err != nil {
+		if err := publishing.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := publishing.Commit(t.Context()); err != nil {
+	if _, err := publishing.Exec(ctx, `UPDATE entries SET fields = '{"memo":"x"}' WHERE id = $1`, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishing.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-pruned; err != nil {
 		t.Fatal(err)
+	}
+	if left, err := f.content.OrphanedFields(ctx); err != nil || len(left) != 0 {
+		t.Errorf("orphans after both ended = %+v, %v, want none", left, err)
 	}
 }
 
