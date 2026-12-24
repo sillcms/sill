@@ -1,6 +1,6 @@
 -- A restore from the admin changes nobody's way to sign in and gives nobody more
 -- access than they had just before it. This part runs before pg_restore and
--- copies every table that signing in reads.
+-- copies every table that signing in reads, the approval rule and the webhooks.
 -- pg_temp.keep_accounts() puts the copies in the restored tables and compares
 -- accounts by id. The copies hold password hashes and two-step secrets, so they
 -- are temporary tables that end with the transaction.
@@ -13,7 +13,7 @@ BEGIN
 	-- change locks releases and entries before the account, so they come first.
 	LOCK TABLE releases, entries IN ACCESS EXCLUSIVE MODE;
 	FOREACH name IN ARRAY ARRAY['users', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
-		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy'] LOOP
+		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'site_settings'] LOOP
 		EXECUTE format('LOCK TABLE %I IN ACCESS EXCLUSIVE MODE', name);
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
@@ -95,10 +95,12 @@ BEGIN
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT b.* FROM pg_temp.%I b JOIN users u ON u.id = b.user_id', name, name || '_before');
 	END LOOP;
-	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy'] LOOP
+	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT * FROM pg_temp.%I', name, name || '_before');
 	END LOOP;
+	INSERT INTO site_settings (id, require_approval) SELECT id, require_approval FROM pg_temp.site_settings_before
+		ON CONFLICT (id) DO UPDATE SET require_approval = excluded.require_approval;
 EXCEPTION WHEN OTHERS THEN
 	-- PostgreSQL adds the row to the error of a failed constraint, and with it the
 	-- password hash. This error leaves that detail out.

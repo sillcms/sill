@@ -280,6 +280,30 @@ func TestRestoreChangesNobodysWayToSignIn(t *testing.T) {
 	}
 }
 
+func TestRestoreKeepsTheApprovalRuleAndTheWebhooks(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	addWebhook := func(url string) {
+		t.Helper()
+		db.exec(`INSERT INTO webhook_endpoints (id, url, events, secret) VALUES ($1, $2, '{entry.published}', 'secret')`, uuid.New(), url)
+	}
+	admin := db.user("administrator")
+	addWebhook("https://removed.example")
+	db.exec(`INSERT INTO site_settings (robots_txt) VALUES ('in the backup')`)
+	backupID := backUp(t, s, pool)
+	db.exec(`DELETE FROM webhook_endpoints`)
+	addWebhook("https://added.example")
+	db.exec(`UPDATE site_settings SET require_approval = true, robots_txt = 'changed since'`)
+	restoreAs(t, s, pool, admin, backupID)
+
+	if got, want := db.texts(`SELECT url FROM webhook_endpoints`), []string{"https://added.example"}; !slices.Equal(got, want) {
+		t.Errorf("webhooks after the restore = %v, want the ones from just before it, %v", got, want)
+	}
+	if got, want := db.texts(`SELECT robots_txt || ', approval ' || require_approval FROM site_settings`), []string{"in the backup, approval true"}; !slices.Equal(got, want) {
+		t.Errorf("settings after the restore = %v, want %v", got, want)
+	}
+}
+
 func TestPasswordChangedAfterTheBackupStays(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	db, users := site{t, pool}, auth.NewStore(pool)
