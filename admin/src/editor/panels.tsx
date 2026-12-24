@@ -4,7 +4,7 @@ import { Link, useMatch, useNavigate } from '@tanstack/react-router';
 import { useMemo, useRef, useState } from 'react';
 import { useController, useFormContext } from 'react-hook-form';
 import { policySwitches } from '../ai-crawlers';
-import { sessionQuery } from '../api';
+import { sessionQuery, whileOwnedBy } from '../api';
 import { can } from '../capabilities';
 import { contentModelQuery, contentType } from '../content-model';
 import {
@@ -13,9 +13,9 @@ import {
   restoreRevision,
   revisionQuery,
   revisionsQuery,
-  entryQuery,
 } from '../entries';
 import { formatDateTime } from '../format';
+import { pageOwner } from '../session-expiry';
 import { settingsQuery } from '../settings';
 import { invalidateEntryWrites, siteQuery } from '../nav';
 import type { PTObject } from '../pt/convert';
@@ -276,9 +276,9 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
 
   const translate = useMutation({
     mutationFn: async (lang: string) => {
-      await onBeforeTranslate();
-      const fresh = await queryClient.fetchQuery({ ...entryQuery(entry.id), staleTime: 0 });
-      return createTranslation(fresh, lang, await queryClient.query(contentModelQuery));
+      const owner = pageOwner.get();
+      await onBeforeTranslate().finally(() => whileOwnedBy(owner));
+      return createTranslation(queryClient, entry.id, lang);
     },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(entry.translation_group) });

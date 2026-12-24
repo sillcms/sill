@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ApiError, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
 import { contentModelQuery, typeLabel } from '../../../content-model';
-import { entryKeys, entryQuery, EntryTypeKey } from '../../../entries';
+import { entryKeys, EntryTypeKey } from '../../../entries';
 import { invalidateEntryWrites } from '../../../nav';
 import {
   createTranslation,
@@ -94,8 +94,7 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
   const update = (changes: Partial<TranslationFilters>) => void navigate({ search: (prev) => ({ ...prev, ...changes, page: 1 }) });
   const clear = () => void navigate({ search: { page: 1 } });
   const create = useMutation({
-    mutationFn: async ({ id, lang }: { id: string; lang: string; group: string }) =>
-      createTranslation(await queryClient.fetchQuery(entryQuery(id)), lang, await queryClient.query(contentModelQuery)),
+    mutationFn: ({ id, lang }: { id: string; lang: string; group: string }) => createTranslation(queryClient, id, lang),
     onSuccess: (created, { group }) => {
       void queryClient.invalidateQueries({ queryKey: translationKeys.all });
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(group) });

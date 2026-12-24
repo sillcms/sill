@@ -14,7 +14,12 @@ export async function requireSession(queryClient: QueryClient, href: string): Pr
   try {
     await queryClient.ensureQueryData(sessionQuery);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login', search: loginSearch(href) });
+    if (err instanceof ApiError && err.status === 401) {
+      // Nobody is signed in, so the sign-in pages may write also after a view
+      // as another user that never opened.
+      pageOwner.leave();
+      throw redirect({ to: '/login', search: loginSearch(href) });
+    }
     throw err;
   }
 }

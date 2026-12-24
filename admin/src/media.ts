@@ -1,6 +1,6 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
-import { api, ApiError, storedIdSegment, whileOwnedBy, type Fetcher } from './api';
+import { api, ApiError, storedIdSegment, type Fetcher, whileOwnedBy } from './api';
 import { pageOwner } from './session-expiry';
 
 export type Media = components['schemas']['Media'];
@@ -128,8 +128,7 @@ export async function uploadMedia(file: File, fetcher: Fetcher = fetch): Promise
     form.append('file', file);
     return (await api<{ data: Media }>('/media', { method: 'POST', body: form }, fetcher)).data;
   }
-  const put = await fetcher(grant.upload_url, { method: grant.method, headers: grant.headers, body: file });
-  await whileOwnedBy(owner);
+  const put = await fetcher(grant.upload_url, { method: grant.method, headers: grant.headers, body: file }).finally(() => whileOwnedBy(owner));
   if (!put.ok) throw new ApiError(put.status, 'The file could not be sent to storage. Please try again.');
   return (await api<{ data: Media }>(`/media/uploads/${grant.id}/complete`, { method: 'POST' }, fetcher)).data;
 }

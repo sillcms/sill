@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { type Query, useMutation, useQueryClient } from '@tanstack/react-query';
+import { type Query, type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useForm } from 'react-hook-form';
@@ -25,6 +25,10 @@ export function useSessionState() {
 // another began, also when the tab slept through all of it.
 type PageSession = { userId: string | undefined; impersonationId: string; endedAt: number };
 
+// Writes of a page that is gone never finish (see api), and those of one scope
+// wait for each other.
+const clearWrites = (queryClient: QueryClient) => queryClient.getMutationCache().clear();
+
 // Brings the page in line with whoever is signed in now. The same user keeps
 // the page and everything typed in it, with fresh data under it; another user
 // gets a new page and none of the old answers.
@@ -34,7 +38,9 @@ async function followSession(queryClient: ReturnType<typeof useQueryClient>, rou
   const { endedAt, signedOutAt } = readShared();
   page.current = { userId: user.id, impersonationId: user.impersonation?.id ?? '', endedAt };
   const predicate = (q: Query) => q.queryKey[0] !== sessionQuery.queryKey[0];
-  if (user.id === was.userId && (user.impersonation?.id ?? '') === was.impersonationId) {
+  // A view that started and ended between two ticks leaves the same user, but
+  // the writes asked for meanwhile never finish: that page starts over too.
+  if (!pageOwner.get().changing && user.id === was.userId && (user.impersonation?.id ?? '') === was.impersonationId) {
     sessionState.signedIn();
     pageOwner.release();
     void queryClient.invalidateQueries({ predicate });
@@ -45,9 +51,7 @@ async function followSession(queryClient: ReturnType<typeof useQueryClient>, rou
   sessionState.userChanged(signedOutAt > was.endedAt);
   pruneDrafts(browserStorage(), user);
   closeToasts();
-  // Writes of the old page never finish (see api), and those of one scope wait
-  // for each other.
-  queryClient.getMutationCache().clear();
+  clearWrites(queryClient);
   // Reset, not remove: the shell's own observers stay on these queries.
   void queryClient.resetQueries({ predicate });
   await router.invalidate();
@@ -66,8 +70,15 @@ export function SessionWatch() {
   useEffect(() => {
     const user = queryClient.getQueryData(sessionQuery.queryKey);
     page.current = { userId: user?.id, impersonationId: user?.impersonation?.id ?? '', endedAt: readShared().endedAt };
-    if (user) pageOwner.open(typistOf(user));
-    return () => pageOwner.leave();
+    // Only followSession ends a change of hands, because it starts the page
+    // over: this effect can run again beside a page that stays, or after an
+    // error screen.
+    if (user && !pageOwner.get().changing) pageOwner.open(typistOf(user));
+    return () => {
+      if (pageOwner.get().changing) return;
+      pageOwner.leave();
+      clearWrites(queryClient);
+    };
   }, [queryClient]);
   useEffect(() => {
     const recheck = () => {
@@ -107,8 +118,12 @@ export function SessionWatch() {
       if (p.kind === 'ended') sessionState.end();
       const { userId, impersonationId, endedAt } = page.current;
       const userMismatch = shared.userId !== '' && (shared.userId !== userId || shared.impersonationId !== impersonationId);
-      if (userMismatch) sessionState.stopSaves();
-      const another = sessionState.get().ended || shared.endedAt > endedAt || userMismatch;
+      if (userMismatch) {
+        sessionState.stopSaves();
+        // Answers wait too, until followSession knows whose page this is.
+        pageOwner.hold();
+      }
+      const another = sessionState.get().ended || shared.endedAt > endedAt || userMismatch || pageOwner.get().changing;
       if (p.kind !== 'ended' && shared.checkedAt > 0 && another && !checking.current && backoff.current.due(Date.now())) {
         checking.current = true;
         void followSession(queryClient, router, page)
