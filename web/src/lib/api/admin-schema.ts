@@ -2673,7 +2673,7 @@ export interface paths {
         put?: never;
         /**
          * Replace one of the caller's tokens with a new secret
-         * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.
+         * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Because the replacement has a new id, preview links made with the old token end too. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.
          */
         post: operations["rotateToken"];
         delete?: never;
@@ -3159,7 +3159,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for an entry
-         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link does not open. A link made with a personal API token ends when that token is revoked or expires. One made through an OAuth app ends when the app's grant is withdrawn or expires; the expiry or rotation of one access token does not end it.
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off. The creator's right to preview the entry is checked again when the link is opened; once they lose it, or are deactivated or deleted, the link does not open. A link made with a personal API token ends when that token is revoked, expires or is rotated. One made through an OAuth app ends when the app's grant is withdrawn or expires; the expiry or rotation of one access token does not end it.
          */
         post: operations["createPreviewLink"];
         delete?: never;
@@ -3335,7 +3335,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for a whole release
-         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened and within the scopes of the token that made the link, if any: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link does not open. A link made with a personal API token ends when that token is revoked or expires. One made through an OAuth app ends when the app's grant is withdrawn or expires; the expiry or rotation of one access token does not end it.
+         * @description The link shows each entry in the release with its pinned content, as it will look once the release is published, to anyone who has it, until it expires or is turned off. The link follows the same lifetime rules as an entry's link. The caller must be able to publish every entry in the release, or be its author and able to edit it. An empty release is a 409. Opening the link shows only the entries its creator may still preview, checked when it is opened and within the scopes of the token that made the link, if any: an entry added later that they cannot read is left out, and if they can no longer preview any, or no longer exist, the link does not open. A link made with a personal API token ends when that token is revoked, expires or is rotated. One made through an OAuth app ends when the app's grant is withdrawn or expires; the expiry or rotation of one access token does not end it.
          */
         post: operations["createReleasePreviewLink"];
         delete?: never;

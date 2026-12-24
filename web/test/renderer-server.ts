@@ -43,13 +43,26 @@ export async function startRenderer(entry: string, options: { cwd: string; env: 
     let output = "";
     child.stdout?.on("data", (data) => (output += String(data)));
     child.stderr?.on("data", (data) => (output += String(data)));
+    const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
     try {
       await waitForServer(`http://127.0.0.1:${port}/`, child, () => output.includes(`renderer-listening ${port}\n`));
       return { port, child };
     } catch (error) {
-      // Let the exited child's error text reach the listeners before deciding
-      // whether this was a port collision or the renderer failure under test.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // close follows exit after the stdio pipes drain; a descendant that inherits
+      // one can keep it open, so the error text wait is bounded.
+      if (child.exitCode !== null || child.signalCode) {
+        const drainExpired = await Promise.race([
+          closed.then(() => false),
+          new Promise<boolean>((resolve) => {
+            const timer = setTimeout(() => resolve(true), 2000);
+            timer.unref();
+          }),
+        ]);
+        if (drainExpired) {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        }
+      }
       lastError = error;
       if (child.exitCode === null && !child.signalCode) child.kill();
       if (!output.includes("EADDRINUSE")) {

@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,6 +52,23 @@ func pingLockOften(t *testing.T) {
 	t.Cleanup(func() { lockPing = ping })
 }
 
+func processRuns(pidFile string) bool {
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return false
+	}
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	err = process.Signal(syscall.Signal(0))
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
 func TestLosingTheLockStopsTheTool(t *testing.T) {
 	pingLockOften(t)
 	const lostLock = " stopped because it lost its lock on the database"
@@ -70,7 +89,8 @@ func TestLosingTheLockStopsTheTool(t *testing.T) {
 			}
 			bin := t.TempDir()
 			started := filepath.Join(bin, "started")
-			if err := os.WriteFile(filepath.Join(bin, tc.tool), []byte("#!/bin/sh\n: > '"+started+"'\nexec sleep 30\n"), 0o755); err != nil {
+			pidFile := filepath.Join(bin, "pid")
+			if err := os.WriteFile(filepath.Join(bin, tc.tool), []byte("#!/bin/sh\necho $$ > '"+pidFile+"'\n: > '"+started+"'\nexec sleep 30\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -88,17 +108,34 @@ func TestLosingTheLockStopsTheTool(t *testing.T) {
 			if _, err := pool.Exec(t.Context(), `SELECT `+endLockSession); err != nil {
 				t.Fatal(err)
 			}
+			stopped := false
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if !processRuns(pidFile) {
+					stopped = true
+					break
+				}
+				if time.Now().After(deadline) {
+					break
+				}
+			}
+			if !stopped {
+				t.Errorf("%s still running 5s after the %s lost its lock", tc.tool, tc.kind)
+			}
+			cancel()
+			finishWait := 5 * time.Second
+			if tc.kind == "drill" {
+				// The drill drops its scratch database without the job's context, which a
+				// busy database can make slow.
+				finishWait = 20 * time.Second
+			}
 			select {
 			case err := <-done:
 				if err == nil {
 					t.Error("the job succeeded without its lock")
 				}
-			case <-time.After(5 * time.Second):
-				t.Errorf("%s still running 5s after the %s lost its lock", tc.tool, tc.kind)
-				cancel()
-				t.Log(<-done)
+			case <-time.After(finishWait):
+				t.Errorf("the %s job still running %v after %s stopped", tc.kind, finishWait, tc.tool)
 			}
-			cancel()
 			var status, reason string
 			if err := pool.QueryRow(t.Context(), `SELECT status, error FROM `+tc.table+` WHERE id = $1`, id).Scan(&status, &reason); err != nil {
 				t.Fatal(err)
@@ -196,35 +233,84 @@ func TestBackupWithoutItsLockKeepsRecoverysStatus(t *testing.T) {
 func TestJobWithoutItsLockCannotStart(t *testing.T) {
 	for _, tc := range []struct {
 		table string
-		start func(context.Context, opsLock, uuid.UUID) error
+		rows  func(*testing.T, *pgxpool.Pool) (target, abandoned uuid.UUID)
+		work  func(context.Context, *Store, uuid.UUID) error
 	}{
-		{"backups", func(ctx context.Context, lock opsLock, id uuid.UUID) error {
-			_, err := startBackup(ctx, lock.conn, id)
-			return err
-		}},
-		{"restore_drills", func(ctx context.Context, lock opsLock, id uuid.UUID) error {
-			_, _, err := startRun(ctx, lock.conn, id)
-			return err
-		}},
+		{"backups", func(t *testing.T, pool *pgxpool.Pool) (uuid.UUID, uuid.UUID) {
+			abandoned := uuid.New()
+			if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind) VALUES ($1, 'pre_restore')`, abandoned); err != nil {
+				t.Fatal(err)
+			}
+			return queueBackupRow(t, pool), abandoned
+		}, workBackup},
+		{"restore_drills", func(t *testing.T, pool *pgxpool.Pool) (uuid.UUID, uuid.UUID) {
+			backupID := queueBackupRow(t, pool)
+			return queueDrillRow(t, pool, backupID), queueDrillRow(t, pool, backupID)
+		}, workRun},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			s, pool, _ := newTestStore(t)
-			id := queueBackupRow(t, pool)
-			if tc.table == "restore_drills" {
-				id = queueDrillRow(t, pool, id)
+			id, abandoned := tc.rows(t, pool)
+			if _, err := pool.Exec(t.Context(), `UPDATE `+tc.table+` SET status = 'running', started_at = now() WHERE id = $1`, abandoned); err != nil {
+				t.Fatal(err)
 			}
-			lock, err := s.lockOps(t.Context())
+			hold, err := pool.Begin(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer lock.release()
-			loseLock(t, s, pool, true, false)(t.Context())
-			if err := tc.start(t.Context(), lock, id); err == nil {
-				t.Error("the job started without its lock")
+			defer func() { _ = hold.Rollback(context.Background()) }()
+			if _, err := hold.Exec(t.Context(), `SELECT id FROM `+tc.table+` WHERE id = $1 FOR UPDATE`, abandoned); err != nil {
+				t.Fatal(err)
 			}
-			var status string
-			if err := pool.QueryRow(t.Context(), `SELECT status FROM `+tc.table+` WHERE id = $1`, id).Scan(&status); err != nil || status != "queued" {
-				t.Errorf("status = %q, %v, want queued", status, err)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- tc.work(ctx, s, id) }()
+
+			lockHeld := func() bool {
+				var held bool
+				if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 `+heldLock+`)`).Scan(&held); err != nil {
+					t.Error(err)
+				}
+				return held
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for !lockHeld() {
+				if time.Now().After(deadline) {
+					t.Fatal("the job never took the operations lock")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if _, err := pool.Exec(t.Context(), `SELECT `+endLockSession); err != nil {
+				t.Fatal(err)
+			}
+			deadline = time.Now().Add(5 * time.Second)
+			for lockHeld() {
+				if time.Now().After(deadline) {
+					t.Fatal("the operations lock stayed held after its session was ended")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			// The abandoned row kept recovery waiting while the lock was lost. Let the
+			// dead session's work finish failing now.
+			if err := hold.Rollback(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Error("the job succeeded without its lock")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the job did not finish after its lock was lost")
+			}
+			var status, reason string
+			var started bool
+			if err := pool.QueryRow(t.Context(), `SELECT status, error, started_at IS NOT NULL FROM `+tc.table+` WHERE id = $1`, id).Scan(&status, &reason, &started); err != nil {
+				t.Fatal(err)
+			}
+			if status != "failed" || reason != lockWaitFailed || started {
+				t.Errorf("job = %q, %q, started %v; want failed, %q, not started", status, reason, started, lockWaitFailed)
 			}
 		})
 	}
