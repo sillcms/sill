@@ -714,9 +714,7 @@ func (s *Store) PublishModelChange(ctx context.Context) error {
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('content.publish_model_change'))`); err != nil {
-			return err
-		}
+		// The row lock makes a second server wait, and then find nothing due.
 		due, err := tx.Exec(ctx, `UPDATE published_content_model SET hash = $1, pending = false, seen_at = now()
 			WHERE (hash = $1 AND pending) OR (hash <> $1 AND seen_at < now() - make_interval(secs => $2))`,
 			hash, modelRecordStale.Seconds())

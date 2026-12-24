@@ -210,10 +210,9 @@ func TestConcurrentModelPublishesAreSerialized(t *testing.T) {
 			break
 		}
 		var waiting bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
-			WHERE locktype = 'advisory' AND NOT granted
-			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err == nil && waiting {
-			state = "waited on the transaction lock"
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%published_content_model%')`).Scan(&waiting); err == nil && waiting {
+			state = "waited on the record"
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -229,8 +228,8 @@ func TestConcurrentModelPublishesAreSerialized(t *testing.T) {
 			t.Fatal("PublishModelChange did not finish")
 		}
 	}
-	if state != "waited on the transaction lock" {
-		t.Fatalf("concurrent publication %s, want the second to wait on the transaction lock", state)
+	if state != "waited on the record" {
+		t.Fatalf("concurrent publication %s, want the second to wait on the record", state)
 	}
 	if calls := notifier.calls.Load(); calls != 1 {
 		t.Fatalf("publication calls = %d, want 1", calls)
