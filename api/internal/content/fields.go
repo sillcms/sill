@@ -728,10 +728,10 @@ func (s *Store) PublishModelChange(ctx context.Context) error {
 		s.abandonedModelReads.Store(0)
 		return err
 	}
-	if !stale || takeOver {
+	if !stale {
 		s.abandonedModelReads.Store(0)
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The row lock makes a second server wait, and then find nothing due.
 		due, err := tx.Exec(ctx, `UPDATE published_content_model SET hash = $1, pending = false, seen_at = now()
 			WHERE (hash = $1 AND pending) OR ($3 AND hash <> $1 AND seen_at < now() - make_interval(secs => $2))`,
@@ -742,6 +742,10 @@ func (s *Store) PublishModelChange(ctx context.Context) error {
 		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site"},
 			deploy.Change{Kind: deploy.KindPublish, Summary: "Published the site after a content model change"})
 	})
+	if err == nil && takeOver {
+		s.abandonedModelReads.Store(0)
+	}
+	return err
 }
 
 // KeepPublishingModelChange runs PublishModelChange at once and then at every

@@ -141,6 +141,34 @@ func TestARunningServerTakesOverFromOneThatStopped(t *testing.T) {
 	}
 }
 
+func TestAFailedTakeoverIsTriedAgainAtTheNextCall(t *testing.T) {
+	pool := testdb.Open(t)
+	notifier := &failingPublishNotifier{}
+	notifier.fail.Store(true)
+	store := content.NewStore(pool, notifier).WithModel(siteModel(t))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO published_content_model (hash, pending, seen_at) VALUES ('gone', false, now() - interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	for range 3 {
+		err = store.PublishModelChange(t.Context())
+	}
+	if err == nil {
+		t.Fatal("the third call published, want its takeover to fail")
+	}
+	notifier.fail.Store(false)
+	if err := store.PublishModelChange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var hash string
+	if err := pool.QueryRow(t.Context(), `SELECT hash FROM published_content_model`).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if want := siteModel(t).Manifest().ModelHash; hash != want {
+		t.Errorf("published model = %s after the next call, want %s", hash, want)
+	}
+}
+
 // During a rolling deployment the old server can still be trying when the new
 // one has published. Its model must not take the newer one's place.
 func TestAnOlderServerCannotPublishOverANewerModel(t *testing.T) {
