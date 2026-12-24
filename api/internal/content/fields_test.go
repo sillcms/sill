@@ -1188,6 +1188,37 @@ func TestUnpublishKeepsSharedFieldsEqual(t *testing.T) {
 	})
 }
 
+func TestUnpublishKeepsFieldsUnderTheLimit(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Textarea("notes"), model.Textarea("terms").NotTranslatable())
+	f.german(t)
+	long := strings.Repeat("a", 150<<10)
+	onSite, draft := `{"notes":"short","terms":"`+long+`"}`, `{"notes":"`+long+`","terms":"short"}`
+	source := f.publish(t, f.create(t, event("big", "en", onSite)))
+	in := event("gross", "de", `{"notes":"kurz"}`)
+	in.TranslationGroup = &source.TranslationGroup
+	f.publish(t, f.create(t, in))
+	f.save(t, source.ID, event("big", "en", draft))
+	f.requireApproval(t, true)
+
+	got, err := f.SetStatusAs(t.Context(), source.ID, "draft", nil, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := content.StoredSize(got.Fields); size > content.MaxFieldsBytes {
+		t.Errorf("fields take %d KiB, more than the limit", size>>10)
+	}
+	wantFields(t, "unpublished entry", got.Fields, onSite)
+	revisions, err := f.ListRevisions(t.Context(), source.ID)
+	if err != nil || len(revisions) == 0 {
+		t.Fatalf("revisions = %v, %v", revisions, err)
+	}
+	kept, err := f.GetRevision(t.Context(), source.ID, revisions[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "newest revision", kept.Fields, draft)
+}
+
 // One save can change an entry's language and a shared value, and the new
 // language decides whether the entry is the source.
 func TestSharedSourceFollowsTheSavedLanguage(t *testing.T) {

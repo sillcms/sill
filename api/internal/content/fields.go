@@ -776,9 +776,19 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 // shareFoldedTx is shareFieldsTx for e, which just left the public site and took
 // its working draft in. That must work whatever the draft holds. So a shared
 // value that is not the source's, or that may not reach the translations, gives
-// way to the one the other languages have, and a revision keeps the draft's.
+// way to the one the other languages have, and a revision keeps the draft's. When
+// that value and the draft's own fields are too large together, the entry keeps
+// all the fields it had on the site.
 func (s *Store) shareFoldedTx(ctx context.Context, tx pgx.Tx, before, e Entry, editor *auth.User) (Entry, []Entry, error) {
 	t, _ := s.model.Type(e.Type)
+	carried, err := s.carryFields(before.Type, e.Type, before.fields)
+	if err != nil {
+		return e, nil, err
+	}
+	onSite, err := model.ParseValues(carried)
+	if err != nil {
+		return e, nil, err
+	}
 	shared, follows, err := sharedSourceTx(ctx, tx, fieldsBase{id: e.ID, group: e.TranslationGroup}, t.Key, e.Lang)
 	if err != nil {
 		return e, nil, err
@@ -794,13 +804,7 @@ func (s *Store) shareFoldedTx(ctx context.Context, tx pgx.Tx, before, e Entry, e
 		if _, refused := errors.AsType[ValidationError](err); !refused {
 			return e, live, err
 		}
-		carried, err := s.carryFields(before.Type, e.Type, before.fields)
-		if err != nil {
-			return e, nil, err
-		}
-		if shared, err = model.ParseValues(carried); err != nil {
-			return e, nil, err
-		}
+		shared = onSite
 	}
 	own, err := model.ParseValues(e.fields)
 	if err != nil {
@@ -810,6 +814,11 @@ func (s *Store) shareFoldedTx(ctx context.Context, tx pgx.Tx, before, e Entry, e
 	in.RevisionNote = &note
 	if in.fields, err = t.WithShared(own, shared).JSON(); err != nil {
 		return e, nil, err
+	}
+	if StoredSize(in.fields) > MaxFieldsBytes {
+		if in.fields, err = t.WithShared(onSite, shared).JSON(); err != nil {
+			return e, nil, err
+		}
 	}
 	kept, _ := s.visibleFields(e.Type, in.fields)
 	if draft, _ := s.visibleFields(e.Type, e.fields); fieldsEqual(kept, draft) {

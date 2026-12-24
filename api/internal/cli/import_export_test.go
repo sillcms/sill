@@ -265,6 +265,10 @@ func TestEntriesImportChecksTheFileAsASiteWould(t *testing.T) {
 		"a required file, twice": {model.Media("value").Unique().Required(),
 			[]string{`"slug":"a","lang":"en","fields":{"value":"ID1"}`, `"slug":"b","lang":"en","fields":{"value":"ID1"}`},
 			"line 2: Value is already used on line 1"},
+		"a file another entry requires, twice": {model.Media("value").Unique(),
+			[]string{`"slug":"a","lang":"en","fields":{"value":"ID1"}`, `"slug":"b","lang":"en","fields":{"value":"ID1"}`,
+				`"type":"person","slug":"c","lang":"en","fields":{"photo":"ID1"}`},
+			"line 2: Value is already used on line 1"},
 		"two shared files the site may lack": {model.Media("value").NotTranslatable(),
 			[]string{`"slug":"a","lang":"en",GROUP,"fields":{"value":"ID1"}`, `"slug":"b","lang":"de",GROUP,"fields":{"value":"ID2"}`}, ""},
 		"an entry in the file, twice": {model.References("value", "event").Unique(),
@@ -279,7 +283,7 @@ func TestEntriesImportChecksTheFileAsASiteWould(t *testing.T) {
 			declare := func(key string, fields ...model.Field) model.Type {
 				return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
 			}
-			m, err := model.New(declare("person"), declare("event", tc.field))
+			m, err := model.New(declare("person", model.Media("photo").Required()), declare("event", tc.field))
 			if err != nil {
 				t.Fatal(err)
 			}
