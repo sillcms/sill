@@ -147,7 +147,7 @@ func prune(ctx context.Context, store *content.Store, yes bool, stdout io.Writer
 		return err
 	}
 	if yes {
-		return writef(stdout, "removed these values from entries and working drafts\n")
+		return writef(stdout, "removed these values from entries, working drafts and releases\n")
 	}
 	return writef(stdout, "nothing was removed: run `sill model prune --yes` to remove these values for good\n")
 }

@@ -439,9 +439,9 @@ type maintenanceObserver struct {
 	before func(bool)
 }
 
-func (m maintenanceObserver) SetMaintenance(ctx context.Context, on bool) (bool, error) {
+func (m maintenanceObserver) SetMaintenanceTx(ctx context.Context, tx pgx.Tx, on bool) error {
 	m.before(on)
-	return m.MaintenanceSwitch.SetMaintenance(ctx, on)
+	return m.MaintenanceSwitch.SetMaintenanceTx(ctx, tx, on)
 }
 
 func TestRestoreRechecksPeersAfterRaisingFence(t *testing.T) {

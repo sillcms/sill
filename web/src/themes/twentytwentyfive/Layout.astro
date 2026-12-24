@@ -30,10 +30,10 @@ const links = languageLinks ?? langs.map((item) => ({
 }));
 const [headerMenu, footerMenu, globals] = await Promise.all([loadMenu(HEADER_MENU, lang), loadMenu(FOOTER_MENU, lang), loadGlobals(lang, Astro.locals)]);
 const headerLinks = navLinks(headerMenu, [
-  { label: "Home", href: homePath(lang, langs), newTab: false, children: [] },
-  { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [] },
+  { label: "Home", href: homePath(lang, langs), newTab: false, children: [], lang: "en" },
+  { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [], lang: "en" },
 ]);
-const searchNavLink = { label: "Search", href: searchPath(lang, langs), newTab: false, children: [] };
+const searchNavLink = { label: "Search", href: searchPath(lang, langs), newTab: false, children: [], lang: "en" };
 const hasNavHref = (links: NavLink[], href: string): boolean =>
   links.some((link) => link.href === href || hasNavHref(link.children, href));
 if (!isStaticOutput && !hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
@@ -53,14 +53,14 @@ const footerLinks = navLinks(footerMenu, []);
     <slot name="head" />
   </head>
   <body>
-    <a class="skip-link" href="#content">Skip to content</a>
+    <a class="skip-link" href="#content" lang="en">Skip to content</a>
     <header class="tt5-header">
       <div class="tt5-wide tt5-header-inner">
         <a class="tt5-site-title" href={homePath(lang, langs)}>{siteName}</a>
-        <nav class="tt5-nav" aria-label="Primary navigation">
-          <MenuList links={headerLinks} />
+        <nav class="tt5-nav" aria-label="Primary navigation" lang="en" data-submenus>
+          <MenuList links={headerLinks} lang={lang} dropdown />
         </nav>
-        <details class="tt5-nav-overlay" data-dialog-fallback="tt5-menu">
+        <details class="tt5-nav-overlay" lang="en" data-dialog-fallback="tt5-menu">
           <summary class="tt5-menu-button">
             <span class="visually-hidden">Menu</span>
             <svg class="tt5-icon-open" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
@@ -71,17 +71,17 @@ const footerLinks = navLinks(footerMenu, []);
             </svg>
           </summary>
           <nav class="tt5-nav-panel" aria-label="Primary navigation">
-            <MenuList links={headerLinks} />
+            <MenuList links={headerLinks} lang={lang} />
           </nav>
         </details>
-        <button class="tt5-menu-button tt5-menu-open" type="button" commandfor="tt5-menu" command="show-modal" aria-controls="tt5-menu" aria-expanded="false" hidden>
+        <button class="tt5-menu-button tt5-menu-open" type="button" lang="en" commandfor="tt5-menu" command="show-modal" aria-controls="tt5-menu" aria-expanded="false" hidden>
           <span class="visually-hidden">Menu</span>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
             <path d="M5 9h14M5 15h14" fill="none" stroke="currentColor" stroke-width="1.5" />
           </svg>
         </button>
       </div>
-      <dialog id="tt5-menu" class="tt5-menu" aria-label="Menu">
+      <dialog id="tt5-menu" class="tt5-menu" aria-label="Menu" lang="en">
         <div class="tt5-wide tt5-header-inner tt5-menu-top">
           <button class="tt5-menu-button" type="button" commandfor="tt5-menu" command="close" autofocus>
             <span class="visually-hidden">Close menu</span>
@@ -91,7 +91,7 @@ const footerLinks = navLinks(footerMenu, []);
           </button>
         </div>
         <nav class="tt5-wide tt5-nav-panel" aria-label="Primary navigation">
-          <MenuList links={headerLinks} />
+          <MenuList links={headerLinks} lang={lang} />
         </nav>
       </dialog>
     </header>
@@ -102,11 +102,11 @@ const footerLinks = navLinks(footerMenu, []);
           <div class="tt5-footer-brand">
             <a class="tt5-footer-title" href={homePath(lang, langs)}>{siteName}</a>
             {tagline && <p>{tagline}</p>}
-            <GlobalsFooter globals={globals} />
+            <GlobalsFooter globals={globals} lang={lang} />
           </div>
           {footerLinks.length > 0 && (
-            <nav class="tt5-footer-nav" aria-label="Footer navigation">
-              <MenuList links={footerLinks} />
+            <nav class="tt5-footer-nav" aria-label="Footer navigation" lang="en">
+              <MenuList links={footerLinks} lang={lang} />
             </nav>
           )}
         </div>
@@ -118,7 +118,9 @@ const footerLinks = navLinks(footerMenu, []);
     </footer>
     <script>
       import { initDialogButtons } from "../../scripts/dialog-buttons";
+      import { initSubmenus } from "../../scripts/header-menus";
       initDialogButtons();
+      initSubmenus();
     </script>
   </body>
 </html>

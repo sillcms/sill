@@ -10,10 +10,10 @@ const defaultLang = langs.find((lang) => lang.is_default)?.code ?? langs[0]?.cod
 const links = langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: lang.code === defaultLang }));
 ---
 <Layout lang={defaultLang} langs={langs} settings={settings} languageLinks={links}>
-  <title slot="head">404 — Page not found</title>
+  <title slot="head" lang="en">404 — Page not found</title>
   <meta slot="head" name="robots" content="noindex" />
   <NotFoundBeacon slot="head" />
-  <section class="not-found">
+  <section class="not-found" lang="en">
     <p class="eyebrow">404</p>
     <h1>Page not found</h1>
     <p>The page you are looking for does not exist or may have moved.</p>

@@ -243,6 +243,9 @@ type fieldsBase struct {
 	liveType string
 	// editor is who makes the save, nil for an internal caller.
 	editor *auth.User
+	// unattended is a write that nobody looks at, or that has to go through
+	// another way when it is refused.
+	unattended bool
 	// follow takes the shared fields of a translation from its source
 	// instead of refusing other values.
 	follow bool
@@ -282,6 +285,11 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	if err != nil {
 		return err
 	}
+	if base.id == uuid.Nil || base.liveType != t.Key {
+		if err := checkTakesType(t, group, base); err != nil {
+			return err
+		}
+	}
 	if self := group.member(base.id); self != nil {
 		self.typ, self.lang = t.Key, in.Lang
 	}
@@ -306,36 +314,53 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 		}
 		merged = t.WithShared(merged, source)
 	}
-	if (base.id == uuid.Nil || base.typ != t.Key) && base.editor != nil && !base.editor.Has(auth.CapEntriesRead) {
-		if merged, err = keepTrashedAdminOnly(t, merged, group, base); err != nil {
-			return err
-		}
-	}
 	in.fields, err = s.checkValuesTx(ctx, tx, t, merged, in.Lang, base.id, group)
 	return err
 }
 
-// keepTrashedAdminOnly gives values the admin-only shared fields of the entry
-// in the trash that they are about to be shared with, when only the trash has an
-// entry of type t in the group. The caller may not read entries, so it can
-// neither clear such a field directly nor be told that it has a value.
-func keepTrashedAdminOnly(t model.TypeDef, values model.Values, group groupState, base fieldsBase) (model.Values, error) {
-	group.members = slices.DeleteFunc(slices.Clone(group.members), func(m *member) bool { return m.id == base.id })
-	trashed := group.source(base.group, t.Key, nil)
-	if trashed == nil || trashed.status != "trash" {
-		return values, nil
+// checkTakesType refuses an entry that takes type t when that could clear an
+// admin-only value the caller may not see. The entries of one type in a group
+// share such values, so the entry gets those of a translation that has the type,
+// or an entry in the trash gets this one's. It looks at the types only, so the
+// answer does not tell whether there is a value.
+func checkTakesType(t model.TypeDef, group groupState, base fieldsBase) error {
+	reads := base.editor == nil || base.editor.Has(auth.CapEntriesRead)
+	if base.id != uuid.Nil && !reads && sharesAdminOnly(t) &&
+		slices.ContainsFunc(group.members, func(m *member) bool { return m.group == base.group && m.id != base.id && m.typ == t.Key }) {
+		return ValidationError{Msg: "a translation already has this type and shares its admin-only fields: changing the type needs the right to read entries (entries:read)", Field: "type"}
 	}
-	source, err := model.ParseValues(trashed.fields)
-	if err != nil {
-		return nil, err
+	return checkReplacesTrash(t, group, base.id, base.group, func(m *member) bool {
+		return !base.unattended && reads && (base.editor == nil || auth.CanAccessEntry(base.editor, m.author))
+	})
+}
+
+func sharesAdminOnly(t model.TypeDef) bool {
+	return slices.ContainsFunc(t.Shared(), func(f model.FieldDef) bool { return f.AdminOnly })
+}
+
+// checkReplacesTrash refuses an entry that takes type t while only the trash has
+// one of that type in its group, when the type has a shared admin-only field:
+// the entry in the trash would get the new one's values and lose its own. sees
+// is whether the caller knows what that clears in an entry.
+func checkReplacesTrash(t model.TypeDef, group groupState, entry, in uuid.UUID, sees func(*member) bool) error {
+	if !sharesAdminOnly(t) {
+		return nil
 	}
-	kept, shown := model.Values{}, t.Visible(source)
-	for _, f := range t.Shared() {
-		if raw, ok := shown[f.Key]; ok && f.AdminOnly {
-			kept[f.Key] = raw
+	unseen := false
+	for _, m := range group.members {
+		if m.group != in || m.id == entry || m.typ != t.Key || m.was.typ != t.Key {
+			continue
 		}
+		if m.status != "trash" {
+			return nil
+		}
+		unseen = unseen || !sees(m)
 	}
-	return t.Merge(values, kept), nil
+	if !unseen {
+		return nil
+	}
+	return ValidationError{Msg: "a translation of this type is in the trash and would lose its admin-only fields: " +
+		"restore it, delete it for good, or let someone who may open it and read entries (entries:read) save this one as that type", Field: "type"}
 }
 
 // checkValuesTx refuses custom fields that entry id, of type t in lang, may not
@@ -379,6 +404,17 @@ func (s *Store) checkTypeChange(base fieldsBase, to model.TypeDef) error {
 			return ValidationError{Msg: "the new type makes " + f.Label + " admin-only: changing the type needs the right to read entries (entries:read)", Field: "type"}
 		}
 	}
+	// The working draft is of a type without the field, so it holds no value for
+	// the live entry's to stay.
+	live, _ := s.model.Type(base.liveType)
+	for _, f := range to.Fields {
+		declares := func(t model.TypeDef) bool {
+			return slices.ContainsFunc(t.Fields, func(k model.FieldDef) bool { return k.Key == f.Key && k.AdminOnly })
+		}
+		if f.AdminOnly && declares(live) && !declares(from) {
+			return ValidationError{Msg: "the working draft has no value for " + f.Label + ", which is admin-only: changing the type back needs the right to read entries (entries:read)", Field: "type"}
+		}
+	}
 	return nil
 }
 
@@ -396,6 +432,11 @@ func (s *Store) checkPendingShared(t model.TypeDef, base fieldsBase, stored, cha
 		return fmt.Errorf("decode live fields: %w", err)
 	}
 	pending, was, want := t.Visible(stored), t.Visible(live), t.Visible(source)
+	if base.typ == t.Key && base.liveType != t.Key {
+		// The draft took the type before there was a source to follow, so all it
+		// has is its own.
+		was = model.Values{}
+	}
 	for _, f := range t.Shared() {
 		if change, sent := changes[f.Key]; sent && sameValue(change, want[f.Key]) {
 			continue
@@ -735,7 +776,8 @@ func (s *Store) translatableFieldsChanged(before, after Entry) bool {
 // on the site. Where even those are refused in the draft's type or language, the
 // entry stays in its own. The content then has a revision note that says so.
 func (s *Store) applyFoldedTx(ctx context.Context, tx pgx.Tx, e Entry, draft Input, editor *auth.User) (Entry, Input, error) {
-	own := e.draftBase(draft)
+	own := e.draftBase(draft, editor)
+	own.unattended = true
 	shared, onSite := own, own
 	shared.follow, onSite.follow = true, true
 	onSite.stored, onSite.typ = e.fields, e.Type

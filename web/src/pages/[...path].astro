@@ -253,13 +253,13 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
   </ThemeLayout>
 ) : resolution.kind === "search" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
-    <title slot="head">Search</title>
+    <title slot="head" lang="en">Search</title>
     {searchQuery && <meta slot="head" name="robots" content="noindex" />}
     <SearchTemplate lang={resolution.lang} langs={langs} settings={settings} query={searchQuery} result={searchResult} />
   </ThemeLayout>
 ) : resolution.kind === "blog" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
-    <title slot="head">Blog{pageSuffix}</title>
+    <title slot="head" lang="en">Blog{pageSuffix}</title>
     {blogDescription && <meta slot="head" name="description" content={blogDescription} />}
     <link slot="head" rel="canonical" href={listUrl} />
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}

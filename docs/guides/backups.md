@@ -10,6 +10,27 @@ Administrators can take, download, drill and restore backups through the admin A
 
 These backups hold the database only, like the scripts below. A drill restores a backup into a scratch database on the same server, so the database user needs `CREATEDB`; it also checks that every media file the backup lists can still be read. A restore over the live site needs the confirmation phrase from its preview. It turns on maintenance mode, stops writes (API writes answer `503`, other job queues pause, and it waits for running jobs and open transactions), signs everyone out, backs up the current site first and runs in one transaction. If pg_restore fails, the run is marked failed; a lost commit acknowledgment can leave the transaction outcome unknown. A backup, drill or restore that loses the database session holding its lock stops and is marked failed. If the server stops mid-restore, or the restore loses its lock or a last step fails, writes stay stopped until a running server, which tries every minute, has ended a restore that still runs, lifted the write stop and put maintenance mode back. If the backup of the current site had already started, no session is accepted in the meantime and that server signs everyone out first; before that point, sessions that are still open stay valid. The server logs `backups.recover_waiting` while a backup, a drill or the database session of a stopped server still holds the lock. It refuses a backup whose applied migrations differ from the site's.
 
+A restore ends every session, password-reset link, email-confirmation link and unfinished sign-in. An API token, connected app, invitation or share link works after the restore only if it is in the backup and still worked just before the restore: one that was revoked or used up after the backup, or whose user was deactivated, stays ended. A share link made with a token or an app ends with it.
+
+Accounts come from the backup, but a restore changes nobody's way to sign in and gives nobody more access than just before it. Sill compares accounts by id:
+
+- An account signs in as it did just before the restore: with the same email address, password, two-step sign-in, unused recovery codes, passkeys and single sign-on links. A password that was changed after the backup stays changed.
+- An account that was deactivated or deleted after the backup is deactivated after the restore. A deleted one also comes back without a password or any other way to sign in, and with a random id in front of its email address if another account has that address now.
+- An account keeps the lower of its two roles, and a publishing right that was withdrawn stays withdrawn.
+- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore.
+
+Before it finishes, a restore checks that one of the active administrators in the backup can still sign in. Only a password counts, together with an unused recovery code if the account uses two-step sign-in. An authenticator app, a passkey or a single sign-on link does not count, because each depends on the server's settings. If nobody passes the check:
+
+- The administrator who started the restore stays one.
+- If that person does not pass the check either, or lost the role while the restore waited, the oldest administrator from just before the restore who passes it stays one too.
+- If there is none and the person who started the restore lost the role, the oldest administrator with any way to sign in stays one.
+
+The server logs `backups.administrator_kept` with the `user_id` for each account that stays an administrator this way although the backup gives it a lower role or does not have it. Check under Users whether it should keep the role.
+
+When you undo a restore by restoring the backup it took first, accounts that did not exist in between are deactivated and have no password; reactivate them under Users and send each a password reset.
+
+When a server stops during a backup, that backup is marked failed. If its file was already stored, the file is complete and stays in `BACKUP_DIR` for `BACKUP_RETENTION`, like any other. The scratch database of a drill that was interrupted is dropped when a server starts or within an hour. Sill marks each scratch database with a comment when it creates it and drops only databases that carry its own mark. Unfinished dumps that a stopped server left in the temporary directory or in `BACKUP_DIR` are deleted once they are 6 hours old. If the server cannot finish an interrupted restore, the site stays in maintenance mode with writes stopped, and the server logs `backups.unfence_failed` with the restore's `run_id` on every attempt. That also holds when a newer restore ends in the meantime. Scheduled backups still run.
+
 When several API servers run, stop all but one before restoring. The server running the restore waits for every write it already accepted, but another server can accept a request just before the restore starts and save it a moment later, and the restore would discard that change. To enforce this, each API server registers a heartbeat before starting workers or HTTP listeners, then refreshes it every 5 seconds. Registration is refused while a restore holds the write fence; a starting server retries every 5 seconds for up to 10 minutes, then exits. Refreshes have a five-second deadline. A failed refresh is retried every second, so a short database outage passes unnoticed, but once 20 seconds have passed since the last successful refresh was sent, the process exits without deleting its row, rather than continuing to accept writes while its heartbeat expires. Restart the server after database access is restored. A clean shutdown deletes the row only after every HTTP server and job has stopped; a timed-out shutdown leaves it to expire. The preview lists every other server whose heartbeat is under 30 seconds old, a restore request answers `409` while there is one, and the restore job checks both before maintenance mode and after raising the write fence, before signing users out or backing up the current site. A server that crashed stops blocking restores 30 seconds after its last heartbeat. When you are sure the other servers take no writes, an administrator can send `"force": true` with the restore to skip this check.
 
 ## Production: point-in-time recovery
@@ -22,7 +43,20 @@ Use both in production:
 - **Self-hosted PostgreSQL:** archive WAL to storage off the database host with a tool made for it, such as pgBackRest or WAL-G. The compose file does not set this up: `archive_mode` is off. A `pg_dump` file can't serve as the base backup.
 - **Logical dumps:** keep taking them, and copy them off the database host. They restore into another server or PostgreSQL version, and Sill can drill them.
 
-Recover into a new database server rather than over the old one, stop the API, point `DATABASE_URL` at the recovered server and start the API again. Uploaded media are not in the WAL, so recover `MEDIA_DIR` or the bucket to the same moment.
+Recover into a new database server rather than over the old one. Stop the API first: an upload that it accepts during the recovery would be lost. Recover the database, and `MEDIA_DIR` or the bucket to the same moment, because uploaded media are not in the WAL. That needs versioned media storage or backups, because replacing a file overwrites it. A file that was being replaced at that very moment can still differ from its record, so compare every recovered file with the `sha256` of its row in the `media` table, and bring back the matching version where they differ. Then run the command below, point `DATABASE_URL` at the recovered server and start the API.
+
+In static mode visitors still get the files of the last build, which can hold content from after that moment. Publish the site again from Publishing in the admin, or with `POST /api/v1/admin/deploys`, and check it before you reopen it.
+
+The recovered database also holds the sessions, API tokens and share links of that moment, including any that ended since. If a backup was running at that moment, it still says so. Run this command from a checkout of Sill, with `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` set for the recovered server:
+
+```sh
+psql -1 -v ON_ERROR_STOP=1 -f api/internal/backups/sign_out.sql \
+  -f api/internal/backups/revoke_tokens.sql -c 'SELECT pg_temp.revoke_tokens()' \
+  -f api/internal/backups/purge_site.sql \
+  -c "UPDATE backups SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now() WHERE status = 'running'"
+```
+
+It signs everyone out, revokes all tokens and links, clears the shared page cache in Redis when the API starts, and keeps the server from deleting that backup's file later. Then go through [what to check](#check-the-accounts-afterwards), as after a restored dump. Do the same for a copy of the database that uses the same `BACKUP_DIR`.
 
 ## Run a backup
 
@@ -63,11 +97,30 @@ scripts/restore.sh --force backups/cms-backup-20261208T094225Z.dump
 
 With `--force`, `pg_restore` drops objects contained in the dump before recreating them. Objects that exist only in the target are not removed, so an empty scratch database remains the safer restore target. Stop the API before overwriting a live database; writes made during the restore are lost. The script refuses the target while an API server heartbeat is less than 30 seconds old, even with `--force`; after an unclean stop, wait for the heartbeat to age out and run the script again. Start the API after the restore, and its normal startup migration step applies any migrations added after the backup was taken.
 
+The script signs everyone out, as a restore from the admin does. It cannot know which API tokens, connected apps, invitations and share links were revoked after the dump was taken, so it revokes all of them and says so. Create new ones after the restore, or keep the ones in the dump with `--keep-tokens`:
+
+```sh
+scripts/restore.sh --keep-tokens backups/cms-backup-20261208T094225Z.dump
+```
+
+With `--keep-tokens`, revoke by hand every token and link that ended after the dump was taken; until then it works again.
+
+The script also clears the shared page cache in Redis, if you use one: the next API server to start purges every page in it. A dump of a backup from the admin lists that backup as still running. The script marks it failed in the restored database, so that the server does not delete its file after `BACKUP_RETENTION`. `pg_restore` alone does none of this, so use the script.
+
 Restore the media files or bucket objects that correspond to the same point in time. If the database is restored without matching media files, media rows can point at missing files; if media files are restored without the matching database, objects can exist in storage without a media row.
+
+### Check the accounts afterwards
+
+The accounts are the ones in the dump. The script cannot know what changed after it was taken, so it prints this list. Check it under Users as soon as the API runs:
+
+- **Accounts that were deactivated or deleted:** deactivate them again.
+- **Roles that were lowered and publishing rights that were withdrawn:** change them again.
+- **Passkeys, single sign-on links and two-step methods that were removed or replaced:** they work again. An administrator can turn off someone's two-step sign-in and send them a password reset; setting a new password removes all their passkeys and single sign-on links.
+- **Passwords that were changed:** the old ones work again. Send a password reset.
 
 ## Run the restore drill
 
-The drill proves that the dump can be restored, without touching the test database. It backs up `TEST_DATABASE_URL`, creates a scratch database on the same PostgreSQL server, restores into it, compares the table list, compares exact row counts for every table, compares the applied goose migration versions, and drops the scratch database.
+The drill proves that the dump can be restored, without touching the test database. It backs up `TEST_DATABASE_URL`, creates a scratch database on the same PostgreSQL server, restores into it, compares the table list, compares exact row counts for every table, compares the applied goose migration versions, and drops the scratch database. It restores with `scripts/restore.sh --exact`, which leaves the sessions and tokens in place so that the row counts match. It still starts the days of the trash again and marks a backup that the dump lists as running failed. Never start the API on a database restored with `--exact`.
 
 Use the per-checkout test database created by `scripts/check.sh`:
 

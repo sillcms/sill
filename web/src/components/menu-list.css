@@ -1,0 +1,18 @@
+/* A heading that opens a submenu reads as the links beside it. */
+button.menu-heading {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+
+/* scripts/header-menus.ts closed it. !important, because each theme opens its
+   submenus with a :hover rule of its own weight. */
+li[data-submenu-closed] > ul {
+  display: none !important;
+}
