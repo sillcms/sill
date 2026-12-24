@@ -364,7 +364,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an entry
-         * @description Deletes the entry for good. While it goes live later (it is scheduled, its working draft is, or a scheduled release holds it) the caller must also be able to publish it.
+         * @description Deletes the entry for good, together with the redirects that its moves left at the root of an active language and at the root's Markdown copy; its other redirects stay. While it goes live later (it is scheduled, its working draft is, or a scheduled release holds it) the caller must also be able to publish it.
          */
         delete: operations["deleteEntry"];
         options?: never;
@@ -577,7 +577,7 @@ export interface paths {
         put?: never;
         /**
          * Publish, schedule or unpublish an entry
-         * @description Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Scheduling is a 422 when custom fields of that draft could not be published; for draft, private and trash the entry then keeps the values it had on the site, and a revision keeps the draft's. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise.
+         * @description Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Scheduling is a 422 when custom fields of that draft could not be published; for draft, private and trash the entry then keeps the values it had on the site, and a revision keeps the draft's. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise. Publishing or scheduling an entry that is not live is a 422 on slug when its address, or the one its working draft gives it, is a language's home, also of a switched-off language, or a content list. The scheduler puts a due entry at such an address back to draft, with the reason as its revision_note.
          */
         post: operations["setEntryStatus"];
         delete?: never;
@@ -1886,7 +1886,7 @@ export interface paths {
         get: operations["getSettings"];
         /**
          * Replace site settings
-         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since. Turning require_approval from true to false needs a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 and nothing is saved. Turning it on, omitting it or sending the stored value works with any credential that has settings:manage.
+         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since. A 409 with code busy means that another write, such as a long import, kept the server busy for more than 2 seconds: nothing was saved, and the same save can be sent again. Turning require_approval from true to false needs a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 and nothing is saved. Turning it on, omitting it or sending the stored value works with any credential that has settings:manage.
          */
         put: operations["putSettings"];
         post?: never;
@@ -6167,7 +6167,7 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "user_changed" | "precondition_required" | "gone" | "approval_required";
+            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "user_changed" | "precondition_required" | "gone" | "approval_required" | "busy";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {

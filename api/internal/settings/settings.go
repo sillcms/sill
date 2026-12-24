@@ -176,6 +176,14 @@ type Input struct {
 // ErrStale refuses a save made against settings that changed after they were read.
 var ErrStale = db.Conflict("settings changed since they were read; reload them and save again")
 
+// ErrBusy refuses a save that waited too long for another write. Nothing was
+// saved, and the same save can be sent again.
+var ErrBusy = db.Conflict("the settings are not saved: another write holds what they need")
+
+// saveLockTimeout bounds how long Put waits for a lock, because entry and term
+// writes that start meanwhile wait behind it.
+const saveLockTimeout = 2 * time.Second
+
 // Public is what the renderer and the front door need. Home is set only when
 // the chosen entry is published. DefaultShareImage is the site path of the
 // share image, set only while that media item is live.
@@ -544,7 +552,8 @@ func nullable(s string) *string {
 // transaction: the site name and verification tags appear on every page, so
 // every page is republished. A change of the effective render mode is logged
 // with the actor who made it. A redirect that an entry or term move left at the
-// root of a language whose chosen homepage is published is removed.
+// root of a language whose chosen homepage is published is removed. It is
+// ErrBusy when another write, such as a long import, keeps what it needs locked.
 func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
@@ -554,6 +563,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 	}
 	var modeBefore string
 	after, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
+		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, saveLockTimeout.String()); err != nil {
+			return Settings{}, err
+		}
 		if err := redirects.LockHomepagesTx(ctx, tx); err != nil {
 			return Settings{}, err
 		}
@@ -642,6 +654,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		}
 		return after, nil
 	})
+	if db.IsLockTimeout(err) || db.IsDeadlock(err) {
+		return Settings{}, ErrBusy
+	}
 	if err != nil {
 		return Settings{}, err
 	}

@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -262,4 +265,163 @@ func TestMoveIntoASwitchedOffLanguageLeavesNoRedirect(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A draft can have the prefix of a language that was added switched off later.
+// A page that is live there stays; one that is not can't go live there.
+func TestEntryThatIsNotLiveCannotTakeAReservedAddress(t *testing.T) {
+	const reason = "slug would take over a content list or a language home page"
+	app, pool := germanSwitchedOff(t)
+	editor := tokenFor(t, pool, "editor")
+	usePrefix := func(t *testing.T, prefix string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `UPDATE languages SET url_prefix = $1 WHERE code = 'de'`, prefix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(t *testing.T, path string, body map[string]any) (int, []byte) {
+		t.Helper()
+		return apiRequest(t, app, http.MethodPost, "/api/v1/admin/"+path, editor, body)
+	}
+	must := func(t *testing.T, want int, path string, body map[string]any) []byte {
+		t.Helper()
+		status, raw := request(t, path, body)
+		if status != want {
+			t.Fatalf("%s %v = %d %s, want %d", path, body, status, raw, want)
+		}
+		return raw
+	}
+	refused := func(t *testing.T, status int, raw []byte) {
+		t.Helper()
+		var problem struct {
+			Errors []struct{ Field, Message string }
+		}
+		if err := json.Unmarshal(raw, &problem); err != nil {
+			t.Fatal(err)
+		}
+		if status != http.StatusUnprocessableEntity || len(problem.Errors) != 1 || problem.Errors[0].Field != "slug" || problem.Errors[0].Message != reason {
+			t.Errorf("answer = %d %s, want 422 on slug", status, raw)
+		}
+	}
+	later := time.Now().Add(time.Hour)
+	draft := func(t *testing.T) uuid.UUID { return draftPageIn(t, app, editor, "en", "de") }
+	for _, tc := range []struct {
+		name string
+		// make creates the page before German uses /de/, take tries to put it live
+		// there, and want is its status after that.
+		make func(t *testing.T) uuid.UUID
+		take func(t *testing.T, id uuid.UUID)
+		want string
+	}{
+		{"publish", draft, func(t *testing.T, id uuid.UUID) {
+			status, raw := request(t, "entries/"+id.String()+"/status", map[string]any{"status": "published"})
+			refused(t, status, raw)
+		}, "draft"},
+		{"schedule", draft, func(t *testing.T, id uuid.UUID) {
+			status, raw := request(t, "entries/"+id.String()+"/status", map[string]any{"status": "scheduled", "publish_at": later})
+			refused(t, status, raw)
+		}, "draft"},
+		{"schedule that is due", func(t *testing.T) uuid.UUID {
+			id := draft(t)
+			must(t, http.StatusOK, "entries/"+id.String()+"/status", map[string]any{"status": "scheduled", "publish_at": later})
+			return id
+		}, func(t *testing.T, id uuid.UUID) {
+			if _, err := pool.Exec(t.Context(), `UPDATE entries SET publish_at = now() - interval '1 minute' WHERE id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+			workScheduler(t, pool)
+			var note string
+			if err := pool.QueryRow(t.Context(), `SELECT revision_note FROM entries WHERE id = $1`, id).Scan(&note); err != nil {
+				t.Fatal(err)
+			}
+			if note != "Not published: "+reason {
+				t.Errorf("revision note = %q, want the reason", note)
+			}
+		}, "draft"},
+		{"bulk publish", draft, func(t *testing.T, id uuid.UUID) {
+			raw := must(t, http.StatusOK, "entries/bulk", map[string]any{"ids": []uuid.UUID{id}, "action": "status", "status": "published"})
+			var out struct{ Results []content.BulkResult }
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Results) != 1 || out.Results[0].OK || out.Results[0].Error != reason {
+				t.Errorf("bulk publish = %s, want the reason", raw)
+			}
+		}, "draft"},
+		{"release", func(t *testing.T) uuid.UUID {
+			id := draft(t)
+			releaseID := decodeData[struct{ ID uuid.UUID }](t, must(t, http.StatusCreated, "releases", map[string]any{"name": "Reserved"})).ID
+			must(t, http.StatusOK, "releases/"+releaseID.String()+"/entries", map[string]any{"entry_id": id})
+			return id
+		}, func(t *testing.T, id uuid.UUID) {
+			var releaseID uuid.UUID
+			if err := pool.QueryRow(t.Context(), `SELECT release_id FROM release_entries WHERE entry_id = $1`, id).Scan(&releaseID); err != nil {
+				t.Fatal(err)
+			}
+			if status, raw := request(t, "releases/"+releaseID.String()+"/publish", nil); status != http.StatusConflict || !strings.Contains(string(raw), reason) {
+				t.Errorf("publish the release = %d %s, want 409 with the reason", status, raw)
+			}
+		}, "draft"},
+		{"restore from the trash", func(t *testing.T) uuid.UUID {
+			id := draft(t)
+			must(t, http.StatusOK, "entries/"+id.String()+"/status", map[string]any{"status": "trash"})
+			return id
+		}, func(t *testing.T, id uuid.UUID) {
+			status, raw := request(t, "entries/"+id.String()+"/status", map[string]any{"status": "published"})
+			refused(t, status, raw)
+		}, "trash"},
+		{"working draft folded into a scheduled entry", func(t *testing.T) uuid.UUID {
+			id := publishedPageIn(t, app, editor, "en", "guests")
+			if status, raw := putEntry(t, app, pool, id, editor,
+				map[string]any{"type": "page", "slug": "de", "lang": "en", "title": "Guests"}); status != http.StatusOK {
+				t.Fatalf("save the working draft: %d %s", status, raw)
+			}
+			return id
+		}, func(t *testing.T, id uuid.UUID) {
+			status, raw := request(t, "entries/"+id.String()+"/status", map[string]any{"status": "scheduled", "publish_at": later})
+			refused(t, status, raw)
+		}, "published"},
+		{"working draft folded into a draft", func(t *testing.T) uuid.UUID {
+			id := publishedPageIn(t, app, editor, "en", "guests")
+			if status, raw := putEntry(t, app, pool, id, editor,
+				map[string]any{"type": "page", "slug": "de", "lang": "en", "title": "Guests"}); status != http.StatusOK {
+				t.Fatalf("save the working draft: %d %s", status, raw)
+			}
+			return id
+		}, func(t *testing.T, id uuid.UUID) {
+			must(t, http.StatusOK, "entries/"+id.String()+"/status", map[string]any{"status": "draft"})
+			status, raw := request(t, "entries/"+id.String()+"/status", map[string]any{"status": "published"})
+			refused(t, status, raw)
+		}, "draft"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usePrefix(t, "deutsch")
+			id := tc.make(t)
+			t.Cleanup(func() {
+				if _, err := pool.Exec(context.Background(), `DELETE FROM entries WHERE id = $1`, id); err != nil {
+					t.Error(err)
+				}
+			})
+			usePrefix(t, "de")
+			tc.take(t, id)
+			var status string
+			if err := pool.QueryRow(t.Context(), `SELECT status FROM entries WHERE id = $1`, id).Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			if status != tc.want {
+				t.Errorf("status = %s, want %s", status, tc.want)
+			}
+		})
+	}
+
+	t.Run("a live entry stays", func(t *testing.T) {
+		usePrefix(t, "deutsch")
+		id := publishedPageIn(t, app, editor, "en", "de")
+		usePrefix(t, "de")
+		setStatus(t, app, editor, id, map[string]any{"status": "published"})
+		if status, raw := putLive(t, app, pool, id, editor,
+			map[string]any{"type": "page", "slug": "de", "lang": "en", "title": "A new title"}); status != http.StatusOK {
+			t.Errorf("publish a change = %d %s, want 200", status, raw)
+		}
+	})
 }

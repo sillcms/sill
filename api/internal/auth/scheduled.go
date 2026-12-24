@@ -37,8 +37,9 @@ func lockUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*User, error) {
 	return ActiveUserTx(ctx, tx, &id)
 }
 
-// UnscheduleEntriesTx puts scheduled entries back to draft, for a schedule
-// whose user may no longer publish them. The caller holds the entries locked.
+// UnscheduleEntriesTx puts scheduled entries back to draft, for a schedule whose
+// user may no longer publish them or whose address the site has reserved. The
+// caller holds the entries locked.
 func UnscheduleEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
 	_, err := tx.Exec(ctx, `UPDATE entries SET status = 'draft', version = version + 1, updated_at = now()
 		WHERE id = ANY($1) AND status = 'scheduled'`, ids)

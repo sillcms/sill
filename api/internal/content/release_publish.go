@@ -241,7 +241,11 @@ func (s *Store) readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, 
 
 func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
 	in := pin.input()
-	if err := s.checkReservedPathTx(ctx, tx, before, in); err != nil {
+	live := before
+	if before.Status != "published" {
+		live = Entry{} // see checkGoesLiveTx
+	}
+	if err := s.checkReservedPathTx(ctx, tx, live, in); err != nil {
 		var invalid ValidationError
 		if errors.As(err, &invalid) {
 			return invalid.Msg, nil

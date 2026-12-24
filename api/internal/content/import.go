@@ -252,7 +252,7 @@ func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.
 		}
 	}
 	if redirects.EntryPathReservedForModel(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs, s.model) {
-		return Entry{}, nil, ValidationError{Msg: "slug would take over a content list or a language home page", Field: "slug"}
+		return Entry{}, nil, errReservedPath
 	}
 	in.fill(Entry{})
 	var dropped []string
