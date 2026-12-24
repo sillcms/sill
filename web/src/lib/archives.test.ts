@@ -72,3 +72,13 @@ test("a static build writes list pages for every type that has pages, and none f
   const pages = staticTypeArchivePages([...listed("event", 11), ...listed("talk", 11)], english, undefined, modelWithTalk());
   expect(pages.map(({ path }) => path)).toEqual(["/blog/", "/events/", "/events/page/2/"]);
 });
+
+test("a first-page redirect goes to the archive's first page with a 301", () => {
+  for (const line of firstPageLines(langs, terms)) {
+    const [source, target, status] = line.split(" ");
+    if (!source || !target || !status) throw new Error(`bad redirect line ${line}`);
+    expect(status, line).toBe("301");
+    expect(target, line).toBe(source.replace(/page\/1\/$/, ""));
+    expect(resolveRequestPath(source, langs)).toEqual({ kind: "redirect", location: target });
+  }
+});

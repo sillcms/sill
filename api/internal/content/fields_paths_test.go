@@ -94,7 +94,7 @@ func TestFieldsSurviveEveryWritePath(t *testing.T) {
 			p.Fatal(err)
 		}
 		change(r.ID)
-		if _, err := p.pins.Publish(p.Context(), r.ID, p.editor); err != nil {
+		if _, err := p.pins.Publish(p.Context(), r.ID, nil, p.editor); err != nil {
 			p.Fatal(err)
 		}
 	}

@@ -9,6 +9,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/valyala/fasthttp"
+
+	"gocms/api/internal/publicapi"
 )
 
 func FuzzPublicInputParsing(f *testing.F) {
@@ -59,7 +61,7 @@ func FuzzPublicInputParsing(f *testing.F) {
 		raw.Request.SetRequestURI("/?limit=" + url.QueryEscape(limitRaw) + "&offset=" + url.QueryEscape(offsetRaw))
 		c := app.AcquireCtx(raw)
 		limit, offset, pageErr := listPage(c)
-		searchLimit, searchErr := publicSearchLimit(c.Query("limit"))
+		searchLimit, searchOK := publicapi.SearchRoute.Limit(c.Query("limit"))
 		app.ReleaseCtx(c)
 		if pageErr == nil {
 			if limit < 1 || limit > maxListLimit {
@@ -69,8 +71,8 @@ func FuzzPublicInputParsing(f *testing.F) {
 				t.Fatalf("listPage offset = %d for %q, want non-negative", offset, offsetRaw)
 			}
 		}
-		if searchErr == nil && (searchLimit < 1 || searchLimit > 50) {
-			t.Fatalf("publicSearchLimit = %d for %q, want 1..50", searchLimit, limitRaw)
+		if searchOK && (searchLimit < 1 || searchLimit > 50) {
+			t.Fatalf("search limit = %d for %q, want 1..50", searchLimit, limitRaw)
 		}
 	})
 }

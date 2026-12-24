@@ -18,7 +18,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { type DragEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { activeBlockType, applyTextType, BLOCK_TYPES } from '../pt/blocks';
+import { activeBlockType, activeItemKind, itemKindChoices, applyItemKind, applyTextType, BLOCK_TYPES } from '../pt/blocks';
 import { fromEditor, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
 import { closeToast, showToast } from '../toast';
@@ -46,7 +46,9 @@ import {
   rowsForColumns,
   type Json,
   liftedText,
+  MAX_BADGE,
   MAX_CELL_TEXT,
+  MAX_LINK_LABEL,
   MAX_SECTION_LABEL,
   list,
   movedText,
@@ -64,12 +66,11 @@ import {
   settingsOf,
   str,
   topIndex,
+  trimSpace,
   typeInSection,
   updateSection,
   validAnchor,
 } from './sections';
-
-// ---- the node views: plain DOM hosts the body editor renders cards into ------------
 
 type Host = { id: number; dom: HTMLElement; getPos: () => number | undefined };
 
@@ -139,8 +140,6 @@ export function createSectionHosts() {
   };
 }
 
-// ---- adding a section ------------------------------------------------------------------
-
 // Where a new section goes: a top-level index, or the end of the body.
 export type InsertPlace = number | 'end';
 
@@ -186,8 +185,6 @@ export function InsertSectionDialog({
     />
   );
 }
-
-// ---- the layer of cards ----------------------------------------------------------------
 
 // A keyboard lift: the section lifted from `from` would drop at `at`. The
 // document does not change until it drops, so Escape leaves no trace in it,
@@ -256,13 +253,15 @@ export function SectionLayer({
   const dragFrom = useRef<number | null>(null);
   const [focusAt, setFocusAt] = useState<FocusTarget | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  // A live region reads only a change of its text, so a repeated message gets a no-break space, which is not read aloud.
+  const announce = (message: string) => setAnnouncement((last) => (last === message ? `${message}\u00A0` : message));
   // The section the confirmation asks about, by its stored value: the
   // document can change while the dialog is open, so the delete finds it again.
   const [confirming, setConfirming] = useState<{ block: Json; label: string } | null>(null);
   // Set when the confirmation deleted the section, so the dialog leaves focus to the layer.
   const deleted = useRef(false);
-  // The Undo toasts still open, closed when edit rights go.
-  const openToasts = useRef(new Set<string>());
+  // The last delete's Undo toast while it is open; the next delete replaces it.
+  const openToast = useRef<string | null>(null);
   // Deferred callbacks (dialog, toast) read the current rights, not those of the render that made them.
   const canEdit = useRef(editable);
   const instructions = useId();
@@ -312,6 +311,11 @@ export function SectionLayer({
     onFocused();
   });
 
+  const closeUndo = () => {
+    const id = openToast.current;
+    openToast.current = null;
+    if (id !== null) closeToast(id);
+  };
   // Losing edit rights ends whatever was about to change the document.
   useEffect(() => {
     canEdit.current = editable;
@@ -320,8 +324,7 @@ export function SectionLayer({
     setLift(null);
     setDrag(null);
     dragFrom.current = null;
-    for (const id of openToasts.current) closeToast(id);
-    openToasts.current.clear();
+    closeUndo();
   }, [editable]);
 
   // A layout effect, so a card the page just selected is shown before the
@@ -353,7 +356,7 @@ export function SectionLayer({
     if (!tr) return;
     editor.view.dispatch(tr);
     setFocusAt(index + 1);
-    setAnnouncement(`${labelOf(index)} section duplicated at position ${index + 2} of ${total + 1}.`);
+    announce(`${labelOf(index)} section duplicated at position ${index + 2} of ${total + 1}.`);
   }
 
   function askDelete(index: number, block: Json, pos: number | undefined) {
@@ -450,7 +453,7 @@ export function SectionLayer({
     moving.current = true;
     if (tr) editor.view.dispatch(tr);
     setFocusAt(to);
-    setAnnouncement(say);
+    announce(say);
   }
 
   function handleKey(index: number, e: KeyboardEvent<HTMLButtonElement>) {
@@ -459,11 +462,11 @@ export function SectionLayer({
       e.preventDefault();
       if (lift) {
         setLift(null);
-        if (lift.at === lift.from) setAnnouncement(droppedText(label, lift.at, total));
+        if (lift.at === lift.from) announce(droppedText(label, lift.at, total));
         else move(lift.from, lift.at, droppedText(label, lift.at, total));
       } else {
         setLift({ from: index, at: index });
-        setAnnouncement(liftedText(label, index, total));
+        announce(liftedText(label, index, total));
       }
       return;
     }
@@ -472,7 +475,7 @@ export function SectionLayer({
       e.preventDefault();
       e.stopPropagation();
       setLift(null);
-      setAnnouncement(cancelledText(label, lift.from, total));
+      announce(cancelledText(label, lift.from, total));
       return;
     }
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
@@ -481,7 +484,7 @@ export function SectionLayer({
     const to = lift.at + step;
     if (to < 0 || to >= total) return;
     setLift({ ...lift, at: to });
-    setAnnouncement(`${label} ${movedText(to, total)}`);
+    announce(`${label} ${movedText(to, total)}`);
   }
 
   // Where a keyboard lift would drop: a line before or after the section it would pass.
@@ -510,25 +513,29 @@ export function SectionLayer({
     editor.view.dispatch(removeSection(editor.state, pos));
     const left = sectionsIn(editor.state.doc).length;
     setFocusAt(left === 0 ? 'add' : Math.min(ordinal, left - 1));
-    setAnnouncement(`${label} section deleted.`);
+    announce(`${label} section deleted.`);
     const toastId = `section-deleted-${typeof block._key === 'string' ? block._key : index}`;
-    openToasts.current.add(toastId);
+    if (openToast.current !== toastId) closeUndo();
+    openToast.current = toastId;
+    const forget = () => {
+      if (openToast.current === toastId) openToast.current = null;
+    };
     showToast(
       `${label} section deleted.`,
       {
         label: 'Undo',
         onClick: () => {
-          openToasts.current.delete(toastId);
+          forget();
           if (!mayEdit()) return;
           const tr = restoreDeleted(editor.state, block, index);
           if (!tr) return;
           editor.view.dispatch(tr);
           const at = positionOf(editor.state.doc, index);
           setFocusAt(sectionsIn(editor.state.doc).findIndex((s) => s.pos === at));
-          setAnnouncement(`${label} section restored.`);
+          announce(`${label} section restored.`);
         },
       },
-      { id: toastId, onClose: () => openToasts.current.delete(toastId) },
+      { id: toastId, onClose: forget },
     );
   }
 
@@ -565,7 +572,9 @@ export function SectionLayer({
                 }}
                 onHandleKey={(e) => handleKey(index, e)}
                 onHandleBlur={() => {
-                  if (lift && !moving.current) setLift(null);
+                  if (!lift || moving.current) return;
+                  setLift(null);
+                  announce(cancelledText(labelOf(lift.from), lift.from, total));
                 }}
                 onMove={(step) => move(index, index + step, `${labelOf(index)} ${movedText(index + step, total)}`)}
                 onDuplicate={() => duplicate(index, host.getPos())}
@@ -607,7 +616,7 @@ export function SectionLayer({
           if (!open) setConfirming(null);
         }}
         size="sm"
-        title={`Delete this ${confirming?.label ?? 'section'}?`}
+        title={confirming ? `Delete this ${confirming.label} section?` : 'Delete this section?'}
         description="The section and everything in it leave the page. You can undo this right after."
         // After a delete the layer moves focus itself; Keep it returns it to where it was.
         finalFocus={() => {
@@ -645,8 +654,6 @@ function positionOf(doc: ProseMirrorNode, index: number): number {
   for (let i = 0; i < Math.min(index, doc.childCount); i++) pos += doc.child(i).nodeSize;
   return pos;
 }
-
-// ---- one card -----------------------------------------------------------------------------
 
 function HeadButton({ icon: Icon, label, onClick, disabled, ...rest }: { icon: LucideIcon; label: string; onClick: () => void; disabled?: boolean; 'aria-expanded'?: boolean; 'aria-controls'?: string }) {
   return (
@@ -850,6 +857,7 @@ export function SectionCard({
                 // A draft refused earlier (its id was taken then) may be free
                 // now: what the field shows is what the section keeps.
                 if (anchor !== stored) setSetting('anchorId', anchor === '' ? undefined : anchor);
+                settingsRef.current?.closest('.sec-card')?.querySelector<HTMLElement>(`[aria-controls="${id}-settings"]`)?.focus();
                 setSettingsOpen(false);
               }}
             >
@@ -932,13 +940,7 @@ function SettingsFields({
   );
 }
 
-// ---- fields of each type ----------------------------------------------------------------
-
 type Patch = (patch: Json) => void;
-
-// Unicode White_Space, the set Go's strings.TrimSpace trims; JavaScript's own
-// trim() instead drops U+FEFF and keeps U+0085.
-const trimSpace = (text: string) => text.replace(/^[\p{White_Space}]+|[\p{White_Space}]+$/gu, '');
 
 function TextField({
   label,
@@ -983,6 +985,18 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
   const text = (key: string, label: string, opts: { long?: boolean; required?: boolean } = {}) => (
     <TextField label={label} field={key} value={block[key]} editable={editable} onChange={(v) => set({ [key]: v })} {...opts} />
   );
+  const buttonList = (
+    <ItemList
+      label="Buttons"
+      noun="button"
+      items={objects(block.buttons)}
+      max={2}
+      editable={editable}
+      onChange={(buttons) => set({ buttons })}
+      create={() => ({ text: 'Learn more', href: '/' })}
+      render={(b, update, i) => <ButtonFields field={`buttons.${i}`} value={b} editable={editable} onChange={update} />}
+    />
+  );
   switch (block._type) {
     case 'sectionHero':
       return (
@@ -990,16 +1004,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           {text('heading', 'Heading', { required: true })}
           {text('subheading', 'Subheading', { long: true })}
           <ImageField label="Image" field="image" value={block.image} editable={editable} onChange={(image) => set({ image })} />
-          <ItemList
-            label="Buttons"
-            noun="button"
-            items={objects(block.buttons)}
-            max={2}
-            editable={editable}
-            onChange={(buttons) => set({ buttons })}
-            create={() => ({ text: 'Learn more', href: '/' })}
-            render={(b, update, i) => <ButtonFields field={`buttons.${i}`} value={b} editable={editable} onChange={update} />}
-          />
+          {buttonList}
           {editable && (
             <Select
               label="Alignment"
@@ -1015,20 +1020,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
       return (
         <>
           {editable && (
-            <Select
-              label="Columns"
-              value={String(columns.length)}
-              options={[
-                { value: '2', label: '2 columns' },
-                { value: '3', label: '3 columns' },
-              ]}
-              onValueChange={(n) => {
-                const count = Number(n);
-                const next = columns.slice(0, count);
-                while (next.length < count) next.push({ blocks: [] });
-                set({ columns: next });
-              }}
-            />
+            <ColumnCount columns={columns} onChange={(next) => set({ columns: next })} />
           )}
           <div className="sec-columns" data-count={columns.length}>
             {columns.map((c, i) => (
@@ -1048,6 +1040,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
       return (
         <>
           {text('heading', 'Heading')}
+          {text('intro', 'Intro', { long: true })}
           <ItemList
             label="Cards"
             noun="card"
@@ -1063,9 +1056,21 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
                 <TextField label="Text" field={`cards.${i}.text`} long value={c.text} editable={editable} onChange={(t) => update({ ...c, text: t })} />
                 <ImageField label="Image" field={`cards.${i}.image`} value={c.image} editable={editable} onChange={(image) => update(withOptional(c, 'image', image))} />
                 <TextField label="Link" value={c.href} editable={editable} onChange={(href) => update(withOptional(c, 'href', href || undefined))} />
+                <TextField
+                  label="Link label"
+                  field={`cards.${i}.linkLabel`}
+                  value={c.linkLabel}
+                  editable={editable}
+                  max={MAX_LINK_LABEL}
+                  maxCountsTrimmed
+                  description="The words of the link. Without one, the title is the link."
+                  onChange={(linkLabel) => update(withOptional(c, 'linkLabel', linkLabel || undefined))}
+                />
+                <BadgeField field={`cards.${i}.badge`} item={c} editable={editable} onChange={update} />
               </>
             )}
           />
+          {buttonList}
         </>
       );
     case 'sectionCta': {
@@ -1090,6 +1095,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
       return (
         <>
           {text('heading', 'Heading')}
+          {text('intro', 'Intro', { long: true })}
           <ItemList
             label="Questions"
             noun="question"
@@ -1102,10 +1108,12 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             render={(item, update, i) => (
               <>
                 <TextField label="Question" field={`items.${i}.question`} required value={item.question} editable={editable} onChange={(question) => update({ ...item, question })} />
+                <BadgeField field={`items.${i}.badge`} item={item} editable={editable} onChange={update} />
                 <BlocksField label="Answer" textOnly blocks={list(item.answer)} editable={editable} onChange={(answer) => update({ ...item, answer })} />
               </>
             )}
           />
+          {buttonList}
         </>
       );
     case 'sectionQuote':
@@ -1173,6 +1181,69 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
     default:
       return null;
   }
+}
+
+function ColumnCount({ columns, onChange }: { columns: Json[]; onChange: (columns: Json[]) => void }) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      <Select
+        label="Columns"
+        value={String(columns.length)}
+        options={[
+          { value: '2', label: '2 columns' },
+          { value: '3', label: '3 columns' },
+        ]}
+        onValueChange={(n) => {
+          const count = Number(n);
+          if (sectionHasContent({ _type: 'sectionColumns', columns: columns.slice(count) })) {
+            setConfirming(true);
+            return;
+          }
+          const next = columns.slice(0, count);
+          while (next.length < count) next.push({ blocks: [] });
+          onChange(next);
+        }}
+      />
+      <Dialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        size="sm"
+        title="Remove column 3?"
+        description="The column and everything in it leave the page. You can undo this right after."
+        footer={
+          <>
+            <Button onClick={() => setConfirming(false)}>Keep it</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirming(false);
+                onChange(columns.slice(0, 2));
+              }}
+            >
+              Remove column
+            </Button>
+          </>
+        }
+        role="alertdialog"
+      />
+    </>
+  );
+}
+
+function BadgeField({ field, item, editable, onChange }: { field: string; item: Json; editable: boolean; onChange: (next: Json) => void }) {
+  return (
+    <TextField
+      label="Badge"
+      field={field}
+      value={item.badge}
+      editable={editable}
+      max={MAX_BADGE}
+      maxCountsTrimmed
+      description="A short word, such as “New” or “Coming soon”."
+      onChange={(badge) => onChange(withOptional(item, 'badge', badge || undefined))}
+    />
+  );
 }
 
 const COMPARISON_VALUES = [
@@ -1423,8 +1494,6 @@ function ImageField({ label, field, value, editable, onChange, required = false 
   );
 }
 
-// ---- blocks inside a column or an FAQ answer ---------------------------------------------
-
 function toPM(j: JSONContent): PMNode {
   return {
     type: j.type ?? 'text',
@@ -1467,6 +1536,7 @@ function BlocksField({
     },
   });
   const current = useEditorState({ editor, selector: ({ editor: e }) => (e ? (activeBlockType(e)?.id ?? '') : '') });
+  const itemKind = useEditorState({ editor, selector: ({ editor: e }) => (e ? activeItemKind(e) : null) });
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     const now = JSON.stringify(blocks);
@@ -1492,6 +1562,15 @@ function BlocksField({
             const type = TEXT_TYPES.find((t) => t.id === v);
             if (type) applyTextType(editor, type);
           }}
+        />
+      )}
+      {editable && editor && !textOnly && itemKind !== null && (
+        <Select
+          label={`${label} item kind`}
+          hideLabel
+          value={itemKind}
+          options={itemKindChoices(itemKind)}
+          onValueChange={(v) => applyItemKind(editor, v)}
         />
       )}
       <EditorContent editor={editor} />

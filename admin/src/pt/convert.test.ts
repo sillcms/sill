@@ -114,6 +114,13 @@ describe('edits', () => {
     expect(children.map((c) => c.marks)).toEqual([[], ['em'], []]);
   });
 
+  test("a list item's kind is an editable attribute that comes back in its place", () => {
+    const item = { _type: 'block', _key: 'a', listItem: 'bullet', itemKind: 'check', level: 1, children: [{ _type: 'span', _key: 's', text: 'Fast', marks: [] }] };
+    const doc = toEditor([item]);
+    expect(doc.content?.[0]?.attrs?.itemKind).toBe('check');
+    expect(JSON.stringify(fromEditor(doc))).toBe(JSON.stringify([item]));
+  });
+
   test('changing a block style keeps its key and position', () => {
     const body = bodies['decorators, nested list levels, line breaks and headings'];
     const doc = throughEditor(body);

@@ -2,8 +2,9 @@
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { ContentType, Entry, PTBlock, PTSpan } from "./cms";
 import { displayFields } from "./entry-fields";
+import { caveatWord } from "./portabletext";
 import { textSpans } from "./pt-spans";
-import { buttons, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
+import { badgeOf, buttons, cardLinkLabel, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
 // or "/\t/evil" would leave the site.
@@ -145,7 +146,8 @@ function renderListNodes(nodes: ListNode[], indent: string): string[] {
     }
     group.forEach((node, itemIndex) => {
       const marker = type === "number" ? `${itemIndex + 1}.` : "-";
-      const content = inline(node.block).split("\n");
+      const kind = node.block.itemKind === "check" ? "✓ " : node.block.itemKind === "caveat" ? `${caveatWord}: ` : "";
+      const content = `${kind}${inline(node.block)}`.split("\n");
       lines.push(`${indent}${marker} ${content[0] ?? ""}`);
       const childIndent = `${indent}${" ".repeat(marker.length + 1)}`;
       for (const line of content.slice(1)) lines.push(`${childIndent}${line}`);
@@ -170,9 +172,19 @@ function codeBlock(block: PTBlock): string {
   return `${fence}${language}\n${code.replace(/\n+$/u, "")}\n${fence}`;
 }
 
-function imageBlock(block: PTBlock): string {
+// Mirrors ValidImageSrc in api/internal/content/blocks.go. The public API makes
+// stored paths absolute, so the site's own origin is accepted before the path.
+// The path is checked as written, because parsing would resolve its "..".
+function validImageSrc(src: string, site?: string | URL): boolean {
+  const base = /^https?:\/\/[^/\\@?#\s]+/i.exec(src)?.[0] ?? "";
+  if (base && !(site && URL.canParse(base) && new URL(base).origin === new URL(site).origin)) return false;
+  const path = src.slice(base.length);
+  return path.startsWith("/media/") && !/[?#%\\]/.test(path) && !path.split("/").some((segment) => segment === "." || segment === "..");
+}
+
+function imageBlock(block: PTBlock, site?: string | URL): string {
   const url = typeof block.src === "string" ? block.src : "";
-  if (!url || safeHref(url) === "#") return "";
+  if (!validImageSrc(url, site)) return "";
   const alt = escapeText((block.alt ?? "").replace(lineBreak, " "));
   return `![${alt}](${destination(url)})`;
 }
@@ -208,16 +220,13 @@ function comparisonMarkdown(block: PTBlock): string {
   return lines.join("\n");
 }
 
-// Mirrors validImageSrc in api/internal/content/blocks.go. The public API makes
-// stored paths absolute, so the site's own origin is accepted before the path.
-function validSectionImageSrc(src: string, site?: string | URL): boolean {
-  const origin = site ? new URL(site).origin : "";
-  const path = origin && src.startsWith(`${origin}/`) ? src.slice(origin.length) : src;
-  return path.startsWith("/media/") && !/[?#%\\]/.test(path) && !path.split("/").some((segment) => segment === "." || segment === "..");
+function sectionImage(value: unknown, site?: string | URL): string {
+  return isObj(value) ? imageBlock({ ...value, _type: "image" }, site) : "";
 }
 
-function sectionImage(value: unknown, site?: string | URL): string {
-  return isObj(value) && typeof value.src === "string" && validSectionImageSrc(value.src, site) ? imageBlock({ ...value, _type: "image" }) : "";
+function badgeSuffix(item: { badge?: unknown }): string {
+  const badge = badgeOf(item);
+  return badge ? ` (${escapeInlineText(badge)})` : "";
 }
 
 // A section as plain Markdown, its parts in the order the page shows them.
@@ -239,17 +248,22 @@ function sectionMarkdown(block: PTBlock, site?: string | URL): string {
       break;
     case "sectionColumns":
       heading(block.heading);
-      for (const column of objects(block.columns)) parts.push(portableTextMarkdown(columnBlocks(column)).trimEnd());
+      for (const column of objects(block.columns)) parts.push(portableTextMarkdown(columnBlocks(column), site).trimEnd());
       break;
     case "sectionCards":
       heading(block.heading);
+      paragraph(block.intro);
       for (const card of objects(block.cards)) {
         const title = text(card.title).replace(/\s+/g, " ").trim();
         if (!title) continue;
         if (isObj(card.image) && card.image.decorative !== true) parts.push(sectionImage(card.image, site));
-        parts.push(`### ${link(title, href(card.href))}`);
+        const target = href(card.href);
+        const label = cardLinkLabel(card);
+        parts.push(`### ${link(title, label ? "" : target)}${badgeSuffix(card)}`);
         paragraph(card.text);
+        if (label) parts.push(link(label, target));
       }
+      parts.push(buttonLinks(buttons(block)));
       break;
     case "sectionCta":
       heading(block.heading);
@@ -258,10 +272,12 @@ function sectionMarkdown(block: PTBlock, site?: string | URL): string {
       break;
     case "sectionFaq":
       heading(block.heading);
+      paragraph(block.intro);
       for (const item of faqItems(block)) {
-        heading(item.question, "###");
+        parts.push(`### ${escapeInlineText(item.question.replace(/\s+/g, " "))}${badgeSuffix(item)}`);
         parts.push(portableTextMarkdown(item.answer).trimEnd());
       }
+      parts.push(buttonLinks(buttons(block)));
       break;
     case "sectionQuote": {
       const quote = text(block.quote).trim();
@@ -328,7 +344,7 @@ export function portableTextMarkdown(blocks: PTBlock[], site?: string | URL): st
     } else if (block._type === "code" || block._type === "codeBlock") {
       parts.push(codeBlock(block));
     } else if (block._type === "image") {
-      parts.push(imageBlock(block));
+      parts.push(imageBlock(block, site));
     } else if (isSection(block) && !sectionHidden(block) && !sectionEmpty(block)) {
       parts.push(sectionMarkdown(block, site));
     }

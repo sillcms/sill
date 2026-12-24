@@ -23,10 +23,10 @@ func TestMigration130KeepsExistingEntries(t *testing.T) {
 	})
 	if _, err := pool.Exec(ctx, `DROP TRIGGER media_references_entry_fields_sync ON entries;
 		DROP TRIGGER media_references_draft_fields_sync ON entry_drafts;
-		ALTER TABLE entries DROP COLUMN search, DROP COLUMN fields, DROP COLUMN fields_text, DROP COLUMN fields_admin_text, DROP COLUMN source_fields;
+		ALTER TABLE entries DROP COLUMN search, DROP COLUMN fields, DROP COLUMN fields_text, DROP COLUMN fields_admin_text, DROP COLUMN source_fields, DROP COLUMN source_type;
 		ALTER TABLE entry_drafts DROP COLUMN fields;
 		ALTER TABLE entry_revisions DROP COLUMN fields, DROP COLUMN fields_type;
-		ALTER TABLE release_entries DROP COLUMN fields, DROP COLUMN fields_type;
+		ALTER TABLE release_entries DROP COLUMN fields;
 		ALTER TABLE entries ADD COLUMN search tsvector GENERATED ALWAYS AS (
 			setweight(to_tsvector(entry_search_config(lang), title), 'A') ||
 			setweight(to_tsvector(entry_search_config(lang), entry_plain_text(body)), 'B')) STORED;
@@ -48,7 +48,7 @@ func TestMigration130KeepsExistingEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const snapshot = `SELECT jsonb_agg(to_jsonb(e) - '{fields,fields_text,fields_admin_text,source_fields}'::text[]
+	const snapshot = `SELECT jsonb_agg(to_jsonb(e) - '{fields,fields_text,fields_admin_text,source_fields,source_type}'::text[]
 			|| jsonb_build_object('draft', to_jsonb(d) - 'fields') ORDER BY e.slug)::text
 		FROM entries e JOIN entry_drafts d ON d.entry_id = e.id`
 	read := func() (out string) {

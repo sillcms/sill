@@ -41,6 +41,9 @@ type ValidationError struct {
 	Field     string
 	Path      string
 	BlockType string
+	// because is the entry of the same release whose pin is the reason, the nil
+	// id when the refusal does not depend on another pin.
+	because uuid.UUID
 }
 
 func (e ValidationError) Error() string { return e.Msg }
@@ -93,6 +96,9 @@ type Entry struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
+	// ShareImageVersion is the Cover.Version of the uploaded file seo.og_image
+	// names. Only the public reads set it; it is empty for any other address.
+	ShareImageVersion string `json:"-"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
 	// edits waiting in its working draft. Live holds the published fields the
 	// draft replaces. DraftPublishAt, DraftNeedsReview and
@@ -319,9 +325,14 @@ const EntryCols = `id, type, slug, lang, translation_group, author_id, status, t
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
+	return scanEntry(row)
+}
+
+// scanEntry reads EntryCols and then the columns selected after them into more.
+func scanEntry(row pgx.Row, more ...any) (Entry, error) {
 	var e Entry
-	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields)
+	err := row.Scan(append([]any{&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields}, more...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -375,7 +386,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 	if fb.appliesTo(lang) && slices.Contains(fb.Types, typ) {
 		fallbackLang = fb.Lang
 	}
-	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`, `+publicCover("entries.cover_media_id", "entries.lang")+`,
+	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`, `+publicCover("entries.cover_media_id", "entries.lang")+`, `+shareImageVersion+`,
 		COALESCE((SELECT json_agg(json_build_object('id', t.id, 'taxonomy', t.taxonomy, 'slug', t.slug, 'name', t.name)
 			ORDER BY t.taxonomy, t.name)
 			FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = entries.lang
@@ -386,7 +397,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields, &e.Cover, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields, &e.Cover, &e.ShareImageVersion, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -644,18 +655,24 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
+		if err := lockGroupTx(ctx, tx, group); err != nil {
+			return Entry{}, err
+		}
 		if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
-		if err := s.resolveFieldsTx(ctx, tx, &in, fieldsBase{group: group}); err != nil {
+		if err := s.resolveFieldsTx(ctx, tx, &in, fieldsBase{group: group, editor: author}); err != nil {
 			return Entry{}, err
 		}
 		text, adminText := s.fieldsText(in.Type, in.fields)
 		id, err := db.NewID()
 		if err != nil {
+			return Entry{}, err
+		}
+		if err := checkAddressFreeTx(ctx, tx, id, group, in); err != nil {
 			return Entry{}, err
 		}
 		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, created_by, fields, fields_text, fields_admin_text)
@@ -675,6 +692,14 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		}
 		if in.TranslationGroup != nil {
 			if err := recordSourceRevisionTx(ctx, tx, e.ID); err != nil {
+				return e, err
+			}
+			// A new source keeps the entries in the trash like itself.
+			result := writeResult{change: publishChange(e, e, false, author)}
+			if err := s.shareFieldsTx(ctx, tx, e, author, &result); err != nil {
+				return e, err
+			}
+			if err := s.queueTx(ctx, tx, result); err != nil {
 				return e, err
 			}
 		}
@@ -736,6 +761,11 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		}
 		if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
+		}
+		if movesTo(before, in) {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in); err != nil {
+				return Entry{}, err
+			}
 		}
 		if err := checkReassign(before, in, editor); err != nil {
 			return Entry{}, err
@@ -912,13 +942,14 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 	})
 }
 
-// Delete removes an entry. A nil user is an internal caller and skips the
-// permission check.
+// Delete removes an entry. One that is due to go live, by itself or in a
+// release, needs the right to publish it. A nil user is an internal caller and
+// skips the permission check.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
-	allowed := func(before Entry) bool {
-		return u == nil || auth.CanDeleteEntry(u, before.AuthorID, before.Status)
-	}
-	_, err := s.write(ctx, id, u, true, allowed, false, func(tx pgx.Tx) (Entry, error) {
+	_, err := s.write(ctx, id, u, true, nil, false, func(tx pgx.Tx) (Entry, error) {
+		if err := checkDeleteTx(ctx, tx, id, u); err != nil {
+			return Entry{}, err
+		}
 		return ScanEntry(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+EntryCols, id))
 	})
 	return err
@@ -933,7 +964,7 @@ func mayPublish(u *auth.User) func(before Entry) bool {
 // write runs a change in a transaction and, when the entry was or now is
 // public, records the change and queues a deploy in that same transaction.
 // allowed, when set, is checked against the locked row, because what a caller
-// read earlier can be stale; a save calls CheckSaveTx in fn. manageRedirects lets a
+// read earlier can be stale; a save or delete makes its own check in fn. manageRedirects lets a
 // move replace redirects the entry did not create. editor, nil for a change
 // without a user, is recorded on translations a source change flags.
 func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
@@ -959,19 +990,33 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 	if err != nil {
 		return Entry{}, err
 	}
+	e := result.entry
+	// Any of these can make the entry the source of its group's shared fields.
+	if !deleted && (before.Status == "trash" || before.Type != e.Type || before.Lang != e.Lang || !fieldsEqual(before.fields, e.fields)) {
+		if err := s.shareFieldsTx(ctx, tx, e, editor, &result); err != nil {
+			return Entry{}, err
+		}
+	}
+	return s.show(e), s.queueTx(ctx, tx, result)
+}
+
+// queueTx queues the deploy and the webhooks for what a write changed on the
+// public site.
+func (s *Store) queueTx(ctx context.Context, tx pgx.Tx, result writeResult) error {
 	if len(result.tags) > 0 {
 		if err := s.notify.PublicContentChangedTx(ctx, tx, result.tags, result.change); err != nil {
-			return Entry{}, fmt.Errorf("queue publish: %w", err)
+			return fmt.Errorf("queue publish: %w", err)
 		}
 	}
-	if s.events != nil {
-		for _, ev := range result.events {
-			if err := s.events.EntryEventTx(ctx, tx, ev.name, ev.entry); err != nil {
-				return Entry{}, fmt.Errorf("queue webhooks: %w", err)
-			}
+	if s.events == nil {
+		return nil
+	}
+	for _, ev := range result.events {
+		if err := s.events.EntryEventTx(ctx, tx, ev.name, ev.entry); err != nil {
+			return fmt.Errorf("queue webhooks: %w", err)
 		}
 	}
-	return s.show(result.entry), nil
+	return nil
 }
 
 type writeResult struct {
@@ -988,8 +1033,9 @@ type entryEvent struct {
 }
 
 // writeLockedResultTx runs a locked entry write and returns the public effect
-// it has, without queueing the deploy or webhook. Batching several entries in
-// one publish uses the same write rules and queues one deploy for them all.
+// it has, without queueing the deploy or webhook or sharing fields with the
+// entry's translations. Batching several entries in one publish uses the same
+// write rules and queues one deploy for them all.
 func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (writeResult, error) {
 	id := before.ID
@@ -1032,12 +1078,6 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 			return writeResult{}, fmt.Errorf("record entry redirect: %w", err)
 		}
 	}
-	var shared []Entry
-	if !deleted && !fieldsEqual(before.fields, e.fields) {
-		if shared, err = s.shareFieldsTx(ctx, tx, e, editor); err != nil {
-			return writeResult{}, err
-		}
-	}
 	var tags []string
 	if before.Status == "published" || e.Status == "published" {
 		if !deleted {
@@ -1064,20 +1104,10 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 	if err := publishEntryChangedTx(ctx, tx, emit, editor); err != nil {
 		return writeResult{}, err
 	}
-	result := writeResult{entry: e, change: publishChange(before, e, deleted, editor)}
+	result := writeResult{entry: e, tags: tags, change: publishChange(before, e, deleted, editor)}
 	if name := EntryEventFor(before, e, deleted); name != "" {
 		result.events = append(result.events, entryEvent{name: name, entry: e})
 	}
-	for _, t := range shared {
-		sharedTags, err := entryTermTagsTx(ctx, tx, t.ID)
-		if err != nil {
-			return writeResult{}, err
-		}
-		tags = append(tags, "entry:"+t.ID.String(), "group:"+t.TranslationGroup.String(), "list:"+t.Type+":"+t.Lang)
-		tags = append(tags, sharedTags...)
-		result.events = append(result.events, entryEvent{name: EventUpdated, entry: t})
-	}
-	result.tags = tags
 	return result, nil
 }
 
@@ -1206,7 +1236,7 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 	return exists, err
 }
 
-// checkReservedPathTx rejects entries whose public path is a blog index or
+// checkReservedPathTx rejects entries whose public path is a content list or
 // language home, which the site renders itself. tx must hold
 // redirects.LockAddressesTx: a page slug can collide with a language URL
 // prefix, which languages.Store checks after taking a conflicting lock.
@@ -1410,7 +1440,11 @@ func (in *Input) fill(cur Entry) {
 
 // fieldsBase is where editor's save of in starts for e's custom fields.
 func (e Entry) fieldsBase(in Input, editor *auth.User) fieldsBase {
-	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, editor: editor, restore: in.restore}
+	base := fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, live: e.fields, liveType: e.Type, editor: editor, follow: in.restore}
+	if e.Live != nil {
+		base.live, base.liveType = e.Live.fields, e.Live.typ
+	}
+	return base
 }
 
 // checkReassign refuses a change of author unless the editor may edit any

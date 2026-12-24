@@ -50,6 +50,7 @@ type publicEntry struct {
 	UpdatedAt        time.Time           `json:"updated_at"`
 	Translations     []publicTranslation `json:"translations"`
 	Terms            []terms.Summary     `json:"terms"`
+	OGImageVersion   string              `json:"og_image_version,omitempty"`
 }
 
 const publicSearchMaxQuery = 200
@@ -120,7 +121,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if lang == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
 		}
-		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
+		limit, err := publicAPILimit(c, publicapi.EntriesRoute)
 		if err != nil {
 			return err
 		}
@@ -195,7 +196,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if lang == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
 		}
-		limit, err := publicSearchLimit(publicapi.Query(c, publicapi.QueryLimit))
+		limit, err := publicAPILimit(c, publicapi.SearchRoute)
 		if err != nil {
 			return err
 		}
@@ -263,7 +264,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, lang) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
-		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
+		limit, err := publicAPILimit(c, publicapi.TermsRoute)
 		if err != nil {
 			return err
 		}
@@ -278,7 +279,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return c.JSON(fiber.Map{"data": list, "next_cursor": nextTermCursor(list, more)})
 	})
 	get(publicapi.TermEntriesRoute, func(c fiber.Ctx) error {
-		limit, err := publicAPILimit(publicapi.Query(c, publicapi.QueryLimit))
+		limit, err := publicAPILimit(c, publicapi.TermEntriesRoute)
 		if err != nil {
 			return err
 		}
@@ -387,29 +388,13 @@ func publicContentModel(d Deps) *model.Model {
 	return content.DeclaredModel()
 }
 
-func publicAPILimit(raw string) (int, error) {
-	if raw == "" {
-		return 50, nil
-	}
-	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 {
+// publicAPILimit reads the limit parameter of route.
+func publicAPILimit(c fiber.Ctx, route publicapi.Route) (int, error) {
+	limit, ok := route.Limit(publicapi.Query(c, publicapi.QueryLimit))
+	if !ok {
 		return 0, fiber.NewError(fiber.StatusUnprocessableEntity, "limit must be a positive integer")
-	}
-	if limit > 100 {
-		limit = 100
 	}
 	return limit, nil
-}
-
-func publicSearchLimit(raw string) (int, error) {
-	if raw == "" {
-		return 20, nil
-	}
-	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 {
-		return 0, fiber.NewError(fiber.StatusUnprocessableEntity, "limit must be a positive integer")
-	}
-	return min(limit, 50), nil
 }
 
 func publicAPICursor(raw string) (*content.PublishedCursor, error) {
@@ -571,6 +556,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		UpdatedAt:        entry.UpdatedAt,
 		Translations:     publicTranslations,
 		Terms:            termList,
+		OGImageVersion:   entry.ShareImageVersion,
 	}
 }
 

@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { afterAll, afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Editor } from '@tiptap/core';
 import { act, useState } from 'react';
@@ -73,6 +73,8 @@ async function mount(body: PTObject[]) {
     return (
       <BodyEditor
         initial={body}
+        language={{ code: 'en', direction: 'ltr' }}
+        defaultLanguage={{ code: 'en', direction: 'ltr' }}
         onChange={(b) => changes.push(b)}
         labelledBy="l"
         marks={[]}
@@ -251,7 +253,7 @@ test('Backspace on a selected section with content opens the confirmation instea
   });
   await settle();
   expect(keysOf(editor)).toEqual(['cards', 'text:after']);
-  expect(document.body.textContent).toContain('Delete this Cards?');
+  expect(document.body.textContent).toContain('Delete this Cards section?');
   await click(button(document.body, 'Delete section'));
   expect(keysOf(editor)).toEqual(['text:after']);
   expect(toasts.map((t) => t.id)).toContain('section-deleted-cards');
@@ -266,7 +268,7 @@ test('Backspace at the start of the paragraph after a section with content does 
   });
   await settle();
   expect(keysOf(editor)).toEqual(['cards', 'text:after']);
-  expect(document.body.textContent).toContain('Delete this Cards?');
+  expect(document.body.textContent).toContain('Delete this Cards section?');
   await click(button(document.body, 'Keep it'));
   expect(keysOf(editor)).toEqual(['cards', 'text:after']);
 });
@@ -293,7 +295,7 @@ test('a pending delete confirmation deletes the section it asked about after the
     editor.view.someProp('handleKeyDown', (f) => f(editor.view, new KeyboardEvent('keydown', { key: 'Backspace' })));
   });
   await settle();
-  expect(document.body.textContent).toContain('Delete this Cards?');
+  expect(document.body.textContent).toContain('Delete this Cards section?');
   // Another change reorders the page while the dialog is open: the CTA now sits where Cards was.
   await act(async () => {
     const tr = moveSection(editor.state, 0, 1);
@@ -313,7 +315,7 @@ test('a pending delete confirmation deletes nothing once its section left the do
     editor.view.someProp('handleKeyDown', (f) => f(editor.view, new KeyboardEvent('keydown', { key: 'Backspace' })));
   });
   await settle();
-  expect(document.body.textContent).toContain('Delete this Cards?');
+  expect(document.body.textContent).toContain('Delete this Cards section?');
   await act(async () => {
     editor.view.dispatch(removeSection(editor.state, 0));
   });
@@ -366,6 +368,7 @@ test('the toast Undo gives the restored section a free anchor id when a new sect
     if (s) anchors.push(s.anchorId);
   });
   expect(anchors.sort()).toEqual(['cta', 'cta-2']);
+  expect(keysOf(editor)).toEqual(['cta', 'text:after', 'new']);
 });
 
 // ---- 9: losing edit rights ------------------------------------------------------------------
@@ -375,7 +378,7 @@ test('losing edit rights closes an open delete confirmation and disarms the toas
   await click(button(host, 'Delete Call to action'));
   expect(keysOf(editor)).toEqual(['cards', 'text:after']);
   await click(button(host, 'Delete Cards'));
-  expect(document.body.textContent).toContain('Delete this Cards?');
+  expect(document.body.textContent).toContain('Delete this Cards section?');
   await setEditable(false);
   expect(byLabel(document.body, 'Delete section') === null).toBe(true);
   await toastUndo('section-deleted-cta');
@@ -468,6 +471,33 @@ test('Remove photo takes the photo off the stored quote', async () => {
   expect(host.textContent).toContain('No image.');
 });
 
+const fieldInput = (host: HTMLElement, path: string) => {
+  const input = host.querySelector(`[data-field="${path}"]`);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no input ${path}`);
+  return input;
+};
+
+test('a cards section edits its intro, buttons, link labels and badges', async () => {
+  const { host, sent } = await mountCard(section('sectionCards', 'c', { intro: 'Pick one.', cards: [{ title: 'A', href: '/a/' }, { title: 'B' }] }));
+  expect(host.querySelector<HTMLTextAreaElement>('[data-field="intro"]')?.value).toBe('Pick one.');
+  await type(fieldInput(host, 'cards.0.linkLabel'), 'See A');
+  await type(fieldInput(host, 'cards.1.badge'), 'New');
+  await click(button(host, 'Add button'));
+  expect(sent.at(-1)).toMatchObject({ cards: [{ title: 'A', href: '/a/', linkLabel: 'See A' }, { title: 'B', badge: 'New' }], buttons: [{ text: 'Learn more', href: '/' }] });
+  await type(fieldInput(host, 'cards.1.badge'), '');
+  expect(sent.at(-1)?.cards).toEqual([{ title: 'A', href: '/a/', linkLabel: 'See A' }, { title: 'B' }]);
+  await type(fieldInput(host, 'cards.1.badge'), 'x'.repeat(31));
+  expect(host.textContent).toContain('Badge must be at most 30 characters.');
+});
+
+test('an FAQ section edits its intro, buttons and badges', async () => {
+  const { host, sent } = await mountCard(section('sectionFaq', 'f'));
+  expect(host.querySelector('[data-field="intro"]')).not.toBeNull();
+  await type(fieldInput(host, 'items.0.badge'), 'Default');
+  await click(button(host, 'Add button'));
+  expect(sent.at(-1)).toMatchObject({ items: [{ badge: 'Default' }], buttons: [{ text: 'Learn more', href: '/' }] });
+});
+
 async function choose(host: HTMLElement, label: string, option: string) {
   const field = [...host.querySelectorAll('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === label);
   const trigger = field?.querySelector('button');
@@ -516,6 +546,54 @@ test('the CTA appearance and theme style selectors each keep the other setting',
   expect(last?.settings).toEqual({ anchorId: 'cta-c' });
 });
 
+test('leaving a lifted handle cancels the move and says so', async () => {
+  const { host, editor } = await mount(page());
+  const handle = handles(host)[0];
+  if (!handle) throw new Error('no handle');
+  handle.focus();
+  await press(handle, ' ');
+  await press(handle, 'ArrowDown');
+  await act(async () => button(host, 'Duplicate Hero').focus());
+  expect(host.querySelector('[aria-live]')?.textContent).toBe('Move cancelled. Hero is back at position 1 of 3.');
+  expect(keysOf(editor)).toEqual(['hero', 'text:between', 'cards', 'cta']);
+});
+
+test('the same message twice in a row changes the live region, so it is read again', async () => {
+  const { host } = await mount([section('sectionCta', 'a'), section('sectionCta', 'b'), para('after')]);
+  await click(button(host, 'Delete Call to action'));
+  const first = host.querySelector('[aria-live]')?.textContent;
+  await click(button(host, 'Delete Call to action'));
+  const second = host.querySelector('[aria-live]')?.textContent;
+  expect(first).toBe('Call to action section deleted.');
+  expect(second).not.toBe(first);
+  expect(second?.trim()).toBe(first);
+});
+
+test('a second delete closes the first one’s Undo toast and keeps its own', async () => {
+  const { host, editor } = await mount([section('sectionCta', 'a'), section('sectionCta', 'b'), para('after')]);
+  await click(button(host, 'Delete Call to action'));
+  await click(button(host, 'Delete Call to action'));
+  expect(closed).toEqual(['section-deleted-a']);
+  await toastUndo('section-deleted-b');
+  expect(keysOf(editor)).toEqual(['b', 'text:after']);
+});
+
+test('going from three columns to two asks first when the third has content', async () => {
+  const column = (text: string) => ({ blocks: text ? [para(text)] : [] });
+  const { host, sent } = await mountCard(section('sectionColumns', 'c', { columns: [column('one'), column('two'), column('three')] }));
+  await choose(host, 'Columns', '2 columns');
+  expect(sent).toEqual([]);
+  expect(document.body.textContent).toContain('Remove column 3?');
+  await click(button(document.body, 'Keep it'));
+  expect(sent).toEqual([]);
+  await choose(host, 'Columns', '2 columns');
+  await click(button(document.body, 'Remove column'));
+  expect(sent.at(-1)?.columns).toEqual([column('one'), column('two')]);
+  await choose(host, 'Columns', '3 columns');
+  await choose(host, 'Columns', '2 columns');
+  expect(sent.at(-1)?.columns).toEqual([column('one'), column('two')]);
+});
+
 const anchorInput = (host: HTMLElement) => {
   const label = [...host.querySelectorAll('.sec-settings label')].find((l) => l.textContent === 'Anchor id');
   const id = label?.getAttribute('for');
@@ -549,6 +627,7 @@ test('Done keeps the settings open while the anchor field shows an error', async
   await type(anchorInput(host), 'free');
   await click(button(host, 'Done'));
   expect(host.querySelector('.sec-settings') === null).toBe(true);
+  expect(document.activeElement === button(host, 'Call to action settings')).toBe(true);
 });
 
 test('Done stores an anchor draft that was taken when typed and is free by then', async () => {
@@ -577,8 +656,13 @@ test('loading a document of keyless sections changes nothing: no change, not dir
     const { _key, ...rest } = section('sectionCta', 'x');
     return { ...rest, heading };
   };
-  const { host, editor, changes } = await mount([keyless('One'), para('between'), keyless('Two')]);
+  const emit = spyOn(Editor.prototype, 'emit');
+  cleanups.push(async () => emit.mockRestore());
+  const { editor, changes } = await mount([keyless('One'), para('between'), keyless('Two')]);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  const transactions = emit.mock.calls.flatMap(([, props]) => (props && 'transaction' in props ? [props.transaction] : []));
+  expect(transactions.length).toBeGreaterThan(0);
+  expect(transactions.filter((tr) => tr.docChanged)).toHaveLength(0);
   expect(changes.length).toBe(0);
   expect(editor.can().undo()).toBe(false);
   const keys: unknown[] = [];
@@ -597,7 +681,6 @@ test('loading a document of keyless sections changes nothing: no change, not dir
   const saved = changes[changes.length - 1] ?? [];
   const savedKeys = saved.filter((b) => b._type === 'sectionCta').map((b) => b._key);
   expect(savedKeys).toEqual(keys);
-  void host;
 });
 
 test('Add section lists Comparison table; a column and a row go in, and the saved body keeps one cell per column', async () => {
@@ -619,13 +702,38 @@ test('Add section lists Comparison table; a column and a row go in, and the save
   for (const row of rows) expect(row.cells).toHaveLength(3);
 });
 
+test('moving a comparison column in the editor moves its cells in every row', async () => {
+  const cell = (text: string) => ({ value: 'text', text });
+  const table = section('sectionComparison', 'c', {
+    columns: [{ heading: 'A' }, { heading: 'B', highlighted: true }, { heading: 'C' }],
+    rows: [
+      { label: 'One', cells: [cell('a1'), cell('b1'), cell('c1')] },
+      { label: 'Two', cells: [cell('a2'), cell('b2'), cell('c2')] },
+    ],
+  });
+  const { host, changes } = await mount([table]);
+  await click(button(host, 'Move column 1 down'));
+  expect(changes.at(-1)?.[0]).toMatchObject({
+    columns: [{ heading: 'B', highlighted: true }, { heading: 'A' }, { heading: 'C' }],
+    rows: [{ cells: [cell('b1'), cell('a1'), cell('c1')] }, { cells: [cell('b2'), cell('a2'), cell('c2')] }],
+  });
+});
+
 test('a reader without edit rights sees the comparison content and no edit controls', async () => {
   const table = section('sectionComparison', 'c', {
     heading: 'Sill vs others',
     rows: [{ label: 'Free to use', cells: [{ value: 'yes' }, { value: 'text', text: 'Paid plans' }] }],
   });
-  const { host, setEditable } = await mount([table]);
+  const { host, changes, setEditable } = await mount([table]);
   await setEditable(false);
+  const controls = [...host.querySelectorAll<HTMLElement>('.sec-cell .ui-field button, .sec-card [role="switch"]')];
+  expect(controls).toHaveLength(4);
+  for (const control of controls) {
+    expect(control.hasAttribute('disabled') || control.getAttribute('aria-disabled') === 'true').toBe(true);
+    await click(control);
+  }
+  expect(document.querySelector('[role="listbox"][data-open], [role="option"]')).toBeNull();
+  expect(changes).toHaveLength(0);
   const values = [...host.querySelectorAll<HTMLInputElement>('.sec-card input')].map((i) => i.value);
   expect(values).toEqual(expect.arrayContaining(['Sill vs others', 'Us', 'Them', 'Free to use', 'Paid plans']));
   expect([...host.querySelectorAll<HTMLInputElement>('.sec-card input')].every((i) => i.readOnly || i.disabled)).toBe(true);

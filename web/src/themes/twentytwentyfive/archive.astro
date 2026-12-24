@@ -51,7 +51,7 @@ const items = await Promise.all(posts.map(async (post) => {
     title: post.title,
     text: excerpt(post),
     date: post.published_at ? { iso: post.published_at, label: dateFormat.format(new Date(post.published_at)) } : undefined,
-    image: image ? { src: image, alt: post.cover?.alt ?? "", original: knownBox(post.cover), cover: post.cover ?? undefined } : undefined,
+    image: image ? { src: image, alt: post.cover?.alt ?? "", original: knownBox(post.cover), cover: post.cover ?? undefined, version: post.cover ? post.cover.version : post.og_image_version } : undefined,
   };
 }));
 ---
@@ -68,7 +68,7 @@ const items = await Promise.all(posts.map(async (post) => {
         <li class="tt5-post" lang={item.lang}>
           {item.image && (
             <a class="tt5-content tt5-post-image" href={item.href} tabindex="-1" aria-hidden="true">
-              <CmsImage class="tt5-post-image-img" src={item.image.src} alt="" display={{ width: 645, height: 430 }} original={item.image.original} placeholder={item.image.cover} focal={item.image.cover} version={item.image.cover?.version} />
+              <CmsImage class="tt5-post-image-img" src={item.image.src} alt="" display={{ width: 645, height: 430 }} original={item.image.original} placeholder={item.image.cover} focal={item.image.cover} version={item.image.version} />
             </a>
           )}
           <h2 class="tt5-content tt5-post-title"><a href={item.href}>{item.title}</a></h2>

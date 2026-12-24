@@ -49,7 +49,7 @@ export function EntryViewsMenu({
   const save = useMutation({
     mutationFn: async ({ name, shared: share }: { name: string; shared: boolean }) => {
       if (dialog === 'rename' && active) {
-        await updateEntryView(active.id, { name, config: active.config });
+        await updateEntryView(active.id, { name });
         return undefined;
       }
       return createEntryView({ name, shared: share, config: current });
@@ -108,7 +108,7 @@ export function EntryViewsMenu({
         <MenuItem onClick={() => onOpen(undefined)}>All entries</MenuItem>
         {mine.length > 0 && <MenuGroup label="My views">{mine.map(row)}</MenuGroup>}
         {shared.length > 0 && <MenuGroup label="Shared views">{shared.map(row)}</MenuGroup>}
-        <MenuSeparator />
+        {(canSave || active?.can_edit) && <MenuSeparator />}
         {canSave && <MenuItem onClick={() => setDialog('save')}>Save view…</MenuItem>}
         {active && (
           <>
@@ -131,7 +131,6 @@ export function EntryViewsMenu({
       </Menu>
       {(dialog === 'save' || dialog === 'rename') && (
         <NameDialog
-          // A fresh form each time the dialog opens.
           key={dialog}
           rename={dialog === 'rename'}
           initial={dialog === 'rename' ? (active?.name ?? '') : ''}

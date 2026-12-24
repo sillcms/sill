@@ -1,5 +1,6 @@
 ---
 import type { ContentModel, Language, SearchResult, SiteSettings } from "../lib/cms";
+import { searchFormTool, searchQueryParam } from "../lib/agent-forms";
 import { entryPath, searchPath } from "../lib/paths";
 import "./search-results.css";
 
@@ -20,10 +21,10 @@ const hits = result?.ok ? result.hits : [];
     <p class="eyebrow">Search</p>
     <h1>Search</h1>
   </header>
-  <form class="search-form" method="get" action={searchPath(lang, langs)} role="search">
+  <form class="search-form" method="get" action={searchPath(lang, langs)} role="search" {...searchFormTool}>
     <label class="search-field">
       <span>Search terms</span>
-      <input type="search" name="q" value={query} autocomplete="off" />
+      <input type="search" name="q" value={query} autocomplete="off" {...searchQueryParam} />
     </label>
     <button type="submit">Search</button>
   </form>

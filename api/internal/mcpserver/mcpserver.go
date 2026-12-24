@@ -35,6 +35,9 @@ type Deps struct {
 	Search content.Searcher
 	// MaxBodyBytes matches the admin API's body limit, so a request it accepts is accepted here too.
 	MaxBodyBytes int64
+	// Writes counts the calls of each user, by id, to tools that write. Nil sets
+	// no limit.
+	Writes *cmsauth.RateLimiter
 }
 
 // NewHandler returns the authenticated Streamable HTTP handler mounted at /mcp.

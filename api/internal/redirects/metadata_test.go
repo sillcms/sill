@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/testdb"
 )
@@ -260,6 +261,62 @@ func TestStoreTestReportsWinnerEntryAndLoop(t *testing.T) {
 	}
 	if _, err := store.Test(ctx, TestInput{Path: "/", Rule: &Input{SourcePath: "/a/", Target: "nope", Status: 301}}); !errors.As(err, &v) || v.Field != "rule.target" {
 		t.Fatalf("bad rule error = %v, want ValidationError on rule.target", err)
+	}
+}
+
+func TestStoreTestSaysWhetherAnImportedRuleApplies(t *testing.T) {
+	pool := testPool(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	slug := "imported-" + token()
+	path, target := "/"+slug+"/", "/moved-"+token()+"/"
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		_, _, err := store.CreateExactTx(ctx, tx, Input{SourcePath: path, Target: target, Status: 301})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("create imported redirect: %v", err)
+	}
+	from := "/from-" + token() + "/"
+	if _, err := store.Create(ctx, Input{SourcePath: from, Target: path, Status: 301}, nil); err != nil {
+		t.Fatalf("create redirect: %v", err)
+	}
+
+	check := func(state, start string, hops int, destination string) TestResult {
+		t.Helper()
+		res, err := store.Test(ctx, TestInput{Path: start})
+		if err != nil {
+			t.Fatalf("%s: test %s: %v", state, start, err)
+		}
+		if len(res.Chain) != hops || res.Destination != destination || res.Loop {
+			t.Errorf("%s: test %s = %d hops to %q, want %d to %q", state, start, len(res.Chain), res.Destination, hops, destination)
+		}
+		return res
+	}
+	res := check("no page", path, 1, target)
+	if res.Rule == nil || !res.Rule.OnlyWhenMissing || res.SourceEntry != nil {
+		t.Errorf("no page: rule %+v, source entry %+v; want the imported rule and no entry", res.Rule, res.SourceEntry)
+	}
+
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title)
+		VALUES ($1, 'page', $2, 'en', $1, 'draft', 'Here')`, uuid.New(), slug); err != nil {
+		t.Fatal(err)
+	}
+	res = check("draft page", path, 1, target)
+	if res.SourceEntry == nil || res.SourceEntry.Published {
+		t.Errorf("draft page: source entry = %+v, want the draft", res.SourceEntry)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE entries SET status = 'published', published_at = now() WHERE slug = $1`, slug); err != nil {
+		t.Fatal(err)
+	}
+	res = check("published page", path, 0, path)
+	if res.Rule == nil || res.Target != target || res.SourceEntry == nil || !res.SourceEntry.Published {
+		t.Errorf("published page: rule %+v, source entry %+v; want both", res.Rule, res.SourceEntry)
+	}
+	// A definite rule still fires, and ends on the page the imported rule yields to.
+	if res = check("published page", from, 1, path); res.SourceEntry != nil {
+		t.Errorf("definite rule: source entry = %+v, want none", res.SourceEntry)
 	}
 }
 

@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { changedFields, clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff, draftKey, planRestore, pruneDrafts, readDrafts, removeDraft, saveDraft as saveCopy } from './draft-store';
+import { changedFields, clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff, draftKey, planRestore, pruneDrafts, pruneExpiredDrafts, readDrafts, removeDraft, saveDraft as saveCopy } from './draft-store';
 import { BlockedStorage, FullStorage } from '../storage-fakes';
 import type { Profile } from '../api';
 import type { EntryFormValues } from './form';
@@ -42,6 +42,17 @@ test('a draft older than a day is dropped', () => {
   expect(readDraft(s, 'u1', 'e1', now + DRAFT_TTL_MS + 1)).toBeNull();
   pruneDrafts(s, u1, now + DRAFT_TTL_MS + 1);
   expect(s.length).toBe(0);
+});
+
+test('the sign-in page cleanup drops expired drafts for every user and keeps the rest', () => {
+  const s = storage();
+  saveDraft(s, 'u1', 'e1', kept(), now);
+  saveDraft(s, 'u2', 'e1', kept(), now, 'p2-1');
+  saveDraft(s, 'u2', 'e2', kept(), now - DRAFT_TTL_MS - 1, 'p2-1');
+  pruneExpiredDrafts(s, now);
+  expect(readDraft(s, 'u1', 'e1', now)).not.toBeNull();
+  expect(readDraft(s, 'u2', 'e1', now)).not.toBeNull();
+  expect(s.getItem(draftKey('u2', 'e2', 'p2-1'))).toBeNull();
 });
 
 test("signing in drops other users' drafts and expired ones, and keeps the rest", () => {

@@ -87,12 +87,52 @@ func TestPreferencesAPI(t *testing.T) {
 		if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/me/preferences", contributor, body); status != fiber.StatusUnprocessableEntity {
 			t.Errorf("%s: put = %d %s, want 422", name, status, raw)
 		}
+		if status, raw := apiRequest(t, app, http.MethodPatch, "/api/v1/admin/me/preferences", contributor, body); status != fiber.StatusUnprocessableEntity {
+			t.Errorf("%s: patch = %d %s, want 422", name, status, raw)
+		}
 	}
 	if got := get(contributor); !reflect.DeepEqual(got, replaced) {
-		t.Fatalf("preferences after rejected puts = %+v, want %+v", got, replaced)
+		t.Fatalf("preferences after rejected writes = %+v, want %+v", got, replaced)
 	}
 
 	if status, _ := apiRequest(t, app, http.MethodGet, "/api/v1/admin/me/preferences", "", nil); status != fiber.StatusUnauthorized {
 		t.Fatalf("anonymous get = %d, want 401", status)
+	}
+}
+
+// Each client read the preferences before the other wrote, as two tabs do.
+func TestPreferencesPatchKeepsAnotherClientsChange(t *testing.T) {
+	app, pool := testApp(t)
+	store := auth.NewStore(pool)
+	u, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Prefs", auth.RoleAuthor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := store.CreateToken(t.Context(), u.ID, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/admin/me/preferences"
+	want := auth.Preferences{HomeSections: []auth.HomeSection{}}
+	for _, step := range []struct {
+		body  map[string]any
+		apply func()
+	}{
+		{map[string]any{"editor_focus_mode": true}, func() { want.EditorFocusMode = true }},
+		{map[string]any{"admin_locale": "he"}, func() { want.AdminLocale = "he" }},
+		{map[string]any{"home_sections": []map[string]any{{"id": "drafts", "visible": false}}},
+			func() { want.HomeSections = []auth.HomeSection{{ID: "drafts", Visible: false}} }},
+		{map[string]any{"editor_focus_mode": false}, func() { want.EditorFocusMode = false }},
+		{map[string]any{"home_sections": []any{}}, func() { want.HomeSections = []auth.HomeSection{} }},
+		{map[string]any{}, func() {}},
+	} {
+		step.apply()
+		status, raw := apiRequest(t, app, http.MethodPatch, path, tok, step.body)
+		if got := decodeData[auth.Preferences](t, raw); status != fiber.StatusOK || !reflect.DeepEqual(got, want) {
+			t.Fatalf("patch %v = %d %s, want %+v", step.body, status, raw, want)
+		}
+		if _, raw := apiRequest(t, app, http.MethodGet, path, tok, nil); !reflect.DeepEqual(decodeData[auth.Preferences](t, raw), want) {
+			t.Fatalf("stored after patch %v = %s, want %+v", step.body, raw, want)
+		}
 	}
 }

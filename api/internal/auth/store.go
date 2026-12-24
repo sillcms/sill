@@ -32,6 +32,11 @@ type User struct {
 	// Agent names the API token or OAuth app a request authenticated with; it
 	// is empty for a person signed in to the admin.
 	Agent string `json:"-"`
+	// APITokenID is the personal API token the request authenticated with, and
+	// OAuthFamilyID the OAuth grant's token family. Both are nil in a browser
+	// session.
+	APITokenID    *uuid.UUID `json:"-"`
+	OAuthFamilyID *uuid.UUID `json:"-"`
 }
 
 type Token struct {
@@ -225,7 +230,7 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 // wait for each other, so two of them cannot both see a second admin. Call it
 // before locking the user, so that all of them take the rows in id order.
 func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) error {
-	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR NO KEY UPDATE`)
 	if err != nil {
 		return err
 	}
@@ -339,6 +344,8 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	u.ReadOnly = tok.Access != AccessReadWrite
 	u.Agent = tokenAgent(tok)
 	u.Scopes = StoredScopes(tok.Scopes)
+	tokenID := tok.ID
+	u.APITokenID = &tokenID
 	return &u, &tok, nil
 }
 

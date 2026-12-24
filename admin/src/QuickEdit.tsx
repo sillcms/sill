@@ -8,12 +8,12 @@ import { ApiError, errorText, type Profile } from './api';
 import { can } from './capabilities';
 import { canPickTags, entryStage } from './editor/view';
 import { type Entry, entryKeys, entryQuery } from './entries';
-import { saveEntry, StaleVersionError } from './entry-save';
+import { saveEntry, StaleVersionError, typistOf } from './entry-save';
 import { applyServerErrors } from './form-errors';
 import { shellKeys, siteQuery } from './nav';
-import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEditValues, quickEditValues, sameIds } from './quick-edit';
+import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEditValues, quickEditValues } from './quick-edit';
 import { showToast } from './toast';
-import { createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, replaceEntryTerms, type Term, termKeys } from './terms';
+import { changeEntryTerms, createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, type Term, termKeys, withChanges } from './terms';
 import { translationKeys } from './translations';
 import { peopleQuery, type Person } from './users';
 import { Avatar } from './ui/Avatar';
@@ -21,6 +21,16 @@ import { Button, IconButton } from './ui/Button';
 import { Combobox } from './ui/Combobox';
 import { Field, FormAlert, Input, Textarea } from './ui/Field';
 import { Dialog, DialogClose, Popover } from './ui/Overlay';
+
+// The entry and its tags are two writes, and the second can fail on its own.
+class TagsNotSavedError extends Error {
+  readonly version: number | undefined;
+
+  constructor(version: number | undefined, cause: unknown) {
+    super(`The entry was saved, but its tags were not. ${errorText(cause)}`);
+    this.version = version;
+  }
+}
 
 export function QuickEditDrawer({
   entry,
@@ -182,18 +192,43 @@ function QuickEditForm({
     () => (terms ?? entry.tags ?? []).filter((t) => t.taxonomy === 'tag').map((t) => t.id),
     [entry.tags, terms],
   );
-  const [tagIds, setTagIds] = useState<string[] | undefined>();
-  const chosenTagIds = tagIds ?? loadedTagIds;
+  // The tags switched on (true) or off (false) here. Only these are saved, so a
+  // tag someone else adds meanwhile stays.
+  const [tagChanges, setTagChanges] = useState<ReadonlyMap<string, boolean>>(new Map());
+  // Tags whose save got no answer: the loaded tags may be behind the stored
+  // ones, so setting one back to its loaded state still has to be saved.
+  const [unansweredTags, setUnansweredTags] = useState<ReadonlySet<string>>(new Set());
+  const chosenTagIds = withChanges(loadedTagIds, tagChanges);
+  function chooseTags(ids: readonly string[]) {
+    const next = new Map(tagChanges);
+    for (const id of new Set([...chosenTagIds, ...ids])) {
+      const on = ids.includes(id);
+      if (on === chosenTagIds.includes(id)) continue;
+      if (on === loadedTagIds.includes(id) && !unansweredTags.has(id)) next.delete(id);
+      else next.set(id, on);
+    }
+    setTagChanges(next);
+  }
   const [createdTags, setCreatedTags] = useState<Pick<Term, 'id' | 'taxonomy' | 'name'>[]>([]);
   // The detail query refetches after a failed save while these inputs keep
   // their text, so saves send the version the form opened with: a stale form
-  // keeps answering 409 instead of overwriting the newer entry.
-  const [openedVersion] = useState(entry.version);
+  // keeps answering 409 instead of overwriting the newer entry. Only this
+  // form's own save moves it.
+  const [baseVersion, setBaseVersion] = useState<number | undefined>(entry.version);
+  const [typist] = useState(() => profile && typistOf(profile));
 
   const save = useMutation({
     mutationFn: async (values: QuickEditValues) => {
-      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: openedVersion, autosave: false });
-      if (!sameIds(chosenTagIds, loadedTagIds)) await replaceEntryTerms(entry.id, 'tag', chosenTagIds);
+      const saved = await saveEntry(entry.id, quickEditInput(entry, values), { version: baseVersion, autosave: false, typist });
+      if (tagChanges.size > 0) {
+        try {
+          await changeEntryTerms(entry.id, tagChanges, undefined, typist, () =>
+            setUnansweredTags((ids) => new Set([...ids, ...tagChanges.keys()])),
+          );
+        } catch (err) {
+          throw new TagsNotSavedError(saved.version, err);
+        }
+      }
       return saved;
     },
     onSuccess: (saved) => {
@@ -207,7 +242,10 @@ function QuickEditForm({
     },
     meta: { errorToast: false },
     onError: (err) => {
-      if (err instanceof StaleVersionError) {
+      if (err instanceof TagsNotSavedError) {
+        setBaseVersion(err.version);
+        setError('root.server', { message: err.message });
+      } else if (err instanceof StaleVersionError) {
         setError('root.server', { message: `${err.message} Reload the entry and try again.` });
       } else if (err instanceof ApiError) {
         applyServerErrors(err, setError, ['title', 'slug', 'excerpt', 'author_id']);
@@ -219,8 +257,8 @@ function QuickEditForm({
     },
   });
   useEffect(() => {
-    onDirty(isDirty || tagIds !== undefined);
-  }, [isDirty, onDirty, tagIds]);
+    onDirty(isDirty || tagChanges.size > 0);
+  }, [isDirty, onDirty, tagChanges]);
   useEffect(() => {
     onBusy(save.isPending);
   }, [onBusy, save.isPending]);
@@ -229,7 +267,7 @@ function QuickEditForm({
     mutationFn: (name: string) => createTerm(newTermInput('tag', entry.lang, name)),
     onSuccess: (term) => {
       setCreatedTags((all) => [...all, term]);
-      setTagIds((ids) => [...(ids ?? loadedTagIds), term.id]);
+      setTagChanges((changes) => new Map(changes).set(term.id, true));
       void queryClient.invalidateQueries({ queryKey: termKeys.lists() });
     },
     meta: { errorToast: false },
@@ -273,7 +311,7 @@ function QuickEditForm({
           items={[...(allTags.data ?? terms ?? entry.tags ?? []), ...createdTags]}
           value={chosenTagIds}
           disabled={save.isPending}
-          onChange={(ids) => setTagIds(ids)}
+          onChange={chooseTags}
           onCreate={(name) => createTag.mutate(name)}
         />
         {(termsError || allTags.isError) && (

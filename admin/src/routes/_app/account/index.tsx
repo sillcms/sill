@@ -105,7 +105,7 @@ function AccountPage() {
           <p className="ui-help">Your initials appear when no photo is set.</p>
         </section>
         <section className="account-section"><h2>Appearance</h2><p className="ui-help">Applied immediately and saved to your account.</p><Segmented label="Profile appearance" value={profile.theme} disabled={theme.isPending || isSubmitting} options={[{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }, { value: 'system', label: 'System' }]} onValueChange={(value) => { if (value === 'light' || value === 'dark' || value === 'system') theme.mutate(value); }} /></section>
-        <section className="account-section"><h2>Account</h2><div className="account-links"><Link to="/account/sign-in">Sign-in and passkeys</Link><Link to="/account/sessions">Sessions</Link><Link to="/account/login-history">Login history</Link><Link to="/tokens">Manage your API tokens</Link></div></section>
+        <section className="account-section"><h2>Account</h2><div className="account-links"><Link to="/account/sign-in">Password and sign-in</Link><Link to="/account/security">Two-step and passkeys</Link><Link to="/account/sessions">Sessions</Link><Link to="/account/login-history">Login history</Link><Link to="/tokens">Manage your API tokens</Link></div></section>
         <DeleteAccountSection />
       </aside>
     </div>
@@ -178,8 +178,11 @@ function ChangeEmailDialog({ onClose }: { onClose: () => void }) {
   const [newEmail, setNewEmail] = useState('');
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  // The password travels as a variable, which gcTime 0 and reset() keep out of
+  // the mutation cache; in a closure it would stay with the mutation's options.
   const request = useMutation({
-    mutationFn: () => requestEmailChange(newEmail.trim(), password),
+    mutationFn: (values: { email: string; password: string }) => requestEmailChange(values.email, values.password),
+    gcTime: 0,
     onSuccess: (change) => {
       queryClient.setQueryData(securityKeys.emailChange, change);
       onClose();
@@ -192,6 +195,9 @@ function ChangeEmailDialog({ onClose }: { onClose: () => void }) {
           ? 'That password is not right.'
           : 'Could not request the email change.');
     },
+    onSettled: () => {
+      request.reset();
+    },
     meta: { errorToast: false },
   });
   const invalid = !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(newEmail.trim());
@@ -203,7 +209,7 @@ function ChangeEmailDialog({ onClose }: { onClose: () => void }) {
       description="We email a confirmation link to the new address. Your sign-in email changes once you open it."
       footer={<>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={request.isPending || invalid || !password} onClick={() => request.mutate()}>
+        <Button variant="primary" disabled={request.isPending || invalid || !password} onClick={() => request.mutate({ email: newEmail.trim(), password })}>
           Send confirmation
         </Button>
       </>}

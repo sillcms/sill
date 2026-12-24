@@ -188,3 +188,29 @@ func TestPublicContentModelDropsAdminOnlyFields(t *testing.T) {
 		t.Fatalf("content model revalidation = %d %s, want an empty 304", status, raw)
 	}
 }
+
+// A share link opens without an account, so it shows a draft or a release pin
+// as visitors will see it.
+func TestShareLinksHideAdminOnlyFields(t *testing.T) {
+	app, _ := newApp(t, withEvents(t))
+	post := func(path, token, body string) []byte {
+		t.Helper()
+		status, raw := request(t, app, http.MethodPost, path, token, body)
+		if status != http.StatusOK && status != http.StatusCreated {
+			t.Fatalf("POST %s = %d %s", path, status, raw)
+		}
+		return raw
+	}
+	event := createEventForPublicAPI(t, app, "shared-draft", `{"venue":"Town Hall","cost_center":"secret-88"}`)
+	const admin = "/api/v1/admin"
+	release := admin + "/releases/" + tokenData[struct{ ID string }](t, post(admin+"/releases", adminToken, `{"name":"Preview"}`)).ID
+	post(release+"/entries", adminToken, `{"entry_id":"`+event.ID.String()+`"}`)
+
+	for _, path := range []string{admin + "/entries/" + event.ID.String() + "/preview-links", release + "/preview"} {
+		link := tokenData[struct{ Token string }](t, post(path, adminToken, `{}`))
+		opened := string(post("/api/public/v1/preview", "", `{"token":"`+link.Token+`"}`))
+		if !strings.Contains(opened, `"venue":"Town Hall"`) || strings.Contains(opened, "cost_center") || strings.Contains(opened, "secret-88") {
+			t.Errorf("link from %s shows %s, want the venue and no admin-only field", path, opened)
+		}
+	}
+}

@@ -56,7 +56,3 @@ export function canQuickEdit(
   if (can(profile, 'entries:edit_any')) return true;
   return entry.author?.id === profile.id && mayEditOwn(profile, entry.status);
 }
-
-export function sameIds(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
-}

@@ -52,7 +52,7 @@ func TestOpenSetsSessionTimeouts(t *testing.T) {
 func TestLockSessionOutwaitsTheLockTimeout(t *testing.T) {
 	const key int64 = 298298298
 	pool := open(t, withParam(t, testdb.Open(t).Config().ConnString(), "lock_timeout", "100"))
-	release, err := db.LockSession(t.Context(), pool, key)
+	first, err := db.LockSession(t.Context(), pool, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,18 +60,18 @@ func TestLockSessionOutwaitsTheLockTimeout(t *testing.T) {
 	go func() {
 		second, err := db.LockSession(t.Context(), pool, key)
 		if err == nil {
-			second()
+			db.CloseSession(second)
 		}
 		done <- err
 	}()
 	select {
 	case err := <-done:
 		t.Errorf("second session did not wait: err = %v", err)
-		release()
+		db.CloseSession(first)
 		return
 	case <-time.After(500 * time.Millisecond):
 	}
-	release()
+	db.CloseSession(first)
 	if err := <-done; err != nil {
 		t.Errorf("second session after the release: %v", err)
 	}

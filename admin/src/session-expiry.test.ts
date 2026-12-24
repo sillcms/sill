@@ -159,6 +159,16 @@ test('a sign-out is told apart from an expiry', () => {
   expect(phase(readShared(s), t0 + 2 * minute).kind).toBe('ended');
 });
 
+test('a chosen sign-out removes the user id from the stored session', () => {
+  const s = fresh();
+  recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, s, 'u1', undefined, 'imp1');
+  expect(readShared(s).userId).toBe('u1');
+  expect(readShared(s).impersonationId).toBe('imp1');
+  noteSignedOut(t0 + minute, s);
+  expect(readShared(s).userId).toBe('');
+  expect(readShared(s).impersonationId).toBe('');
+});
+
 test('a sign-out seen after a 401 already ended this tab still clears the drafts kept since', () => {
   const s = fresh();
   recordExpiry(new Date(t0 + 6 * minute).toISOString(), t0, s);

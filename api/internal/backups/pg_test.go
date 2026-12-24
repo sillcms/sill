@@ -17,7 +17,7 @@ func TestReasonForReportsFullStorage(t *testing.T) {
 	}
 }
 
-func TestRestoreListSkipsBackupHistoryHeartbeatsAndRiverTables(t *testing.T) {
+func TestRestoreListSkipsBackupHistoryHeartbeatsPurgesAndRiverTables(t *testing.T) {
 	toc := `;
 ; Selected TOC Entries:
 ;
@@ -27,10 +27,15 @@ func TestRestoreListSkipsBackupHistoryHeartbeatsAndRiverTables(t *testing.T) {
 219; 1259 26090111 TABLE public server_heartbeats cms
 3755; 2606 26090112 CONSTRAINT public server_heartbeats server_heartbeats_pkey cms
 231; 1259 26217458 TABLE public entries cms
+262; 1259 26217710 TABLE public purge_generation_state cms
+263; 1259 26217716 TABLE public purge_generations cms
 4218; 0 0 SEQUENCE OWNED BY public river_job_id_seq cms
 4155; 0 26090028 TABLE DATA public backups cms
 4169; 0 26217458 TABLE DATA public entries cms
 4164; 0 26217424 TABLE DATA public admin_sessions cms
+4181; 0 26217710 TABLE DATA public purge_generation_state cms
+4182; 0 26217716 TABLE DATA public purge_generations cms
+3850; 1259 26217721 INDEX public purge_generations_generation_tag_idx cms
 3749; 2606 26090065 CONSTRAINT public restore_drills restore_drills_pkey cms
 3789; 2606 26217857 CONSTRAINT public entries entries_pkey cms
 3741; 1259 26090045 INDEX public backups_created_idx cms

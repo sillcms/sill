@@ -7,7 +7,7 @@ import LiveEdit from "../components/LiveEdit.astro";
 import { contentModel, languages, previewEntry, siteSettings } from "../lib/cms";
 import { markLivePreview } from "../lib/editable";
 import { withGlobals } from "../lib/globals";
-import { withEntrySectionKeys } from "../lib/sections";
+import { bodiesInOneDocument } from "../lib/sections";
 import { getTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 import { entryTemplateContext } from "../themes/templates";
@@ -34,6 +34,7 @@ const templateFor = (item: EntryProps["entry"]) => themeTemplate(theme.meta.key,
 const EntryTemplate = entry ? templateFor(entry) : theme.Entry;
 const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
 const releaseEntries = preview.state === "ok" ? await Promise.all((preview.releaseEntries ?? []).map((item) => withGlobals(item, Astro.locals))) : [];
+const releaseBodies = bodiesInOneDocument(releaseEntries.map((item) => item.body));
 const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code ?? "en";
 ---
 {entry && releaseEntries.length > 1 ? (
@@ -42,7 +43,7 @@ const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code 
     <meta slot="head" name="robots" content="noindex, nofollow" />
     {releaseEntries.map((item, index) => {
       const ItemTemplate = templateFor(item);
-      return <ItemTemplate entry={{ ...item, body: withEntrySectionKeys(item.body, index + 1) }} langs={langs} settings={settings} model={model} typeDef={model.types.find((type) => type.key === item.type)} />;
+      return <ItemTemplate entry={{ ...item, body: releaseBodies[index] ?? [] }} langs={langs} settings={settings} model={model} typeDef={model.types.find((type) => type.key === item.type)} />;
     })}
   </ThemeLayout>
 ) : entry ? (

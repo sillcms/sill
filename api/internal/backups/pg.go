@@ -49,12 +49,19 @@ var tlsEnv = map[string]string{
 	"sslcrl":      "PGSSLCRL",
 }
 
-// toolError keeps pg_dump or pg_restore output out of the message shown to
+// toolError keeps pg_dump, pg_restore or psql output out of the message shown to
 // admins; the worker logs it.
 type toolError struct {
 	tool   string
 	err    error
 	stderr string
+}
+
+func newToolError(tool string, err error, stderr string) *toolError {
+	if len(stderr) > 2000 {
+		stderr = stderr[:2000]
+	}
+	return &toolError{tool: tool, err: err, stderr: strings.TrimSpace(stderr)}
 }
 
 func (e *toolError) Error() string { return e.tool + ": " + e.err.Error() + ": " + e.stderr }
@@ -70,11 +77,7 @@ func runTool(ctx context.Context, env []string, tool string, args ...string) (st
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		msg := stderr.String()
-		if len(msg) > 2000 {
-			msg = msg[:2000]
-		}
-		return "", &toolError{tool: tool, err: err, stderr: strings.TrimSpace(msg)}
+		return "", newToolError(tool, err, stderr.String())
 	}
 	return stdout.String(), nil
 }
@@ -82,10 +85,10 @@ func runTool(ctx context.Context, env []string, tool string, args ...string) (st
 var majorVersion = regexp.MustCompile(`\(PostgreSQL\) (\d+)`)
 
 // ToolsProblem says why this server cannot run backups, or returns "" when
-// pg_dump and pg_restore are installed and pg_dump is at least as new as the
+// pg_dump, pg_restore and psql are installed and pg_dump is at least as new as the
 // database server, which pg_dump requires.
 func ToolsProblem(ctx context.Context, pool *pgxpool.Pool) string {
-	for _, tool := range []string{"pg_dump", "pg_restore"} {
+	for _, tool := range []string{"pg_dump", "pg_restore", "psql"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			return tool + " is not installed on the API server"
 		}
@@ -111,11 +114,12 @@ func ToolsProblem(ctx context.Context, pool *pgxpool.Pool) string {
 
 // skippedOnRestore names the objects a restore leaves alone: the backup
 // history, the server heartbeats and River's job tables, so the running
-// restore job and its record survive it, and the trash restore marker, which
-// backups leave out but a hand-made dump may hold.
+// restore job and its record survive it, the purge generations, which must not
+// fall behind the ones a shared page cache has seen, and the trash restore
+// marker, which backups leave out but a hand-made dump may hold.
 func skippedOnRestore(name string) bool {
 	name = strings.TrimSuffix(strings.Trim(name, `"`), "()")
-	for _, table := range []string{"backups", "restore_drills", "server_heartbeats", content.RestoreMarkerTable} {
+	for _, table := range []string{"backups", "restore_drills", "server_heartbeats", "purge_generation_state", "purge_generations", content.RestoreMarkerTable} {
 		if name == table || strings.HasPrefix(name, table+"_") {
 			return true
 		}

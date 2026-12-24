@@ -43,7 +43,7 @@ func TestDumpOutlivesTheIdleInTransactionTimeout(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind) VALUES ($1, 'manual')`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runBackup(t.Context(), id); err != nil {
+	if err := runBackup(t.Context(), s, id); err != nil {
 		t.Fatalf("backup: %v", err)
 	}
 }

@@ -223,18 +223,24 @@ test('a failed cache status load shows an error with Try again on the CDN card',
   expect(calls.filter((c) => c === 'GET /cache').length).toBe(2);
 });
 
-test('an editor following /cache lands on Publishing with republish and addresses only', async () => {
-  const calls = fakeApi(() => undefined);
+test('an editor following /cache lands on Publishing with the history but no hooks, CDN or Run again', async () => {
+  const cleared = run({ id: 7, kind: 'cache_purge', summary: 'Purged 2 addresses: /about, /team', actor: { id: 'u2', name: 'Ed Editor' } });
+  const calls = fakeApi((url) => {
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 6 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([cleared, run({ id: 6 })]);
+    return undefined;
+  });
   const { host, router } = await mount('editor', '/cache');
   expect(router.state.location.pathname).toBe('/publishing');
   expect(button(host, 'Republish site')).toBeDefined();
   expect(button(host, 'Clear addresses')).toBeDefined();
-  expect(host.querySelector('textarea')).not.toBeNull();
   const text = host.textContent ?? '';
-  expect(text).not.toContain('History');
+  expect(text).toContain('Live site');
+  expect(text).toContain('Purged 2 addresses: /about, /team');
+  expect(text).toContain('Ed Editor');
   expect(text).not.toContain('Deploy hooks');
   expect(text).not.toContain('CDN purging');
+  expect(button(host, 'Run again')).toBeUndefined();
   expect(button(host, 'Clear everything')).toBeUndefined();
-  // The shell loads its own site, counts and notifications; the page itself asks for nothing.
-  expect(calls.filter((c) => /\/(deploys|deploy-hooks|cache)\b/.test(c))).toEqual([]);
+  expect(calls.filter((c) => /\/(deploy-hooks|cache)\b/.test(c))).toEqual([]);
 });

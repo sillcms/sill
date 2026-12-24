@@ -196,10 +196,19 @@ func (h *Hub) Broadcast(ev Event) {
 func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
-		return
-	}
 	h.closed = true
+	h.closeAllLocked()
+}
+
+// CloseStreams closes every active subscription; new ones stay welcome. Each
+// client reconnects and refetches what it may have missed.
+func (h *Hub) CloseStreams() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closeAllLocked()
+}
+
+func (h *Hub) closeAllLocked() {
 	for _, subs := range h.byUser {
 		// Copy because removeLocked mutates h.byUser[userID].
 		snapshot := append([]*Subscription(nil), subs...)

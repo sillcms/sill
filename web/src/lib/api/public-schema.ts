@@ -258,6 +258,8 @@ export interface components {
             };
             /** @description SEO metadata. og_image is an absolute URL when present. */
             seo: Record<string, never>;
+            /** @description First 8 hex characters of the sha256 of the uploaded file seo.og_image names. The site adds it to resized image URLs, so replacing the file changes them. Absent when og_image is empty or not an uploaded file, and in previews. */
+            og_image_version?: string;
             /** @description The editor's summary of the entry; empty when none was written. */
             excerpt: string;
             /** @description The entry's cover image, or null when it has none. */

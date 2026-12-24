@@ -171,6 +171,11 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		} else if ok {
 			working = overlay(before, d)
 		}
+		if movesTo(working, in) {
+			if err := checkAddressFreeTx(ctx, tx, id, before.TranslationGroup, in); err != nil {
+				return Entry{}, err
+			}
+		}
 		in.fill(working)
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
@@ -364,20 +369,34 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 }
 
 // foldDraftTx moves a working draft into the entry, keeping the replaced
-// content as a revision. It is used when the entry stops being public, after
-// which edits go to the entry directly.
+// content as a revision, and the draft too when the entry could not take all of
+// it (applyFoldedTx). It is used when the entry stops being public, after
+// which edits go to the entry directly. It is ErrAddressReserved when the draft
+// moves the entry to an address that scheduled work of another entry takes.
 func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *auth.User) (Entry, error) {
-	if err := applyDraftTermsTx(ctx, tx, e.ID); err != nil {
-		return Entry{}, err
-	}
-	d, ok, err := takeDraftTx(ctx, tx, e.ID)
+	d, ok, err := draftTx(ctx, tx, e.ID, "FOR UPDATE")
 	if err != nil || !ok {
 		return e, err
+	}
+	if movesTo(e, d.in) {
+		if err := checkAddressFreeTx(ctx, tx, e.ID, e.TranslationGroup, d.in); err != nil {
+			return Entry{}, err
+		}
+	}
+	folded, in, err := s.applyFoldedTx(ctx, tx, e, d.in, editor)
+	if err != nil {
+		return Entry{}, err
+	}
+	if _, _, err := takeDraftTx(ctx, tx, e.ID); err != nil {
+		return Entry{}, err
 	}
 	if err := s.saveRevisionTx(ctx, tx, e, d.in, editor); err != nil {
 		return Entry{}, err
 	}
-	return s.applyTx(ctx, tx, e.ID, d.in)
+	if in.RevisionNote == nil {
+		return folded, nil
+	}
+	return folded, s.saveRevisionTx(ctx, tx, overlay(e, d), in, editor)
 }
 
 func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, error) {
@@ -387,7 +406,7 @@ func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, err
 // draftBase is where publishing the working draft or pin in starts for e's
 // custom fields: the values in holds already.
 func (e Entry) draftBase(in Input) fieldsBase {
-	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: in.fields, typ: in.Type}
+	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: in.fields, typ: in.Type, live: e.fields, liveType: e.Type}
 }
 
 func (s *Store) applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {

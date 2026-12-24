@@ -5,10 +5,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/entryviews"
 	"gocms/api/internal/testdb"
 )
@@ -59,5 +61,48 @@ func TestListReportsDefaultLookupFailure(t *testing.T) {
 	l, err := store.List(ctx, a, 0, 0)
 	if err != nil || l.DefaultView != nil {
 		t.Fatalf("List with a hidden default = %+v, %v; want no default and no error", l.DefaultView, err)
+	}
+}
+
+func TestSetDefaultOnAViewDeletedMeanwhileIsNotFound(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	a := entryviews.Actor{ID: testdb.User(t, pool, "editor"), ManageOwn: true}
+	store := entryviews.NewStore(pool)
+	v, err := store.Create(ctx, a, entryviews.Input{Name: "Mine", Config: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The delete stays open, so SetDefault still sees the view and then waits
+	// for the row the foreign key points at.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `DELETE FROM entry_views WHERE id = $1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- store.SetDefault(ctx, a, &v.ID) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+				AND query LIKE 'INSERT INTO entry_view_defaults%')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("SetDefault never waited for the delete")
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("SetDefault = %v, want not found", err)
 	}
 }

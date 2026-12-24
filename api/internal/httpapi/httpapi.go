@@ -92,9 +92,16 @@ type Deps struct {
 	SiteKey         string
 	AdminSearchRate int
 	EntrySaveRate   int
+	// entrySaves counts EntrySaveRate per user. New makes it, so that the admin
+	// routes and /mcp share it.
+	entrySaves *auth.RateLimiter
 	// TwoFactorEnabled exposes the two-step verification endpoints. The auth
 	// store is configured separately because its secrets are only needed then.
 	TwoFactorEnabled bool
+	// Reauth limits how often one user may prove who they are with the current
+	// password or a two-step code. All routes that ask share it, so guesses over
+	// several of them count together; nil gets ten in 15 minutes.
+	Reauth *auth.RateLimiter
 	// PasskeysEnabled exposes the passkey endpoints. The auth store carries
 	// the WebAuthn relying-party configuration.
 	PasskeysEnabled bool
@@ -131,6 +138,10 @@ func New(d Deps) *fiber.App {
 	if d.LivePreviews == nil {
 		d.LivePreviews = livepreview.NewStore()
 	}
+	if d.Reauth == nil {
+		d.Reauth = auth.NewRateLimiter(10, 15*time.Minute)
+	}
+	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{
 		Immutable: true, // fasthttp reuses buffers; keep strings valid after the handler
 		BodyLimit: MaxRequestBody,
@@ -165,6 +176,7 @@ func New(d Deps) *fiber.App {
 		Menus:        d.Menus,
 		Terms:        d.Terms,
 		MaxBodyBytes: MaxRequestBody,
+		Writes:       d.entrySaves,
 	})))
 
 	app.Get("/api/v1/openapi.json", func(c fiber.Ctx) error {

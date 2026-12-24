@@ -287,13 +287,19 @@ func slashRedirect(path string) (string, bool) {
 // site's trailing-slash redirect. It stops at a path nothing redirects, a
 // target outside the site, a status without a Location, or a path seen
 // before, which it reports as a loop. A chain longer than maxHops also counts
-// as a loop.
+// as a loop. It follows a rule marked OnlyWhenMissing as if no page existed.
 func (t *Table) Follow(path string) ([]Hop, bool) {
+	return t.follow(path, func(string) bool { return false })
+}
+
+// follow is Follow, except that a rule marked OnlyWhenMissing does not apply at
+// a path hasPage reports.
+func (t *Table) follow(path string, hasPage func(path string) bool) ([]Hop, bool) {
 	hops := []Hop{}
 	seen := map[string]bool{path: true}
 	for len(hops) < maxHops {
 		r, target, ok := t.Lookup(path)
-		if !ok {
+		if !ok || r.OnlyWhenMissing && hasPage(path) {
 			next, slash := slashRedirect(path)
 			if !slash {
 				return hops, false

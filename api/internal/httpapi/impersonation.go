@@ -79,16 +79,15 @@ func registerImpersonationRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
-// refuseDuringImpersonation stops an administrator who is viewing as another
-// user from changing that user's sign-in: password, two-step, passkeys,
-// tokens, email, profile, sessions, preferences and notifications, and from starting a further
-// impersonation. Signing out (DELETE /session) still works and ends it.
+// refuseDuringImpersonation denies writes while viewing as another user
+// unless the allow list below permits them. Signing out and Exit stay
+// available; everything else needs a deliberate exception.
 func refuseDuringImpersonation(c fiber.Ctx) error {
 	sess, ok := auth.SessionFromContext(c)
 	if !ok || sess.Impersonation == nil || auth.SafeMethod(c.Method()) {
 		return c.Next()
 	}
-	if accountWriteRoute(c.Method(), c.Path()) {
+	if writeRefusedDuringImpersonation(c.Method(), c.Path()) {
 		return errViewingAs
 	}
 	return c.Next()
@@ -96,28 +95,43 @@ func refuseDuringImpersonation(c fiber.Ctx) error {
 
 var errViewingAs = fiber.NewError(fiber.StatusForbidden, "not allowed while viewing as another user")
 
-// accountWriteRoute reports whether a write to path changes how a user signs
-// in or who they are. Routing ignores case and a trailing slash, so the check
-// does too.
-func accountWriteRoute(method, path string) bool {
+// writeRefusedDuringImpersonation refuses every write in the authenticated
+// admin surface that is not explicitly allowed while viewing as another user.
+// Routing ignores case and a trailing slash, so the check does too.
+func writeRefusedDuringImpersonation(method, path string) bool {
 	p := strings.TrimSuffix(strings.ToLower(path), "/")
 	p, ok := strings.CutPrefix(p, "/api/v1/admin")
 	if !ok {
 		return false
 	}
-	if p == "/session" {
-		return method != fiber.MethodDelete
+	if impersonationWriteAllowlist[method+" "+p] {
+		return false
 	}
-	for _, prefix := range []string{"/session/", "/sessions", "/security/", "/tokens", "/users/tokens", "/oauth/grants"} {
-		if p == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(p, prefix) {
-			return true
+	for _, prefix := range impersonationWriteAllowedPrefixes {
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return false
 		}
 	}
-	// The target's own preferences and notifications: viewing as them must not
-	// change what they see or are sent.
-	switch p {
-	case "/me/preferences", "/me/notification-preferences", "/notifications":
-		return true
-	}
-	return strings.HasPrefix(p, "/users/") && (strings.HasSuffix(p, "/impersonate") || strings.HasSuffix(p, "/tokens"))
+	return true
+}
+
+// The acts viewing as another user may still make. Signing out and Exit end
+// the impersonation; the content and site writes are the work the target's
+// role is being checked for. Their own capability checks still apply.
+var impersonationWriteAllowlist = map[string]bool{
+	fiber.MethodDelete + " /session":       true,
+	fiber.MethodDelete + " /impersonation": true,
+	fiber.MethodPost + " /password-check":  true,
+}
+
+var impersonationWriteAllowedPrefixes = []string{
+	"/cache",
+	"/deploys",
+	"/entries",
+	"/media",
+	"/menus",
+	"/not-found",
+	"/redirects",
+	"/releases",
+	"/terms",
 }

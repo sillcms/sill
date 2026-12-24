@@ -165,19 +165,21 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 func lockDueEntriesTx(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 	type dueEntry struct {
 		ID, AuthorID, ScheduledBy *uuid.UUID
-		Approved                  bool
 	}
-	rows, err := tx.Query(ctx, `SELECT id, author_id, scheduled_by,
-			NOT coalesce((SELECT require_approval FROM site_settings), false)
-				OR EXISTS (SELECT 1 FROM entry_reviews r WHERE r.entry_id = entries.id AND r.state = 'approved'
-					AND r.approved_version = entries.version
-					AND r.approved_terms_version IS NOT DISTINCT FROM entries.terms_version)
-		FROM entries WHERE status = 'scheduled' AND publish_at <= now()
+	rows, err := tx.Query(ctx, `SELECT id, author_id, scheduled_by FROM entries WHERE status = 'scheduled' AND publish_at <= now()
 		ORDER BY id FOR UPDATE SKIP LOCKED`)
 	if err != nil {
 		return nil, err
 	}
 	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[dueEntry])
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(entries))
+	for i, e := range entries {
+		ids[i] = *e.ID
+	}
+	approved, err := approvedEntriesTx(ctx, tx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -190,11 +192,35 @@ func lockDueEntriesTx(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 		switch {
 		case !auth.CanPublishEntry(u, e.AuthorID):
 			refused = append(refused, *e.ID)
-		case e.Approved:
+		case approved[*e.ID]:
 			allowed = append(allowed, *e.ID)
 		}
 	}
 	return allowed, auth.UnscheduleEntriesTx(ctx, tx, refused)
+}
+
+// approvedEntriesTx returns which of the locked entries need no approval or have
+// one of their current version and terms. It is a statement of its own after the
+// lock: a review decision locks the entry without changing it, so the statement
+// that takes the lock can miss one committed after that statement began.
+func approvedEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT id FROM entries WHERE id = ANY($1)
+		AND (NOT coalesce((SELECT require_approval FROM site_settings), false)
+			OR EXISTS (SELECT 1 FROM entry_reviews r WHERE r.entry_id = entries.id AND r.state = 'approved'
+				AND r.approved_version = entries.version
+				AND r.approved_terms_version IS NOT DISTINCT FROM entries.terms_version))`, ids)
+	if err != nil {
+		return nil, err
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	approved := make(map[uuid.UUID]bool, len(list))
+	for _, id := range list {
+		approved[id] = true
+	}
+	return approved, nil
 }
 
 func (w *Worker) applyDueDrafts(ctx context.Context) error {

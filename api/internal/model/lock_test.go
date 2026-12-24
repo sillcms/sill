@@ -45,6 +45,7 @@ func TestBreaks(t *testing.T) {
 		{"field becomes required", one(Text("a")), one(Text("a").Required()), "is now required without a default"},
 		{"required field loses its default", one(Text("a").Required().Default("x")), one(Text("a").Required()), "is now required without a default"},
 		{"unique field becomes required", one(Text("a").Unique()), one(Text("a").Unique().Required()), "without a value cannot be saved. Drop Required"},
+		{"field with a default becomes required", one(Text("a").Default("x")), one(Text("a").Required().Default("x")), "cleared its default cannot be saved. Drop Required"},
 		{"field becomes optional", one(Text("a").Required()), one(Text("a")), ""},
 		{"max length lowered", one(Text("a").MaxLength(9)), one(Text("a").MaxLength(5)), "narrower max length (5, was 9)"},
 		{"max length added", one(Text("a")), one(Text("a").MaxLength(5)), "narrower max length (5, was none)"},

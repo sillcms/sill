@@ -313,7 +313,6 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		d.LivePreviews.ForgetSession(u.ID, id)
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	perUserPassword := auth.NewRateLimiter(10, 15*time.Minute)
 	adm.Put("/session/password", func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {
@@ -328,7 +327,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := verifyCurrentPassword(c, d, perUserPassword, u.ID, in.CurrentPassword); err != nil {
+		if err := verifyCurrentPassword(c, d, u.ID, in.CurrentPassword); err != nil {
 			return err
 		}
 		err = d.Auth.ChangePassword(c.Context(), u.ID, sess.ID, in.CurrentPassword, in.NewPassword)
@@ -378,7 +377,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		type policyInput struct {
 			IdleTimeoutSeconds      int `json:"idle_timeout_seconds"`
 			AbsoluteLifetimeSeconds int `json:"absolute_lifetime_seconds"`
@@ -400,7 +399,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		if !d.TwoFactorEnabled {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
@@ -437,7 +436,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/password-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+	adm.Put("/security/password-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		in, err := bindBody[auth.PasswordPolicyInput](c)
 		if err != nil {
 			return err

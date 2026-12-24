@@ -900,6 +900,10 @@
             "type": "object",
             "description": "SEO metadata. og_image is an absolute URL when present."
           },
+          "og_image_version": {
+            "type": "string",
+            "description": "First 8 hex characters of the sha256 of the uploaded file seo.og_image names. The site adds it to resized image URLs, so replacing the file changes them. Absent when og_image is empty or not an uploaded file, and in previews."
+          },
           "excerpt": {
             "type": "string",
             "description": "The editor's summary of the entry; empty when none was written."

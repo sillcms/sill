@@ -222,9 +222,14 @@ func main() {
 	river.AddWorker(workers, backups.NewBackupWorker(backupStore))
 	river.AddWorker(workers, backups.NewRunWorker(backupStore))
 	river.AddWorker(workers, backups.NewMaintenanceWorker(backupStore))
-	if err := backupStore.Recover(ctx); err != nil {
+	recoverFailed := func(err error) {
 		slog.Warn("backup recovery", "event", "backups.recover_failed", "err", err)
 	}
+	if err := backupStore.Recover(ctx); err != nil {
+		recoverFailed(err)
+	}
+	// Started before the heartbeat, whose registration waits for the fence.
+	go backupStore.KeepRecovering(ctx, backups.RecoverInterval, recoverFailed)
 	// The heartbeat has its own context: it must keep running while shutdown
 	// waits for writers, and its row must survive a failed shutdown.
 	heartbeat, cancelHeartbeat := context.WithCancel(context.Background())
@@ -399,6 +404,8 @@ func main() {
 			fatal("single sign-on configuration", err)
 		}
 	}
+	previewStore := previews.NewStore(pool)
+	previewStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	app := httpapi.New(httpapi.Deps{
 		Pool:               pool,
 		Store:              contentStore,
@@ -420,7 +427,7 @@ func main() {
 		Globals:            globals.NewStore(pool, notifier),
 		Terms:              termStore,
 		Webhooks:           webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
-		Previews:           previews.NewStore(pool),
+		Previews:           previewStore,
 		TrustedProxies:     trustedProxies,
 		PublicSearchRate:   cfg.PublicSearchRate,
 		SiteKey:            siteKey,
