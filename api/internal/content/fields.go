@@ -144,8 +144,8 @@ func (s *Store) MediaFieldIDs(e Entry) []uuid.UUID {
 // ValidateFor is Validate plus the content model: the type is declared, the
 // custom fields are ones it takes, and a new entry with them lacks no required
 // one. It cannot see the database, so it does not check that a linked file or
-// entry exists, and an entry in a translation group may lack a required field
-// that the group shares: its source can have the value.
+// entry exists, and an entry in a translation group may leave out a required
+// field that the group shares: its source can have the value. None can clear it.
 func (in *Input) ValidateFor(m *model.Model) error {
 	if err := in.validate(); err != nil {
 		return err
@@ -156,8 +156,9 @@ func (in *Input) ValidateFor(m *model.Model) error {
 	}
 	if in.TranslationGroup != nil {
 		t.Fields = slices.Clone(t.Fields)
-		for i := range t.Fields {
-			t.Fields[i].Required = t.Fields[i].Required && t.Fields[i].Translatable
+		for i, f := range t.Fields {
+			_, sent := changes[f.Key]
+			t.Fields[i].Required = f.Required && (f.Translatable || sent)
 		}
 	}
 	_, err = t.Resolve(t.Merge(nil, changes))
@@ -237,9 +238,9 @@ type fieldsBase struct {
 	liveType string
 	// editor is who makes the save, nil for an internal caller.
 	editor *auth.User
-	// restore takes the shared fields of a translation from its source
+	// follow takes the shared fields of a translation from its source
 	// instead of refusing other values.
-	restore bool
+	follow bool
 	// imported holds the ids an import created, the entry's own included. An
 	// entry the site had before them is the source of its translation group.
 	imported []uuid.UUID
@@ -252,8 +253,8 @@ func (b fieldsBase) isNew() bool { return b.id == uuid.Nil || b.imported != nil 
 
 // resolveFieldsTx works out the custom fields a save stores, from the values
 // the entry has and the ones in brings, and refuses a result the model does
-// not allow. Every write of an entry's fields goes through it, except taking
-// an entry off the public site, which must always work (shareFoldedTx).
+// not allow. Every write of an entry's fields goes through it. An entry that has
+// to leave the public site even so keeps values it already had (applyFoldedTx).
 func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base fieldsBase) error {
 	t, changes, err := in.checkFields(s.model)
 	if err != nil {
@@ -281,7 +282,7 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 			return err
 		}
 		if ok {
-			if !base.restore {
+			if !base.follow {
 				if err := s.checkPendingShared(t, base, stored, changes, source); err != nil {
 					return err
 				}
@@ -773,64 +774,99 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, source Entry, edit
 	return live, nil
 }
 
-// shareFoldedTx is shareFieldsTx for e, which just left the public site and took
-// its working draft in. That must work whatever the draft holds. So a shared
-// value that is not the source's, or that may not reach the translations, gives
-// way to the one the other languages have, and a revision keeps the draft's. When
-// that value and the draft's own fields are too large together, the entry keeps
-// all the fields it had on the site.
-func (s *Store) shareFoldedTx(ctx context.Context, tx pgx.Tx, before, e Entry, editor *auth.User) (Entry, []Entry, error) {
-	t, _ := s.model.Type(e.Type)
-	carried, err := s.carryFields(before.Type, e.Type, before.fields)
+// checkShareTx refuses what shareFieldsTx would refuse, and changes nothing.
+func (s *Store) checkShareTx(ctx context.Context, tx pgx.Tx, source Entry, editor *auth.User) error {
+	undo := errors.New("undo")
+	err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+		if _, err := s.shareFieldsTx(ctx, tx, source, editor); err != nil {
+			return err
+		}
+		return undo
+	})
+	if errors.Is(err, undo) {
+		return nil
+	}
+	return err
+}
+
+// applyFoldedTx applies draft, the working draft of e, which just left the
+// public site, and returns the content the entry took. An entry scheduled to go
+// back takes only a draft that could be published. Any other has to come off the
+// site whatever the draft holds, so refused custom fields give way: first to the
+// shared values the other languages have, then to all the values the entry had
+// on the site. Where even those are refused in the draft's type or language, the
+// entry stays in its own. The content then has a revision note that says so.
+func (s *Store) applyFoldedTx(ctx context.Context, tx pgx.Tx, e Entry, draft Input, editor *auth.User) (Entry, Input, error) {
+	own := e.draftBase(draft)
+	shared, onSite := own, own
+	shared.follow, onSite.follow = true, true
+	onSite.stored, onSite.typ = e.fields, e.Type
+	var err error
+	if shared.stored, err = s.withSharedOf(draft, e); err != nil {
+		return Entry{}, draft, err
+	}
+	apply := func(tx pgx.Tx, in Input) (Entry, error) {
+		// Terms are per language, so the draft's are of no use in another one.
+		if in.Lang == draft.Lang {
+			if err := applyDraftTermsTx(ctx, tx, e.ID); err != nil {
+				return Entry{}, err
+			}
+		}
+		return s.applyTx(ctx, tx, e.ID, in)
+	}
+	for _, version := range []struct {
+		base fieldsBase
+		note string
+	}{
+		{own, ""},
+		{shared, "Taken off the site: shared fields kept the value the other languages have"},
+		{onSite, "Taken off the site: custom fields kept the values they had there"},
+	} {
+		in := draft
+		if version.note != "" {
+			in.RevisionNote = &version.note
+		}
+		var folded Entry
+		err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+			err := s.resolveFieldsTx(ctx, tx, &in, version.base)
+			if err != nil {
+				return err
+			}
+			if folded, err = apply(tx, in); err != nil {
+				return err
+			}
+			return s.checkShareTx(ctx, tx, folded, editor)
+		})
+		if _, refused := errors.AsType[ValidationError](err); !refused || e.Status == "scheduled" {
+			return folded, in, err
+		}
+	}
+	in, note := draft, "Taken off the site: custom fields kept the values they had there"
+	if in.Type != e.Type || in.Lang != e.Lang {
+		in.Type, in.Slug, in.Lang = e.Type, e.Slug, e.Lang
+		note = "Taken off the site: type, language, slug and custom fields stayed as they were there"
+	}
+	in.RevisionNote, in.fields = &note, e.fields
+	folded, err := apply(tx, in)
+	return folded, in, err
+}
+
+// withSharedOf is draft's custom fields with the shared ones as e has them.
+func (s *Store) withSharedOf(draft Input, e Entry) (json.RawMessage, error) {
+	carried, err := s.carryFields(e.Type, draft.Type, e.fields)
 	if err != nil {
-		return e, nil, err
+		return nil, err
 	}
 	onSite, err := model.ParseValues(carried)
 	if err != nil {
-		return e, nil, err
+		return nil, err
 	}
-	shared, follows, err := sharedSourceTx(ctx, tx, fieldsBase{id: e.ID, group: e.TranslationGroup}, t.Key, e.Lang)
+	own, err := model.ParseValues(draft.fields)
 	if err != nil {
-		return e, nil, err
+		return nil, err
 	}
-	if !follows {
-		// Sharing can be refused with some translations changed already, so it
-		// has a savepoint to go back to.
-		var live []Entry
-		err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) (err error) {
-			live, err = s.shareFieldsTx(ctx, tx, e, editor)
-			return err
-		})
-		if _, refused := errors.AsType[ValidationError](err); !refused {
-			return e, live, err
-		}
-		shared = onSite
-	}
-	own, err := model.ParseValues(e.fields)
-	if err != nil {
-		return e, nil, err
-	}
-	in, note := entryInput(e), "Taken off the site: shared fields kept the value the other languages have"
-	in.RevisionNote = &note
-	if in.fields, err = t.WithShared(own, shared).JSON(); err != nil {
-		return e, nil, err
-	}
-	if StoredSize(in.fields) > MaxFieldsBytes {
-		if in.fields, err = t.WithShared(onSite, shared).JSON(); err != nil {
-			return e, nil, err
-		}
-	}
-	kept, _ := s.visibleFields(e.Type, in.fields)
-	if draft, _ := s.visibleFields(e.Type, e.fields); fieldsEqual(kept, draft) {
-		return e, nil, nil
-	}
-	if err := s.saveRevisionTx(ctx, tx, e, in, editor); err != nil {
-		return e, nil, err
-	}
-	text, adminText := s.fieldsText(e.Type, in.fields)
-	e, err = ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET fields = $2, fields_text = $3, fields_admin_text = $4
-		WHERE id = $1 RETURNING `+EntryCols, e.ID, in.fields, text, adminText))
-	return e, nil, err
+	t, _ := s.model.Type(draft.Type)
+	return t.WithShared(own, onSite).JSON()
 }
 
 // sharedChangesTx works out what the shared values of source change on the

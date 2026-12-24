@@ -1056,12 +1056,7 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 	}
 	var shared []Entry
 	if !deleted && !fieldsEqual(before.fields, e.fields) {
-		if before.Status == "published" && e.Status != "published" {
-			e, shared, err = s.shareFoldedTx(ctx, tx, before, e, editor)
-		} else {
-			shared, err = s.shareFieldsTx(ctx, tx, e, editor)
-		}
-		if err != nil {
+		if shared, err = s.shareFieldsTx(ctx, tx, e, editor); err != nil {
 			return writeResult{}, err
 		}
 	}
@@ -1437,7 +1432,7 @@ func (in *Input) fill(cur Entry) {
 
 // fieldsBase is where editor's save of in starts for e's custom fields.
 func (e Entry) fieldsBase(in Input, editor *auth.User) fieldsBase {
-	base := fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, live: e.fields, liveType: e.Type, editor: editor, restore: in.restore}
+	base := fieldsBase{id: e.ID, group: e.TranslationGroup, stored: e.fields, typ: e.Type, live: e.fields, liveType: e.Type, editor: editor, follow: in.restore}
 	if e.Live != nil {
 		base.live, base.liveType = e.Live.fields, e.Live.typ
 	}

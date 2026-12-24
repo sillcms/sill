@@ -15,6 +15,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -79,9 +80,10 @@ func (e PublishConflictError) Unwrap() error { return db.ErrConflict }
 // PublishPinnedTx publishes every pinned entry in tx, or none of them. Every
 // entry must still be at its pinned version, outside the trash, approved when
 // the site requires approval, and a published entry must still have its
-// working draft. u must be allowed to publish every entry. Exactly one deploy
-// is queued for the batch, recorded in the deploy history as one change by u
-// that names releaseName.
+// working draft and go live with the shared custom fields it was pinned with.
+// Anything else is a PublishConflictError, which leaves tx as it was. u must be
+// allowed to publish every entry. Exactly one deploy is queued for the batch,
+// recorded in the deploy history as one change by u that names releaseName.
 func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedEntry, u *auth.User, releaseName string) error {
 	pins := slices.Clone(pinned)
 	slices.SortFunc(pins, func(a, b PinnedEntry) int {
@@ -128,13 +130,27 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 
 	tags := []string{}
 	events := []entryEvent{}
-	for i, pin := range pins {
-		result, err := s.publishPinnedEntryTx(ctx, tx, pin, before[i], types, u)
-		if err != nil {
-			return fmt.Errorf("%q cannot be published: %w", pin.Title, err)
+	// Pins can stand in each other's way only once they are applied, so a
+	// savepoint undoes them.
+	if err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+		for i, pin := range pins {
+			result, err := s.publishPinnedEntryTx(ctx, tx, pin, before[i], types, u)
+			if invalid, refused := errors.AsType[ValidationError](err); refused {
+				return PublishConflictError{Blockers: []PublishBlocker{{EntryID: pin.EntryID, Title: before[i].Title, Reason: "cannot go live: " + invalid.Msg}}}
+			}
+			if err != nil {
+				return fmt.Errorf("%q cannot be published: %w", pin.Title, err)
+			}
+			tags = append(tags, result.tags...)
+			events = append(events, result.events...)
 		}
-		tags = append(tags, result.tags...)
-		events = append(events, result.events...)
+		blockers, err := s.changedPinsTx(ctx, tx, pins, before)
+		if err == nil && len(blockers) > 0 {
+			return PublishConflictError{Blockers: blockers}
+		}
+		return err
+	}); err != nil {
+		return err
 	}
 	change := deploy.Change{Kind: deploy.KindPublish, Summary: fmt.Sprintf("Published release '%s'", releaseName)}
 	if u != nil {
@@ -216,6 +232,50 @@ func (s *Store) publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedE
 	return blockers, nil
 }
 
+// changedPinsTx names each pin that a published release gave another shared
+// custom field than it holds. Every language has the source's value, so one
+// that differs can only be found once all pins are applied, in any order.
+func (s *Store) changedPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry) ([]PublishBlocker, error) {
+	var blockers []PublishBlocker
+	for i, pin := range pins {
+		t, _ := s.model.Type(pin.Type)
+		if len(t.Shared()) == 0 {
+			continue
+		}
+		var stored json.RawMessage
+		if err := tx.QueryRow(ctx, `SELECT fields FROM entries WHERE id = $1`, pin.EntryID).Scan(&stored); err != nil {
+			return nil, err
+		}
+		pinned, err := model.ParseValues(pin.Fields)
+		if err != nil {
+			return nil, err
+		}
+		live, err := model.ParseValues(stored)
+		if err != nil {
+			return nil, err
+		}
+		want, got := t.Visible(pinned), t.Visible(live)
+		for _, f := range t.Shared() {
+			if !sameValue(want[f.Key], got[f.Key]) {
+				blockers = append(blockers, PublishBlocker{EntryID: pin.EntryID, Title: before[i].Title, Reason: "cannot go live: " + f.Label +
+					" is pinned with a value that would not go live, because every language has the one of the entry this one translates: " +
+					"publish or change that entry first, then pin this one again"})
+				break
+			}
+		}
+	}
+	return blockers, nil
+}
+
+// pinBase is where publishing pin in starts for e's custom fields. Its shared
+// ones follow the source, and changedPinsTx compares them once every pin is
+// applied. types holds the type each entry of the release ends up with.
+func (e Entry) pinBase(in Input, types map[uuid.UUID]string) fieldsBase {
+	base := e.draftBase(in)
+	base.follow, base.types = true, types
+	return base
+}
+
 func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, types map[uuid.UUID]string) (string, error) {
 	in := pin.input()
 	if err := checkReservedPathTx(ctx, tx, in); err != nil {
@@ -244,9 +304,7 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 		}
 		return "", err
 	}
-	base := before.draftBase(in)
-	base.types = types
-	if err := s.resolveFieldsTx(ctx, tx, &in, base); err != nil {
+	if err := s.resolveFieldsTx(ctx, tx, &in, before.pinBase(in, types)); err != nil {
 		var invalid ValidationError
 		if errors.As(err, &invalid) {
 			return "cannot go live: " + invalid.Msg, nil
@@ -259,9 +317,7 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, types map[uuid.UUID]string, u *auth.User) (writeResult, error) {
 	in := pin.input()
 	pinned := in
-	base := before.draftBase(in)
-	base.types = types
-	if err := s.resolveFieldsTx(ctx, tx, &in, base); err != nil {
+	if err := s.resolveFieldsTx(ctx, tx, &in, before.pinBase(in, types)); err != nil {
 		return writeResult{}, err
 	}
 	if before.Status == "published" {

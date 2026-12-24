@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/model"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
@@ -1253,4 +1254,174 @@ func TestSharedSourceFollowsTheSavedLanguage(t *testing.T) {
 		}
 		wantFields(t, "German entry", got.Fields, `{"venue":"Halle","starts_on":"2027-02-28","level":"low"}`)
 	})
+}
+
+func (f fieldsFixture) wantTakenOff(t *testing.T, id uuid.UUID, status, lang, title, fields, inRevision string) {
+	t.Helper()
+	got, err := f.SetStatusAs(t.Context(), id, status, nil, f.editor)
+	if err != nil {
+		t.Fatalf("status %s: %v", status, err)
+	}
+	if got.Status != status || got.Lang != lang || got.Title != title {
+		t.Errorf("entry = %s %s %q, want %s %s %q", got.Status, got.Lang, got.Title, status, lang, title)
+	}
+	wantFields(t, "fields off the site", got.Fields, fields)
+	revisions, err := f.ListRevisions(t.Context(), id)
+	if err != nil || len(revisions) == 0 {
+		t.Fatalf("revisions = %v, %v", revisions, err)
+	}
+	draft, err := f.GetRevision(t.Context(), id, revisions[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "newest revision", draft.Fields, inRevision)
+	if draft.Note == "" {
+		t.Error("the newest revision has no note, want it to say what the entry kept")
+	}
+}
+
+// A draft can move to a language where neither its own unique value nor the one
+// the other languages share is free.
+func TestUnpublishKeepsUniqueFieldsUniqueInTheDraftsLanguage(t *testing.T) {
+	for _, status := range []string{"draft", "private", "trash"} {
+		t.Run(status, func(t *testing.T) {
+			f := newFieldsFixture(t).declaring(t, model.Text("code").Unique().NotTranslatable())
+			f.german(t)
+			if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+				t.Fatal(err)
+			}
+			german := f.publish(t, f.create(t, event("quelle", "de", `{"code":"A"}`)))
+			tags := terms.NewStore(f.pool, f.notify)
+			tag, err := tags.Create(t.Context(), terms.Input{Taxonomy: "tag", Slug: "neu", Lang: "de", Name: "Neu"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tags.SetEntryTermsBy(t.Context(), german.ID, []uuid.UUID{tag.ID}, "", f.editor); err != nil {
+				t.Fatal(err)
+			}
+			in := event("origine", "fr", `{"code":"B"}`)
+			in.Title = "Origine"
+			f.save(t, german.ID, in)
+			english := event("source", "en", "")
+			english.TranslationGroup = &german.TranslationGroup
+			f.create(t, english)
+			f.create(t, event("autre", "fr", `{"code":"A"}`))
+
+			f.wantTakenOff(t, german.ID, status, "de", "Origine", `{"code":"A"}`, `{"code":"B"}`)
+			var french int
+			if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM entries WHERE lang = 'fr' AND fields ->> 'code' = 'A'`).Scan(&french); err != nil {
+				t.Fatal(err)
+			}
+			if french != 1 {
+				t.Errorf("%d French entries have code A, want 1", french)
+			}
+			var tagged bool
+			if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM entry_terms WHERE entry_id = $1 AND term_id = $2)`, german.ID, tag.ID).Scan(&tagged); err != nil {
+				t.Fatal(err)
+			}
+			if !tagged {
+				t.Error("the entry stayed German and lost its German tag")
+			}
+		})
+	}
+}
+
+// A linked entry can change type after the working draft was saved. Scheduling
+// the entry then refuses the draft as publishing it does, and taking the entry
+// off the site works without the draft's fields.
+func TestFoldedDraftIsCheckedLikeAPublishedOne(t *testing.T) {
+	setup := func(t *testing.T) (fieldsFixture, content.Entry, string) {
+		t.Helper()
+		f := newFieldsFixture(t)
+		person := content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"}
+		ada := f.create(t, person)
+		live := f.publish(t, f.create(t, event("meetup", "en", `{"venue":"Hall"}`)))
+		fields := `{"venue":"Barn","level":"low","speakers":["` + ada.ID.String() + `"]}`
+		in := event("meetup", "en", fields)
+		in.Title = "Retitled"
+		draft := f.save(t, live.ID, in)
+		person.Type = "post"
+		f.save(t, ada.ID, person)
+		return f, draft, fields
+	}
+	at := time.Now().Add(time.Hour)
+	t.Run("scheduled", func(t *testing.T) {
+		f, draft, _ := setup(t)
+		_, err := f.PublishDraft(t.Context(), draft.ID, draft.Version, f.editor)
+		wantRefused(t, "publish the draft", err, "fields.speakers", "existing person")
+		_, err = f.SetStatusAs(t.Context(), draft.ID, "scheduled", &at, f.editor)
+		wantRefused(t, "schedule the entry", err, "fields.speakers", "existing person")
+		got, err := f.GetForEdit(t.Context(), draft.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "published" || !got.HasDraft {
+			t.Errorf("entry after the refusal = %s, draft %t, want it published with its draft", got.Status, got.HasDraft)
+		}
+	})
+	t.Run("scheduled with a shared value of its own", func(t *testing.T) {
+		f, _, draft, _ := pendingSharedEdit(t)
+		_, err := f.SetStatusAs(t.Context(), draft.ID, "scheduled", &at, f.editor)
+		wantRefused(t, "schedule the entry", err, "fields.starts_on", "now follows another one")
+	})
+	for _, status := range []string{"draft", "private", "trash"} {
+		t.Run(status, func(t *testing.T) {
+			f, draft, fields := setup(t)
+			f.wantTakenOff(t, draft.ID, status, "en", "Retitled", `{"venue":"Hall","level":"low"}`, fields)
+		})
+	}
+}
+
+// The fields the entry had on the site go with its draft into another language
+// or type only when they are allowed there.
+func TestUnpublishTakesTheSitesFieldsIntoTheDraftsLanguageAndType(t *testing.T) {
+	setup := func(t *testing.T, live content.Input) (fieldsFixture, content.Entry, string) {
+		t.Helper()
+		f := newFieldsFixture(t)
+		f.german(t)
+		person := content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"}
+		ada := f.create(t, person)
+		entry := f.publish(t, f.create(t, live))
+		fields := `{"venue":"Barn","level":"low","speakers":["` + ada.ID.String() + `"]}`
+		in := event("treffen", "de", fields)
+		in.Title = "Treffen"
+		f.save(t, entry.ID, in)
+		person.Type = "post"
+		f.save(t, ada.ID, person)
+		return f, entry, fields
+	}
+	t.Run("allowed", func(t *testing.T) {
+		f, entry, fields := setup(t, event("meetup", "en", `{"venue":"Hall"}`))
+		f.wantTakenOff(t, entry.ID, "draft", "de", "Treffen", `{"venue":"Hall","level":"low"}`, fields)
+	})
+	t.Run("without a required field", func(t *testing.T) {
+		f, entry, _ := setup(t, validInput("meetup", "en"))
+		f.wantTakenOff(t, entry.ID, "draft", "en", "Treffen", `{}`, `{}`)
+		got, err := f.Get(t.Context(), entry.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Type != "post" || got.Slug != "meetup" {
+			t.Errorf("entry = %s at %q, want the post at its own address", got.Type, got.Slug)
+		}
+	})
+}
+
+func TestTranslationAlignmentReadsFieldsAsTheSourcesType(t *testing.T) {
+	f := newFieldsFixture(t)
+	f.german(t)
+	in := validInput("source", "en")
+	source := f.publish(t, f.create(t, in))
+	german := validInput("quelle", "de")
+	german.TranslationGroup = &source.TranslationGroup
+	translation := f.create(t, german)
+	in.Type, in.Fields = "event", json.RawMessage(`{"venue":"Hall"}`)
+	f.save(t, source.ID, in)
+	a, err := f.TranslationAlignment(t.Context(), translation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.FieldsChanged {
+		t.Error("fields_changed = false after the source's draft became an event with a venue, want true")
+	}
 }

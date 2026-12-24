@@ -369,14 +369,12 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 }
 
 // foldDraftTx moves a working draft into the entry, keeping the replaced
-// content as a revision. It is used when the entry stops being public, after
+// content as a revision, and the draft too when the entry could not take all of
+// it (applyFoldedTx). It is used when the entry stops being public, after
 // which edits go to the entry directly. It is ErrAddressReserved when the draft
 // moves the entry to an address that scheduled work of another entry takes.
 func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *auth.User) (Entry, error) {
-	if err := applyDraftTermsTx(ctx, tx, e.ID); err != nil {
-		return Entry{}, err
-	}
-	d, ok, err := takeDraftTx(ctx, tx, e.ID)
+	d, ok, err := draftTx(ctx, tx, e.ID, "FOR UPDATE")
 	if err != nil || !ok {
 		return e, err
 	}
@@ -385,10 +383,20 @@ func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *aut
 			return Entry{}, err
 		}
 	}
+	folded, in, err := s.applyFoldedTx(ctx, tx, e, d.in, editor)
+	if err != nil {
+		return Entry{}, err
+	}
+	if _, _, err := takeDraftTx(ctx, tx, e.ID); err != nil {
+		return Entry{}, err
+	}
 	if err := s.saveRevisionTx(ctx, tx, e, d.in, editor); err != nil {
 		return Entry{}, err
 	}
-	return s.applyTx(ctx, tx, e.ID, d.in)
+	if in.RevisionNote == nil {
+		return folded, nil
+	}
+	return folded, s.saveRevisionTx(ctx, tx, overlay(e, d), in, editor)
 }
 
 func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, error) {

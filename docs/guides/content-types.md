@@ -148,8 +148,15 @@ The API refuses a value its field does not take with `422` and names the field, 
   shared values of its source, admin-only ones included, even when they may not open the source entry. A working draft can
   change a shared field and then become a translation, as when the first default-language entry is written afterwards.
   Saving or publishing that draft is refused until it sends the source's value, or the source is given the draft's.
-  Unpublishing an entry is never refused for a shared field: when its draft holds a value that the other languages cannot
-  take at that moment, the entry keeps the value they have, and a revision with a note keeps the draft's.
+  A release is refused when a pinned entry would go live with another shared value than it was pinned with. This also
+  happens when the release itself changes the value on the default-language entry: publish that entry first, then pin the
+  translation again.
+- **Unpublishing or trashing** an entry is never refused for its custom fields. When its working draft holds values that could
+  not be published, such as a link to an entry that changed type, the entry keeps the draft's title and body with the values
+  it had on the site. If only a shared field is in the way, that field alone keeps the value the other languages have. When
+  the draft also changes the language or type and the values are not allowed there, the entry keeps its own language, type
+  and slug. A revision with a note keeps the draft's version. Scheduling a published entry checks its draft as publishing
+  does, and refuses it.
 - **Numbers** are stored as they were sent. One whose value would change when a JSON client reads it as a 64-bit float,
   such as `9007199254740993` or `1e-400`, is refused. Up to 15 digits written without an exponent always fit; use a text
   field for longer ones.

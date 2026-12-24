@@ -1940,7 +1940,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise."
+        "description": "Bumps the entry version; does not take If-Match. Any status but published folds the working draft of a published entry into it, and is a 409 when the draft moves the entry to an address that scheduled work of another entry reserves. Scheduling is a 422 when custom fields of that draft could not be published; for draft, private and trash the entry then keeps the values it had on the site, and a revision keeps the draft's. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one. The scheduler also checks that the user who scheduled the entry may still publish it, and puts it back to draft otherwise."
       }
     },
     "/api/v1/admin/entries/{id}/assignees": {
@@ -12792,7 +12792,7 @@
       "post": {
         "operationId": "publishRelease",
         "summary": "Publish every entry in a release",
-        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.",
+        "description": "Applies every pinned entry in one transaction and queues one deploy. An open, scheduled or failed release can be published. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, has custom fields that cannot go live as they were pinned, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. With skip_failed those entries are skipped instead: the rest are published, the skipped ones stay in the release with their reason, and the response lists them under skipped. When no entry can go it is the same 409. A release that changed since expected_updated_at gets 409. Requires entries:publish_own.",
         "tags": [
           "releases"
         ],

@@ -536,8 +536,7 @@ func (s *Store) publish(ctx context.Context, id uuid.UUID, seen *time.Time, u *a
 
 // publishPinsTx publishes pins in tx. With skipFailed it drops each entry a
 // publish names as blocked and tries the rest, until a publish succeeds or no
-// entry is left. Content refuses a batch before it writes anything, so a
-// refused attempt leaves nothing to undo.
+// entry is left. A refused attempt leaves nothing to undo.
 func (s *Store) publishPinsTx(ctx context.Context, tx pgx.Tx, pins []content.PinnedEntry, u *auth.User, name string, skipFailed bool) ([]Skipped, error) {
 	skipped := []Skipped{}
 	for {

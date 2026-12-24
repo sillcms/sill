@@ -185,6 +185,9 @@ func TestEntriesImportTakesRequiredSharedFieldFromTheSource(t *testing.T) {
 	if code, stderr := run(line("de", `{"code":"B2"}`, uuid.New()), "--dry-run"); code != 1 || !strings.Contains(stderr, "line 1: Venue is required") {
 		t.Errorf("dry run without a required translatable field = %d, %s, want line 1 refused", code, stderr)
 	}
+	if code, stderr := run(line("de", `{"venue":"Halle","code":null}`, uuid.New()), "--dry-run"); code != 1 || !strings.Contains(stderr, "line 1: Code is required") {
+		t.Errorf("dry run that clears a required shared field = %d, %s, want line 1 refused", code, stderr)
+	}
 	id := `{"id":"` + uuid.NewString() + `",`
 	twice := strings.ReplaceAll(line("de", `{"venue":"Halle"}`, uuid.New())+line("fr", `{"venue":"Salle"}`, uuid.New()), `{"type"`, id+`"type"`)
 	if code, stderr := run(twice, "--dry-run"); code != 1 || !strings.Contains(stderr, "line 2: the id is already used on line 1") {
