@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
@@ -28,9 +30,26 @@ import (
 // DeliveryTimeout bounds one POST, from dial to the end of the response.
 const DeliveryTimeout = 10 * time.Second
 
+// An endpoint is switched off after this many failed attempts in a row, once
+// they span at least this long, so a short outage on a busy site does not do it.
+const (
+	disableAfterFailures = 10
+	disableAfter         = time.Hour
+)
+
+// A response body is read up to responseReadLimit, and the log keeps the first
+// responseKept bytes of it.
+const (
+	responseReadLimit = 64 << 10
+	responseKept      = 4 << 10
+)
+
 // DeliverArgs carries the payload already rendered at enqueue time, so a
 // retry sends the same bytes and the entry may since have changed or gone.
+// DeliveryID is the delivery's row in the log. Jobs queued before the log
+// existed have none and use their own id.
 type DeliverArgs struct {
+	DeliveryID int64           `json:"delivery_id,omitempty"`
 	EndpointID uuid.UUID       `json:"endpoint_id"`
 	Event      string          `json:"event"`
 	Payload    json.RawMessage `json:"payload"`
@@ -39,9 +58,14 @@ type DeliverArgs struct {
 func (DeliverArgs) Kind() string { return "webhook_delivery" }
 
 // River's default retry policy backs off by attempt^4 seconds, so ten
-// attempts span roughly five hours.
-func (DeliverArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: "webhooks", MaxAttempts: 10}
+// attempts span roughly five hours. Someone waits for the result of a test, so
+// it gets one.
+func (a DeliverArgs) InsertOpts() river.InsertOpts {
+	opts := river.InsertOpts{Queue: "webhooks", MaxAttempts: 10}
+	if a.Event == EventTest {
+		opts.MaxAttempts = 1
+	}
+	return opts
 }
 
 // Payload is the JSON body of every delivery. It never carries the entry body.
@@ -73,9 +97,12 @@ func (n *Notifier) WithModel(m *model.Model) *Notifier {
 	return n
 }
 
-// EntryEventTx queues one delivery per endpoint subscribed to event.
+// EntryEventTx queues one delivery per endpoint subscribed to event in the
+// entry's language, switched off or not: the worker holds back those of an
+// endpoint that is off, so a content write never waits for a change to one.
 func (n *Notifier) EntryEventTx(ctx context.Context, tx pgx.Tx, event string, e content.Entry) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM webhook_endpoints WHERE $1 = ANY (events) ORDER BY id`, event)
+	rows, err := tx.Query(ctx, `SELECT id FROM webhook_endpoints
+		WHERE $1 = ANY (events) AND (languages = '{}' OR $2 = ANY (languages)) ORDER BY id FOR KEY SHARE`, event, e.Lang)
 	if err != nil {
 		return err
 	}
@@ -104,25 +131,22 @@ func (n *Notifier) EntryEventTx(ctx context.Context, tx pgx.Tx, event string, e 
 	if err != nil {
 		return err
 	}
-	params := make([]river.InsertManyParams, len(ids))
-	for i, id := range ids {
-		params[i] = river.InsertManyParams{Args: DeliverArgs{EndpointID: id, Event: event, Payload: payload}}
-	}
-	_, err = n.client.InsertManyTx(ctx, tx, params)
+	_, err = queueTx(ctx, tx, n.client, ids, event, payload)
 	return err
 }
 
 type Worker struct {
 	river.WorkerDefaults[DeliverArgs]
-	pool   *pgxpool.Pool
-	http   *http.Client
-	signer *botauth.Signer
+	pool    *pgxpool.Pool
+	http    *http.Client
+	signer  *botauth.Signer
+	secrets *Secrets
 }
 
 // NewWorker delivers through a client that refuses non-public addresses unless
 // allowPrivate is set for local development. Redirects are never followed. A
 // nil signer skips the Web Bot Auth signature.
-func NewWorker(pool *pgxpool.Pool, signer *botauth.Signer, allowPrivate bool) *Worker {
+func NewWorker(pool *pgxpool.Pool, signer *botauth.Signer, secrets *Secrets, allowPrivate bool) *Worker {
 	client := botauth.PublicHTTPClient(DeliveryTimeout)
 	if allowPrivate {
 		client = &http.Client{
@@ -130,7 +154,7 @@ func NewWorker(pool *pgxpool.Pool, signer *botauth.Signer, allowPrivate bool) *W
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
-	return &Worker{pool: pool, http: client, signer: signer}
+	return &Worker{pool: pool, http: client, signer: signer, secrets: secrets}
 }
 
 func (w *Worker) Timeout(*river.Job[DeliverArgs]) time.Duration {
@@ -138,56 +162,178 @@ func (w *Worker) Timeout(*river.Job[DeliverArgs]) time.Duration {
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[DeliverArgs]) error {
-	var target, secret string
-	err := w.pool.QueryRow(ctx, `SELECT url, secret FROM webhook_endpoints WHERE id = $1`, job.Args.EndpointID).
-		Scan(&target, &secret)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+	args := job.Args
+	if args.DeliveryID == 0 {
+		args.DeliveryID = job.ID
 	}
-	if err != nil {
+	to, err := w.claim(ctx, args)
+	if err != nil || to == nil {
 		return err
 	}
-	attemptedAt := time.Now()
-	status, sendErr := w.send(ctx, target, secret, job)
-	detail := ""
-	if sendErr != nil {
-		detail = sendErr.Error()
-	}
-	// A slow earlier attempt must not overwrite a newer outcome.
-	_, err = w.pool.Exec(context.WithoutCancel(ctx), `UPDATE webhook_endpoints
-		SET last_status = $2, last_error = $3, last_delivery_at = $4
-		WHERE id = $1 AND (last_delivery_at IS NULL OR last_delivery_at <= $4)`,
-		job.Args.EndpointID, status, detail, attemptedAt)
-	return errors.Join(sendErr, err)
+	out := outcome{at: time.Now(), last: job.Attempt >= job.MaxAttempts}
+	out.sendErr = w.send(ctx, *to, args, &out)
+	out.duration = time.Since(out.at)
+	return errors.Join(out.sendErr, w.record(ctx, args, out))
 }
 
-// send returns the response status, or nil when no response arrived.
-func (w *Worker) send(ctx context.Context, target, secret string, job *river.Job[DeliverArgs]) (*int, error) {
-	body := []byte(job.Args.Payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+// target is where and how to send one delivery. next is the secret that takes
+// over when an ongoing rotation ends.
+type target struct {
+	url, secret, next string
+	unreadable        error
+}
+
+// claim returns nil when there is nothing to send: the endpoint is gone or off,
+// or the delivery is no longer pending, such as when River runs a job again
+// that had finished.
+func (w *Worker) claim(ctx context.Context, args DeliverArgs) (*target, error) {
+	return db.InTx(ctx, w.pool, func(tx pgx.Tx) (*target, error) {
+		var to target
+		var plain, sealed, previous string
+		var on bool
+		err := tx.QueryRow(ctx, `SELECT url, secret, secret_sealed,
+				CASE WHEN previous_secret_expires_at > now() THEN previous_secret_sealed ELSE '' END, disabled_at IS NULL
+			FROM webhook_endpoints WHERE id = $1 FOR SHARE`, args.EndpointID).Scan(&to.url, &plain, &sealed, &previous, &on)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !on && args.Event != EventTest {
+			_, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries AS d (id, endpoint_id, event, payload, status) VALUES ($1, $2, $3, $4, 'waiting')
+				ON CONFLICT (id) DO UPDATE SET status = 'waiting' WHERE d.status = 'pending'`,
+				args.DeliveryID, args.EndpointID, args.Event, args.Payload)
+			return nil, err
+		}
+		var status string
+		err = tx.QueryRow(ctx, `SELECT status FROM webhook_deliveries WHERE id = $1`, args.DeliveryID).Scan(&status)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil && status != StatusPending {
+			return nil, nil
+		}
+		to.secret, to.unreadable = w.secrets.open(args.EndpointID, plain, sealed)
+		if previous != "" && to.unreadable == nil {
+			to.next = to.secret
+			to.secret, to.unreadable = w.secrets.open(args.EndpointID, "", previous)
+		}
+		return &to, nil
+	})
+}
+
+// outcome is what one attempt led to. status is nil when no response arrived.
+type outcome struct {
+	at       time.Time
+	duration time.Duration
+	status   *int
+	body     string
+	sendErr  error
+	last     bool
+}
+
+func (w *Worker) send(ctx context.Context, to target, args DeliverArgs, out *outcome) error {
+	if to.unreadable != nil {
+		return to.unreadable
+	}
+	body := []byte(args.Payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.url, bytes.NewReader(body))
 	if err != nil {
-		return nil, errors.New("webhook: invalid URL")
+		return errors.New("webhook: invalid URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-CMS-Event", job.Args.Event)
-	req.Header.Set("X-CMS-Delivery", strconv.FormatInt(job.ID, 10))
-	deploy.SignHook(req, secret, body, time.Now())
+	req.Header.Set("X-CMS-Event", args.Event)
+	req.Header.Set("X-CMS-Delivery", strconv.FormatInt(args.DeliveryID, 10))
+	now := time.Now()
+	deploy.SignHook(req, to.secret, body, now)
+	if to.next != "" {
+		next := &http.Request{Header: http.Header{}}
+		deploy.SignHook(next, to.next, body, now)
+		req.Header.Set("X-CMS-Timestamp-Signature-Next", next.Header.Get("X-CMS-Timestamp-Signature"))
+	}
 	if w.signer != nil {
 		w.signer.SignRequest(req)
 	}
 	resp, err := w.http.Do(req)
 	if err != nil {
-		// The URL can carry a token in its query; keep it out of last_error.
+		// The URL can carry a token in its query; keep it out of the log.
 		if uerr, ok := errors.AsType[*url.Error](err); ok {
 			err = uerr.Err
 		}
-		return nil, fmt.Errorf("webhook: %w", err)
+		return errors.New(loggable("webhook: "+err.Error(), to))
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	status := resp.StatusCode
-	if status < 200 || status > 299 {
-		return &status, fmt.Errorf("webhook returned %d", status)
+	// What arrived before a read error is still worth showing.
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, responseReadLimit))
+	out.status, out.body = &resp.StatusCode, loggable(string(raw), to)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("webhook returned %d", resp.StatusCode)
 	}
-	return &status, nil
+	return nil
+}
+
+// loggable makes text from a receiver fit for the log: without the secrets it
+// may echo, valid for PostgreSQL, which takes no NUL, and cut to responseKept.
+func loggable(text string, to target) string {
+	for _, secret := range []string{to.secret, to.next} {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "[secret]")
+		}
+	}
+	text = strings.ReplaceAll(text, "\x00", "")
+	if len(text) > responseKept {
+		text = text[:responseKept]
+	}
+	return strings.ToValidUTF8(text, "")
+}
+
+// record writes the attempt to the log and, except for a test, to the endpoint,
+// which it switches off when it keeps failing.
+func (w *Worker) record(ctx context.Context, args DeliverArgs, out outcome) error {
+	ctx = context.WithoutCancel(ctx)
+	status, detail := StatusDelivered, ""
+	if out.sendErr != nil {
+		detail = out.sendErr.Error()
+		status = StatusPending
+		if out.last {
+			status = StatusFailed
+		}
+	}
+	switchedOff := false
+	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		if args.Event != EventTest {
+			// A slow earlier attempt must not overwrite a newer outcome.
+			if _, err := tx.Exec(ctx, `UPDATE webhook_endpoints
+				SET last_status = $2, last_error = $3, last_delivery_at = $4, last_duration_ms = $5,
+					failures = CASE WHEN $3 = '' THEN 0 ELSE failures + 1 END,
+					failing_since = CASE WHEN $3 = '' THEN NULL ELSE coalesce(failing_since, $4) END
+				WHERE id = $1 AND (last_delivery_at IS NULL OR last_delivery_at <= $4)`,
+				args.EndpointID, out.status, detail, out.at, out.duration.Milliseconds()); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET disabled_at = now(), disabled_reason = $2
+				WHERE id = $1 AND disabled_at IS NULL AND failures >= $3 AND failing_since <= $4`,
+				args.EndpointID, DisabledByFailing, disableAfterFailures, out.at.Add(-disableAfter))
+			if err != nil {
+				return err
+			}
+			switchedOff = tag.RowsAffected() > 0
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries AS d (id, endpoint_id, event, payload, status, attempts,
+				status_code, error, response_body, duration_ms, last_attempt_at)
+			VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8, $9, $10)
+			ON CONFLICT (id) DO UPDATE SET status = excluded.status, attempts = d.attempts + 1, status_code = excluded.status_code,
+				error = excluded.error, response_body = excluded.response_body, duration_ms = excluded.duration_ms,
+				last_attempt_at = excluded.last_attempt_at`,
+			args.DeliveryID, args.EndpointID, args.Event, args.Payload, status, out.status, detail, out.body, out.duration.Milliseconds(), out.at)
+		return err
+	})
+	if db.IsForeignKeyViolation(err) {
+		return nil // The endpoint was deleted during the attempt.
+	}
+	if err == nil && switchedOff {
+		slog.WarnContext(ctx, "webhook endpoint switched off after repeated failures", "event", "webhook.endpoint_disabled", "endpoint_id", args.EndpointID)
+	}
+	return err
 }

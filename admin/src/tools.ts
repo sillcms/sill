@@ -17,7 +17,6 @@ const TOOL_SECTIONS = [
   { value: 'backups', label: 'Backups and restore', capability: 'backups:manage' },
   { value: 'exports', label: 'Export', capability: 'exports:manage' },
   { value: 'wordpress', label: 'WordPress import', capability: 'imports:manage' },
-  { value: 'webhooks', label: 'Webhooks', capability: 'webhooks:manage' },
 ] as const;
 export type ToolView = (typeof TOOL_SECTIONS)[number]['value'];
 

@@ -1,0 +1,132 @@
+.wh-panel,
+.wh-form,
+.wh-form fieldset,
+.wh-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+
+.wh-panel {
+  margin-top: var(--sp-16);
+}
+
+.wh-form fieldset {
+  gap: var(--sp-8);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wh-form legend {
+  margin-bottom: var(--sp-8);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.wh-languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8) var(--sp-20);
+}
+
+.wh-secret {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-8);
+}
+
+.wh-secret .ui-field {
+  flex: 1;
+}
+
+.wh-name,
+.wh-endpoint,
+.wh-error {
+  overflow-wrap: anywhere;
+}
+
+.wh-error {
+  margin: 0;
+  color: var(--err);
+  font-size: var(--text-sm);
+}
+
+.wh-latency {
+  margin-inline-start: var(--sp-8);
+  color: var(--sub);
+}
+
+.wh-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-8);
+}
+
+.wh-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.wh-open:hover {
+  text-decoration-color: currentColor;
+}
+
+.wh-facts h3,
+.wh-facts dl,
+.wh-facts dd,
+.wh-facts pre {
+  margin: 0;
+}
+
+.wh-facts h3 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.wh-facts dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--sp-16);
+}
+
+.wh-facts dt {
+  margin-bottom: var(--sp-4);
+  color: var(--sub);
+  font-size: var(--text-xs);
+}
+
+.wh-facts dd {
+  font-size: var(--text-sm);
+}
+
+.wh-facts pre {
+  max-height: 240px;
+  padding: var(--sp-12);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 639px) {
+  .wh-page .ui-btn,
+  .wh-page .ui-ib,
+  .wh-open {
+    min-height: 44px;
+  }
+}

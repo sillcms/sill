@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { WebhookSchema } from './webhooks';
+import { deliveryResult, WebhookSchema, WebhookSearch } from './webhooks';
 
-const input = { url: 'https://example.test/hooks', events: ['entry.published'], secret: 'verification-only-signing-key' };
+const input = { name: '', url: 'https://example.test/hooks', events: ['entry.published'], languages: [] };
 
 test('webhook URLs must be absolute HTTPS without embedded credentials', () => {
   expect(WebhookSchema.safeParse(input).success).toBe(true);
@@ -15,7 +15,11 @@ test('webhooks cannot subscribe to no events or unsupported events', () => {
   expect(WebhookSchema.safeParse({ ...input, events: ['entry.created'] }).success).toBe(false);
 });
 
-test('a webhook signing secret cannot be empty or too short', () => {
-  expect(WebhookSchema.safeParse({ ...input, secret: '' }).success).toBe(false);
-  expect(WebhookSchema.safeParse({ ...input, secret: 'short' }).success).toBe(false);
+test('one bad filter in the address leaves the others', () => {
+  expect(WebhookSearch.parse({ view: 'deliveries', result: 'lost', page: 2 })).toEqual({ view: 'deliveries', page: 2, result: undefined, endpoint: undefined, delivery: undefined });
+});
+
+test('a pending delivery is retrying only after its first attempt', () => {
+  expect(deliveryResult({ status: 'pending', attempts: 0 }).label).toBe('Queued');
+  expect(deliveryResult({ status: 'pending', attempts: 3 }).label).toBe('Retrying');
 });

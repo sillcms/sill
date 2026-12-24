@@ -6,13 +6,12 @@ import { toolSections, type ToolView } from '../../tools';
 import { BackupsPanel } from '../../tools-backups';
 import { ExportsPanel } from '../../tools-exports';
 import { WordPressPanel } from '../../tools-wordpress';
-import { WebhooksPanel } from '../../tools-webhooks';
 import { EmptyState, Page, PageHeader } from '../../ui/Page';
 import { Select } from '../../ui/Select';
 import '../../tools.css';
 
 export const Route = createFileRoute('/_app/tools')({
-  validateSearch: z.object({ view: z.enum(['backups', 'exports', 'wordpress', 'webhooks']).default('backups').catch('backups'), page: z.number().int().positive().default(1).catch(1), run: z.string().uuid().optional().catch(undefined) }),
+  validateSearch: z.object({ view: z.enum(['backups', 'exports', 'wordpress']).default('backups').catch('backups'), page: z.number().int().positive().default(1).catch(1), run: z.string().uuid().optional().catch(undefined) }),
   component: ToolsPage,
 });
 
@@ -30,7 +29,7 @@ function ToolsPage() {
     <div className="ops-layout">
       <nav className="ops-nav" aria-label="Tools sections">{sections.map((section) => <Link key={section.value} to="/tools" search={{ view: section.value, page: 1 }} aria-current={view === section.value ? 'page' : undefined}>{section.label}</Link>)}</nav>
       <div className="ops-mobile-nav"><Select label="Tools section" value={view} onValueChange={(next) => void navigate({ search: { view: sections.find((section) => section.value === next)?.value ?? first.value, page: 1 } })} options={sections.map(({ value, label }) => ({ value, label }))} /></div>
-      <div className="ops-content">{view === 'backups' ? <BackupsPanel page={search.page} onPage={onPage} /> : view === 'exports' ? <ExportsPanel page={search.page} onPage={onPage} /> : view === 'webhooks' ? <WebhooksPanel page={search.page} onPage={onPage} /> : <WordPressPanel runId={search.run} onRun={(run) => void navigate({ search: { view: 'wordpress', page: 1, run } })} />}</div>
+      <div className="ops-content">{view === 'backups' ? <BackupsPanel page={search.page} onPage={onPage} /> : view === 'exports' ? <ExportsPanel page={search.page} onPage={onPage} /> : <WordPressPanel runId={search.run} onRun={(run) => void navigate({ search: { view: 'wordpress', page: 1, run } })} />}</div>
     </div>
   </Page>;
 }

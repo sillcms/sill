@@ -99,6 +99,8 @@ GET /api/v1/admin/exports/:id 2
 GET /api/v1/admin/exports/:id/download 2
 GET /api/v1/admin/imports/wordpress/runs/:id 2
 GET /api/v1/admin/webhooks 2
+GET /api/v1/admin/webhooks/deliveries 2
+GET /api/v1/admin/webhooks/deliveries/:id 2
 GET /api/v1/admin/entries/counts 2
 GET /api/v1/admin/me/assignments 2
 GET /api/v1/admin/entries 2
@@ -216,6 +218,11 @@ POST /api/v1/admin/imports/wordpress/wxr 4
 POST /api/v1/admin/imports/wordpress/runs/:id/import 2
 POST /api/v1/admin/imports/wordpress/runs/:id/retry 2
 POST /api/v1/admin/webhooks 3
+POST /api/v1/admin/webhooks/deliveries/:id/retry 2
+POST /api/v1/admin/webhooks/:id/enable 2
+POST /api/v1/admin/webhooks/:id/disable 2
+POST /api/v1/admin/webhooks/:id/rotate-secret 3
+POST /api/v1/admin/webhooks/:id/test 2
 POST /api/v1/admin/entries 4
 POST /api/v1/admin/entries/bulk 2
 POST /api/v1/admin/entries/:id/duplicate 3
@@ -274,6 +281,7 @@ PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
 PUT /api/v1/admin/cache/cdn 2
 PUT /api/v1/admin/integrations/analytics 2
+PUT /api/v1/admin/webhooks/:id 2
 PUT /api/v1/admin/entries/:id 3
 PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/releases/:id/entries/:entryId 2

@@ -136,7 +136,9 @@ GET /api/v1/admin/translations/summary none=401 administrator=passed author=403 
 GET /api/v1/admin/users none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/users/tokens none=401 administrator=passed author=403 contributor=403 editor=403
-GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/webhooks/deliveries none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/webhooks/deliveries/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PATCH /api/v1/admin/deploy-hooks/:name none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/languages/:code none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -237,6 +239,11 @@ POST /api/v1/admin/users/:id/impersonate none=401 administrator=403 author=403 c
 POST /api/v1/admin/users/:id/password-reset none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/users/:id/reactivate none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/webhooks/:id/disable none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/webhooks/:id/enable none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/webhooks/:id/rotate-secret none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/webhooks/:id/test none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/webhooks/deliveries/:id/retry none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/cache/cdn none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entries/:id/assignees none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -263,3 +270,4 @@ PUT /api/v1/admin/session/password none=401 administrator=403 author=403 contrib
 PUT /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PUT /api/v1/admin/users/:id/role none=401 administrator=passed author=403 contributor=403 editor=403
+PUT /api/v1/admin/webhooks/:id none=401 administrator=passed author=403 contributor=403 editor=403
