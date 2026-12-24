@@ -3,7 +3,7 @@
   "info": {
     "title": "Sill admin API",
     "version": "1.0.0",
-    "description": "The tokened admin API on LISTEN_ADDR. /api/v1/admin takes a per-user cms_ token and enforces role capabilities. Errors are RFC 9457 problem details. Every response carries X-Request-Id. The anonymous content API under /api/public/v1 has its own OpenAPI document."
+    "description": "The tokened admin API on LISTEN_ADDR. /api/v1/admin takes a per-user cms_ token and enforces role capabilities. Errors are RFC 9457 problem details. Every response carries X-Request-Id. Any request that needs a signed-in user may name that user in X-CMS-User; when it names anyone but the caller, nothing is changed and the answer is 409 with code user_changed. The anonymous content API under /api/public/v1 has its own OpenAPI document."
   },
   "servers": [
     {
