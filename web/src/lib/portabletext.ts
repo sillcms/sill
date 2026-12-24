@@ -67,7 +67,7 @@ export const caveatWord = "Caveat";
 
 function listItemOpen(kind: unknown): string {
   if (kind === "check") return '<li class="cms-item-check">';
-  if (kind === "caveat") return `<li class="cms-item-caveat"><span class="cms-visually-hidden">${caveatWord}: </span>`;
+  if (kind === "caveat") return `<li class="cms-item-caveat"><span class="cms-visually-hidden" lang="en">${caveatWord}: </span>`;
   return "<li>";
 }
 

@@ -1,23 +1,30 @@
 ---
 import type { NavLink } from "../lib/menus";
+import "./menu-list.css";
 
 interface Props {
   links: NavLink[];
+  // The labels' language, for a <nav> whose own name is English.
+  lang?: string;
+  // The theme shows nested lists only on hover and focus; see scripts/header-menus.ts.
+  dropdown?: boolean;
 }
-const { links } = Astro.props;
+const { links, lang, dropdown = false } = Astro.props;
 ---
-<ul>
+<ul lang={lang}>
   {links.map((link) => (
     <li>
       {link.href ? (
-        <a href={link.href} target={link.newTab ? "_blank" : undefined} rel={link.newTab ? "noopener noreferrer" : undefined}>
+        <a href={link.href} lang={link.lang} target={link.newTab ? "_blank" : undefined} rel={link.newTab ? "noopener noreferrer" : undefined}>
           {link.label}
         </a>
+      ) : dropdown ? (
+        /* A button, so a theme's :focus-within rule opens the children from the keyboard. */
+        <button type="button" class="menu-heading">{link.label}</button>
       ) : (
-        /* Focusable so a theme's :focus-within rule opens the children from the keyboard. */
-        <span class="menu-heading" tabindex="0">{link.label}</span>
+        <span class="menu-heading">{link.label}</span>
       )}
-      {link.children.length > 0 && <Astro.self links={link.children} />}
+      {link.children.length > 0 && <Astro.self links={link.children} dropdown={dropdown} />}
     </li>
   ))}
 </ul>

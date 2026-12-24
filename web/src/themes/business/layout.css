@@ -13,6 +13,8 @@
     color: var(--color-text);
     font-family: var(--font-body);
     line-height: 1.6;
+    /* Keeps what is focused or linked to out from under the sticky header. */
+    scroll-padding-block-start: 6rem;
   }
 
   &:root:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -32,6 +34,7 @@
     background: var(--color-bg);
     color: var(--color-text);
     font-family: var(--font-body);
+    overflow-wrap: break-word;
     text-rendering: optimizeLegibility;
   }
 
@@ -105,6 +108,13 @@
 
   .skip-link:focus-visible {
     transform: translateY(0);
+  }
+
+  /* The shared search page (components/SearchResults.astro) has no frame of its own. */
+  .search-page {
+    inline-size: min(100% - var(--space-6), 74rem);
+    margin-inline: auto;
+    padding-block: var(--space-7);
   }
 
   .business-header {
@@ -476,6 +486,7 @@
 
   @media (max-width: 34rem) {
     .business-header-inner {
+      flex-wrap: wrap;
       inline-size: min(100% - var(--space-4), 74rem);
     }
 

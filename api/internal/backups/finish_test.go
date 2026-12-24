@@ -227,9 +227,7 @@ func TestRecoveryWaitsForTheOperationsLockAndSaysSo(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, maintenance_before) VALUES ($1, 'restore', 'running', false)`, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := site.SetMaintenance(t.Context(), true); err != nil {
-		t.Fatal(err)
-	}
+	turnMaintenanceOn(t, pool, site)
 	if err := s.fence(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}

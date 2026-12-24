@@ -182,7 +182,7 @@ func TestPruneCountsWhatItRemoved(t *testing.T) {
 	}
 }
 
-func TestPruneKeepsRevisionsAndPins(t *testing.T) {
+func TestPruneTakesReleasesAndKeepsRevisions(t *testing.T) {
 	f := newFieldsFixture(t)
 	before := f.declaring(t, model.Text("venue"), model.Text("memo"))
 	e := before.create(t, event("kept", "en", `{"memo":"x"}`))
@@ -197,21 +197,18 @@ func TestPruneKeepsRevisionsAndPins(t *testing.T) {
 	before.save(t, e.ID, event("kept", "en", `{"venue":"Hall"}`))
 	wantFields(t, "stored fields before pruning", f.stored(t, "kept"), `{"venue":"Hall","memo":"x"}`)
 
-	want := content.OrphanedField{Type: "event", Key: "memo", Entries: 1, Values: 1}
+	want := content.OrphanedField{Type: "event", Key: "memo", Entries: 1, Values: 2}
 	if got, err := f.declaring(t, model.Text("venue")).PruneOrphanedFields(t.Context()); err != nil || len(got) != 1 || got[0] != want {
 		t.Fatalf("pruned = %+v, %v, want %+v", got, err, want)
 	}
 	wantFields(t, "stored fields after pruning", f.stored(t, "kept"), `{"venue":"Hall"}`)
-	for table, query := range map[string]string{
-		"revisions": `SELECT count(*) FROM entry_revisions WHERE entry_id = $1 AND fields ->> 'memo' = 'x'`,
-		"pins":      `SELECT count(*) FROM release_entries WHERE entry_id = $1 AND fields ->> 'memo' = 'x'`,
-	} {
-		var n int
-		if err := f.pool.QueryRow(t.Context(), query, e.ID).Scan(&n); err != nil {
+	for table, want := range map[string]bool{"entry_revisions": true, "release_entries": false} {
+		var got bool
+		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM `+table+` WHERE entry_id = $1 AND fields ? 'memo')`, e.ID).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
-		if n == 0 {
-			t.Errorf("%s with the memo after pruning = 0, want it kept", table)
+		if got != want {
+			t.Errorf("%s holds the memo after pruning = %v, want %v", table, got, want)
 		}
 	}
 }

@@ -17,9 +17,10 @@ type OrphanedField struct {
 	Type string
 	Key  string
 	// Entries counts an entry once, whether the key is in it, in its working
-	// draft or in both.
+	// draft, in a release's copy of it or in several of them.
 	Entries int
-	// Values counts the entry's value and its working draft's separately.
+	// Values counts the values in the entry, in its working draft and in each
+	// release separately.
 	Values int
 }
 
@@ -30,6 +31,8 @@ func (s *Store) OrphanedFields(ctx context.Context) ([]OrphanedField, error) {
 			SELECT e.id, e.type, k.key FROM entries e, jsonb_object_keys(e.fields) AS k(key)
 			UNION ALL
 			SELECT d.entry_id, d.type, k.key FROM entry_drafts d, jsonb_object_keys(d.fields) AS k(key)
+			UNION ALL
+			SELECT r.entry_id, r.type, k.key FROM release_entries r, jsonb_object_keys(r.fields) AS k(key)
 		) stored GROUP BY type, key ORDER BY type, key`)
 	if err != nil {
 		return nil, err
@@ -47,10 +50,11 @@ func (s *Store) OrphanedFields(ctx context.Context) ([]OrphanedField, error) {
 	return out, nil
 }
 
-// PruneOrphanedFields removes the values OrphanedFields lists from entries and
-// working drafts, and returns what it removed, which is less when another prune
-// got there first. Revisions and release pins keep theirs. It commits a batch of entries at a time, so after an error some
-// values are gone and running it again removes the rest.
+// PruneOrphanedFields removes the values OrphanedFields lists from entries,
+// working drafts and releases, and returns what it removed, which is less when
+// another prune got there first. Revisions keep theirs. It commits a batch of
+// entries at a time, so after an error some values are gone and running it again
+// removes the rest.
 func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error) {
 	// Search text saved while a field was declared still holds its value.
 	if err := s.RefreshSearchText(ctx); err != nil {
@@ -68,7 +72,8 @@ func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error
 	for after := uuid.Nil; ; {
 		rows, err := s.pool.Query(ctx, `SELECT e.id FROM entries e LEFT JOIN entry_drafts d ON d.entry_id = e.id
 			WHERE e.id > $1 AND EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS o(type, key)
-				WHERE o.type = e.type AND e.fields ? o.key OR o.type = d.type AND d.fields ? o.key)
+				WHERE o.type = e.type AND e.fields ? o.key OR o.type = d.type AND d.fields ? o.key
+					OR EXISTS (SELECT 1 FROM release_entries r WHERE r.entry_id = e.id AND r.type = o.type AND r.fields ? o.key))
 			ORDER BY e.id LIMIT 100`, after, types, keys)
 		if err != nil {
 			return nil, err
@@ -95,10 +100,15 @@ func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error
 	}
 }
 
-// pruneTx removes keys[i] from the entries in ids of type types[i] and from
-// their working drafts, and counts what they held under any of keys. Versions
-// stay, since no response shows these values.
+// pruneTx removes keys[i] from the entries in ids of type types[i], from their
+// working drafts and from releases, and counts what they held under any of
+// keys. Versions stay, since no response shows these values.
 func (s *Store) pruneTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, types, keys []string) ([]OrphanedField, error) {
+	// A publish holds its release while it writes what it read from it, so this
+	// waits for one that already read the values. It takes the release first too.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM releases WHERE status <> 'published' ORDER BY id FOR NO KEY UPDATE`); err != nil {
+		return nil, err
+	}
 	if err := lockTranslationsTx(ctx, tx, ids...); err != nil {
 		return nil, err
 	}
@@ -107,6 +117,8 @@ func (s *Store) pruneTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, types, 
 			SELECT e.id, e.type, k.key FROM entries e, jsonb_object_keys(e.fields) AS k(key) WHERE e.id = ANY($1)
 			UNION ALL
 			SELECT d.entry_id, d.type, k.key FROM entry_drafts d, jsonb_object_keys(d.fields) AS k(key) WHERE d.entry_id = ANY($1)
+			UNION ALL
+			SELECT r.entry_id, r.type, k.key FROM release_entries r, jsonb_object_keys(r.fields) AS k(key) WHERE r.entry_id = ANY($1)
 		) stored WHERE (type, key) IN (SELECT * FROM unnest($2::text[], $3::text[])) GROUP BY type, key`, ids, types, keys)
 	if err != nil {
 		return nil, err
@@ -135,6 +147,11 @@ func (s *Store) pruneTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, types, 
 	if _, err := tx.Exec(ctx, `UPDATE entry_drafts d SET fields = d.fields - o.keys
 		FROM (SELECT type, array_agg(key) AS keys FROM unnest($2::text[], $3::text[]) AS u(type, key) GROUP BY type) o
 		WHERE d.entry_id = ANY($1) AND d.type = o.type AND d.fields ?| o.keys`, ids, types, keys); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE release_entries r SET fields = r.fields - o.keys
+		FROM (SELECT type, array_agg(key) AS keys FROM unnest($2::text[], $3::text[]) AS u(type, key) GROUP BY type) o
+		WHERE r.entry_id = ANY($1) AND r.type = o.type AND r.fields ?| o.keys`, ids, types, keys); err != nil {
 		return nil, err
 	}
 	if len(tags) == 0 {

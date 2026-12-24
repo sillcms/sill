@@ -94,7 +94,7 @@ func TestModelPrune(t *testing.T) {
 	}{
 		{[]string{"model", "orphans"}, "event  venue  1", `{"venue": "Hall"}`},
 		{[]string{"model", "prune"}, "nothing was removed; values `sill model prune --yes` would remove for good: 1\n", `{"venue": "Hall"}`},
-		{[]string{"model", "prune", "--yes"}, "values removed from entries and working drafts: 1\n", `{}`},
+		{[]string{"model", "prune", "--yes"}, "values removed from entries, working drafts and releases: 1\n", `{}`},
 		{[]string{"model", "orphans"}, "belongs to a declared field", `{}`},
 	} {
 		var stdout, stderr bytes.Buffer
