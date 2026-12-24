@@ -12,7 +12,7 @@ import {
   WEBHOOK_PAGE_SIZE, type WebhookFilters, webhookKeys, webhookName, webhookNamesQuery,
 } from './webhooks';
 
-export function DeliveriesPanel({ filters, manage, onFilters }: { filters: WebhookFilters; manage: boolean; onFilters: (next: Partial<WebhookFilters>) => void }) {
+export function DeliveriesPanel({ filters, manage, resend, onFilters }: { filters: WebhookFilters; manage: boolean; resend: boolean; onFilters: (next: Partial<WebhookFilters>) => void }) {
   const list = useQuery(deliveriesQuery(filters));
   const endpoints = useQuery(webhookNamesQuery);
   const nameOf = (id: string) => {
@@ -82,12 +82,12 @@ export function DeliveriesPanel({ filters, manage, onFilters }: { filters: Webho
           onNext={() => onFilters({ page: page + 1 })}
         />
       )}
-      {filters.delivery !== undefined && <DeliveryDialog id={filters.delivery} manage={manage} nameOf={nameOf} onClose={() => onFilters({ delivery: undefined })} />}
+      {filters.delivery !== undefined && <DeliveryDialog id={filters.delivery} manage={manage} resend={resend} nameOf={nameOf} onClose={() => onFilters({ delivery: undefined })} />}
     </div>
   );
 }
 
-function DeliveryDialog({ id, manage, nameOf, onClose }: { id: number; manage: boolean; nameOf: (id: string) => string; onClose: () => void }) {
+function DeliveryDialog({ id, manage, resend, nameOf, onClose }: { id: number; manage: boolean; resend: boolean; nameOf: (id: string) => string; onClose: () => void }) {
   const client = useQueryClient();
   const delivery = useQuery(deliveryQuery(id));
   const d = delivery.data;
@@ -106,7 +106,7 @@ function DeliveryDialog({ id, manage, nameOf, onClose }: { id: number; manage: b
       description={d ? <>To <bdi>{nameOf(d.endpoint_id)}</bdi></> : undefined}
       footer={
         <>
-          {manage && finished && <Button disabled={retry.isPending} onClick={() => retry.mutate()}>{retry.isPending ? 'Retrying…' : 'Send again'}</Button>}
+          {resend && finished && <Button disabled={retry.isPending} onClick={() => retry.mutate()}>{retry.isPending ? 'Retrying…' : 'Send again'}</Button>}
           <Button variant="primary" onClick={onClose}>Close</Button>
         </>
       }

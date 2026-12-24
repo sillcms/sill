@@ -16,7 +16,18 @@ func webhookFor(c fiber.Ctx, e webhooks.Endpoint) webhooks.Endpoint {
 	if u, _ := auth.UserFromContext(c); !u.Has(auth.CapWebhooksManage) {
 		e.URL = webhooks.MaskURL(e.URL)
 	}
+	e.LastError = webhookErrorFor(c, e.LastError)
 	return e
+}
+
+// webhookErrorFor replaces an attempt's error for a caller who may only read:
+// it can quote the receiver, which may repeat the address webhookFor hides, and
+// name the server's DNS resolver.
+func webhookErrorFor(c fiber.Ctx, text string) string {
+	if u, _ := auth.UserFromContext(c); text != "" && !u.Has(auth.CapWebhooksManage) {
+		return "Only people who manage webhooks can read the error."
+	}
+	return text
 }
 
 // deliveryFor leaves out the payload, which names an entry, unless the caller
@@ -31,6 +42,7 @@ func deliveryFor(c fiber.Ctx, d webhooks.DeliveryDetail) webhooks.DeliveryDetail
 	if !readsEntries || !u.Has(auth.CapWebhooksManage) {
 		d.ResponseBody = nil
 	}
+	d.Error = webhookErrorFor(c, d.Error)
 	return d
 }
 
@@ -85,6 +97,9 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		for i := range list {
+			list[i].Error = webhookErrorFor(c, list[i].Error)
+		}
 		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Get("/webhooks/deliveries/:id", read, func(c fiber.Ctx) error {
@@ -98,7 +113,9 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, deliveryFor(c, delivery))
 	})
-	adm.Post("/webhooks/deliveries/:id/retry", manage, func(c fiber.Ctx) error {
+	// Sending again shows the payload to whoever runs the address the endpoint
+	// has at that time, so it needs what reading the payload needs.
+	adm.Post("/webhooks/deliveries/:id/retry", manage, auth.Require(auth.CapEntriesRead), auth.Require(auth.CapEntriesEditAny), func(c fiber.Ctx) error {
 		id, err := deliveryParam(c)
 		if err != nil {
 			return err
@@ -174,6 +191,16 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, e)
+	})
+	adm.Delete("/webhooks/:id/previous-secret", manage, func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		if err := d.Webhooks.EndPreviousSecret(c.Context(), id); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Post("/webhooks/:id/test", manage, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

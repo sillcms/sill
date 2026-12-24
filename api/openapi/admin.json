@@ -11888,6 +11888,41 @@
         }
       }
     },
+    "/api/v1/admin/webhooks/{id}/previous-secret": {
+      "delete": {
+        "operationId": "endPreviousWebhookSecret",
+        "summary": "Stop signing with a webhook endpoint's replaced secret",
+        "description": "From the next delivery on, only the secret of the last rotation signs. Does nothing when no replaced secret signs any more.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/webhooks/{id}/test": {
       "post": {
         "operationId": "testWebhook",
@@ -12069,7 +12104,7 @@
       "post": {
         "operationId": "retryWebhookDelivery",
         "summary": "Send a finished webhook delivery again",
-        "description": "Same payload and X-CMS-Delivery. 409 while the delivery is still queued or waiting, or its endpoint is off.",
+        "description": "Same payload and X-CMS-Delivery, to the address the endpoint has now. Needs entries:read and entries:edit_any besides webhooks:manage. 409 while the delivery is still queued or waiting, or its endpoint is off.",
         "tags": [
           "webhooks"
         ],
@@ -22056,7 +22091,8 @@
             "description": "HTTP status of the last attempt, null before the first and when no response arrived"
           },
           "last_error": {
-            "type": "string"
+            "type": "string",
+            "description": "Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage"
           },
           "last_delivery_at": {
             "type": [
@@ -22213,7 +22249,8 @@
             "description": "Of the last attempt; null when no response arrived"
           },
           "error": {
-            "type": "string"
+            "type": "string",
+            "description": "Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage"
           },
           "duration_ms": {
             "type": [

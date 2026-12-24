@@ -98,6 +98,7 @@ export const deleteWebhook = (id: string) => api<void>(`/webhooks/${id}`, { meth
 export const enableWebhook = (id: string, sendWaiting: boolean) => post<Webhook>(`/webhooks/${id}/enable`, { send_waiting: sendWaiting });
 export const disableWebhook = (id: string) => post<Webhook>(`/webhooks/${id}/disable`);
 export const rotateWebhookSecret = (id: string) => post<WebhookWithSecret>(`/webhooks/${id}/rotate-secret`);
+export const endPreviousWebhookSecret = (id: string) => api<void>(`/webhooks/${id}/previous-secret`, { method: 'DELETE' });
 export const testWebhook = (id: string) => post<Delivery>(`/webhooks/${id}/test`);
 export const retryDelivery = (id: number) => post<Delivery>(`/webhooks/deliveries/${id}/retry`);
 

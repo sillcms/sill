@@ -163,10 +163,11 @@ func (w *Worker) Timeout(*river.Job[DeliverArgs]) time.Duration {
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[DeliverArgs]) error {
 	args := job.Args
-	if args.DeliveryID == 0 {
+	beforeLog := args.DeliveryID == 0
+	if beforeLog {
 		args.DeliveryID = job.ID
 	}
-	to, err := w.claim(ctx, args)
+	to, err := w.claim(ctx, args, beforeLog)
 	if err != nil || to == nil {
 		return err
 	}
@@ -184,9 +185,10 @@ type target struct {
 }
 
 // claim returns nil when there is nothing to send: the endpoint is gone or off,
-// or the delivery is no longer pending, such as when River runs a job again
-// that had finished.
-func (w *Worker) claim(ctx context.Context, args DeliverArgs) (*target, error) {
+// or the log has no pending delivery, such as when River runs a job again that
+// had finished, or when the delivery was dropped and cleaned up since. Only a
+// job queued before the log existed adds its own row.
+func (w *Worker) claim(ctx context.Context, args DeliverArgs, beforeLog bool) (*target, error) {
 	return db.InTx(ctx, w.pool, func(tx pgx.Tx) (*target, error) {
 		var to target
 		var plain, sealed, previous string
@@ -200,19 +202,20 @@ func (w *Worker) claim(ctx context.Context, args DeliverArgs) (*target, error) {
 		if err != nil {
 			return nil, err
 		}
+		if beforeLog {
+			if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries (id, endpoint_id, event, payload) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (id) DO NOTHING`, args.DeliveryID, args.EndpointID, args.Event, args.Payload); err != nil {
+				return nil, err
+			}
+		}
 		if !on && args.Event != EventTest {
-			_, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries AS d (id, endpoint_id, event, payload, status) VALUES ($1, $2, $3, $4, 'waiting')
-				ON CONFLICT (id) DO UPDATE SET status = 'waiting' WHERE d.status = 'pending'`,
-				args.DeliveryID, args.EndpointID, args.Event, args.Payload)
+			_, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET status = 'waiting' WHERE id = $1 AND status = 'pending'`, args.DeliveryID)
 			return nil, err
 		}
-		var status string
-		err = tx.QueryRow(ctx, `SELECT status FROM webhook_deliveries WHERE id = $1`, args.DeliveryID).Scan(&status)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var pending bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE id = $1 AND status = 'pending')`,
+			args.DeliveryID).Scan(&pending); err != nil || !pending {
 			return nil, err
-		}
-		if err == nil && status != StatusPending {
-			return nil, nil
 		}
 		to.secret, to.unreadable = w.secrets.open(args.EndpointID, plain, sealed)
 		if previous != "" && to.unreadable == nil {
@@ -320,18 +323,14 @@ func (w *Worker) record(ctx context.Context, args DeliverArgs, out outcome) erro
 			}
 			switchedOff = tag.RowsAffected() > 0
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries AS d (id, endpoint_id, event, payload, status, attempts,
-				status_code, error, response_body, duration_ms, last_attempt_at)
-			VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8, $9, $10)
-			ON CONFLICT (id) DO UPDATE SET status = excluded.status, attempts = d.attempts + 1, status_code = excluded.status_code,
-				error = excluded.error, response_body = excluded.response_body, duration_ms = excluded.duration_ms,
-				last_attempt_at = excluded.last_attempt_at`,
-			args.DeliveryID, args.EndpointID, args.Event, args.Payload, status, out.status, detail, out.body, out.duration.Milliseconds(), out.at)
+		// The delivery may have been dropped, or deleted, during the attempt. A
+		// failure then leaves it so; a success is what the receiver has seen.
+		_, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET status = CASE WHEN status = 'pending' OR $2 = 'delivered' THEN $2 ELSE status END,
+				attempts = attempts + 1, status_code = $3, error = $4, response_body = $5, duration_ms = $6, last_attempt_at = $7
+			WHERE id = $1`,
+			args.DeliveryID, status, out.status, detail, out.body, out.duration.Milliseconds(), out.at)
 		return err
 	})
-	if db.IsForeignKeyViolation(err) {
-		return nil // The endpoint was deleted during the attempt.
-	}
 	if err == nil && switchedOff {
 		slog.WarnContext(ctx, "webhook endpoint switched off after repeated failures", "event", "webhook.endpoint_disabled", "endpoint_id", args.EndpointID)
 	}

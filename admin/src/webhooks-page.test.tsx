@@ -56,9 +56,10 @@ function fakeApi(answers: Record<string, unknown>) {
   return { writes: () => calls.filter((c) => c.method !== 'GET') };
 }
 
-async function mount(role: Profile['role'], search = '') {
+async function mount(role: Profile['role'], search = '', without?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(sessionQuery.queryKey, profile(role));
+  const session = profile(role);
+  client.setQueryData(sessionQuery.queryKey, { ...session, capabilities: session.capabilities.filter((capability) => capability !== without) });
   const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [`/integrations/webhooks${search}`] }), context: { queryClient: client }, origin: 'http://localhost' });
   await router.load();
   const host = document.createElement('div');
@@ -139,6 +140,44 @@ test('turning on an endpoint with waiting events asks whether to send them', asy
     expect(api.writes()[0]?.body).toEqual({ send_waiting: false });
   } finally {
     await page.unmount();
+  }
+});
+
+test('the old secret can be stopped only while it signs', async () => {
+  const path = `/webhooks/${hook.id}/previous-secret`;
+  for (const until24h of [null, '2026-12-03T00:00:00Z']) {
+    const api = fakeApi({ 'GET /webhooks': [{ ...hook, previous_secret_expires_at: until24h }], [`DELETE ${path}`]: null });
+    const page = await mount('administrator');
+    try {
+      await press('Actions for Search index');
+      await until(() => find('Change the signing secret…') !== undefined, 'the menu');
+      expect(find('Stop using the old secret…') !== undefined).toBe(until24h !== null);
+      if (!until24h) continue;
+      await press('Stop using the old secret…');
+      await until(() => text().includes('Stop using the old secret?'), 'the question');
+      expect(api.writes()).toEqual([]);
+      await press('Stop using it');
+      await until(() => api.writes().length === 1, 'the request');
+      expect(api.writes()[0]).toEqual({ method: 'DELETE', path, body: undefined });
+      await until(() => !text().includes('Stop using the old secret?'), 'the dialog to close');
+    } finally {
+      await page.unmount();
+      document.body.innerHTML = '';
+    }
+  }
+});
+
+test('sending again needs the entry capabilities the API asks for', async () => {
+  for (const without of ['entries:read', 'entries:edit_any', undefined]) {
+    fakeApi({ 'GET /webhooks': [hook], 'GET /webhooks/deliveries': [delivery], 'GET /webhooks/deliveries/7': delivery });
+    const page = await mount('administrator', '?view=deliveries&delivery=7', without);
+    try {
+      await until(() => text().includes('Payload sent'), 'the delivery');
+      expect(find('Send again') !== undefined).toBe(without === undefined);
+    } finally {
+      await page.unmount();
+    }
+    document.body.innerHTML = '';
   }
 });
 

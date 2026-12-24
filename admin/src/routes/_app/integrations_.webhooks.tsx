@@ -19,6 +19,7 @@ function WebhooksPage() {
   const navigate = Route.useNavigate();
   const [creating, setCreating] = useState(false);
   const manage = can(profile, 'webhooks:manage');
+  const resend = manage && can(profile, 'entries:read') && can(profile, 'entries:edit_any');
   if (!manage && !can(profile, 'integrations:read')) return <Page><PageHeader title="Webhooks" /><EmptyState title="Your role cannot view webhooks" /></Page>;
   const show = (view: 'endpoints' | 'deliveries', endpoint?: string) => void navigate({ search: { view, page: 1, endpoint } });
   return (
@@ -33,7 +34,7 @@ function WebhooksPage() {
           <EndpointsPanel page={search.page} manage={manage} creating={creating} onCreating={setCreating} onPage={(page) => void navigate({ search: { ...search, page } })} onLog={(endpoint) => show('deliveries', endpoint)} />
         </TabPanel>
         <TabPanel value="deliveries">
-          <DeliveriesPanel filters={search} manage={manage} onFilters={(next) => void navigate({ search: { ...search, ...next } })} />
+          <DeliveriesPanel filters={search} manage={manage} resend={resend} onFilters={(next) => void navigate({ search: { ...search, ...next } })} />
         </TabPanel>
       </Tabs>
     </Page>

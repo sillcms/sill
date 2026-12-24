@@ -3142,6 +3142,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/webhooks/{id}/previous-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop signing with a webhook endpoint's replaced secret
+         * @description From the next delivery on, only the secret of the last rotation signs. Does nothing when no replaced secret signs any more.
+         */
+        delete: operations["endPreviousWebhookSecret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/webhooks/{id}/test": {
         parameters: {
             query?: never;
@@ -3213,7 +3233,7 @@ export interface paths {
         put?: never;
         /**
          * Send a finished webhook delivery again
-         * @description Same payload and X-CMS-Delivery. 409 while the delivery is still queued or waiting, or its endpoint is off.
+         * @description Same payload and X-CMS-Delivery, to the address the endpoint has now. Needs entries:read and entries:edit_any besides webhooks:manage. 409 while the delivery is still queued or waiting, or its endpoint is off.
          */
         post: operations["retryWebhookDelivery"];
         delete?: never;
@@ -6345,6 +6365,7 @@ export interface components {
             created_at: string;
             /** @description HTTP status of the last attempt, null before the first and when no response arrived */
             last_status: number | null;
+            /** @description Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage */
             last_error: string;
             /** Format: date-time */
             last_delivery_at: string | null;
@@ -6393,6 +6414,7 @@ export interface components {
             attempts: number;
             /** @description Of the last attempt; null when no response arrived */
             status_code: number | null;
+            /** @description Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage */
             error: string;
             duration_ms: number | null;
             /** Format: date-time */
@@ -14053,6 +14075,31 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    endPreviousWebhookSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

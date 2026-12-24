@@ -31,6 +31,7 @@ DELETE /api/v1/admin/users/:id none=401 administrator=passed author=403 contribu
 DELETE /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/users/:id/two-factor none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/webhooks/:id none=401 administrator=passed author=403 contributor=403 editor=403
+DELETE /api/v1/admin/webhooks/:id/previous-secret none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/agent-readiness none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/agents/preview none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/agents/reachability none=401 administrator=passed author=403 contributor=403 editor=403

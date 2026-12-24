@@ -18,12 +18,12 @@ import { EmptyState, LoadError, PrevNext, SkeletonRows } from './ui/Page';
 import { Table } from './ui/Table';
 import { DeliveryFacts } from './webhook-deliveries';
 import {
-  createWebhook, deleteWebhook, deliveryQuery, disableWebhook, enableWebhook, EVENT_HELP, eventCount, formatDuration, rotateWebhookSecret, testWebhook,
+  createWebhook, deleteWebhook, deliveryQuery, disableWebhook, enableWebhook, endPreviousWebhookSecret, EVENT_HELP, eventCount, formatDuration, rotateWebhookSecret, testWebhook,
   updateWebhook, type Webhook, WEBHOOK_PAGE_SIZE, webhookEvents, webhookKeys, webhookName, WebhookSchema, type WebhookValues, webhooksQuery,
 } from './webhooks';
 
 type Open =
-  | { kind: 'edit' | 'enable' | 'rotate' | 'test' | 'delete'; hook: Webhook }
+  | { kind: 'edit' | 'enable' | 'rotate' | 'end-secret' | 'test' | 'delete'; hook: Webhook }
   | { kind: 'secret'; name: string; secret: string; until: string | null };
 
 export function EndpointsPanel({ page, manage, creating, onCreating, onPage, onLog }: {
@@ -99,6 +99,7 @@ export function EndpointsPanel({ page, manage, creating, onCreating, onPage, onL
                           <MenuItem onClick={() => setOpen({ kind: 'edit', hook })}>Edit…</MenuItem>
                           <MenuItem onClick={() => setOpen({ kind: 'test', hook })}>Send a test event…</MenuItem>
                           <MenuItem onClick={() => setOpen({ kind: 'rotate', hook })}>Change the signing secret…</MenuItem>
+                          {hook.previous_secret_expires_at && <MenuItem onClick={() => setOpen({ kind: 'end-secret', hook })}>Stop using the old secret…</MenuItem>}
                           {hook.enabled && <MenuItem onClick={() => disable.mutate(hook)}>Turn off</MenuItem>}
                           <MenuItem danger onClick={() => setOpen({ kind: 'delete', hook })}>Delete…</MenuItem>
                         </>
@@ -117,6 +118,7 @@ export function EndpointsPanel({ page, manage, creating, onCreating, onPage, onL
       {creating && <EndpointDialog onClose={() => onCreating(false)} onSecret={(name, secret) => { onCreating(false); setOpen({ kind: 'secret', name, secret, until: null }); }} />}
       {open?.kind === 'edit' && <EndpointDialog hook={open.hook} onClose={close} onRotate={() => setOpen({ kind: 'rotate', hook: open.hook })} />}
       {open?.kind === 'rotate' && <RotateDialog hook={open.hook} onClose={close} onSecret={(secret, until) => setOpen({ kind: 'secret', name: webhookName(open.hook), secret, until })} />}
+      {open?.kind === 'end-secret' && <EndSecretDialog hook={open.hook} onClose={close} />}
       {open?.kind === 'secret' && <SecretDialog {...open} onDone={close} />}
       {open?.kind === 'test' && <TestDialog hook={open.hook} onClose={close} />}
       {open?.kind === 'delete' && <DeleteDialog hook={open.hook} onClose={close} />}
@@ -275,6 +277,26 @@ function RotateDialog({ hook, onClose, onSecret }: { hook: Webhook; onClose: () 
         ? 'The last change is still under way. This replaces the secret you got then, and the old secret signs for another 24 hours.'
         : 'You get a new secret. The old one keeps signing for 24 hours, so you have time to add the new one to the receiving service.'}
       footer={<><Button disabled={rotate.isPending} onClick={onClose}>Cancel</Button><Button variant="primary" disabled={rotate.isPending} onClick={() => rotate.mutate()}>{rotate.isPending ? 'Making a secret…' : 'Make a new secret'}</Button></>}
+    />
+  );
+}
+
+function EndSecretDialog({ hook, onClose }: { hook: Webhook; onClose: () => void }) {
+  const client = useQueryClient();
+  const end = useMutation({
+    mutationFn: () => endPreviousWebhookSecret(hook.id),
+    onSuccess: () => { onClose(); showToast('Only the new secret signs from now on.'); },
+    onSettled: () => client.invalidateQueries({ queryKey: webhookKeys.all }),
+    meta: { errorMessage: 'Could not stop using the old secret.' },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && !end.isPending && onClose()}
+      role="alertdialog"
+      title="Stop using the old secret?"
+      description={<>From the next delivery on, only the new secret signs. Check that <bdi>{webhookName(hook)}</bdi> has the new secret first, or it refuses the deliveries.</>}
+      footer={<><Button disabled={end.isPending} onClick={onClose}>Cancel</Button><Button variant="primary" disabled={end.isPending} onClick={() => end.mutate()}>{end.isPending ? 'Stopping…' : 'Stop using it'}</Button></>}
     />
   );
 }

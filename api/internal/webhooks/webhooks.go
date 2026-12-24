@@ -266,6 +266,9 @@ func (s *Store) RotateSecret(ctx context.Context, id uuid.UUID) (NewSecret, erro
 			return NewSecret{}, err
 		}
 		// A secret this server can't read can't sign either, so it gets no overlap.
+		if _, err := s.secrets.open(id, "", previous); err != nil {
+			previous = ""
+		}
 		if current, err := s.secrets.open(id, plain, sealed); previous == "" && err == nil {
 			if previous, err = s.secrets.seal(id, current); err != nil {
 				return NewSecret{}, err
@@ -283,6 +286,19 @@ func (s *Store) RotateSecret(ctx context.Context, id uuid.UUID) (NewSecret, erro
 			WHERE id = $1 RETURNING `+cols, id, sealed, previous, SecretOverlap.Seconds()))
 		return NewSecret{Endpoint: e, Secret: secret}, err
 	})
+}
+
+// EndPreviousSecret makes the secret of the last rotation the only one that
+// signs. It does nothing when no replaced secret signs any more.
+func (s *Store) EndPreviousSecret(ctx context.Context, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE webhook_endpoints SET previous_secret_sealed = '', previous_secret_expires_at = NULL WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // validate returns the changes with the name trimmed and the events and

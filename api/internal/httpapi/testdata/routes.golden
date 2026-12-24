@@ -218,7 +218,7 @@ POST /api/v1/admin/imports/wordpress/wxr 4
 POST /api/v1/admin/imports/wordpress/runs/:id/import 2
 POST /api/v1/admin/imports/wordpress/runs/:id/retry 2
 POST /api/v1/admin/webhooks 3
-POST /api/v1/admin/webhooks/deliveries/:id/retry 2
+POST /api/v1/admin/webhooks/deliveries/:id/retry 4
 POST /api/v1/admin/webhooks/:id/enable 2
 POST /api/v1/admin/webhooks/:id/disable 2
 POST /api/v1/admin/webhooks/:id/rotate-secret 3
@@ -313,6 +313,7 @@ DELETE /api/v1/admin/globals/:id 2
 DELETE /api/v1/admin/terms/:id 2
 DELETE /api/v1/admin/backups/:id 2
 DELETE /api/v1/admin/webhooks/:id 2
+DELETE /api/v1/admin/webhooks/:id/previous-secret 2
 DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2
 DELETE /api/v1/admin/releases/:id 2

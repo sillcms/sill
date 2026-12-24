@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -266,23 +267,64 @@ func TestRotationKeepsTheOldSecretSigningForADay(t *testing.T) {
 }
 
 func TestRotationRepairsASecretSealedWithAnotherKey(t *testing.T) {
+	for _, during := range []string{"no overlap", "an overlap"} {
+		t.Run(during, func(t *testing.T) {
+			pool := testdb.Open(t)
+			recv := newReceiver(t, http.StatusOK)
+			store := testStore(t, pool, true)
+			e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+			if during == "an overlap" {
+				if _, err := store.RotateSecret(t.Context(), e.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			other, err := NewSecrets("another session encryption key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := &Worker{pool: pool, http: recv.srv.Client(), secrets: other}
+			if err := w.Work(t.Context(), testJob(1, e.ID)); !errors.Is(err, errSecretUnreadable) || recv.hits.Load() != 0 {
+				t.Fatalf("Work = %v after %d requests, want errSecretUnreadable before any", err, recv.hits.Load())
+			}
+			rotated, err := NewStore(pool, insertOnlyClient(t, pool), other, true).RotateSecret(t.Context(), e.ID)
+			if err != nil || rotated.PreviousSecretExpiresAt != nil {
+				t.Errorf("RotateSecret = %v, %v; want no overlap with a secret nobody can read", rotated.PreviousSecretExpiresAt, err)
+			}
+			if err := w.Work(t.Context(), testJob(2, e.ID)); err != nil {
+				t.Errorf("Work after the rotation: %v", err)
+			}
+			if h, body := recv.lastRequest(); h.Get("X-CMS-Signature") != hmacHex(rotated.Secret, body) {
+				t.Error("the delivery after the rotation is not signed with the new secret")
+			}
+		})
+	}
+}
+
+func TestEndingTheOldSecretLeavesOnlyTheNewOne(t *testing.T) {
 	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
 	recv := newReceiver(t, http.StatusOK)
-	e := createEndpoint(t, testStore(t, pool, true), recv.srv.URL, content.EventPublished)
-	other, err := NewSecrets("another session encryption key")
+	e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+	rotated, err := store.RotateSecret(t.Context(), e.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &Worker{pool: pool, http: recv.srv.Client(), secrets: other}
-	if err := w.Work(t.Context(), testJob(1, e.ID)); !errors.Is(err, errSecretUnreadable) || recv.hits.Load() != 0 {
-		t.Fatalf("Work = %v after %d requests, want errSecretUnreadable before any", err, recv.hits.Load())
+	for range 2 { // Without an old secret there is nothing to do.
+		if err := store.EndPreviousSecret(t.Context(), e.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
-	rotated, err := NewStore(pool, insertOnlyClient(t, pool), other, true).RotateSecret(t.Context(), e.ID)
-	if err != nil || rotated.PreviousSecretExpiresAt != nil {
-		t.Fatalf("RotateSecret = %v, %v; want no overlap with a secret nobody can read", rotated.PreviousSecretExpiresAt, err)
+	if got := endpoint(t, store); got.PreviousSecretExpiresAt != nil {
+		t.Errorf("the old secret still ends at %v", got.PreviousSecretExpiresAt)
 	}
-	if err := w.Work(t.Context(), testJob(2, e.ID)); err != nil {
-		t.Errorf("Work after the rotation: %v", err)
+	if err := testWorker(t, pool, recv).Work(t.Context(), testJob(1, e.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if h, body := recv.lastRequest(); h.Get("X-CMS-Signature") != hmacHex(rotated.Secret, body) || h.Get("X-CMS-Timestamp-Signature-Next") != "" {
+		t.Errorf("headers = %v, want only the new secret's signatures", h)
+	}
+	if err := store.EndPreviousSecret(t.Context(), uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("EndPreviousSecret of no endpoint = %v, want ErrNotFound", err)
 	}
 }
 
@@ -391,6 +433,108 @@ func TestSwitchingOnCanDropTheWaitingEvents(t *testing.T) {
 	}
 	if got := logged(t, store, Filter{Status: StatusDropped}); len(got) != 2 {
 		t.Errorf("%d dropped deliveries, want 2", len(got))
+	}
+}
+
+func TestADroppedEventIsNotSentOnceTheLogForgetsIt(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
+	recv := newReceiver(t, http.StatusInternalServerError, http.StatusOK)
+	e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+	event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
+	w, retries := testWorker(t, pool, recv), takeJobs(t, pool)
+	work(t, w, retries)
+	dropEvents(t, store, e.ID)
+	if err := cleanUp(t.Context(), pool, LogRetention, 0); err != nil {
+		t.Fatal(err)
+	}
+	work(t, w, retries)
+	if recv.hits.Load() != 1 {
+		t.Errorf("receiver got %d requests, want only the one before the drop", recv.hits.Load())
+	}
+	if _, err := store.Disable(t.Context(), e.ID); err != nil {
+		t.Fatal(err)
+	}
+	work(t, w, retries)
+	if got := endpoint(t, store); got.Waiting != 0 {
+		t.Errorf("%d events wait after the drop, want 0", got.Waiting)
+	}
+}
+
+func dropEvents(t *testing.T, store *Store, endpoint uuid.UUID) {
+	t.Helper()
+	if _, err := store.Disable(context.WithoutCancel(t.Context()), endpoint); err != nil {
+		t.Error(err)
+	}
+	if _, err := store.Enable(context.WithoutCancel(t.Context()), endpoint, false); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestADropDuringAnAttemptStands(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answer  int
+		cleaned bool
+		want    []string
+	}{
+		{"attempt fails", http.StatusInternalServerError, false, []string{StatusDropped}},
+		{"attempt fails and the log forgot the delivery", http.StatusInternalServerError, true, []string{}},
+		{"attempt succeeds", http.StatusOK, false, []string{StatusDelivered}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := testStore(t, pool, true)
+			var id uuid.UUID
+			var requests atomic.Int32
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if requests.Add(1) == 1 {
+					dropEvents(t, store, id)
+					if tc.cleaned {
+						if err := cleanUp(context.Background(), pool, LogRetention, 0); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				w.WriteHeader(tc.answer)
+			}))
+			t.Cleanup(srv.Close)
+			id = createEndpoint(t, store, srv.URL, content.EventPublished).ID
+			event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
+			w, jobs := &Worker{pool: pool, http: srv.Client(), secrets: testSecrets(t)}, takeJobs(t, pool)
+			work(t, w, jobs)
+			got := []string{}
+			for _, d := range logged(t, store, Filter{}) {
+				got = append(got, d.Status)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("logged %v, want %v", got, tc.want)
+			}
+			work(t, w, jobs) // River's retry.
+			if requests.Load() != 1 {
+				t.Errorf("receiver got %d requests, want 1", requests.Load())
+			}
+		})
+	}
+}
+
+func TestAJobFromBeforeTheLogWaitsAndIsSentOnce(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
+	recv := newReceiver(t, http.StatusOK)
+	e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+	if _, err := store.Disable(t.Context(), e.ID); err != nil {
+		t.Fatal(err)
+	}
+	w, old := testWorker(t, pool, recv), []*river.Job[DeliverArgs]{testJob(9, e.ID)}
+	work(t, w, old)
+	if on, err := store.Enable(t.Context(), e.ID, true); err != nil || recv.hits.Load() != 0 {
+		t.Fatalf("Enable = %+v, %v after %d requests, want none while off", on, err, recv.hits.Load())
+	}
+	work(t, w, append(takeJobs(t, pool), old...))
+	got, err := store.Delivery(t.Context(), 9)
+	if err != nil || got.Status != StatusDelivered || got.Attempts != 1 || recv.hits.Load() != 1 {
+		t.Errorf("delivery = %+v, %v after %d requests, want it delivered once", got, err, recv.hits.Load())
 	}
 }
 

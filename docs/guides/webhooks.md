@@ -21,8 +21,11 @@ Changes to entries that were never public send nothing, so drafts stay private.
 
 Adding, changing and testing endpoints and sending deliveries again need the `webhooks:manage`
 capability, which only administrators have. Editors, through `integrations:read`, see the endpoints
-and the delivery log, but not the signing secret, the part of an address after the host, or the body
-of a receiver's answer.
+and the delivery log, but not the signing secret, the part of an address after the host, the text of
+an error, or the body of a receiver's answer.
+
+An API token that sends a delivery again needs the `entries:read` and `entries:edit_any` scopes too,
+the same ones that show the payload in the log: the payload goes to the address the endpoint has now.
 
 ## Add an endpoint
 
@@ -49,14 +52,15 @@ No later response carries the secret. The database holds it encrypted with a key
 `SESSION_ENCRYPTION_KEY`.
 
 `PUT /api/v1/admin/webhooks/:id` replaces the name, URL, events and languages. Deliveries that are
-already queued go to the new URL. `DELETE` removes the endpoint and its delivery log, and drops what
-was queued for it.
+already queued or waiting go to the new URL. `DELETE` removes the endpoint and its delivery log, and
+drops what was queued for it.
 
 ## Turn an endpoint off and on
 
 While an endpoint is off, its events wait. When you turn it on, choose whether to send the waiting
-events, oldest first, or to drop them. Dropped events stay in the log as **Not sent**. The limits of the
-delivery log apply to waiting events too: one that the log deletes is not sent.
+events, oldest first, or to drop them. Dropping also stops the retries of earlier events. Dropped
+events stay in the log as **Not sent**. The limits of the delivery log apply to waiting events too: one
+that the log deletes is not sent.
 
 Sill turns an endpoint off by itself after 10 failed attempts in a row that span at least an hour.
 The Webhooks page then shows **Off after failures**, and Integrations shows how many endpoints are
@@ -77,6 +81,14 @@ request when either timestamp header matches a secret it knows.
 
 If you change the secret again within the 24 hours, only the new secret is replaced. The old one signs
 for another 24 hours.
+
+If someone else may know the old secret, don't wait for the 24 hours. Change the secret, give the
+receiver the new one, then select **Stop using the old secret**
+(`DELETE /api/v1/admin/webhooks/:id/previous-secret`). From the next delivery on, only the new secret
+signs. Deliveries that the receiver refuses in between are retried like any other.
+
+After a change of `SESSION_ENCRYPTION_KEY`, Sill can't read the stored secrets and sends nothing.
+Change the secret of each endpoint; the new one then signs at once, without the 24 hours.
 
 ## Send a test event
 
@@ -103,7 +115,8 @@ of the answer, with the signing secret replaced by `[secret]` when the receiver 
 endpoint must be on.
 
 An hourly job deletes deliveries older than 30 days and, for each endpoint, all but the newest 5,000.
-Deliveries that are still queued stay, whatever their number.
+Deliveries that are still queued stay, whatever their number, until they are 30 days old. A delivery
+that is deleted from the log is not sent any more.
 
 ## The request
 
@@ -176,3 +189,6 @@ The first start of the new release encrypts the signing secrets that were stored
 Receivers notice nothing. A server of the older release cannot read them any more and signs with an
 empty secret, so stop the old servers before you start the new one. If you go back to the older
 release, register the endpoints again.
+
+Database backups made before the upgrade still hold the secrets as plain text. If other people can
+read those backups, change the secret of each endpoint after the upgrade.

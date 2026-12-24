@@ -90,6 +90,15 @@ func TestWebhookSecretIsShownOnlyWhenMade(t *testing.T) {
 	if len(rotated.Data.Secret) != 64 || rotated.Data.Secret == created.Data.Secret {
 		t.Errorf("rotated secret = %q, want a new one", rotated.Data.Secret)
 	}
+	for _, want := range []bool{true, false} {
+		_, list := webhookRequest(t, app, http.MethodGet, "", adminToken, "", http.StatusOK)
+		if strings.Contains(list, `"previous_secret_expires_at":null`) == want {
+			t.Errorf("list = %s, want an old secret that signs %v", list, want)
+		}
+		if status, raw := request(t, app, http.MethodDelete, "/api/v1/admin/webhooks/"+created.Data.ID+"/previous-secret", adminToken, ""); status != http.StatusNoContent {
+			t.Errorf("end the old secret = %d %s, want 204", status, raw)
+		}
+	}
 	edit := `{"name":"Index","url":"https://hooks.example.test/new","events":["entry.deleted"],"languages":["en"]}`
 	edited, _ := webhookRequest(t, app, http.MethodPut, "/"+created.Data.ID, adminToken, edit, http.StatusOK)
 	if edited.Data.Name != "Index" || edited.Data.URL != "https://hooks.example.test/new" || len(edited.Data.Languages) != 1 {
@@ -135,8 +144,11 @@ func TestWebhookReadersSeeNoSecretsAndChangeNothing(t *testing.T) {
 	created, _ := webhookRequest(t, app, http.MethodPost, "", adminToken,
 		`{"url":"https://hooks.example.test/services/path-token?key=query-token","events":["entry.published"]}`, http.StatusCreated)
 	id := created.Data.ID
-	if _, err := pool.Exec(t.Context(), `INSERT INTO webhook_deliveries (id, endpoint_id, event, payload, status, response_body)
-		VALUES (5, $1, 'entry.published', '{"slug":"unpublished-since"}', 'failed', 'no route /services/path-token')`, id); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO webhook_deliveries (id, endpoint_id, event, payload, status, response_body, error)
+		VALUES (5, $1, 'entry.published', '{"slug":"unpublished-since"}', 'failed', 'no route /services/path-token', 'webhook: bad header error-token')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE webhook_endpoints SET last_error = 'webhook: bad header error-token'`); err != nil {
 		t.Fatal(err)
 	}
 	store := auth.NewStore(pool)
@@ -149,8 +161,8 @@ func TestWebhookReadersSeeNoSecretsAndChangeNothing(t *testing.T) {
 		return plaintext
 	}
 	for _, tc := range []struct {
-		name, token             string
-		address, payload, reply bool
+		name, token            string
+		manage, payload, reply bool
 	}{
 		{"administrator", adminToken, true, true, true},
 		{"editor", token("editor"), false, true, false},
@@ -159,8 +171,8 @@ func TestWebhookReadersSeeNoSecretsAndChangeNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, list := webhookRequest(t, app, http.MethodGet, "", tc.token, "", http.StatusOK)
-			if got := strings.Contains(list, "path-token") && strings.Contains(list, "query-token"); got != tc.address || !strings.Contains(list, "https://hooks.example.test/") {
-				t.Errorf("list shows the whole address %v, want %v: %s", got, tc.address, list)
+			if got := strings.Contains(list, "path-token") && strings.Contains(list, "query-token"); got != tc.manage || !strings.Contains(list, "https://hooks.example.test/") {
+				t.Errorf("list shows the whole address %v, want %v: %s", got, tc.manage, list)
 			}
 			_, log := webhookRequest(t, app, http.MethodGet, "/deliveries?status=failed&endpoint_id="+id, tc.token, "", http.StatusOK)
 			if !strings.Contains(log, `"id":5`) || strings.Contains(log, "path-token") || strings.Contains(log, "unpublished-since") {
@@ -170,12 +182,17 @@ func TestWebhookReadersSeeNoSecretsAndChangeNothing(t *testing.T) {
 			if strings.Contains(detail, "unpublished-since") != tc.payload || strings.Contains(detail, "no route") != tc.reply {
 				t.Errorf("detail = %s, want payload %v and response %v", detail, tc.payload, tc.reply)
 			}
+			for from, text := range map[string]string{"list": list, "log": log, "detail": detail} {
+				if strings.Contains(text, "error-token") != tc.manage || strings.Contains(text, "Only people who manage webhooks") == tc.manage {
+					t.Errorf("%s = %s, want the error's own text %v", from, text, tc.manage)
+				}
+			}
 		})
 	}
 	writes := [][2]string{
 		{http.MethodPost, ""}, {http.MethodPut, "/" + id}, {http.MethodDelete, "/" + id}, {http.MethodPost, "/" + id + "/enable"},
 		{http.MethodPost, "/" + id + "/disable"}, {http.MethodPost, "/" + id + "/rotate-secret"}, {http.MethodPost, "/" + id + "/test"},
-		{http.MethodPost, "/deliveries/5/retry"},
+		{http.MethodPost, "/deliveries/5/retry"}, {http.MethodDelete, "/" + id + "/previous-secret"},
 	}
 	for name, refused := range map[string]string{"editor": token("editor"), "read scope": token("administrator", "integrations:read", "entries:read")} {
 		for _, w := range writes {
@@ -183,6 +200,13 @@ func TestWebhookReadersSeeNoSecretsAndChangeNothing(t *testing.T) {
 				t.Errorf("%s: %s %s = %d, want 403", name, w[0], w[1], status)
 			}
 		}
+	}
+	for _, scopes := range [][]string{{"webhooks:manage"}, {"webhooks:manage", "entries:read"}, {"webhooks:manage", "entries:edit_any"}} {
+		webhookRequest(t, app, http.MethodPost, "/deliveries/5/retry", token("administrator", scopes...), "", http.StatusForbidden)
+	}
+	resender := token("administrator", "webhooks:manage", "entries:read", "entries:edit_any")
+	if status, raw := request(t, app, http.MethodPost, "/api/v1/admin/webhooks/deliveries/5/retry", resender, ""); status != http.StatusAccepted {
+		t.Errorf("resend with the entry scopes = %d %s, want 202", status, raw)
 	}
 	for _, path := range []string{"", "/deliveries", "/deliveries/5"} {
 		webhookRequest(t, app, http.MethodGet, path, token("author"), "", http.StatusForbidden)
