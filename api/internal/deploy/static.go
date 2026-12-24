@@ -75,11 +75,11 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	timeout := p.buildTimeout()
 	apiURL := staticValueOr(p.APIURL, "http://localhost:8795")
 
-	release, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
+	lock, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
 	if err != nil {
 		return fmt.Errorf("static build lock: %w", err)
 	}
-	defer release()
+	defer db.CloseSession(lock)
 
 	buildsDir := filepath.Join(outputDir, "builds")
 	if err := os.MkdirAll(buildsDir, 0o755); err != nil {

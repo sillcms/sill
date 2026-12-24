@@ -9,8 +9,9 @@ import (
 
 // LockSession waits until ctx ends for the session advisory lock key, without
 // the pool's lock timeout, which also counts for advisory locks. The holder may
-// keep it for as long as a build or a backup runs. release drops it.
-func LockSession(ctx context.Context, pool *pgxpool.Pool, key int64) (release func(), err error) {
+// keep it for as long as a build or a backup runs. The returned session holds
+// the lock; CloseSession drops it.
+func LockSession(ctx context.Context, pool *pgxpool.Pool, key int64) (*pgxpool.Conn, error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -23,7 +24,7 @@ func LockSession(ctx context.Context, pool *pgxpool.Pool, key int64) (release fu
 		CloseSession(conn)
 		return nil, err
 	}
-	return func() { CloseSession(conn) }, nil
+	return conn, nil
 }
 
 // CloseSession closes conn instead of returning it to the pool, which drops its

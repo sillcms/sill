@@ -354,6 +354,22 @@ func LatestPurgeGeneration(ctx context.Context, pool *pgxpool.Pool) (uint64, err
 	return uint64(generation), nil
 }
 
+// RaisePurgeGeneration moves the durable purge generation past seen, the
+// generation a shared page cache has reached, and records tag as purged there.
+// It does nothing unless the durable generation is behind, which happens when
+// the database was replaced by an older copy; purges at generations the cache
+// has already passed would leave its pages in place.
+func RaisePurgeGeneration(ctx context.Context, pool *pgxpool.Pool, seen uint64, tag string) error {
+	if _, err := pool.Exec(ctx, `WITH tick AS (UPDATE purge_generation_state SET generation = $1::bigint + 1
+			WHERE id = true AND generation < $1::bigint RETURNING generation)
+		INSERT INTO purge_generations (tag, generation) SELECT $2, generation FROM tick
+		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)`,
+		int64(seen), tag); err != nil { //nolint:gosec // generations come from a bigint column
+		return fmt.Errorf("raise purge generation: %w", err)
+	}
+	return nil
+}
+
 // RecordPurge records tag as purged at the current durable purge generation
 // and returns that generation, without allocating a new one.
 func RecordPurge(ctx context.Context, pool *pgxpool.Pool, tag string) (uint64, error) {

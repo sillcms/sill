@@ -1,6 +1,3 @@
 package backups
 
-var (
-	Fence   = (*Store).fence
-	Unfence = (*Store).unfence
-)
+var Fence = (*Store).fence

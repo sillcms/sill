@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -176,6 +177,9 @@ type Store struct {
 	// gate is held for reading by every API write on this server and taken
 	// for writing by a restore once its fence is up; see AdmitWrite.
 	gate sync.RWMutex
+	// restoring is set while this server runs a restore, also after the restore
+	// lost its operations lock and is still stopping.
+	restoring atomic.Bool
 	// instance is this server's row in server_heartbeats; see Heartbeat.
 	instance uuid.UUID
 }
