@@ -201,6 +201,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
         if (!open && !stay.isPending) stay.mutate();
       }}
       role="alertdialog"
+      keepMessages
       size="sm"
       title="Are you still there?"
       description={
@@ -280,7 +281,7 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
 
   return (
     // The session is over: nothing but signing in closes this dialog.
-    <Dialog open onOpenChange={() => {}} role="alertdialog" size="sm" title="Your session ended" description={description} opaqueBackdrop={signedOut}>
+    <Dialog open onOpenChange={() => {}} role="alertdialog" size="sm" title="Your session ended" description={description} opaqueBackdrop={signedOut} keepMessages>
       <div role="alert">{serverError && <AuthError id="session-signin-error">{serverError}</AuthError>}</div>
       {twoStep ? (
         <div className="session-signin">

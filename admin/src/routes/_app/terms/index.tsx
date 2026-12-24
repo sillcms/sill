@@ -9,9 +9,10 @@ import { sessionQuery, whileOwnedBy } from '../../../api';
 import { can } from '../../../capabilities';
 import { contentModelQuery } from '../../../content-model';
 import { applyServerErrors } from '../../../form-errors';
-import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
+import { languageList, languagesQuery } from '../../../languages';
 import { siteQuery, termsLabel } from '../../../nav';
 import { pageOwner } from '../../../session-expiry';
+import { useContentLanguage } from '../../../shell/Shell';
 import { slugify } from '../../../slug';
 import {
   type AdminTerm,
@@ -47,6 +48,7 @@ import { Field, FormAlert, Input, Textarea } from '../../../ui/Field';
 import { Menu as ActionMenu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../../ui/Menu';
 import { Dialog, DialogClose } from '../../../ui/Overlay';
 import { EmptyState, LoadError, NewAction, Page, PageHeader, SearchBox, SkeletonRows, Toolbar } from '../../../ui/Page';
+import { dialogIsOpen } from '../../../ui/helpers';
 import { Select } from '../../../ui/Select';
 import { Pagination, Table } from '../../../ui/Table';
 import { Tabs } from '../../../ui/Tabs';
@@ -63,9 +65,13 @@ export const Route = createFileRoute('/_app/terms/')({
   validateSearch: TermSearch,
   loaderDeps: ({ search }) => search,
   // The model says which taxonomies exist; without it the screen has categories and tags.
+  // The site has the languages a new term can start in.
   loader: async ({ context, deps }) => {
     if (!can(context.queryClient.getQueryData(sessionQuery.queryKey), 'terms:manage')) return;
-    const model = await context.queryClient.query({ ...contentModelQuery, staleTime: 'static' }).catch(() => undefined);
+    const [model] = await Promise.all([
+      context.queryClient.query({ ...contentModelQuery, staleTime: 'static' }).catch(() => undefined),
+      context.queryClient.query({ ...siteQuery, staleTime: 'static' }).catch(noop),
+    ]);
     void context.queryClient.query(termListQuery({ ...deps, taxonomy: taxonomyNamed(model, deps.taxonomy).key })).catch(noop);
   },
   component: TermsPage,
@@ -107,6 +113,7 @@ function Terms({ title }: { title: string }) {
   });
   const known = useQuery(languagesQuery);
   const site = useQuery(siteQuery);
+  const contentLanguage = useContentLanguage();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState<Open>(null);
   // Selection belongs to the page on screen; a bulk request takes at most 100 ids.
@@ -116,11 +123,12 @@ function Terms({ title }: { title: string }) {
   const selected = presentIds(picked, rows);
   const chosen = new Set(selected);
   // GET /languages is settings:manage only, so the targets come from the site's active languages.
+  const active = site.data?.languages.map((l) => l.code) ?? [];
   const targets = translateTargets(
-    site.data?.languages.map((l) => l.code) ?? [],
+    active,
     rows.filter((t) => chosen.has(t.id)).map((t) => t.lang),
   );
-  const languages = languageList(known.data, rows.map((t) => t.lang).concat(search.lang ?? []));
+  const languages = languageList(known.data, active.concat(rows.map((t) => t.lang), search.lang ?? []));
   const tree = taxonomy.nested ? termTree(rows) : rows.map((term) => ({ term, depth: 0 }));
   // `move` orders one taxonomy and language, and a search shows only part of it.
   const moveLang = search.q ? undefined : search.lang;
@@ -383,7 +391,7 @@ function Terms({ title }: { title: string }) {
           term={open.kind === 'edit' ? open.term : undefined}
           title={open.kind === 'edit' ? `Edit ${taxonomy.singular}` : `New ${taxonomy.singular}`}
           languages={languages}
-          defaultLang={search.lang ?? defaultLanguage(known.data) ?? languages[0] ?? ''}
+          defaultLang={search.lang ?? contentLanguage ?? languages[0] ?? ''}
           onDone={close}
         />
       )}
@@ -408,7 +416,7 @@ function focusMoved(id: string, direction: 'up' | 'down') {
   const focus = {
     onBody: active === null || active === document.body,
     move: active instanceof HTMLElement ? active.dataset['move'] : undefined,
-    dialogOpen: document.querySelector('[role="dialog"], [role="alertdialog"]') !== null,
+    dialogOpen: dialogIsOpen(),
   };
   if (!mayRestoreFocus(focus, `${id}:${direction}`)) return;
   const other = direction === 'up' ? 'down' : 'up';

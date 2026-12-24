@@ -378,8 +378,10 @@ to the admin. An editor who had the admin open reloads the page to see it.
   and tags** is called **Taxonomies**, and its screen has a tab for each taxonomy, named by its `Label`. When `Nested` is on,
   the tab shows the terms as a tree and a term has a **Parent** field. In the entry editor, each taxonomy whose `Types` lists
   the entry's type has a row after Tags, where editors add, create and remove terms. A user without the `terms:manage`
-  permission has no terms screen; in the editor they see the entry's terms and can only remove them. The entry list, Quick
-  edit and bulk actions do not show these terms.
+  permission has no terms screen; in the editor they see the entry's terms and can only remove them. The API allows more:
+  whoever may save an entry can also add existing terms to it with
+  [`PUT /api/v1/admin/entries/:id/terms`](../reference/api.md#api). Creating a term needs `terms:manage` there too. The entry
+  list, Quick edit and bulk actions do not show these terms.
 - **Everywhere else.** Bulk actions, the trash, saved views, the review screen, search and the translations overview work for
   every type and use its `Label` and `Singular`.
 
