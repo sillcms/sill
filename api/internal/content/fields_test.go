@@ -1025,6 +1025,84 @@ func TestAdminOnlyValuesInTheTrashStay(t *testing.T) {
 	}
 }
 
+// An entry that takes the type of a translation gets the values that they share,
+// and loses its own.
+func TestTakingTheTypeOfATranslationKeepsAdminOnlyValues(t *testing.T) {
+	setup := func(t *testing.T) (fieldsFixture, *auth.User) {
+		f := newFieldsFixture(t)
+		f.german(t)
+		declare := func(key string, fields ...model.Field) model.Type {
+			return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", ListColumns: []string{"title"}, Fields: fields}
+		}
+		budget := model.Text("budget").NotTranslatable().AdminOnly()
+		m, err := model.New(declare("post"), declare("talk", budget), declare("event", budget))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Store = content.NewStore(f.pool, f.notify).WithModel(m)
+		return f, &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{
+			auth.CapEntriesCreate: true, auth.CapEntriesEditAny: true, auth.CapEntriesPublishAny: true}}
+	}
+	talk := event("deutsch", "de", `{"budget":"secret"}`)
+	talk.Type = "talk"
+	asEvent := event("deutsch", "de", "")
+	t.Run("save", func(t *testing.T) {
+		f, writer := setup(t)
+		e := f.create(t, talk)
+		if _, err := f.Create(t.Context(), withGroup(event("english", "en", ""), e), writer); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.Save(t.Context(), e.ID, asEvent, writer, content.SaveOptions{Autosave: true})
+		wantRefused(t, "new type", err, "type", "entries:read")
+		if got := f.save(t, e.ID, asEvent); got.Type != "event" {
+			t.Errorf("new type by an editor who may read = %s, want an event", got.Type)
+		}
+	})
+	t.Run("earlier draft", func(t *testing.T) {
+		f, writer := setup(t)
+		e := f.publish(t, f.create(t, talk))
+		draft := f.save(t, e.ID, asEvent)
+		if _, err := f.Create(t.Context(), withGroup(event("english", "en", ""), e), writer); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.PublishDraft(t.Context(), e.ID, draft.Version, writer)
+		wantRefused(t, "publish", err, "type", "entries:read")
+		_, err = f.PublishDraft(t.Context(), e.ID, draft.Version, f.editor)
+		wantRefused(t, "publish by an editor who may read", err, "fields.budget", "follows another one")
+		if _, err := f.SetStatusAs(t.Context(), e.ID, "draft", nil, writer); err != nil {
+			t.Fatal(err)
+		}
+		off, err := f.Get(t.Context(), e.ID)
+		if err != nil || off.Type != "talk" {
+			t.Fatalf("taken off the site as %s, %v, want it to stay a talk", off.Type, err)
+		}
+		wantFields(t, "fields off the site", off.Fields, `{"budget":"secret"}`)
+	})
+}
+
+// An author may read entries, but only open their own.
+func TestAuthorDoesNotClearATrashedEntryOfAnother(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Text("budget").NotTranslatable().AdminOnly())
+	f.german(t)
+	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
+	in := event("english", "en", "")
+	in.Type = "person"
+	e, err := f.Create(t.Context(), in, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trashed := f.create(t, withGroup(event("deutsch", "de", `{"budget":"secret"}`), e))
+	if _, err := f.SetStatusAs(t.Context(), trashed.ID, "trash", nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	in.Type = "event"
+	_, err = f.Save(t.Context(), e.ID, in, author, content.SaveOptions{})
+	wantRefused(t, "new type by the author", err, "type", "in the trash")
+	if got := f.save(t, e.ID, in); got.Type != "event" {
+		t.Errorf("new type by an editor = %s, want an event", got.Type)
+	}
+}
+
 func TestMediaUsageCountsMediaFieldsOnly(t *testing.T) {
 	f := newFieldsFixture(t)
 	file := f.media(t, "image/png")

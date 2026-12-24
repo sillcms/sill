@@ -199,6 +199,9 @@ The API refuses a value its field does not take with `422` and names the field, 
   the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save. An API token
   without `entries:read` cannot change to a type that drops an admin-only field
   or makes a public one admin-only.
+- **A link** is checked when the entry that has it is saved or published. An entry that changes its type does not change the
+  ones that link to it, not even when a release or a copied shared value writes them. They keep the link, and their next save
+  or publish is refused until it goes to an entry of the right type.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
   stored as `null`.
 - **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that
@@ -218,9 +221,11 @@ The API refuses a value its field does not take with `422` and names the field, 
   A release is refused when a pinned entry would go live with another shared value than it was pinned with. This also
   happens when the release itself changes the value on the default-language entry: publish that entry first, then pin the
   translation again.
-  With a shared admin-only field in the type, that new entry would clear a value that not everyone may see. So an API token
-  without `entries:read` cannot make one, and a release or a scheduled change that would is refused for everyone: restore the
-  entry in the trash or delete it for good, or publish the draft yourself. Taking such an entry off the site keeps its old type.
+  With a shared admin-only field in the type, a new entry could clear a value in the trash that its author may not see. So it
+  is refused for a user who may not open the entry in the trash, for an API token without `entries:read`, and in a release or
+  a scheduled change for everyone: restore the entry in the trash or delete it for good, or publish the draft yourself. Such a
+  token also cannot change an entry to a type that another translation has. Taking an entry off the site then keeps its old
+  type.
 - **A release** is checked as it will leave the site, with all its entries live and their translations in step. The order of
   its entries therefore does not matter: a link may go to an entry that gets the right type in the same release.
 - **Unpublishing or trashing** an entry is never refused for its custom fields. When its working draft holds values that could
@@ -300,7 +305,7 @@ deployed, since they compare the database with the model in the binary:
 ```sh
 sill model orphans       # type, key and how many entries hold it
 sill model prune         # the same list; removes nothing
-sill model prune --yes   # removes the values from entries and working drafts
+sill model prune --yes   # removes the values from entries, working drafts and releases
 ```
 
 `prune --yes` cannot be undone. It skips keys a field names in `Was`. Revisions keep the values they were saved with.

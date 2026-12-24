@@ -128,4 +128,4 @@ A published import has site effects: the publish notification and outgoing `entr
 - `sill model check [--file <path>]` compares the content types declared in the code with `api/internal/model/model.lock.json`. It exits 1 and names each type and field whose change can hurt stored entries. It needs a checkout, not a database.
 - `sill model lock [--file <path>]` writes that file and, in a checkout, the theme helpers in `web/src/lib/declared-fields.ts`. Run it after a model change and commit both with the change; it is also how an intended break is accepted.
 - `sill model orphans` lists, per type and key, how many entries hold a custom field value the model in the binary no longer declares.
-- `sill model prune` prints the same list. With `--yes` it removes those values from entries and working drafts for good. Run `orphans` first, with the version of `sill` that matches the deployed site, and take a backup.
+- `sill model prune` prints the same list. With `--yes` it removes those values from entries, working drafts and releases for good. Run `orphans` first, with the version of `sill` that matches the deployed site, and take a backup.
