@@ -323,6 +323,36 @@ func TestEntriesImportChecksTheFileAsASiteWould(t *testing.T) {
 	}
 }
 
+// A translation stores the shared fields of its group next to its own, so it can
+// be too large although neither line is.
+func TestEntriesImportDryRunAddsUpSharedFields(t *testing.T) {
+	m := eventModel(t, model.Text("terms").NotTranslatable(), model.Text("notes"), model.References("related", "event").NotTranslatable())
+	declared := content.DeclaredModel
+	content.DeclaredModel = func() *model.Model { return m }
+	t.Cleanup(func() { content.DeclaredModel = declared })
+	large := strings.Repeat("x", 150<<10)
+	links := make([]string, 100)
+	for i := range links {
+		links[i] = `"` + uuid.NewString() + `"`
+	}
+	line := func(lang, fields string) string {
+		return `{"type":"event","slug":"meetup","lang":"` + lang + `","title":"Meetup","translation_group":"7b0c1c52-0c5d-4c86-9a39-0d5a0b6f2a11","fields":{` + fields + "}}\n"
+	}
+	for name, tc := range map[string]struct{ lines, want string }{
+		"too large with the shared value": {line("en", `"terms":"`+large+`"`) + line("de", `"notes":"`+large+`"`),
+			"line 2: fields are too large with the ones that are the same in every language: at most 256 KiB together"},
+		"fits with the shared value": {line("en", `"terms":"`+large+`"`) + line("de", `"notes":"`+large[:100<<10]+`"`), "<nil>"},
+		// A site without the linked events leaves the links out.
+		"fits without optional links": {line("en", `"related":[`+strings.Join(links, ",")+`]`) + line("de", `"notes":"`+large+large[:104<<10]+`"`), "<nil>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := importEntries(t.Context(), nil, strings.NewReader(tc.lines), true); fmt.Sprint(err) != tc.want {
+				t.Errorf("dry run = %v, want %s", err, tc.want)
+			}
+		})
+	}
+}
+
 // Both entries lose the link, so neither has a value that has to be unique.
 func TestEntriesImportDropsARepeatedUniqueLinkTheSiteLacks(t *testing.T) {
 	pool := testdb.Open(t)
