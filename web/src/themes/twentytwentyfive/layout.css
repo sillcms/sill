@@ -273,6 +273,7 @@
     inset: 0;
     z-index: 20;
     overflow-y: auto;
+    overscroll-behavior: contain;
     background: var(--color-bg);
     padding: calc(var(--tt5-space-30) + 4rem) var(--tt5-space-50) var(--tt5-space-50);
   }
@@ -325,6 +326,11 @@
 
     .tt5-nav-overlay {
       display: block;
+    }
+
+    /* Without script the open menu covers the page, so nothing under it may take focus. */
+    body:has(.tt5-nav-overlay[open]) :is(main, .tt5-footer, .tt5-site-title) {
+      visibility: hidden;
     }
   }
 

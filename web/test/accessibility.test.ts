@@ -401,3 +401,10 @@ test("twentytwentyfive: the phone menu is a modal dialog that gives focus back",
   await view.press("Escape");
   expect(await until(view, `!document.querySelector("#tt5-menu").open && document.activeElement.matches(".tt5-menu-open")`)).toBe(true);
 }, 30_000);
+
+test("twentytwentyfive: without script, the open phone menu keeps focus off the page it covers", async () => {
+  await using view = await open("twentytwentyfive", "/", 390);
+  // The script hides the <details>, so showing it again is the page without script.
+  await view.evaluate(`(() => { const menu = document.querySelector(".tt5-nav-overlay"); menu.hidden = false; menu.open = true; menu.querySelector("a").focus(); document.querySelector("main a").focus(); })()`);
+  expect(await view.evaluate<string>(`document.activeElement.closest("main, .tt5-nav-overlay")?.className ?? "nothing"`)).toBe("tt5-nav-overlay");
+}, 30_000);
