@@ -3,10 +3,10 @@ import { contentSignal, entryAIPolicy } from "./lib/aipolicy";
 import { siteAIPolicy, withRequestSettings } from "./lib/cms";
 import { withEditScope } from "./lib/editable";
 
-export const onRequest = defineMiddleware((context, next) => withEditScope(() => withSiteHeaders(context.locals, next)));
+export const onRequest = defineMiddleware((context, next) => withEditScope(() => withSiteHeaders(context.locals, next, context.request.signal)));
 
 /** Sets the site headers on a rendered response; locals carries what the route rendered. */
-export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response>): Promise<Response> {
+export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response>, signal?: AbortSignal): Promise<Response> {
   return withRequestSettings(async () => {
     const response = await next();
     const contentType = response.headers.get("content-type") ?? "";
@@ -30,5 +30,5 @@ export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response
       statusText: response.statusText,
       headers,
     });
-  });
+  }, signal);
 }

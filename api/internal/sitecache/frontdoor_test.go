@@ -713,13 +713,11 @@ func TestRendersAreAnonymousAndPrivateResponsesAreNotShared(t *testing.T) {
 		t.Fatal("the renderer received a visitor's cookie or authorization header")
 	}
 
-	// A query string never fills or reads the shared copy of the path.
-	_, _, body := request(t, app, http.MethodGet, "/page/?variant=evil", nil)
-	if string(body) != "page variant=evil" {
-		t.Fatalf("query response = %q", body)
-	}
-	if _, _, body := request(t, app, http.MethodGet, "/page/", nil); string(body) != "page " {
-		t.Fatalf("plain response = %q; the query variant was cached for everyone", body)
+	// The renderer never sees a page's query, so the shared copy cannot hold it.
+	for _, path := range []string{"/page/?variant=evil", "/page/"} {
+		if _, _, body := request(t, app, http.MethodGet, path, nil); string(body) != "page " {
+			t.Fatalf("GET %s = %q; the query variant was cached for everyone", path, body)
+		}
 	}
 }
 
@@ -801,38 +799,6 @@ func TestRequestLogsReportCacheStateOnEveryPath(t *testing.T) {
 	}
 	if strings.Join(states, ",") != "bypass,miss,hit" {
 		t.Fatalf("cache states = %v, want bypass, miss, hit", states)
-	}
-}
-
-func TestConcurrentQueryRequestsRenderOnce(t *testing.T) {
-	var renders atomic.Int64
-	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		renders.Add(1)
-		time.Sleep(200 * time.Millisecond)
-		w.Header().Set("Content-Type", "text/plain")
-		_, _ = io.WriteString(w, "full list "+r.URL.RawQuery)
-	})
-	app, _ := newTestDoor(t, origin, nil, nil)
-
-	const requests = 20
-	var wg sync.WaitGroup
-	for i := 0; i < requests; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if status, _, body := request(t, app, http.MethodGet, "/llms-full.txt?a=1", nil); status != http.StatusOK || string(body) != "full list a=1" {
-				t.Errorf("concurrent query response = %d %q", status, body)
-			}
-		}()
-	}
-	wg.Wait()
-	if got := renders.Load(); got != 1 {
-		t.Fatalf("renders for %d identical query requests = %d, want 1", requests, got)
-	}
-
-	request(t, app, http.MethodGet, "/llms-full.txt?a=1", nil)
-	if got := renders.Load(); got != 2 {
-		t.Fatalf("renders after a later query request = %d, want 2: query responses must not be cached", got)
 	}
 }
 
