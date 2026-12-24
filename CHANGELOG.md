@@ -9,7 +9,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 ### Added
 
 - **Content model in code:** content types and their custom fields are declared in Go under `api/internal/model/types/` and checked when the API starts. `GET /api/v1/admin/content-model` (`entries:read`) returns them with a `model_hash`; no route changes them. Posts and pages are declared this way. See [Define a content type](docs/guides/content-types.md).
-- **Custom field values on entries:** an entry can have any declared type and stores its custom fields as `fields`, checked on every save (required, length, options, links, uniqueness per language). Drafts, revisions, scheduled changes, releases, export and import carry them; searchable fields feed entry search; fields that are not translatable have one value for all languages. Posts and pages are unchanged. The public API does not return `fields` yet. Migration 130 rebuilds the `search` column of `entries`, which locks the table while it runs.
+- **Custom field values on entries:** an entry can have any declared type and stores its custom fields as `fields`, checked on every save (required, length, options, links, uniqueness per language). Drafts, revisions, scheduled changes, releases, export and import carry them; searchable fields feed entry search; fields that are not translatable have one value for all languages. Posts and pages are unchanged. The public API returns `fields` without the admin-only ones. Migration 130 rebuilds the `search` column of `entries`, which locks the table while it runs.
 - **Content types in the admin:** the sidebar lists every declared content type with its label and icon, and the entry editor shows its custom fields with their labels, help texts and required marks. A value the API refuses shows its message under the field. A type with required fields asks for them before the entry is created. Fields shared by all languages are read-only on a translation, with a link to the entry that holds them. See [What editors see](docs/guides/content-types.md#what-editors-see).
 - **Lists and pickers from the content model:** the entry list of a declared type shows the columns its `ListColumns` name, sorts by the fields marked `Sortable()` and can be kept as a saved view. A reference field searches its target type on the server and lists the chosen entries in order, with buttons to move them; a link to a deleted entry reads "Missing" until it is removed. A media field's picker lists only the file types the field allows, PDF files included. The review screen, the translations overview and search name every type by its own label. In the API: `GET /entries` takes `sort=fields.<key>` and `in_trash` and returns `links` and `files`, `GET /media` takes `mime`, and each language in `GET /entries/{id}/translations` has a `type`. See [What editors see](docs/guides/content-types.md#what-editors-see).
 - **Safe model changes:** `api/internal/model/model.lock.json` records the content model's types, fields and rules. `sill model check` refuses a change that can hurt stored entries, such as a removed field, another kind or a narrower limit, until `sill model lock` accepts it; a Go test checks the same. `Was("old_key")` renames a field without losing its values. `sill model orphans` lists stored values no field declares any more, and `sill model prune --yes` removes them from entries, working drafts and releases, but not from revisions.
@@ -23,7 +23,14 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Publishing page in the admin:** deploy history with who made each change and what it was, run a past deploy again, republish, clear cached pages by address, and manage deploy hooks.
 - **Analytics:** connect a Plausible site, a visits summary and top pages on Home, and the site's script settings.
 - **Media:** replace a file in place while keeping its id, text and address; versioned resized-image URLs after a replace; a usage index with an unused filter; folders and search in the media picker; focal points.
-- **WordPress import:** posts, pages, authors, categories and tags; media; navigation menus; permalinks preserved with 301 redirects; Gutenberg blocks converted to Portable Text; scans run in resumable passes.
+- **WordPress import:** posts, pages, authors, categories and tags; media; navigation menus; permalinks preserved with 301 redirects; Gutenberg blocks converted to Portable Text; scans run in resumable passes. `sill wordpress scan` and `sill wordpress import` read a WordPress MySQL or MariaDB database instead of an export file; the address comes from `WORDPRESS_DATABASE_URL`, and nothing is written to that database.
+- **Declared content types on the site:** a published entry of a declared type has a page at its type's address, and the type has a list page, in live and static mode. Sitemap, RSS, `llms.txt`, Markdown copies and search include them. A theme can add `single-<type>.astro` and `archive-<type>.astro`. The public API accepts any declared `type` and serves the public part of the model at `GET /api/public/v1/content-model`. When the API starts with another model, it publishes the whole site again. See [On the public site](docs/guides/content-types.md#on-the-public-site).
+- **Move content with its media:** `sill entries import --bundle <directory-or-zip>` imports a JSON export made with media. It checks every file's size and hash before the first write, keeps ids and addresses that are free, and can be run again after a failure. See [Move content with an export bundle](docs/guides/backups.md#move-content-with-an-export-bundle).
+- **Warning before you are signed out:** five minutes before an idle session ends, every open admin tab shows a countdown with **Stay signed in**. When a session has ended, a sign-in dialog opens over the page, and unsaved text is still there after the same user signs in.
+- **Publishing history for editors:** editors can read the history, live state and single runs. A run shows only the names they may open elsewhere.
+- **Release preview links in the admin:** a release's **Preview links…** lists its links with status, expiry and opens, and turns one off. `GET /api/v1/admin/releases` filters by `status`.
+- **Reset two-step verification:** an administrator can reset a user's setup that no configured key opens any more (`DELETE /api/v1/admin/users/{id}/two-factor`). It is refused while the setup still works.
+- **Smaller API additions:** `PATCH /api/v1/admin/me/preferences` changes only the fields sent; the entry list sorted by newest and the media list in its default order also page by `cursor`; `GET /api/v1/admin/entries/links` returns the titles of up to 50 entries; `X-CMS-User` names the user a write was typed for, and the API answers `409` (`user_changed`) when somebody else is signed in.
 - **Admin screens:** Home dashboard, review screen comparing a draft with the live entry, account security for two-step sign-in and passkeys, site settings, languages, invites, and the redesigned entry list, entry editor and media library.
 - **Accounts:** user invitations, password reset and change with policy rules, and single sign-on with OpenID Connect.
 - **Invitations:** join from an invite with single sign-on when the provider's verified email matches the invite, and ask the inviter for a new invite when the link has expired.
@@ -44,6 +51,21 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Changed
 
+- **Breaking for integrations:** a scoped or OAuth token gets `403` when it creates, invites or reactivates a user, changes a role or publishing permission, or changes the sign-in policies. See [Check before you upgrade](docs/api/upgrading.md#check-before-you-upgrade), which also covers the next six points.
+- An `Idempotency-Key` answers only the session, token or app that used it first; the same key from another credential gets `422`. Keys from before the upgrade also get `422` until their 24 hours are over.
+- A request body can have at most 3 MiB, uploads and imports excepted, an entry body 2 MiB of JSON, and the `seo` object 64 KiB.
+- A scheduled entry without a recorded scheduler goes back to draft when it is due. That is every scheduled entry from `sill entries import`.
+- The API does not start with an OpenID Connect issuer on plain `http`, unless it is on the same machine, or with a query or fragment in `SITE_URL`. A provider on another host whose token or key address is on the server itself is refused.
+- An import started with a scoped token creates no author accounts and lists the authors to follow up.
+- A restore from the admin needs `psql` on the server, next to `pg_dump` and `pg_restore`. S3 storage needs `CopyObject` and `If-None-Match`, as AWS S3, R2 and MinIO have them.
+- Someone who may not publish can no longer change what goes live later: a scheduled entry, a scheduled change or the entries of a scheduled release. When a user loses the right to publish, what they scheduled stops.
+- The address that a scheduled change or release moves an entry to is reserved until then. Another entry, a manual publish or an import that needs it is refused.
+- Replacing a media file that somebody else replaced meanwhile answers `409` and keeps the stored file. On S3 the upload no longer holds up saving the entries that use it.
+- Uploaded images keep only the parts that draw the picture. An AVIF file with embedded metadata is refused, because Sill can't remove it.
+- An entries export names its admin-only values, and an import stops when the target would show one to everyone. An older `sill` refuses such a line.
+- The API opens up to 20 database connections instead of one per CPU (`pool_max_conns` in `DATABASE_URL` changes it), and gives up on a lock after 10 seconds. Servers that start together no longer migrate at the same time.
+- The front door drops query parameters that a public API route does not read, so equal requests share one cached answer.
+- While viewing as another user, only content and site changes are allowed; everything else answers `403`.
 - The API now reads `SITE_NAME` (default `Sill`), as the site does, to check page titles. A custom name must be set on both the API and the site services.
 - `SITE_NOINDEX=1` now wins over a custom `robots.txt` stored in Site settings: the site serves `Disallow: /` and `X-Robots-Tag: noindex, nofollow`. Set it on both the API and the site services.
 - A static export now serves the stored custom `robots.txt`, as server mode does.
@@ -67,6 +89,15 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
+- Every template of the three bundled themes passes axe's WCAG 2.2 AA rules in light and dark and at 320 px, and a test keeps it so. Header submenus and phone menus close on Escape and give focus back, and focus rings and search fields have enough contrast.
+- A restore that is interrupted finishes or fails on its own, and only while its server still holds the lock for it. While the database is being replaced, every server answers reads and writes with `503` and `Retry-After`, and the admin comes back by itself.
+- A slow deploy hook no longer holds up cache purges, and a publish that runs again does not call a hook twice for the same changes.
+- An address purge no longer clears the cached public API answers after a restart.
+- The link and media pickers reach every match with **Load more**, not only the first page.
+- Between 768 and 1200 px the entry editor's side panel sits beside the content instead of over it. On a phone the account menu opens above the sidebar.
+- A refused bulk publish names each entry and the reason.
+- Publishing a release whose entries block each other is faster: 0.2 s instead of 2.6 s for 201 entries in a test.
+- Text that is not valid UTF-8 is a `422` instead of a `500`.
 - Escape in Quick edit's Tags box, and in a custom field with several choices, no longer removes everything chosen there when the list is closed.
 - Quick edit shows a post's address as the site serves it, `/blog/<slug>`, instead of `/posts/<slug>`.
 - Tablet, phone and fixed desktop previews scale down to the space beside the fields and side panels instead of being cut off.
@@ -81,6 +112,16 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Security
 
+- Withdrawing an app's access, or revoking all of a user's tokens, also ends a sign-in or refresh that is under way and codes that were not used yet. Lowering a user's role ends those codes too.
+- The front door sends the renderer the path it checked, and answers `404` for every other spelling of the image endpoint, so the image cache and its limits always apply.
+- A restore from the admin does not bring back access that ended after the backup: tokens, app access, invitations and share links that no longer worked stay revoked. `scripts/restore.sh` can't know what ended, so it revokes them all unless you pass `--keep-tokens`.
+- A preview link ends with the API token or app that made it, when its creator may no longer preview the entry, and never shows more than the token's scopes allowed.
+- Changing or resetting a password, or deactivating the user, cancels a pending email change. A confirmed email change ends the reset links sent to the old address.
+- Single sign-on connects an existing account by email only when it is not an administrator's. With Google it also has to be a Workspace account or a Gmail address.
+- All confirmations with the current password or a two-step code share one limit of 10 in 15 minutes per user.
+- An answer names an unpublished entry, or the person behind a deploy, only to a caller who may read them.
+- Links with an unsafe address in buttons, cards and logos are left out of the public API.
+- Errors from the PostgreSQL tools no longer include the part that can quote table rows.
 - Two-factor secrets use a key derived with a purpose label, and secrets sealed with the legacy key are re-sealed at startup.
 - Restoring a backup and turning off Require approval need a browser session, not an API token.
 - The reset-password page removes the token from the address bar.
