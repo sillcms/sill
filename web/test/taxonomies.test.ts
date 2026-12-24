@@ -79,7 +79,9 @@ function answer(path: string, query: URLSearchParams): unknown {
     const found = terms.find((item) => item.taxonomy === first && item.lang === lang && item.slug === slug);
     if (!found) return undefined;
     const translations = terms.filter((item) => item.translation_group === found.translation_group && item.id !== found.id);
-    return { term: found, translations, data: listed(found.id), next_cursor: null };
+    const page = Number(query.get("page"));
+    const limit = Number(query.get("limit"));
+    return { term: found, translations, data: listed(found.id).slice((page - 1) * limit, page * limit), next_cursor: null };
   }
   return undefined;
 }

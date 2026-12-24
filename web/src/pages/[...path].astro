@@ -15,7 +15,7 @@ import { isStaticOutput } from "../lib/mode";
 import { entryListPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
 import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo, taxonomyEyebrow } from "../lib/terms";
-import { PAGE_SIZE, listAlternates, pageExists, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
+import { PAGE_SIZE, listAlternates, pageExists, pageNeighbours, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
 import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
@@ -37,7 +37,7 @@ export const getStaticPaths = (async () => {
   }));
   const archivePages = await Promise.all(
     staticTermPages(allTerms, langs, model).map(({ path, term, page }) =>
-      termArchive(term.taxonomy, term.lang, term.slug, PAGE_SIZE, pageOffset(page)).then((archive) => ({ archive, page, path })),
+      termArchive(term.taxonomy, term.lang, term.slug, PAGE_SIZE, page).then((archive) => ({ archive, page, path })),
     ),
   );
   const termRoutes = archivePages
@@ -116,7 +116,7 @@ if (resolution.kind === "search") {
     posts = pageSlice(shownIn(all, list.type, list.lang, langs, settings), list.page);
     listCounts = Object.fromEntries(langs.map((lang) => [lang.code, shownIn(all, list.type, lang.code, langs, settings).length]));
   } else {
-    const page = await entriesPage(list.lang, list.type, PAGE_SIZE, pageOffset(list.page));
+    const page = await entriesPage(list.lang, list.type, PAGE_SIZE, list.page);
     posts = page.data;
     listCounts = page.counts;
   }
@@ -125,7 +125,7 @@ if (resolution.kind === "search") {
   const wanted = resolution as TermResolution;
   archive = isStaticOutput
     ? (staticProps.archive ?? null)
-    : await termArchive(wanted.taxonomy, wanted.lang, wanted.slug, PAGE_SIZE, pageOffset(wanted.page));
+    : await termArchive(wanted.taxonomy, wanted.lang, wanted.slug, PAGE_SIZE, wanted.page);
   if (!archive || !pageExists(wanted.page, archive.term.count ?? 0)) missing = true;
 } else if (resolution.kind === "redirect") {
   return Astro.redirect(resolution.location, 301);

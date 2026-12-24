@@ -93,7 +93,7 @@ func TestEveryReadCountsOnlyCoveredTerms(t *testing.T) {
 		note("HasPublicCursor", err, known)
 		n, err := s.PublishedCount(ctx, topic)
 		note("PublishedCount", err, n)
-		archive, _, err := s.ListEntriesKeyset(ctx, topic.ID, 0, nil)
+		archive, _, err := s.ListEntriesKeyset(ctx, topic.ID, 0, 0, nil)
 		note("ListEntriesKeyset", err, len(archive))
 		n, err = s.SitemapArchivePages(ctx, true, true)
 		note("SitemapArchivePages", err, n)

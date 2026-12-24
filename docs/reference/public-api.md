@@ -7,18 +7,29 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | Route | Response |
 |---|---|
 | `GET/HEAD /api/public/v1/languages` | `{"data":[...]}` with active languages |
-| `GET/HEAD /api/public/v1/entries?lang=&type=&limit=&cursor=` | Published entries, newest `published_at` first |
+| `GET/HEAD /api/public/v1/entries?lang=&type=&limit=&cursor=&page=&counts=` | Published entries, newest `published_at` first |
 | `GET/HEAD /api/public/v1/entries/:type/:lang/:slug` | One published entry |
 | `GET/HEAD /api/public/v1/content-model` | The declared content types, their public custom fields and the declared taxonomies; see [Content types and custom fields](#content-types-and-custom-fields) |
 | `GET/HEAD /api/public/v1/terms?lang=&taxonomy=` | `{"data":[...]}` with the terms of one taxonomy, or of all without `taxonomy` |
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug` | One term |
-| `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Published entries with pages assigned to the term |
+| `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries?limit=&cursor=&page=` | Published entries with pages assigned to the term |
 | `GET/HEAD /api/public/v1/menus/:location/:lang` | One public navigation menu tree |
 | `GET/HEAD /api/public/v1/globals/:lang` | `{"data":{"phone":"555 0100",...}}`: each public global's value in `lang`, or in the default language when `lang` has none. A global with no value in either is left out; an inactive language returns 404 |
 | `GET/HEAD /api/public/v1/settings` | Verification tags, SEO defaults, the default share image path, site address, maintenance mode, robots.txt override, analytics script settings (`provider` and `site_id`, or `null`) and per-language site settings (empty values omitted) |
 | `GET/HEAD /api/public/v1/search?q=&lang=&limit=` | Published entries matching `q`, best match first |
 
-Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's total of published entries whose type has pages. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422, and a cursor that no page returned, or whose entry or term has changed or gone since, answers with `Cache-Control: no-store`. Draft, scheduled, private and trashed entries are never returned. `type` on the entry list takes the key of any declared type, and an unknown one returns an empty list with `Cache-Control: no-store`; the detail route answers 404 for one. `taxonomy` is `category`, `tag` or the key of a [declared taxonomy](#declared-taxonomies); an unknown one returns 422 on the term list and 404 in a path.
+Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's total of published entries whose type has pages. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. To open one page of an entry list or a term archive directly, use [`page`](#numbered-pages) instead. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422, and a cursor that no page returned, or whose entry or term has changed or gone since, answers with `Cache-Control: no-store`. Draft, scheduled, private and trashed entries are never returned. `type` on the entry list takes the key of any declared type, and an unknown one returns an empty list with `Cache-Control: no-store`; the detail route answers 404 for one. `taxonomy` is `category`, `tag` or the key of a [declared taxonomy](#declared-taxonomies); an unknown one returns 422 on the term list and 404 in a path.
+
+### Numbered pages
+
+`page=40&limit=10` on the entry list or a term archive returns the fortieth page of ten entries in one request. It holds the same entries, in the same order and with the same `next_cursor`, as following the cursor that far, also where entries share a publish time or a language shows the default language's entries.
+
+- `page` starts at 1, and `limit` keeps its default of 50 and its largest size of 100.
+- `page` times `limit` may be at most 100,000. To read further into a list, continue with the `next_cursor` of the last page inside that range.
+- A page past the end returns `200` with an empty `data`, a `next_cursor` of `null` and the list's usual counts, and `Cache-Control: no-store`. Divide the count of the list by `limit` to know how many pages it has.
+- A `page` that is not a positive integer or lies past the first 100,000 entries returns 422, and so does `page` together with `cursor`. The term list has no `page`.
+
+`counts=false` on the entry list leaves the counting out: `counts` is then an empty object. Set it when you read a whole list with `cursor` and do not need the totals.
 
 The redirect table is not part of this API. The bundled static build reads it from the private API listener, and the front door returns 404 for `/api/public/v1/redirects`.
 
@@ -79,11 +90,17 @@ Read the next entry page with the cursor returned by the first response:
 curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&cursor=<next_cursor>'
 ```
 
+Open the third page of ten entries directly:
+
+```sh
+curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&limit=10&page=3'
+```
+
 `HEAD` can replace `GET` on every content route when only headers are needed.
 
 ## Caching, CORS and rate limits
 
-Anonymous `GET` responses that succeed are cached at the front door for 60 seconds, one copy for all requests that differ only in unknown parameters or in a `limit` with the same effect. The empty entry list of an unknown `type` is sent with `Cache-Control: no-store` and is not cached. Except for search (above), the cached responses carry:
+Anonymous `GET` responses that succeed are cached at the front door for 60 seconds, one copy for all requests that differ only in unknown parameters or in a `limit` or `page` with the same effect. The empty entry list of an unknown `type` and a numbered page past the end are sent with `Cache-Control: no-store` and are not cached. Except for search (above), the cached responses carry:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=300

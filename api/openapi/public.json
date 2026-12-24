@@ -35,6 +35,19 @@
             "$ref": "#/components/parameters/CursorQuery"
           },
           {
+            "$ref": "#/components/parameters/PageQuery"
+          },
+          {
+            "name": "counts",
+            "in": "query",
+            "required": false,
+            "description": "When false, counts is an empty object and the entries are not counted. Set it when reading a list with cursor.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
             "name": "resolve_media",
             "in": "query",
             "required": false,
@@ -497,6 +510,9 @@
           },
           {
             "$ref": "#/components/parameters/CursorQuery"
+          },
+          {
+            "$ref": "#/components/parameters/PageQuery"
           }
         ],
         "responses": {
@@ -671,6 +687,17 @@
           "type": "string"
         },
         "description": "Opaque cursor from the previous response's next_cursor field"
+      },
+      "PageQuery": {
+        "name": "page",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "description": "Number of the page of limit entries to return, instead of cursor. It holds the same entries as following next_cursor that far. page times limit may be at most 100000; read further with next_cursor. A page past the end has empty data and is sent with Cache-Control: no-store."
       },
       "LangPath": {
         "name": "lang",

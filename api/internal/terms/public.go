@@ -10,24 +10,27 @@ import (
 )
 
 // ListEntriesKeyset returns one page of published entries with pages assigned
-// to a term, newest first, and whether another page follows it.
-func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit int, cursor *content.PublishedCursor) ([]content.Entry, bool, error) {
-	limit, _ = normalizePagination(limit, 0)
+// to a term, newest first, and whether another page follows it. A nil cursor
+// starts at the newest entry, and offset skips that many entries from the start.
+func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit, offset int, cursor *content.PublishedCursor) ([]content.Entry, bool, error) {
+	limit, offset = normalizePagination(limit, offset)
 	var publishedAt any
 	var id any
 	if cursor != nil {
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
-	out, err := content.CollectPublicEntries(s.pool.Query(ctx, `SELECT `+content.PublicEntryCols+`
-		FROM entries e
-		WHERE e.status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et
-			JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
-			WHERE et.entry_id = e.id AND et.term_id = $1 AND `+model.TermCounts("t.taxonomy", "e.type", "$6")+`)
-		AND e.type = ANY($5::text[])
-		AND ($2::timestamptz IS NULL OR (e.published_at, e.id) < ($2::timestamptz, $3::uuid))
-		ORDER BY e.published_at DESC, e.id DESC
-		LIMIT $4`, termID, publishedAt, id, limit+1, s.model.PageTypeKeys(), s.model.TaxonomyTypes()))
+	// The inner query skips ids alone, as in content.Store.ListPublishedKeyset.
+	out, err := content.CollectPublicEntries(s.pool.Query(ctx, `SELECT `+content.PublicEntryCols+` FROM entries
+		WHERE id = ANY(ARRAY(SELECT e.id FROM terms t
+			JOIN entry_terms et ON et.term_id = t.id
+			JOIN entries e ON e.id = et.entry_id AND e.lang = t.lang
+			WHERE t.id = $1 AND e.status = 'published' AND `+model.TermCounts("t.taxonomy", "e.type", "$6")+`
+			AND e.type = ANY($5::text[])
+			AND ($2::timestamptz IS NULL OR (e.published_at, e.id) < ($2::timestamptz, $3::uuid))
+			ORDER BY e.published_at DESC, e.id DESC
+			LIMIT $4 OFFSET $7))
+		ORDER BY published_at DESC, id DESC`, termID, publishedAt, id, limit+1, s.model.PageTypeKeys(), s.model.TaxonomyTypes(), offset))
 	if err != nil {
 		return nil, false, err
 	}

@@ -26,7 +26,7 @@ func TestReleaseMovesAnEntryToTheListOfItsNewType(t *testing.T) {
 
 	listed := func(typ string) []content.Entry {
 		t.Helper()
-		list, _, err := f.content.ListPublishedKeyset(t.Context(), "en", typ, 10, nil, content.Fallback{})
+		list, _, err := f.content.ListPublishedKeyset(t.Context(), "en", typ, 10, 0, nil, content.Fallback{})
 		if err != nil {
 			t.Fatal(err)
 		}

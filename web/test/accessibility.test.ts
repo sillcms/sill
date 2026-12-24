@@ -80,8 +80,8 @@ function answer(path: string, query: URLSearchParams): unknown {
   if (path === "/redirects") return { data: [] };
   if (path === "/content-model") return { data: builtinContentModel };
   if (path === "/entries") {
-    const offset = Number(query.get("cursor") ?? 0);
     const limit = Number(query.get("limit") ?? 50);
+    const offset = Number(query.get("cursor") ?? (Number(query.get("page") ?? 1) - 1) * limit);
     const all = entries.filter((item) => item.type === query.get("type") && item.lang === query.get("lang"));
     return { data: all.slice(offset, offset + limit), next_cursor: offset + limit < all.length ? String(offset + limit) : null, counts: { en: posts("en").length, he: posts("he").length } };
   }
