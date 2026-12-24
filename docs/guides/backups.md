@@ -116,6 +116,7 @@ The accounts are the ones in the dump. The script cannot know what changed after
 - **Accounts that were deactivated or deleted:** deactivate them again.
 - **Roles that were lowered and publishing rights that were withdrawn:** change them again.
 - **Passkeys, single sign-on links and two-step methods that were removed or replaced:** they work again. An administrator can turn off someone's two-step sign-in and send them a password reset; setting a new password removes all their passkeys and single sign-on links.
+- **Email addresses that were changed:** the old address is back, and password resets go to it. Ask before you send one. If someone no longer owns the old mailbox, deactivate the account and invite them at their new address.
 - **Passwords that were changed:** the old ones work again. Send a password reset.
 
 ## Run the restore drill

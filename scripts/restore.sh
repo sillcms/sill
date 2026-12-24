@@ -330,6 +330,7 @@ restore: the accounts are the ones in the dump. Check what changed after it was 
   - accounts that were deactivated or deleted: deactivate them again
   - roles that were lowered and publishing rights that were withdrawn: change them again
   - passkeys, single sign-on links and two-step methods that were removed or replaced: they work again
+  - email addresses that were changed: the old address is back, and password resets go to it
   - passwords that were changed: the old ones work again
 CHECKS
 fi
