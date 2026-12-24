@@ -1211,10 +1211,17 @@ func TestMediaFieldSyncWaitsForOpenSaves(t *testing.T) {
 	after := f.declaring(t, model.Text("memo"), model.Media("poster"))
 	synced := make(chan error, 1)
 	go func() { synced <- after.SyncMediaFields(t.Context()) }()
-	select {
-	case err := <-synced:
-		t.Fatalf("sync ended while a save was open (error %v), want it to wait", err)
-	case <-time.After(300 * time.Millisecond):
+	for deadline, waiting := time.Now().Add(10*time.Second), false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if len(synced) > 0 {
+			t.Fatalf("sync ended while a save was open (error %v), want it to wait", <-synced)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sync neither ended nor waited for the save")
+		}
+		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'entries'::regclass AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := save.Commit(t.Context()); err != nil {
 		t.Fatal(err)

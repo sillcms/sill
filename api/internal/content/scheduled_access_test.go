@@ -583,7 +583,7 @@ func TestPublishingASourceLocksItsTranslationsInOrder(t *testing.T) {
 			if _, err := f.store.ScheduleDraft(t.Context(), e.ID, time.Now().Add(time.Hour), f.editor); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() WHERE entry_id = $1`, e.ID); err != nil {
+			if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, e.ID); err != nil {
 				t.Fatal(err)
 			}
 			return func() error { return f.store.ApplyDueDraft(t.Context(), e.ID) }
