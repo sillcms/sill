@@ -685,7 +685,7 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := lockGroupsTx(ctx, tx, group); err != nil {
 			return Entry{}, err
 		}
-		if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
+		if err := s.checkReservedPathTx(ctx, tx, Entry{}, in); err != nil {
 			return Entry{}, err
 		}
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
@@ -786,7 +786,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if err := checkKept(before, in); err != nil {
 			return Entry{}, err
 		}
-		if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
+		if err := s.checkReservedPathTx(ctx, tx, before, in); err != nil {
 			return Entry{}, err
 		}
 		if movesTo(before, in) {
@@ -1267,11 +1267,17 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 }
 
 // checkReservedPathTx rejects entries whose public path is a content list or
-// language home, which the site renders itself. tx must hold
-// redirects.LockAddressesTx: a page slug can collide with a language URL
+// language home, which the site renders itself. A switched-off language's paths
+// are only closed to an entry that moves there from before: a language added
+// switched off may share a page's address, and that page stays editable. tx must
+// hold redirects.LockAddressesTx: a page slug can collide with a language URL
 // prefix, which languages.Store checks after taking a conflicting lock.
-func (s *Store) checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
-	langs, err := redirects.ActiveLanguages(ctx, tx)
+func (s *Store) checkReservedPathTx(ctx context.Context, tx pgx.Tx, before Entry, in Input) error {
+	languages := redirects.AllLanguages
+	if !movesTo(before, in) {
+		languages = redirects.ActiveLanguages
+	}
+	langs, err := languages(ctx, tx)
 	if err != nil {
 		return err
 	}

@@ -377,6 +377,53 @@ func TestMoveFromATaxonomyWithoutArchivesDropsTheTermsOwnRedirects(t *testing.T)
 	}
 }
 
+// The term's own redirect at a later page of its archive keeps a loop open that
+// a pattern over that page and a redirect back to it would close.
+func TestMoveUnderAPatternOverALaterPageIsRefused(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{}).WithModel(testdb.TaxonomyModel(t, testdb.Series))
+	managed := redirects.NewStore(pool, &testdb.Notifier{})
+	term, err := store.Create(t.Context(), terms.Input{Taxonomy: "category", Lang: "en", Slug: "x", Name: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range redirects.ArchivePageSize + 1 {
+		tagEntry(t, pool, "post", term.ID)
+	}
+	move := func(taxonomy, slug string) error {
+		_, _, err := store.Update(t.Context(), term.ID, terms.Input{Taxonomy: taxonomy, Lang: "en", Slug: slug, Name: "X"}, false)
+		return err
+	}
+	if err := move("category", "y"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM entry_terms WHERE term_id = $1`, term.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := move("series", "y"); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []redirects.Input{
+		{SourcePath: "/category/x/page/:n/", Target: "/z/", Status: 301},
+		{SourcePath: "/z/", Target: "/category/x/page/2/", Status: 301},
+	} {
+		if _, err := managed.Create(t.Context(), in, nil); err != nil {
+			t.Fatalf("create redirect %s: %v", in.SourcePath, err)
+		}
+	}
+	err = move("category", "x")
+	if invalid, ok := errors.AsType[redirects.ValidationError](err); !ok || invalid.Field != "slug" {
+		t.Errorf("move back to x = %v, want a ValidationError on slug", err)
+	}
+	rules, err := managed.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hops, loop := redirects.NewTable(rules).Follow("/z/"); loop {
+		t.Errorf("the move closed a redirect loop: %+v", hops)
+	}
+}
+
 func TestMoveToAManagedRedirectIsRefusedFromEveryTaxonomy(t *testing.T) {
 	pool := testdb.Open(t)
 	store := terms.NewStore(pool, &testdb.Notifier{}).WithModel(testdb.TaxonomyModel(t, testdb.Series))

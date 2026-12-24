@@ -66,7 +66,7 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 	if err := LockImportGroupsTx(ctx, tx, items); err != nil {
 		return nil, nil, err
 	}
-	langs, err := redirects.ActiveLanguages(ctx, tx)
+	langs, err := redirects.AllLanguages(ctx, tx)
 	if err != nil {
 		return nil, nil, err
 	}
