@@ -39,7 +39,7 @@ export function SettingsLayout({ active, children }: { active: typeof settingsSe
           }}
         />
       </nav>
-      <div className="st-content">{children}</div>
+      <div className="st-content" data-screen-body>{children}</div>
     </div>
   );
 }
