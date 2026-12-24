@@ -14,6 +14,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -40,18 +41,20 @@ const maxBulkTerms = 100
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-const entryCount = `(SELECT count(*) FROM entry_terms et
+// entryCount goes by the entry's live terms, language and type: a working draft
+// changes the count when it is published.
+var entryCount = `(SELECT count(*) FROM entry_terms et
 	JOIN entries e ON e.id = et.entry_id AND e.lang = t.lang AND e.status <> 'trash'
-	WHERE et.term_id = t.id)`
+	WHERE et.term_id = t.id AND ` + model.TermCounts("t.taxonomy", "e.type", "$6") + `)`
 
-const adminWhere = `($1 = '' OR t.taxonomy = $1) AND ($2 = '' OR t.lang = $2)
+var adminWhere = `($1 = '' OR t.taxonomy = $1) AND ($2 = '' OR t.lang = $2)
 	AND ($3 = '' OR t.name ILIKE $3 OR t.slug ILIKE $3)
-	AND (NOT $4 OR ` + entryCount + ` = 0)`
+	AND (NOT $4 OR ` + entryCount + ` = 0) AND t.taxonomy = ANY($5)`
 
 // ListAdmin returns one page of terms in taxonomy, language and manual order,
 // and the number of terms that match the filter across all pages.
 func (s *Store) ListAdmin(ctx context.Context, f AdminFilter) ([]AdminTerm, int64, error) {
-	if err := validateTaxonomyFilter(f.Taxonomy); err != nil {
+	if err := s.validateTaxonomyFilter(f.Taxonomy); err != nil {
 		return nil, 0, err
 	}
 	switch {
@@ -66,8 +69,8 @@ func (s *Store) ListAdmin(ctx context.Context, f AdminFilter) ([]AdminTerm, int6
 	}
 	limit, offset := normalizePagination(f.Limit, f.Offset)
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM terms t WHERE `+adminWhere,
-		f.Taxonomy, f.Lang, pattern, f.Unused).Scan(&total); err != nil {
+	where := []any{f.Taxonomy, f.Lang, pattern, f.Unused, s.TaxonomyKeys(), s.model.TaxonomyTypes()}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM terms t WHERE `+adminWhere, where...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	// The languages subquery deliberately spans the translation group.
@@ -75,7 +78,7 @@ func (s *Store) ListAdmin(ctx context.Context, f AdminFilter) ([]AdminTerm, int6
 		ARRAY(SELECT g.lang FROM terms g WHERE g.translation_group = t.translation_group ORDER BY g.lang)
 		FROM terms t WHERE `+adminWhere+`
 		ORDER BY t.taxonomy, t.lang, t.position, t.name, t.id
-		LIMIT $5 OFFSET $6`, f.Taxonomy, f.Lang, pattern, f.Unused, limit, offset)
+		LIMIT $7 OFFSET $8`, append(where, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -84,6 +87,9 @@ func (s *Store) ListAdmin(ctx context.Context, f AdminFilter) ([]AdminTerm, int6
 		err := row.Scan(&t.ID, &t.Taxonomy, &t.Lang, &t.Slug, &t.Name, &t.Description, &t.SEO,
 			&t.TranslationGroup, &t.ParentID, &t.CreatedAt, &t.UpdatedAt, &t.Position, &t.EntryCount, &t.Languages)
 		t.SearchAppearance = searchAppearance(t.SEO)
+		if !s.nested(t.Taxonomy) {
+			t.ParentID = nil
+		}
 		return t, err
 	})
 	if err != nil {
@@ -115,7 +121,7 @@ func (s *Store) Move(ctx context.Context, ids []uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var found, kinds int
 		if err := tx.QueryRow(ctx, `SELECT count(*), count(DISTINCT (taxonomy, lang))
-			FROM (SELECT taxonomy, lang FROM terms WHERE id = ANY($1) FOR UPDATE) t`, ids).Scan(&found, &kinds); err != nil {
+			FROM (SELECT taxonomy, lang FROM terms WHERE id = ANY($1) AND taxonomy = ANY($2) FOR UPDATE) t`, ids, s.TaxonomyKeys()).Scan(&found, &kinds); err != nil {
 			return err
 		}
 		if found != len(ids) {
@@ -144,8 +150,8 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects
 		if err := lockTaggedEntriesTx(ctx, tx, ids); err != nil {
 			return err
 		}
-		deleted, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
-			WHERE id = ANY($1) ORDER BY lang, id FOR UPDATE`, ids))
+		deleted, err := s.collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
+			WHERE id = ANY($1) AND taxonomy = ANY($2) ORDER BY lang, id FOR UPDATE`, ids, s.TaxonomyKeys()))
 		if err != nil {
 			return err
 		}
@@ -157,8 +163,7 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects
 }
 
 // deleteTx deletes the locked terms, sorted by language, and redirects each
-// one's archive address, and the pages it has, to the blog index of its
-// language.
+// one's archive address, and the pages it has, to redirects.DeletedTermTarget.
 func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageRedirects bool) error {
 	configured, err := redirects.AllLanguages(ctx, tx)
 	if err != nil {
@@ -169,7 +174,7 @@ func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageR
 	for _, term := range deleted {
 		ids = append(ids, term.ID)
 		langs = append(langs, term.Lang)
-		if err := recordDeleteTx(ctx, tx, configured, term, manageRedirects); err != nil {
+		if err := s.recordDeleteTx(ctx, tx, configured, term, manageRedirects); err != nil {
 			return err
 		}
 	}
@@ -209,16 +214,20 @@ func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageR
 }
 
 // recordDeleteTx redirects term's archive address, its page/1/ alias and each
-// later page its published entries fill to the blog index of its language.
-// Every page goes to the first blog page, because the blog's pages list other
-// entries.
-func recordDeleteTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, term Term, manageRedirects bool) error {
-	pages, err := archivePagesTx(ctx, tx, term)
+// later page its published entries fill to redirects.DeletedTermTarget. Every
+// page goes to the first page there, because the later ones list other entries.
+// A term without an archive gets no redirect.
+func (s *Store) recordDeleteTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, term Term, manageRedirects bool) error {
+	ref := redirects.TermRef{Taxonomy: term.Taxonomy, Slug: term.Slug, Lang: term.Lang}
+	source := redirects.TermPathForModel(ref, langs, s.model)
+	if source == "" {
+		return nil
+	}
+	pages, err := s.archivePagesTx(ctx, tx, term)
 	if err != nil {
 		return err
 	}
-	source := redirects.TermPath(redirects.TermRef{Taxonomy: term.Taxonomy, Slug: term.Slug, Lang: term.Lang}, langs)
-	target := redirects.EntryPath(redirects.EntryRef{Type: "page", Slug: "home", Lang: term.Lang}, langs) + "blog/"
+	target := redirects.DeletedTermTarget(ref, langs, s.model)
 	sources := []string{source, source + "page/1/"}
 	for page := int64(2); page <= pages; page++ {
 		sources = append(sources, source+fmt.Sprintf("page/%d/", page))
@@ -251,8 +260,8 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return nil, err
 		}
-		sources, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
-			WHERE id = ANY($1) ORDER BY created_at, id FOR SHARE`, ids))
+		sources, err := s.collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
+			WHERE id = ANY($1) AND taxonomy = ANY($2) ORDER BY created_at, id FOR SHARE`, ids, s.TaxonomyKeys()))
 		if err != nil {
 			return nil, err
 		}
@@ -280,7 +289,7 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 			if err != nil {
 				return nil, err
 			}
-			term, err := scan(tx.QueryRow(ctx, `INSERT INTO terms
+			term, err := s.scan(tx.QueryRow(ctx, `INSERT INTO terms
 				(id, taxonomy, lang, slug, name, description, seo, translation_group)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+cols,
 				id, src.Taxonomy, lang, src.Slug, src.Name, src.Description, src.SEO, src.TranslationGroup))
@@ -331,7 +340,7 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 		}
 		for i, term := range created {
 			if reparented[term.ID] {
-				if created[i], err = scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, term.ID)); err != nil {
+				if created[i], err = s.scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, term.ID)); err != nil {
 					return nil, err
 				}
 				delete(reparented, term.ID)

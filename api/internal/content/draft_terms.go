@@ -46,6 +46,16 @@ func EditedLangTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, liveLang st
 	return lang, err
 }
 
+// EditedTypeTx returns the content type that decides which terms of the entry
+// the admin shows and takes: the working draft's when there is one, else the
+// entry's.
+func EditedTypeTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (string, error) {
+	var typ string
+	err := tx.QueryRow(ctx, `SELECT coalesce((SELECT type FROM entry_drafts WHERE entry_id = $1), type)
+		FROM entries WHERE id = $1`, entryID).Scan(&typ)
+	return typ, err
+}
+
 // SaveDraftTermsTx replaces the term set of the entry's working draft with
 // termIDs, creating the draft from the live entry when there is none. It
 // leaves entries.version alone, so open editors stay current; callers raise

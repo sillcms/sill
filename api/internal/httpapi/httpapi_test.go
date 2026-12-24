@@ -23,7 +23,6 @@ import (
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/menus"
-	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -60,7 +59,7 @@ func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps
 		t.Fatalf("create admin token: %v", err)
 	}
 	adminToken = plaintext
-	contentModel, err := model.New(types.All()...)
+	contentModel, err := types.Model()
 	if err != nil {
 		t.Fatalf("content model: %v", err)
 	}

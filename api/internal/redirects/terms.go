@@ -3,11 +3,13 @@ package redirects
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/model"
 )
 
 // TermRef is the part of a term that determines its archive URL.
@@ -17,18 +19,38 @@ type TermRef struct {
 	Lang     string
 }
 
-// TermPath is the Go equivalent of web/src/lib/paths.ts termPath.
+// TermPath is the Go equivalent of web/src/lib/paths.ts termPath for the content
+// model compiled into this server.
 func TermPath(t TermRef, langs []Language) string {
-	prefix := ""
-	for _, lang := range langs {
-		if lang.Code == t.Lang {
-			if !lang.IsDefault && lang.URLPrefix != "" {
-				prefix = lang.URLPrefix + "/"
-			}
-			break
+	return TermPathForModel(t, langs, declaredPathModel())
+}
+
+// TermPathForModel is TermPath for a model a test or store was given. A term of
+// a taxonomy that is not declared, or has no archives, has no address: "".
+func TermPathForModel(t TermRef, langs []Language, m *model.Model) string {
+	taxonomy, _ := m.Taxonomy(t.Taxonomy)
+	path := taxonomy.TermPath(t.Slug)
+	if path == "" {
+		return ""
+	}
+	return "/" + languagePrefix(t.Lang, langs) + strings.TrimPrefix(path, "/")
+}
+
+// DeletedTermTarget is where the archive address of a deleted term leads: the
+// blog index of its language for a category or tag, and for another taxonomy
+// the list page of the first type it covers that has one, else the language's
+// home page.
+func DeletedTermTarget(t TermRef, langs []Language, m *model.Model) string {
+	if t.Taxonomy == "category" || t.Taxonomy == "tag" {
+		return BlogPath(t.Lang, langs)
+	}
+	taxonomy, _ := m.Taxonomy(t.Taxonomy)
+	for _, typ := range taxonomy.Types {
+		if list := EntryListPathForModel(typ, t.Lang, langs, m); list != "" {
+			return list
 		}
 	}
-	return "/" + prefix + t.Taxonomy + "/" + t.Slug + "/"
+	return homePath(t.Lang, langs)
 }
 
 // AllLanguages returns every configured language, active or not. Term

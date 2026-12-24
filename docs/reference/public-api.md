@@ -9,8 +9,8 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | `GET/HEAD /api/public/v1/languages` | `{"data":[...]}` with active languages |
 | `GET/HEAD /api/public/v1/entries?lang=&type=&limit=&cursor=` | Published entries, newest `published_at` first |
 | `GET/HEAD /api/public/v1/entries/:type/:lang/:slug` | One published entry |
-| `GET/HEAD /api/public/v1/content-model` | The declared content types and their public custom fields; see [Content types and custom fields](#content-types-and-custom-fields) |
-| `GET/HEAD /api/public/v1/terms?lang=&taxonomy=` | `{"data":[...]}` with categories or tags |
+| `GET/HEAD /api/public/v1/content-model` | The declared content types, their public custom fields and the declared taxonomies; see [Content types and custom fields](#content-types-and-custom-fields) |
+| `GET/HEAD /api/public/v1/terms?lang=&taxonomy=` | `{"data":[...]}` with the terms of one taxonomy, or of all without `taxonomy` |
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug` | One term |
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Published entries with pages assigned to the term |
 | `GET/HEAD /api/public/v1/menus/:location/:lang` | One public navigation menu tree |
@@ -18,7 +18,7 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | `GET/HEAD /api/public/v1/settings` | Verification tags, SEO defaults, the default share image path, site address, maintenance mode, robots.txt override, analytics script settings (`provider` and `site_id`, or `null`) and per-language site settings (empty values omitted) |
 | `GET/HEAD /api/public/v1/search?q=&lang=&limit=` | Published entries matching `q`, best match first |
 
-Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's total of published entries whose type has pages. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422, and a cursor that no page returned, or whose entry or term has changed or gone since, answers with `Cache-Control: no-store`. Draft, scheduled, private and trashed entries are never returned. `type` on the entry list takes the key of any declared type, and an unknown one returns an empty list with `Cache-Control: no-store`; the detail route answers 404 for one.
+Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's total of published entries whose type has pages. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422, and a cursor that no page returned, or whose entry or term has changed or gone since, answers with `Cache-Control: no-store`. Draft, scheduled, private and trashed entries are never returned. `type` on the entry list takes the key of any declared type, and an unknown one returns an empty list with `Cache-Control: no-store`; the detail route answers 404 for one. `taxonomy` is `category`, `tag` or the key of a [declared taxonomy](#declared-taxonomies); an unknown one returns 422 on the term list and 404 in a path.
 
 The redirect table is not part of this API. The bundled static build reads it from the private API listener, and the front door returns 404 for `/api/public/v1/redirects`.
 
@@ -28,9 +28,15 @@ An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `tit
 
 ## Content types and custom fields
 
-`GET/HEAD /api/public/v1/content-model` returns `{"data":{"model_hash","types":[...]}}`: the content types declared in the server's code, each with `key`, `label`, `singular`, `plural`, `icon`, the switches `drafts`, `revisions`, `preview`, `search` and `seo`, `url_pattern`, `list_columns` and `fields`. It has the shape of the admin manifest without the admin-only fields and without `help`, which is written for editors. `model_hash` covers only what this answer holds, so it equals the admin manifest's when there is nothing to leave out. The `ETag` is the quoted `model_hash`, and a request whose `If-None-Match` matches it gets `304`. See [Define a content type](../guides/content-types.md).
+`GET/HEAD /api/public/v1/content-model` returns `{"data":{"model_hash","types":[...],"taxonomies":[...]}}`: the content types declared in the server's code, each with `key`, `label`, `singular`, `plural`, `icon`, the switches `drafts`, `revisions`, `preview`, `search` and `seo`, `url_pattern`, `list_columns` and `fields`, and the [declared taxonomies](#declared-taxonomies). It has the shape of the admin manifest without the admin-only fields and without `help`, which is written for editors. `model_hash` covers only what this answer holds, so it equals the admin manifest's when there is nothing to leave out. The `ETag` is the quoted `model_hash`, and a request whose `If-None-Match` matches it gets `304`. See [Define a content type](../guides/content-types.md).
 
 A published entry of a type with custom fields carries them as `fields`, an object keyed by field key, without the admin-only fields and without fields that have no value. Values are the stored JSON values: strings, numbers, booleans, arrays of strings, and ids for media and reference fields.
+
+## Declared taxonomies
+
+Every site has the taxonomies `category` and `tag`. `taxonomies` in the content model lists the ones a site declares besides them, each with `key`, `label`, `singular`, `plural`, `nested`, `types` (the content types whose entries can have its terms) and `url_pattern` (the path of a term's archive without the language prefix, or empty when its terms have no archive). It is empty when none is declared. A copy of the content model cached from a version of Sill without the key can lack it, since `model_hash` is the same; read that as empty.
+
+The term routes serve every declared taxonomy, with or without archives, so do not put private information in term names. An entry's `terms`, a term's `count` and its archive include only entries whose type the taxonomy covers.
 
 ## Search
 

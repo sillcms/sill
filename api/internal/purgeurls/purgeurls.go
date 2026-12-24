@@ -52,7 +52,7 @@ type expansion struct {
 }
 
 var expansionModel = sync.OnceValue(func() *model.Model {
-	m, err := model.New(types.All()...)
+	m, err := types.Model()
 	if err != nil {
 		panic("declared content model: " + err.Error())
 	}
@@ -368,8 +368,9 @@ func (x *expansion) entries(ctx context.Context, ids, groups, terms []uuid.UUID,
 			OR (status = 'published' AND lang = ANY($3))
 			OR (status = 'published' AND lang = $4 AND type = ANY($5))
 			OR (status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et JOIN terms t ON t.id = et.term_id
-				WHERE et.entry_id = entries.id AND et.term_id = ANY($6) AND t.lang = entries.lang))
-		ORDER BY lang, type, slug`, ids, groups, langs, x.defaultCode(), borrowed, terms)
+				WHERE et.entry_id = entries.id AND et.term_id = ANY($6) AND t.lang = entries.lang
+					AND `+model.TermCounts("t.taxonomy", "entries.type", "$7")+`))
+		ORDER BY lang, type, slug`, ids, groups, langs, x.defaultCode(), borrowed, terms, x.model.TaxonomyTypes())
 	if err != nil {
 		return fmt.Errorf("load entries: %w", err)
 	}
@@ -459,16 +460,18 @@ func (x *expansion) terms(ctx context.Context, ids []uuid.UUID, langs []string) 
 	}
 	rows, err := x.q.Query(ctx, `SELECT t.taxonomy, t.slug, t.lang,
 			(SELECT count(*) FROM entry_terms et JOIN entries e ON e.id = et.entry_id
-				WHERE et.term_id = t.id AND e.status = 'published')
+				WHERE et.term_id = t.id AND e.status = 'published' AND `+model.TermCounts("t.taxonomy", "e.type", "$3")+`)
 		FROM terms t WHERE t.id = ANY($1) OR t.lang = ANY($2)
-		ORDER BY t.lang, t.taxonomy, t.slug`, ids, langs)
+		ORDER BY t.lang, t.taxonomy, t.slug`, ids, langs, x.model.TaxonomyTypes())
 	if err != nil {
 		return fmt.Errorf("load terms: %w", err)
 	}
 	var ref redirects.TermRef
 	var n int
 	_, err = pgx.ForEachRow(rows, []any{&ref.Taxonomy, &ref.Slug, &ref.Lang, &n}, func() error {
-		x.archive(redirects.TermPath(ref, x.refs), n)
+		if base := redirects.TermPathForModel(ref, x.refs, x.model); base != "" {
+			x.archive(base, n)
+		}
 		return nil
 	})
 	if err != nil {

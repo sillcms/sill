@@ -19,7 +19,7 @@ func TestModelMatchesItsLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := model.New(All()...)
+	m, err := Model()
 	if err != nil {
 		t.Fatal(err)
 	}

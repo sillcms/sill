@@ -1,4 +1,5 @@
-// Package terms stores categories and tags and their entry assignments.
+// Package terms stores categories, tags and the terms of declared taxonomies,
+// and which entries have them.
 package terms
 
 import (
@@ -141,69 +142,86 @@ func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: deploy.RequireNotifier(notify), model: content.DeclaredModel()}
 }
 
-// WithModel makes public term counts and archives follow the model a test or
-// the server gave its content store.
+// WithModel makes the store follow the taxonomies and types of the model a test
+// or the server gave its content store.
 func (s *Store) WithModel(m *model.Model) *Store {
 	s.model = m
 	return s
 }
 
+// TaxonomyKeys lists the taxonomies the store serves. Stored terms of any other
+// taxonomy do not exist for its callers.
+func (s *Store) TaxonomyKeys() []string { return s.model.TaxonomyKeys() }
+
 const cols = `id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id, created_at, updated_at`
 const tcols = `t.id, t.taxonomy, t.lang, t.slug, t.name, t.description, t.seo, t.translation_group, t.parent_id, t.created_at, t.updated_at`
 
-func scan(row pgx.Row) (Term, error) {
+// scan reads cols. A parent stored while the taxonomy was nested is left out
+// when it no longer is.
+func (s *Store) scan(row pgx.Row) (Term, error) {
 	var t Term
 	err := row.Scan(&t.ID, &t.Taxonomy, &t.Lang, &t.Slug, &t.Name, &t.Description,
 		&t.SEO, &t.TranslationGroup, &t.ParentID, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
+	if !s.nested(t.Taxonomy) {
+		t.ParentID = nil
+	}
 	return t, err
 }
 
-func collect(rows pgx.Rows, err error) ([]Term, error) {
+func (s *Store) nested(taxonomy string) bool {
+	t, _ := s.model.Taxonomy(taxonomy)
+	return t.Nested
+}
+
+func (s *Store) collect(rows pgx.Rows, err error) ([]Term, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Term, error) { return scan(row) })
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Term, error) { return s.scan(row) })
 }
 
 // List returns admin terms; empty taxonomy or lang means all.
 func (s *Store) List(ctx context.Context, taxonomy, lang string, limit, offset int) ([]Term, error) {
-	if err := validateTaxonomyFilter(taxonomy); err != nil {
+	if err := s.validateTaxonomyFilter(taxonomy); err != nil {
 		return nil, err
 	}
 	limit, offset = normalizePagination(limit, offset)
-	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM terms
-		WHERE ($1 = '' OR taxonomy = $1) AND ($2 = '' OR lang = $2)
+	return s.collect(s.pool.Query(ctx, `SELECT `+cols+` FROM terms
+		WHERE ($1 = '' OR taxonomy = $1) AND ($2 = '' OR lang = $2) AND taxonomy = ANY($5)
 		ORDER BY taxonomy, lang, name, id
-		LIMIT $3 OFFSET $4`, taxonomy, lang, limit, offset))
+		LIMIT $3 OFFSET $4`, taxonomy, lang, limit, offset, s.TaxonomyKeys()))
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Term, error) {
-	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, id))
+	return s.scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 AND taxonomy = ANY($2)`, id, s.TaxonomyKeys()))
 }
 
 // GetPublic returns one term by its public taxonomy/language/slug identity.
 func (s *Store) GetPublic(ctx context.Context, taxonomy, lang, slug string) (Term, error) {
-	if taxonomy != "category" && taxonomy != "tag" {
+	if _, ok := s.model.Taxonomy(taxonomy); !ok {
 		return Term{}, ErrNotFound
 	}
-	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM terms
+	return s.scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM terms
 		WHERE taxonomy = $1 AND lang = $2 AND slug = $3`, taxonomy, lang, slug))
 }
 
 // EntryTerms returns the full terms assigned to an entry for the admin API:
-// its working draft's term set when the draft holds one.
+// its working draft's term set when the draft holds one. The type that decides
+// which taxonomies count is the draft's too, as content.EditedTypeTx says.
 func (s *Store) EntryTerms(ctx context.Context, entryID uuid.UUID) ([]Term, error) {
-	return collect(s.pool.Query(ctx, `WITH src AS (
-			SELECT EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id = $1 AND has_terms) AS draft
+	return s.collect(s.pool.Query(ctx, `WITH src AS (
+			SELECT coalesce(d.has_terms, false) AS draft, coalesce(d.type, e.type) AS type
+			FROM entries e LEFT JOIN entry_drafts d ON d.entry_id = e.id WHERE e.id = $1
 		)
 		SELECT `+tcols+` FROM terms t WHERE t.id IN (
 			SELECT dt.term_id FROM entry_draft_terms dt, src WHERE dt.entry_id = $1 AND src.draft
 			UNION ALL
 			SELECT et.term_id FROM entry_terms et, src WHERE et.entry_id = $1 AND NOT src.draft)
-		ORDER BY t.taxonomy, t.name`, entryID))
+		AND `+model.TermCounts("t.taxonomy", "(SELECT type FROM src)", "$2")+`
+		ORDER BY t.taxonomy, t.name`, entryID, s.model.TaxonomyTypes()))
 }
 
 func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
@@ -215,7 +233,7 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 // CreateTx is Create inside the caller's transaction, so an import can commit
 // the term atomically with the source-ID map row that owns it.
 func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, in Input) (Term, error) {
-	if err := in.validate(); err != nil {
+	if err := in.validate(s.model); err != nil {
 		return Term{}, err
 	}
 	if err := redirects.LockAddressesTx(ctx, tx); err != nil {
@@ -231,14 +249,14 @@ func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, in Input) (Term, error)
 		}
 		group = *in.TranslationGroup
 	}
-	if err := validateParentTx(ctx, tx, nil, in); err != nil {
+	if err := s.validateParentTx(ctx, tx, nil, in); err != nil {
 		return Term{}, err
 	}
 	id, err := db.NewID()
 	if err != nil {
 		return Term{}, err
 	}
-	term, err := scan(tx.QueryRow(ctx, `INSERT INTO terms
+	term, err := s.scan(tx.QueryRow(ctx, `INSERT INTO terms
 		(id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
 		id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, group, in.ParentID))
@@ -264,7 +282,7 @@ func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, in Input) (Term, error)
 // redirect from the old address and returns it; manageRedirects lets the
 // change replace redirects the term did not create (see RecordTermMoveTx).
 func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedirects bool) (Term, *Redirect, error) {
-	if err := in.validate(); err != nil {
+	if err := in.validate(s.model); err != nil {
 		return Term{}, nil, err
 	}
 	var moved *Redirect
@@ -272,7 +290,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Term{}, err
 		}
-		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
+		before, err := s.lockedTermTx(ctx, tx, id)
 		if err != nil {
 			return Term{}, err
 		}
@@ -306,10 +324,10 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 				return Term{}, ValidationError{Msg: "translation_group belongs to another taxonomy", Field: "translation_group"}
 			}
 		}
-		if err := validateParentTx(ctx, tx, &id, in); err != nil {
+		if err := s.validateParentTx(ctx, tx, &id, in); err != nil {
 			return Term{}, err
 		}
-		after, err := scan(tx.QueryRow(ctx, `UPDATE terms SET taxonomy = $2, lang = $3, slug = $4,
+		after, err := s.scan(tx.QueryRow(ctx, `UPDATE terms SET taxonomy = $2, lang = $3, slug = $4,
 			name = $5, description = $6, seo = $7, parent_id = $8, translation_group = $9, updated_at = now()
 			WHERE id = $1 RETURNING `+cols,
 			id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, in.ParentID, group))
@@ -318,7 +336,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 		}
 		tags := tagsForUpdate(before, after)
 		if before.Taxonomy != after.Taxonomy || before.Lang != after.Lang || before.Slug != after.Slug {
-			if moved, err = recordMoveTx(ctx, tx, id, before, after, manageRedirects); err != nil {
+			if moved, err = s.recordMoveTx(ctx, tx, id, before, after, manageRedirects); err != nil {
 				return Term{}, err
 			}
 			tags = append(tags, "redirects")
@@ -347,9 +365,13 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 	return term, moved, nil
 }
 
+func (s *Store) lockedTermTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Term, error) {
+	return s.scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 AND taxonomy = ANY($2) FOR UPDATE`, id, s.TaxonomyKeys()))
+}
+
 // Delete deletes a term and redirects its archive address, its page/1/ alias
-// and each later page it has to the blog index of its language;
-// manageRedirects is as for Update.
+// and each later page it has to redirects.DeletedTermTarget; manageRedirects is
+// as for Update.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
@@ -358,7 +380,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) 
 		if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return err
 		}
-		term, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
+		term, err := s.lockedTermTx(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -391,8 +413,11 @@ func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs 
 	return s.setEntryTerms(ctx, entryID, termIDs, base, editor)
 }
 
-// SetEntryTermsFrom replaces an entry's term set. Every term must use the
-// entry's language, or its working draft's when the change goes to the draft. A non-empty base is the TermsVersion the caller read; the
+// SetEntryTermsFrom replaces the term set EntryTerms returns. Every term must
+// use the entry's language, or its working draft's when the change goes to the
+// draft, and a taxonomy that covers the entry's type. Assigned terms EntryTerms
+// leaves out, because their taxonomy is not declared or does not cover the type,
+// stay assigned. A non-empty base is the TermsVersion the caller read; the
 // write fails with ErrStaleTerms when the terms changed since. Published
 // entries invalidate their own page and only the term archives whose
 // membership changed, unless content.TermsInDraftTx sends the change to the
@@ -447,13 +472,20 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 		}
 	}
 
+	typ, err := content.EditedTypeTx(ctx, tx, entryID)
+	if err != nil {
+		return err
+	}
+	covering := s.model.TypeTaxonomyKeys(typ)
+
 	wanted := uniqueUUIDs(termIDs)
 	if len(wanted) > maxEntryTerms {
 		return ValidationError{Msg: fmt.Sprintf("an entry can have at most %d terms", maxEntryTerms), Field: "term_ids"}
 	}
-	var found, sameLang int
-	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE lang = $2)
-			FROM (SELECT lang FROM terms WHERE id = ANY($1) FOR SHARE) t`, wanted, entryLang).Scan(&found, &sameLang); err != nil {
+	var found, sameLang, covered int
+	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE lang = $2), count(*) FILTER (WHERE taxonomy = ANY($4))
+			FROM (SELECT lang, taxonomy FROM terms WHERE id = ANY($1) AND taxonomy = ANY($3) FOR SHARE) t`,
+		wanted, entryLang, s.TaxonomyKeys(), covering).Scan(&found, &sameLang, &covered); err != nil {
 		return err
 	}
 	if found != len(wanted) {
@@ -462,15 +494,27 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 	if sameLang != found {
 		return ValidationError{Msg: "terms must use the entry's language", Field: "term_ids"}
 	}
+	if covered != found {
+		return ValidationError{Msg: "terms must belong to a taxonomy of the entry's content type", Field: "term_ids"}
+	}
 
 	current, err := content.EditedTermIDsTx(ctx, tx, entryID, inDraft)
 	if err != nil {
 		return err
 	}
-	existing := make(map[uuid.UUID]bool, len(current))
-	for _, id := range current {
+	rows, err := tx.Query(ctx, `SELECT id FROM terms WHERE id = ANY($1) AND taxonomy = ANY($2)`, current, covering)
+	if err != nil {
+		return err
+	}
+	visible, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	existing := make(map[uuid.UUID]bool, len(visible))
+	for _, id := range visible {
 		existing[id] = true
 	}
+	hidden := slices.DeleteFunc(current, func(id uuid.UUID) bool { return existing[id] })
 	// The entry row is locked above, so a second write based on the same
 	// read waits here and then sees the first one's terms.
 	if base != "" && base != TermsVersion(slices.Collect(maps.Keys(existing))) {
@@ -496,7 +540,7 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 		return nil
 	}
 	if inDraft {
-		if err := content.SaveDraftTermsTx(ctx, tx, entryID, wanted, editorID); err != nil {
+		if err := content.SaveDraftTermsTx(ctx, tx, entryID, append(wanted, hidden...), editorID); err != nil {
 			return err
 		}
 		return countTermChangeTx(ctx, tx, entryID, editorID)
@@ -635,9 +679,12 @@ func validateGroupTx(ctx context.Context, tx pgx.Tx, group uuid.UUID, taxonomy s
 	return nil
 }
 
-func validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UUID, in Input) error {
+func (s *Store) validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UUID, in Input) error {
 	if in.ParentID == nil {
 		return nil
+	}
+	if !s.nested(in.Taxonomy) {
+		return ValidationError{Msg: "terms of this taxonomy cannot have a parent", Field: "parent_id"}
 	}
 	if selfID != nil && *selfID == *in.ParentID {
 		return ValidationError{Msg: "a term cannot be its own parent", Field: "parent_id"}
@@ -682,10 +729,11 @@ func checkSEOSize(seo json.RawMessage) error {
 	return nil
 }
 
-func (in *Input) validate() error {
+func (in *Input) validate(m *model.Model) error {
+	if _, ok := m.Taxonomy(in.Taxonomy); !ok {
+		return errUnknownTaxonomy(m)
+	}
 	switch {
-	case in.Taxonomy != "category" && in.Taxonomy != "tag":
-		return ValidationError{Msg: "taxonomy must be category or tag", Field: "taxonomy"}
 	case !slugRe.MatchString(in.Slug) || len(in.Slug) > 200:
 		return ValidationError{Msg: "slug must be lowercase letters, digits and single dashes", Field: "slug"}
 	case in.Lang == "":
@@ -713,11 +761,17 @@ func (in *Input) validate() error {
 	return nil
 }
 
-func validateTaxonomyFilter(taxonomy string) error {
-	if taxonomy != "" && taxonomy != "category" && taxonomy != "tag" {
-		return ValidationError{Msg: "taxonomy must be category or tag", Field: "taxonomy"}
+func (s *Store) validateTaxonomyFilter(taxonomy string) error {
+	if _, ok := s.model.Taxonomy(taxonomy); !ok && taxonomy != "" {
+		return errUnknownTaxonomy(s.model)
 	}
 	return nil
+}
+
+func errUnknownTaxonomy(m *model.Model) error {
+	keys := m.TaxonomyKeys()
+	last := len(keys) - 1
+	return ValidationError{Msg: "taxonomy must be " + strings.Join(keys[:last], ", ") + " or " + keys[last], Field: "taxonomy"}
 }
 
 const (

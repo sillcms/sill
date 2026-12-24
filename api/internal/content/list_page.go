@@ -32,8 +32,11 @@ const listWhere = `($1::uuid IS NULL OR author_id = $1)
 			WHERE d.entry_id = entries.id AND d.publish_at BETWEEN $17 AND $18)))
 	AND ($20::boolean IS NULL OR (status = 'trash') = $20)`
 
-// listTagged is the tag filter ($10).
+// listTagged is the tag filter ($10). A term of a declared taxonomy finds
+// nothing: this list neither filters by those nor checks that one covers the
+// entry's type.
 const listTagged = `($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
+	JOIN terms t ON t.id = et.term_id AND t.taxonomy IN ('category', 'tag')
 	WHERE et.entry_id = entries.id AND et.term_id = $10))`
 
 // listCategorized is the category filter ($19). Only a category term

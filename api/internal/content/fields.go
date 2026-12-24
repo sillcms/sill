@@ -27,7 +27,7 @@ const MaxFieldsBytes = 256 << 10
 // DeclaredModel is the model of the types package. A wrong declaration fails
 // that package's own test and stops the server before any store exists.
 var DeclaredModel = sync.OnceValue(func() *model.Model {
-	m, err := model.New(types.All()...)
+	m, err := types.Model()
 	if err != nil {
 		panic(err)
 	}
@@ -40,6 +40,9 @@ func (s *Store) WithModel(m *model.Model) *Store {
 	s.model = m
 	return s
 }
+
+// Model is the content model the store checks entries against.
+func (s *Store) Model() *model.Model { return s.model }
 
 // StoredFields is e's custom field values as they are stored, including values
 // of fields the model no longer declares. Clients get Fields instead.

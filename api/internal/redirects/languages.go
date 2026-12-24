@@ -14,7 +14,8 @@ import (
 )
 
 // ContentTypePrefix reports whether prefix is the first path segment of a
-// declared type's pages, such as "events" for /events/{slug}.
+// declared type's pages or a declared taxonomy's archives, such as "events" for
+// /events/{slug}.
 func ContentTypePrefix(prefix string) bool {
 	return contentTypePrefix(prefix, declaredPathModel())
 }
@@ -22,6 +23,8 @@ func ContentTypePrefix(prefix string) bool {
 func contentTypePrefix(prefix string, m *model.Model) bool {
 	return slices.ContainsFunc(m.Manifest().Types, func(t model.TypeDef) bool {
 		return strings.HasPrefix(t.ListPath(), "/"+prefix+"/")
+	}) || slices.ContainsFunc(m.Manifest().Taxonomies, func(t model.TaxonomyDef) bool {
+		return strings.HasPrefix(t.URLPattern, "/"+prefix+"/")
 	})
 }
 
@@ -272,16 +275,19 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 	rows, err = tx.Query(ctx, `SELECT t.id, t.taxonomy, t.slug, t.lang,
 			(SELECT count(*) FROM entry_terms et
 				JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang AND e.type = ANY($2)
+					AND `+model.TermCounts("t.taxonomy", "e.type", "$3")+`
 				WHERE et.term_id = t.id)::bigint
-		FROM terms t WHERE t.lang = ANY($1)`, changed, m.PageTypeKeys())
+		FROM terms t WHERE t.lang = ANY($1)`, changed, m.PageTypeKeys(), m.TaxonomyTypes())
 	if err != nil {
 		return nil, err
 	}
 	var t TermRef
 	var count int64
 	if _, err := pgx.ForEachRow(rows, []any{&id, &t.Taxonomy, &t.Slug, &t.Lang, &count}, func() error {
-		termID := id
-		moves = append(moves, archiveMoves(TermPath(t, before), TermPath(t, after), count, &termID)...)
+		if from := TermPathForModel(t, before, m); from != "" {
+			termID := id
+			moves = append(moves, archiveMoves(from, TermPathForModel(t, after, m), count, &termID)...)
+		}
 		return nil
 	}); err != nil {
 		return nil, err

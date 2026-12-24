@@ -26,11 +26,11 @@ func TestServerRefusesToStartWithAWrongContentModel(t *testing.T) {
 	code := 0
 	exit = func(status int) { code = status }
 
-	mustContentModel([]model.Type{{
+	mustContentModel(model.New(model.Type{
 		Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "calendar",
 		ListColumns: []string{"title"},
 		Fields:      []model.Field{model.Text("slug")},
-	}})
+	}))
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}

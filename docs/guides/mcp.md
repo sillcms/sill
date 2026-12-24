@@ -46,7 +46,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `list_entries` | `entries:read` | Lists entries; optional `type`, `lang`, `status` and `limit` filters |
 | `search_entries` | `entries:read` | Full-text search over titles and bodies, best match first, in any status but trash. `query` is required; optional `lang`, `mode` (only `keyword` for now) and `limit` (default 20, max 100). Each result has `id`, `title`, `lang`, `status`, a short `snippet` and `rank` |
 | `get_entry` | `entries:read` | Reads one entry |
-| `list_terms` | `terms:manage` | Lists categories and tags |
+| `list_terms` | `terms:manage` | Lists the terms of the site's taxonomies: categories, tags and any other the site declares. Optional `taxonomy`, `lang`, `limit` and `offset` |
 | `list_menus` | `menus:manage` | Lists menus |
 | `get_menu` | `menus:manage` | Reads one menu |
 | `list_redirects` | `redirects:manage` | Lists managed redirects |
@@ -58,7 +58,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `submit_entry_for_review` | `entries:edit_own` | Sends an entry, or a published entry's working draft, for editorial review. Optional `reviewer_id` (a user who may edit the entry) and `note`. Approving stays in the admin |
 | `publish_entry` | `entries:publish_own` | Publishes an entry and purges its affected pages. While the site's `require_approval` setting is on and the entry has no approval of its current version, it is sent for review instead and the result's `status` is `pending_review` |
 | `unpublish_entry` | `entries:publish_own` | Returns an entry to draft and removes it from public pages |
-| `set_entry_terms` | `entries:edit_own` | Replaces an entry's categories and tags; published term archives refresh |
+| `set_entry_terms` | `entries:edit_own` | Replaces an entry's categories, tags and other terms, each in a taxonomy that covers the entry's type; published term archives refresh |
 | `create_redirect` | `redirects:manage` | Creates a redirect used by the public front door |
 | `restore_revision` | `entries:edit_own` | Restores revision content into its entry (into the working draft when the entry is published) |
 | `delete_entry` | `entries:delete_own` | Deletes an entry and its public pages |

@@ -119,7 +119,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List categories and tags */
+        /** List terms */
         get: operations["listTerms"];
         put?: never;
         post?: never;
@@ -136,7 +136,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read one category or tag */
+        /** Read one term */
         get: operations["getTerm"];
         put?: never;
         post?: never;
@@ -189,7 +189,7 @@ export interface paths {
         };
         /**
          * Read the public content model
-         * @description The content types and public custom fields declared in the server's Go code. Fields marked admin_only are not present. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.
+         * @description The content types, public custom fields and taxonomies declared in the server's Go code. Fields marked admin_only are not present. Read-only: the model changes only with the code. The response carries model_hash as its ETag, so a request with a matching If-None-Match gets a 304.
          */
         get: operations["getContentModel"];
         put?: never;
@@ -304,8 +304,8 @@ export interface components {
         TermSummary: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            taxonomy: "category" | "tag";
+            /** @description Key of a taxonomy: category, tag, or one the site declares (see content-model). */
+            taxonomy: string;
             slug: string;
             name: string;
         };
@@ -319,8 +319,8 @@ export interface components {
         Term: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            taxonomy: "category" | "tag";
+            /** @description Key of a taxonomy: category, tag, or one the site declares (see content-model). */
+            taxonomy: string;
             lang: string;
             slug: string;
             name: string;
@@ -491,9 +491,25 @@ export interface components {
             page: "hide" | "default";
         };
         ContentModel: {
-            /** @description SHA-256 of the types in hex; changes with any change to them. */
+            /** @description SHA-256 of the types, and of the taxonomies when there are any, in hex; changes with any change to them. */
             model_hash: string;
             types: components["schemas"]["ContentType"][];
+            /** @description The declared taxonomies, empty when there are none. Category and tag, which every site has, are not listed. Every answer has the list, but model_hash stays the same without a taxonomy, so a copy cached before the list existed can lack it: read that as empty. */
+            taxonomies?: components["schemas"]["ContentTaxonomy"][];
+        };
+        ContentTaxonomy: {
+            /** @description Value of a term's taxonomy. */
+            key: string;
+            /** @description Name in navigation, such as Topics. */
+            label: string;
+            singular: string;
+            plural: string;
+            /** @description Whether a term can have a parent. */
+            nested: boolean;
+            /** @description Keys of the content types whose entries can have its terms. */
+            types: string[];
+            /** @description Path of a term's archive without the language prefix, such as /topics/{slug}; empty when terms have no archive. */
+            url_pattern: string;
         };
         ContentType: {
             /** @description Value of an entry's type. */
@@ -622,7 +638,7 @@ export interface components {
         CursorQuery: string;
         LangPath: string;
         SlugPath: string;
-        TaxonomyPath: "category" | "tag";
+        TaxonomyPath: string;
     };
     requestBodies: never;
     headers: never;
@@ -833,7 +849,7 @@ export interface operations {
         parameters: {
             query: {
                 lang: string;
-                taxonomy?: "category" | "tag";
+                taxonomy?: string;
                 limit?: number;
                 /** @description Opaque cursor from the previous response's next_cursor field */
                 cursor?: components["parameters"]["CursorQuery"];

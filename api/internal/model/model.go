@@ -1,14 +1,15 @@
-// Package model declares content types and their fields in Go. A type is a Type
-// value with a list of typed field constructors; New checks a set of types as a
-// whole and turns it into the read-only Manifest that API clients build forms,
-// lists and pickers from. Declarations live in the types subpackage. Nothing
-// here is stored: changing the model means changing code.
+// Package model declares content types, their fields and taxonomies in Go. A
+// type is a Type value with a list of typed field constructors; New checks a
+// set of types as a whole and turns it into the read-only Manifest that API
+// clients build forms, lists and pickers from. Declarations live in the types
+// subpackage. Nothing here is stored: changing the model means changing code.
 package model
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -42,6 +43,8 @@ type Manifest struct {
 	// ModelHash changes whenever anything else in the manifest does.
 	ModelHash string    `json:"model_hash"`
 	Types     []TypeDef `json:"types"`
+	// Taxonomies holds the declared ones only: category and tag are not in it.
+	Taxonomies []TaxonomyDef `json:"taxonomies"`
 }
 
 // TypeDef is a Type as the manifest carries it.
@@ -61,15 +64,21 @@ type TypeDef struct {
 	Fields      []FieldDef `json:"fields"`
 }
 
-// Model is a checked set of content types.
+// Model is a checked set of content types and taxonomies.
 type Model struct {
 	manifest Manifest
 	public   Manifest
 }
 
-// New checks the types and returns their model. The error joins every problem
-// found, each naming its type and, when it has one, its field.
+// New is NewWithTaxonomies for a model without declared taxonomies.
 func New(types ...Type) (*Model, error) {
+	return NewWithTaxonomies(types, nil)
+}
+
+// NewWithTaxonomies checks the types and taxonomies and returns their model.
+// The error joins every problem found, each naming its type or taxonomy and,
+// when it has one, its field.
+func NewWithTaxonomies(types []Type, taxonomies []Taxonomy) (*Model, error) {
 	defs := make([]TypeDef, 0, len(types))
 	for _, t := range types {
 		def := TypeDef{
@@ -84,27 +93,35 @@ func New(types ...Type) (*Model, error) {
 		}
 		defs = append(defs, def)
 	}
-	if err := check(defs); err != nil {
+	groups := taxonomyDefs(taxonomies)
+	if err := errors.Join(check(defs), errors.Join(checkTaxonomies(groups, defs)...)); err != nil {
 		return nil, err
 	}
-	manifest, err := hashed(defs)
+	manifest, err := hashed(defs, groups)
 	if err != nil {
 		return nil, err
 	}
-	public, err := hashed(publicTypes(defs))
+	public, err := hashed(publicTypes(defs), groups)
 	if err != nil {
 		return nil, err
 	}
 	return &Model{manifest: manifest, public: public}, nil
 }
 
-func hashed(types []TypeDef) (Manifest, error) {
+// hashed leaves taxonomies out of the hash when there are none: a new hash
+// publishes the whole site.
+func hashed(types []TypeDef, taxonomies []TaxonomyDef) (Manifest, error) {
 	raw, err := json.Marshal(types)
+	if err == nil && len(taxonomies) > 0 {
+		var more []byte
+		more, err = json.Marshal(taxonomies)
+		raw = append(raw, more...)
+	}
 	if err != nil {
 		return Manifest{}, fmt.Errorf("encode content model: %w", err)
 	}
 	sum := sha256.Sum256(raw)
-	return Manifest{ModelHash: hex.EncodeToString(sum[:]), Types: types}, nil
+	return Manifest{ModelHash: hex.EncodeToString(sum[:]), Types: types, Taxonomies: taxonomies}, nil
 }
 
 // Manifest returns the model for API clients. Callers must not change it.

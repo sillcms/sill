@@ -40,6 +40,15 @@ type Deps struct {
 	Writes *cmsauth.RateLimiter
 }
 
+// taxonomyKeys falls back to the compiled model, because the discovery files
+// describe the tools without stores.
+func (d Deps) taxonomyKeys() []string {
+	if d.Terms == nil {
+		return content.DeclaredModel().TaxonomyKeys()
+	}
+	return d.Terms.TaxonomyKeys()
+}
+
 // NewHandler returns the authenticated Streamable HTTP handler mounted at /mcp.
 func NewHandler(d Deps) http.Handler {
 	server := newServer(d)
