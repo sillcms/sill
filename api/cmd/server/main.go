@@ -344,6 +344,7 @@ func main() {
 		ReadyCheck:     pool.Ping,
 		MeterProvider:  logging.MeterProvider(),
 		BotAuthKey:     signingKey,
+		DevRenderer:    cfg.Environment == "development",
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
 			return sitecache.SiteBehavior{

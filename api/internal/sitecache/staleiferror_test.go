@@ -66,6 +66,7 @@ func TestCacheControlStaleIfErrorPerKind(t *testing.T) {
 	}{
 		{"listing page", "/blog/", "", page, "body of /blog/"},
 		{"feed", "/rss-en.xml", "", page, "body of /rss-en.xml"},
+		{"sitemap", "/sitemap-en.xml", "", page, "body of /sitemap-en.xml"},
 		{"entry", "/hello/", "", entry, "body of /hello/"},
 		{"entry markdown mirror", "/hello/", "text/markdown", entry, "body of /hello.md"},
 	}
@@ -93,21 +94,5 @@ func TestCacheControlStaleIfErrorPerKind(t *testing.T) {
 		}
 		down.Store(false)
 		now.Store(base.UnixNano())
-	}
-
-	// XML sitemaps stay out of the page cache: every request renders.
-	for range 2 {
-		status, header, _ := request(t, app, http.MethodGet, "/sitemap-en.xml", nil)
-		if status != http.StatusOK {
-			t.Fatalf("sitemap: status %d, want 200", status)
-		}
-		if got := header.Get("Cache-Control"); got == page || got == entry {
-			t.Fatalf("sitemap got page-cache Cache-Control %q", got)
-		}
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if n := renders["/sitemap-en.xml"]; n != 2 {
-		t.Fatalf("language sitemap rendered %d times, want 2 uncached renders", n)
 	}
 }

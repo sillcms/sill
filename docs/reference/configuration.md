@@ -12,7 +12,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `APP_ENV` | `production` | Application environment: `production` or `development`; production requires `SESSION_ENCRYPTION_KEY` |
+| `APP_ENV` | `production` | Application environment: `production` or `development`; production requires `SESSION_ENCRYPTION_KEY`. `development` lets the front door serve an `astro dev` renderer: it passes that server's module paths on with their query |
 | `DATABASE_URL` | required | PostgreSQL connection string. It also carries the pool size and session timeouts; see [Database connections](#database-connections) |
 | `TEST_DATABASE_URL` | none | Test database; tests skip cleanly without it |
 | `LISTEN_ADDR` | `:8795` | Admin JSON API listener |

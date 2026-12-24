@@ -149,6 +149,9 @@ type Config struct {
 	// CDNPurgesByURL says that the CDN in front is purged by address, so it must
 	// not keep a copy at an address the purge cannot list.
 	CDNPurgesByURL bool
+	// DevRenderer says that Origin may be Astro's development server, whose
+	// module addresses need their query.
+	DevRenderer bool
 	// PurgeGate is the purge listener's in-memory barrier for a shared cache.
 	// It must be the gate belonging to Cache; nil leaves the memory driver path unchanged.
 	PurgeGate *PurgeGate
@@ -202,6 +205,7 @@ type frontDoor struct {
 	botSeen          BotRecorder
 	metrics          *frontDoorMetrics
 	noindex          bool
+	devRenderer      bool
 	siteBehavior     func(context.Context) (SiteBehavior, error)
 }
 
@@ -307,7 +311,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		imageLimiter:  newPublicAPIRateLimiter(imageRenderRate, now),
 		beaconLimiter: newPublicAPIRateLimiter(notFoundBeaconRate, now),
 		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier, botSeen: cfg.BotSeen,
-		metrics: metrics, noindex: cfg.Noindex, siteBehavior: cfg.SiteBehavior,
+		metrics: metrics, noindex: cfg.Noindex, devRenderer: cfg.DevRenderer, siteBehavior: cfg.SiteBehavior,
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true,
@@ -635,16 +639,35 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			}
 		}
 	}
-	if d.servesStatic(c) {
-		path := c.Path()
-		rule, found := d.findRedirect(c, path)
-		if found && !rule.OnlyWhenMissing {
-			return d.serveRedirect(c, rule)
+	path := c.Path()
+	readsPage := method == http.MethodGet || method == http.MethodHead
+	static := d.servesStatic(c)
+	if !static {
+		if otherImagePath(string(c.Request().URI().PathOriginal()), path) {
+			c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+			return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 		}
-		if method != http.MethodGet && method != http.MethodHead {
-			c.Set(fiber.HeaderAllow, "GET, HEAD")
-			return c.SendStatus(fiber.StatusMethodNotAllowed)
+		// With trailingSlash "always", Astro serves resized images at /_image/.
+		if path == "/_image/" && readsPage {
+			return d.handleImage(c, method)
 		}
+	}
+	rule, found := d.findRedirect(c, path)
+	if found && !rule.OnlyWhenMissing {
+		return d.serveRedirect(c, rule)
+	}
+	if !readsPage {
+		c.Set(fiber.HeaderAllow, "GET, HEAD")
+		return c.SendStatus(fiber.StatusMethodNotAllowed)
+	}
+	devModule := d.devRenderer && isDevModulePath(path)
+	// An imported rule for such a path still waits for the site's 404 there.
+	if !found && !devModule {
+		if clean := redirects.CleanPath(path); clean != path {
+			return serveCleanPath(c, clean)
+		}
+	}
+	if static {
 		// Static files have no content tags; their address tags let an address
 		// purge reach them, while every content publish still purges site.
 		d.setCDNTags(c, append([]string{"site"}, addressTags(path, path)...))
@@ -655,28 +678,8 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		}
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound, missing)
 	}
-	if otherImagePath(string(c.Request().URI().PathOriginal()), c.Path()) {
-		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
-		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
-	}
-	if method != http.MethodGet && method != http.MethodHead {
-		resp, err := d.fetch(c, method)
-		if err != nil {
-			return badGateway(c)
-		}
-		return writeOriginResponse(c, resp, method == http.MethodHead)
-	}
-	// With trailingSlash "always", Astro serves resized images at /_image/.
-	if c.Path() == "/_image/" {
-		return d.handleImage(c, method)
-	}
 
-	path := c.Path()
 	upstreamPath, cacheKey := markdownPaths(path, c.Get(fiber.HeaderAccept))
-	rule, found := d.findRedirect(c, path)
-	if found && !rule.OnlyWhenMissing {
-		return d.serveRedirect(c, rule)
-	}
 	visitorQuery := string(c.Request().URI().QueryString())
 	if isSearchPagePath(path) && visitorQuery != "" {
 		// The renderer gets the normalised query too, so the page always matches
@@ -687,7 +690,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			return d.handleSearchPage(c, method)
 		}
 	}
-	if !isDevModulePath(path) {
+	if !devModule {
 		// The cache key has no query, so a page that depended on one would be
 		// stored for everyone.
 		c.Request().URI().SetQueryString("")
@@ -804,6 +807,20 @@ func isDevModulePath(path string) bool {
 		return false
 	}
 	return strings.HasPrefix(path, "/@") || strings.HasPrefix(path, "/src/") || strings.HasPrefix(path, "/node_modules/")
+}
+
+// serveCleanPath sends a visitor to path, the one address of the page they asked
+// for. The redirect is temporary and not stored: a browser keeps a permanent one
+// without asking again, and would then miss a redirect an editor adds later for
+// the address it came from.
+func serveCleanPath(c fiber.Ctx, path string) error {
+	location := escapePathBytes(path)
+	if query := c.Request().URI().QueryString(); len(query) > 0 {
+		location += "?" + string(query)
+	}
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set(fiber.HeaderLocation, location)
+	return c.SendStatus(fiber.StatusFound)
 }
 
 // isSlashRedirect reports whether location is path with only its trailing

@@ -937,13 +937,19 @@ func TestTheRendererGetsThePathTheDoorChecked(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, "page")
 	})
-	app := newImageTestDoor(t, origin, nil)
-	for path, want := range map[string]string{
+	paths := map[string]string{
 		`/a\b/..%2F_image/`:                    "/a%5Cb/..%2F_image/",
 		`/a"%2F..%2F_image%2F%2F..%2F`:         "/a%22%2F..%2F_image%2F%2F..%2F",
 		`/preview/a"%2F..%2F..%2F_image/`:      "/preview/a%22%2F..%2F..%2F_image/",
 		"/%D7%A9%D7%9C%D7%95%D7%9D/a%2Fb%20c/": "/%D7%A9%D7%9C%D7%95%D7%9D/a%2Fb%20c/",
-	} {
+	}
+	// Only a path with an imported redirect reaches the renderer with its slashes as sent.
+	rules := map[string]redirects.Redirect{}
+	for path := range paths {
+		rules[path] = redirects.Redirect{SourcePath: path, Target: "/new/", Status: http.StatusMovedPermanently, OnlyWhenMissing: true}
+	}
+	app, _ := newTestDoor(t, origin, nil, rules)
+	for path, want := range paths {
 		arrived.Store("")
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.URL.Opaque = path + "?w=640"
@@ -1160,7 +1166,7 @@ func TestRendererReceivesPathEncodedOnce(t *testing.T) {
 	})
 	app, _ := newTestDoor(t, origin, nil, nil)
 
-	for _, path := range []string{"/%D7%A9%D7%9C/", "/a%2Fb/", "/plain/"} {
+	for _, path := range []string{"/%D7%A9%D7%9C/", "/a%3Fb/", "/plain/"} {
 		request(t, app, http.MethodGet, path, nil)
 		if uri, _ := got.Load().(string); uri != path {
 			t.Errorf("renderer received %q for %q", uri, path)

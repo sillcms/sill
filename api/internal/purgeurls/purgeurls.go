@@ -174,6 +174,10 @@ func expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	}
 	if site {
 		x.add(siteFiles...)
+		// Switching a language off purges only site, and its sitemap goes with it.
+		for _, l := range x.langs {
+			x.add(redirects.SitemapPath(l.Code))
+		}
 	}
 	feedLangs := []string{}
 	for _, typ := range x.model.Manifest().Types {

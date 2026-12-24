@@ -180,7 +180,7 @@ func TestStaticRejectsTraversalDotfilesAndEscapingSymlinks(t *testing.T) {
 
 	for _, path := range []string{
 		"/%2e%2e/secret.txt",
-		"/..%2fsecret.txt",
+		"/../secret.txt",
 		"/assets/../index.html",
 		"/.env",
 		"/assets/.secret",
@@ -193,6 +193,10 @@ func TestStaticRejectsTraversalDotfilesAndEscapingSymlinks(t *testing.T) {
 		if strings.Contains(string(body), "secret") {
 			t.Fatalf("GET %s exposed secret content: %q", path, body)
 		}
+	}
+	status, header, _ := request(t, app, http.MethodGet, "/..%2fsecret.txt", nil)
+	if status != http.StatusFound || header.Get("Location") != "/../secret.txt" {
+		t.Fatalf("GET /..%%2fsecret.txt = %d Location %q, want 302 to the refused /../secret.txt", status, header.Get("Location"))
 	}
 }
 
