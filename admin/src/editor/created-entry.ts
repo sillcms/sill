@@ -6,9 +6,12 @@ import { closeToast, showToast } from '../toast';
 type Place = { pathname: string; search: object };
 
 const typeIn = (search: object) => ('type' in search ? search.type : undefined);
+const viewIn = (search: object) => ('view' in search ? search.view : undefined);
 
-// Another type in the address is another page: a new-entry form is mounted per type.
-export const samePage = (a: Place, b: Place) => a.pathname === b.pathname && typeIn(a.search) === typeIn(b.search);
+// Another type in the address is another page: a new-entry form is mounted per
+// type. So is another saved view, which decides the type of the entries list.
+export const samePage = (a: Place, b: Place) =>
+  a.pathname === b.pathname && typeIn(a.search) === typeIn(b.search) && viewIn(a.search) === viewIn(b.search);
 
 // Where a person is when the answer to a create request comes. `here` is read
 // when the request starts. Someone who went elsewhere since, or whose next page
