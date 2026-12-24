@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cacheTagsHeader, entryImageCacheTags, entryCacheTags, listCacheTags, mediaCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
+import { cacheTagsHeader, entryImageCacheTags, entryCacheTags, listCacheTags, mediaCacheTags, mediaTag, shareImageCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
 
 test("shareImageCacheTags tags the default share image only on pages that show it", () => {
   const share = "/media/0f8fad5b-d9cb-469f-a165-70867728950e.png";
@@ -50,6 +50,14 @@ test("entryCacheTags tags media whose text can change the page", () => {
   ];
   expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en", body })).toContain("media:123e4567-e89b-42d3-a456-426614174000");
   expect(mediaCacheTags(body)).toEqual(["media:123e4567-e89b-42d3-a456-426614174000"]);
+});
+
+test("mediaTag knows an upload by its public storage address too", () => {
+  const id = "123e4567-e89b-42d3-a456-426614174000";
+  const base = "https://cdn.example.test/uploads/";
+  expect(mediaTag(`${base}2026/12/${id}.png`, base)).toBe(`media:${id}`);
+  expect(mediaTag(`https://elsewhere.example.test/uploads/2026/12/${id}.png`, base)).toBe("");
+  expect(mediaTag(`${base}2026/12/${id}.png`, "")).toBe("");
 });
 
 test("listCacheTags includes the typed language list and site tags", () => {
