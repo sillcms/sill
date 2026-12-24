@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
@@ -22,6 +22,7 @@ import {
   verifyMutation,
 } from '../auth';
 import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
+import { browserStorage, pruneExpiredDrafts } from '../editor/draft-store';
 import { returnPathParam } from '../return-path';
 import { ssoMessage, ssoProviderQuery, ssoStartURL } from '../sso';
 import { Button } from '../ui/Button';
@@ -44,6 +45,7 @@ type LoginForm = z.infer<typeof LoginSchema>;
 
 
 function LoginPage() {
+  useEffect(() => pruneExpiredDrafts(browserStorage()), []);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { sso, redirect } = Route.useSearch();

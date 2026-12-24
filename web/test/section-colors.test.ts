@@ -233,6 +233,11 @@ function markerWidths(): number[] {
 }
 
 test("a numbered item marked as a check or a caveat shows its mark after the number", async () => {
+  const css = await Bun.file(new URL("../src/components/sections.css", import.meta.url)).text();
+  expect(css).toContain('list-style-type: "\\2713\\00a0";');
+  expect(css).toContain('list-style-type: "!\\00a0";');
+  expect(css).toContain('suffix: ".\\00a0\\2713\\00a0";');
+  expect(css).toContain('suffix: ".\\00a0!\\00a0";');
   await using view = await open("starter");
   const [plain = 0, check = 0, caveat = 0] = JSON.parse(String(await view.evaluate(`JSON.stringify((${markerWidths.toString()})())`)));
   expect(plain).toBeGreaterThan(0);

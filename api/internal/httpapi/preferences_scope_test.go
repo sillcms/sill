@@ -80,6 +80,9 @@ func TestPreferencesNeedOAuthScope(t *testing.T) {
 	if status, raw := bearer(http.MethodPut, readOnly, `{"admin_locale":"en"}`); status != http.StatusForbidden {
 		t.Fatalf("entries:read token put = %d %s, want 403", status, raw)
 	}
+	if status, raw := bearer(http.MethodPatch, readOnly, `{"admin_locale":"en"}`); status != http.StatusForbidden {
+		t.Fatalf("entries:read token patch = %d %s, want 403", status, raw)
+	}
 	granted := accessToken(auth.CapPreferencesManageOwn)
 	if status, raw := bearer(http.MethodGet, granted, ""); status != http.StatusOK || !strings.Contains(raw, `"admin_locale":"he"`) {
 		t.Fatalf("preferences token get = %d %s, want 200 with the locale the session saved", status, raw)

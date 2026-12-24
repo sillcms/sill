@@ -107,6 +107,19 @@ export function removeDraft(storage: Storage | null, key: string) {
   }
 }
 
+// Drops drafts older than a day where no user is signed in yet, whichever
+// user they belong to.
+export function pruneExpiredDrafts(storage: Storage | null, now = Date.now()) {
+  if (!storage) return;
+  try {
+    for (const key of draftKeys(storage)) {
+      if (!parseDraft(storage.getItem(key), now)) storage.removeItem(key);
+    }
+  } catch {
+    // Blocked storage: nothing to prune.
+  }
+}
+
 // Drops drafts older than a day, and every other user's drafts once this user
 // is signed in here: the browser may be shared. An administrator viewing as
 // someone else is not that user signing in, and finds their own drafts on exit.

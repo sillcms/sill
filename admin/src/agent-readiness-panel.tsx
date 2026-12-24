@@ -96,6 +96,7 @@ function CheckRow({ check }: { check: ReadinessCheck }) {
       {failed && (
         <p className="ag-check-fix">
           {check.fix}
+          {!card && ' No setting in the admin changes this.'}
           {card && (
             <>
               {' '}

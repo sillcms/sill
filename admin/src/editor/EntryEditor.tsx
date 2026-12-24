@@ -41,7 +41,7 @@ import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
-import { preferencesQuery, preferenceWriter } from '../preferences';
+import { focusModeWriter, preferencesQuery } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { registerShellCommand } from '../shell/commands';
@@ -60,7 +60,7 @@ import { commentDrafts } from './comment-drafts';
 import { Details } from './Details';
 import { type EditorView, readView, writeView } from './editor-view';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
-import { installEditorKeys, moveFocusForFocusMode, withEditorFocusMode, wordCount } from './focus-mode';
+import { installEditorKeys, moveFocusForFocusMode, wordCount } from './focus-mode';
 import { applyRestore, RestoreDraftNotice, savedForm, useKeepDraftOnSessionEnd } from './KeptDraft';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
@@ -335,7 +335,7 @@ export function EntryEditor({
 
   useEffect(() => () => commentDrafts.clear(entry.id), [entry.id]);
   useKeepDraftOnSessionEnd(
-    session.data?.id,
+    session.data,
     entry.id,
     () => ({ base: baseRef.current, baseVersion: saver.version, values: form.formState.isDirty ? getValues() : null }),
     () => {
@@ -349,10 +349,9 @@ export function EntryEditor({
     if (next === focusMode) return;
     setFocusMode(next);
     setFocusCommentsOpen(false);
-    const current = queryClient.getQueryData(preferencesQuery.queryKey) ?? preferences.data;
     // Toggles can come faster than the server answers, from this editor or one
     // the user just left; the shared writer keeps the last toggle as stored.
-    preferenceWriter(queryClient, session.data?.id ?? '')(withEditorFocusMode(current, next));
+    focusModeWriter(queryClient, session.data?.id ?? '')(next);
   }
 
   useEffect(() => {
@@ -797,7 +796,7 @@ export function EntryEditor({
           </MenuItem>
         </>
       )}
-      {entry.status !== 'trash' && (
+      {publisher && entry.status !== 'trash' && (
         <>
           <MenuSeparator />
           <MenuItem icon={<Trash2 size={16} />} danger onClick={() => publish.mutate({ status: 'trash' })} disabled={publish.isPending}>

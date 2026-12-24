@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { imageWidths } from "../src/lib/media";
-import { freePort, waitForServer } from "./renderer-server";
+import { startRenderer } from "./renderer-server";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -238,16 +238,15 @@ test("a static build converts every srcset width to a WebP file and never points
 test("a server build asks the image endpoint only for listed widths at quality 85 in WebP, without a height", async () => {
   const serverOut = join(work, "server");
   await build("server", serverOut, join(work, "server-cache"));
-  const port = await freePort();
-  const renderer = spawn("node", [join(serverOut, "server", "entry.mjs")], {
+  const started = await startRenderer(join(serverOut, "server", "entry.mjs"), {
     cwd: webRoot,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), CMS_API_URL: apiURL, SITE_URL: "https://images.test/" },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, CMS_API_URL: apiURL, SITE_URL: "https://images.test/" },
   });
+  const { port } = started;
+  const renderer = started.child;
   let html = "";
   let homeHTML = "";
   try {
-    await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     const page = await fetch(`http://127.0.0.1:${port}/blog/hello/`);
     expect(page.status).toBe(200);
     html = await page.text();

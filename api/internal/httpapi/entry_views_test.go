@@ -127,6 +127,19 @@ func TestEntryViewsPersonalLifecycle(t *testing.T) {
 	if !sameJSON(t, l.Data.Views[0].Config, `{"type":"page","status":"draft"}`) {
 		t.Fatalf("overwritten config = %s, want the new filters only", l.Data.Views[0].Config)
 	}
+	// A rename that sends no config leaves the stored one alone.
+	if status, out := request(t, app, http.MethodPut, viewsPath+"/"+v.ID, alice, `{"name":"Live now"}`); status != http.StatusOK {
+		t.Fatalf("name-only rename = %d: %s", status, out)
+	}
+	if renamed := viewsFor(t, app, alice).Data.Views[0]; renamed.Name != "Live now" || !sameJSON(t, renamed.Config, `{"type":"page","status":"draft"}`) {
+		t.Fatalf("after a name-only rename = %+v, want the new name and the old config", renamed)
+	}
+	if status, _ := request(t, app, http.MethodPut, viewsPath+"/"+v.ID, alice, `{"name":"Live now","config":null}`); status != http.StatusUnprocessableEntity {
+		t.Fatalf("null config = %d, want 422", status)
+	}
+	if status, _ := request(t, app, http.MethodPost, viewsPath, alice, `{"name":"No config"}`); status != http.StatusUnprocessableEntity {
+		t.Fatalf("create without a config = %d, want 422", status)
+	}
 	if l.Data.DefaultView == nil || l.Data.DefaultView.ID != v.ID {
 		t.Fatalf("default_view = %+v, want the default itself", l.Data.DefaultView)
 	}

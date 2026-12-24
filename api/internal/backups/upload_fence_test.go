@@ -112,6 +112,13 @@ func TestRestoreWaitsForAnAdmittedUpload(t *testing.T) {
 		if fenced {
 			break
 		}
+		select {
+		case err := <-done:
+			close(held.release)
+			<-status
+			t.Fatalf("fence returned (%v) while an admitted upload was still writing", err)
+		default:
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("the fence did not go up")
 		}

@@ -94,6 +94,7 @@ func TestImpersonationFlow(t *testing.T) {
 		{http.MethodPost, start, `{"reason":"nested"}`},
 		{http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{}`},
 		{http.MethodPut, "/api/v1/admin/me/preferences", `{}`},
+		{http.MethodPatch, "/api/v1/admin/me/preferences", `{}`},
 		{http.MethodPut, "/api/v1/admin/me/notification-preferences", `{}`},
 		{http.MethodPatch, "/api/v1/admin/notifications", `{}`},
 		{http.MethodPost, "/api/v1/admin/entry-views", `{"name":"Mine","filters":{}}`},
@@ -101,6 +102,12 @@ func TestImpersonationFlow(t *testing.T) {
 		{http.MethodPut, "/api/v1/admin/entry-views/columns", `{}`},
 		{http.MethodPut, "/api/v1/admin/entry-views/" + uuid.NewString(), `{}`},
 		{http.MethodDelete, "/API/v1/admin/Entry-Views/" + uuid.NewString() + "/", ""},
+		// Spelling variants of a path follow the same rule.
+		{http.MethodPut, "/api/v1/admin/me/preferences/", `{}`},
+		{http.MethodPut, "/api/v1/admin/me/preferences///", `{}`},
+		{http.MethodPut, "/api/v1/admin//me//preferences", `{}`},
+		{http.MethodPut, "/API/V1/ADMIN/ME/PREFERENCES", `{}`},
+		{http.MethodPut, "/api/v1/admin/%6D%65/%70references", `{}`},
 	}
 	for _, tc := range refused {
 		if r := cookieRequest(t, app, tc.method, tc.path, adminCookie, true, tc.body); r.StatusCode != http.StatusForbidden {
@@ -167,6 +174,22 @@ func TestImpersonationFlow(t *testing.T) {
 	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+e.ID.String()+"/status", adminCookie, true, `{"status":"published"}`); r.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(r.Body)
 		t.Fatalf("publish while viewing as = %d %s", r.StatusCode, raw)
+	}
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/api/v1/admin/entries/" + e.ID.String() + "/status/", http.StatusOK},
+		{"/api/v1/admin/entries/" + e.ID.String() + "/status///", http.StatusOK},
+		{"/API/V1/ADMIN/ENTRIES/" + e.ID.String() + "/STATUS", http.StatusOK},
+		{"/api/v1/admin/%65ntries/" + e.ID.String() + "/%73tatus", http.StatusOK},
+		// A doubled slash names no route.
+		{"/api/v1/admin/entries//" + e.ID.String() + "/status", http.StatusNotFound},
+		{"/api/v1/admin//entries/" + e.ID.String() + "/status", http.StatusForbidden},
+	} {
+		if r := cookieRequest(t, app, http.MethodPost, tc.path, adminCookie, true, `{"status":"published"}`); r.StatusCode != tc.want {
+			t.Errorf("POST %s while viewing as = %d, want %d", tc.path, r.StatusCode, tc.want)
+		}
 	}
 	var stamped int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pending_publish_changes WHERE actor_id = $1 AND impersonator_id = $2`,
@@ -236,6 +259,15 @@ func TestAccountWritesRefusedWhileImpersonating(t *testing.T) {
 	start := "/api/v1/admin/users/" + editor.ID.String() + "/impersonate"
 	if r := cookieRequest(t, app, http.MethodPost, start, adminCookie, true, `{"reason":"route sweep"}`); r.StatusCode != http.StatusCreated {
 		t.Fatalf("start = %d, want 201", r.StatusCode)
+	}
+
+	// Deny by default: a future write is refused before routing even while
+	// no route exists at its path yet, whether or not it sits under a path
+	// already known as part of the account surface.
+	for _, path := range []string{"/api/v1/admin/me/future-write", "/api/v1/admin/future-account-write"} {
+		if r := cookieRequest(t, app, http.MethodPatch, path, adminCookie, true, `{}`); r.StatusCode != http.StatusForbidden {
+			t.Fatalf("future write %s while viewing as = %d, want 403", path, r.StatusCode)
+		}
 	}
 
 	prefixes := []string{"/api/v1/admin/session", "/api/v1/admin/sessions", "/api/v1/admin/security", "/api/v1/admin/tokens", "/api/v1/admin/oauth/grants"}

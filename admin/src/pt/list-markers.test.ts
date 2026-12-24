@@ -22,6 +22,10 @@ function markerWidths(css: string): string {
 
 test('a numbered item marked as a check or a caveat shows its mark after the number', async () => {
   const css = await Bun.file(new URL('../styles.css', import.meta.url)).text();
+  expect(css).toContain('list-style-type: "\\2713\\00a0";');
+  expect(css).toContain('list-style-type: "!\\00a0";');
+  expect(css).toContain('suffix: ".\\00a0\\2713\\00a0";');
+  expect(css).toContain('suffix: ".\\00a0!\\00a0";');
   await using view = new Bun.WebView({ backend: process.platform === 'darwin' ? 'webkit' : { type: 'chrome', url: false } });
   await view.navigate('data:text/html,<!doctype html><title>Markers</title>');
   const [plain = 0, check = 0, caveat = 0] = JSON.parse(String(await view.evaluate(`(${markerWidths.toString()})(${JSON.stringify(css)})`)));

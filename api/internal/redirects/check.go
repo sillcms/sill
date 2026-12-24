@@ -14,8 +14,13 @@ import (
 // TestResult is what a visitor to Path gets from the redirect table.
 type TestResult struct {
 	Path string `json:"path"`
-	// Rule is the rule that wins for Path, or nil when none matches.
+	// Rule is the rule that wins for Path, or nil when none matches. One marked
+	// OnlyWhenMissing applies only while Path has no page; see SourceEntry.
 	Rule *Redirect `json:"rule"`
+	// SourceEntry is the entry whose public URL is Path, set only when Rule is
+	// marked OnlyWhenMissing. While it is published a visitor gets its page
+	// instead of the redirect, so Chain does not follow Rule.
+	SourceEntry *TargetEntry `json:"source_entry"`
 	// Target is Rule's target with the path's parameters filled in.
 	Target string `json:"target,omitempty"`
 	// Chain lists every redirect followed from Path.
@@ -81,10 +86,23 @@ func (s *Store) Test(ctx context.Context, in TestInput) (TestResult, error) {
 
 func test(ctx context.Context, q pgx.Tx, t *Table, path string) (TestResult, error) {
 	res := TestResult{Path: path}
-	res.Chain, res.Loop = t.Follow(path)
-	if len(res.Chain) > 0 && !res.Chain[0].Slash {
-		first := res.Chain[0]
-		res.Rule, res.Target = &first.Rule, first.Target
+	if rule, target, ok := t.Lookup(path); ok {
+		res.Rule, res.Target = &rule, target
+	}
+	var lookupErr error
+	res.Chain, res.Loop = t.follow(path, func(at string) bool {
+		entry, err := entryAtPath(ctx, q, at)
+		if err != nil {
+			lookupErr = errors.Join(lookupErr, err)
+			return false
+		}
+		if at == path {
+			res.SourceEntry = entry
+		}
+		return entry != nil && entry.Published
+	})
+	if lookupErr != nil {
+		return TestResult{}, lookupErr
 	}
 	switch {
 	case res.Loop:

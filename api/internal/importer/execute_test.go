@@ -1292,11 +1292,65 @@ func TestExecuteWorkerProcessesSkippedAuthorsInLaterImport(t *testing.T) {
 		if len(report.AccountFollowUp) != len(tc.wantReasons) {
 			t.Errorf("%s: follow-up = %+v, want %v", tc.name, report.AccountFollowUp, tc.wantReasons)
 		}
+		listed := map[string]int{}
 		for _, f := range report.AccountFollowUp {
+			listed[f.Login]++
 			if want := tc.wantReasons[f.Login]; want == "" || !strings.Contains(f.Reason, want) {
 				t.Errorf("%s: follow-up for %s = %q, want it to mention %q", tc.name, f.Login, f.Reason, want)
 			}
 		}
+		for login := range tc.wantReasons {
+			if listed[login] != 1 {
+				t.Errorf("%s: follow-up lists %s %d times, want once", tc.name, login, listed[login])
+			}
+		}
+	}
+}
+
+func TestExecuteWorkerLeavesEarlierPostsAuthorlessWhenALaterImportCreatesTheAccount(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	author := `<wp:author><wp:author_id>1</wp:author_id><wp:author_login>writer</wp:author_login>
+		<wp:author_email>writer@example.com</wp:author_email></wp:author>`
+	creator := `<dc:creator>writer</dc:creator>`
+	firstWXR := wxrTestDocument(author, wxrTestPost(101, `<p>First import.</p>`, creator))
+	secondWXR := wxrTestDocument(author, wxrTestPost(101, `<p>First import.</p>`, creator), wxrTestPost(102, `<p>Second import.</p>`, creator))
+
+	runImport := func(wxr string, createAccounts bool) {
+		t.Helper()
+		scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+		run, err := s.StartImport(t.Context(), userID, scan.ID, createAccounts)
+		if err != nil {
+			t.Fatalf("StartImport: %v", err)
+		}
+		if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+			t.Fatalf("execute job: %v", err)
+		}
+	}
+	runImport(firstWXR, false)
+	runImport(secondWXR, true)
+
+	authors := map[string]string{}
+	rows, err := pool.Query(t.Context(), `SELECT e.slug, coalesce(u.email, '') FROM entries e LEFT JOIN users u ON u.id = e.author_id WHERE e.slug IN ('post-101', 'post-102')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var slug, email string
+		if err := rows.Scan(&slug, &email); err != nil {
+			t.Fatal(err)
+		}
+		authors[slug] = email
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if author, ok := authors["post-101"]; !ok || author != "" {
+		t.Fatalf("post imported before the account exists: found %t with author %q, want found with none", ok, author)
+	}
+	if authors["post-102"] != "writer@example.com" {
+		t.Fatalf("post imported with the account has author %q, want writer@example.com", authors["post-102"])
 	}
 }
 

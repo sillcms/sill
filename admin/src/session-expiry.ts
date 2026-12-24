@@ -8,7 +8,8 @@ const KEY = 'sill.session';
 // endedAt: when a tab found the session over or signed out.
 // signedOutAt: when someone chose to sign out, which also ends it.
 // userId: whose session it is, so a tab that slept through a sign-out and a
-// sign-in sees that the browser is now someone else's.
+// sign-in sees that the browser is now someone else's. impersonationId tells
+// two views as that same user apart.
 // warnAt: how long before the expiry to warn; Stay lowers it when it could not
 // buy more than that, or the warning would never close.
 // fixed: Stay did not move the expiry, so nothing will.
@@ -19,11 +20,12 @@ export type SharedSession = {
   endedAt: number;
   signedOutAt: number;
   userId: string;
+  impersonationId: string;
   warnAt: number;
   fixed: boolean;
 };
 
-const empty: SharedSession = { expiresAt: 0, checkedAt: 0, activityAt: 0, endedAt: 0, signedOutAt: 0, userId: '', warnAt: WARN_MS, fixed: false };
+const empty: SharedSession = { expiresAt: 0, checkedAt: 0, activityAt: 0, endedAt: 0, signedOutAt: 0, userId: '', impersonationId: '', warnAt: WARN_MS, fixed: false };
 
 // This tab's own copy. Storage may be blocked or full; the tab then still
 // times its own session from what it saw, and merges in what other tabs wrote.
@@ -65,6 +67,7 @@ function readStored(storage: Storage | null): SharedSession {
       return typeof v === 'number' && Number.isFinite(v) ? v : missing;
     };
     const userId: unknown = Reflect.get(raw, 'userId');
+    const impersonationId: unknown = Reflect.get(raw, 'impersonationId');
     return {
       expiresAt: num('expiresAt'),
       checkedAt: num('checkedAt'),
@@ -72,6 +75,7 @@ function readStored(storage: Storage | null): SharedSession {
       endedAt: num('endedAt'),
       signedOutAt: num('signedOutAt'),
       userId: typeof userId === 'string' ? userId : '',
+      impersonationId: typeof impersonationId === 'string' ? impersonationId : '',
       warnAt: num('warnAt', WARN_MS),
       fixed: Reflect.get(raw, 'fixed') === true,
     };
@@ -89,7 +93,7 @@ function update(change: Partial<SharedSession>, storage: Storage | null = store(
   }
 }
 
-export function recordExpiry(expiresAt: string, now = Date.now(), storage = store(), userId?: string, requestStartedAt = now) {
+export function recordExpiry(expiresAt: string, now = Date.now(), storage = store(), userId?: string, requestStartedAt = now, impersonationId = '') {
   const at = Date.parse(expiresAt);
   if (!Number.isFinite(at)) return;
   const before = readShared(storage);
@@ -98,7 +102,7 @@ export function recordExpiry(expiresAt: string, now = Date.now(), storage = stor
   if (before.endedAt > requestStartedAt) return;
   // Another session, or more time than the warning needs: warn as usual again.
   const usual = before.endedAt > before.checkedAt || at - now > WARN_MS;
-  update({ expiresAt: at, checkedAt: now, ...(userId && { userId }), ...(usual && { warnAt: WARN_MS, fixed: false }) }, storage);
+  update({ expiresAt: at, checkedAt: now, ...(userId && { userId, impersonationId }), ...(usual && { warnAt: WARN_MS, fixed: false }) }, storage);
 }
 
 // Called when Stay was answered, with the state from before it. When less than
@@ -134,7 +138,7 @@ export function noteEnded(now = Date.now(), storage = store()) {
 
 // A chosen sign-out, here or in another tab.
 export function noteSignedOut(now = Date.now(), storage = store()) {
-  update({ endedAt: now, signedOutAt: now }, storage);
+  update({ endedAt: now, signedOutAt: now, userId: '', impersonationId: '' }, storage);
 }
 
 export type Phase =
