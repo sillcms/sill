@@ -273,6 +273,31 @@ func (s *Store) stopReads(ctx context.Context, id uuid.UUID) error {
 	}
 }
 
+// acceptReads ends stopReads for run id on this server, unless another server's
+// restore, which this one may already have confirmed to, replaces the database by
+// now. Without an answer the next heartbeat decides.
+func (s *Store) acceptReads(ctx context.Context, id uuid.UUID) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), heartbeatTimeout)
+	defer cancel()
+	s.readsMu.Lock()
+	defer s.readsMu.Unlock()
+	_, another, err := s.lookForRestore(ctx, id)
+	if err != nil {
+		slog.WarnContext(ctx, "reads stay refused until the next heartbeat", "event", "backups.accept_reads_failed", "err", err)
+		return
+	}
+	s.readsStopped.Store(another)
+}
+
+// lookForRestore reports whether a run other than except replaces the database,
+// and when it looked.
+func (s *Store) lookForRestore(ctx context.Context, except uuid.UUID) (looked time.Time, replacing bool, err error) {
+	// now() is older than what the statement sees.
+	err = s.pool.QueryRow(ctx, `SELECT now(), EXISTS (SELECT 1 FROM restore_drills
+		WHERE fenced AND status = 'running' AND stage = $1 AND id <> $2)`, stageRestoring, except).Scan(&looked, &replacing)
+	return looked, replacing, err
+}
+
 // liftFence is the only way a write fence comes down, for the restore that
 // raised it and for Recover alike. It undoes what the restore changed for the
 // site: it resumes the queues it paused, lifts the fence and puts maintenance
