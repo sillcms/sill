@@ -206,7 +206,8 @@ to the admin. An editor who had the admin open reloads the page to see it.
 - **Sidebar.** Pages and Posts come first, then the other types in the order of `types.go`, each with its `Label` and
   `Icon`. An icon name Lucide does not have shows a page icon.
 - **New entry.** When a required field has no default, **New event** opens a form with the title and all custom fields,
-  because the API stores no entry without its required values. **Create event** makes the draft and opens it in the editor.
+  because the API stores no entry without its required values. **Create event** makes the draft, with the defaults as the
+  form showed them, and opens it in the editor. If you go to another page first, a message there offers to open it.
   For a type without such a field, New opens the editor at once. A required boolean is not such a field: off is its answer
   unless the editor switches it on.
 - **Editor.** The custom fields follow the built-in details, in the order of `Fields`, with their labels, help texts and a

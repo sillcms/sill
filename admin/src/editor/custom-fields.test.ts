@@ -31,11 +31,27 @@ test('a required switch nobody touched is sent as off', () => {
   expect(changedFields([consent], fieldValues([consent], { consent: true }), { consent: true })).toEqual({});
 });
 
-test('a new entry starts from the defaults and sends what differs from them', () => {
-  const fields = [field('city', 'text', { default: 'Haifa' }), field('seats', 'number', { default: 10 }), field('venue', 'text', { required: true })];
+test('a required switch with a stored value it cannot show is left as it is', () => {
+  const consent = field('consent', 'boolean', { required: true });
+  const stored = { consent: 'yes' };
+  expect(changedFields([consent], fieldValues([consent], stored), stored)).toEqual({});
+  expect(changedFields([consent], { consent: false }, stored)).toEqual({ consent: false });
+  expect(changedFields([consent], fieldValues([consent], { consent: null }), { consent: null })).toEqual({ consent: false });
+});
+
+test('a new entry starts from the defaults and sends them, or null for one that was cleared', () => {
+  const fields = [
+    field('city', 'text', { default: 'Haifa' }),
+    field('seats', 'number', { default: 10 }),
+    field('free', 'boolean', { default: true }),
+    field('topics', 'multiselect', { default: ['go'] }),
+    field('venue', 'text', { required: true }),
+    field('directions', 'textarea'),
+  ];
   const values = defaultFieldValues(fields);
-  expect(values).toEqual({ city: 'Haifa', seats: '10', venue: '' });
-  expect(newFields(fields, { ...values, city: '', venue: 'Hall' })).toEqual({ city: null, venue: 'Hall' });
+  expect(values).toEqual({ city: 'Haifa', seats: '10', free: true, topics: ['go'], venue: '', directions: '' });
+  expect(newFields(fields, { ...values, venue: 'Hall' })).toEqual({ city: 'Haifa', seats: 10, free: true, topics: ['go'], venue: 'Hall' });
+  expect(newFields(fields, { ...values, city: '', topics: [], venue: 'Hall' })).toEqual({ city: null, seats: 10, free: true, topics: null, venue: 'Hall' });
 });
 
 test('missing required fields are named, a switch is never missing', () => {

@@ -48,11 +48,12 @@ const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve
 type Stored = NonNullable<Entry['fields']>;
 
 // The rows in a form of their own, with what a save would send.
-type Options = { fields?: ContentField[]; readOnly?: boolean; role?: Profile['role'] };
-async function mount(stored: Stored = {}, { fields = EVENT_FIELDS, readOnly = false, role = 'editor' }: Options = {}) {
+type Options = { fields?: ContentField[]; readOnly?: boolean; role?: Profile['role']; siteLoaded?: boolean };
+async function mount(stored: Stored = {}, { fields = EVENT_FIELDS, readOnly = false, role = 'editor', siteLoaded = true }: Options = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, profileFor(role));
-  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', languages: [] });
+  const loadSite = () => client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', languages: [] });
+  if (siteLoaded) loadSite();
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
   let changed: () => Stored = () => ({});
   let submit = async () => {};
@@ -80,6 +81,10 @@ async function mount(stored: Stored = {}, { fields = EVENT_FIELDS, readOnly = fa
   await settle();
   return {
     changed: () => changed(),
+    loadSite: async () => {
+      await act(async () => loadSite());
+      await settle();
+    },
     submit: async () => {
       await act(async () => submit());
       await settle();
@@ -229,6 +234,24 @@ test('a date and time is shown in the site time zone, sent as a moment and can b
     expect(page.changed()).toEqual({ doors_open: '2027-01-31T09:30:00.000Z' });
     await click(q('[aria-label="Clear Doors open"]'));
     expect(page.changed()).toEqual({ doors_open: null });
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a date and time waits for the site time zone, which decides what a picked time means', async () => {
+  const answer = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    (input: Parameters<typeof fetch>[0], init?: RequestInit) => (String(input).endsWith('/site') ? new Promise<Response>(() => {}) : answer(input, init)),
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount({ doors_open: '2027-01-31T08:00:00Z' }, { siteLoaded: false });
+  try {
+    const trigger = () => q<HTMLButtonElement>('#field-doors_open .dtp-trigger');
+    expect(trigger().disabled).toBe(true);
+    await page.loadSite();
+    expect(trigger().disabled).toBe(false);
+    expect(trigger().textContent).toContain('09:00');
   } finally {
     await page.unmount();
   }

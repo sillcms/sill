@@ -48,18 +48,20 @@ export function changedFields(fields: readonly ContentField[], values: FieldValu
   for (const f of fields) {
     const value = values[f.key];
     if (value === undefined) continue;
-    // A required switch that was never touched shows off, so off is its answer.
-    if (f.kind === 'boolean' && f.required && value === null) out[f.key] = false;
+    const unanswered = (stored?.[f.key] ?? null) === null;
+    // A required switch without an answer shows off, so off is its answer.
+    if (f.kind === 'boolean' && f.required && value === null && unanswered) out[f.key] = false;
     else if (!same(value, fieldValue(f, stored?.[f.key]))) out[f.key] = storedValue(f, value);
   }
   return out;
 }
 
 // The fields of a new entry: everything that has a value, and null for a
-// default the editor cleared.
+// default the editor cleared. An untouched default is sent too, because the
+// API would fill in its own, which a deploy may have changed since the form opened.
 export function newFields(fields: readonly ContentField[], values: FieldValues): StoredFields {
-  const defaults = Object.fromEntries(fields.flatMap((f) => (f.default === undefined ? [] : [[f.key, f.default]])));
-  return changedFields(fields, values, defaults);
+  const cleared = fields.filter((f) => f.default !== undefined && blank(values[f.key] ?? null));
+  return { ...changedFields(fields, values, undefined), ...Object.fromEntries(cleared.map((f) => [f.key, null])) };
 }
 
 // Required fields that are still empty. Only the API refuses them; the editor

@@ -97,7 +97,7 @@ export function FieldRenderer(props: ControlProps) {
 
 function DateTimeControl({ field, id, value, onChange, disabled, error }: ControlProps) {
   const { data: session } = useQuery(sessionQuery);
-  const { data: site } = useQuery(siteQuery);
+  const { data: site, isPending } = useQuery(siteQuery);
   const timeZone = scheduleTimeZone(site?.timezone, session?.time_zone);
   const stored = text(value);
   const moment = Date.parse(stored);
@@ -110,7 +110,8 @@ function DateTimeControl({ field, id, value, onChange, disabled, error }: Contro
         hideLabel
         value={shown}
         timeZone={timeZone}
-        disabled={disabled}
+        // A time picked before the site's zone is known would mean another moment.
+        disabled={disabled || isPending}
         {...(error && { error })}
         onChange={(picked) => {
           const result = zonedInstant(picked, timeZone);

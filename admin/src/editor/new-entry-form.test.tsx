@@ -2,14 +2,17 @@
 import '../test-dom';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider, useBlocker } from '@tanstack/react-router';
 import { act, type ReactNode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sessionQuery } from '../api';
 import { contentModelQuery } from '../content-model';
 import type { EntryInput } from '../entries';
 import { profileFor } from '../test-capabilities';
-import { EVENT_FIELDS, EVENT_MODEL, EVENT_TYPE, field } from '../test-content-model';
+import { Route as NewEntryRoute } from '../routes/_app/entries/new';
+import { ContentLanguage } from '../shell/Shell';
+import { BUILT_IN_MODEL, EVENT_FIELDS, EVENT_MODEL, EVENT_TYPE, field } from '../test-content-model';
+import { toastManager } from '../toast';
 import { NewEntryForm } from './NewEntryForm';
 
 const realFetch = globalThis.fetch;
@@ -19,7 +22,15 @@ let signedInAs = 'u1';
 let taken: string[] = [];
 let refuse: { field: string; message: string } | undefined;
 let hold: Promise<void> | undefined;
+type Shown = Parameters<typeof toastManager.add>[0];
+let toasts: Shown[] = [];
+const realAdd = toastManager.add;
 beforeEach(() => {
+  toasts = [];
+  toastManager.add = (options) => {
+    toasts.push(options);
+    return options.id ?? '';
+  };
   posts = [];
   typists = [];
   signedInAs = 'u1';
@@ -43,6 +54,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  toastManager.add = realAdd;
   globalThis.fetch = realFetch;
   document.body.innerHTML = '';
 });
@@ -58,6 +70,8 @@ async function mount(fields = EVENT_FIELDS, component?: () => ReactNode) {
     routeTree: root.addChildren([
       createRoute({ getParentRoute: () => root, path: '/', component: component ?? (() => <NewEntryForm type={EVENT_TYPE} fields={fields} lang="en" />) }),
       createRoute({ getParentRoute: () => root, path: '/entries/$id', component: () => <p>Editor</p> }),
+      createRoute({ getParentRoute: () => root, path: '/other', component: OtherEditor }),
+      createRoute({ getParentRoute: () => root, path: '/slow', loader: () => slow, component: () => <p>Slow page</p> }),
     ]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
     origin: 'http://localhost',
@@ -72,7 +86,51 @@ async function mount(fields = EVENT_FIELDS, component?: () => ReactNode) {
     ),
   );
   await settle();
-  return { path: () => router.state.location.pathname, unmount: () => act(async () => mounted.unmount()) };
+  return {
+    client,
+    path: () => router.state.location.pathname,
+    go: async (href: string) => {
+      await act(async () => router.history.push(href));
+      await settle();
+    },
+    unmount: () => act(async () => mounted.unmount()),
+  };
+}
+
+// Another page with unsaved text: it keeps the person there until they agree to leave.
+let slow: Promise<void> | undefined;
+function OtherEditor() {
+  const blocker = useBlocker({ shouldBlockFn: () => true, enableBeforeUnload: false, withResolver: true });
+  return <p>{blocker.status === 'blocked' ? 'Other editor asks' : 'Other editor'}</p>;
+}
+// The page of the real route: the type in the address decides which form it shows.
+function NewEntryPage() {
+  const Page = NewEntryRoute.options.component;
+  if (!Page) throw new Error('the new-entry route has no component');
+  return (
+    <ContentLanguage.Provider value="en">
+      <Page />
+    </ContentLanguage.Provider>
+  );
+}
+const button = (label: string) => {
+  const found = [...document.querySelectorAll('button')].find((b) => b.textContent === label);
+  if (!found) throw new Error(`no button ${label}`);
+  return found;
+};
+async function press(label: string) {
+  await act(async () => button(label).click());
+  await settle();
+}
+function holdCreation(): () => Promise<void> {
+  let release = () => {};
+  hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  return async () => {
+    release();
+    await settle();
+  };
 }
 
 function q<T extends HTMLElement>(sel: string): T {
@@ -105,7 +163,7 @@ test('a new entry asks for every missing field at once, then opens in the editor
   await type('#field-venue', 'Barn');
   await type('#field-level_note', 'x');
   await create();
-  expect(posts).toEqual([{ type: 'event', lang: 'en', slug: 'winter-meetup', title: 'Winter meetup', body: [], seo: {}, fields: { venue: 'Barn', level_note: 'x' } }]);
+  expect(posts).toEqual([{ type: 'event', lang: 'en', slug: 'winter-meetup', title: 'Winter meetup', body: [], seo: {}, fields: { venue: 'Barn', city: 'Haifa', level_note: 'x' } }]);
   expect(page.path()).toBe('/entries/new1');
   await page.unmount();
 });
@@ -124,6 +182,92 @@ test('the fields are disabled while creation runs', async () => {
   release();
   await settle();
   expect(page.path()).toBe('/entries/new1');
+  await page.unmount();
+});
+
+test('an entry created after the person left is offered in a toast, and their next page keeps its text', async () => {
+  const release = holdCreation();
+  const page = await mount();
+  await type('input[name="title"]', 'Meetup');
+  await type('#field-venue', 'Barn');
+  await create();
+  await page.go('/other');
+  await press('Leave');
+  expect(page.path()).toBe('/other');
+  await release();
+  expect(page.path()).toBe('/other');
+  expect(document.body.textContent).toContain('Other editor');
+  expect(toasts.map((t) => [t.description, t.actionProps?.children])).toEqual([['Created “Meetup” as a draft.', 'Open']]);
+  const open = document.body.appendChild(document.createElement('div'));
+  const action = createRoot(open);
+  await act(async () => action.render(<button type="button" {...toasts[0]?.actionProps} />));
+  await press('Open');
+  // Opening it still asks the page that holds unsaved text.
+  expect(page.path()).toBe('/other');
+  expect(document.body.textContent).toContain('Other editor asks');
+  await act(async () => action.unmount());
+  await page.unmount();
+});
+
+test('an entry created while the next page loads does not take the person elsewhere', async () => {
+  const release = holdCreation();
+  let loaded = () => {};
+  slow = new Promise((resolve) => {
+    loaded = resolve;
+  });
+  const page = await mount();
+  await type('input[name="title"]', 'Meetup');
+  await type('#field-venue', 'Barn');
+  await create();
+  await page.go('/slow');
+  await press('Leave');
+  expect(q('h1').textContent).toBe('New event');
+  await release();
+  loaded();
+  await settle();
+  expect(page.path()).toBe('/slow');
+  expect(toasts).toHaveLength(1);
+  await page.unmount();
+});
+
+test('an entry created after the person opened a second new form leaves that form alone', async () => {
+  const release = holdCreation();
+  const page = await mount();
+  await type('input[name="title"]', 'Meetup');
+  await type('#field-venue', 'Barn');
+  await create();
+  await page.go('/entries/x');
+  await press('Leave');
+  await page.go('/');
+  await type('input[name="title"]', 'Second');
+  await release();
+  expect(page.path()).toBe('/');
+  expect(q<HTMLInputElement>('input[name="title"]').value).toBe('Second');
+  await page.unmount();
+});
+
+test('a new entry of another type asks before the typed one is dropped', async () => {
+  const page = await mount(EVENT_FIELDS, NewEntryPage);
+  await page.go('/?type=event');
+  await type('input[name="title"]', 'Meetup');
+  await page.go('/?type=person');
+  expect(q('h1').textContent).toBe('New event');
+  expect(q<HTMLInputElement>('input[name="title"]').value).toBe('Meetup');
+  await press('Stay');
+  expect(q<HTMLInputElement>('input[name="title"]').value).toBe('Meetup');
+  await page.go('/?type=person');
+  await press('Leave');
+  expect(q('h1').textContent).toBe('New person');
+  await page.unmount();
+});
+
+test('a type that leaves the model does not take away the form and its text', async () => {
+  const page = await mount(EVENT_FIELDS, NewEntryPage);
+  await page.go('/?type=event');
+  await type('input[name="title"]', 'Meetup');
+  await act(async () => page.client.setQueryData(contentModelQuery.queryKey, BUILT_IN_MODEL));
+  await settle();
+  expect(q<HTMLInputElement>('input[name="title"]').value).toBe('Meetup');
   await page.unmount();
 });
 
@@ -169,6 +313,20 @@ test('a refused value is named under its field and what was typed stays', async 
   expect(errors()).toEqual(['Venue is already used by another entry in this language']);
   expect(q<HTMLInputElement>('#field-venue').value).toBe('Barn');
   expect(page.path()).toBe('/');
+  await page.unmount();
+});
+
+test('a value refused after a slow answer takes focus, once its field can be typed in again', async () => {
+  refuse = { field: 'fields.venue', message: 'Venue is already used by another entry in this language' };
+  const release = holdCreation();
+  const page = await mount();
+  await type('input[name="title"]', 'Meetup');
+  await type('#field-venue', 'Barn');
+  await create();
+  expect(q<HTMLInputElement>('#field-venue').disabled).toBe(true);
+  await release();
+  expect(errors()).toEqual(['Venue is already used by another entry in this language']);
+  expect(document.activeElement?.id).toBe('field-venue');
   await page.unmount();
 });
 

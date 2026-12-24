@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, sessionQuery } from '../api';
@@ -16,6 +16,7 @@ import { Button } from '../ui/Button';
 import { Field, FormAlert, Input } from '../ui/Field';
 import { Dialog } from '../ui/Overlay';
 import { Card, Page, PageHeader } from '../ui/Page';
+import { samePage, useCreatedEntry } from './created-entry';
 import { CustomFields, RequiredMark } from './CustomFields';
 import { defaultFieldValues, fieldsSchema, missingFields, newFields } from './custom-fields';
 import { EntryFormSchema } from './form';
@@ -49,6 +50,7 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
   const [{ type: openedType, fields: openedFields }] = useState(() => ({ type, fields }));
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { here, stillAt, offer } = useCreatedEntry();
   const { data: session } = useQuery(sessionQuery);
   const [typist] = useState(() => session && typistOf(session));
   const form = useForm<NewEntryValues>({
@@ -73,15 +75,22 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
         fields: newFields(openedFields, values.fields),
       }, typist),
     meta: { errorToast: false },
-    onSuccess: (entry) => {
+    onMutate: here,
+    onSuccess: (entry, _sent, from) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       invalidateEntryWrites(queryClient);
-      void navigate({ to: '/entries/$id', params: { id: entry.id }, replace: true, ignoreBlocker: true });
+      if (stillAt(from)) void navigate({ to: '/entries/$id', params: { id: entry.id }, replace: true, ignoreBlocker: true });
+      else offer(entry);
     },
-    onError: (err) => applyServerErrors(err, setError, ['title', ...openedFields.map((f) => `fields.${f.key}` as const)]),
   });
+  const { error: refused } = create;
+  // An effect, not onError: the fields are still disabled in onError, and a
+  // disabled field cannot take focus.
+  useEffect(() => {
+    if (refused) applyServerErrors(refused, setError, ['title', ...openedFields.map((f) => `fields.${f.key}` as const)]);
+  }, [refused, setError, openedFields]);
   const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => isDirty && next.pathname !== current.pathname,
+    shouldBlockFn: ({ current, next }) => isDirty && !samePage(current, next),
     enableBeforeUnload: () => isDirty,
     withResolver: true,
   });
