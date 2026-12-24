@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -204,6 +206,45 @@ func (l *Local) Delete(_ context.Context, key string) error {
 		return ErrNotFound
 	}
 	return err
+}
+
+// List returns up to max objects under prefix, which must be a directory such as
+// pending/, after startAfter.
+func (l *Local) List(ctx context.Context, prefix, startAfter string, max int) ([]ObjectInfo, error) {
+	dir, err := l.path(prefix)
+	if err != nil {
+		return nil, err
+	}
+	var out []ObjectInfo
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var info fs.FileInfo
+		if err == nil && !entry.IsDir() {
+			info, err = entry.Info()
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // nothing stored there yet, or deleted during the walk
+		}
+		if err != nil || info == nil || !info.Mode().IsRegular() || strings.HasPrefix(entry.Name(), ".") {
+			return err // directories and unfinished uploads are not objects
+		}
+		rel, err := filepath.Rel(l.root, path)
+		if err != nil {
+			return err
+		}
+		if key := filepath.ToSlash(rel); key > startAfter {
+			out = append(out, ObjectInfo{Key: key, Size: info.Size(), LastModified: info.ModTime()})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The walk sorts each directory by itself, which is not the order of whole keys.
+	slices.SortFunc(out, func(a, b ObjectInfo) int { return strings.Compare(a.Key, b.Key) })
+	return out[:min(len(out), max)], nil
 }
 
 type contextReader struct {

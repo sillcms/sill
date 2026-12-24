@@ -103,7 +103,7 @@ func TestCleanupPendingUploadsOutlivesTheIdleInTransactionTimeout(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err != nil {
+	if err := NewCleanupWorker(pool, driver, &testdb.Notifier{}, nil).Work(t.Context(), nil); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 	var rows int
