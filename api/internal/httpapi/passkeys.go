@@ -14,7 +14,6 @@ import (
 // registerPasskeyRoutes must run before the authenticated admin group is
 // created: passkey registration is deliberately browser-session-only.
 func registerPasskeyRoutes(app *fiber.App, d Deps) {
-	perUser := auth.NewRateLimiter(10, 15*time.Minute)
 	perIP := auth.NewRateLimiter(20, 15*time.Minute)
 	base := "/api/v1/admin/security/passkeys"
 
@@ -54,7 +53,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return passkeyHTTPError(err)
 		}
-		perUser.Reset(userID.String())
+		d.Reauth.Reset(userID.String())
 		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, passkeyID, loginMetadata(c, d))
 		if err != nil {
 			return passkeyHTTPError(err)
@@ -100,7 +99,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if in.Password == "" {
 			return auth.ValidationError{Msg: "password is required", Field: "password"}
 		}
-		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
+		if err := allowReauthentication(c, d, u.ID); err != nil {
 			return err
 		}
 		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
@@ -110,7 +109,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if !ok {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
 		}
-		perUser.Reset(u.ID.String())
+		d.Reauth.Reset(u.ID.String())
 		creation, err := d.Auth.BeginPasskeyRegistration(c.Context(), u.ID, sess.ID)
 		if err != nil {
 			return passkeyHTTPError(err)
@@ -201,7 +200,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if in.Password == "" {
 			return auth.ValidationError{Msg: "password is required", Field: "password"}
 		}
-		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
+		if err := allowReauthentication(c, d, u.ID); err != nil {
 			return err
 		}
 		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
@@ -211,7 +210,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if !ok {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
 		}
-		perUser.Reset(u.ID.String())
+		d.Reauth.Reset(u.ID.String())
 		if err := d.Auth.DeletePasskey(c.Context(), u.ID, id); err != nil {
 			return passkeyHTTPError(err)
 		}

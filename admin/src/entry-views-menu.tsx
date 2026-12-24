@@ -108,7 +108,7 @@ export function EntryViewsMenu({
         <MenuItem onClick={() => onOpen(undefined)}>All entries</MenuItem>
         {mine.length > 0 && <MenuGroup label="My views">{mine.map(row)}</MenuGroup>}
         {shared.length > 0 && <MenuGroup label="Shared views">{shared.map(row)}</MenuGroup>}
-        <MenuSeparator />
+        {(canSave || active?.can_edit) && <MenuSeparator />}
         {canSave && <MenuItem onClick={() => setDialog('save')}>Save view…</MenuItem>}
         {active && (
           <>

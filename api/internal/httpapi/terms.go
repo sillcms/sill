@@ -164,6 +164,9 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if err := requireTypist(c); err != nil {
+			return err
+		}
 		type entryTermsInput struct {
 			TermIDs []uuid.UUID `json:"term_ids"`
 			Version string      `json:"version"`

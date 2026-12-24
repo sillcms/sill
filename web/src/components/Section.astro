@@ -36,7 +36,7 @@ const internalId = `section:${`${text(block._key)}.${position}`.replace(/[^A-Za-
 const headingId = `${internalId}heading`;
 const heading = text(type === "sectionQuote" ? "" : block.heading).trim();
 const kicker = sectionLabel(block);
-const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command" };
+const labels: Record<string, string> = { sectionColumns: "Columns", sectionFaq: "Frequently asked questions", sectionQuote: "Quote", sectionLogos: "Logos", sectionCards: "Cards", sectionInstall: "Install command", sectionComparison: "Comparison" };
 const classes = sectionClasses(block);
 const chosen = sectionStyle(block, getTheme().sectionStyles);
 if (chosen) classes.push(`cms-section-style-${chosen.key}`);
@@ -64,6 +64,7 @@ if (!known) onUnknown(type);
 const empty = sectionEmpty(block);
 const label = heading ? undefined : labels[type];
 const key = text(block._key);
+const comparisonCaption = `${heading || label || "Comparison"} table`;
 const live = isLivePreview();
 const marks = live && key ? { "data-sill-section": key, "data-sill-type": type } : {};
 ---
@@ -158,7 +159,7 @@ const marks = live && key ? { "data-sill-section": key, "data-sill-type": type }
           {/* The heading above stays in view while the table scrolls; the caption names the table for screen readers. */}
           <div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby={`${internalId}caption`}>
             <table class="cms-comparison">
-              <caption id={`${internalId}caption`} class="cms-visually-hidden">{heading}</caption>
+              <caption id={`${internalId}caption`} class="cms-visually-hidden">{comparisonCaption}</caption>
               <thead>
                 <tr>
                   <td></td>

@@ -81,8 +81,9 @@ func registerImpersonationRoutes(adm fiber.Router, d Deps) {
 
 // refuseDuringImpersonation stops an administrator who is viewing as another
 // user from changing that user's sign-in: password, two-step, passkeys,
-// tokens, email, profile, sessions, preferences and notifications, and from starting a further
-// impersonation. Signing out (DELETE /session) still works and ends it.
+// tokens, email, profile, sessions, preferences, saved views and notifications,
+// and from starting a further impersonation. Signing out (DELETE /session) still
+// works and ends it.
 func refuseDuringImpersonation(c fiber.Ctx) error {
 	sess, ok := auth.SessionFromContext(c)
 	if !ok || sess.Impersonation == nil || auth.SafeMethod(c.Method()) {
@@ -97,8 +98,8 @@ func refuseDuringImpersonation(c fiber.Ctx) error {
 var errViewingAs = fiber.NewError(fiber.StatusForbidden, "not allowed while viewing as another user")
 
 // accountWriteRoute reports whether a write to path changes how a user signs
-// in or who they are. Routing ignores case and a trailing slash, so the check
-// does too.
+// in, who they are or how their own admin looks. Routing ignores case and a
+// trailing slash, so the check does too.
 func accountWriteRoute(method, path string) bool {
 	p := strings.TrimSuffix(strings.ToLower(path), "/")
 	p, ok := strings.CutPrefix(p, "/api/v1/admin")
@@ -108,7 +109,7 @@ func accountWriteRoute(method, path string) bool {
 	if p == "/session" {
 		return method != fiber.MethodDelete
 	}
-	for _, prefix := range []string{"/session/", "/sessions", "/security/", "/tokens", "/users/tokens", "/oauth/grants"} {
+	for _, prefix := range []string{"/session/", "/sessions", "/security/", "/tokens", "/users/tokens", "/oauth/grants", "/entry-views"} {
 		if p == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(p, prefix) {
 			return true
 		}
