@@ -435,13 +435,10 @@ func llmsMembers(entries []row, langs []redirects.Language, site settings.Public
 	return out
 }
 
-// hasMirror mirrors markdownMirrorPath(entryPath(...)) != "": a language's
-// configured home lives at the language root, which always has a mirror.
+// hasMirror mirrors markdownMirrorPath(entryPath(...)) != "".
 func hasMirror(r row, langs []redirects.Language, site settings.Public) bool {
-	if home := site.Languages[r.lang].Home; home != nil && home.Type == r.typ && home.Slug == r.slug {
-		return true
-	}
-	return redirects.MarkdownMirrorPath(redirects.EntryPath(redirects.EntryRef{Type: r.typ, Slug: r.slug, Lang: r.lang}, langs)) != ""
+	ref := redirects.EntryRef{Type: r.typ, Slug: r.slug, Lang: r.lang, Homepage: site.IsHomepage(r.typ, r.lang, r.slug)}
+	return redirects.MarkdownMirrorPath(redirects.EntryPath(ref, langs)) != ""
 }
 
 // sitePolicy mirrors resolveAIPolicy in web/src/lib/aipolicy.ts: a stored

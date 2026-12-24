@@ -245,6 +245,33 @@ func TestPublicMenuLeavesOutEntriesWithoutAPage(t *testing.T) {
 	}
 }
 
+func TestMenuLinksAHomepageToTheLanguageRoot(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	home := insertEntry(t, pool, "page", "about", "en", "published")
+	other := insertEntry(t, pool, "post", "hello", "en", "published")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ('en', $1)
+		ON CONFLICT (lang) DO UPDATE SET home_entry_id = EXCLUDED.home_entry_id`, home); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Put(t.Context(), "header", "en", Input{Name: "Header", Items: []Item{
+		{Label: "About", EntryID: entryPtr(home)},
+		{Label: "Hello", EntryID: entryPtr(other)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := store.Public(t.Context(), "header", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, items := range map[string][]Item{"admin": saved.Items, "public": public.Items} {
+		if len(items) != 2 || items[0].Href != "/" || items[1].Href != "/blog/hello/" {
+			t.Errorf("%s items = %+v, want the homepage at / and the post at its own address", name, items)
+		}
+	}
+}
+
 func TestPublicTreeHidesUnpublishedEntriesAndResolvesHrefs(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}

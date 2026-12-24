@@ -87,7 +87,13 @@ func (n *Notifier) EntryEventTx(ctx context.Context, tx pgx.Tx, event string, e 
 	if err != nil {
 		return err
 	}
-	url := redirects.EntryPathForModel(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs, n.model)
+	ref := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang, Homepage: e.WasHomepage}
+	if !ref.Homepage {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM site_language_settings WHERE home_entry_id = $1)`, e.ID).Scan(&ref.Homepage); err != nil {
+			return err
+		}
+	}
+	url := redirects.EntryPathForModel(ref, langs, n.model)
 	if url != "" { // Empty for a type without pages.
 		url = n.siteURL + url
 	}

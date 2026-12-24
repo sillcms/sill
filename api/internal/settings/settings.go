@@ -208,6 +208,13 @@ type HomeRef struct {
 	Slug string `json:"slug"`
 }
 
+// IsHomepage reports whether the published entry with this type, language and
+// slug is the one its language's settings choose as homepage.
+func (p Public) IsHomepage(typ, lang, slug string) bool {
+	home := p.Languages[lang].Home
+	return home != nil && *home == HomeRef{Type: typ, Slug: slug}
+}
+
 var (
 	googleRe              = regexp.MustCompile(`^[A-Za-z0-9_-]{20,100}$`)
 	bingRe                = regexp.MustCompile(`^[0-9A-Fa-f]{32}$`)

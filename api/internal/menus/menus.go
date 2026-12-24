@@ -570,6 +570,8 @@ type entryState struct {
 	Lang   string
 	Status string
 	Title  string
+	// Homepage is redirects.EntryRef.Homepage.
+	Homepage bool
 }
 
 func (s *Store) entryStates(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]entryState, error) {
@@ -577,7 +579,7 @@ func (s *Store) entryStates(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, type, slug, lang, status, title FROM entries WHERE id = ANY($1::uuid[])`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT id, type, slug, lang, status, title, `+redirects.IsHomepage+` FROM entries WHERE id = ANY($1::uuid[])`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +587,7 @@ func (s *Store) entryStates(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 	for rows.Next() {
 		var id uuid.UUID
 		var state entryState
-		if err := rows.Scan(&id, &state.Type, &state.Slug, &state.Lang, &state.Status, &state.Title); err != nil {
+		if err := rows.Scan(&id, &state.Type, &state.Slug, &state.Lang, &state.Status, &state.Title, &state.Homepage); err != nil {
 			return nil, err
 		}
 		out[id] = state
@@ -619,7 +621,7 @@ func publicItems(items []Item, entries map[uuid.UUID]entryState, langs []redirec
 }
 
 func entryHref(entry entryState, langs []redirects.Language) string {
-	return redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang}, langs)
+	return redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang, Homepage: entry.Homepage}, langs)
 }
 
 // resolve fills each item's href and linked entry for the admin tree, whatever

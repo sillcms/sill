@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -332,6 +333,55 @@ func TestDeliveryHasNoURLForATypeWithoutPages(t *testing.T) {
 	}
 	if url := urls["event"]; url != "https://site.example.test/events/keynote/" {
 		t.Errorf("url of a declared type with pages = %q, want its page", url)
+	}
+}
+
+func TestDeliveryOfAHomepageHasTheLanguageRootAsURL(t *testing.T) {
+	pool := testdb.Open(t)
+	createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", Events...)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de") })
+	notifier := NewNotifier(insertOnlyClient(t, pool), "https://site.example.test/")
+	entries := content.NewStore(pool, noopPublic{}).WithEntryEvents(notifier)
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	for _, home := range []content.Input{
+		{Type: "page", Slug: "about", Lang: "en", Title: "About"},
+		{Type: "post", Slug: "hallo", Lang: "de", Title: "Hallo"},
+	} {
+		t.Run(home.Type, func(t *testing.T) {
+			if _, err := pool.Exec(t.Context(), `DELETE FROM river_job`); err != nil {
+				t.Fatal(err)
+			}
+			entry, err := entries.Create(t.Context(), home, editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(t.Context(), `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ($1, $2)
+				ON CONFLICT (lang) DO UPDATE SET home_entry_id = EXCLUDED.home_entry_id`, home.Lang, entry.ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, status := range []string{"published", "draft", "published"} {
+				if _, err := entries.SetStatus(t.Context(), entry.ID, status); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := entries.Delete(t.Context(), entry.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"en": "https://site.example.test/", "de": "https://site.example.test/de/"}[home.Lang]
+			got := []string{}
+			for _, d := range deliveries(t, pool) {
+				got = append(got, d.Args.Event)
+				if d.Payload["url"] != want {
+					t.Errorf("%s url = %v, want %s", d.Args.Event, d.Payload["url"], want)
+				}
+			}
+			if events := []string{content.EventPublished, content.EventUnpublished, content.EventPublished, content.EventDeleted}; !slices.Equal(got, events) {
+				t.Errorf("events = %v, want %v", got, events)
+			}
+		})
 	}
 }
 

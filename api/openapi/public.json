@@ -284,7 +284,8 @@
                           },
                           "url": {
                             "type": "string",
-                            "format": "uri"
+                            "format": "uri",
+                            "description": "Absolute URL of the entry's page: the language root for the entry the settings choose as homepage."
                           },
                           "published_at": {
                             "type": "string",
@@ -864,7 +865,7 @@
           },
           "url": {
             "type": "string",
-            "description": "Absolute URL of the entry's page. Empty when its content type has no pages."
+            "description": "Absolute URL of the entry's page: the language root for the entry the settings choose as homepage. Empty when its content type has no pages."
           },
           "title": {
             "type": "string"
@@ -987,7 +988,7 @@
                 },
                 "url": {
                   "type": "string",
-                  "description": "Absolute URL of the translation's page. Empty when its content type has no pages."
+                  "description": "Absolute URL of the translation's page: the language root for the entry the settings choose as homepage. Empty when its content type has no pages."
                 },
                 "slug": {
                   "type": "string"

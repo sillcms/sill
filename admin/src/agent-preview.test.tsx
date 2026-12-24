@@ -162,6 +162,28 @@ test('a localized entry shows its prefixed public path', () => {
   expect(html).toContain('example.org › fr › blog › bonjour');
 });
 
+test('the configured homepage shows the language root as its address', () => {
+  const client = new QueryClient();
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(languagesQuery.queryKey, [lang('en', '', true), lang('fr', 'fr', false)]);
+  client.setQueryData(entryQuery(id).queryKey, { ...entry({}), lang: 'fr', slug: 'bonjour' });
+  const site = settings();
+  const language = { site_name: 'Site', tagline: '', description: '' };
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <AgentPreviews
+        settings={{ ...site, languages: { ...site.languages, fr: { ...language, home_entry_id: id } } }}
+        entryId={id}
+        onEntryChange={() => {}}
+        tab="search"
+        onTabChange={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  expect(html).toContain('example.org › fr<');
+  expect(html).not.toContain('bonjour');
+});
+
 function localizedSearchTab(client: QueryClient): string {
   client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
   client.setQueryData(entryQuery(id).queryKey, { ...entry({}), lang: 'fr', slug: 'bonjour' });
@@ -234,7 +256,7 @@ test('the public path matches the cases the API and the site share', () => {
   const langs = sitePaths.languages.map((l) => lang(l.code, l.url_prefix, l.is_default));
   expect(sitePaths.entries.length).toBeGreaterThan(0);
   for (const c of sitePaths.entries) {
-    expect(entryPublicPath({ type: c.type === 'post' ? 'post' : 'page', slug: c.slug, lang: c.lang }, langs)).toBe(c.path);
+    expect(entryPublicPath({ type: c.type === 'post' ? 'post' : 'page', slug: c.slug, lang: c.lang }, langs, c.homepage)).toBe(c.path);
   }
 });
 

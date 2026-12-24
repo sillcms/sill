@@ -11,7 +11,9 @@
     { "type": "page", "slug": "about", "lang": "en", "path": "/about/" },
     { "type": "page", "slug": "ueber-uns", "lang": "de", "path": "/de/ueber-uns/" },
     { "type": "post", "slug": "hello", "lang": "en", "path": "/blog/hello/" },
-    { "type": "post", "slug": "ola", "lang": "pt-br", "path": "/pt/br/blog/ola/" }
+    { "type": "post", "slug": "ola", "lang": "pt-br", "path": "/pt/br/blog/ola/" },
+    { "type": "page", "slug": "company", "lang": "en", "homepage": true, "path": "/" },
+    { "type": "post", "slug": "willkommen", "lang": "de", "homepage": true, "path": "/de/" }
   ],
   "terms": [
     { "taxonomy": "category", "slug": "news", "lang": "en", "path": "/category/news/" },

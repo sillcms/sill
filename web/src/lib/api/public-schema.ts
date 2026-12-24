@@ -247,7 +247,7 @@ export interface components {
             type: string;
             lang: string;
             slug: string;
-            /** @description Absolute URL of the entry's page. Empty when its content type has no pages. */
+            /** @description Absolute URL of the entry's page: the language root for the entry the settings choose as homepage. Empty when its content type has no pages. */
             url: string;
             title: string;
             /** @description Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color, and its focal_x and focal_y, when the file has them, and its version (first 8 hex characters of the file's sha256). */
@@ -293,7 +293,7 @@ export interface components {
             updated_at: string;
             translations: {
                 lang: string;
-                /** @description Absolute URL of the translation's page. Empty when its content type has no pages. */
+                /** @description Absolute URL of the translation's page: the language root for the entry the settings choose as homepage. Empty when its content type has no pages. */
                 url: string;
                 slug: string;
             }[];
@@ -790,7 +790,10 @@ export interface operations {
                             /** @description Plain-text body fragment around the match */
                             excerpt: string;
                             rank: number;
-                            /** Format: uri */
+                            /**
+                             * Format: uri
+                             * @description Absolute URL of the entry's page: the language root for the entry the settings choose as homepage.
+                             */
                             url: string;
                             /** Format: date-time */
                             published_at?: string;
