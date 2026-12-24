@@ -166,11 +166,18 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 	return entries, dropped, nil
 }
 
+// maxImportAddressLocks is the most entries an import locks the addresses of. It
+// holds two locks for each until it commits, and PostgreSQL has room for about
+// 6,400 in all with its default settings.
+const maxImportAddressLocks = 1000
+
 // lockImportAddressesTx locks every address an import takes, in key order,
 // before the first insert checks its own. One batch keeps two multi-entry
-// writes from taking the same keys in opposite orders.
+// writes from taking the same keys in opposite orders. A larger import goes
+// without: it still refuses an address that is reserved, but not one that is
+// being reserved at the same moment.
 func lockImportAddressesTx(ctx context.Context, tx pgx.Tx, items []ImportEntry, groups []uuid.UUID) error {
-	if len(items) == 0 {
+	if len(items) == 0 || len(items) > maxImportAddressLocks {
 		return nil
 	}
 	types := make([]string, len(items))

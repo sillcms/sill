@@ -806,7 +806,8 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
 	}
 	cacheControl := imageCacheControl
-	if d.cdnPurgesByURL && !purgeable {
+	// A purge lists one spelling of the address, the path included.
+	if d.cdnPurgesByURL && (!purgeable || string(c.Request().URI().PathOriginal()) != "/_image/") {
 		cacheControl = unlistedImageCacheControl
 	}
 	// The renderer receives the same canonical query the cache is keyed by.

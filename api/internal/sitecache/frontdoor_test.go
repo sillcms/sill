@@ -639,6 +639,8 @@ func TestCDNPurgedByAddressKeepsAVersionedImageForAnHour(t *testing.T) {
 		{"the same query reordered", "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85", true},
 		{"the same href unescaped", "/_image/?href=/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&q=85&f=webp", true},
 		{"an added separator", exact + "&", true},
+		{"an escaped path", strings.Replace(exact, "/_image/", "/%5Fimage/", 1), true},
+		{"a path with a parent segment", "/a/.." + exact, true},
 	}
 	for _, byURL := range []bool{true, false} {
 		for _, tc := range cases {

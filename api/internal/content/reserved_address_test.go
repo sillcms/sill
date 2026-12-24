@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 )
@@ -344,6 +345,11 @@ func TestPublishReservedAddressNamesTheHolderOnlyWhenReadable(t *testing.T) {
 		t.Fatalf("publish as an editor who may read the holder = %v, want ErrAddressReserved", err)
 	} else if !strings.Contains(err.Error(), `"Reserved holder"`) {
 		t.Fatalf("error for an editor who may read the holder = %q, want the holder named", err)
+	}
+	writer := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesCreate: true, auth.CapEntriesEditAny: true}}
+	in := content.Input{Type: "post", Slug: slug, Lang: "en", Title: "At the reserved address"}
+	if _, err := f.store.Create(ctx, in, writer); !errors.Is(err, content.ErrAddressReserved) || err.Error() != content.ErrAddressReserved.Error() {
+		t.Fatalf("create with a token without entries:read = %v, want the generic answer", err)
 	}
 }
 

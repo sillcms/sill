@@ -139,7 +139,7 @@ func (r addressReservation) holder() string {
 }
 
 func (r addressReservation) err(u *auth.User) error {
-	if !auth.CanAccessEntry(u, r.authorID) {
+	if u == nil || !u.Has(auth.CapEntriesRead) || !auth.CanAccessEntry(u, r.authorID) {
 		return ErrAddressReserved
 	}
 	return reservedAddressError{holder: r.holder()}
