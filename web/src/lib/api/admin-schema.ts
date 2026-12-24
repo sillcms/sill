@@ -5523,6 +5523,10 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        HomeRedirect: {
+            lang: string;
+            source_path: string;
+        };
         RedirectSaved: {
             data: components["schemas"]["Redirect"];
             check: components["schemas"]["RedirectTestResult"];
@@ -11162,6 +11166,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["SiteSettings"];
+                        /** @description Redirects a person manages that win over a homepage the settings choose, also while that homepage is not published yet. source_path is the redirect's source, which can be a pattern. */
+                        home_redirects: components["schemas"]["HomeRedirect"][];
                     };
                 };
             };

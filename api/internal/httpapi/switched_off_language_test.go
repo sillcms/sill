@@ -172,3 +172,94 @@ func TestSwitchedOffLanguageKeepsItsPrefixReserved(t *testing.T) {
 		t.Errorf("the German home redirects to %q, want no redirect", target)
 	}
 }
+
+// A working draft can have a slug that a language added later reserves, also
+// while that language is switched off.
+func TestWorkingDraftAtAReservedAddressIsRefused(t *testing.T) {
+	app, pool := germanSwitchedOff(t)
+	author := tokenFor(t, pool, "author")
+	id := publishedPageIn(t, app, author, "en", "guests")
+	usePrefix := func(prefix string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `UPDATE languages SET url_prefix = $1 WHERE code = 'de'`, prefix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft := map[string]any{"type": "page", "slug": "de", "lang": "en", "title": "German guests"}
+	usePrefix("deutsch")
+	status, raw := putEntry(t, app, pool, id, author, draft)
+	if status != http.StatusOK {
+		t.Fatalf("save the draft before German uses /de/: %d %s", status, raw)
+	}
+	schedule := func() (int, []byte) {
+		t.Helper()
+		return apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+id.String()+"/draft/schedule", author,
+			map[string]any{"publish_at": time.Now().Add(time.Hour)})
+	}
+	if status, raw = schedule(); status != http.StatusOK {
+		t.Fatalf("schedule the draft: %d %s", status, raw)
+	}
+	version := decodeData[content.Entry](t, raw).Version
+	usePrefix("de")
+
+	if status, raw := putEntry(t, app, pool, id, author, draft); status != http.StatusUnprocessableEntity {
+		t.Errorf("save the draft again = %d %s, want 422", status, raw)
+	}
+	if resp := draftRequest(t, app, http.MethodPost, id, "/draft/publish", author, version); resp.status != http.StatusUnprocessableEntity {
+		t.Errorf("publish the draft = %d %s, want 422 like the save", resp.status, resp.body)
+	}
+	if status, raw := schedule(); status != http.StatusUnprocessableEntity {
+		t.Errorf("schedule the draft again = %d %s, want 422 like the save", status, raw)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	workScheduler(t, pool)
+	if status, location, _ := visit(t, pool, "/guests/"); status != http.StatusOK {
+		t.Errorf("/guests/ answers %d to %q, want the live page", status, location)
+	}
+	var reason *string
+	if err := pool.QueryRow(t.Context(), `SELECT needs_review_reason FROM entry_drafts WHERE entry_id = $1`, id).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reason == nil || *reason != "slug would take over a content list or a language home page" {
+		t.Errorf("reason on the scheduled draft = %v, want the one a save gives", reason)
+	}
+}
+
+func TestMoveIntoASwitchedOffLanguageLeavesNoRedirect(t *testing.T) {
+	for _, role := range []string{"author", "editor"} {
+		t.Run(role, func(t *testing.T) {
+			app, pool := germanSwitchedOff(t)
+			token := tokenFor(t, pool, role)
+			if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/redirects", tokenFor(t, pool, "editor"),
+				map[string]any{"source_path": "/us/", "target": "/about/", "status": 301}); status != http.StatusCreated {
+				t.Fatalf("create redirect: %d %s", status, raw)
+			}
+			move := func(id uuid.UUID, lang, slug string) {
+				t.Helper()
+				if status, raw := putLive(t, app, pool, id, token,
+					map[string]any{"type": "page", "slug": slug, "lang": lang, "title": slug}); status != http.StatusOK {
+					t.Fatalf("move to %s %s: %d %s", lang, slug, status, raw)
+				}
+			}
+			moved := publishedPageIn(t, app, token, "en", "company")
+			move(moved, "en", "about")
+			move(moved, "de", "about")
+			if target, _, found := redirectAt(t, pool, "/about/"); found {
+				t.Errorf("/about/ redirects to %q, which visitors can't open", target)
+			}
+
+			publishedPageIn(t, app, token, "en", "about")
+			if status, location, _ := visit(t, pool, "/about/"); status != http.StatusOK {
+				t.Errorf("/about/ answers %d to %q, want the new page there", status, location)
+			}
+			// Redirects that led to the old address stay, whoever made them.
+			for _, source := range []string{"/company/", "/us/"} {
+				if target, _, _ := redirectAt(t, pool, source); target != "/about/" {
+					t.Errorf("redirect at %s = %q, want /about/", source, target)
+				}
+			}
+		})
+	}
+}

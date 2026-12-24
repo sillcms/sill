@@ -33,6 +33,6 @@ func registerSettingsRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, s)
+		return c.JSON(fiber.Map{"data": s, "home_redirects": s.HomeRedirects})
 	})
 }

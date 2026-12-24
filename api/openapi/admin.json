@@ -7140,11 +7140,19 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "home_redirects"
                   ],
                   "properties": {
                     "data": {
                       "$ref": "#/components/schemas/SiteSettings"
+                    },
+                    "home_redirects": {
+                      "type": "array",
+                      "description": "Redirects a person manages that win over a homepage the settings choose, also while that homepage is not published yet. source_path is the redirect's source, which can be a pattern.",
+                      "items": {
+                        "$ref": "#/components/schemas/HomeRedirect"
+                      }
                     }
                   }
                 }
@@ -19523,6 +19531,21 @@
           "created_at",
           "updated_at"
         ]
+      },
+      "HomeRedirect": {
+        "type": "object",
+        "required": [
+          "lang",
+          "source_path"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "source_path": {
+            "type": "string"
+          }
+        }
       },
       "RedirectSaved": {
         "type": "object",
