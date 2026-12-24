@@ -597,3 +597,50 @@ func TestHookWorkerSignsTimestamp(t *testing.T) {
 		t.Fatalf("X-CMS-Timestamp-Signature = %q, want %q", got.signature, want)
 	}
 }
+
+// A static build reads the API of the server it runs on. An older server would
+// export a field that is admin-only in the model published since.
+func TestStaticBuildWaitsForAServerWithThePublishedModel(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	forget := func() {
+		if _, err := pool.Exec(context.WithoutCancel(ctx), `DELETE FROM purge_generations WHERE starts_with(tag, 'model:')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forget()
+	t.Cleanup(forget)
+	builds := 0
+	building := errors.New("the static build ran")
+	work := func(hash string, static bool) error {
+		mode := &StaticPublisher{Active: func(context.Context) (bool, error) { return static, nil }}
+		runs := PublisherFunc(func(context.Context, PublishEvent) error { builds++; return building })
+		return NewWorker(pool, Settings{}, runs, mode).WithModel(hash).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}})
+	}
+	for _, tc := range []struct {
+		name, record, hash string
+		static, builds     bool
+	}{
+		{"no record", "", "old", true, true},
+		{"the published model", "model:new", "new", true, true},
+		{"the model to publish", "model:pending:new", "new", true, true},
+		{"an older server", "model:new", "old", true, false},
+		{"an older server before the publication", "model:pending:new", "old", true, false},
+		{"an older server without static builds", "model:new", "old", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forget()
+			if tc.record != "" {
+				if _, err := pool.Exec(ctx, `INSERT INTO purge_generations (tag, generation) VALUES ($1, 1)`, tc.record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			builds = 0
+			err := work(tc.hash, tc.static)
+			var snooze *river.JobSnoozeError
+			if left := errors.As(err, &snooze); left == tc.builds || (builds == 1) != tc.builds {
+				t.Errorf("published %d times, error %v; want published = %v", builds, err, tc.builds)
+			}
+		})
+	}
+}

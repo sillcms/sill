@@ -436,6 +436,7 @@ type Worker struct {
 	pool       *pgxpool.Pool
 	settings   Settings
 	publishers []Publisher
+	modelHash  string
 	// drainHook runs inside the drain transaction in tests.
 	drainHook func(context.Context, pgx.Tx) error
 	// retryStartedHook runs after a retry's row commits, to stop the worker there in tests.
@@ -444,6 +445,29 @@ type Worker struct {
 
 func NewWorker(pool *pgxpool.Pool, s Settings, publishers ...Publisher) *Worker {
 	return &Worker{pool: pool, settings: s, publishers: publishers}
+}
+
+// ModelTag names the content model the site was last published under, and
+// PendingModelTag the one that still has to be. No page carries either; the one
+// row in purge_generations is the record.
+const (
+	ModelTag        = "model:"
+	PendingModelTag = ModelTag + "pending:"
+)
+
+// WithModel names the content model this server runs. A static build reads this
+// server's API, so during a rolling deployment an older server leaves the build
+// to one that runs the recorded model.
+func (w *Worker) WithModel(hash string) *Worker {
+	w.modelHash = hash
+	return w
+}
+
+func (w *Worker) runsAnotherModel(ctx context.Context) (another bool, err error) {
+	err = w.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE starts_with(tag, $1))
+		AND NOT EXISTS (SELECT 1 FROM purge_generations WHERE tag IN ($2, $3))`,
+		ModelTag, ModelTag+w.modelHash, PendingModelTag+w.modelHash).Scan(&another)
+	return another, err
 }
 
 // Timeout overrides River's one-minute job default when a static build runs:
@@ -463,6 +487,14 @@ func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
 	mode, buildsStatic := w.readStaticMode(ctx)
+	if buildsStatic && w.modelHash != "" {
+		if another, err := w.runsAnotherModel(ctx); err != nil {
+			return err
+		} else if another {
+			slog.InfoContext(ctx, "deploy left to a server with the published content model", "event", "deploy.other_model")
+			return river.JobSnooze(max(w.settings.Debounce, 10*time.Second))
+		}
+	}
 	run, err := w.startRun(ctx, job, buildsStatic)
 	if err != nil {
 		return err

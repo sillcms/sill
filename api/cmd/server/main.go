@@ -182,7 +182,7 @@ func main() {
 	}
 	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
 	publishers := newPublishers(cfg, pool, staticActive, hookStore)
-	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
+	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...).WithModel(contentModel.Manifest().ModelHash))
 	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer))
 	if mailer != nil {
 		notificationStore.SetEmailJobs(jobs)

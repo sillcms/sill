@@ -288,6 +288,11 @@ A new field that is optional or has a default, a wider limit and a new option pa
 `scripts/check.sh`, fails on the same changes and also when either file is out of date. When a break is intended, run
 `sill model lock` and commit the new snapshot in the same pull request: the reviewer sees the break in its diff.
 
+When an API server starts with a changed model, it publishes the whole site once, so that no cached or static page keeps a
+field that is admin-only now. With several servers, the last one to start decides which model is published, and a static
+build runs only on a server with that model. While older servers still run, they answer visitors and a hosting provider's
+build with the old model. Publish the site again when the last one has stopped.
+
 ### Rename a field
 
 Give the field its new key and name the old one:

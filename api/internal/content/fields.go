@@ -682,14 +682,6 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 	}
 }
 
-// modelTag names the content model the site was last published under, and
-// pendingModelTag the one that still has to be. No page carries either; the one
-// row in purge_generations is the record.
-const (
-	modelTag        = "model:"
-	pendingModelTag = modelTag + "pending:"
-)
-
 // NoteModelChange records that the site has to be published when the content
 // model differs from the one it was last published under. A server calls it once
 // at start, so the last one to start decides: an older server that still tries
@@ -699,15 +691,15 @@ func (s *Store) NoteModelChange(ctx context.Context) error {
 	return s.modelRecordTx(ctx, func(tx pgx.Tx) error {
 		var known, published bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag IN ($1, $2)),
-			EXISTS (SELECT 1 FROM purge_generations)`, modelTag+hash, pendingModelTag+hash).Scan(&known, &published); err != nil || known {
+			EXISTS (SELECT 1 FROM purge_generations)`, deploy.ModelTag+hash, deploy.PendingModelTag+hash).Scan(&known, &published); err != nil || known {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE starts_with(tag, $1)`, modelTag); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE starts_with(tag, $1)`, deploy.ModelTag); err != nil {
 			return err
 		}
-		tag := pendingModelTag + hash
+		tag := deploy.PendingModelTag + hash
 		if !published { // A new site has nothing cached.
-			tag = modelTag + hash
+			tag = deploy.ModelTag + hash
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO purge_generations (tag, generation)
 			SELECT $1, generation FROM purge_generation_state ON CONFLICT (tag) DO NOTHING`, tag)
@@ -722,11 +714,11 @@ func (s *Store) NoteModelChange(ctx context.Context) error {
 func (s *Store) PublishModelChange(ctx context.Context) error {
 	hash := s.model.Manifest().ModelHash
 	return s.modelRecordTx(ctx, func(tx pgx.Tx) error {
-		noted, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE tag = $1`, pendingModelTag+hash)
+		noted, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE tag = $1`, deploy.PendingModelTag+hash)
 		if err != nil || noted.RowsAffected() == 0 {
 			return err
 		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site", modelTag + hash},
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site", deploy.ModelTag + hash},
 			deploy.Change{Kind: deploy.KindPublish, Summary: "Published the site after a content model change"})
 	})
 }
