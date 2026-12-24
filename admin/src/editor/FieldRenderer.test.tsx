@@ -46,6 +46,7 @@ beforeEach(() => {
       }
       if (url.pathname.endsWith('/entries/links')) {
         const ids = url.searchParams.get('ids')?.split(',') ?? [];
+        if (ids.includes(uid('deny'))) return Response.json({ detail: 'forbidden' }, { status: 403 });
         if (ids.includes(uid('down'))) return Response.json({ detail: 'down' }, { status: 500 });
         const links = ids.flatMap((id) => (id === uid('gone') ? [] : [[id, id === uid('shut') ? { restricted: true } : (PEOPLE.find((p) => p.id === id) ?? person('', 'Lee'))]]));
         return Response.json({ data: Object.fromEntries(links) });
@@ -592,6 +593,69 @@ test('a file closed to the reader since it was last read shows neither its name 
     expect(row('poster').textContent).toContain("File you can't see");
     expect(row('poster').textContent).not.toContain('m7.png');
     expect(row('poster').querySelector('img')).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('titles read before go when the server refuses to read the links again', async () => {
+  const seed = (client: QueryClient) => client.setQueryData<unknown>(linkedEntryQuery(uid('deny')).queryKey, person('deny', 'Secret plans'));
+  const page = await mount({ speakers: [uid('deny')] }, { seed });
+  try {
+    expect(linkRows('speakers')).toEqual(["Entry you can't open"]);
+    expect(row('speakers').textContent).not.toContain('Secret plans');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a permission taken away hides the pictures and titles already on screen', async () => {
+  let client: QueryClient | undefined;
+  const page = await mount({ host: uid('p1'), poster: 'm2' }, { seed: (made) => (client = made) });
+  try {
+    expect(row('poster').querySelector('img')).not.toBeNull();
+    expect(linkRows('host')).toEqual(['AdaDraftEN']);
+    const profile = profileFor('editor');
+    await act(async () => client?.setQueryData(sessionQuery.queryKey, { ...profile, capabilities: profile.capabilities.filter((c) => c !== 'media:upload' && c !== 'entries:read') }));
+    await settle();
+    expect(row('poster').querySelector('img')).toBeNull();
+    expect(row('poster').textContent).not.toContain('m2.png');
+    expect(row('poster').textContent).toContain('File chosen');
+    expect(linkRows('host')).toEqual(["Entry you can't open"]);
+    expect(document.querySelector('#field-host input')).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a refused Load more leaves no title or picture of the pages before it', async () => {
+  const files = Array.from({ length: 60 }, (_, i) => image(`f${i}`));
+  const server = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.searchParams.has('cursor')) return Response.json({ detail: 'forbidden' }, { status: 403 });
+      return url.pathname.endsWith('/media') ? pageOf(files, url.searchParams) : server(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount({ host: uid('old'), poster: 'm1' });
+  const more = (within: string) => [...document.querySelectorAll<HTMLElement>(within)].find((el) => / left/.test(el.textContent ?? ''));
+  try {
+    await press(q('#field-host input'));
+    expect(document.querySelectorAll('[role="option"]').length).toBeGreaterThan(1);
+    const next = more('[role="option"]');
+    if (!next) throw new Error('no Load more among the entries');
+    await press(next);
+    await settle();
+    expect(document.body.textContent).not.toContain('Grace');
+    await act(async () => q('#field-host input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await click(q('#field-poster'));
+    expect(document.querySelectorAll('.ed-media-item').length).toBe(50);
+    const button = more('[role="dialog"] button');
+    if (!button) throw new Error('no Load more among the files');
+    await click(button);
+    expect(document.querySelectorAll('.ed-media-item').length).toBe(0);
   } finally {
     await page.unmount();
   }

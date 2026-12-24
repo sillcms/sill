@@ -36,6 +36,7 @@ async function followSession(queryClient: ReturnType<typeof useQueryClient>, rou
   const predicate = (q: Query) => q.queryKey[0] !== sessionQuery.queryKey[0];
   if (user.id === was.userId && (user.impersonation?.id ?? '') === was.impersonationId) {
     sessionState.signedIn();
+    pageOwner.release();
     void queryClient.invalidateQueries({ predicate });
     return;
   }
@@ -93,6 +94,7 @@ export function SessionWatch() {
       // Signed out in another tab: the browser keeps no draft. This tab's text
       // stays on its page, for the same user signing in again here.
       const forget = () => {
+        pageOwner.hold();
         clearAllDrafts(browserStorage());
         closeToasts();
       };

@@ -536,13 +536,19 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	const after = ` AND ($10::timestamptz IS NULL OR (m.created_at,m.id) < ($10,$11::uuid))`
 	filter := []any{f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused, mimes}
 	page := Page{}
+	// The count and the page see different moments, so only a row past the page
+	// says that more are left.
+	limit := f.Limit
+	if f.newestFirst() {
+		limit++
+	}
 	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint `+from, filter...).Scan(&page.Total, &page.TotalBytes); err != nil {
 		return Page{}, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
 		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id,m.focal_x,m.focal_y
 		`+from+after+` ORDER BY `+order+` LIMIT $12 OFFSET $13`,
-		append(append(slices.Clone(filter), f.After.Args()...), f.Limit, f.Offset)...)
+		append(append(slices.Clone(filter), f.After.Args()...), limit, f.Offset)...)
 	if err != nil {
 		return Page{}, err
 	}
@@ -551,10 +557,14 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
+	more := f.newestFirst() && len(items) > f.Limit
+	if more {
+		items = items[:f.Limit]
+	}
 	if page.Items, err = s.withUseCounts(ctx, items); err != nil {
 		return Page{}, err
 	}
-	if !f.newestFirst() || len(items) == 0 || int64(len(items)) == page.Total {
+	if !more || len(items) == 0 {
 		return page, nil
 	}
 	next := &db.Cursor{At: items[len(items)-1].CreatedAt, ID: items[len(items)-1].ID}

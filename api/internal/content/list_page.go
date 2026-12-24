@@ -158,9 +158,18 @@ type EntryPage struct {
 // ListPage is ListAll with the total, the status, author and tag counts, the
 // titles behind links, and each entry's tags, revision note and last editor.
 func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
+	// The page and the counts see different moments, so only a row past the page
+	// says that more are left.
+	if f.Sort == newestCreated {
+		f.extra = 1
+	}
 	list, err := s.ListAll(ctx, f)
 	if err != nil {
 		return EntryPage{}, err
+	}
+	more := f.extra > 0 && len(list) > listLimit(f.Limit)
+	if more {
+		list = list[:listLimit(f.Limit)]
 	}
 	page := EntryPage{Data: list, StatusCounts: make(map[string]int64, len(statuses)), AuthorCounts: []AuthorCount{}, TagCounts: []TagCount{}, CategoryCounts: []TagCount{}}
 	for status := range statuses {
@@ -219,15 +228,15 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 	if err := s.addLinks(ctx, f, &page); err != nil {
 		return EntryPage{}, err
 	}
-	if err := s.addNext(ctx, f, &page); err != nil {
+	if err := s.addNext(ctx, f, more, &page); err != nil {
 		return EntryPage{}, err
 	}
 	return page, s.lastChanges(ctx, page.Data)
 }
 
 // addNext sets page's NextCursor and Remaining.
-func (s *Store) addNext(ctx context.Context, f ListFilter, page *EntryPage) error {
-	if f.Sort != newestCreated || len(page.Data) == 0 || int64(len(page.Data)) == page.Total {
+func (s *Store) addNext(ctx context.Context, f ListFilter, more bool, page *EntryPage) error {
+	if !more {
 		return nil
 	}
 	last := page.Data[len(page.Data)-1]

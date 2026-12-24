@@ -59,7 +59,7 @@ export function PreviewLinkList({
                 ID <span className="pg-mono">{link.id}</span> · Created {formatDateTime(link.created_at)} · Expires {formatDateTime(link.expires_at)} · Opened {link.open_count} {link.open_count === 1 ? 'time' : 'times'}
                 {link.last_opened_at ? ` · last ${formatDateTime(link.last_opened_at)}` : ''}
                 {link.status === 'suspended' &&
-                  ` · Doesn’t open: ${suspended}, or the API token or app that made it lost its access. It opens again if the person gets that right back.`}
+                  ` · Doesn’t open: ${suspended}, or the API token or app that made it lost its access. It opens again if the person gets that right back. A token or app that stopped working does not come back: make a new link.`}
               </small>
             </div>
             {revoke && (link.status === 'active' || link.status === 'suspended') && (

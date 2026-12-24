@@ -351,6 +351,63 @@ for (const [when, leave] of [
   });
 }
 
+test('a write still running when another tab signs out shows nothing until the same user is back', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  let finish: (() => void) | undefined;
+  answer = () =>
+    new Promise<Response>((resolve) => {
+      finish = () => resolve(Response.json({ title: 'Secret plans' }));
+    });
+  void api<{ title: string }>('/entries', { method: 'POST' }).then(({ title }) => {
+    client.setQueryData(['entries'], title);
+    showToast(`Created “${title}” as a draft.`);
+  });
+  now += 5000;
+  setSystemTime(now);
+  stored({ endedAt: now, signedOutAt: now, userId: '' });
+  await second();
+  await act(async () => finish?.());
+  await second();
+  expect(client.getQueryData<string>(['entries'])).toBe('old answer');
+  expect(document.querySelector('.ui-toast')).toBeNull();
+  // The same user signs in again: the page they kept learns how its write went.
+  now += 5000;
+  setSystemTime(now);
+  answer = () => Response.json({ data: profile('u1', now + 60 * minute) });
+  stored({ checkedAt: now, expiresAt: now + 60 * minute, userId: 'u1' });
+  await second();
+  await second();
+  expect(document.querySelector('.ui-toast')?.textContent).toContain('Secret plans');
+});
+
+test('a write left by a remote sign-out stays unanswered when someone else signs in', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  const client = await mount('u1');
+  let finish: (() => void) | undefined;
+  answer = () =>
+    new Promise<Response>((resolve) => {
+      finish = () => resolve(Response.json({ title: 'Secret plans' }));
+    });
+  let settled = false;
+  void api('/entries', { method: 'POST' }).finally(() => {
+    settled = true;
+  });
+  now += 5000;
+  setSystemTime(now);
+  stored({ endedAt: now, signedOutAt: now, userId: '' });
+  await second();
+  await act(async () => finish?.());
+  now += 5000;
+  setSystemTime(now);
+  answer = () => Response.json({ data: profile('u2', now + 60 * minute) });
+  stored({ checkedAt: now, expiresAt: now + 60 * minute, userId: 'u2' });
+  await second();
+  await second();
+  expect(client.getQueryData(sessionQuery.queryKey)?.id).toBe('u2');
+  expect(settled).toBe(false);
+});
+
 test('seeing another user stops saves before the session answer arrives', async () => {
   recordExpiry(iso(t0 + 60 * minute));
   await mount('u1');

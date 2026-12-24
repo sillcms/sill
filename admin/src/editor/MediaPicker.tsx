@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { FileText } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { isRefused } from '../refused';
 import { type Media, type MediaFolder, type MediaFolderPage, mediaFoldersQuery, mediaPagesQuery } from '../media';
 import { isImage, typeLabel } from '../media-library';
 import { Button } from '../ui/Button';
@@ -83,7 +84,7 @@ export function MediaPicker({
       />
       {list.isPending ? (
         <p className="ed-muted">Loading…</p>
-      ) : list.isError && !list.isFetchNextPageError ? (
+      ) : list.isError && (!list.isFetchNextPageError || isRefused(list.error)) ? (
         <p role="alert" className="ed-muted">
           Could not load media.
         </p>

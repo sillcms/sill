@@ -61,13 +61,15 @@ const changesSession = (path: string) => /^\/session(\/|$)/.test(path);
 // Every write names the user its page was opened for. Once that page is over,
 // after a sign-out or for another user, its answer reaches nobody: the promise
 // never settles, so no message appears, nothing goes back into the cache and
-// the next step of a longer change is not sent as the next user.
+// the next step of a longer change is not sent as the next user. While another
+// tab's sign-out covers the page, the answer waits for the same user.
 export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetcher = fetch): Promise<T> {
   const owner = pageOwner.get();
   if (!init.method || init.method === 'GET' || owner.typist === undefined || changesSession(path)) return request(path, init, fetcher);
   try {
     return await request(path, { ...init, headers: { 'X-CMS-User': owner.typist, ...init.headers } }, fetcher);
   } finally {
+    await owner.held;
     if (pageOwner.get() !== owner) await new Promise<never>(() => {});
   }
 }

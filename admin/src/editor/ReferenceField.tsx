@@ -1,9 +1,12 @@
 import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { sessionQuery } from '../api';
+import { can } from '../capabilities';
 import { type ContentField, contentModelQuery, contentType } from '../content-model';
 import { entryPagesQuery, linkedEntryQuery } from '../entries';
 import { linkedTitle } from '../entry-field-text';
+import { isRefused } from '../refused';
 import { STAGES } from '../entry-list';
 import { IconButton } from '../ui/Button';
 import { Combobox } from '../ui/Combobox';
@@ -30,6 +33,9 @@ export function ReferenceField({
   disabled: boolean;
 }) {
   const many = isList(field);
+  const { data: session } = useQuery(sessionQuery);
+  const mayRead = can(session, 'entries:read');
+  const locked = disabled || !mayRead;
   const { data: model } = useQuery(contentModelQuery);
   const target = contentType(model, field.target_type);
   const singular = target?.singular ?? 'entry';
@@ -46,20 +52,25 @@ export function ReferenceField({
 
   const choices = useInfiniteQuery({
     ...entryPagesQuery({ perPage: CHOICES, type: field.target_type, q: q || undefined, inTrash: false }),
-    enabled: !disabled,
+    enabled: !locked,
     placeholderData: keepPreviousData,
   });
-  const found = choices.data?.pages.flatMap((page) => page.data) ?? [];
+  // A query that fails or is switched off keeps what it read before, which this
+  // person may no longer see.
+  const found = !mayRead || isRefused(choices.error) ? [] : (choices.data?.pages.flatMap((page) => page.data) ?? []);
   const waiting = choices.isPending || choices.isPlaceholderData || q !== term;
   // Matches of an earlier search are only good for the title of an entry just picked.
   const offered = waiting ? [] : found;
   const linked = useQueries({
-    queries: ids.map((one) => ({ ...linkedEntryQuery(one), placeholderData: () => found.find((entry) => entry.id === one) })),
+    queries: ids.map((one) => ({ ...linkedEntryQuery(one), enabled: mayRead, placeholderData: () => found.find((entry) => entry.id === one) })),
   });
   const rows = ids.map((one, i) => {
-    const { data: entry, isError } = linked[i] ?? {};
+    const { data, error } = linked[i] ?? {};
+    const hidden = !mayRead || isRefused(error);
+    const entry = hidden ? undefined : data;
     const missing = entry === null;
-    return { id: one, entry, title: entry ? linkedTitle(entry) : missing ? 'Missing' : isError ? 'Could not load this entry' : 'Loading…', missing };
+    const title = entry ? linkedTitle(entry) : hidden ? "Entry you can't open" : missing ? 'Missing' : error ? 'Could not load this entry' : 'Loading…';
+    return { id: one, entry, title, missing };
   });
 
   const pick = (next: string[]) => {
@@ -99,7 +110,7 @@ export function ReferenceField({
                   </span>
                 )}
               </span>
-              {!disabled && (
+              {!locked && (
                 <span className="ed-ref-acts">
                   {many && ids.length > 1 && (
                     <>
@@ -120,7 +131,7 @@ export function ReferenceField({
           ))}
         </ol>
       )}
-      {disabled ? (
+      {locked ? (
         rows.length === 0 && <span className="ed-cf-box ed-muted">None</span>
       ) : (
         <>

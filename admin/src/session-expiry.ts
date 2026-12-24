@@ -260,8 +260,10 @@ export const sessionState = {
 // typistOf). Another tab can change the session under an open page, so this
 // changes only when the page itself ends or starts over. Each page has an
 // object of its own: a write that finds another one when its answer arrives
-// belongs to a page that is gone.
-export type PageOwner = { readonly typist: string | undefined };
+// belongs to a page that is gone. A page that stays through a sign-out in
+// another tab holds the answers until its user is back.
+export type PageOwner = { readonly typist: string | undefined; held?: Promise<void> | undefined };
+let release = () => {};
 let owner: PageOwner = { typist: undefined };
 
 export const pageOwner = {
@@ -271,5 +273,14 @@ export const pageOwner = {
   },
   leave() {
     owner = { typist: undefined };
+  },
+  hold() {
+    owner.held ??= new Promise((resolve) => {
+      release = resolve;
+    });
+  },
+  release() {
+    owner.held = undefined;
+    release();
   },
 };

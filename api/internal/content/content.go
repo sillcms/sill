@@ -476,6 +476,8 @@ type ListFilter struct {
 	// After lists the entries behind this one, as EntryPage.NextCursor names it.
 	// It needs the sort -created_at and no Offset.
 	After *db.Cursor
+	// extra is how many rows ListPage reads past Limit.
+	extra int
 }
 
 // MaxPublishWindow is the longest publish window an admin list accepts.
@@ -585,18 +587,23 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 	return nil
 }
 
+// listLimit is the page size a list serves for the one asked for.
+func listLimit(n int) int {
+	if n <= 0 {
+		return 50
+	}
+	return min(n, 100)
+}
+
 // ListAll returns entries matching the filter, newest edit first unless
 // f.Sort says otherwise.
 func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	if err := s.checkListFilter(ctx, f); err != nil {
 		return nil, err
 	}
-	if f.Limit <= 0 {
-		f.Limit = 50
-	}
-	f.Limit = min(f.Limit, 100)
+	f.Limit = listLimit(f.Limit)
 	f.Offset = max(f.Offset, 0)
-	args := append(append(f.args(), f.After.Args()...), f.Limit, f.Offset)
+	args := append(append(f.args(), f.After.Args()...), f.Limit+f.extra, f.Offset)
 	order, orderArgs, err := s.listOrder(f, len(args)+1)
 	if err != nil {
 		return nil, err
