@@ -165,6 +165,7 @@ test('your own row offers only the two-step reset, which says what the next sign
   client.setQueryData(pendingInvitesQuery.queryKey, { data: [], counts: { people: 2, invites: 0 } });
   client.setQueryData(impersonationsQuery(1).queryKey, []);
   const calls: { url: string; method: string; body: string }[] = [];
+  const refusal = Promise.withResolvers<void>();
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -172,6 +173,7 @@ test('your own row offers only the two-step reset, which says what the next sign
       const body = init && typeof init.body === 'string' ? init.body : '';
       if (method === 'DELETE' && url.endsWith('/api/v1/admin/users/u1/two-factor')) {
         calls.push({ url, method, body });
+        if (calls.length === 1) await refusal.promise;
         if (calls.length === 1) return new Response(JSON.stringify({ detail: 'invalid password' }), { status: 401 });
         return new Response(null, { status: 204 });
       }
@@ -240,12 +242,15 @@ test('your own row offers only the two-step reset, which says what the next sign
     await type('wrong horse');
     await act(async () => button('Reset')?.click());
     await settle(() => calls.length > 0, 'the reset request');
+    await settle(() => password.readOnly, 'the password field to lock while the reset is sent');
+    refusal.resolve();
     await settle(
       () => document.querySelector('[role="alertdialog"]')?.textContent?.includes('Wrong password') ?? false,
       'the wrong-password error',
     );
     expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
     await settle(() => client.getMutationCache().getAll().length === 0, 'the refused password to leave the mutation cache');
+    expect(password.readOnly).toBe(false);
     await type('correct horse');
     await act(async () => button('Reset')?.click());
     await settle(() => calls.length > 1, 'the retried reset request');

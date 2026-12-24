@@ -62,6 +62,11 @@ func admin(c fiber.Ctx) error { c.Query("sort"); return nil }`, ""},
 		{"direct generic read", clean + `func list(c fiber.Ctx) error { fiber.Query[int](c, "page"); return nil }`, "EntriesRoute reads the query with Query"},
 		{"read through a method", clean + `func list(c fiber.Ctx) error { return reader{}.read(c) }
 func (reader) read(c fiber.Ctx) error { c.Queries(); return nil }`, "EntriesRoute reads the query with Queries"},
+		{"method on a variable", clean + `func list(c fiber.Ctx) error { r := reader{}; return r.read(c) }
+func (reader) read(c fiber.Ctx) error { c.Queries(); return nil }`, "EntriesRoute reads the query with Queries"},
+		{"same method name on another type", clean + `func list(c fiber.Ctx) error { return reader{}.read(c) }
+func (reader) read(c fiber.Ctx) error { return nil }
+func (unrelated) read(c fiber.Ctx) error { c.Queries(); return nil }`, ""},
 		{"parameter without a constant", clean + `func list(c fiber.Ctx) error { publicapi.Query(c, "lang"); return nil }`, "without a publicapi.Query* constant"},
 		{"read in middleware", `func shared(c fiber.Ctx) error { publicapi.Query(c, publicapi.QueryLang); return nil }
 func list(c fiber.Ctx) error { return nil }
@@ -87,16 +92,44 @@ func more(app *fiber.App) { app.Get(publicapi.Prefix+"/more", nil) }`, "outside 
 	}
 }
 
+type methodName struct {
+	receiver, name string
+}
+
+// queryContractTypeName names the type of a method's declared receiver.
+func queryContractTypeName(expr ast.Expr) string {
+	switch expr := expr.(type) {
+	case *ast.Ident:
+		return expr.Name
+	case *ast.StarExpr:
+		return queryContractTypeName(expr.X)
+	}
+	return ""
+}
+
+// queryContractLiteralType names the type of a composite literal or its
+// address. Any other expression is "": a name alone may be a variable.
+func queryContractLiteralType(expr ast.Expr) string {
+	switch expr := expr.(type) {
+	case *ast.CompositeLit:
+		return queryContractTypeName(expr.Type)
+	case *ast.UnaryExpr:
+		return queryContractLiteralType(expr.X)
+	}
+	return ""
+}
+
 // publicAPIQueryProblems reports the query reads that break the shared
-// contract in the code each public API route can reach. It follows names, not
-// types: a selector reaches every method of the package with that name.
+// contract in the code each public API route can reach. A method call on a
+// composite literal follows only that type's method; any other receiver follows
+// every method of the package with that name.
 func publicAPIQueryProblems(fset *token.FileSet, files []*ast.File, routeQueries map[string]map[string]bool) []string {
 	var problems []string
 	report := func(n ast.Node, format string, args ...any) {
 		problems = append(problems, fset.Position(n.Pos()).String()+" "+fmt.Sprintf(format, args...))
 	}
 	functionBodies := map[string][]ast.Node{}
-	methodBodies := map[string][]ast.Node{}
+	methodBodies := map[methodName][]ast.Node{}
 	var functions []*ast.FuncDecl
 	var register *ast.FuncDecl
 	for _, file := range files {
@@ -109,7 +142,11 @@ func publicAPIQueryProblems(fset *token.FileSet, files []*ast.File, routeQueries
 					register = decl
 				case decl.Body == nil:
 				case decl.Recv != nil:
-					methodBodies[decl.Name.Name] = append(methodBodies[decl.Name.Name], decl.Body)
+					receiver := ""
+					if len(decl.Recv.List) != 0 {
+						receiver = queryContractTypeName(decl.Recv.List[0].Type)
+					}
+					methodBodies[methodName{receiver: receiver, name: decl.Name.Name}] = append(methodBodies[methodName{receiver: receiver, name: decl.Name.Name}], decl.Body)
 				default:
 					functionBodies[decl.Name.Name] = append(functionBodies[decl.Name.Name], decl.Body)
 				}
@@ -157,8 +194,13 @@ func publicAPIQueryProblems(fset *token.FileSet, files []*ast.File, routeQueries
 					}
 				case *ast.SelectorExpr:
 					selected[n.Sel] = true
-					for _, body := range methodBodies[n.Sel.Name] {
-						visit(body)
+					receiver := queryContractLiteralType(n.X)
+					for method, bodies := range methodBodies {
+						if method.name == n.Sel.Name && (receiver == "" || method.receiver == receiver) {
+							for _, body := range bodies {
+								visit(body)
+							}
+						}
 					}
 					switch n.Sel.Name {
 					case "Query", "HasQuery", "Queries", "QueryArgs", "QueryString", "OriginalURL", "RequestURI":

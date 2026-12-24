@@ -21,7 +21,7 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 		// Has narrows a role's capabilities by the token's scopes, so a scoped
 		// token without settings:manage cannot touch shared views.
 		a := entryviews.Actor{ID: u.ID, ManageOwn: u.Has(auth.CapPreferencesManageOwn), ManageShared: u.Has(auth.CapSettingsManage)}
-		// accountWriteRoute refuses these writes while viewing as a user, so
+		// writeRefusedDuringImpersonation refuses these writes while viewing as a user, so
 		// can_save, can_share and can_edit say so too.
 		if sess, ok := auth.SessionFromContext(c); ok && sess.Impersonation != nil {
 			a.ManageOwn, a.ManageShared = false, false

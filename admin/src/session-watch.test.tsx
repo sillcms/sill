@@ -79,14 +79,14 @@ function Shell() {
   );
 }
 
-async function mount(userId = 'u1') {
+async function mount(userId = 'u1', impersonationId?: string) {
   const root = createRootRoute({ component: Shell });
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
   await router.load();
   const host = document.body.appendChild(document.createElement('div'));
   const mounted = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData<Profile>(sessionQuery.queryKey, profile(userId));
+  client.setQueryData<Profile>(sessionQuery.queryKey, profile(userId, undefined, impersonationId));
   client.setQueryData(['entries'], 'old answer');
   await act(async () =>
     mounted.render(
@@ -101,7 +101,20 @@ async function mount(userId = 'u1') {
   });
   return client;
 }
-const profile = (id: string, expiresAt?: number): Profile => ({
+const impersonation = (id: string): NonNullable<Profile['impersonation']> => ({
+  id,
+  administrator_id: 'a1',
+  administrator_name: 'Admin',
+  target_id: 'u1',
+  target_name: 'Editor',
+  reason: 'check',
+  started_at: iso(t0),
+  expires_at: iso(t0 + 30 * minute),
+  ended_at: null,
+  end_cause: '',
+  active: true,
+});
+const profile = (id: string, expiresAt?: number, impersonationId?: string): Profile => ({
   id,
   email: `${id}@example.com`,
   name: id,
@@ -120,6 +133,7 @@ const profile = (id: string, expiresAt?: number): Profile => ({
   capabilities: capabilitiesFor('editor'),
   edits_own_published: editsOwnPublished('editor'),
   ...(expiresAt && { session_expires_at: iso(expiresAt) }),
+  ...(impersonationId && { impersonation: impersonation(impersonationId) }),
 });
 const field = () => {
   const input = document.querySelector<HTMLInputElement>('[aria-label="Any form"]');
@@ -184,6 +198,16 @@ test('a 401 on the check at the expiry time opens the sign-in dialog', async () 
   expect(dialog()?.textContent).toContain('Your session ended');
 });
 
+test('when the clock runs ahead, successful checks spread out instead of asking every second', async () => {
+  recordExpiry(iso(t0 + 6 * minute));
+  await mount();
+  answer = () => Response.json({ data: { expires_at: iso(t0 + 6 * minute) } });
+  await jump(6 * minute);
+  expect(asked).toEqual(['/session/expiry']);
+  await second(10);
+  expect(asked.length).toBeLessThan(6);
+});
+
 for (const how of ['Stay signed in', 'Escape']) {
   test(`${how} closes the warning when the session cannot get more time, which comes back once in the last minute`, async () => {
     const end = t0 + 4 * minute;
@@ -222,6 +246,17 @@ test('a tab that slept through a sign-out and the sign-in of someone else starts
   expect(client.getQueryData<string>(['entries'])).toBeUndefined();
 });
 
+test('another impersonation of the same user starts the page over', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1', 'imp1');
+  const mine = field();
+  answer = () => Response.json({ data: profile('u1', t0 + 90 * minute, 'imp2') });
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u1', impersonationId: 'imp2' });
+  await second();
+  await second();
+  expect(field()).not.toBe(mine);
+});
+
 test('seeing another user stops saves before the session answer arrives', async () => {
   recordExpiry(iso(t0 + 60 * minute));
   await mount('u1');
@@ -251,6 +286,15 @@ test('the sign-in dialog can check the session again without a sign-in in shared
   expect(dialog()).toBeNull();
   expect(field()).toBe(mine);
   expect(field().value).toBe('typed');
+});
+
+test('a sign-out that was chosen hides the page behind an opaque backdrop', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  await act(async () => sessionState.end(true));
+  expect(dialog()?.textContent).toContain('Your session ended');
+  expect(document.querySelector('.ui-scrim')?.className).toContain('ui-scrim-opaque');
+  expect(dialog()?.textContent).not.toContain('Your unsaved changes stay on this page.');
 });
 
 test('a failed sign-in check shows its own error, not an older password error', async () => {
