@@ -852,6 +852,9 @@
             "$ref": "#/components/parameters/Offset"
           },
           {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
             "$ref": "#/components/parameters/TypeQuery"
           },
           {
@@ -1014,6 +1017,15 @@
                       "format": "int64",
                       "description": "Entries matching every filter, across all pages"
                     },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "The cursor of the next page. Only with sort=-created_at, and only when entries follow"
+                    },
+                    "remaining": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Entries that follow this page. Present together with next_cursor"
+                    },
                     "status_counts": {
                       "type": "object",
                       "description": "Entries per status, with every filter applied except status; every status is present",
@@ -1069,13 +1081,7 @@
                       "type": "object",
                       "description": "The entries that reference fields of the listed entries link to, by id, for the first three links of each field. An id that is missing here belongs to an entry that no longer exists. Absent when there are none",
                       "additionalProperties": {
-                        "type": "object",
-                        "properties": {
-                          "title": {"type": "string"},
-                          "status": {"type": "string", "enum": ["draft", "scheduled", "published", "private", "trash"]},
-                          "lang": {"type": "string"},
-                          "restricted": {"type": "boolean", "description": "true, and nothing else, for an entry the caller cannot access"}
-                        }
+                        "$ref": "#/components/schemas/LinkedEntry"
                       }
                     },
                     "files": {
@@ -1720,6 +1726,61 @@
           }
         },
         "description": "On a published entry the revision goes to the working draft, like PUT, and needs the same permission as PUT. The ETag header carries the new version."
+      }
+    },
+    "/api/v1/admin/entries/links": {
+      "get": {
+        "operationId": "listLinkedEntries",
+        "summary": "Read what a link to each of these entries shows",
+        "tags": [
+          "entries"
+        ],
+        "description": "For a form with several links to entries, which would otherwise read each one on its own. Needs entries:read. An empty or malformed ids, or one with more than 50 ids, is a 422.",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated entry ids, at most 50"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "description": "The entries by id, in any status. An id that is missing here belongs to an entry that no longer exists",
+                      "additionalProperties": {
+                        "$ref": "#/components/schemas/LinkedEntry"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
       }
     },
     "/api/v1/admin/entries/bulk": {
@@ -2659,6 +2720,9 @@
             "$ref": "#/components/parameters/Offset"
           },
           {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
             "$ref": "#/components/parameters/LangQuery"
           },
           {
@@ -2769,6 +2833,15 @@
                     "total_bytes": {
                       "type": "integer",
                       "format": "int64"
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "The cursor of the next page. Only with sort=newest or none, and only when files follow"
+                    },
+                    "remaining": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Files that follow this page. Present together with next_cursor"
                     }
                   }
                 }
@@ -15427,6 +15500,14 @@
           "default": 0
         }
       },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "Lists what follows an earlier page: its next_cursor. It needs the order that starts with the newest and no offset; anything else is a 422. While pages are read by cursor, no edit makes the list repeat or leave out an item.",
+        "schema": {
+          "type": "string"
+        }
+      },
       "LangQuery": {
         "name": "lang",
         "in": "query",
@@ -15729,6 +15810,16 @@
             },
             "description": "Custom fields in form order. The fields every entry has (title, slug, body, excerpt, cover, seo) are not listed."
           }
+        }
+      },
+      "LinkedEntry": {
+        "type": "object",
+        "description": "What the admin shows of an entry that a reference field links to.",
+        "properties": {
+          "title": {"type": "string"},
+          "status": {"type": "string", "enum": ["draft", "scheduled", "published", "private", "trash"]},
+          "lang": {"type": "string"},
+          "restricted": {"type": "boolean", "description": "true, and nothing else, for an entry the caller cannot access"}
         }
       },
       "ContentField": {

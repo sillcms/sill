@@ -506,6 +506,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what a link to each of these entries shows
+         * @description For a form with several links to entries, which would otherwise read each one on its own. Needs entries:read. An empty or malformed ids, or one with more than 50 ids, is a 422.
+         */
+        get: operations["listLinkedEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/bulk": {
         parameters: {
             query?: never;
@@ -4139,6 +4159,15 @@ export interface components {
             /** @description Custom fields in form order. The fields every entry has (title, slug, body, excerpt, cover, seo) are not listed. */
             fields: components["schemas"]["ContentField"][];
         };
+        /** @description What the admin shows of an entry that a reference field links to. */
+        LinkedEntry: {
+            title?: string;
+            /** @enum {string} */
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            lang?: string;
+            /** @description true, and nothing else, for an entry the caller cannot access */
+            restricted?: boolean;
+        };
         /** @description A custom field. An option that is not set, or that the kind does not take, is absent. */
         ContentField: {
             key: string;
@@ -7000,6 +7029,8 @@ export interface components {
         /** @description Page size; values above 100 are clamped to 100 */
         Limit: number;
         Offset: number;
+        /** @description Lists what follows an earlier page: its next_cursor. It needs the order that starts with the newest and no offset; anything else is a 422. While pages are read by cursor, no edit makes the list repeat or leave out an item. */
+        Cursor: string;
         LangQuery: string;
         TypeQuery: string;
         TaxonomyQuery: "category" | "tag";
@@ -7568,6 +7599,8 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Lists what follows an earlier page: its next_cursor. It needs the order that starts with the newest and no offset; anything else is a 422. While pages are read by cursor, no edit makes the list repeat or leave out an item. */
+                cursor?: components["parameters"]["Cursor"];
                 type?: components["parameters"]["TypeQuery"];
                 /** @description Language code of a configured language, active or not */
                 lang?: string;
@@ -7623,6 +7656,13 @@ export interface operations {
                          * @description Entries matching every filter, across all pages
                          */
                         total: number;
+                        /** @description The cursor of the next page. Only with sort=-created_at, and only when entries follow */
+                        next_cursor?: string;
+                        /**
+                         * Format: int64
+                         * @description Entries that follow this page. Present together with next_cursor
+                         */
+                        remaining?: number;
                         /** @description Entries per status, with every filter applied except status; every status is present */
                         status_counts: {
                             /** Format: int64 */
@@ -7665,14 +7705,7 @@ export interface operations {
                         }[];
                         /** @description The entries that reference fields of the listed entries link to, by id, for the first three links of each field. An id that is missing here belongs to an entry that no longer exists. Absent when there are none */
                         links?: {
-                            [key: string]: {
-                                title?: string;
-                                /** @enum {string} */
-                                status?: "draft" | "scheduled" | "published" | "private" | "trash";
-                                lang?: string;
-                                /** @description true, and nothing else, for an entry the caller cannot access */
-                                restricted?: boolean;
-                            };
+                            [key: string]: components["schemas"]["LinkedEntry"];
                         };
                         /** @description The files in media fields of the listed entries, by id. Only for a caller with media:upload; absent when there are none */
                         files?: {
@@ -8058,6 +8091,38 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listLinkedEntries: {
+        parameters: {
+            query: {
+                /** @description Comma-separated entry ids, at most 50 */
+                ids: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The entries by id, in any status. An id that is missing here belongs to an entry that no longer exists */
+                        data: {
+                            [key: string]: components["schemas"]["LinkedEntry"];
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -8652,6 +8717,8 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Lists what follows an earlier page: its next_cursor. It needs the order that starts with the newest and no offset; anything else is a 422. While pages are read by cursor, no edit makes the list repeat or leave out an item. */
+                cursor?: components["parameters"]["Cursor"];
                 lang?: components["parameters"]["LangQuery"];
                 /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422. */
                 q?: string;
@@ -8689,6 +8756,13 @@ export interface operations {
                         total: number;
                         /** Format: int64 */
                         total_bytes: number;
+                        /** @description The cursor of the next page. Only with sort=newest or none, and only when files follow */
+                        next_cursor?: string;
+                        /**
+                         * Format: int64
+                         * @description Files that follow this page. Present together with next_cursor
+                         */
+                        remaining?: number;
                     };
                 };
             };

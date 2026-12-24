@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -98,7 +99,14 @@ type ListFilter struct {
 	Sort   string
 	Limit  int
 	Offset int
+	// After lists the files behind this one, as Page.NextCursor names it. It
+	// needs the order newest and no Offset.
+	After *db.Cursor
 }
+
+// newestFirst reports the order that lists by cursor: no change to a file moves
+// it there.
+func (f ListFilter) newestFirst() bool { return f.Sort == "" || f.Sort == "newest" }
 
 // listOrder maps ListFilter.Sort to its ORDER BY clause. Only these fixed
 // strings reach the SQL.
@@ -122,6 +130,11 @@ type Page struct {
 	Items      []ListItem `json:"data"`
 	Total      int64      `json:"total"`
 	TotalBytes int64      `json:"total_bytes"`
+	// NextCursor and Remaining are the ListFilter.After of the next page and how
+	// many files follow this one. Both are set only in the order newest, and only
+	// when files follow.
+	NextCursor *db.Cursor `json:"next_cursor,omitempty"`
+	Remaining  int64      `json:"remaining,omitempty"`
 }
 
 // Detail is one file with the uploader's name for the file detail panel.
@@ -502,6 +515,9 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	if !ok {
 		return Page{}, ValidationError{Msg: "sort must be newest, oldest, name or size", Field: "sort"}
 	}
+	if f.After != nil && (!f.newestFirst() || f.Offset != 0) {
+		return Page{}, ValidationError{Msg: "cursor needs sort=newest and no offset", Field: "cursor"}
+	}
 	const from = `FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
 		WHERE m.status='live' AND (NOT $1 OR ($2::uuid IS NULL AND m.folder_id IS NULL) OR m.folder_id=$2)
 		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)
@@ -517,15 +533,16 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 			mimes[i] += "%"
 		}
 	}
+	const after = ` AND ($10::timestamptz IS NULL OR (m.created_at,m.id) < ($10,$11::uuid))`
+	filter := []any{f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused, mimes}
 	page := Page{}
-	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint `+from,
-		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused, mimes).Scan(&page.Total, &page.TotalBytes); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint `+from, filter...).Scan(&page.Total, &page.TotalBytes); err != nil {
 		return Page{}, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
 		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id,m.focal_x,m.focal_y
-		`+from+` ORDER BY `+order+` LIMIT $10 OFFSET $11`,
-		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused, mimes, f.Limit, f.Offset)
+		`+from+after+` ORDER BY `+order+` LIMIT $12 OFFSET $13`,
+		append(append(slices.Clone(filter), f.After.Args()...), f.Limit, f.Offset)...)
 	if err != nil {
 		return Page{}, err
 	}
@@ -536,6 +553,16 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	}
 	if page.Items, err = s.withUseCounts(ctx, items); err != nil {
 		return Page{}, err
+	}
+	if !f.newestFirst() || len(items) == 0 || int64(len(items)) == page.Total {
+		return page, nil
+	}
+	next := &db.Cursor{At: items[len(items)-1].CreatedAt, ID: items[len(items)-1].ID}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) `+from+after, append(filter, next.Args()...)...).Scan(&page.Remaining); err != nil {
+		return Page{}, err
+	}
+	if page.Remaining > 0 {
+		page.NextCursor = next
 	}
 	return page, nil
 }

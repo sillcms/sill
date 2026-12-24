@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/db"
 )
 
 // listWhere is every admin list filter except status ($4), the chosen author
@@ -40,6 +42,16 @@ const listCategorized = `($19::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms
 	JOIN terms t ON t.id = et.term_id AND t.taxonomy = 'category'
 	WHERE et.entry_id = entries.id AND et.term_id = $19))`
 
+// listMatches is every filter of an admin entry list.
+const listMatches = listWhere + ` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND ` + listTagged + ` AND ` + listCategorized
+
+// listAfter keeps the rows behind a cursor ($21, $22) in the order newestCreated.
+const listAfter = `($21::timestamptz IS NULL OR created_at < $21 OR (created_at = $21 AND id > $22::uuid))`
+
+// newestCreated is the sort that lists by cursor: no edit moves an entry in it,
+// so none is listed twice or left out while a client reads page after page.
+const newestCreated = "-created_at"
+
 // maxTagCounts caps EntryPage.TagCounts: a site can have thousands of tags.
 const maxTagCounts = 100
 
@@ -60,7 +72,7 @@ var listOrders = map[string]string{
 	"":              "updated_at DESC, id",
 	"-updated_at":   "updated_at DESC, id",
 	"updated_at":    "updated_at, id",
-	"-created_at":   "created_at DESC, id",
+	newestCreated:   "created_at DESC, id",
 	"created_at":    "created_at, id",
 	"title":         "title, id",
 	"-title":        "title DESC, id",
@@ -131,6 +143,11 @@ type EntryPage struct {
 	TagCounts    []TagCount       `json:"tag_counts"`
 	// CategoryCounts is TagCounts for categories; it ignores the category filter.
 	CategoryCounts []TagCount `json:"category_counts"`
+	// NextCursor and Remaining are the ListFilter.After of the next page and how
+	// many entries follow this one. Both are set only in the order that lists by
+	// cursor, and only when entries follow.
+	NextCursor *db.Cursor `json:"next_cursor,omitempty"`
+	Remaining  int64      `json:"remaining,omitempty"`
 	// Links holds the entries that reference fields of Data link to, the first
 	// few of each field, and Files the files in its media fields. An id that is
 	// missing here no longer exists.
@@ -202,7 +219,27 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 	if err := s.addLinks(ctx, f, &page); err != nil {
 		return EntryPage{}, err
 	}
+	if err := s.addNext(ctx, f, &page); err != nil {
+		return EntryPage{}, err
+	}
 	return page, s.lastChanges(ctx, page.Data)
+}
+
+// addNext sets page's NextCursor and Remaining.
+func (s *Store) addNext(ctx context.Context, f ListFilter, page *EntryPage) error {
+	if f.Sort != newestCreated || len(page.Data) == 0 || int64(len(page.Data)) == page.Total {
+		return nil
+	}
+	last := page.Data[len(page.Data)-1]
+	next := &db.Cursor{At: last.CreatedAt, ID: last.ID}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM entries WHERE `+listMatches+` AND `+listAfter,
+		append(f.args(), next.Args()...)...).Scan(&page.Remaining); err != nil {
+		return err
+	}
+	if page.Remaining > 0 {
+		page.NextCursor = next
+	}
+	return nil
 }
 
 // lastChanges copies each entry's revision note and last editor into list.

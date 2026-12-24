@@ -4,6 +4,9 @@ import (
 	"strconv"
 
 	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 )
 
 const (
@@ -42,4 +45,18 @@ func listPage(c fiber.Ctx) (int, int, error) {
 		offset = n
 	}
 	return limit, offset, nil
+}
+
+// listCursor reads the cursor query value of an admin list, nil when there is
+// none.
+func listCursor(c fiber.Ctx) (*db.Cursor, error) {
+	raw := c.Query("cursor")
+	if raw == "" {
+		return nil, nil
+	}
+	cursor := new(db.Cursor)
+	if err := cursor.UnmarshalText([]byte(raw)); err != nil {
+		return nil, content.ValidationError{Msg: "cursor must be the next_cursor of an earlier page", Field: "cursor"}
+	}
+	return cursor, nil
 }
