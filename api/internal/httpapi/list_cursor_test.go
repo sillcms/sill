@@ -190,8 +190,13 @@ func TestLinkedEntriesInOneRequest(t *testing.T) {
 		t.Errorf("links for a token without entries:read = %d %s, want 403", status, raw)
 	}
 	reader := issue(t, auth.NewStore(pool), testdb.User(t, pool, "editor"), auth.NewToken{Name: "reader", Scopes: []string{string(auth.CapEntriesRead)}})
-	if _, raw := request(t, app, http.MethodGet, path, reader, ""); strings.Contains(string(raw), "Ada") {
-		t.Errorf("an editor's token without entries:edit_any reads other people's titles: %s", raw)
+	status, raw := request(t, app, http.MethodGet, path, reader, "")
+	if status != http.StatusOK {
+		t.Fatalf("links for a read-only token = %d %s, want 200", status, raw)
+	}
+	got := tokenData[map[uuid.UUID]content.LinkedEntry](t, raw)
+	if len(got) != 2 || got[ada] != (content.LinkedEntry{Restricted: true}) || got[grace] != (content.LinkedEntry{Restricted: true}) {
+		t.Errorf("a read-only token gets %+v, want Ada and Grace restricted", got)
 	}
 	fifty := strings.TrimSuffix(strings.Repeat(ada.String()+",", 50), ",")
 	if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/entries/links?ids="+fifty, adminToken, ""); status != http.StatusOK {

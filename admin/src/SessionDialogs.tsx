@@ -40,6 +40,7 @@ async function followSession(queryClient: ReturnType<typeof useQueryClient>, rou
     void queryClient.invalidateQueries({ predicate });
     return;
   }
+  pageOwner.leave();
   pageOwner.open(typistOf(user));
   sessionState.userChanged(signedOutAt > was.endedAt);
   pruneDrafts(browserStorage(), user);

@@ -91,6 +91,32 @@ test('a 403 inside the shell refetches the session and keeps the editor signed i
   expect(signedOut).toBe(0);
 });
 
+test('a refusal drops what the query read before, which a later failure cannot bring back', async () => {
+  const queryClient = createQueryClient();
+  const key = ['protected-read'];
+  let status = 200;
+  const read = {
+    queryKey: key,
+    retry: false,
+    queryFn: async () => {
+      if (status !== 200) throw new ApiError(status, 'no');
+      return 'secret';
+    },
+  };
+
+  await queryClient.fetchQuery(read);
+  expect(queryClient.getQueryData(key)).toBe('secret');
+  status = 403;
+  await queryClient.fetchQuery(read).catch(() => {});
+  expect(queryClient.getQueryData(key)).toBeUndefined();
+  status = 500;
+  await queryClient.fetchQuery(read).catch(() => {});
+  expect(queryClient.getQueryData(key)).toBeUndefined();
+  status = 200;
+  await queryClient.fetchQuery(read);
+  expect(queryClient.getQueryData(key)).toBe('secret');
+});
+
 test('a write refused because someone else is signed in asks who that is', async () => {
   let sessionRequests = 0;
   globalThis.fetch = Object.assign(
