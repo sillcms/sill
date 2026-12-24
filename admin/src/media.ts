@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
-import { api, ApiError, type Fetcher } from './api';
+import { api, ApiError, storedIdSegment, type Fetcher } from './api';
 
 export type Media = components['schemas']['Media'];
 export type MediaDetail = components['schemas']['MediaDetail'];
@@ -81,11 +81,10 @@ export const mediaFoldersQuery = (parentId: string | null, fetcher: Fetcher = fe
     },
   });
 
-// The id can come from a custom field, where an older declaration may have left any text.
 export const mediaDetailQuery = (id: string, fetcher: Fetcher = fetch) =>
   queryOptions({
     queryKey: mediaKeys.detail(id),
-    queryFn: async ({ signal }) => (await api<{ data: MediaDetail }>(`/media/${encodeURIComponent(id)}`, { signal }, fetcher)).data,
+    queryFn: async ({ signal }) => (await api<{ data: MediaDetail }>(`/media/${storedIdSegment(id)}`, { signal }, fetcher)).data,
   });
 
 export const mediaUsageQuery = (id: string, fetcher: Fetcher = fetch) =>

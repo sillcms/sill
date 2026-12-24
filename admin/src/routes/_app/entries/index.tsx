@@ -186,7 +186,7 @@ function EntriesPage() {
   // shows its new columns rather than an older edit.
   const localKey = activeView?.config.columns ? `view:${activeView.id}:${JSON.stringify(activeView.config.columns)}` : `type:${filters.type ?? 'all'}`;
   const canSave = views.data?.canSave ?? false;
-  const chosenColumns = scope ? savedColumns.data : typeColumns[filters.type ?? ''];
+  const chosenColumns = scope ? savedColumns.data : new Map(Object.entries(typeColumns)).get(filters.type ?? '');
   const columns = completeColumns(
     (local?.key === localKey ? local.columns : undefined) ?? activeView?.config.columns ?? chosenColumns ?? undefined,
     defaultColumns(type, fields),

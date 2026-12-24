@@ -38,6 +38,14 @@ export class ApiError extends Error {
   }
 }
 
+// An id from a custom field as a path segment. An older declaration may have
+// left any text there, and a URL drops the segments "." and "..", so the
+// request would read a list instead.
+export function storedIdSegment(id: string): string {
+  if (/^\.{0,2}$/.test(id)) throw new ApiError(404, 'not found');
+  return encodeURIComponent(id);
+}
+
 // What to tell the editor about a failed request: the Problem detail, or that
 // the request never got an answer.
 export function errorText(err: unknown): string {

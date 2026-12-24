@@ -16,13 +16,17 @@ const moments = new Map<string, Intl.DateTimeFormat>();
 
 // Date.parse also reads a moment into text such as "Room 5" and moves February
 // 30 into March, so the forms the API stores are checked first.
-function dayText(value: string): string {
+function isDay(value: string): boolean {
   const at = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN;
-  return Number.isFinite(at) && new Date(at).toISOString().startsWith(value) ? day.format(at) : value;
+  return Number.isFinite(at) && new Date(at).toISOString().startsWith(value);
+}
+
+function dayText(value: string): string {
+  return isDay(value) ? day.format(Date.parse(value)) : value;
 }
 
 function moment(value: string, timeZone: string): string {
-  const at = /^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:\d{2})$/i.test(value) ? Date.parse(value) : NaN;
+  const at = /^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:\d{2})$/i.test(value) && isDay(value.slice(0, 10)) ? Date.parse(value) : NaN;
   if (!Number.isFinite(at)) return value;
   const format = moments.get(timeZone) ?? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone });
   moments.set(timeZone, format);

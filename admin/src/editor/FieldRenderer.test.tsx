@@ -450,7 +450,7 @@ test('matches of an earlier search cannot be chosen, by mouse or keyboard, until
   }
 });
 
-test('every match can be reached: the last row loads the next ones and keeps the search', async () => {
+test('every match can be reached, also when one is edited meanwhile: the last row loads the next ones and keeps the search', async () => {
   const lees = Array.from({ length: 60 }, (_, i) => person(`lee${i}`, 'Lee', { slug: i === 59 ? 'lee' : `lee-${i}` }));
   const asked: string[] = [];
   let down = false;
@@ -459,9 +459,9 @@ test('every match can be reached: the last row loads the next ones and keeps the
     const from = Number(params.get('offset'));
     asked.push(`${params.get('limit')} from ${from}`);
     if (down) return Response.json({ detail: 'down' }, { status: 500 });
-    // An entry edited meanwhile moved an earlier one onto the next page as well.
-    const start = from === 25 ? 24 : from;
-    return Response.json({ data: lees.slice(start, from + 25), total: 60 });
+    const edited = lees[30];
+    const list = from > 0 && edited && params.get('sort') !== '-created_at' ? [edited, ...lees.filter((lee) => lee !== edited)] : lees;
+    return Response.json({ data: list.slice(from, from + 25), total: 60 });
   });
   const page = await mount({ speakers: ['p2'] }, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
   const more = async () => {
@@ -511,6 +511,16 @@ test('an entry or file deleted since it was last read is missing, and another fa
     expect(row('speakers').textContent).toContain('Remove the missing link');
     expect(row('poster').textContent).toContain('File not found');
     expect(row('poster').querySelector('img')).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('dots left in a field that became a reference or a file ask for no list and read as missing', async () => {
+  const page = await mount({ host: '.', poster: '..' });
+  try {
+    expect(linkRows('host')).toEqual(['Missing']);
+    expect(row('poster').textContent).toContain('File not found');
   } finally {
     await page.unmount();
   }

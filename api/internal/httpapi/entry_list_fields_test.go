@@ -192,7 +192,7 @@ func TestMediaListByMIMEType(t *testing.T) {
 		"image/png":                {"a.png"},
 		"application/pdf":          {"c.pdf"},
 		"image/jpeg,application/*": {"b.jpg", "c.pdf"},
-		"image/%25":                {},
+		"image/gif":                {},
 	} {
 		status, raw := request(t, app, http.MethodGet, "/api/v1/admin/media?sort=name&mime="+query, roleToken(t, pool, "author"), "")
 		var page struct {
@@ -208,6 +208,12 @@ func TestMediaListByMIMEType(t *testing.T) {
 		}
 		if !slices.Equal(got, want) || page.Total != len(want) {
 			t.Errorf("mime=%s lists %v (total %d), want %v", query, got, page.Total, want)
+		}
+	}
+	for _, query := range []string{"image/%25", "%ff", "%00", "png", "image/png,", strings.Repeat("image/png,", 50) + "image/png"} {
+		status, raw := request(t, app, http.MethodGet, "/api/v1/admin/media?mime="+query, roleToken(t, pool, "author"), "")
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"mime"`) {
+			t.Errorf("mime=%.30s = %d %s, want 422 for mime", query, status, raw)
 		}
 	}
 }

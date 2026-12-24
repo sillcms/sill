@@ -8660,7 +8660,7 @@ export interface operations {
                 folder_id?: string;
                 /** @description image lists image files only; document lists every other file. Omitted lists both. */
                 type?: "image" | "document";
-                /** @description Comma-separated file types, each a full type such as application/pdf or a family such as image/*, as a media field lists them in allowed_mime_types. Only files of one of them are listed. */
+                /** @description Comma-separated file types, each a full type such as application/pdf or a family such as image/*, as a media field lists them in allowed_mime_types. Only files of one of them are listed. At most 50. */
                 mime?: string;
                 /** @description true lists only images whose alt text in lang is empty. */
                 missing_alt?: boolean;

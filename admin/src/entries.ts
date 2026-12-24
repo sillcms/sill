@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import { api, storedIdSegment } from './api';
 import { explainRefusal } from './entry-save';
 
 // version arrives with the autosave API (#22); until then it is absent.
@@ -83,19 +83,20 @@ export const entryListQuery = (filters: EntryListFilters) =>
   });
 
 // The same list read page after page, for a picker that keeps the pages it has.
-export const entryPagesQuery = (filters: Omit<EntryListFilters, 'page'>) =>
+// Newest first: in the default order an entry edited between two pages moves
+// to the front and is on neither.
+export const entryPagesQuery = (filters: Omit<EntryListFilters, 'page' | 'sort'>) =>
   infiniteQueryOptions({
     queryKey: [...entryKeys.lists(), 'pages', filters] as const,
-    queryFn: ({ signal, pageParam }) => api<EntryPage>(`/entries?${entryListParams({ ...filters, page: pageParam })}`, { signal }),
+    queryFn: ({ signal, pageParam }) => api<EntryPage>(`/entries?${entryListParams({ ...filters, sort: '-created_at', page: pageParam })}`, { signal }),
     initialPageParam: 1,
     getNextPageParam: (last, _pages, page) => (page * filters.perPage < last.total ? page + 1 : undefined),
   });
 
-// The id can come from a custom field, where an older declaration may have left any text.
 export const entryQuery = (id: string) =>
   queryOptions({
     queryKey: entryKeys.detail(id),
-    queryFn: async ({ signal }) => (await api<{ data: Entry }>(`/entries/${encodeURIComponent(id)}`, { signal })).data,
+    queryFn: async ({ signal }) => (await api<{ data: Entry }>(`/entries/${storedIdSegment(id)}`, { signal })).data,
   });
 
 // The translation-status endpoint carries workflow state but not titles, so

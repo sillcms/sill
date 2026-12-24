@@ -577,6 +577,14 @@ test('a reference column shows titles, and a deleted one as missing', async () =
   await page.unmount();
 });
 
+test('an address with a type nobody declared opens the list', async () => {
+  backend({ rows: [] });
+  const page = await mount('/entries?type=constructor');
+  await settle(() => page.host.querySelector('.el-state') !== null);
+  expect(headers(page.host)).toContain('Name');
+  await page.unmount();
+});
+
 test('columns chosen for a declared type come back after a reload', async () => {
   const server = backend({ rows: [talk] });
   const first = await mount('/entries?type=event');

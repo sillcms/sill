@@ -2693,7 +2693,7 @@
             "name": "mime",
             "in": "query",
             "required": false,
-            "description": "Comma-separated file types, each a full type such as application/pdf or a family such as image/*, as a media field lists them in allowed_mime_types. Only files of one of them are listed.",
+            "description": "Comma-separated file types, each a full type such as application/pdf or a family such as image/*, as a media field lists them in allowed_mime_types. Only files of one of them are listed. At most 50.",
             "schema": {
               "type": "string"
             }

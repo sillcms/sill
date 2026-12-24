@@ -59,7 +59,7 @@ export function ReferenceField({
     enabled: !disabled,
     placeholderData: keepPreviousData,
   });
-  // An entry edited between two pages can be on both.
+  // An entry created between two pages moves another one onto both.
   const found = [...new Map(choices.data?.pages.flatMap((page) => page.data).map((entry) => [entry.id, entry])).values()];
   const waiting = choices.isPending || choices.isPlaceholderData || q !== term;
   // Matches of an earlier search are only good for the title of an entry just picked.

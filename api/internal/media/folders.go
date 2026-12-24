@@ -3,7 +3,9 @@ package media
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -27,7 +29,13 @@ const (
 	maxFilenameRunes   = 100
 	// MaxMoveIDs caps one bulk move, like the admin list page size.
 	MaxMoveIDs = 100
+	// maxListTypes caps ListFilter.MIME: each type is one more pattern to match
+	// against every file.
+	maxListTypes = 50
 )
+
+// listType is a file type or family as a media field declares it.
+var listType = regexp.MustCompile(`^[a-z]+/(\*|[a-z0-9][a-z0-9.+-]*)$`)
 
 // Folder is one media library folder with the counts the library needs for its
 // folder tiles and empty states. Counts cover direct children only.
@@ -481,6 +489,14 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	case "", "image", "document":
 	default:
 		return Page{}, ValidationError{Msg: "type must be image or document", Field: "type"}
+	}
+	if len(f.MIME) > maxListTypes {
+		return Page{}, ValidationError{Msg: fmt.Sprintf("mime takes at most %d types", maxListTypes), Field: "mime"}
+	}
+	for _, m := range f.MIME {
+		if !listType.MatchString(m) {
+			return Page{}, ValidationError{Msg: "mime takes types such as application/pdf and families such as image/*", Field: "mime"}
+		}
 	}
 	order, ok := listOrder[f.Sort]
 	if !ok {
