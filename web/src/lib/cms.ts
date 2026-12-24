@@ -144,7 +144,8 @@ const base = process.env.CMS_API_URL ?? import.meta.env?.CMS_API_URL ?? "http://
 const publicAPIBase = new URL("/api/public/v1", base).href;
 
 async function request(path: string): Promise<Response> {
-  return fetch(publicAPIBase + path);
+  const signal = requestSettings.getStore()?.signal;
+  return signal ? fetch(publicAPIBase + path, { signal }) : fetch(publicAPIBase + path);
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -360,7 +361,8 @@ type SettingsRead = { read: number; settings: Promise<SiteSettings> };
 let buildSettings: SettingsRead | undefined;
 // In server mode one request reads the settings once: the middleware needs the
 // AI policy for Content-Signal and must not add a second read to the page's.
-const requestSettings = new AsyncLocalStorage<{ settings?: SettingsRead; aiPolicy?: Promise<SiteAIPolicy> }>();
+// signal aborts when the front door stops waiting, which ends the request's reads.
+const requestSettings = new AsyncLocalStorage<{ signal: AbortSignal | undefined; settings?: SettingsRead; aiPolicy?: Promise<SiteAIPolicy> }>();
 
 function startSettingsRead(): SettingsRead {
   const read = ++readsStarted;
@@ -403,8 +405,8 @@ function currentSettingsRead(): SettingsRead {
   return scope.settings;
 }
 
-export function withRequestSettings<T>(fn: () => T): T {
-  return requestSettings.run({}, fn);
+export function withRequestSettings<T>(fn: () => T, signal?: AbortSignal): T {
+  return requestSettings.run({ signal }, fn);
 }
 
 export function siteSettings(): Promise<SiteSettings> {
