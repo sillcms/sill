@@ -218,6 +218,9 @@ The API refuses a value its field does not take with `422` and names the field, 
   A release is refused when a pinned entry would go live with another shared value than it was pinned with. This also
   happens when the release itself changes the value on the default-language entry: publish that entry first, then pin the
   translation again.
+  With a shared admin-only field in the type, that new entry would clear a value that not everyone may see. So an API token
+  without `entries:read` cannot make one, and a release or a scheduled change that would is refused for everyone: restore the
+  entry in the trash or delete it for good, or publish the draft yourself. Taking such an entry off the site keeps its old type.
 - **A release** is checked as it will leave the site, with all its entries live and their translations in step. The order of
   its entries therefore does not matter: a link may go to an entry that gets the right type in the same release.
 - **Unpublishing or trashing** an entry is never refused for its custom fields. When its working draft holds values that could

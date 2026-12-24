@@ -170,7 +170,9 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 			return markNeedsReview("the user who scheduled the change can no longer publish this entry")
 		}
 		_, err = s.writeLockedTx(ctx, tx, before, scheduler, false, nil, scheduler.Has(auth.CapRedirectsManage), func(tx pgx.Tx) (Entry, error) {
-			if err := s.resolveFieldsTx(ctx, tx, &d.in, before.draftBase(d.in)); err != nil {
+			base := before.draftBase(d.in, scheduler)
+			base.unattended = true
+			if err := s.resolveFieldsTx(ctx, tx, &d.in, base); err != nil {
 				return Entry{}, err
 			}
 			if err := s.saveRevisionTx(ctx, tx, before, d.in, scheduler); err != nil {

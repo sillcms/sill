@@ -310,18 +310,27 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 			if err != nil {
 				return end, nil, err
 			}
-			refusals, err := s.pinRefusalsTx(ctx, tx, state, with)
+			// Its own refusal comes first, which saves a look at all the others.
+			own, err := s.pinRefusalTx(ctx, tx, state, p)
 			if err != nil {
 				return end, nil, err
 			}
-			if len(refusals) == 0 {
-				going, added = with, true
-				continue
-			}
-			reason := refusals[p.EntryID].problem
-			for _, g := range going {
-				if other := refusals[g.EntryID]; reason == "" && other.problem != "" {
-					reason = fmt.Sprintf("together with %q: %s", g.before.Title, other.problem)
+			reason := own.problem
+			if reason == "" {
+				refusals, err := s.pinRefusalsTx(ctx, tx, state, going)
+				if err != nil {
+					return end, nil, err
+				}
+				if len(refusals) == 0 {
+					going, added = with, true
+					continue
+				}
+				// The reader of this reason may not be allowed to see the other entry.
+				for _, g := range going {
+					if other, ok := refusals[g.EntryID]; ok {
+						reason = "it does not go with another entry of the release: " + other.problem
+						break
+					}
 				}
 			}
 			blockers = append(blockers, PublishBlocker{EntryID: p.EntryID, Title: p.before.Title, Reason: "cannot go live: " + reason})
@@ -437,6 +446,12 @@ func (s *Store) pinRefusalTx(ctx context.Context, tx pgx.Tx, end groupState, p r
 		t, err := checkType(s.model, m.typ)
 		if err != nil {
 			return err
+		}
+		// Whoever publishes a release does not see what each entry of it replaces.
+		if m.was.typ != t.Key {
+			if err := checkReplacesTrash(t, end, m.id, m.group); err != nil {
+				return err
+			}
 		}
 		if len(m.changed) > 0 {
 			return refuseFieldBecause(end.changedBy(end.source(m.group, m.typ, nil)), m.changed[0], "is pinned with a value that would not go live, because every language has the one of the entry this one translates: "+

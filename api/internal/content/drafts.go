@@ -318,7 +318,7 @@ func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 				return Entry{}, err
 			}
 		}
-		if err := s.resolveFieldsTx(ctx, tx, &d.in, before.draftBase(d.in)); err != nil {
+		if err := s.resolveFieldsTx(ctx, tx, &d.in, before.draftBase(d.in, u)); err != nil {
 			return Entry{}, err
 		}
 		if err := s.saveRevisionTx(ctx, tx, before, d.in, u); err != nil {
@@ -405,8 +405,8 @@ func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, err
 
 // draftBase is where publishing the working draft or pin in starts for e's
 // custom fields: the values in holds already.
-func (e Entry) draftBase(in Input) fieldsBase {
-	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: in.fields, typ: in.Type, live: e.fields, liveType: e.Type}
+func (e Entry) draftBase(in Input, editor *auth.User) fieldsBase {
+	return fieldsBase{id: e.ID, group: e.TranslationGroup, stored: in.fields, typ: in.Type, live: e.fields, liveType: e.Type, editor: editor}
 }
 
 func (s *Store) applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {

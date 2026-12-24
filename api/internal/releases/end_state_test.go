@@ -251,6 +251,62 @@ func TestSkipFailedKeepsEntriesThatSwapAUniqueValue(t *testing.T) {
 	}
 }
 
+// Nobody who publishes a release sees what an entry of it replaces in the trash,
+// so an admin-only value there stops it, for an editor who may read entries too.
+func TestReleaseKeepsAdminOnlyValuesInTheTrash(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "event", Fields: []model.Field{model.Text("budget").NotTranslatable().AdminOnly()}})
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	e := f.live(t, content.Input{Type: "post", Slug: "english", Lang: "en", Title: "English"})
+	f.save(t, e.ID, content.Input{Type: "event", Slug: "english", Lang: "en", Title: "English"})
+	r := f.releaseOf(t, e.ID)
+	trashed, err := f.content.Create(t.Context(), content.Input{Type: "event", Slug: "deutsch", Lang: "de", Title: "Deutsch",
+		TranslationGroup: &e.TranslationGroup, Fields: json.RawMessage(`{"budget":"secret"}`)}, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.content.SetStatusAs(t.Context(), trashed.ID, "trash", nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Publish(t.Context(), r.ID, nil, f.editor); err == nil || !strings.Contains(err.Error(), "is in the trash") {
+		t.Errorf("publish = %v, want it refused for the entry in the trash", err)
+	}
+	if got, err := f.content.Get(t.Context(), trashed.ID); err != nil || !strings.Contains(string(got.Fields), "secret") {
+		t.Errorf("fields in the trash = %s, %v, want them kept", got.Fields, err)
+	}
+}
+
+// The reason stays with an entry whose reader may not be allowed to see the
+// others, so it does not name them. Each of the three links to the next as a
+// person, so one that is fine by itself can still not go with another.
+func TestReasonDoesNotNameAnotherEntry(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "person"},
+		model.Type{Key: "talk", Fields: []model.Field{model.Reference("partner", "person")}})
+	names := []string{"Ada", "Ben", "Cleo"}
+	var ids []uuid.UUID
+	for _, name := range names {
+		ids = append(ids, f.live(t, content.Input{Type: "person", Slug: strings.ToLower(name), Lang: "en", Title: name}).ID)
+	}
+	for i, name := range names {
+		f.save(t, ids[i], content.Input{Type: "talk", Slug: strings.ToLower(name), Lang: "en", Title: name,
+			Fields: json.RawMessage(`{"partner":"` + ids[(i+1)%3].String() + `"}`)})
+	}
+	r := f.releaseOf(t, ids...)
+	_, err := f.store.Publish(t.Context(), r.ID, nil, f.editor)
+	var conflict content.PublishConflictError
+	if !errors.As(err, &conflict) || len(conflict.Blockers) != 2 {
+		t.Fatalf("publish = %v, want two blockers", err)
+	}
+	for _, b := range conflict.Blockers {
+		if slices.ContainsFunc(names, func(name string) bool { return strings.Contains(b.Reason, name) }) {
+			t.Errorf("reason for %q names an entry: %s", b.Title, b.Reason)
+		}
+	}
+}
+
 // Two persons who become talks each link to the other as a person, so only one
 // of them can go.
 func TestSkipFailedLetsOneOfACircleGo(t *testing.T) {

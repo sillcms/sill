@@ -961,37 +961,66 @@ func TestTypeChangeThatMakesAFieldAdminOnlyNeedsReadAccess(t *testing.T) {
 }
 
 // A new source shares its values with the entry in the trash. A caller who may
-// not read entries cannot clear the trashed one's admin-only value that way.
-func TestNewSourceKeepsTrashedAdminOnlyValues(t *testing.T) {
-	f := newFieldsFixture(t).declaring(t, model.Text("budget").NotTranslatable().AdminOnly(), model.Text("room").NotTranslatable())
-	f.german(t)
-	writer := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesCreate: true, auth.CapEntriesEditAny: true}}
-	for name, join := range map[string]func(in content.Input) (content.Entry, error){
-		"new entry": func(in content.Input) (content.Entry, error) { return f.Create(t.Context(), in, writer) },
-		"new type": func(in content.Input) (content.Entry, error) {
-			in.Type, in.Fields = "person", nil
-			e := f.create(t, in)
-			in.Type, in.Fields = "event", json.RawMessage(`{"room":"B"}`)
-			return f.Save(t.Context(), e.ID, in, writer, content.SaveOptions{})
+// not read entries cannot clear the trashed one's admin-only value that way, nor
+// with a draft that was there before the other entry.
+func TestAdminOnlyValuesInTheTrashStay(t *testing.T) {
+	writer := func(f fieldsFixture) *auth.User {
+		return &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{
+			auth.CapEntriesCreate: true, auth.CapEntriesEditAny: true, auth.CapEntriesPublishAny: true}}
+	}
+	for name, write := range map[string]func(t *testing.T, f fieldsFixture, trash func(group *uuid.UUID) content.Entry){
+		"new entry": func(t *testing.T, f fieldsFixture, trash func(*uuid.UUID) content.Entry) {
+			in := event("english", "en", "")
+			trashed := trash(nil)
+			in.TranslationGroup = &trashed.TranslationGroup
+			_, err := f.Create(t.Context(), in, writer(f))
+			wantRefused(t, "new entry", err, "type", "entries:read")
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			slug := "trashed-" + uuid.NewString()[:8]
-			trashed := f.create(t, event(slug, "en", `{"budget":"secret","room":"A"}`))
-			if _, err := f.SetStatusAs(t.Context(), trashed.ID, "trash", nil, f.editor); err != nil {
-				t.Fatal(err)
-			}
-			e, err := join(withGroup(event(slug, "de", `{"room":"B"}`), trashed))
+		"new type": func(t *testing.T, f fieldsFixture, trash func(*uuid.UUID) content.Entry) {
+			in := event("english", "en", "")
+			in.Type = "person"
+			e := f.create(t, in)
+			trash(&e.TranslationGroup)
+			in.Type = "event"
+			_, err := f.Save(t.Context(), e.ID, in, writer(f), content.SaveOptions{})
+			wantRefused(t, "new type", err, "type", "entries:read")
+		},
+		"earlier draft": func(t *testing.T, f fieldsFixture, trash func(*uuid.UUID) content.Entry) {
+			in := event("english", "en", "")
+			in.Type = "person"
+			e := f.publish(t, f.create(t, in))
+			in.Type = "event"
+			saved, err := f.Save(t.Context(), e.ID, in, writer(f), content.SaveOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, id := range []uuid.UUID{trashed.ID, e.ID} {
-				got, err := f.Get(t.Context(), id)
-				if err != nil {
+			trash(&e.TranslationGroup)
+			_, err = f.PublishDraft(t.Context(), e.ID, saved.Version, writer(f))
+			wantRefused(t, "publish", err, "type", "entries:read")
+			off, err := f.SetStatusAs(t.Context(), e.ID, "draft", nil, writer(f))
+			if err != nil || off.Type != "person" {
+				t.Errorf("taken off the site as %s, %v, want it to stay a person", off.Type, err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFieldsFixture(t).declaring(t, model.Text("budget").NotTranslatable().AdminOnly())
+			f.german(t)
+			var trashed content.Entry
+			write(t, f, func(group *uuid.UUID) content.Entry {
+				in := event("deutsch", "de", `{"budget":"secret"}`)
+				in.TranslationGroup = group
+				trashed = f.create(t, in)
+				if _, err := f.SetStatusAs(t.Context(), trashed.ID, "trash", nil, f.editor); err != nil {
 					t.Fatal(err)
 				}
-				wantFields(t, got.Lang+" fields", got.Fields, `{"budget":"secret","room":"B"}`)
+				return trashed
+			})
+			got, err := f.Get(t.Context(), trashed.ID)
+			if err != nil {
+				t.Fatal(err)
 			}
+			wantFields(t, "fields in the trash", got.Fields, `{"budget":"secret"}`)
 		})
 	}
 }
