@@ -32,6 +32,11 @@ type User struct {
 	// Agent names the API token or OAuth app a request authenticated with; it
 	// is empty for a person signed in to the admin.
 	Agent string `json:"-"`
+	// APITokenID is the personal API token the request authenticated with, and
+	// OAuthFamilyID the OAuth grant's token family. Both are nil in a browser
+	// session.
+	APITokenID    *uuid.UUID `json:"-"`
+	OAuthFamilyID *uuid.UUID `json:"-"`
 }
 
 type Token struct {
@@ -339,6 +344,8 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	u.ReadOnly = tok.Access != AccessReadWrite
 	u.Agent = tokenAgent(tok)
 	u.Scopes = StoredScopes(tok.Scopes)
+	tokenID := tok.ID
+	u.APITokenID = &tokenID
 	return &u, &tok, nil
 }
 
