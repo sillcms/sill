@@ -415,6 +415,56 @@ func TestSavesDoNotWaitForTheUploadOfAReplacement(t *testing.T) {
 	}
 }
 
+// A bundle can bring a deleted file back under its id with other content while
+// a replacement of the old one is still uploading.
+func TestReplaceChecksTheTypeAgainAfterItsUpload(t *testing.T) {
+	var gate *gatedDriver
+	f := newReplaceFixture(t, func(inner storage.Driver) storage.Driver {
+		gate = newGate(t, inner)
+		return copyingGate{gate}
+	})
+	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+	var jpg bytes.Buffer
+	if err := jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	replaced := make(chan error, 1)
+	go func() {
+		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
+		replaced <- err
+	}()
+	<-gate.entered
+	key := strings.TrimSuffix(item.StorageKey, ".png") + ".jpg"
+	if err := f.driver.Put(t.Context(), key, bytes.NewReader(jpg.Bytes()), int64(jpg.Len()), "image/jpeg"); err != nil {
+		t.Fatal(err)
+	}
+	sum := storedSum(t, f.driver, key)
+	if _, err := f.pool.Exec(t.Context(), `DELETE FROM media WHERE id = $1`, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, width, height, sha256, uploaded_by, status)
+		VALUES ($1, $2, 'a.jpg', 'image/jpeg', $3, 4, 4, $4, $5, 'live')`, item.ID, key, jpg.Len(), sum, f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	gate.open()
+
+	err := <-replaced
+	var validation ValidationError
+	if !errors.As(err, &validation) || validation.Field != "file" || validation.Msg != "Replacement must be the same file type as the original (image/jpeg)" {
+		t.Errorf("replace = %v, want the same-type validation error", err)
+	}
+	if got := storedSum(t, f.driver, key); got != sum {
+		t.Error("the PNG was written over the stored JPEG")
+	}
+	if row, err := f.store.Get(t.Context(), item.ID); err != nil || row.SHA256 != sum || *row.Width != 4 {
+		t.Errorf("row = %+v (%v), want the JPEG's as it was", row, err)
+	}
+	if calls := f.notify.Calls(); len(calls) != 0 {
+		t.Errorf("a refused replace purged %v", calls)
+	}
+}
+
 func TestDeleteDuringReplaceLeavesNoObject(t *testing.T) {
 	var gate *gatedDriver
 	f := newReplaceFixture(t, func(inner storage.Driver) storage.Driver {

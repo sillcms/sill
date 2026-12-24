@@ -523,6 +523,59 @@ func TestReleaseGivesSharedValuesToADraftOfTheirType(t *testing.T) {
 	}
 }
 
+// The German draft is an event before there is another one, and its editor chose
+// the room. That the English talk has the same room does not make it a value the
+// draft got from there, so it stays when the talk becomes an event.
+func TestADraftKeepsAValueThatOnlyAnotherTypeHad(t *testing.T) {
+	setup := func(t *testing.T) (f releaseFixture, en, de content.Entry, english content.Input) {
+		f = newReleaseFixture(t)
+		room := []model.Field{model.Text("room").NotTranslatable()}
+		f.declare(t, model.Type{Key: "post"}, model.Type{Key: "event", Fields: room}, model.Type{Key: "talk", Fields: room})
+		english = content.Input{Type: "talk", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A"}`)}
+		en = f.live(t, english)
+		german := content.Input{Type: "post", Slug: "treffen", Lang: "de", Title: "Treffen", TranslationGroup: &en.TranslationGroup}
+		de = f.live(t, german)
+		german.Type, english.Type = "event", "event"
+		f.save(t, de.ID, withFields(german, `{"room":"A"}`))
+		return f, en, de, withFields(english, `{"room":"B"}`)
+	}
+	check := func(t *testing.T, f releaseFixture, id uuid.UUID) {
+		t.Helper()
+		draft, err := f.content.GetForEdit(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(draft.Fields) != `{"room":"A"}` {
+			t.Errorf("draft = %s, want room A, which its editor chose", draft.Fields)
+		}
+		_, err = f.content.PublishDraft(t.Context(), id, draft.Version, f.editor)
+		var refused content.ValidationError
+		if !errors.As(err, &refused) || refused.Field != "fields.room" || !strings.Contains(refused.Msg, "now follows another one") {
+			t.Errorf("publish the draft = %v, want the editor asked about the room", err)
+		}
+	}
+	t.Run("published draft", func(t *testing.T) {
+		f, en, de, english := setup(t)
+		f.save(t, en.ID, english)
+		draft, err := f.content.GetForEdit(t.Context(), en.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.content.PublishDraft(t.Context(), en.ID, draft.Version, f.editor); err != nil {
+			t.Fatal(err)
+		}
+		check(t, f, de.ID)
+	})
+	t.Run("release", func(t *testing.T) {
+		f, en, de, english := setup(t)
+		f.save(t, en.ID, english)
+		if _, err := f.store.Publish(t.Context(), f.releaseOf(t, en.ID).ID, nil, f.editor); err != nil {
+			t.Fatal(err)
+		}
+		check(t, f, de.ID)
+	})
+}
+
 // Codes are unique per type, so a draft that turns the translation into a talk
 // is not held against the events.
 func TestSharedValueIgnoresATranslationsDraftOfAnotherType(t *testing.T) {
