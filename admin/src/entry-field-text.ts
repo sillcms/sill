@@ -14,8 +14,15 @@ export type FieldTextContext = {
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const moments = new Map<string, Intl.DateTimeFormat>();
 
+// Date.parse also reads a moment into text such as "Room 5" and moves February
+// 30 into March, so the forms the API stores are checked first.
+function dayText(value: string): string {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN;
+  return Number.isFinite(at) && new Date(at).toISOString().startsWith(value) ? day.format(at) : value;
+}
+
 function moment(value: string, timeZone: string): string {
-  const at = Date.parse(value);
+  const at = /^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:\d{2})$/i.test(value) ? Date.parse(value) : NaN;
   if (!Number.isFinite(at)) return value;
   const format = moments.get(timeZone) ?? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone });
   moments.set(timeZone, format);
@@ -34,13 +41,14 @@ function linkTitle(id: string, links: EntryPage['links']): string {
 export function fieldText(field: ContentField, value: Stored | undefined, { links, files, readsMedia, timeZone }: FieldTextContext): string {
   if (value === undefined || value === null || value === '') return '';
   const values = Array.isArray(value) ? value : [String(value)];
+  const stored = values.join(', ');
   switch (field.kind) {
     case 'boolean':
-      return value === true ? 'Yes' : 'No';
+      return value === true ? 'Yes' : value === false ? 'No' : stored;
     case 'date':
-      return /^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? day.format(Date.parse(String(value))) : String(value);
+      return dayText(stored);
     case 'datetime':
-      return moment(String(value), timeZone);
+      return moment(stored, timeZone);
     case 'select':
     case 'multiselect':
       return values.map((v) => field.options?.find((o) => o.value === v)?.label ?? v).join(', ');
@@ -52,6 +60,6 @@ export function fieldText(field: ContentField, value: Stored | undefined, { link
       return values.slice(0, 3).map((id) => linkTitle(id, links)).join(', ') + more;
     }
     default:
-      return values.join(', ');
+      return stored;
   }
 }

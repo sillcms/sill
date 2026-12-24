@@ -28,6 +28,20 @@ test('a value left by an older declaration shows as it is stored', () => {
   expect(fieldText(field('note', 'text'), ['a', 'b'], context)).toBe('a, b');
 });
 
+test('no value a field can hold from another kind breaks the list', () => {
+  const shown = (kind: Parameters<typeof field>[1]) =>
+    ['2027-13-01', '2027-02-30', 'Room 5', 7, true, ['a', 'b']].map((value) => fieldText(field('old', kind), value, context));
+  const stored = ['2027-13-01', '2027-02-30', 'Room 5', '7', 'true', 'a, b'];
+  for (const kind of ['text', 'textarea', 'number', 'url', 'email', 'date', 'datetime', 'select', 'multiselect'] as const) {
+    expect([kind, ...shown(kind)]).toEqual([kind, ...stored]);
+  }
+  expect(shown('boolean')).toEqual(['2027-13-01', '2027-02-30', 'Room 5', '7', 'Yes', 'a, b']);
+  // An id never shows, and nothing here says that the stored text is not one.
+  expect(shown('media')).toEqual(Array(6).fill('File not found'));
+  expect(shown('reference')).toEqual([...Array(5).fill('Missing'), 'Missing, Missing']);
+  expect(fieldText(field('old', 'datetime'), '2027-01-31', context)).toBe('2027-01-31');
+});
+
 test('a file shows by name, or as chosen to someone without the media library', () => {
   expect(text('poster', 'm1')).toBe('poster.png');
   expect(text('poster', 'm2')).toBe('File not found');

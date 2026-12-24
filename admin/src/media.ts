@@ -81,10 +81,11 @@ export const mediaFoldersQuery = (parentId: string | null, fetcher: Fetcher = fe
     },
   });
 
+// The id can come from a custom field, where an older declaration may have left any text.
 export const mediaDetailQuery = (id: string, fetcher: Fetcher = fetch) =>
   queryOptions({
     queryKey: mediaKeys.detail(id),
-    queryFn: async ({ signal }) => (await api<{ data: MediaDetail }>(`/media/${id}`, { signal }, fetcher)).data,
+    queryFn: async ({ signal }) => (await api<{ data: MediaDetail }>(`/media/${encodeURIComponent(id)}`, { signal }, fetcher)).data,
   });
 
 export const mediaUsageQuery = (id: string, fetcher: Fetcher = fetch) =>

@@ -6,10 +6,12 @@ import { MenuRowContent } from './Menu';
 
 export type ComboItem = { value: string; label: string; meta?: ReactNode };
 
-type Row = ComboItem | CreateRow;
+type MoreRow = { more: string };
+type Row = ComboItem | CreateRow | MoreRow;
 
-const rowLabel = (row: Row) => (isCreateRow(row) ? row.create : row.label);
-const rowKey = (row: Row) => (isCreateRow(row) ? `create:${row.create}` : row.value);
+const isMoreRow = (row: Row): row is MoreRow => 'more' in row;
+const rowLabel = (row: Row) => (isMoreRow(row) ? row.more : isCreateRow(row) ? row.create : row.label);
+const rowKey = (row: Row) => (isMoreRow(row) ? 'more:' : isCreateRow(row) ? `create:${row.create}` : row.value);
 
 // Multi-select with chips. When the typed text names no existing item, a last
 // row offers to create it; `onCreate` gets the text and decides what to add.
@@ -27,7 +29,7 @@ export function Combobox({
   closeOnPick = false,
   hideChips = false,
   onSearch,
-  moreText,
+  more,
 }: {
   label: string;
   items: ComboItem[];
@@ -47,8 +49,8 @@ export function Combobox({
   // For items the server searches: it gets what is typed, and `items` holds the
   // matches, shown as they are. A value outside them is not in onValueChange.
   onSearch?: (query: string) => void;
-  // Said under the list when it does not hold every match.
-  moreText?: string | undefined;
+  // For a list that does not hold every match: a last row that asks for the next ones.
+  more?: { label: string; meta: string; onPick: () => void } | undefined;
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
@@ -57,7 +59,7 @@ export function Combobox({
     setQuery(next);
     onSearch?.(next);
   };
-  const rows: Row[] = onCreate ? withCreateRow(items, query, (item) => item.label) : items;
+  const rows: Row[] = onCreate ? withCreateRow(items, query, (item) => item.label) : more ? [...items, { more: more.label }] : items;
   const selected = value.flatMap((one) => {
     const item = items.find((choice) => choice.value === one);
     return item ? [item] : [];
@@ -78,9 +80,15 @@ export function Combobox({
           details.allowPropagation();
           return;
         }
+        if (next.some(isMoreRow)) {
+          // Base UI closes a searched list and empties the field after a pick.
+          details.cancel();
+          more?.onPick();
+          return;
+        }
         const created = next.find(isCreateRow);
         if (created && onCreate) onCreate(created.create);
-        else onValueChange(next.flatMap((row) => (isCreateRow(row) ? [] : [row.value])));
+        else onValueChange(next.flatMap((row) => (isCreateRow(row) || isMoreRow(row) ? [] : [row.value])));
         search('');
         if (closeOnPick) setOpen(false);
       }}
@@ -127,7 +135,11 @@ export function Combobox({
             <BaseCombobox.Empty className="ui-empty-row">{emptyText}</BaseCombobox.Empty>
             <BaseCombobox.List>
               {(row: Row) =>
-                isCreateRow(row) ? (
+                isMoreRow(row) ? (
+                  <BaseCombobox.Item key={rowKey(row)} value={row} className="ui-mi ui-mi-create">
+                    <MenuRowContent meta={more?.meta}>{row.more}</MenuRowContent>
+                  </BaseCombobox.Item>
+                ) : isCreateRow(row) ? (
                   <BaseCombobox.Item key={rowKey(row)} value={row} className="ui-mi ui-mi-create">
                     <MenuRowContent lead={<Plus size={16} className="ui-icon" />}>
                       Create {createNoun} “{row.create}”
@@ -149,7 +161,6 @@ export function Combobox({
                 )
               }
             </BaseCombobox.List>
-            {moreText && <p className="ui-empty-row ui-cbx-more">{moreText}</p>}
           </BaseCombobox.Popup>
         </BaseCombobox.Positioner>
       </BaseCombobox.Portal>

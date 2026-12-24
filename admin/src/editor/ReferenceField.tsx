@@ -1,22 +1,25 @@
-import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api';
 import { type ContentField, contentModelQuery, contentType } from '../content-model';
-import { type Entry, entryListQuery, entryQuery } from '../entries';
+import { type Entry, entryPagesQuery, entryQuery } from '../entries';
 import { STAGES } from '../entry-list';
 import { IconButton } from '../ui/Button';
 import { Combobox } from '../ui/Combobox';
 import { isList } from './custom-fields';
 
-// Matches asked of the server at a time; typing narrows them.
+// Matches asked of the server at a time.
 const CHOICES = 25;
 
 const titleOf = (entry: Entry) => entry.title || 'Untitled';
 
+// No entry has this id: it was deleted, or the text stored here is not an id at all.
+const isGone = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 400);
+
 function unread(error: unknown): string {
-  const status = error instanceof ApiError ? error.status : 0;
-  return status === 404 ? 'Missing' : status === 403 ? "Entry you can't open" : 'Could not load this entry';
+  if (isGone(error)) return 'Missing';
+  return error instanceof ApiError && error.status === 403 ? "Entry you can't open" : 'Could not load this entry';
 }
 
 // The entries a reference field links to, in their stored order, over a search
@@ -51,25 +54,25 @@ export function ReferenceField({
     return () => clearTimeout(timer);
   }, [term]);
 
-  const choices = useQuery({
-    ...entryListQuery({ page: 1, perPage: CHOICES, type: field.target_type, q: q || undefined, inTrash: false }),
+  const choices = useInfiniteQuery({
+    ...entryPagesQuery({ perPage: CHOICES, type: field.target_type, q: q || undefined, inTrash: false }),
     enabled: !disabled,
     placeholderData: keepPreviousData,
   });
-  const offered = choices.data?.data ?? [];
-  const more = (choices.data?.total ?? 0) - offered.length;
+  // An entry edited between two pages can be on both.
+  const found = [...new Map(choices.data?.pages.flatMap((page) => page.data).map((entry) => [entry.id, entry])).values()];
   const waiting = choices.isPending || choices.isPlaceholderData || q !== term;
+  // Matches of an earlier search are only good for the title of an entry just picked.
+  const offered = waiting ? [] : found;
   const linked = useQueries({
-    queries: ids.map((one) => ({ ...entryQuery(one), placeholderData: () => offered.find((entry) => entry.id === one) })),
+    queries: ids.map((one) => ({ ...entryQuery(one), placeholderData: () => found.find((entry) => entry.id === one) })),
   });
   const rows = ids.map((one, i) => {
-    const { data: entry, error } = linked[i] ?? {};
-    return {
-      id: one,
-      entry,
-      title: entry ? titleOf(entry) : error ? unread(error) : 'Loading…',
-      missing: !entry && error instanceof ApiError && error.status === 404,
-    };
+    const { data, error } = linked[i] ?? {};
+    const missing = isGone(error);
+    // A query that fails keeps the entry it read before.
+    const entry = missing ? undefined : data;
+    return { id: one, entry, title: entry ? titleOf(entry) : error ? unread(error) : 'Loading…', missing };
   });
 
   const pick = (next: string[]) => {
@@ -152,9 +155,19 @@ export function ReferenceField({
             closeOnPick={!many}
             placeholder={many || rows.length === 0 ? `Search ${plural}` : `Choose another ${singular}`}
             emptyText={
-              choices.isError ? `Could not load ${plural}.` : waiting ? 'Searching…' : term ? 'No matches.' : `No ${plural} yet.`
+              waiting ? 'Searching…' : choices.isError ? `Could not load ${plural}.` : term ? 'No matches.' : `No ${plural} yet.`
             }
-            moreText={more > 0 && !waiting ? `${more} more. Type to narrow them down.` : undefined}
+            more={
+              waiting || !choices.hasNextPage
+                ? undefined
+                : {
+                    label: choices.isFetchingNextPage ? 'Loading…' : choices.isFetchNextPageError ? 'Could not load more. Try again' : 'Load more',
+                    meta: `${(choices.data?.pages.at(-1)?.total ?? 0) - offered.length} left`,
+                    onPick: () => {
+                      if (!choices.isFetchingNextPage) void choices.fetchNextPage();
+                    },
+                  }
+            }
           />
           <p className="visually-hidden" role="status">
             {said}

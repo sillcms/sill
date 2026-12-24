@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
@@ -82,10 +82,20 @@ export const entryListQuery = (filters: EntryListFilters) =>
     queryFn: ({ signal }) => api<EntryPage>(`/entries?${entryListParams(filters)}`, { signal }),
   });
 
+// The same list read page after page, for a picker that keeps the pages it has.
+export const entryPagesQuery = (filters: Omit<EntryListFilters, 'page'>) =>
+  infiniteQueryOptions({
+    queryKey: [...entryKeys.lists(), 'pages', filters] as const,
+    queryFn: ({ signal, pageParam }) => api<EntryPage>(`/entries?${entryListParams({ ...filters, page: pageParam })}`, { signal }),
+    initialPageParam: 1,
+    getNextPageParam: (last, _pages, page) => (page * filters.perPage < last.total ? page + 1 : undefined),
+  });
+
+// The id can come from a custom field, where an older declaration may have left any text.
 export const entryQuery = (id: string) =>
   queryOptions({
     queryKey: entryKeys.detail(id),
-    queryFn: async ({ signal }) => (await api<{ data: Entry }>(`/entries/${id}`, { signal })).data,
+    queryFn: async ({ signal }) => (await api<{ data: Entry }>(`/entries/${encodeURIComponent(id)}`, { signal })).data,
   });
 
 // The translation-status endpoint carries workflow state but not titles, so

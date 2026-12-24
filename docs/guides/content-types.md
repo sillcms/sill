@@ -223,8 +223,8 @@ to the admin. An editor who had the admin open reloads the page to see it.
 - **Media fields** open a picker that lists only files of the types in `AllowedMIMETypes`, images and documents alike. A user
   without the `media:upload` permission sees whether a file is chosen and cannot change it.
 - **Reference fields** search the target type by title or slug, without the entries in the trash, and show each match with its
-  stage and language. The chosen entries are listed in their stored order. In a field that takes several, buttons on each one
-  move it up or down.
+  stage and language, 25 at a time; **Load more** at the end of the matches gets the next ones. The chosen entries are listed
+  in their stored order. In a field that takes several, buttons on each one move it up or down.
 - **A link to a deleted entry** shows as "Missing" and stays until the editor removes it. The API refuses every save of an entry
   with such a link, so the editor asks for it to be removed. An entry in the trash is still there: its title shows, with the
   stage Trash.

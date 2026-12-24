@@ -886,11 +886,6 @@ textarea.ui-inp {
   padding: 6px 8px;
 }
 
-.ui-cbx-more {
-  margin: 0;
-  border-top: 1px solid var(--line);
-}
-
 /* Tooltip */
 .ui-tip {
   max-width: 260px;

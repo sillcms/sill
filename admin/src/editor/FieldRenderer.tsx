@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Image as ImageIcon, X } from 'lucide-react';
 import { useState } from 'react';
-import { sessionQuery } from '../api';
+import { ApiError, sessionQuery } from '../api';
 import { scheduleTimeZone } from '../calendar';
 import { can } from '../capabilities';
 import type { ContentField } from '../content-model';
@@ -155,8 +155,10 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
   const mediaId = text(value);
   const mayRead = can(session, 'media:upload');
   const file = useQuery({ ...mediaDetailQuery(mediaId), enabled: mayRead && mediaId !== '' });
+  // A query that fails keeps the file it read before, a deleted one too.
+  const media = file.error instanceof ApiError && file.error.status === 404 ? undefined : file.data;
   const [picking, setPicking] = useState(false);
-  const name = file.data?.filename ?? (mayRead && file.isPending ? 'Loading…' : file.isError ? 'File not found' : 'File chosen');
+  const name = media?.filename ?? (mayRead && file.isPending ? 'Loading…' : file.isError ? 'File not found' : 'File chosen');
   const locked = disabled || !mayRead;
   const choose = () => setPicking(true);
   return (
@@ -164,10 +166,10 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
       <div className="ed-cf-box">
         {mediaId ? (
           <>
-            {!file.data ? (
+            {!media ? (
               <ImageIcon size={16} aria-hidden />
-            ) : isImage(file.data) ? (
-              <img className="ed-cover-thumb" src={file.data.url} alt="" />
+            ) : isImage(media) ? (
+              <img className="ed-cover-thumb" src={media.url} alt="" />
             ) : (
               <FileText size={16} aria-hidden />
             )}

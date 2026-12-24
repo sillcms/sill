@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -166,7 +166,13 @@ function EntriesPage() {
   // A view in the address supplies the filters until the person changes one. A
   // sort by a field the type does not sort by, as in an old address, is dropped.
   const customSort = sortedField(saved.sort);
-  const filters = customSort !== undefined && !fields.some((f) => f.key === customSort && f.sortable) ? { ...saved, sort: undefined } : saved;
+  const noSuchSort = customSort !== undefined && !fields.some((f) => f.key === customSort && f.sortable);
+  const filters = noSuchSort ? { ...saved, sort: undefined } : saved;
+  // Until the model and the account are here, a sort they offer looks like one they do not.
+  const dropSort = noSuchSort && search.sort !== undefined && model.data !== undefined && session.data !== undefined;
+  useEffect(() => {
+    if (dropSort) void navigate({ search: (prev) => ({ ...prev, sort: undefined }), replace: true });
+  }, [dropSort, navigate]);
   const languages = entryLanguages(contentLanguage, filters.lang);
   const scope = columnScope(filters.type);
   const savedColumns = useQuery({ ...entryColumnsQuery(scope ?? 'all'), enabled: scope !== undefined });
@@ -225,7 +231,9 @@ function EntriesPage() {
   const waitingForColumns = model.isPending && scope === undefined;
   const list = useQuery({
     ...entryListQuery({ ...filters, page: search.page, lang: languages.list, perPage }),
-    placeholderData: keepPreviousData,
+    // The rows before stay while the next ones load, but not under another
+    // type's name and columns, and "none found" is no answer to the next question.
+    placeholderData: (before, query) => (before?.data.length && query?.queryKey[2].type === filters.type ? before : undefined),
     enabled: languages.list !== undefined && !waitingForView && !waitingForSort,
   });
   const page = waitingForSort || waitingForColumns ? undefined : list.data;
@@ -665,7 +673,7 @@ function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disa
 function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (person: Person) => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const people = useQuery({ ...peopleQuery(q.trim()), enabled: open, placeholderData: keepPreviousData });
+  const people = useQuery({ ...peopleQuery(q.trim()), enabled: open });
   const options = people.data ?? [];
 
   return (

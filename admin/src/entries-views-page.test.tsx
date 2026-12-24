@@ -80,6 +80,9 @@ function backend(
     createReady?: Promise<void>;
     firstColumnWrite?: Promise<void>;
     links?: EntryPage['links'];
+    sessionReady?: Promise<void>;
+    // Answers a list of this type once the promise ends.
+    listReady?: { type: string; ready: Promise<void> };
   } = {},
 ) {
   const state = {
@@ -103,6 +106,7 @@ function backend(
     async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost');
       const path = url.pathname.replace('/api/v1/admin', '');
+      if (path === '/session') await over.sessionReady;
       if (path === '/session') return json({ data: { ...profile('administrator'), ...(over.capabilities && { capabilities: over.capabilities }) } });
       if (path === '/content-model') {
         await over.modelReady;
@@ -116,6 +120,7 @@ function backend(
       }
       if (path === '/entries') {
         state.lists.push(url.searchParams);
+        if (over.listReady && url.searchParams.get('type') === over.listReady.type) await over.listReady.ready;
         return json({
           data: over.rows ?? [],
           total: over.rows?.length ?? 0,
@@ -517,7 +522,47 @@ test('a sort the content model does not offer is dropped from the address, not s
   const page = await mount('/entries?type=event&sort=fields.venue');
   await settle(() => page.host.querySelector('.el-state') !== null);
   expect(server.lists.map((l) => l.get('sort'))).toEqual([null]);
+  await settle(() => !page.router.state.location.href.includes('sort='));
+  expect(page.router.state.location.search).toEqual({ page: 1, type: 'event' });
   await page.unmount();
+});
+
+test('a sort stays in the address until the model and the account both say the type has none', async () => {
+  const down = Promise.reject(new Error('down'));
+  down.catch(() => {});
+  backend({ modelReady: down });
+  const broken = await mount('/entries?type=event&sort=fields.starts_on');
+  await settle(() => broken.host.querySelector('.el-state') !== null);
+  expect(broken.router.state.location.search).toMatchObject({ sort: 'fields.starts_on' });
+  await broken.unmount();
+
+  const [sessionReady, signIn] = gate();
+  const note = field('budget_note', 'text', { admin_only: true, sortable: true });
+  const server = backend({ sessionReady, model: { ...EVENT_MODEL, types: [{ ...EVENT_TYPE, fields: [note] }] } });
+  const slow = await mount('/entries?type=event&sort=fields.budget_note');
+  await settle(() => slow.host.querySelector('.el-state') !== null);
+  expect(slow.router.state.location.search).toMatchObject({ sort: 'fields.budget_note' });
+  signIn();
+  await settle(() => lastList(server)?.get('sort') === 'fields.budget_note');
+  expect(slow.router.state.location.search).toMatchObject({ sort: 'fields.budget_note' });
+  await slow.unmount();
+});
+
+test('the list of another type does not start as the list before it', async () => {
+  for (const rows of [[talk], []]) {
+    const [ready, sendList] = gate();
+    backend({ rows, listReady: { type: 'person', ready } });
+    const page = await mount('/entries?type=event');
+    const skeleton = () => page.host.querySelector('.el-skel') !== null;
+    await settle(() => page.host.querySelector('.el-ph p')?.textContent === `${rows.length} event${rows.length === 1 ? '' : 's'}`);
+    await act(async () => page.router.navigate({ to: '/entries', search: { type: 'person' } }));
+    await settle(() => page.host.querySelector('h1')?.textContent === 'People');
+    expect([skeleton(), page.host.querySelector('.el-title'), page.host.querySelector('.el-state')]).toEqual([true, null, null]);
+    expect(page.host.querySelector('.el-ph p')?.textContent?.trim()).toBe('');
+    sendList();
+    await settle(() => !skeleton());
+    await page.unmount();
+  }
 });
 
 test('a reference column shows titles, and a deleted one as missing', async () => {
@@ -559,6 +604,7 @@ test('an admin-only field is no column or sort for someone who may not read entr
   await settle(() => page.host.querySelector('.el-state') !== null);
   expect(headers(page.host)).toEqual(['Name']);
   expect(server.lists.map((l) => l.get('sort'))).toEqual([null]);
+  await settle(() => !('sort' in page.router.state.location.search));
   await page.unmount();
 });
 
