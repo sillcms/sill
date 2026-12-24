@@ -94,7 +94,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
-- A list page past the last one, and a sitemap for a language the site doesn't have, answer `404` without reading the whole site first.
+- A list page past the last one, and a sitemap for a language the site doesn't have, answer `404` without reading the whole list or site first.
 - When a language's URL prefix changes, the later pages of its lists redirect too, also when they show entries of the default language.
 - The admin's media field shows "File not found" for a deleted file after a server error, instead of the file.
 - In **Visual**, the text and images inside a column or an FAQ answer show in the fields panel again.
