@@ -17,7 +17,6 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
-	"gocms/api/internal/db"
 	"gocms/api/internal/importer"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
@@ -188,11 +187,7 @@ func TestWordPressScanCommandEndToEnd(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	pool, err := db.Open(ctx, pgURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testdb.Open(t)
 	var lastJob int64
 	if err := pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM river_job`).Scan(&lastJob); err != nil {
 		t.Fatal(err)
@@ -246,8 +241,17 @@ func TestWordPressScanCommandEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out+stderr.String(), source.Addr) {
-		t.Error("output leaks the database address")
+	secrets := []struct {
+		name  string
+		value string
+	}{
+		{"database address", source.Addr},
+		{"database password", source.Passwd},
+	}
+	for _, secret := range secrets {
+		if secret.value != "" && strings.Contains(out+stderr.String(), secret.value) {
+			t.Errorf("output leaks the %s", secret.name)
+		}
 	}
 	files := 0
 	if err := filepath.WalkDir(exportDir, func(path string, d fs.DirEntry, err error) error {
@@ -256,8 +260,10 @@ func TestWordPressScanCommandEndToEnd(t *testing.T) {
 		}
 		files++
 		data, err := os.ReadFile(path)
-		if bytes.Contains(data, []byte(source.Addr)) {
-			t.Error("the artifact holds the database address")
+		for _, secret := range secrets {
+			if secret.value != "" && bytes.Contains(data, []byte(secret.value)) {
+				t.Errorf("the artifact holds the %s", secret.name)
+			}
 		}
 		return err
 	}); err != nil {
