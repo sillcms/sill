@@ -47,6 +47,11 @@ const (
 )
 const imageCacheControl = "public, max-age=31536000"
 
+// unlistedImageCacheControl is imageCacheControl for a CDN that purges by URL.
+// The image endpoint accepts any version, and a purge lists only those a file
+// had, so a copy the CDN stored under another one has to expire there.
+const unlistedImageCacheControl = imageCacheControl + ", s-maxage=3600, stale-if-error=86400"
+
 const noindexRobotsTxt = "User-agent: *\nDisallow: /\n"
 
 // mediaCacheControl makes browsers and CDNs revalidate an original, because a
@@ -136,6 +141,9 @@ type Config struct {
 	// CDNTagHeader, when set, repeats a cached page's tags in this response
 	// header so a CDN in front can purge them by tag.
 	CDNTagHeader string
+	// CDNPurgesByURL says that the CDN in front is purged by address, so it must
+	// not keep a copy at an address the purge cannot list.
+	CDNPurgesByURL bool
 	// PurgeGate is the purge listener's in-memory barrier for a shared cache.
 	// It must be the gate belonging to Cache; nil leaves the memory driver path unchanged.
 	PurgeGate *PurgeGate
@@ -170,6 +178,7 @@ type frontDoor struct {
 	entryControl     string // cacheControl for entries and their markdown mirrors
 	cdnTagHeader     string
 	cdnTagSep        string
+	cdnPurgesByURL   bool
 	now              func() time.Time
 	media            storage.Driver
 	imagePublicBase  string
@@ -284,7 +293,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL, pageStaleIfError),
 		entryControl: cacheControlValue(cacheTTL, entryStaleIfError),
-		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
+		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader), cdnPurgesByURL: cfg.CDNPurgesByURL,
 		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
 		imageRenders: make(chan struct{}, imageRenderConcurrency), static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
@@ -795,12 +804,16 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
 	}
+	cacheControl := imageCacheControl
+	if d.cdnPurgesByURL && c.Request().URI().QueryArgs().Has("v") {
+		cacheControl = unlistedImageCacheControl
+	}
 	// The renderer receives the same canonical query the cache is keyed by.
 	c.Request().URI().SetQueryString(query)
 	key := c.Path() + "?" + query
 	if entry, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok && fresh(entry, d.now()) {
 		logging.SetCacheStatus(c, "hit")
-		return d.writeImageEntry(c, entry, method == http.MethodHead)
+		return d.writeImageEntry(c, entry, cacheControl, method == http.MethodHead)
 	}
 	if decision := d.imageLimiter.allow(ClientKey(c, d.trustedProxies)); !decision.allowed {
 		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(max(int(math.Ceil(decision.retryAfter.Seconds())), 1)))
@@ -845,7 +858,7 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 			entry.Tags = append(entry.Tags, tag)
 		}
 		d.store(c, key, entry)
-		return d.writeImageEntry(c, entry, method == http.MethodHead)
+		return d.writeImageEntry(c, entry, cacheControl, method == http.MethodHead)
 	}
 	if tag := mediaTag(c.Query("href")); tag != "" {
 		d.setCDNTags(c, []string{tag})
@@ -1084,9 +1097,9 @@ func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	return c.Status(fiber.StatusOK).Send(entry.Body)
 }
 
-func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
+func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, cacheControl string, head bool) error {
 	copyHeaders(c, entry.Header)
-	c.Set(fiber.HeaderCacheControl, imageCacheControl)
+	c.Set(fiber.HeaderCacheControl, cacheControl)
 	d.setCDNTags(c, entry.Tags)
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
