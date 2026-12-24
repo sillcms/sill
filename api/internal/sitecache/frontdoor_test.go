@@ -641,11 +641,12 @@ func TestCDNPurgedByAddressKeepsAVersionedImageForAnHour(t *testing.T) {
 		{"an added separator", exact + "&", true},
 	}
 	for _, byURL := range []bool{true, false} {
-		app, err := NewApp(Config{Origin: origin.URL, SiteURL: "https://site.test", Cache: NewMemoryStore(1 << 20), Timeout: time.Second, CDNPurgesByURL: byURL})
-		if err != nil {
-			t.Fatal(err)
-		}
 		for _, tc := range cases {
+			// The spellings share a cache entry, so each one needs an empty cache.
+			app, err := NewApp(Config{Origin: origin.URL, SiteURL: "https://site.test", Cache: NewMemoryStore(1 << 20), Timeout: time.Second, CDNPurgesByURL: byURL})
+			if err != nil {
+				t.Fatal(err)
+			}
 			short := byURL && tc.shortByURL
 			// The second request is answered from the front door's cache.
 			for _, from := range []string{"renderer", "cache"} {

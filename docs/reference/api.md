@@ -566,8 +566,8 @@ every value; an autosave makes no revision.
 more items follow, a page carries `next_cursor` and `remaining`, the number that follow it. Send `next_cursor` back as `cursor`, with the
 same filters and without `offset`, for the next page. Creation times never change, so a client that reads page after page
 gets each item that matches the filters all along once, also when others are edited, added or deleted meanwhile; with
-`offset`, such a change moves the later items by one place. Items added meanwhile are newer than the first page and are not in
-the later ones. `cursor` with another order or with an `offset` is a `422`.
+`offset`, such a change moves the later items by one place. New items are newer than the first page and are not in the later ones;
+an import that brings older dates along can add items to them. `cursor` with another order or with an `offset` is a `422`.
 
 ### Custom fields in the entry list
 
