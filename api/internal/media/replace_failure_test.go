@@ -2,9 +2,11 @@ package media
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,7 +20,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
@@ -135,14 +140,37 @@ func purged(t *testing.T, pool *pgxpool.Pool, item Item) bool {
 	return count == len(tags)
 }
 
+func (f replaceFixture) cleanupWorker(driver storage.Driver) *CleanupWorker {
+	return NewCleanupWorker(f.pool, driver, f.notify, f.store.jobs)
+}
+
+// keep stores bytes that are not the row's under item's key and the row's file
+// where a replace keeps it, as a replace that stopped halfway does.
+func (f replaceFixture) keep(t *testing.T, item Item) string {
+	t.Helper()
+	kept := keptKey(PurgeDeletedArgs{ID: item.ID, Key: item.StorageKey, Version: fileVersion(item.SHA256)}, uuid.New())
+	if err := f.store.copyObject(t.Context(), item.StorageKey, kept, item.MIME); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.driver.Put(t.Context(), item.StorageKey, strings.NewReader("the new file"), -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	return kept
+}
+
 // expectSettled runs the cleanup job, once more after an error as River does,
 // and checks that only the file with the sha256 want is left, or none.
 func expectSettled(t *testing.T, f replaceFixture, item Item, want string) {
 	t.Helper()
-	worker := NewCleanupWorker(f.pool, f.driver, f.notify)
+	worker := f.cleanupWorker(f.driver)
 	if worker.Work(t.Context(), nil) != nil {
 		if err := worker.Work(t.Context(), nil); err != nil {
 			t.Errorf("the cleanup job: %v", err)
+		}
+	}
+	if want == "" {
+		if err := workPurgeJobs(t, f.pool, NewPurgeWorker(f.pool, f.driver, f.notify)); err != nil {
+			t.Fatal(err)
 		}
 	}
 	files := storedFiles(t, f.root)
@@ -184,14 +212,13 @@ func TestAReplaceThatFailsLateLeavesTheRowAndTheFileInStep(t *testing.T) {
 		flaky    func(*flakyDriver)
 		refuse   string
 		replaced bool // the new file is expected, not the old one
-		putBack  bool // the old file is written again
 	}{
 		{name: "the answer to the write is lost", flaky: func(d *flakyDriver) { d.after = true }, replaced: true},
 		{name: "the write fails", flaky: func(d *flakyDriver) { d.before = true }},
 		{name: "the write fails and so does every later one", flaky: func(d *flakyDriver) { d.before, d.failEveryWrite = true, true }},
-		{name: "the update is refused", flaky: func(*flakyDriver) {}, refuse: updateRefused, putBack: true},
-		{name: "the commit is refused", flaky: func(*flakyDriver) {}, refuse: commitRefused, putBack: true},
-		{name: "the answer is lost and the update is refused", flaky: func(d *flakyDriver) { d.after = true }, refuse: updateRefused, putBack: true},
+		{name: "the update is refused", flaky: func(*flakyDriver) {}, refuse: updateRefused},
+		{name: "the commit is refused", flaky: func(*flakyDriver) {}, refuse: commitRefused},
+		{name: "the answer is lost and the update is refused", flaky: func(d *flakyDriver) { d.after = true }, refuse: updateRefused},
 	} {
 		for _, bucket := range []bool{false, true} {
 			name := tc.name + ", local"
@@ -223,17 +250,12 @@ func TestAReplaceThatFailsLateLeavesTheRowAndTheFileInStep(t *testing.T) {
 				if files := storedFiles(t, f.root); !slices.Equal(files, []string{item.StorageKey}) {
 					t.Errorf("stored files = %v, want only %s", files, item.StorageKey)
 				}
-				calls := f.notify.Calls()
-				if tc.replaced || tc.putBack {
-					want := fileTags(item.ID, item.StorageKey, item.SHA256[:8])
-					if len(calls) == 0 || !slices.Equal(calls[len(calls)-1], want) {
-						t.Errorf("purges = %v, want the last to be %v", calls, want)
-					}
-					if !purged(t, f.pool, item) {
-						t.Error("no purge of the file is committed")
-					}
-				} else if len(calls) != 0 {
-					t.Errorf("purges = %v for a file that never changed", calls)
+				calls, want := f.notify.Calls(), fileTags(item.ID, item.StorageKey, item.SHA256[:8])
+				if len(calls) == 0 || !slices.Equal(calls[len(calls)-1], want) {
+					t.Errorf("purges = %v, want the last to be %v", calls, want)
+				}
+				if !purged(t, f.pool, item) {
+					t.Error("no purge of the file is committed")
 				}
 			})
 		}
@@ -296,7 +318,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 	}
 
 	t.Run("the row cannot be read", func(t *testing.T) {
-		setStorageWorkLimit(t, 10*time.Second, 500*time.Millisecond)
+		setStorageWorkLimit(t, 3*time.Second, 500*time.Millisecond)
 		f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
 		refuseWrites(t, f.pool, "media", false)
 		// Another session waits for the row and has it once the replace fails.
@@ -329,7 +351,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 // time while the second one holds the row, so the second one keeps the bytes
 // that the first one left behind, and putting those back would settle nothing.
 func TestOverlappingReplacesThatFailBringTheOldFileBack(t *testing.T) {
-	setStorageWorkLimit(t, 30*time.Second, 500*time.Millisecond)
+	setStorageWorkLimit(t, 3*time.Second, 500*time.Millisecond)
 	f, first, item := flakyFixture(t, false, func(*flakyDriver) {})
 	refuseWrites(t, f.pool, "media", false)
 	firstFile, secondFile := pngOf(t, 12, 6, 200), pngOf(t, 16, 6, 90)
@@ -340,6 +362,7 @@ func TestOverlappingReplacesThatFailBringTheOldFileBack(t *testing.T) {
 	firstDone, secondDone := make(chan struct{}), make(chan error, 1)
 	first.onWrite = func() {
 		startSecond.Do(func() {
+			storageWorkLimit, storageCleanupLimit = 30*time.Second, 30*time.Second // for the second one
 			go func() {
 				_, err := secondStore.replaceNow(context.Background(), item.ID, bytes.NewReader(secondFile), 10<<20, f.owner)
 				secondDone <- err
@@ -348,10 +371,7 @@ func TestOverlappingReplacesThatFailBringTheOldFileBack(t *testing.T) {
 		})
 	}
 	second.onWrite = func() {
-		awaitFirst.Do(func() {
-			<-firstDone
-			storageCleanupLimit = 30 * time.Second // the second one's recovery has time
-		})
+		awaitFirst.Do(func() { <-firstDone })
 	}
 	_, firstErr := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(firstFile), 10<<20, f.owner)
 	close(firstDone)
@@ -456,6 +476,13 @@ func TestTheCleanupJobSettlesAReplaceThatStoppedHalfway(t *testing.T) {
 				if err := workPurgeJobs(t, f.pool, NewPurgeWorker(f.pool, f.driver, f.notify)); err != nil {
 					t.Fatal(err)
 				}
+				if _, err := f.pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now()`); err != nil {
+					t.Fatal(err)
+				}
+				// The stopped server's write can still arrive in the storage.
+				if err := f.driver.Put(t.Context(), item.StorageKey, bytes.NewReader(stoppedFile), -1, ""); err != nil {
+					t.Fatal(err)
+				}
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -474,6 +501,7 @@ func TestTheCleanupJobSettlesAReplaceThatStoppedHalfway(t *testing.T) {
 func TestTheCleanupJobLeavesAReplaceItCannotSettle(t *testing.T) {
 	f := newReplaceFixture(t, nil)
 	damaged, other := f.upload(t, "a.png", pngOf(t, 8, 6, 10)), f.upload(t, "b.png", pngOf(t, 8, 6, 30))
+	otherKept := f.keep(t, other)
 	if err := f.driver.Put(t.Context(), damaged.StorageKey, strings.NewReader("damaged"), -1, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -485,12 +513,7 @@ func TestTheCleanupJobLeavesAReplaceItCannotSettle(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(kept)), old, old); err != nil {
 		t.Fatal(err)
 	}
-	otherKept := keptKey(other.ID, uuid.New(), ".png")
-	if err := f.store.copyObject(t.Context(), other.StorageKey, otherKept, other.MIME); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := NewCleanupWorker(f.pool, f.driver, f.notify).Work(t.Context(), nil); err == nil || !strings.Contains(err.Error(), kept) {
+	if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err == nil || !strings.Contains(err.Error(), kept) {
 		t.Errorf("the cleanup job = %v, want an error that names %s", err, kept)
 	}
 	files := storedFiles(t, f.root)
@@ -516,7 +539,8 @@ func TestReplaceBringsBackAMissingFile(t *testing.T) {
 }
 
 // A delete that got the row between the failed replace and its repair has the
-// file: nothing is put back, and nothing of the replace stays.
+// file: nothing is put back, and nothing of the replace stays, also when the
+// storage finishes the replace's write after the delete's job.
 func TestAFailedReplaceDoesNotPutBackADeletedFile(t *testing.T) {
 	f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
 	refuseWrites(t, f.pool, "media", false)
@@ -538,11 +562,265 @@ func TestAFailedReplaceDoesNotPutBackADeletedFile(t *testing.T) {
 	if flaky.writes != 1 {
 		t.Errorf("%d writes to the file's key, want only the replace's own", flaky.writes)
 	}
-	if err := workPurgeJobs(t, f.pool, NewPurgeWorker(f.pool, f.driver, f.notify)); err != nil {
-		t.Fatal(err)
+	purge := NewPurgeWorker(f.pool, f.driver, f.notify)
+	for i, args := range testdb.QueuedArgs[PurgeDeletedArgs](t, f.pool, PurgeDeletedArgs{}.Kind()) {
+		if err := purge.Work(t.Context(), &river.Job[PurgeDeletedArgs]{Args: args}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := f.driver.Put(t.Context(), item.StorageKey, strings.NewReader("the new file"), -1, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if files := storedFiles(t, f.root); len(files) != 0 {
 		t.Errorf("stored files = %v, want none", files)
+	}
+}
+
+// An import can bring a deleted file back under its id and another key.
+func TestTheCleanupJobRemovesWhatIsLeftAtAKeyNoRowNames(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+	f.keep(t, item)
+	newKey := attemptKey(item.ID, uuid.New(), time.Now(), ".png")
+	if err := f.driver.Put(t.Context(), newKey, bytes.NewReader(pngOf(t, 8, 6, 10)), -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE media SET storage_key = $2 WHERE id = $1`, item.ID, newKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := workPurgeJobs(t, f.pool, NewPurgeWorker(f.pool, f.driver, f.notify)); err != nil {
+		t.Fatal(err)
+	}
+	if files := storedFiles(t, f.root); !slices.Equal(files, []string{newKey}) {
+		t.Errorf("stored files = %v, want only %s", files, newKey)
+	}
+}
+
+// The cleanup job waits for the replace, puts the old file back before the
+// replace's own recovery has the row, and then its purge cannot be committed.
+func TestARecoveryPurgesWhatAnotherOnePutBack(t *testing.T) {
+	f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
+	refuseWrites(t, f.pool, "media", false)
+	noPurge := deploy.NotifierFunc(func(context.Context, pgx.Tx, []string) error {
+		return errors.New("the purge is refused")
+	})
+	cleaned := make(chan error, 1)
+	var once sync.Once
+	flaky.onWrite = func() {
+		once.Do(func() {
+			go func() {
+				cleaned <- NewCleanupWorker(f.pool, f.driver, noPurge, f.store.jobs).Work(context.Background(), nil)
+			}()
+			waitForLockWait(t, f.pool, &gatedDriver{})
+		})
+	}
+	_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
+	if _, unsettled := errors.AsType[*UnsettledReplaceError](err); err == nil || unsettled {
+		t.Errorf("Replace = %v, want the database's refusal", err)
+	}
+	if err := <-cleaned; err == nil || !strings.Contains(err.Error(), "the purge is refused") {
+		t.Fatalf("the cleanup job = %v, want its purge refused after it put the file back", err)
+	}
+	if flaky.writes != 1 {
+		t.Fatalf("the replace wrote the file %d times, so the cleanup job did not put it back first", flaky.writes)
+	}
+	if !purged(t, f.pool, item) {
+		t.Error("no purge of the file is committed")
+	}
+	if files := storedFiles(t, f.root); !slices.Equal(files, []string{item.StorageKey}) {
+		t.Errorf("stored files = %v, want only %s", files, item.StorageKey)
+	}
+}
+
+func TestTheCleanupJobReachesReplacesPastTheFirstPage(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	damaged, other := f.upload(t, "a.png", pngOf(t, 8, 6, 10)), f.upload(t, "b.png", pngOf(t, 8, 6, 30))
+	if err := f.driver.Put(t.Context(), damaged.StorageKey, strings.NewReader("damaged"), -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	for range sweepPageSize {
+		f.keep(t, damaged)
+	}
+	otherKept := f.keep(t, other)
+	if objects, err := f.driver.(storage.Lister).List(t.Context(), replaceKeyPrefix, "", sweepPageSize); err != nil || objects[len(objects)-1].Key >= otherKept {
+		t.Fatalf("%s is on the first page, so the test shows nothing; List error %v", otherKept, err)
+	}
+	if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err == nil {
+		t.Error("the cleanup job reported no error for the damaged file")
+	}
+	if sum := storedSum(t, f.driver, other.StorageKey); sum != other.SHA256 {
+		t.Errorf("stored bytes hash %.8s, want the old file %.8s back", sum, other.SHA256)
+	}
+}
+
+// slowDriver takes wait to open a file, or gives up with the caller.
+type slowDriver struct {
+	storage.Driver
+	storage.Lister
+	wait map[string]time.Duration
+}
+
+func (d slowDriver) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	select {
+	case <-time.After(d.wait[key]):
+		return d.Driver.Open(ctx, key)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestTheCleanupJobGivesEveryReplaceItsTurn(t *testing.T) {
+	setStorageWorkLimit(t, 2*time.Second, time.Second)
+	riverDefault := 2 * storageCleanupLimit // it is one minute, twice the real limit too
+	f := newReplaceFixture(t, nil)
+	slow := slowDriver{Driver: f.driver, Lister: f.driver.(storage.Lister), wait: map[string]time.Duration{}}
+	const stalled = 3
+	for range stalled {
+		item := f.upload(t, "stalled.png", pngOf(t, 8, 6, 10))
+		f.keep(t, item)
+		slow.wait[item.StorageKey] = time.Hour
+	}
+	healthy := f.upload(t, "healthy.png", pngOf(t, 8, 6, 30))
+	f.keep(t, healthy)
+	const orphan = "pending/2026/12/orphan.png"
+	if err := f.driver.Put(t.Context(), orphan, strings.NewReader("orphan"), -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * signedUploadTTL)
+	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(orphan)), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	worker := f.cleanupWorker(slow)
+	for run := range stalled + 1 {
+		ctx, cancel := context.WithTimeout(t.Context(), cmp.Or(worker.Timeout(nil), riverDefault))
+		if err := worker.Work(ctx, nil); err == nil {
+			t.Error("the cleanup job reported no error for the files whose storage does not answer")
+		}
+		cancel()
+		if run == 0 && slices.Contains(storedFiles(t, f.root), orphan) {
+			t.Error("the first run did not sweep pending/")
+		}
+	}
+	if sum := storedSum(t, f.driver, healthy.StorageKey); sum != healthy.SHA256 {
+		t.Errorf("stored bytes hash %.8s after %d runs, want the old file %.8s back", sum, stalled+1, healthy.SHA256)
+	}
+}
+
+func TestAFailedReplaceIsSettledOnSlowStorage(t *testing.T) {
+	setStorageWorkLimit(t, 20*time.Second, 500*time.Millisecond)
+	for _, stopped := range []bool{false, true} {
+		name := "by the request"
+		if stopped {
+			name = "by the cleanup job"
+		}
+		t.Run(name, func(t *testing.T) {
+			wait := map[string]time.Duration{}
+			f := newReplaceFixture(t, func(inner storage.Driver) storage.Driver {
+				return slowDriver{Driver: inner, Lister: inner.(storage.Lister), wait: wait}
+			})
+			item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+			wait[item.StorageKey] = time.Second
+			if stopped {
+				f.keep(t, item)
+				if err := f.cleanupWorker(f.store.driver).Work(t.Context(), nil); err != nil {
+					t.Errorf("the cleanup job: %v", err)
+				}
+			} else {
+				refuseWrites(t, f.pool, "media", false)
+				_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
+				if _, unsettled := errors.AsType[*UnsettledReplaceError](err); err == nil || unsettled {
+					t.Errorf("Replace = %v, want the database's refusal", err)
+				}
+			}
+			if sum := storedSum(t, f.driver, item.StorageKey); sum != item.SHA256 {
+				t.Errorf("stored bytes hash %.8s, want the old file %.8s back", sum, item.SHA256)
+			}
+		})
+	}
+}
+
+// openGate holds every Open of key until release is closed.
+type openGate struct {
+	storage.Driver
+	storage.Lister
+	key              string
+	entered, release chan struct{}
+}
+
+func (d openGate) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if key == d.key {
+		select {
+		case d.entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-d.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return d.Driver.Open(ctx, key)
+}
+
+func TestTheCleanupJobHoldsUpNeitherPublishesNorSaves(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+	f.keep(t, item)
+	gate := openGate{Driver: f.driver, Lister: f.driver.(storage.Lister), key: item.StorageKey, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, f.cleanupWorker(gate))
+	published := make(chan struct{}, 1)
+	river.AddWorker(workers, river.WorkFunc(func(context.Context, *river.Job[deploy.StaticDeployArgs]) error {
+		published <- struct{}{}
+		return nil
+	}))
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(f.pool), &river.Config{
+		Queues:  map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}, PurgeQueue: {MaxWorkers: 2}},
+		Workers: workers, Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jobs.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := jobs.Stop(ctx); err != nil {
+			t.Errorf("stop river: %v", err)
+		}
+	})
+	t.Cleanup(func() { close(gate.release) })
+	insert := func(args river.JobArgs) {
+		t.Helper()
+		if _, err := jobs.Insert(t.Context(), args, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func(done <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s after 10s", what)
+		}
+	}
+	insert(CleanupPendingArgs{})
+	wait(gate.entered, "the cleanup job has not read the file")
+	insert(deploy.StaticDeployArgs{})
+	wait(published, "a publish still waits for the cleanup job")
+	// The lock that a new reference to the file takes, as from an entry's cover.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := f.pool.Exec(ctx, `SELECT 1 FROM media WHERE id = $1 FOR KEY SHARE`, item.ID); err != nil {
+		t.Errorf("saving an entry that uses the file waits for the cleanup job: %v", err)
 	}
 }
 

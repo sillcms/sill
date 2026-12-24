@@ -43,8 +43,10 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 	if int64(len(data)) > max {
 		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
-	requestCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, storageWorkLimit)
+	// A recovery that starts early can use what the work left of its time.
+	settleCtx, cancelSettle := context.WithTimeout(ctx, storageWorkLimit+storageCleanupLimit)
+	defer cancelSettle()
+	ctx, cancel := context.WithTimeout(settleCtx, storageWorkLimit)
 	defer cancel()
 	// Checked here, a refused request neither uploads nor holds a lock that a
 	// save waits for. The locked row is checked again below.
@@ -75,7 +77,8 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 		return s.driver.Put(ctx, key, bytes.NewReader(upload.Data), upload.Size, upload.MIME)
 	}
 	attempt := uuid.New()
-	kept := keptKey(id, attempt, allowed[mime])
+	old := PurgeDeletedArgs{ID: id, Key: was.key, Version: fileVersion(was.sha256)}
+	kept := keptKey(old, attempt)
 	store := put
 	uploaded := ""
 	if copier, ok := s.driver.(storage.Copier); ok {
@@ -96,13 +99,11 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 			}
 		}
 	}
-	cleanupCtx, cancelCleanup := context.WithTimeout(requestCtx, storageCleanupLimit)
-	defer cancelCleanup()
 	if uploaded != "" {
-		defer func() { _ = s.driver.Delete(cleanupCtx, uploaded) }() // the cleanup job deletes one that stays
+		defer s.discard(settleCtx, uploaded)
 	}
 	if err != nil && written {
-		now, settleErr := s.settleReplace(cleanupCtx, id, kept, user, false)
+		now, settleErr := s.settleReplace(settleCtx, old, kept, user)
 		if settleErr != nil {
 			return Item{}, &UnsettledReplaceError{Kept: kept, Err: errors.Join(err, settleErr)}
 		}
@@ -111,7 +112,7 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 		}
 		return Item{}, err
 	}
-	_ = s.driver.Delete(cleanupCtx, kept) // the cleanup job settles one that stays
+	s.discard(settleCtx, kept)
 	if err != nil {
 		return Item{}, err
 	}
@@ -123,20 +124,23 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 // pendingKeyPrefix so that it is never served.
 const replaceKeyPrefix = pendingKeyPrefix + "replace/"
 
-// keptKey names the old file that a replace of id keeps.
-func keptKey(id, attempt uuid.UUID, ext string) string {
-	return replaceKeyPrefix + id.String() + "." + attempt.String() + ext
+// keptKey names the copy of the old file that a replace keeps. The name tells the
+// cleanup job which file it was, also when its row is gone. It is one path segment,
+// because local storage would keep the directories of a longer one; a key that
+// madeKey accepts has no underscore.
+func keptKey(old PurgeDeletedArgs, attempt uuid.UUID) string {
+	return replaceKeyPrefix + old.ID.String() + "." + attempt.String() + "." + old.Version + "." + strings.ReplaceAll(old.Key, "/", "_")
 }
 
-// keptFor returns the id in a key that keptKey made, and false for another key.
-func keptFor(key string) (uuid.UUID, bool) {
-	name, ok := strings.CutPrefix(key, replaceKeyPrefix)
-	if !ok {
-		return uuid.Nil, false
+// keptFor returns the file in a key that keptKey made, and false for another key.
+func keptFor(kept string) (PurgeDeletedArgs, bool) {
+	name, ok := strings.CutPrefix(kept, replaceKeyPrefix)
+	parts := strings.SplitN(name, ".", 4)
+	if !ok || len(parts) != 4 {
+		return PurgeDeletedArgs{}, false
 	}
-	name, _, _ = strings.Cut(name, ".")
-	id, err := uuid.Parse(name)
-	return id, err == nil
+	id, err := uuid.Parse(parts[0])
+	return PurgeDeletedArgs{ID: id, Key: strings.ReplaceAll(parts[3], "_", "/"), Version: parts[2]}, err == nil
 }
 
 // UnsettledReplaceError reports a failed replace after which the file's address
@@ -236,28 +240,32 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 	})
 }
 
-// settleReplace brings file id and its row in step after a replace that failed
-// or stopped halfway, and then deletes the old file it kept. That file is the
-// record that something is left to do, so it goes only when the bytes match the
+// settleReplace brings the file old and its row in step after a replace that
+// failed or stopped halfway, and then deletes the old file it kept. That file is
+// the record that something is left to do, so it goes only when the bytes match the
 // row and the purge of what visitors fetched meanwhile is committed. Until then
-// the cleanup job calls this again.
+// the cleanup job calls this again. The purge is due also when the bytes match
+// already: another call can have put the file back and failed to commit.
 //
-// repurge asks for that purge when nothing had to be put back too: an earlier
-// call can have put the file back and failed to commit. The item is the row's,
-// or the zero value when the file was deleted.
-func (s *Store) settleReplace(ctx context.Context, id uuid.UUID, kept string, user *auth.User, repurge bool) (Item, error) {
+// The item is the row's, or the zero value when no row names the file any more.
+func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept string, user *auth.User) (Item, error) {
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
 			return Item{}, err
 		}
 		var item Item
-		// The lock waits for the replace's transaction, which can still be committing.
+		// The lock waits for the replace's transaction, which can still be
+		// committing. It lets an entry that uses the file be saved meanwhile.
 		err := scan(tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,focal_x,focal_y
-			FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id), &item)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Item{}, nil // the delete's own job removes the file
+			FROM media WHERE id=$1 AND status='live' FOR NO KEY UPDATE`, old.ID), &item)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Item{}, err
 		}
-		if err != nil {
+		if item.StorageKey != old.Key {
+			// The file was deleted, and an import can have brought it back under
+			// another key. A write that ends late can store the file again after the
+			// delete's job removed it, so that job runs once more.
+			_, err := s.jobs.InsertTx(ctx, tx, old, nil)
 			return Item{}, err
 		}
 		change := deploy.Change{Kind: deploy.KindRepurge}
@@ -273,16 +281,22 @@ func (s *Store) settleReplace(ctx context.Context, id uuid.UUID, kept string, us
 				}
 			}
 			change = mediaChange(ctx, user, "Put back file '"+item.Filename+"' after a failed replace")
-		} else if !repurge {
-			return item, nil
 		}
-		return item, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, item.StorageKey, item.SHA256[:min(8, len(item.SHA256))]), change)
+		return item, s.notify.PublicContentChangedTx(ctx, tx, fileTags(item.ID, item.StorageKey, fileVersion(item.SHA256)), change)
 	})
 	if err != nil {
 		return Item{}, err
 	}
-	_ = s.driver.Delete(ctx, kept) // the cleanup job settles one that stays
+	s.discard(ctx, kept)
 	return item, nil
+}
+
+// discard deletes a temporary file under pendingKeyPrefix. It does not wait long
+// for the storage, because the cleanup job deletes one that stays.
+func (s *Store) discard(ctx context.Context, key string) {
+	ctx, cancel := context.WithTimeout(ctx, storageCleanupLimit)
+	defer cancel()
+	_ = s.driver.Delete(ctx, key)
 }
 
 // copyObject copies a stored file to another key, inside the storage where the

@@ -189,7 +189,7 @@ func main() {
 	notifier := deploy.NewNotifier(jobs, settings)
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL).WithModel(contentModel)
 	river.AddWorker(workers, media.NewPurgeWorker(pool, mediaDriver, notifier))
-	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver, notifier))
+	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver, notifier, jobs))
 	mediaStore := media.NewStore(pool, mediaDriver, notifier, jobs)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
 	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents).WithModel(contentModel)

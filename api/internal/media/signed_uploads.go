@@ -44,8 +44,9 @@ const signedUploadTTL = 15 * time.Minute
 // than the 5 minutes a restore waits for open transactions. Tests shorten it.
 var storageWorkLimit = 4 * time.Minute
 
-// storageCleanupLimit bounds what follows such a transaction. Together with
-// storageWorkLimit it stays below the same 5 minutes. Tests shorten it.
+// storageCleanupLimit bounds what follows such a transaction, except that a failed
+// replace also has the time its transaction left. Together with storageWorkLimit
+// it stays below the same 5 minutes. Tests shorten it.
 var storageCleanupLimit = 30 * time.Second
 
 // CreateSignedUpload creates a pending row and signs one direct browser upload.

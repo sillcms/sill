@@ -153,6 +153,9 @@ func fileVersionTag(version, key string) string {
 	return FileVersionTagPrefix + version + ":" + key
 }
 
+// fileVersion is the part of a file's sha256 that its image addresses carry.
+func fileVersion(sum string) string { return sum[:min(8, len(sum))] }
+
 // fileTags returns the tags a delete or replace of a file publishes.
 func fileTags(id uuid.UUID, key, version string) []string {
 	tags := []string{"media:" + id.String(), FileTagPrefix + key}
