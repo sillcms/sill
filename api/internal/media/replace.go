@@ -19,11 +19,12 @@ import (
 // Replace overwrites a live file's bytes under its own storage key, keeping
 // its id, filename, texts and folder. The new file must have the same type.
 //
-// The row stays locked from the read through the storage write to the update,
-// so a second replace or a delete of the same file waits for this one: the
-// stored bytes and the row's sha256 always come from the same request. The
+// The row stays locked from the last check through the storage write to the
+// update, so a second replace or a delete of the same file waits for this one:
+// the stored bytes and the row's sha256 always come from the same request. The
 // entries that use the file are locked meanwhile, so what can take long comes
 // before: checking the new file and, where the storage can copy, uploading it.
+// A file that changed since then is not overwritten: the replace is a conflict.
 func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int64, user *auth.User) (Item, error) {
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
@@ -37,9 +38,10 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	defer cancel()
 	// Checked here, a refused request neither uploads nor holds a lock that a
 	// save waits for. The locked row is checked again below.
+	var was storedFile
 	var mime string
 	var owner *uuid.UUID
-	err = s.pool.QueryRow(ctx, `SELECT mime,uploaded_by FROM media WHERE id=$1 AND status='live'`, id).Scan(&mime, &owner)
+	err = s.pool.QueryRow(ctx, `SELECT storage_key,sha256,mime,uploaded_by FROM media WHERE id=$1 AND status='live'`, id).Scan(&was.key, &was.sha256, &mime, &owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -50,7 +52,7 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		return Item{}, ErrForbidden
 	}
 	if storage.Sniff(data) != mime {
-		return Item{}, otherType(mime)
+		return Item{}, ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", mime), Field: "file"}
 	}
 	upload, err := PrepareUpload(bytes.NewReader(data), max)
 	if err != nil {
@@ -74,7 +76,7 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	}
 	var item Item
 	for range 5 {
-		item, err = s.replace(ctx, id, upload.UploadMetadata, store, user)
+		item, err = s.replace(ctx, id, was, upload.UploadMetadata, store, user)
 		if !errors.Is(err, errNewCover) {
 			break
 		}
@@ -85,12 +87,12 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	return item, nil
 }
 
-func otherType(original string) error {
-	return ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", original), Field: "file"}
-}
+// storedFile is the bytes that a media row stands for.
+type storedFile struct{ key, sha256 string }
 
-// replace has store write the new bytes under the file's key.
-func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata, store func(key string) error, user *auth.User) (Item, error) {
+// replace has store write the new bytes under the file's key, if the row still
+// stands for was: an import can have brought another file back under the id.
+func (s *Store) replace(ctx context.Context, id uuid.UUID, was storedFile, upload UploadMetadata, store func(key string) error, user *auth.User) (Item, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
 			return Item{}, err
@@ -101,9 +103,10 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata
 		if err != nil {
 			return Item{}, err
 		}
-		var key, oldVersion, mime string
+		var now storedFile
+		var oldVersion string
 		var owner *uuid.UUID
-		err = tx.QueryRow(ctx, `SELECT storage_key,left(sha256,8),mime,uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &oldVersion, &mime, &owner)
+		err = tx.QueryRow(ctx, `SELECT storage_key,sha256,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&now.key, &now.sha256, &oldVersion, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Item{}, ErrNotFound
 		}
@@ -113,9 +116,8 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata
 		if !canManage(user, owner) {
 			return Item{}, ErrForbidden
 		}
-		// An import can have brought the file back under its id with another type.
-		if upload.MIME != mime {
-			return Item{}, otherType(mime)
+		if now != was {
+			return Item{}, errFileChanged
 		}
 		covered, err := entryIDs(ctx, tx, coveredEntries, id)
 		if err != nil {
@@ -133,7 +135,7 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata
 		if err := checkScheduledCoverTx(ctx, tx, id, user); err != nil {
 			return Item{}, err
 		}
-		if err := store(key); err != nil {
+		if err := store(was.key); err != nil {
 			return Item{}, err
 		}
 		var m Item
@@ -143,7 +145,7 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, upload UploadMetadata
 		if err != nil {
 			return Item{}, err
 		}
-		return m, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, oldVersion),
+		return m, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, was.key, oldVersion),
 			mediaChange(ctx, user, "Replaced file '"+m.Filename+"'"))
 	})
 }

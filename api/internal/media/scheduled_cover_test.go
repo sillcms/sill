@@ -168,6 +168,8 @@ func TestReplaceWaitsForAScheduleOfItsCover(t *testing.T) {
 		select {
 		case <-gate.entered:
 			reachedPut = true
+		case err := <-replaced:
+			t.Fatalf("the replace ended before it reached storage or waited: %v", err)
 		default:
 			waitsForEntry = lockWaits(t, f.pool) >= 2
 			time.Sleep(10 * time.Millisecond)

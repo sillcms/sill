@@ -287,6 +287,17 @@ func (d *gatedDriver) Put(ctx context.Context, key string, r io.Reader, size int
 	return d.Driver.Put(ctx, key, r, size, mime)
 }
 
+// wait returns once the first Put has started, and fails at once when the
+// replace that should get there ends before it.
+func (d *gatedDriver) wait(t *testing.T, replaced <-chan error) {
+	t.Helper()
+	select {
+	case <-d.entered:
+	case err := <-replaced:
+		t.Fatalf("the replace ended before it reached storage: %v", err)
+	}
+}
+
 // newGate skips the fixture's upload: its Put brings the count to 0.
 func newGate(t *testing.T, inner storage.Driver) *gatedDriver {
 	d := &gatedDriver{Driver: inner, entered: make(chan struct{}), release: make(chan struct{})}
@@ -335,7 +346,7 @@ func TestConcurrentReplacesLeaveMatchingBytesAndRow(t *testing.T) {
 		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
 		first <- err
 	}()
-	<-gate.entered
+	gate.wait(t, first)
 	second := make(chan error, 1)
 	go func() {
 		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 16, 6, 200)), 10<<20, f.owner)
@@ -346,15 +357,15 @@ func TestConcurrentReplacesLeaveMatchingBytesAndRow(t *testing.T) {
 	if err := <-first; err != nil {
 		t.Fatalf("first replace: %v", err)
 	}
-	if err := <-second; err != nil {
-		t.Fatalf("second replace: %v", err)
+	if err := <-second; !errors.Is(err, errFileChanged) {
+		t.Fatalf("second replace = %v, want the conflict: it started from the file the first one replaced", err)
 	}
 	row, err := f.store.Get(t.Context(), item.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum := storedSum(t, f.driver, item.StorageKey); sum != row.SHA256 || *row.Width != 16 {
-		t.Fatalf("stored hash %s, row %+v; want the last replace in both", sum, row)
+	if sum := storedSum(t, f.driver, item.StorageKey); sum != row.SHA256 || *row.Width != 12 {
+		t.Fatalf("stored hash %s, row %+v; want the first replace in both", sum, row)
 	}
 }
 
@@ -389,7 +400,7 @@ func TestSavesDoNotWaitForTheUploadOfAReplacement(t *testing.T) {
 		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
 		replaced <- err
 	}()
-	<-gate.entered
+	gate.wait(t, replaced)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	in.Title = "Saved during the upload"
@@ -415,53 +426,64 @@ func TestSavesDoNotWaitForTheUploadOfAReplacement(t *testing.T) {
 	}
 }
 
-// A bundle can bring a deleted file back under its id with other content while
-// a replacement of the old one is still uploading.
-func TestReplaceChecksTheTypeAgainAfterItsUpload(t *testing.T) {
-	var gate *gatedDriver
-	f := newReplaceFixture(t, func(inner storage.Driver) storage.Driver {
-		gate = newGate(t, inner)
-		return copyingGate{gate}
-	})
-	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+// A bundle can bring a deleted file back under its id with other content, and
+// another replace can finish, while a replacement of the old file is uploading.
+func TestReplaceLeavesAFileThatChangedDuringItsUpload(t *testing.T) {
 	var jpg bytes.Buffer
 	if err := jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
 		t.Fatal(err)
 	}
+	other := pngOf(t, 4, 4, 200)
+	for _, tc := range []struct {
+		name, mime string
+		data       []byte
+		key        func(old string) string
+	}{
+		{"another type", "image/jpeg", jpg.Bytes(), func(old string) string { return strings.TrimSuffix(old, ".png") + ".jpg" }},
+		{"the same type", "image/png", other, func(old string) string { return strings.TrimSuffix(old, ".png") + "-again.png" }},
+		{"the same key", "image/png", other, func(old string) string { return old }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gate *gatedDriver
+			f := newReplaceFixture(t, func(inner storage.Driver) storage.Driver {
+				gate = newGate(t, inner)
+				return copyingGate{gate}
+			})
+			item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
 
-	replaced := make(chan error, 1)
-	go func() {
-		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
-		replaced <- err
-	}()
-	<-gate.entered
-	key := strings.TrimSuffix(item.StorageKey, ".png") + ".jpg"
-	if err := f.driver.Put(t.Context(), key, bytes.NewReader(jpg.Bytes()), int64(jpg.Len()), "image/jpeg"); err != nil {
-		t.Fatal(err)
-	}
-	sum := storedSum(t, f.driver, key)
-	if _, err := f.pool.Exec(t.Context(), `DELETE FROM media WHERE id = $1`, item.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, width, height, sha256, uploaded_by, status)
-		VALUES ($1, $2, 'a.jpg', 'image/jpeg', $3, 4, 4, $4, $5, 'live')`, item.ID, key, jpg.Len(), sum, f.owner.ID); err != nil {
-		t.Fatal(err)
-	}
-	gate.open()
+			replaced := make(chan error, 1)
+			go func() {
+				_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
+				replaced <- err
+			}()
+			gate.wait(t, replaced)
+			key := tc.key(item.StorageKey)
+			if err := f.driver.Put(t.Context(), key, bytes.NewReader(tc.data), int64(len(tc.data)), tc.mime); err != nil {
+				t.Fatal(err)
+			}
+			sum := storedSum(t, f.driver, key)
+			if _, err := f.pool.Exec(t.Context(), `DELETE FROM media WHERE id = $1`, item.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, width, height, sha256, uploaded_by, status)
+				VALUES ($1, $2, 'again', $3, $4, 4, 4, $5, $6, 'live')`, item.ID, key, tc.mime, len(tc.data), sum, f.owner.ID); err != nil {
+				t.Fatal(err)
+			}
+			gate.open()
 
-	err := <-replaced
-	var validation ValidationError
-	if !errors.As(err, &validation) || validation.Field != "file" || validation.Msg != "Replacement must be the same file type as the original (image/jpeg)" {
-		t.Errorf("replace = %v, want the same-type validation error", err)
-	}
-	if got := storedSum(t, f.driver, key); got != sum {
-		t.Error("the PNG was written over the stored JPEG")
-	}
-	if row, err := f.store.Get(t.Context(), item.ID); err != nil || row.SHA256 != sum || *row.Width != 4 {
-		t.Errorf("row = %+v (%v), want the JPEG's as it was", row, err)
-	}
-	if calls := f.notify.Calls(); len(calls) != 0 {
-		t.Errorf("a refused replace purged %v", calls)
+			if err := <-replaced; !errors.Is(err, errFileChanged) {
+				t.Errorf("replace = %v, want the conflict", err)
+			}
+			if got := storedSum(t, f.driver, key); got != sum {
+				t.Error("the replacement was written over the imported file")
+			}
+			if row, err := f.store.Get(t.Context(), item.ID); err != nil || row.SHA256 != sum || *row.Width != 4 {
+				t.Errorf("row = %+v (%v), want the imported file's as it was", row, err)
+			}
+			if calls := f.notify.Calls(); len(calls) != 0 {
+				t.Errorf("a refused replace purged %v", calls)
+			}
+		})
 	}
 }
 
@@ -481,7 +503,7 @@ func TestDeleteDuringReplaceLeavesNoObject(t *testing.T) {
 		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
 		replaced <- err
 	}()
-	<-gate.entered
+	gate.wait(t, replaced)
 	deleted := make(chan error, 1)
 	go func() { deleted <- f.store.Delete(t.Context(), item.ID, f.owner) }()
 	waitForLockWait(t, f.pool, gate)

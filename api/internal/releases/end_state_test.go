@@ -66,6 +66,37 @@ func (f releaseFixture) save(t *testing.T, id uuid.UUID, in content.Input) {
 	}
 }
 
+// saveLive saves a published entry and publishes its working draft.
+func (f releaseFixture) saveLive(t *testing.T, id uuid.UUID, in content.Input) {
+	t.Helper()
+	f.save(t, id, in)
+	draft, err := f.content.GetForEdit(t.Context(), id)
+	if err == nil {
+		_, err = f.content.PublishDraft(t.Context(), id, draft.Version, f.editor)
+	}
+	if err != nil {
+		t.Fatalf("publish the draft of %s/%s: %v", in.Lang, in.Slug, err)
+	}
+}
+
+// wantOwnRoom checks that a working draft has the room its editor chose, and
+// that publishing it asks what to do about the other one of its translation.
+func (f releaseFixture) wantOwnRoom(t *testing.T, id uuid.UUID, room string) {
+	t.Helper()
+	draft, err := f.content.GetForEdit(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(draft.Fields) != `{"room":"`+room+`"}` {
+		t.Errorf("draft = %s, want room %s, which its editor chose", draft.Fields, room)
+	}
+	_, err = f.content.PublishDraft(t.Context(), id, draft.Version, f.editor)
+	var refused content.ValidationError
+	if !errors.As(err, &refused) || refused.Field != "fields.room" || !strings.Contains(refused.Msg, "now follows another one") {
+		t.Errorf("publish the draft = %v, want the editor asked about the room", err)
+	}
+}
+
 func (f releaseFixture) releaseOf(t *testing.T, ids ...uuid.UUID) releases.Release {
 	t.Helper()
 	r, err := f.store.Create(t.Context(), "Release", f.editor)
@@ -539,32 +570,10 @@ func TestADraftKeepsAValueThatOnlyAnotherTypeHad(t *testing.T) {
 		f.save(t, de.ID, withFields(german, `{"room":"A"}`))
 		return f, en, de, withFields(english, `{"room":"B"}`)
 	}
-	check := func(t *testing.T, f releaseFixture, id uuid.UUID) {
-		t.Helper()
-		draft, err := f.content.GetForEdit(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(draft.Fields) != `{"room":"A"}` {
-			t.Errorf("draft = %s, want room A, which its editor chose", draft.Fields)
-		}
-		_, err = f.content.PublishDraft(t.Context(), id, draft.Version, f.editor)
-		var refused content.ValidationError
-		if !errors.As(err, &refused) || refused.Field != "fields.room" || !strings.Contains(refused.Msg, "now follows another one") {
-			t.Errorf("publish the draft = %v, want the editor asked about the room", err)
-		}
-	}
 	t.Run("published draft", func(t *testing.T) {
 		f, en, de, english := setup(t)
-		f.save(t, en.ID, english)
-		draft, err := f.content.GetForEdit(t.Context(), en.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.content.PublishDraft(t.Context(), en.ID, draft.Version, f.editor); err != nil {
-			t.Fatal(err)
-		}
-		check(t, f, de.ID)
+		f.saveLive(t, en.ID, english)
+		f.wantOwnRoom(t, de.ID, "A")
 	})
 	t.Run("release", func(t *testing.T) {
 		f, en, de, english := setup(t)
@@ -572,8 +581,133 @@ func TestADraftKeepsAValueThatOnlyAnotherTypeHad(t *testing.T) {
 		if _, err := f.store.Publish(t.Context(), f.releaseOf(t, en.ID).ID, nil, f.editor); err != nil {
 			t.Fatal(err)
 		}
-		check(t, f, de.ID)
+		f.wantOwnRoom(t, de.ID, "A")
 	})
+}
+
+// The room of a draft and the one of a translation can become the same without
+// one having it from the other. The draft then keeps its room when the
+// translation changes, and its editor is asked.
+func TestADraftKeepsARoomThatATranslationGotLater(t *testing.T) {
+	// Both are live talks in room A, and the working draft of the German one is
+	// an event in room B.
+	setup := func(t *testing.T) (f releaseFixture, en, de uuid.UUID, english, german content.Input) {
+		f = newReleaseFixture(t)
+		room := []model.Field{model.Text("room").NotTranslatable()}
+		f.declare(t, model.Type{Key: "event", Fields: room}, model.Type{Key: "talk", Fields: room})
+		english = content.Input{Type: "talk", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A"}`)}
+		source := f.live(t, english)
+		german = content.Input{Type: "talk", Slug: "treffen", Lang: "de", Title: "Treffen", TranslationGroup: &source.TranslationGroup}
+		de = f.live(t, german).ID
+		german.Type = "event"
+		f.save(t, de, withFields(german, `{"room":"B"}`))
+		return f, source.ID, de, english, german
+	}
+	asEvent := func(in content.Input, room string) content.Input {
+		in.Type = "event"
+		return withFields(in, `{"room":"`+room+`"}`)
+	}
+	t.Run("as another type", func(t *testing.T) {
+		f, en, de, english, _ := setup(t)
+		f.saveLive(t, en, withFields(english, `{"room":"B"}`))
+		f.saveLive(t, en, asEvent(english, "C"))
+		f.wantOwnRoom(t, de, "B")
+	})
+	t.Run("as another type, in a release", func(t *testing.T) {
+		f, en, de, english, _ := setup(t)
+		f.saveLive(t, en, withFields(english, `{"room":"B"}`))
+		f.save(t, en, asEvent(english, "C"))
+		if _, err := f.store.Publish(t.Context(), f.releaseOf(t, en).ID, nil, f.editor); err != nil {
+			t.Fatal(err)
+		}
+		f.wantOwnRoom(t, de, "B")
+	})
+	t.Run("as another type, with a later save of the draft", func(t *testing.T) {
+		f, en, de, english, german := setup(t)
+		f.saveLive(t, en, withFields(english, `{"room":"B"}`))
+		german.Title = "Neuer Titel"
+		f.save(t, de, german)
+		f.saveLive(t, en, asEvent(english, "C"))
+		f.wantOwnRoom(t, de, "B")
+	})
+	t.Run("as the draft's type", func(t *testing.T) {
+		f, en, de, english, _ := setup(t)
+		f.saveLive(t, en, asEvent(english, "B"))
+		f.saveLive(t, en, asEvent(english, "C"))
+		f.wantOwnRoom(t, de, "B")
+	})
+	t.Run("as the draft's type, with a later change of its terms", func(t *testing.T) {
+		f, en, de, english, _ := setup(t)
+		f.saveLive(t, en, asEvent(english, "B"))
+		if err := pgx.BeginFunc(t.Context(), f.pool, func(tx pgx.Tx) error {
+			return content.SaveDraftTermsTx(t.Context(), tx, de, nil, &f.editor.ID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.saveLive(t, en, asEvent(english, "C"))
+		f.wantOwnRoom(t, de, "B")
+	})
+	// The English entry is the one that the German talk follows, not the other
+	// way round, so its draft has the room from nowhere else.
+	t.Run("from the draft's own entry", func(t *testing.T) {
+		f, en, de, english, german := setup(t)
+		english.Type, english.Fields = "event", nil
+		f.save(t, en, english)
+		f.saveLive(t, de, asEvent(german, "B"))
+		f.wantOwnRoom(t, en, "A")
+	})
+}
+
+// The draft has its floor from the talks and a room of its own. The floor
+// follows when the English talk becomes an event, which must not make the room
+// count as the event's because that has the same one.
+func TestADraftKeepsItsOwnRoomBesideAFloorThatFollows(t *testing.T) {
+	f := newReleaseFixture(t)
+	fields := []model.Field{model.Text("room").NotTranslatable(), model.Text("floor").NotTranslatable()}
+	f.declare(t, model.Type{Key: "event", Fields: fields}, model.Type{Key: "talk", Fields: fields})
+	english := content.Input{Type: "talk", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A","floor":"1"}`)}
+	en := f.live(t, english)
+	german := content.Input{Type: "talk", Slug: "treffen", Lang: "de", Title: "Treffen", TranslationGroup: &en.TranslationGroup}
+	de := f.live(t, german)
+	german.Type, english.Type = "event", "event"
+	f.save(t, de.ID, withFields(german, `{"room":"B"}`))
+	f.saveLive(t, en.ID, withFields(english, `{"room":"B","floor":"2"}`))
+	f.saveLive(t, en.ID, withFields(english, `{"room":"C","floor":"2"}`))
+	draft, err := f.content.GetForEdit(t.Context(), de.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Room, Floor string }
+	if err := json.Unmarshal(draft.Fields, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Room != "B" || got.Floor != "2" {
+		t.Errorf("draft = %s, want its own room B and the event's floor 2", draft.Fields)
+	}
+}
+
+// A save after the translation has the draft's type gives the draft its values,
+// so the draft follows, also when the translation changes more than once.
+func TestADraftFollowsTheTranslationItWasSavedUnder(t *testing.T) {
+	f := newReleaseFixture(t)
+	room := []model.Field{model.Text("room").NotTranslatable()}
+	f.declare(t, model.Type{Key: "event", Fields: room}, model.Type{Key: "talk", Fields: room})
+	english := content.Input{Type: "event", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A"}`)}
+	en := f.live(t, english)
+	german := content.Input{Type: "talk", Slug: "treffen", Lang: "de", Title: "Treffen", TranslationGroup: &en.TranslationGroup}
+	de := f.live(t, german)
+	german.Type = "event"
+	f.save(t, de.ID, german)
+	for _, room := range []string{"B", "C"} {
+		f.saveLive(t, en.ID, withFields(english, `{"room":"`+room+`"}`))
+		draft, err := f.content.GetForEdit(t.Context(), de.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(draft.Fields) != `{"room":"`+room+`"}` {
+			t.Errorf("draft = %s, want room %s of the event it follows", draft.Fields, room)
+		}
+	}
 }
 
 // Codes are unique per type, so a draft that turns the translation into a talk

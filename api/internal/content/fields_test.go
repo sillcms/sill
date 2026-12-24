@@ -1078,6 +1078,52 @@ func TestTakingTheTypeOfATranslationKeepsAdminOnlyValues(t *testing.T) {
 		}
 		wantFields(t, "fields off the site", off.Fields, `{"budget":"secret"}`)
 	})
+	// A post becomes an event without a budget while only the draft of the talk
+	// is an event, so the writer does not take the type of a live translation.
+	t.Run("a draft of the new type", func(t *testing.T) {
+		for _, scheduled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("scheduled %t", scheduled), func(t *testing.T) {
+				f, writer := setup(t)
+				post := event("english", "en", "")
+				post.Type = "post"
+				en := f.create(t, post)
+				de := f.publish(t, f.create(t, withGroup(talk, en)))
+				f.save(t, de.ID, asEvent)
+				if scheduled {
+					if _, err := f.ScheduleDraft(t.Context(), de.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := f.Save(t.Context(), en.ID, event("english", "en", ""), writer, content.SaveOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				draft, err := f.GetForEdit(t.Context(), de.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantFields(t, "draft", draft.Fields, `{"budget":"secret"}`)
+				if !scheduled {
+					_, err := f.PublishDraft(t.Context(), de.ID, draft.Version, f.editor)
+					wantRefused(t, "publish", err, "fields.budget", "follows another one")
+					return
+				}
+				if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, de.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.ApplyDueDraft(t.Context(), de.ID); err != nil {
+					t.Fatal(err)
+				}
+				live, err := f.Get(t.Context(), de.ID)
+				if err != nil || live.Type != "talk" {
+					t.Fatalf("live entry = %s (%v), want it to stay a talk until its editor decides", live.Type, err)
+				}
+				wantFields(t, "live fields", live.Fields, `{"budget":"secret"}`)
+				if draft, err = f.GetForEdit(t.Context(), de.ID); err != nil || !draft.DraftNeedsReview {
+					t.Errorf("the scheduled draft needs review = %t (%v), want its editor asked", draft.DraftNeedsReview, err)
+				}
+			})
+		}
+	})
 }
 
 // A working draft of a type without the field has no value for it, so changing

@@ -41,10 +41,20 @@ type member struct {
 	version
 	was   version
 	draft *version
+	// changedAt is when the entry itself last changed before the write. draftAt
+	// is when its draft was last saved or got shared values, and the zero time
+	// when the entry changed since or the draft has terms of its own: a change
+	// of terms sets the same column without looking at the fields.
+	changedAt, draftAt time.Time
+	// firstPublished is whether the entry is still as it was first published, so
+	// its working draft began with the values it has.
+	firstPublished bool
 	// pinned is whether a release puts the entry on the site.
 	pinned bool
 	// changed and draftChanged are the shared fields that take gave another value.
 	changed, draftChanged []model.FieldDef
+	// draftFollows is whether take found no shared value of the draft's own.
+	draftFollows bool
 	// followers are the translations that change with this entry.
 	followers []*member
 	// keepsSchedule is whether the change leaves the entry's approval, schedule
@@ -64,6 +74,8 @@ func groupStateTx(ctx context.Context, tx pgx.Tx, groups ...uuid.UUID) (groupSta
 	var state groupState
 	rows, err := tx.Query(ctx, `SELECT e.id, e.translation_group, e.author_id, e.status, e.created_at, `+goesLiveLaterSQL+`,
 			e.type, e.lang, e.fields, coalesce(d.type, ''), coalesce(d.lang, ''), d.fields,
+			e.updated_at, coalesce(e.updated_at = e.published_at, false),
+			CASE WHEN d.updated_at >= e.updated_at AND NOT d.has_terms THEN d.updated_at END,
 			coalesce((SELECT code FROM languages WHERE is_default), ''), coalesce((SELECT require_approval FROM site_settings), false)
 		FROM entries e LEFT JOIN entry_drafts d ON d.entry_id = e.id
 		WHERE e.translation_group = ANY($1) ORDER BY e.id`, groups)
@@ -73,9 +85,13 @@ func groupStateTx(ctx context.Context, tx pgx.Tx, groups ...uuid.UUID) (groupSta
 	state.members, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*member, error) {
 		var m member
 		var draft version
+		var draftAt *time.Time
 		err := row.Scan(&m.id, &m.group, &m.author, &m.status, &m.createdAt, &m.later, &m.typ, &m.lang, &m.fields,
-			&draft.typ, &draft.lang, &draft.fields, &state.defaultLang, &state.gated)
+			&draft.typ, &draft.lang, &draft.fields, &m.changedAt, &m.firstPublished, &draftAt, &state.defaultLang, &state.gated)
 		m.was = m.version
+		if draftAt != nil {
+			m.draftAt = *draftAt
+		}
 		if draft.fields != nil {
 			m.draft = &draft
 		}
@@ -160,42 +176,78 @@ func (g groupState) source(group uuid.UUID, typ string, imported []uuid.UUID) *m
 }
 
 // take gives m and its working draft the shared values of from, as far as they
-// are of type t. One that the draft changed itself stays: publishing it is
-// refused until the editor settles it (checkPendingShared).
-func (s *Store) take(m *member, t model.TypeDef, from *member, source model.Values) (err error) {
-	was := m.was
+// are of type t. A value of the draft stays unless inherited proves that it came
+// from there: publishing it is refused until the editor settles it
+// (checkPendingShared).
+func (s *Store) take(g groupState, m *member, t model.TypeDef, from *member, source model.Values) (err error) {
 	if m.typ == t.Key {
 		if m.fields, m.changed, err = withShared(t, m.fields, source); err != nil {
 			return err
 		}
-	} else if from.was.typ == t.Key {
-		// The entry is live with another type, so its draft followed the source.
-		// A source that had another type as well gave the draft nothing.
-		was = from.was
 	}
 	if m.draft == nil || m.draft.typ != t.Key {
 		return nil
 	}
-	carried, err := s.carryFields(was.typ, t.Key, was.fields)
-	if err != nil {
-		return err
-	}
-	before, err := model.ParseValues(carried)
-	if err != nil {
-		return err
+	origins := g.inherited(m, from)
+	if origins == nil {
+		return nil
 	}
 	own, err := model.ParseValues(m.draft.fields)
 	if err != nil {
 		return err
 	}
-	before, own, source = t.Visible(before), t.Visible(own), maps.Clone(source)
-	for _, f := range t.Shared() {
-		if !sameValue(own[f.Key], before[f.Key]) {
-			source[f.Key] = own[f.Key]
+	own, source, m.draftFollows = t.Visible(own), maps.Clone(source), true
+	for _, origin := range origins {
+		carried, err := s.carryFields(origin.typ, t.Key, origin.fields)
+		if err != nil {
+			return err
+		}
+		before, err := model.ParseValues(carried)
+		if err != nil {
+			return err
+		}
+		before = t.Visible(before)
+		for _, f := range t.Shared() {
+			if !sameValue(own[f.Key], before[f.Key]) {
+				source[f.Key], m.draftFollows = own[f.Key], false
+			}
 		}
 	}
 	m.draft.fields, m.draftChanged, err = withShared(t, m.draft.fields, source)
 	return err
+}
+
+// inherited returns the versions that a shared value of m's draft has to equal
+// to have come from there, or nil when even then it need not have: the editor
+// can have chosen the value before from, or m itself, got the same one.
+func (g groupState) inherited(m, from *member) []version {
+	switch {
+	case m.typ == m.draft.typ:
+		// Not a change of the draft's: it shows what the entry does.
+		return []version{m.was}
+	case from.was.typ == m.draft.typ:
+		// Every save of the draft gives it the values of its type's source.
+		if !m.draftAt.Before(from.changedAt) {
+			return []version{from.was}
+		}
+	case from.was.typ == m.was.typ && m.firstPublished && g.followed(m, from):
+		// The draft began with the values that the entry had from its source.
+		return []version{m.was, from.was}
+	}
+	return nil
+}
+
+// followed is whether from was the source of m's shared fields before the write.
+func (g groupState) followed(m, from *member) bool {
+	before := groupState{defaultLang: g.defaultLang}
+	for _, o := range g.members {
+		if o.group == m.group {
+			was := *o
+			was.version = o.was
+			before.members = append(before.members, &was)
+		}
+	}
+	return before.source(m.group, m.was.typ, nil).id == from.id
 }
 
 // withShared is stored with the shared fields of source, and the ones that then
@@ -228,7 +280,7 @@ func (s *Store) follow(state groupState, t model.TypeDef, source *member) ([]*me
 		if m == source || m.pinned || m.group != source.group || m.typ != t.Key && (m.draft == nil || m.draft.typ != t.Key) {
 			continue
 		}
-		if err := s.take(m, t, source, values); err != nil {
+		if err := s.take(state, m, t, source, values); err != nil {
 			return nil, err
 		}
 		if len(m.changed)+len(m.draftChanged) > 0 {
@@ -297,7 +349,7 @@ func (s *Store) followersTx(ctx context.Context, tx pgx.Tx, before, source Entry
 	if first == nil || first.id != source.ID {
 		return nil, nil
 	}
-	first.was = version{before.Type, before.Lang, before.fields}
+	first.was, first.changedAt = version{before.Type, before.Lang, before.fields}, before.UpdatedAt
 	followers, err := s.follow(state, t, first)
 	if err != nil {
 		return nil, err
@@ -331,7 +383,8 @@ func (s *Store) shareFieldsTx(ctx context.Context, tx pgx.Tx, before, source Ent
 func (s *Store) writeFollowersTx(ctx context.Context, tx pgx.Tx, followers []*member, editor *auth.User, result *writeResult) error {
 	for _, m := range followers {
 		if len(m.draftChanged) > 0 {
-			if _, err := tx.Exec(ctx, `UPDATE entry_drafts SET fields = $2 WHERE entry_id = $1`, m.id, m.draft.fields); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE entry_drafts SET fields = $2,
+				updated_at = CASE WHEN $3 THEN now() ELSE updated_at END WHERE entry_id = $1`, m.id, m.draft.fields, m.draftFollows); err != nil {
 				return err
 			}
 		}
