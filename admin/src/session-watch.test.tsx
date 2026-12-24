@@ -349,6 +349,24 @@ for (const [who, userId, settles] of [['another user', 'u2', false], ['the same 
   });
 }
 
+test('the page gets its answers when its user is back after a check for another user failed', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  const answerWrite = hold();
+  let settled = false;
+  void api('/menus/m1', { method: 'PUT', body: '{}' }).then(() => {
+    settled = true;
+  });
+  answer = () => Promise.reject(new TypeError('offline'));
+  stored({ checkedAt: now, expiresAt: t0 + 90 * minute, userId: 'u2' });
+  await second();
+  stored({ userId: 'u1' });
+  answer = () => Response.json({ data: profile('u1', t0 + 90 * minute) });
+  await answerWrite({ data: {} });
+  for (let i = 0; i < 10; i++) await second();
+  expect(settled).toBe(true);
+});
+
 test('the answer to a write from a replaced impersonation reaches nobody', async () => {
   recordExpiry(iso(t0 + 60 * minute));
   const client = await mount('u1', 'imp1');

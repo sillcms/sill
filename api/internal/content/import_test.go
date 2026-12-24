@@ -60,6 +60,27 @@ func TestImportEntriesPreservesDatesAndNotifiesOnce(t *testing.T) {
 	}
 }
 
+func TestImportDoesNotTakeAReservedAddress(t *testing.T) {
+	for _, form := range []string{"scheduled change", "scheduled release"} {
+		t.Run(form, func(t *testing.T) {
+			f := newScheduledFixture(t)
+			_, slug, _ := f.movedLater(t, form)
+			in := content.Input{Type: "post", Slug: slug, Lang: "en", Title: "Imported"}
+			_, err := f.store.ImportEntries(t.Context(), []content.ImportEntry{{Input: in, Status: "draft"}})
+			if !errors.Is(err, content.ErrAddressReserved) {
+				t.Fatalf("import at the reserved address = %v, want ErrAddressReserved", err)
+			}
+			var rows int
+			if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM entries WHERE slug = $1 AND lang = 'en'`, slug).Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			if rows != 0 {
+				t.Fatalf("entries at the reserved address = %d, want 0", rows)
+			}
+		})
+	}
+}
+
 type recordedEvents struct{ got []string }
 
 func (r *recordedEvents) EntryEventTx(_ context.Context, _ pgx.Tx, event string, e content.Entry) error {

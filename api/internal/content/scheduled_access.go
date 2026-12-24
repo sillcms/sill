@@ -2,6 +2,8 @@ package content
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -58,10 +60,10 @@ var ErrAddressReserved = db.Conflict("a scheduled change or release of another e
 
 // reservedAddressesSQL lists the addresses that working drafts and release pins
 // take when they go live. An entry scheduled itself holds its address already.
-const reservedAddressesSQL = `(SELECT d.entry_id, d.type, d.lang, d.slug, e.translation_group
+const reservedAddressesSQL = `(SELECT d.entry_id, d.type, d.lang, d.slug, e.translation_group, e.title, e.author_id, false AS release
 		FROM entry_drafts d JOIN entries e ON e.id = d.entry_id WHERE d.publish_at IS NOT NULL
 	UNION ALL
-	SELECT m.entry_id, m.type, m.lang, m.slug, e.translation_group
+	SELECT m.entry_id, m.type, m.lang, m.slug, e.translation_group, e.title, e.author_id, true
 		FROM release_entries m JOIN entries e ON e.id = m.entry_id
 		WHERE m.release_status = 'scheduled')`
 
@@ -106,30 +108,75 @@ func ReserveAddressesTx(ctx context.Context, tx pgx.Tx, ids ...uuid.UUID) error 
 
 // checkAddressFreeTx locks in's address, and its language in group, for entry
 // id to take. It is ErrAddressReserved when scheduled work of another entry
-// takes either.
-func checkAddressFreeTx(ctx context.Context, tx pgx.Tx, id, group uuid.UUID, in Input) error {
+// takes either, naming that entry when u may read it.
+func checkAddressFreeTx(ctx context.Context, tx pgx.Tx, id, group uuid.UUID, in Input, u *auth.User) error {
 	if _, err := tx.Exec(ctx, `WITH addresses AS (SELECT $1::text AS type, $2::text AS lang, $3::text AS slug, $4::uuid AS translation_group) `+
 		lockAddressesSQL, in.Type, in.Lang, in.Slug, group); err != nil {
 		return err
 	}
-	reserved, err := addressReservedTx(ctx, tx, id, group, in)
+	reservation, err := addressReservationTx(ctx, tx, id, group, in)
 	if err != nil {
 		return err
 	}
-	if reserved {
-		return ErrAddressReserved
+	if reservation != nil {
+		return reservation.err(u)
 	}
 	return nil
 }
 
-// addressReservedTx reports whether scheduled work of an entry other than id
-// takes in's address, or its language in group. The caller holds both locked.
-func addressReservedTx(ctx context.Context, tx pgx.Tx, id, group uuid.UUID, in Input) (bool, error) {
-	var reserved bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+reservedAddressesSQL+` r WHERE r.entry_id <> $1
-		AND ((r.type = $2 AND r.lang = $3 AND r.slug = $4) OR (r.translation_group = $5 AND r.lang = $3)))`,
-		id, in.Type, in.Lang, in.Slug, group).Scan(&reserved)
-	return reserved, err
+// addressReservation is the scheduled work that holds an address.
+type addressReservation struct {
+	title    string
+	authorID *uuid.UUID
+	release  bool
+}
+
+func (r addressReservation) holder() string {
+	if r.release {
+		return fmt.Sprintf("a scheduled release pin for %q", r.title)
+	}
+	return fmt.Sprintf("a scheduled change to %q", r.title)
+}
+
+func (r addressReservation) err(u *auth.User) error {
+	if u == nil || !u.Has(auth.CapEntriesRead) || !auth.CanAccessEntry(u, r.authorID) {
+		return ErrAddressReserved
+	}
+	return reservedAddressError{holder: r.holder()}
+}
+
+// reservedAddressError names the entry whose scheduled work holds an address
+// for a caller allowed to read that entry.
+type reservedAddressError struct {
+	holder string
+}
+
+func (e reservedAddressError) Error() string {
+	return e.holder + " needs this address; choose another slug"
+}
+
+func (e reservedAddressError) Unwrap() error { return ErrAddressReserved }
+
+// addressReservedReason is what a release says about an entry whose address other
+// scheduled work holds. A release stores it for everyone who may read the entry,
+// so it never names the holder.
+const addressReservedReason = "needs an address that a scheduled change or release of another entry takes"
+
+// addressReservationTx returns the scheduled work of an entry other than id
+// that takes in's address, or its language in group. The caller holds both
+// locked. nil means none does.
+func addressReservationTx(ctx context.Context, tx pgx.Tx, id, group uuid.UUID, in Input) (*addressReservation, error) {
+	var reservation addressReservation
+	err := tx.QueryRow(ctx, `SELECT r.title, r.author_id, r.release FROM `+reservedAddressesSQL+` r WHERE r.entry_id <> $1
+		AND ((r.type = $2 AND r.lang = $3 AND r.slug = $4) OR (r.translation_group = $5 AND r.lang = $3)) LIMIT 1`,
+		id, in.Type, in.Lang, in.Slug, group).Scan(&reservation.title, &reservation.authorID, &reservation.release)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &reservation, nil
 }
 
 // lockPinAddressesTx locks the addresses pins take that their entries, in

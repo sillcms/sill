@@ -799,13 +799,15 @@ func otherImagePath(raw string) bool {
 }
 
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
-	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.imagePublicBase)
+	rawQuery := string(c.Request().URI().QueryString())
+	query, purgeable, ok := canonicalImageQuery(rawQuery, d.imagePublicBase)
 	if !ok {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
 	}
 	cacheControl := imageCacheControl
-	if d.cdnPurgesByURL && c.Request().URI().QueryArgs().Has("v") {
+	// A purge lists one spelling of the address, the path included.
+	if d.cdnPurgesByURL && (!purgeable || string(c.Request().URI().PathOriginal()) != "/_image/") {
 		cacheControl = unlistedImageCacheControl
 	}
 	// The renderer receives the same canonical query the cache is keyed by.
@@ -915,31 +917,34 @@ var imageVersion = regexp.MustCompile(`^[0-9a-f]{8}$`)
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
 // sorted order, so the same transform always has one cache key. The version v
 // is checked for its shape only and left out of the result: every v shares the
-// one cache entry and the renderer never sees it.
-func canonicalImageQuery(raw, publicBase string) (string, bool) {
+// one cache entry and the renderer never sees it. purgeable is true only for
+// the exact unversioned spelling ImagePaths writes, the one a purge by URL can
+// always list.
+func canonicalImageQuery(raw, publicBase string) (query string, purgeable, ok bool) {
 	values, err := url.ParseQuery(raw)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	if version, ok := values["v"]; ok {
 		if len(version) != 1 || !imageVersion.MatchString(version[0]) {
-			return "", false
+			return "", false, false
 		}
 		values.Del("v")
 	}
 	if len(values) != 4 {
-		return "", false
+		return "", false, false
 	}
 	for _, list := range values {
 		if len(list) != 1 {
-			return "", false
+			return "", false, false
 		}
 	}
 	if !imageHref(values.Get("href"), publicBase) || !slices.Contains(imageWidths, values.Get("w")) ||
 		values.Get("f") != imageFormat || values.Get("q") != imageQuality {
-		return "", false
+		return "", false, false
 	}
-	return values.Encode(), true
+	listed := "href=" + url.QueryEscape(values.Get("href")) + "&w=" + values.Get("w") + "&q=" + imageQuality + "&f=" + imageFormat
+	return values.Encode(), raw == listed, true
 }
 
 // imageHref accepts only an uploaded media file, written the one way the

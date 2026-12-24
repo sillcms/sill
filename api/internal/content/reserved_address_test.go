@@ -3,12 +3,14 @@ package content_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 )
@@ -262,7 +264,10 @@ func TestPublishByHandDoesNotTakeAReservedAddress(t *testing.T) {
 		t.Run(form, func(t *testing.T) {
 			f := newScheduledFixture(t)
 			ctx := t.Context()
-			_, slug, schedule, stop := f.moving(t, form)
+			holder, slug, schedule, stop := f.moving(t, form)
+			if _, err := f.pool.Exec(ctx, `UPDATE entries SET title = 'Reserved holder' WHERE id = $1`, holder.ID); err != nil {
+				t.Fatal(err)
+			}
 			older := func(form string) content.Entry {
 				t.Helper()
 				e, _, _, _ := f.moving(t, form)
@@ -288,6 +293,8 @@ func TestPublishByHandDoesNotTakeAReservedAddress(t *testing.T) {
 			var conflict content.PublishConflictError
 			if _, err := f.releases.Publish(ctx, releaseID, nil, f.editor); !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || conflict.Blockers[0].EntryID != pinned.ID {
 				t.Errorf("publish a release with the reserved address = %v, want a blocker for its entry", err)
+			} else if strings.Contains(conflict.Blockers[0].Reason, "Reserved holder") {
+				t.Errorf("release blocker = %q names the holder, and a release keeps it for others to read", conflict.Blockers[0].Reason)
 			}
 			if _, err := f.store.PublishDraft(ctx, drafted.ID, f.version(t, drafted.ID), f.editor); !errors.Is(err, content.ErrAddressReserved) {
 				t.Errorf("publish a draft with the reserved address = %v, want ErrAddressReserved", err)
@@ -297,6 +304,52 @@ func TestPublishByHandDoesNotTakeAReservedAddress(t *testing.T) {
 				t.Errorf("publish after the schedule was called off = %q (%v), want %q", got.Slug, err, slug)
 			}
 		})
+	}
+}
+
+func TestPublishReservedAddressNamesTheHolderOnlyWhenReadable(t *testing.T) {
+	f := newScheduledFixture(t)
+	ctx := t.Context()
+	holder, slug, schedule, _ := f.moving(t, "scheduled change")
+	if _, err := f.pool.Exec(ctx, `UPDATE entries SET title = 'Reserved holder' WHERE id = $1`, holder.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := schedule(); err != nil {
+		t.Fatal(err)
+	}
+
+	mover, err := f.store.Create(ctx, content.Input{Type: "post", Slug: "manual-" + uuid.NewString()[:8], Lang: "en", Title: "Manual move"}, f.author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.SetStatusAs(ctx, mover.ID, "published", nil, f.author); err != nil {
+		t.Fatal(err)
+	}
+	edit := f.input(mover, "Manual move change")
+	if _, err := f.store.Save(ctx, mover.ID, edit, f.author, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE entry_drafts SET slug = $2 WHERE entry_id = $1`, mover.ID, slug); err != nil {
+		t.Fatal(err)
+	}
+
+	version := f.version(t, mover.ID)
+	authorErr := error(nil)
+	if _, authorErr = f.store.PublishDraft(ctx, mover.ID, version, f.author); !errors.Is(authorErr, content.ErrAddressReserved) {
+		t.Fatalf("publish as an author who may not read the holder = %v, want ErrAddressReserved", authorErr)
+	}
+	if authorErr.Error() != content.ErrAddressReserved.Error() || strings.Contains(authorErr.Error(), "Reserved holder") {
+		t.Fatalf("error for an author who may not read the holder = %q, want the generic answer", authorErr)
+	}
+	if _, err := f.store.PublishDraft(ctx, mover.ID, version, f.editor); !errors.Is(err, content.ErrAddressReserved) {
+		t.Fatalf("publish as an editor who may read the holder = %v, want ErrAddressReserved", err)
+	} else if !strings.Contains(err.Error(), `"Reserved holder"`) {
+		t.Fatalf("error for an editor who may read the holder = %q, want the holder named", err)
+	}
+	writer := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesCreate: true, auth.CapEntriesEditAny: true}}
+	in := content.Input{Type: "post", Slug: slug, Lang: "en", Title: "At the reserved address"}
+	if _, err := f.store.Create(ctx, in, writer); !errors.Is(err, content.ErrAddressReserved) || err.Error() != content.ErrAddressReserved.Error() {
+		t.Fatalf("create with a token without entries:read = %v, want the generic answer", err)
 	}
 }
 

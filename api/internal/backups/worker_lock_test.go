@@ -121,7 +121,6 @@ func TestLosingTheLockStopsTheTool(t *testing.T) {
 			if !stopped {
 				t.Errorf("%s still running 5s after the %s lost its lock", tc.tool, tc.kind)
 			}
-			cancel()
 			finishWait := 5 * time.Second
 			if tc.kind == "drill" {
 				// The drill drops its scratch database without the job's context, which a
@@ -136,6 +135,7 @@ func TestLosingTheLockStopsTheTool(t *testing.T) {
 			case <-time.After(finishWait):
 				t.Errorf("the %s job still running %v after %s stopped", tc.kind, finishWait, tc.tool)
 			}
+			cancel()
 			var status, reason string
 			if err := pool.QueryRow(t.Context(), `SELECT status, error FROM `+tc.table+` WHERE id = $1`, id).Scan(&status, &reason); err != nil {
 				t.Fatal(err)
@@ -311,6 +311,44 @@ func TestJobWithoutItsLockCannotStart(t *testing.T) {
 			}
 			if status != "failed" || reason != lockWaitFailed || started {
 				t.Errorf("job = %q, %q, started %v; want failed, %q, not started", status, reason, started, lockWaitFailed)
+			}
+		})
+	}
+}
+
+// The lock's session can also end after recovery, right before the job starts its run.
+func TestARunDoesNotStartOnADeadSession(t *testing.T) {
+	for _, tc := range []struct {
+		table string
+		start func(context.Context, opsLock, uuid.UUID) error
+	}{
+		{"backups", func(ctx context.Context, lock opsLock, id uuid.UUID) error {
+			_, err := startBackup(ctx, lock.conn, id)
+			return err
+		}},
+		{"restore_drills", func(ctx context.Context, lock opsLock, id uuid.UUID) error {
+			_, _, err := startRun(ctx, lock.conn, id)
+			return err
+		}},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			s, pool, _ := newTestStore(t)
+			id := queueBackupRow(t, pool)
+			if tc.table == "restore_drills" {
+				id = queueDrillRow(t, pool, id)
+			}
+			lock, err := s.lockOps(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.release()
+			loseLock(t, s, pool, true, false)(t.Context())
+			if err := tc.start(t.Context(), lock, id); err == nil {
+				t.Error("the job started without its lock")
+			}
+			var status string
+			if err := pool.QueryRow(t.Context(), `SELECT status FROM `+tc.table+` WHERE id = $1`, id).Scan(&status); err != nil || status != "queued" {
+				t.Errorf("status = %q, %v, want queued", status, err)
 			}
 		})
 	}

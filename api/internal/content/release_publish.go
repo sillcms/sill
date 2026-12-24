@@ -258,12 +258,12 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 		return "conflicts with existing content", nil
 	}
 	if movesTo(before, in) {
-		reserved, err := addressReservedTx(ctx, tx, before.ID, before.TranslationGroup, in)
+		reservation, err := addressReservationTx(ctx, tx, before.ID, before.TranslationGroup, in)
 		if err != nil {
 			return "", err
 		}
-		if reserved {
-			return "needs an address that a scheduled change or release of another entry takes", nil
+		if reservation != nil {
+			return addressReservedReason, nil
 		}
 	}
 	if err := checkCover(ctx, tx, pin.CoverMediaID); err != nil {

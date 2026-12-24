@@ -23,7 +23,7 @@ func (c lateConn) Read(b []byte) (int, error) {
 	return n, err
 }
 
-func latePool(t *testing.T, pool *pgxpool.Pool) (*pgxpool.Pool, *atomic.Int64) {
+func latePool(t *testing.T, pool *pgxpool.Pool, conns int32) (*pgxpool.Pool, *atomic.Int64) {
 	t.Helper()
 	var delay atomic.Int64
 	cfg := pool.Config()
@@ -32,7 +32,7 @@ func latePool(t *testing.T, pool *pgxpool.Pool) (*pgxpool.Pool, *atomic.Int64) {
 		conn, err := dial(ctx, network, address)
 		return lateConn{conn, &delay}, err
 	}
-	cfg.MaxConns = 1
+	cfg.MaxConns = conns
 	late, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func runningRestore(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 func TestStopReadsWaitsUntilAServerWithLateAnswersRefusesReads(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	run := runningRestore(t, pool)
-	late, delay := latePool(t, pool)
+	late, delay := latePool(t, pool, 1)
 	other := NewStore(late, nil, nil, Config{})
 	// The first heartbeat also prepares the statements.
 	if err := other.refresh(t.Context(), "other", heartbeatTimeout); err != nil {
@@ -117,5 +117,35 @@ func TestAServerThatStillStopsItsRestoreRefusesReadsForAnother(t *testing.T) {
 	s.acceptReads(t.Context(), run)
 	if s.ReadsStopped() {
 		t.Error("the server still refuses reads after its own restore, the only one")
+	}
+}
+
+// The look at the end of the server's own restore finds no other one, and its
+// answer arrives only after another server's restore has stopped reads.
+func TestALateLookDoesNotAcceptReadsDuringANewerRestore(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	run := runningRestore(t, pool)
+	late, delay := latePool(t, pool, 2)
+	ending := NewStore(late, nil, nil, Config{})
+	if err := ending.refresh(t.Context(), "ending", heartbeatTimeout); err != nil {
+		t.Fatal(err)
+	}
+	delay.Store(int64(time.Second))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ending.acceptReads(t.Context(), uuid.New())
+	}()
+	time.Sleep(300 * time.Millisecond)
+	delay.Store(0)
+	if err := s.stage(t.Context(), run, stageRestoring, 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := ending.refresh(t.Context(), "ending", heartbeatTimeout); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if !ending.ReadsStopped() {
+		t.Error("an older look makes the server answer reads after it confirmed the newer restore")
 	}
 }

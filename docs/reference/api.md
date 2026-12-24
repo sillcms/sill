@@ -59,7 +59,8 @@ Browser tabs share one session cookie, so a page can still hold one user's work 
 `/api/v1/admin` that needs a signed-in user may carry `X-CMS-User`: that user's id, followed by `/` and the
 administrator's id while [viewing as](../guides/admin.md#view-the-admin-as-another-user) that user. When it names anyone
 but the caller, nothing is changed and the answer is 409 `user_changed`. Signing out (`DELETE /api/v1/admin/session`) is
-always allowed, and a request without the header is not checked.
+always allowed, `GET /api/v1/admin/events` and `GET /api/v1/admin/session/expiry` ignore the header because they change
+nothing, and a request without the header is not checked.
 
 ## What answers during a restore
 
@@ -249,7 +250,7 @@ When no configured key opens a user's authenticator secret, for example after `T
 | `GET/POST /api/v1/admin/users` | administrator; creating refuses a scoped token | List, create users |
 | `PUT /api/v1/admin/users/:id/role` | administrator; not a scoped token | Change role. When the user loses the right to publish, [what they scheduled stops](#entries-that-go-live-later) |
 | `PATCH /api/v1/admin/users/:id` | administrator; not a scoped token | Change `role`, `can_publish` or both in one save; at least one is required. `can_publish` only narrows a role: `true` for a contributor and `false` for an administrator are `422`. Sending `role` signs the user out of the admin, and the last active administrator cannot be given another role (`422`). When the user loses the right to publish, [what they scheduled stops](#entries-that-go-live-later) |
-| `DELETE /api/v1/admin/users/:id` | administrator | Delete a user. [What they scheduled stops](#entries-that-go-live-later) |
+| `DELETE /api/v1/admin/users/:id` | administrator | Delete a user. [What they scheduled stops](#entries-that-go-live-later). The sessions and tokens of a user who is not an administrator end before the delete waits; when the delete then answers 409, its message says they have already ended. Repeat the delete |
 | `DELETE /api/v1/admin/users/:id/two-factor` | administrator; not a scoped token | Reset two-step verification that no configured key opens (`204`). `GET /api/v1/admin/users` marks such a user with `two_factor_unreadable`. The authenticator secret and recovery codes are removed, so the user signs in with their password and, when their role requires it, enrolls again before getting in. `404` when the user has no two-step verification, `409` while the server can still check their codes. Resetting your own enrollment requires a browser session (an API token answers `403`) and `{"password":"..."}`; a wrong password answers `401` and repeated wrong passwords answer `429` |
 | `GET/DELETE /api/v1/admin/users/:id/tokens` | administrator | List a user's tokens, revoke all of them (404 for an unknown user) |
 | `GET /api/v1/admin/users/tokens` | administrator | List every user's tokens with `owner_name` and `owner_email`, newest first (`limit` default 50, max 100) |
@@ -565,8 +566,8 @@ every value; an autosave makes no revision.
 more items follow, a page carries `next_cursor` and `remaining`, the number that follow it. Send `next_cursor` back as `cursor`, with the
 same filters and without `offset`, for the next page. Creation times never change, so a client that reads page after page
 gets each item that matches the filters all along once, also when others are edited, added or deleted meanwhile; with
-`offset`, such a change moves the later items by one place. Items added meanwhile are newer than the first page and are not in
-the later ones. `cursor` with another order or with an `offset` is a `422`.
+`offset`, such a change moves the later items by one place. New items are newer than the first page and are not in the later ones;
+an import that brings older dates along can add items to them. `cursor` with another order or with an `offset` is a `422`.
 
 ### Custom fields in the entry list
 
@@ -581,8 +582,8 @@ curl -H "Authorization: Bearer $CMS_TOKEN" \
   turns the order round. It needs `type`; any other field, or a list of all types, is a `422` on `sort`. Entries without a value
   come last in both directions, and entries with the same value have a fixed order, so paging neither repeats nor skips one.
 - `links` holds the entries that reference fields on this page link to, as `{"<id>": {"title","status","lang"}}`, for the
-  first three links of each field. An entry the caller may not open is `{"restricted": true}`, and an id that is not there
-  belongs to an entry that no longer exists.
+  first three links of each field. An entry the caller may not open is `{"restricted": true}`, and of those three, an id that is not there
+  belongs to an entry that no longer exists. Later links are not looked up.
 - `files` holds the files in media fields on this page, as `{"<id>": {"filename"}}`, for a caller with `media:upload`.
 
 `links` and `files` are absent when there are none.

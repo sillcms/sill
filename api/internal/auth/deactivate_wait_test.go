@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,13 +92,39 @@ func TestDeletionEndsAccessBeforeItWaits(t *testing.T) {
 	store, id := userWithToken(t, pool, "author")
 	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, id)
 
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
-	if err := store.DeleteUser(ctx, id); err == nil {
+	err := store.DeleteUser(ctx, id)
+	if err == nil {
 		t.Fatal("the deletion did not wait for the row that names the user")
+	}
+	if !strings.Contains(err.Error(), "sessions and tokens have already ended") {
+		t.Fatalf("deletion error = %q, want it to say sessions and tokens have already ended", err)
 	}
 	if n := tokens(t, pool, id); n != 0 {
 		t.Fatalf("tokens while the deletion waits = %d, want 0", n)
+	}
+}
+
+// An administrator's access stays until the last-administrator check can run,
+// so a busy answer must not say it ended.
+func TestBusyDeletionOfAnAdministratorDoesNotClaimAccessEnded(t *testing.T) {
+	pool := testdb.Open(t)
+	testdb.User(t, pool, "administrator")
+	store, id := userWithToken(t, pool, "administrator")
+	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, id)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	err := store.DeleteUser(ctx, id)
+	if err == nil {
+		t.Fatal("the deletion did not wait for the row that names the administrator")
+	}
+	if strings.Contains(err.Error(), "sessions and tokens have already ended") {
+		t.Fatalf("deletion error = %q, want no claim that the administrator's access ended", err)
+	}
+	if n := tokens(t, pool, id); n != 1 {
+		t.Fatalf("tokens while the administrator's deletion waits = %d, want 1", n)
 	}
 }
 

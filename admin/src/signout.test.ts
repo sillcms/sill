@@ -3,6 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { api, logout } from './api';
 import { leaveAfterSignOut } from './auth';
+import { uploadMedia } from './media';
 import { pageOwner } from './session-expiry';
 
 const realFetch = globalThis.fetch;
@@ -112,5 +113,56 @@ test('an answer that arrives after signing out reaches nobody, and the next page
   waiting.splice(0).forEach((resolve) => resolve(Response.json({ data: { title: 'Mine' } })));
   expect(await next).toEqual({ data: { title: 'Mine' } });
   expect(typists).toEqual(['u1', 'u2']);
+  pageOwner.leave();
+});
+
+test('a profile change names the user of its page, and signing in does not', async () => {
+  const sent: [string, string | null][] = [];
+  globalThis.fetch = Object.assign(
+    async (url: RequestInfo | URL, init?: RequestInit) => {
+      sent.push([`${init?.method} ${String(url).replace('/api/v1/admin', '')}`, new Headers(init?.headers).get('X-CMS-User')]);
+      return Response.json({ data: {} });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  pageOwner.open('u1');
+  for (const [method, path] of [
+    ['PATCH', '/session'],
+    ['PUT', '/session/avatar'],
+    ['DELETE', '/session/email-change'],
+    ['POST', '/session'],
+    ['DELETE', '/session'],
+    ['POST', '/session/two-factor'],
+  ] as const) {
+    await api(path, { method });
+  }
+  expect(sent).toEqual([
+    ['PATCH /session', 'u1'],
+    ['PUT /session/avatar', 'u1'],
+    ['DELETE /session/email-change', 'u1'],
+    ['POST /session', null],
+    ['DELETE /session', null],
+    ['POST /session/two-factor', null],
+  ]);
+  pageOwner.leave();
+});
+
+test('an upload that is under way when somebody else signs in is not finished as them', async () => {
+  const sent: string[] = [];
+  let stored = (_: Response) => {};
+  const fetcher = (url: string) => {
+    sent.push(url);
+    if (url === 'https://bucket.test/x') return new Promise<Response>((resolve) => (stored = resolve));
+    return Promise.resolve(Response.json({ id: 'up1', method: 'PUT', upload_url: 'https://bucket.test/x', headers: {} }));
+  };
+  pageOwner.open('u1');
+  void uploadMedia(new File(['x'], 'x.png', { type: 'image/png' }), fetcher);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(sent.at(-1)).toBe('https://bucket.test/x');
+  pageOwner.leave();
+  pageOwner.open('u2');
+  stored(new Response());
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(sent).toHaveLength(2);
   pageOwner.leave();
 });

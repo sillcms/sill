@@ -60,6 +60,29 @@ func responseOf(c fiber.Ctx) StoredResponse {
 	}
 }
 
+// credentialBodyHash folds the credential that authenticated the request into
+// the body hash, so one session or token cannot receive a response stored for
+// another credential of the same user.
+func credentialBodyHash(c fiber.Ctx, u *auth.User, bodyHash [32]byte) ([32]byte, bool) {
+	credential := ""
+	switch {
+	case u.APITokenID != nil:
+		credential = "token:" + u.APITokenID.String()
+	case u.OAuthFamilyID != nil:
+		credential = "oauth:" + u.OAuthFamilyID.String()
+	default:
+		if sess, ok := auth.SessionFromContext(c); ok {
+			credential = "session:" + sess.ID.String()
+		}
+	}
+	if credential == "" {
+		return [32]byte{}, false
+	}
+	material := append(bodyHash[:], 0)
+	material = append(material, credential...)
+	return sha256.Sum256(material), true
+}
+
 // Middleware applies Idempotency-Key semantics to one admin create route.
 // noReplay reports whether the route's successful response carries a one-time
 // secret. Those responses are marked complete without storing their bodies.
@@ -78,15 +101,13 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 		if !ok {
 			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 		}
-		bodyHash := requestBodyHash(c.Body(), c.Get(fiber.HeaderContentType))
-		if !u.Has(auth.CapEntriesRead) {
-			// Keys belong to the user, and a token that may not read entries must
-			// not get the stored answer of one that may.
-			bodyHash = sha256.Sum256(append(bodyHash[:], "without entries:read"...))
+		bodyHash, ok := credentialBodyHash(c, u, requestBodyHash(c.Body(), c.Get(fiber.HeaderContentType)))
+		if !ok {
+			return fiber.NewError(fiber.StatusForbidden, "this credential cannot use Idempotency-Key")
 		}
 		claim, err := store.Begin(c.Context(), u.ID, c.Method(), c.Path(), key, bodyHash[:])
 		if errors.Is(err, ErrBodyMismatch) {
-			return fiber.NewError(fiber.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request body or by a token with other rights")
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request body or by another credential")
 		}
 		if errors.Is(err, ErrInProgress) {
 			return inProgressError()

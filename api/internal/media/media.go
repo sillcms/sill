@@ -481,7 +481,7 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 				return errNewCover
 			}
 		}
-		if err := checkScheduledCoverTx(ctx, tx, id, user); err != nil {
+		if err := checkScheduledUseTx(ctx, tx, id, user); err != nil {
 			return err
 		}
 		// The key comes from the deleted row itself: a signed-upload completion can
@@ -525,12 +525,12 @@ func checkManageTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User
 	return nil
 }
 
-// checkScheduledCoverTx refuses a change to a file that work due to go live
+// checkScheduledUseTx refuses a change to a file that work due to go live
 // uses, as its cover, in its body, as its share image or in a media field,
 // unless user may publish that work: the change would alter or stop what someone
 // else scheduled. media_references has no rows for releases, so their few
 // scheduled entries are read here.
-func checkScheduledCoverTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User) error {
+func checkScheduledUseTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, user *auth.User) error {
 	rows, err := tx.Query(ctx, `SELECT e.author_id FROM media_references r JOIN entries e ON e.id = r.entry_id
 			LEFT JOIN entry_drafts d ON d.entry_id = e.id
 			WHERE r.media_id = $1 AND CASE WHEN r.in_draft THEN d.publish_at IS NOT NULL ELSE e.status = 'scheduled' END

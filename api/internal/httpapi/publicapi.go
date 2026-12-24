@@ -739,15 +739,23 @@ func validPublicHref(raw any) bool {
 }
 
 // dropUnsafeButtons removes from the buttons of a section or card the ones
-// whose target content.ValidLinkHref refuses, and reports whether it did.
+// whose target content.ValidLinkHref refuses, and reports whether it did. A
+// CTA carries one button rather than a list.
 func dropUnsafeButtons(holder map[string]any) bool {
+	changed := false
+	if holder["_type"] == "sectionCta" {
+		if button, ok := holder["button"].(map[string]any); ok && !validPublicHref(button["href"]) {
+			delete(holder, "button")
+			changed = true
+		}
+	}
 	buttons, _ := holder["buttons"].([]any)
 	kept := slices.DeleteFunc(slices.Clone(buttons), func(raw any) bool {
 		button, _ := raw.(map[string]any)
 		return !validPublicHref(button["href"])
 	})
 	if len(kept) == len(buttons) {
-		return false
+		return changed
 	}
 	holder["buttons"] = kept
 	return true

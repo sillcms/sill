@@ -749,6 +749,12 @@ textarea.ui-inp {
 }
 
 /* Floating surfaces: menus, select and combobox lists, popovers */
+/* Base UI positions this element with a transform, so a z-index on the menu inside
+   cannot escape it; 55 puts it above the phone drawer's 50 and below a blocking dialog's 60. */
+.ui-menu-positioner {
+  z-index: 55;
+}
+
 .ui-menu,
 .ui-pop {
   min-width: 200px;

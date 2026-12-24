@@ -638,6 +638,11 @@ BEGIN
 	END LOOP;
 	PERFORM set_config('lock_timeout', current_setting('sill.lock_wait'), true);
 EXCEPTION WHEN query_canceled THEN
+	-- Somebody ended it before the time was up. The second covers the start of
+	-- statement_timeout, which is just before give_up is set.
+	IF clock_timestamp() < give_up - interval '1 second' THEN
+		RAISE;
+	END IF;
 	RAISE EXCEPTION 'the tables to replace stayed in use';
 END $$;
 SET LOCAL statement_timeout TO DEFAULT;
