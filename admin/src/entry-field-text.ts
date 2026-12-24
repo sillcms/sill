@@ -33,8 +33,13 @@ function moment(value: string, timeZone: string): string {
   return format.format(at);
 }
 
+// Text stored in place of an id can be the name of something every object has.
+function own<T>(from: Record<string, T> | undefined, key: string): T | undefined {
+  return from && Object.hasOwn(from, key) ? from[key] : undefined;
+}
+
 function linkTitle(id: string, links: EntryPage['links']): string {
-  const link = links?.[id];
+  const link = own(links, id);
   if (!link) return 'Missing';
   return link.restricted ? "Entry you can't open" : link.title || 'Untitled';
 }
@@ -57,7 +62,7 @@ export function fieldText(field: ContentField, value: Stored | undefined, { link
     case 'multiselect':
       return values.map((v) => field.options?.find((o) => o.value === v)?.label ?? v).join(', ');
     case 'media':
-      return files?.[String(value)]?.filename ?? (readsMedia ? 'File not found' : 'File chosen');
+      return own(files, String(value))?.filename ?? (readsMedia ? 'File not found' : 'File chosen');
     case 'reference': {
       // The API names the first three links of a field.
       const more = values.length > 3 ? ` +${values.length - 3}` : '';

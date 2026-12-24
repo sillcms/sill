@@ -17,9 +17,11 @@ const titleOf = (entry: Entry) => entry.title || 'Untitled';
 // No entry has this id: it was deleted, or the text stored here is not an id at all.
 const isGone = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 400);
 
+const isRefused = (error: unknown) => error instanceof ApiError && error.status === 403;
+
 function unread(error: unknown): string {
   if (isGone(error)) return 'Missing';
-  return error instanceof ApiError && error.status === 403 ? "Entry you can't open" : 'Could not load this entry';
+  return isRefused(error) ? "Entry you can't open" : 'Could not load this entry';
 }
 
 // The entries a reference field links to, in their stored order, over a search
@@ -70,11 +72,17 @@ export function ReferenceField({
   const rows = ids.map((one, i) => {
     const { data, error } = linked[i] ?? {};
     const missing = isGone(error);
-    // A query that fails keeps the entry it read before.
-    const entry = missing ? undefined : data;
+    // A query that fails keeps the entry it read before, which this person may no longer open.
+    const entry = missing || isRefused(error) ? undefined : data;
     return { id: one, entry, title: entry ? titleOf(entry) : error ? unread(error) : 'Loading…', missing };
   });
 
+  // A match that is gone since the first page moves the later ones up, past the
+  // place where the next page starts. The total tells, and then all are read again.
+  const loadMore = async () => {
+    const { data, refetch } = await choices.fetchNextPage();
+    if (new Set(data?.pages.map((page) => page.total)).size > 1) await refetch();
+  };
   const pick = (next: string[]) => {
     const added = next.filter((one) => !ids.includes(one));
     // The search reports only what it offers, so a link outside it stays.
@@ -164,7 +172,7 @@ export function ReferenceField({
                     label: choices.isFetchingNextPage ? 'Loading…' : choices.isFetchNextPageError ? 'Could not load more. Try again' : 'Load more',
                     meta: `${(choices.data?.pages.at(-1)?.total ?? 0) - offered.length} left`,
                     onPick: () => {
-                      if (!choices.isFetchingNextPage) void choices.fetchNextPage();
+                      if (!choices.isFetchingNextPage) void loadMore();
                     },
                   }
             }

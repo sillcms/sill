@@ -39,6 +39,7 @@ test('no value a field can hold from another kind breaks the list', () => {
   // An id never shows, and nothing here says that the stored text is not one.
   expect(shown('media')).toEqual(Array(6).fill('File not found'));
   expect(shown('reference')).toEqual([...Array(5).fill('Missing'), 'Missing, Missing']);
+  expect(fieldText(field('old', 'reference'), 'constructor', context)).toBe('Missing');
   expect(fieldText(field('old', 'datetime'), '2027-01-31', context)).toBe('2027-01-31');
   expect(fieldText(field('old', 'datetime'), '2027-02-30T10:00:00Z', context)).toBe('2027-02-30T10:00:00Z');
 });

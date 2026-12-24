@@ -37,6 +37,7 @@ beforeEach(() => {
       const one = /\/entries\/(\w+)$/.exec(url.pathname)?.[1];
       if (one === 'gone') return Response.json({ detail: 'not found' }, { status: 404 });
       if (one === 'shut') return Response.json({ detail: 'forbidden' }, { status: 403 });
+      if (one === 'down') return Response.json({ detail: 'down' }, { status: 500 });
       if (one) return Response.json({ data: PEOPLE.find((p) => p.id === one) ?? person(one, 'Lee') });
       if (/\/(entries|media)\/[^/]+$/.test(url.pathname)) {
         const file = /\/media\/(m\d)$/.exec(url.pathname)?.[1];
@@ -498,16 +499,39 @@ test('every match can be reached, also when one is edited meanwhile: the last ro
   }
 });
 
-test('an entry or file deleted since it was last read is missing, and another failure keeps what was read', async () => {
+test('a match that is gone between two pages hides no other one', async () => {
+  const lees = Array.from({ length: 26 }, (_, i) => person(`lee${i}`, 'Lee', { slug: `lee-${i}` }));
+  answerLists((params) => {
+    const from = Number(params.get('offset'));
+    if (from > 0 && lees.length === 26) lees.shift();
+    return Response.json({ data: lees.slice(from, from + 25), total: lees.length });
+  });
+  const page = await mount({}, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
+  try {
+    await press(q('#field-speakers input'));
+    const row = moreRow();
+    if (!row) throw new Error('no row that loads more');
+    await press(row);
+    await settle();
+    expect(offered()).toHaveLength(25);
+    const last = options().at(-1);
+    if (last) await press(last);
+    expect(page.changed()).toEqual({ speakers: ['lee25'] });
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('an entry deleted or closed to the reader since it was last read shows no title, and another failure keeps it', async () => {
   const seed = (client: QueryClient) => {
-    for (const [id, title] of [['gone', 'Farewell'], ['shut', 'Closed']] as const) {
+    for (const [id, title] of [['gone', 'Farewell'], ['shut', 'Closed'], ['down', 'Kept']] as const) {
       client.setQueryData<unknown>(entryQuery(id).queryKey, person(id, title));
     }
     client.setQueryData<unknown>(mediaDetailQuery('m0').queryKey, image('m0'));
   };
-  const page = await mount({ speakers: ['gone', 'shut'], poster: 'm0' }, { seed });
+  const page = await mount({ speakers: ['gone', 'shut', 'down'], poster: 'm0' }, { seed });
   try {
-    expect(linkRows('speakers')).toEqual(['Missing', 'ClosedDraftEN']);
+    expect(linkRows('speakers')).toEqual(['Missing', "Entry you can't open", 'KeptDraftEN']);
     expect(row('speakers').textContent).toContain('Remove the missing link');
     expect(row('poster').textContent).toContain('File not found');
     expect(row('poster').querySelector('img')).toBeNull();
