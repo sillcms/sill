@@ -1,5 +1,3 @@
-import type { UserPreferences } from '../preferences';
-
 type EditorKeyActions = {
   focusMode: () => boolean;
   toggleFocusMode: (enabled?: boolean) => void;
@@ -73,10 +71,6 @@ export function moveFocusForFocusMode(
   toggle?.focus();
 }
 
-export function withEditorFocusMode(preferences: UserPreferences, enabled: boolean): UserPreferences {
-  return { ...preferences, editor_focus_mode: enabled };
-}
-
 export function wordCount(value: unknown): number {
   const text: string[] = [];
   function collect(part: unknown) {
@@ -94,9 +88,9 @@ export function wordCount(value: unknown): number {
 // newest value to send next, so the last call always ends up stored. A saved
 // result is passed on only when nothing newer is waiting, so an older response
 // never overwrites a newer value.
-export function latestValueWriter<T>(
-  write: (value: T) => Promise<T>,
-  onSaved: (saved: T) => void,
+export function latestValueWriter<T, Saved = T>(
+  write: (value: T) => Promise<Saved>,
+  onSaved: (saved: Saved) => void,
 ): (value: T) => void {
   let pending: { value: T } | null = null;
   let running = false;

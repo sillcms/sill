@@ -1,6 +1,7 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import sitePaths from '../../web/test/site-paths.json';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { type AgentPreview, entryPublicPath, jsonLdTypes, previewState, searchResultPath, shareImageUrl, socialCard } from './agent-preview';
 import { AgentPreviews, PreviewBody } from './agent-previews';
@@ -206,6 +207,35 @@ test('a root-relative share image resolves against the public site', () => {
   expect(shareImageUrl('https://cdn.example/x.jpg', 'https://example.org')).toBe('https://cdn.example/x.jpg');
   expect(shareImageUrl('/media/share.jpg', '')).toBeUndefined();
   expect(shareImageUrl('', 'https://example.org')).toBe('');
+});
+
+test('a document-relative or protocol-relative share image never resolves against the admin', () => {
+  expect(shareImageUrl('media/share.jpg', 'https://example.org')).toBe('https://example.org/media/share.jpg');
+  expect(shareImageUrl('./media/share.jpg', 'https://example.org')).toBe('https://example.org/media/share.jpg');
+  expect(shareImageUrl('//cdn.example/x.jpg', 'https://example.org')).toBe('https://cdn.example/x.jpg');
+  expect(shareImageUrl('media/share.jpg', undefined)).toBeUndefined();
+});
+
+test('the social card loads a root-relative share image from the public site', () => {
+  const client = new QueryClient();
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(entryQuery(id).queryKey, entry({ og_image: '/media/share.jpg' }));
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <AgentPreviews settings={settings()} entryId={id} onEntryChange={() => {}} tab="social" onTabChange={() => {}} />
+    </QueryClientProvider>,
+  );
+  expect(html).toContain('<img src="https://example.org/media/share.jpg"');
+});
+
+// web/src/lib/site-paths.test.ts and api/internal/redirects/sitepaths_test.go
+// check the same cases, so the three copies of the path rule cannot drift apart.
+test('the public path matches the cases the API and the site share', () => {
+  const langs = sitePaths.languages.map((l) => lang(l.code, l.url_prefix, l.is_default));
+  expect(sitePaths.entries.length).toBeGreaterThan(0);
+  for (const c of sitePaths.entries) {
+    expect(entryPublicPath({ type: c.type === 'post' ? 'post' : 'page', slug: c.slug, lang: c.lang }, langs)).toBe(c.path);
+  }
 });
 
 test('a cut-off response with no JSON-LD says what was searched', () => {
