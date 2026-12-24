@@ -49,6 +49,9 @@ var storageWorkLimit = 4 * time.Minute
 // it stays below the same 5 minutes. Tests shorten it.
 var storageCleanupLimit = 30 * time.Second
 
+// replaceLimit is the longest that a replace can run, its recovery included.
+func replaceLimit() time.Duration { return storageWorkLimit + storageCleanupLimit }
+
 // CreateSignedUpload creates a pending row and signs one direct browser upload.
 func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType string, folderID *uuid.UUID, size, max int64, user *auth.User) (SignedUpload, error) {
 	signer, ok := s.driver.(storage.UploadSigner)

@@ -45,7 +45,7 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
 	// A recovery that starts early can use what the work left of its time.
-	settleCtx, cancelSettle := context.WithTimeout(ctx, storageWorkLimit+storageCleanupLimit)
+	settleCtx, cancelSettle := context.WithTimeout(ctx, replaceLimit())
 	defer cancelSettle()
 	ctx, cancel := context.WithTimeout(settleCtx, storageWorkLimit)
 	defer cancel()

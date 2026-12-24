@@ -144,6 +144,25 @@ func (f replaceFixture) cleanupWorker(driver storage.Driver) *CleanupWorker {
 	return NewCleanupWorker(f.pool, driver, f.notify, f.store.jobs)
 }
 
+// anHourLater makes what replaces kept as old as the next run of the cleanup job
+// finds it.
+func (f replaceFixture) anHourLater(t *testing.T) {
+	t.Helper()
+	for _, key := range storedFiles(t, f.root) {
+		if strings.HasPrefix(key, replaceKeyPrefix) {
+			f.backdate(t, key, time.Hour)
+		}
+	}
+}
+
+func (f replaceFixture) backdate(t *testing.T, key string, age time.Duration) {
+	t.Helper()
+	then := time.Now().Add(-age)
+	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(key)), then, then); err != nil {
+		t.Error(err)
+	}
+}
+
 // keep stores bytes that are not the row's under item's key and the row's file
 // where a replace keeps it, as a replace that stopped halfway does.
 func (f replaceFixture) keep(t *testing.T, item Item) string {
@@ -155,6 +174,7 @@ func (f replaceFixture) keep(t *testing.T, item Item) string {
 	if err := f.driver.Put(t.Context(), item.StorageKey, strings.NewReader("the new file"), -1, ""); err != nil {
 		t.Fatal(err)
 	}
+	f.backdate(t, kept, time.Hour)
 	return kept
 }
 
@@ -162,6 +182,7 @@ func (f replaceFixture) keep(t *testing.T, item Item) string {
 // and checks that only the file with the sha256 want is left, or none.
 func expectSettled(t *testing.T, f replaceFixture, item Item, want string) {
 	t.Helper()
+	f.anHourLater(t)
 	worker := f.cleanupWorker(f.driver)
 	if worker.Work(t.Context(), nil) != nil {
 		if err := worker.Work(t.Context(), nil); err != nil {
@@ -497,6 +518,44 @@ func TestTheCleanupJobSettlesAReplaceThatStoppedHalfway(t *testing.T) {
 	}
 }
 
+// The storage finishes the write of a replace whose database session broke, and
+// whose lock is gone, after the cleanup job ran. Then the server stops.
+func TestTheCleanupJobLeavesTheFileOfAReplaceThatMayStillRun(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		name := "it kept the old file"
+		if missing {
+			name = "it kept a marker"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
+			if missing {
+				if err := f.driver.Delete(t.Context(), item.StorageKey); err != nil {
+					t.Fatal(err)
+				}
+			}
+			flaky.onWrite = func() {
+				dropTransaction(t, f.pool)
+				if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
+					t.Errorf("the cleanup job: %v", err)
+				}
+			}
+			stopping := f
+			stopping.driver = flaky
+			stopReplace(t, stopping, item, pngOf(t, 12, 6, 200), false)
+
+			f.anHourLater(t)
+			if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
+				t.Errorf("the next run: %v", err)
+			}
+			if missing {
+				expectMissing(t, f, item)
+				return
+			}
+			expectSettled(t, f, item, item.SHA256)
+		})
+	}
+}
+
 // Neither stored file is the row's when the file was damaged before the replace.
 func TestTheCleanupJobLeavesAReplaceItCannotSettle(t *testing.T) {
 	f := newReplaceFixture(t, nil)
@@ -509,10 +568,7 @@ func TestTheCleanupJobLeavesAReplaceItCannotSettle(t *testing.T) {
 	_, err := f.store.replaceNow(t.Context(), damaged.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
 	kept := expectUnsettled(t, err)
 	allow()
-	old := time.Now().Add(-2 * signedUploadTTL)
-	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(kept)), old, old); err != nil {
-		t.Fatal(err)
-	}
+	f.backdate(t, kept, 2*signedUploadTTL)
 	if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err == nil || !strings.Contains(err.Error(), kept) {
 		t.Errorf("the cleanup job = %v, want an error that names %s", err, kept)
 	}
@@ -599,6 +655,7 @@ func TestTheCleanupJobSettlesAReplaceOfAMissingFile(t *testing.T) {
 	}
 	t.Run("stopped before the commit", func(t *testing.T) {
 		f, item := stop(t, false)
+		f.anHourLater(t)
 		if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
 			t.Errorf("the cleanup job: %v", err)
 		}
@@ -843,8 +900,8 @@ func TestTheCleanupJobRemovesWhatIsLeftAtAKeyNoRowNames(t *testing.T) {
 	}
 }
 
-// The cleanup job waits for the replace, puts the old file back before the
-// replace's own recovery has the row, and then its purge cannot be committed.
+// The cleanup job waits for a replace that runs for too long, puts the old file back
+// before the replace's own recovery has the row, and then its purge cannot be committed.
 func TestARecoveryPurgesWhatAnotherOnePutBack(t *testing.T) {
 	f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
 	refuseWrites(t, f.pool, "media", false)
@@ -855,6 +912,7 @@ func TestARecoveryPurgesWhatAnotherOnePutBack(t *testing.T) {
 	var once sync.Once
 	flaky.onWrite = func() {
 		once.Do(func() {
+			f.anHourLater(t)
 			go func() {
 				cleaned <- NewCleanupWorker(f.pool, f.driver, noPurge, f.store.jobs).Work(context.Background(), nil)
 			}()
@@ -1010,10 +1068,7 @@ func TestTheCleanupJobGivesEveryReplaceItsTurn(t *testing.T) {
 	if err := f.driver.Put(t.Context(), orphan, strings.NewReader("orphan"), -1, ""); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-2 * signedUploadTTL)
-	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(orphan)), old, old); err != nil {
-		t.Fatal(err)
-	}
+	f.backdate(t, orphan, 2*signedUploadTTL)
 
 	worker := f.cleanupWorker(slow)
 	for run := range stalled + 1 {
