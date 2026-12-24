@@ -139,7 +139,7 @@ func TestReplaceOverwritesTheKeyAndKeepsTheFile(t *testing.T) {
 	}
 	f.notify.Reset()
 
-	got, err := f.store.Replace(t.Context(), before.ID, bytes.NewReader(pngOf(t, 1200, 600, 200)), 10<<20, f.owner)
+	got, err := f.store.replaceNow(t.Context(), before.ID, bytes.NewReader(pngOf(t, 1200, 600, 200)), 10<<20, f.owner)
 	if err != nil {
 		t.Fatalf("Replace: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestReplaceRefusesAnotherType(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(jpg.Bytes()), 10<<20, f.owner)
+	_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(jpg.Bytes()), 10<<20, f.owner)
 	var validation ValidationError
 	if !errors.As(err, &validation) || validation.Msg != "Replacement must be the same file type as the original (image/png)" {
 		t.Fatalf("Replace with a JPEG error = %v, want the same-type validation error", err)
@@ -213,7 +213,7 @@ func TestReplaceRefusesAnotherType(t *testing.T) {
 func TestReplaceAPDFWithAPDF(t *testing.T) {
 	f := newReplaceFixture(t, nil)
 	item := f.upload(t, "a.pdf", []byte("%PDF-1.4\nfirst"))
-	got, err := f.store.Replace(t.Context(), item.ID, strings.NewReader("%PDF-1.4\nsecond version"), 10<<20, f.owner)
+	got, err := f.store.replaceNow(t.Context(), item.ID, strings.NewReader("%PDF-1.4\nsecond version"), 10<<20, f.owner)
 	if err != nil {
 		t.Fatalf("Replace PDF: %v", err)
 	}
@@ -226,10 +226,10 @@ func TestReplaceErrors(t *testing.T) {
 	f := newReplaceFixture(t, nil)
 	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
 
-	if _, err := f.store.Replace(t.Context(), uuid.New(), bytes.NewReader(pngOf(t, 8, 6, 1)), 10<<20, f.owner); !errors.Is(err, ErrNotFound) {
+	if _, err := f.store.replaceNow(t.Context(), uuid.New(), bytes.NewReader(pngOf(t, 8, 6, 1)), 10<<20, f.owner); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown id error = %v, want ErrNotFound", err)
 	}
-	_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 1)), 10, f.owner)
+	_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 1)), 10, f.owner)
 	var validation ValidationError
 	if !errors.As(err, &validation) || validation.Msg != "file is too large" {
 		t.Fatalf("over the limit error = %v, want file is too large", err)
@@ -251,7 +251,7 @@ func TestReplaceNeedsTheCapability(t *testing.T) {
 		{"no user", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 99)), 10<<20, tc.user); !errors.Is(err, ErrForbidden) {
+			if _, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 99)), 10<<20, tc.user); !errors.Is(err, ErrForbidden) {
 				t.Fatalf("error = %v, want ErrForbidden", err)
 			}
 			if storedSum(t, f.driver, item.StorageKey) != item.SHA256 {
@@ -260,12 +260,21 @@ func TestReplaceNeedsTheCapability(t *testing.T) {
 		})
 	}
 	editor := &auth.User{ID: testdb.User(t, f.pool, "editor"), Role: auth.RoleEditor}
-	if _, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 50)), 10<<20, editor); err != nil {
+	if _, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 50)), 10<<20, editor); err != nil {
 		t.Fatalf("editor replace: %v", err)
 	}
-	if _, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 60)), 10<<20, f.owner); err != nil {
+	if _, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 60)), 10<<20, f.owner); err != nil {
 		t.Fatalf("author replacing their own upload: %v", err)
 	}
+}
+
+// replaceNow replaces the file that is stored when it is called.
+func (s *Store) replaceNow(ctx context.Context, id uuid.UUID, r io.Reader, max int64, user *auth.User) (Item, error) {
+	was, err := s.StoredFile(ctx, id)
+	if err != nil {
+		return Item{}, err
+	}
+	return s.Replace(ctx, id, was, r, max, user)
 }
 
 // gatedDriver holds the first Put until open is called, and counts Puts.
@@ -343,13 +352,13 @@ func TestConcurrentReplacesLeaveMatchingBytesAndRow(t *testing.T) {
 
 	first := make(chan error, 1)
 	go func() {
-		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
+		_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
 		first <- err
 	}()
 	gate.wait(t, first)
 	second := make(chan error, 1)
 	go func() {
-		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 16, 6, 200)), 10<<20, f.owner)
+		_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 16, 6, 200)), 10<<20, f.owner)
 		second <- err
 	}()
 	waitForLockWait(t, f.pool, gate)
@@ -397,7 +406,7 @@ func TestSavesDoNotWaitForTheUploadOfAReplacement(t *testing.T) {
 
 	replaced := make(chan error, 1)
 	go func() {
-		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
+		_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
 		replaced <- err
 	}()
 	gate.wait(t, replaced)
@@ -453,7 +462,7 @@ func TestReplaceLeavesAFileThatChangedDuringItsUpload(t *testing.T) {
 
 			replaced := make(chan error, 1)
 			go func() {
-				_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
+				_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
 				replaced <- err
 			}()
 			gate.wait(t, replaced)
@@ -500,7 +509,7 @@ func TestDeleteDuringReplaceLeavesNoObject(t *testing.T) {
 
 	replaced := make(chan error, 1)
 	go func() {
-		_, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
+		_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 100)), 10<<20, f.owner)
 		replaced <- err
 	}()
 	gate.wait(t, replaced)
@@ -523,7 +532,7 @@ func TestDeleteDuringReplaceLeavesNoObject(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.root, filepath.FromSlash(item.StorageKey))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("object at %s after delete: %v", item.StorageKey, err)
 	}
-	if _, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 1)), 10<<20, f.owner); !errors.Is(err, ErrNotFound) {
+	if _, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 1)), 10<<20, f.owner); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("replace after delete = %v, want ErrNotFound", err)
 	}
 }
@@ -533,7 +542,7 @@ func TestReplaceSanitizesTheNewFile(t *testing.T) {
 	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
 	polyglot := append(pngOf(t, 12, 6, 200), []byte("<script>alert(1)</script>")...)
 
-	got, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(polyglot), 10<<20, f.owner)
+	got, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(polyglot), 10<<20, f.owner)
 	if err != nil {
 		t.Fatalf("Replace: %v", err)
 	}

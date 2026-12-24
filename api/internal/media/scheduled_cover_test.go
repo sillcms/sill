@@ -37,7 +37,7 @@ func TestCoverOfScheduledWorkNeedsThePublishRight(t *testing.T) {
 				f.exec(t, sql, f.entry, f.file)
 			}
 			replace := func(u *auth.User) error {
-				_, err := f.store.Replace(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, u)
+				_, err := f.store.replaceNow(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, u)
 				return err
 			}
 			if err := replace(f.uploader); !errors.Is(err, db.ErrConflict) {
@@ -84,7 +84,7 @@ func TestFileInScheduledWorkNeedsThePublishRight(t *testing.T) {
 					f.exec(t, `INSERT INTO releases (id, name, status, publish_at) VALUES ($1, 'Launch', 'scheduled', now() + interval '1 day')`, f.entry)
 				}
 				f.exec(t, schedule, f.entry, values[0], values[1], strings.Replace(values[2], "$file", f.file.String(), 1))
-				if _, err := f.store.Replace(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); !errors.Is(err, db.ErrConflict) {
+				if _, err := f.store.replaceNow(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); !errors.Is(err, db.ErrConflict) {
 					t.Errorf("replace by the uploader = %v, want a conflict", err)
 				}
 				if err := f.store.Delete(t.Context(), f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
@@ -108,7 +108,7 @@ func TestFileIDInAnotherFieldOfAScheduledReleaseDoesNotHoldTheFile(t *testing.T)
 	f.exec(t, `INSERT INTO releases (id, name, status, publish_at) VALUES ($1, 'Launch', 'scheduled', now() + interval '1 day')`, f.entry)
 	f.exec(t, `INSERT INTO release_entries (release_id, entry_id, kind, pinned_version, pinned_terms_version, type, lang, title, slug, body, seo, fields, release_status)
 		VALUES ($1, $1, 'new', 1, 0, 'post', 'en', 'Covered', 'covered', '[]', '{}', jsonb_build_object('note', $2::text), 'scheduled')`, f.entry, f.file)
-	if _, err := f.store.Replace(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); err != nil {
+	if _, err := f.store.replaceNow(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); err != nil {
 		t.Errorf("replace by the uploader: %v", err)
 	}
 	if err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
@@ -118,7 +118,7 @@ func TestFileIDInAnotherFieldOfAScheduledReleaseDoesNotHoldTheFile(t *testing.T)
 
 func TestCoverOfUnscheduledWorkStaysWithItsUploader(t *testing.T) {
 	f := newCoverFixture(t)
-	if _, err := f.store.Replace(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); err != nil {
+	if _, err := f.store.replaceNow(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); err != nil {
 		t.Errorf("replace: %v", err)
 	}
 	if err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
@@ -159,7 +159,7 @@ func TestReplaceWaitsForAScheduleOfItsCover(t *testing.T) {
 
 	replaced := make(chan error, 1)
 	go func() {
-		_, err := f.store.Replace(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader)
+		_, err := f.store.replaceNow(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader)
 		replaced <- err
 	}()
 	reachedPut, waitsForEntry := false, false

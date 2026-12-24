@@ -412,7 +412,7 @@ const deleteLockTimeout = time.Second
 var errFileBusy = db.Conflict("the file or an entry that uses it is being changed; try again")
 
 // errFileChanged reports a replace of a file that another replace or an import
-// changed while the new one was checked and uploaded.
+// changed while the new one was received, checked and uploaded.
 var errFileChanged = db.Conflict("the file changed while it was being replaced; reload it and try again")
 
 // errScheduledCover reports a file that scheduled work uses, as its cover or

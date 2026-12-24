@@ -24,8 +24,10 @@ import (
 // the stored bytes and the row's sha256 always come from the same request. The
 // entries that use the file are locked meanwhile, so what can take long comes
 // before: checking the new file and, where the storage can copy, uploading it.
+//
+// was is what StoredFile returned before the caller read any of the new file.
 // A file that changed since then is not overwritten: the replace is a conflict.
-func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int64, user *auth.User) (Item, error) {
+func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.Reader, max int64, user *auth.User) (Item, error) {
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
 		return Item{}, err
@@ -38,10 +40,10 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	defer cancel()
 	// Checked here, a refused request neither uploads nor holds a lock that a
 	// save waits for. The locked row is checked again below.
-	var was storedFile
+	var now StoredFile
 	var mime string
 	var owner *uuid.UUID
-	err = s.pool.QueryRow(ctx, `SELECT storage_key,sha256,mime,uploaded_by FROM media WHERE id=$1 AND status='live'`, id).Scan(&was.key, &was.sha256, &mime, &owner)
+	err = s.pool.QueryRow(ctx, `SELECT storage_key,sha256,mime,uploaded_by FROM media WHERE id=$1 AND status='live'`, id).Scan(&now.key, &now.sha256, &mime, &owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -50,6 +52,9 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	}
 	if !canManage(user, owner) {
 		return Item{}, ErrForbidden
+	}
+	if now != was {
+		return Item{}, errFileChanged
 	}
 	if storage.Sniff(data) != mime {
 		return Item{}, ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", mime), Field: "file"}
@@ -87,12 +92,23 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	return item, nil
 }
 
-// storedFile is the bytes that a media row stands for.
-type storedFile struct{ key, sha256 string }
+// StoredFile is the bytes that a media row stands for.
+type StoredFile struct{ key, sha256 string }
+
+// StoredFile returns the file that a replacement of id starts from, the zero
+// value when there is none: Replace reports that.
+func (s *Store) StoredFile(ctx context.Context, id uuid.UUID) (StoredFile, error) {
+	var f StoredFile
+	err := s.pool.QueryRow(ctx, `SELECT storage_key,sha256 FROM media WHERE id=$1 AND status='live'`, id).Scan(&f.key, &f.sha256)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return StoredFile{}, nil
+	}
+	return f, err
+}
 
 // replace has store write the new bytes under the file's key, if the row still
 // stands for was: an import can have brought another file back under the id.
-func (s *Store) replace(ctx context.Context, id uuid.UUID, was storedFile, upload UploadMetadata, store func(key string) error, user *auth.User) (Item, error) {
+func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, upload UploadMetadata, store func(key string) error, user *auth.User) (Item, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
 			return Item{}, err
@@ -103,7 +119,7 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was storedFile, uploa
 		if err != nil {
 			return Item{}, err
 		}
-		var now storedFile
+		var now StoredFile
 		var oldVersion string
 		var owner *uuid.UUID
 		err = tx.QueryRow(ctx, `SELECT storage_key,sha256,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&now.key, &now.sha256, &oldVersion, &owner)

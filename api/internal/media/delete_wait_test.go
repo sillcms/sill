@@ -91,7 +91,7 @@ func TestDeleteRefusesBeforeItWaitsForAnEntry(t *testing.T) {
 func TestReplaceRefusesBeforeItWaitsForAnEntry(t *testing.T) {
 	f := newCoverFixture(t)
 	err := f.while(t, `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, f.entry, func(ctx context.Context) error {
-		_, err := f.store.Replace(ctx, f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.other)
+		_, err := f.store.replaceNow(ctx, f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.other)
 		return err
 	})
 	if !errors.Is(err, ErrForbidden) {

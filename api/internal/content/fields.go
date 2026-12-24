@@ -895,7 +895,7 @@ func (s *Store) applyFoldedTx(ctx context.Context, tx pgx.Tx, e Entry, draft Inp
 			if folded, err = apply(tx, in); err != nil {
 				return err
 			}
-			_, err = s.followersTx(ctx, tx, e, folded, editor)
+			_, err = s.followersTx(ctx, tx, folded, editor)
 			return err
 		})
 		if _, refused := errors.AsType[ValidationError](err); !refused || e.Status == "scheduled" {
