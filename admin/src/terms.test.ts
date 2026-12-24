@@ -448,30 +448,30 @@ test('selectionLanguage is the one language of the selection', () => {
 });
 
 test('pickerOptions offers nothing, not even Create, before the terms load', () => {
-  expect(pickerOptions(undefined, 'tag', [], 'news')).toEqual({ options: [], create: undefined });
+  expect(pickerOptions(undefined, false, [], 'news')).toEqual({ options: [], create: undefined });
 });
 
 test('pickerOptions lists matching terms the entry lacks, categories as a tree', () => {
   const terms = [term('news'), term('world', 'news'), term('sport')];
-  const got = pickerOptions(terms, 'category', ['sport'], '');
+  const got = pickerOptions(terms, true, ['sport'], '');
   expect(got.options.map((r) => `${r.term.id}:${r.depth}`)).toEqual(['news:0', 'world:1']);
   expect(got.create).toBeUndefined();
 });
 
 test('pickerOptions offers the existing term for a name in another case, and no create', () => {
-  const got = pickerOptions([term('news'), term('sport')], 'tag', [], ' NEWS ');
+  const got = pickerOptions([term('news'), term('sport')], false, [], ' NEWS ');
   expect(got.options.map((r) => r.term.id)).toEqual(['news']);
   expect(got.create).toBeUndefined();
 });
 
 test('pickerOptions offers to create a name no term has', () => {
-  const got = pickerOptions([term('news')], 'tag', [], '  brand new tag ');
+  const got = pickerOptions([term('news')], false, [], '  brand new tag ');
   expect(got.options).toEqual([]);
   expect(got.create).toBe('brand new tag');
 });
 
 test('pickerOptions offers no create for a name the entry already has', () => {
-  const got = pickerOptions([term('news')], 'tag', ['news'], 'news');
+  const got = pickerOptions([term('news')], false, ['news'], 'news');
   expect(got.options).toEqual([]);
   expect(got.create).toBeUndefined();
 });

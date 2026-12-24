@@ -2,6 +2,7 @@
 import { holder } from './test-capabilities';
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
+import type { ContentModel } from './content-model';
 import { entryKeys } from './entries';
 import {
   type AdminSite,
@@ -14,7 +15,7 @@ import {
   shellKeys,
   shellLanguage,
 } from './nav';
-import { EVENT_MODEL, EVENT_TYPE } from './test-content-model';
+import { BUILT_IN_MODEL, EVENT_MODEL, EVENT_TYPE, TAXONOMY_MODEL } from './test-content-model';
 
 const counts = { lang: 'en', pages: 12, posts: 48, assigned_to_me: null, open_comments: null };
 
@@ -95,7 +96,7 @@ describe('navGroups', () => {
 });
 
 describe('declared content types', () => {
-  const groups = navGroups(holder('editor'), counts, EVENT_MODEL.types);
+  const groups = navGroups(holder('editor'), counts, EVENT_MODEL);
   const items = groups.flatMap((g) => g.items).filter((i) => i.to === '/entries');
 
   test('each type is listed by its label and icon, after pages and posts', () => {
@@ -108,7 +109,7 @@ describe('declared content types', () => {
   });
 
   test('a type the code no longer declares is not listed', () => {
-    const left = navGroups(holder('editor'), counts, [EVENT_TYPE]).flatMap((g) => g.items);
+    const left = navGroups(holder('editor'), counts, { model_hash: 'c', types: [EVENT_TYPE] }).flatMap((g) => g.items);
     expect(left.filter((i) => i.to === '/entries').map((i) => i.label)).toEqual(['Events']);
   });
 
@@ -116,6 +117,32 @@ describe('declared content types', () => {
     expect(activeItem(groups, '/entries', 'event')?.label).toBe('Events');
     expect(crumbs(groups, '/entries/new', 'event')).toEqual([{ label: 'Events', to: '/entries?type=event' }, { label: 'New event' }]);
     expect(crumbs(groups, '/entries/abc', 'event', 'Meetup')).toEqual([{ label: 'Events', to: '/entries?type=event' }, { label: 'Meetup' }]);
+  });
+});
+
+describe('declared taxonomies', () => {
+  const terms = (role: string, model?: ContentModel) =>
+    navGroups(holder(role), counts, model).flatMap((g) => g.items).filter((i) => i.to === '/terms').map((i) => i.label);
+
+  test('the terms item is named Taxonomies once one is declared', () => {
+    expect(terms('editor', TAXONOMY_MODEL)).toEqual(['Taxonomies']);
+    expect(crumbs(navGroups(holder('editor'), counts, TAXONOMY_MODEL), '/terms', undefined)).toEqual([{ label: 'Taxonomies' }]);
+  });
+
+  test.each([
+    ['no declaration', { ...BUILT_IN_MODEL, taxonomies: [] }],
+    ['a model cached without the list', BUILT_IN_MODEL],
+    ['no model yet', undefined],
+  ])('with %s it keeps its name', (_, model) => {
+    expect(terms('editor', model)).toEqual(['Categories and tags']);
+  });
+
+  test('a user without terms:manage has no such item', () => {
+    const groups = navGroups(holder('author'), counts, TAXONOMY_MODEL);
+    expect(terms('author', TAXONOMY_MODEL)).toEqual([]);
+    // Opened by its address, the page is named as its title is.
+    expect(crumbs(groups, '/terms', undefined, undefined, TAXONOMY_MODEL)).toEqual([{ label: 'Taxonomies' }]);
+    expect(crumbs(groups, '/terms', undefined, undefined, BUILT_IN_MODEL)).toEqual([{ label: 'Categories and tags' }]);
   });
 });
 

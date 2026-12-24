@@ -63,3 +63,13 @@ export const PERSON_TYPE = type('person', 'People', 'user-round');
 
 export const BUILT_IN_MODEL: ContentModel = { model_hash: 'a', types: [POST_TYPE, PAGE_TYPE] };
 export const EVENT_MODEL: ContentModel = { model_hash: 'b', types: [POST_TYPE, PAGE_TYPE, EVENT_TYPE, PERSON_TYPE] };
+
+// A nested taxonomy of posts and events with archives, and a flat one of posts without.
+export const TAXONOMY_MODEL: ContentModel = {
+  ...EVENT_MODEL,
+  model_hash: 'c',
+  taxonomies: [
+    { key: 'topic', label: 'Topics', singular: 'topic', plural: 'topics', nested: true, types: ['post', 'event'], url_pattern: '/topics/{slug}' },
+    { key: 'area', label: 'Areas', singular: 'area', plural: 'areas', nested: false, types: ['post'], url_pattern: '' },
+  ],
+};

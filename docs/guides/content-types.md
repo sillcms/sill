@@ -347,7 +347,7 @@ beside its `archive.astro`. Categories and tags keep `category.astro` and `tag.a
 
 ## What editors see
 
-The admin reads the types and fields from the API, so a new type or field shows up after the API restarts, without a change
+The admin reads the types, fields and taxonomies from the API, so a new one shows up after the API restarts, without a change
 to the admin. An editor who had the admin open reloads the page to see it.
 
 - **Sidebar.** Pages and Posts come first, then the other types in the order of `types.go`, each with its `Label` and
@@ -374,6 +374,12 @@ to the admin. An editor who had the admin open reloads the page to see it.
 - **Entry list.** The columns are those of `ListColumns`. Under **View**, an editor can show, hide and move all built-in columns and
   the type's fields, and sort by a field with `Sortable()`. A reference column names the first three entries it links to. The
   choice of columns for a declared type stays in the browser; to keep it on the account, or share it, save a view.
+- **Taxonomies.** Once the code [declares a taxonomy](../reference/api.md#declared-taxonomies), the sidebar item **Categories
+  and tags** is called **Taxonomies**, and its screen has a tab for each taxonomy, named by its `Label`. When `Nested` is on,
+  the tab shows the terms as a tree and a term has a **Parent** field. In the entry editor, each taxonomy whose `Types` lists
+  the entry's type has a row after Tags, where editors add, create and remove terms. A user without the `terms:manage`
+  permission has no terms screen; in the editor they see the entry's terms and can only remove them. The entry list, Quick
+  edit and bulk actions do not show these terms.
 - **Everywhere else.** Bulk actions, the trash, saved views, the review screen, search and the translations overview work for
   every type and use its `Label` and `Singular`.
 

@@ -1,14 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { keepPreviousData, noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { ArrowDown, ArrowUp, GitMerge, Languages, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { whileOwnedBy } from '../../../api';
+import { sessionQuery, whileOwnedBy } from '../../../api';
+import { can } from '../../../capabilities';
+import { contentModelQuery } from '../../../content-model';
 import { applyServerErrors } from '../../../form-errors';
 import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
-import { siteQuery } from '../../../nav';
+import { siteQuery, termsLabel } from '../../../nav';
 import { pageOwner } from '../../../session-expiry';
 import { slugify } from '../../../slug';
 import {
@@ -25,8 +27,9 @@ import {
   presentIds,
   reorderTerms,
   seoText,
+  taxonomies,
   type Taxonomy,
-  TAXONOMIES,
+  taxonomyNamed,
   TERM_PAGE_SIZE,
   termKeys,
   termListQuery,
@@ -50,7 +53,7 @@ import { Tabs } from '../../../ui/Tabs';
 import '../../../screens.css';
 
 const TermSearch = z.object({
-  taxonomy: z.enum(TAXONOMIES).default('category').catch('category'),
+  taxonomy: z.string().min(1).default('category').catch('category'),
   page: z.number().int().positive().default(1).catch(1),
   lang: z.string().min(1).optional().catch(undefined),
   q: z.string().min(1).max(200).optional().catch(undefined),
@@ -59,16 +62,14 @@ const TermSearch = z.object({
 export const Route = createFileRoute('/_app/terms/')({
   validateSearch: TermSearch,
   loaderDeps: ({ search }) => search,
-  loader: ({ context, deps }) => {
-    void context.queryClient.query(termListQuery(deps)).catch(noop);
+  // The model says which taxonomies exist; without it the screen has categories and tags.
+  loader: async ({ context, deps }) => {
+    if (!can(context.queryClient.getQueryData(sessionQuery.queryKey), 'terms:manage')) return;
+    const model = await context.queryClient.query({ ...contentModelQuery, staleTime: 'static' }).catch(() => undefined);
+    void context.queryClient.query(termListQuery({ ...deps, taxonomy: taxonomyNamed(model, deps.taxonomy).key })).catch(noop);
   },
   component: TermsPage,
 });
-
-const LABELS: Record<Taxonomy, { plural: string; one: string }> = {
-  category: { plural: 'Categories', one: 'category' },
-  tag: { plural: 'Tags', one: 'tag' },
-};
 
 type Open =
   | { kind: 'create' }
@@ -76,15 +77,32 @@ type Open =
   | { kind: 'bulk-delete'; ids: string[] }
   | null;
 
-function count(n: number, label: { plural: string; one: string }) {
-  return `${n} ${n === 1 ? label.one : label.plural.toLowerCase()}`;
+function count(n: number, taxonomy: Taxonomy) {
+  return `${n} ${n === 1 ? taxonomy.singular : taxonomy.plural}`;
 }
 
 function TermsPage() {
+  const { data: me } = useSuspenseQuery(sessionQuery);
+  const { data: model } = useQuery(contentModelQuery);
+  const title = termsLabel(model);
+  if (can(me, 'terms:manage')) return <Terms title={title} />;
+  return (
+    <Page>
+      <PageHeader title={title} />
+      <p className="pg-alert" role="alert">
+        Only editors and administrators can manage {title.toLowerCase()}.
+      </p>
+    </Page>
+  );
+}
+
+function Terms({ title }: { title: string }) {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const { data: model } = useQuery(contentModelQuery);
+  const taxonomy = taxonomyNamed(model, search.taxonomy);
   const { data, isPending, isError, isPlaceholderData, refetch } = useQuery({
-    ...termListQuery(search),
+    ...termListQuery({ ...search, taxonomy: taxonomy.key }),
     placeholderData: keepPreviousData,
   });
   const known = useQuery(languagesQuery);
@@ -103,8 +121,7 @@ function TermsPage() {
     rows.filter((t) => chosen.has(t.id)).map((t) => t.lang),
   );
   const languages = languageList(known.data, rows.map((t) => t.lang).concat(search.lang ?? []));
-  const label = LABELS[search.taxonomy];
-  const tree = search.taxonomy === 'category' ? termTree(rows) : rows.map((term) => ({ term, depth: 0 }));
+  const tree = taxonomy.nested ? termTree(rows) : rows.map((term) => ({ term, depth: 0 }));
   // `move` orders one taxonomy and language, and a search shows only part of it.
   const moveLang = search.q ? undefined : search.lang;
   const allOnPage = rows.length > 0 && rows.every((t) => chosen.has(t.id));
@@ -118,7 +135,7 @@ function TermsPage() {
   const move = useMutation({
     mutationFn: async ({ id, direction, lang }: { id: string; direction: 'up' | 'down'; lang: string }) => {
       const owner = pageOwner.get();
-      const every = await queryClient.fetchQuery({ ...everyTermQuery(search.taxonomy, lang), staleTime: 0 }).finally(() => whileOwnedBy(owner));
+      const every = await queryClient.fetchQuery({ ...everyTermQuery(taxonomy.key, lang), staleTime: 0 }).finally(() => whileOwnedBy(owner));
       const order = reorderTerms(every, id, direction);
       if (order) await moveTerms(order);
     },
@@ -139,8 +156,8 @@ function TermsPage() {
       void queryClient.invalidateQueries({ queryKey: termKeys.lists() });
       const skipped = ids.length - created.length;
       showToast(
-        `Created ${count(created.length, label)} in ${lang.toUpperCase()}.` +
-          (skipped > 0 ? ` ${count(skipped, label)} already had a ${lang.toUpperCase()} version.` : ''),
+        `Created ${count(created.length, taxonomy)} in ${lang.toUpperCase()}.` +
+          (skipped > 0 ? ` ${count(skipped, taxonomy)} already had a ${lang.toUpperCase()} version.` : ''),
       );
       setSelected([]);
     },
@@ -151,23 +168,23 @@ function TermsPage() {
 
   return (
     <Page>
-      <NewAction label={`New ${label.one}`} onClick={() => setOpen({ kind: 'create' })} />
+      <NewAction label={`New ${taxonomy.singular}`} onClick={() => setOpen({ kind: 'create' })} />
       <PageHeader
-        title="Categories and tags"
-        sub={data ? `${data.total} ${data.total === 1 ? label.one : label.plural.toLowerCase()}` : undefined}
+        title={title}
+        sub={data ? count(data.total, taxonomy) : undefined}
       />
       <Tabs
         label="Taxonomy"
-        value={search.taxonomy}
+        value={taxonomy.key}
         onValueChange={(t) => {
           setSelected([]);
-          void navigate({ search: (prev) => ({ ...prev, taxonomy: TermSearch.shape.taxonomy.parse(t), page: 1 }) });
+          void navigate({ search: (prev) => ({ ...prev, taxonomy: t, page: 1 }) });
         }}
-        tabs={TAXONOMIES.map((t) => ({ value: t, label: LABELS[t].plural }))}
+        tabs={taxonomies(model).map((t) => ({ value: t.key, label: t.label }))}
       />
       <Toolbar>
         <SearchBox
-          label={`Search ${label.plural.toLowerCase()}`}
+          label={`Search ${taxonomy.plural}`}
           placeholder="Search name or slug"
           value={search.q}
           maxLength={200}
@@ -227,11 +244,11 @@ function TermsPage() {
 
       {isError && !data ? (
         <div className="ui-tbl-wrap">
-          <LoadError what={label.plural.toLowerCase()} onRetry={() => void refetch()} />
+          <LoadError what={taxonomy.plural} onRetry={() => void refetch()} />
         </div>
       ) : (
         <div className="pg-tbl pg-wide pg-stack">
-          <Table label={label.plural}>
+          <Table label={taxonomy.label}>
             <thead>
               <tr>
                 <th scope="col" className="tm-ck">
@@ -339,7 +356,7 @@ function TermsPage() {
               ))}
             </tbody>
           </Table>
-          {!isPending && tree.length === 0 && <EmptyState title={`No ${label.plural.toLowerCase()} match.`} />}
+          {!isPending && tree.length === 0 && <EmptyState title={`No ${taxonomy.plural} match.`} />}
         </div>
       )}
       {!moveLang && tree.length > 1 && (
@@ -362,21 +379,20 @@ function TermsPage() {
 
       {(open?.kind === 'create' || open?.kind === 'edit') && (
         <TermForm
-          taxonomy={search.taxonomy}
+          taxonomy={taxonomy}
           term={open.kind === 'edit' ? open.term : undefined}
-          title={open.kind === 'edit' ? `Edit ${label.one}` : `New ${label.one}`}
+          title={open.kind === 'edit' ? `Edit ${taxonomy.singular}` : `New ${taxonomy.singular}`}
           languages={languages}
           defaultLang={search.lang ?? defaultLanguage(known.data) ?? languages[0] ?? ''}
           onDone={close}
         />
       )}
-      {open?.kind === 'merge' && <MergeForm term={open.term} title={`Merge ${label.one}`} onDone={close} />}
-      {open?.kind === 'delete' && <DeleteConfirm term={open.term} title={`Delete ${label.one}`} onDone={close} />}
+      {open?.kind === 'merge' && <MergeForm term={open.term} title={`Merge ${taxonomy.singular}`} onDone={close} />}
+      {open?.kind === 'delete' && <DeleteConfirm term={open.term} taxonomy={taxonomy} onDone={close} />}
       {open?.kind === 'bulk-delete' && (
         <BulkDeleteConfirm
           ids={open.ids}
-          label={label}
-          taxonomy={search.taxonomy}
+          taxonomy={taxonomy}
           onDeleted={() => setSelected([])}
           onDone={close}
         />
@@ -473,13 +489,13 @@ function TermForm({
     },
   });
   const lang = watch('lang');
-  const needsParents = taxonomy === 'category' && lang !== '';
-  const parents = useQuery({ ...everyTermQuery('category', lang), enabled: needsParents });
+  const needsParents = taxonomy.nested && lang !== '';
+  const parents = useQuery({ ...everyTermQuery(taxonomy.key, lang), enabled: needsParents });
 
   const save = useMutation({
     mutationFn: (values: TermFormValues) => {
       const input = {
-        taxonomy,
+        taxonomy: taxonomy.key,
         lang: values.lang,
         slug: values.slug,
         name: values.name,
@@ -539,7 +555,7 @@ function TermForm({
         </datalist>
         {needsParents && !parents.isSuccess && (
           <p className={parents.isError ? 'pg-alert' : 'pg-note'}>
-            {parents.isError ? 'Could not load the categories to choose a parent from.' : 'Loading parent categories…'}
+            {parents.isError ? `Could not load the ${taxonomy.plural} to choose a parent from.` : `Loading parent ${taxonomy.plural}…`}
           </p>
         )}
         {/* The select mounts only with its options, or it would show the saved parent as top level. */}
@@ -647,7 +663,7 @@ function MergeForm({ term, title, onDone }: { term: AdminTerm; title: string; on
   );
 }
 
-function DeleteConfirm({ term, title, onDone }: { term: AdminTerm; title: string; onDone: () => void }) {
+function DeleteConfirm({ term, taxonomy, onDone }: { term: AdminTerm; taxonomy: Taxonomy; onDone: () => void }) {
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: () => deleteTerm(term.id),
@@ -662,8 +678,8 @@ function DeleteConfirm({ term, title, onDone }: { term: AdminTerm; title: string
       open
       onOpenChange={(open) => !open && onDone()}
       size="sm"
-      title={title}
-      description={`Delete “${term.name}”? ${term.entry_count} entries lose it${term.taxonomy === 'category' ? ', and its child categories move to the top level' : ''}.`}
+      title={`Delete ${taxonomy.singular}`}
+      description={`Delete “${term.name}”? ${term.entry_count} entries lose it${taxonomy.nested ? `, and its child ${taxonomy.plural} move to the top level` : ''}.`}
       footer={
         <>
           <DialogClose>
@@ -680,19 +696,17 @@ function DeleteConfirm({ term, title, onDone }: { term: AdminTerm; title: string
 
 function BulkDeleteConfirm({
   ids,
-  label,
   taxonomy,
   onDeleted,
   onDone,
 }: {
   ids: string[];
-  label: { plural: string; one: string };
   taxonomy: Taxonomy;
   onDeleted: () => void;
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
-  const what = count(ids.length, label);
+  const what = count(ids.length, taxonomy);
   const remove = useMutation({
     mutationFn: () => bulkDeleteTerms(ids),
     onSuccess: () => {
@@ -708,7 +722,7 @@ function BulkDeleteConfirm({
       onOpenChange={(open) => !open && onDone()}
       size="sm"
       title={`Delete ${what}?`}
-      description={`${ids.length === 1 ? 'It is' : 'They are'} removed from every entry that uses ${ids.length === 1 ? 'it' : 'them'}${taxonomy === 'category' ? ', and child categories move to the top level' : ''}. This can't be undone.`}
+      description={`${ids.length === 1 ? 'It is' : 'They are'} removed from every entry that uses ${ids.length === 1 ? 'it' : 'them'}${taxonomy.nested ? `, and child ${taxonomy.plural} move to the top level` : ''}. This can't be undone.`}
       footer={
         <>
           <DialogClose>
