@@ -541,7 +541,7 @@ func importBundleCommand(opts entriesImportOptions, stdout, stderr io.Writer) er
 	return runVerifiedBundleImport(ctx, verified, pool, contentStore, mediaStore, driver, stdout, stderr)
 }
 
-func openBundleStores(ctx context.Context, cfg config.Config) (*pgxpool.Pool, *content.Store, *media.Store, storage.Driver, error) {
+func openBundleStores(ctx context.Context, cfg config.Config) (*pgxpool.Pool, *content.Store, *media.Store, storage.Creator, error) {
 	pool, err := openPool(ctx)
 	if err != nil {
 		return nil, nil, nil, nil, err
@@ -562,7 +562,7 @@ func openBundleStores(ctx context.Context, cfg config.Config) (*pgxpool.Pool, *c
 	return pool, contentStore, mediaStore, driver, nil
 }
 
-func newCLIMediaDriver(cfg config.Config) (storage.Driver, error) {
+func newCLIMediaDriver(cfg config.Config) (storage.Creator, error) {
 	switch cfg.MediaDriver {
 	case "local":
 		return storage.NewLocal(cfg.MediaDir)

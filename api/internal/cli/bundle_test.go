@@ -916,7 +916,7 @@ func TestEntriesImportBundleRechecksReusedMediaInItsWriteTransaction(t *testing.
 			notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
 			changing := media.NewStore(pool, driver, notifier, jobs)
 			admin := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
-			hooked := &openHook{Driver: driver, key: fixture.posterKey, afterClose: func() {
+			hooked := &openHook{Creator: driver, key: fixture.posterKey, afterClose: func() {
 				if err := tc.change(t, changing, fixture, admin); err != nil {
 					t.Errorf("change the reused media after its check: %v", err)
 				}
@@ -1289,28 +1289,28 @@ func TestEntriesImportBundleStopsWhenAnEntryDiffers(t *testing.T) {
 // putHook records the keys written to it and runs before ahead of the first
 // write, between an import's plan and its storage writes.
 type putHook struct {
-	storage.Driver
+	storage.Creator
 	before func()
 	puts   []string
 }
 
-func (d *putHook) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+func (d *putHook) PutNew(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
 	if before := d.before; before != nil {
 		d.before = nil
 		before()
 	}
 	d.puts = append(d.puts, key)
-	return d.Driver.Put(ctx, key, r, size, mime)
+	return d.Creator.PutNew(ctx, key, r, size, mime)
 }
 
 type deleteHook struct {
-	storage.Driver
+	storage.Creator
 	keys []string
 }
 
 func (d *deleteHook) Delete(ctx context.Context, key string) error {
 	d.keys = append(d.keys, key)
-	return d.Driver.Delete(ctx, key)
+	return d.Creator.Delete(ctx, key)
 }
 
 func terminateBundleImportLock(t *testing.T, pool *pgxpool.Pool) {
@@ -1326,14 +1326,14 @@ func terminateBundleImportLock(t *testing.T, pool *pgxpool.Pool) {
 }
 
 type openHook struct {
-	storage.Driver
+	storage.Creator
 	key        string
 	afterClose func()
 	fired      bool
 }
 
 func (d *openHook) Open(ctx context.Context, key string) (io.ReadCloser, error) {
-	r, err := d.Driver.Open(ctx, key)
+	r, err := d.Creator.Open(ctx, key)
 	if err != nil || d.fired || key != d.key {
 		return r, err
 	}
@@ -1368,14 +1368,14 @@ func verifyTestBundle(t *testing.T, bundle string) *verifiedBundle {
 	return verified
 }
 
-func importVerifiedForTest(t *testing.T, pool *pgxpool.Pool, verified *verifiedBundle, driver storage.Driver) error {
+func importVerifiedForTest(t *testing.T, pool *pgxpool.Pool, verified *verifiedBundle, driver storage.Creator) error {
 	t.Helper()
 	notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
 	return runVerifiedBundleImport(t.Context(), verified, pool, content.NewStore(pool, notifier),
 		media.NewStore(pool, driver, notifier, nil), driver, io.Discard, io.Discard)
 }
 
-func bundleTarget(t *testing.T) (*pgxpool.Pool, storage.Driver) {
+func bundleTarget(t *testing.T) (*pgxpool.Pool, storage.Creator) {
 	t.Helper()
 	pool := testdb.Open(t)
 	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
@@ -1417,7 +1417,7 @@ func TestEntriesImportBundleKeepsTheFilesOfAConcurrentImport(t *testing.T) {
 	verified := verifyTestBundle(t, fixture.bundle)
 
 	var second error
-	first := importVerifiedForTest(t, pool, verified, &putHook{Driver: driver, before: func() {
+	first := importVerifiedForTest(t, pool, verified, &putHook{Creator: driver, before: func() {
 		second = importVerifiedForTest(t, pool, verified, driver)
 	}})
 	for _, key := range []string{fixture.coverKey, fixture.posterKey} {
@@ -1432,6 +1432,54 @@ func TestEntriesImportBundleKeepsTheFilesOfAConcurrentImport(t *testing.T) {
 		t.Errorf("entries/media = %d/%d, want 1/2", entries, mediaRows)
 	}
 	expectRerunWritesNothing(t, fixture.bundle)
+}
+
+// The first import passes its lock check, loses the lock and is overtaken.
+func TestEntriesImportBundleNeverReplacesTheFileOfAnotherImport(t *testing.T) {
+	pool, driver := bundleTarget(t)
+	firstDir, row, _ := validTestBundle(t)
+	other := testPNG(t, color.RGBA{G: 200, A: 255})
+	secondDir := t.TempDir()
+	writeTestBundle(t, secondDir, `{"type":"post","slug":"one","lang":"en","title":"One","body":[],"seo":{}}`+"\n",
+		[]media.BundleMedia{row}, []testBundleFile{{path: "media/" + row.StorageKey, data: other}}, nil)
+	first, second := verifyTestBundle(t, firstDir), verifyTestBundle(t, secondDir)
+
+	err := importVerifiedForTest(t, pool, first, &putHook{Creator: driver, before: func() {
+		terminateBundleImportLock(t, pool)
+		if err := importVerifiedForTest(t, pool, second, driver); err != nil {
+			t.Errorf("second import: %v", err)
+		}
+	}})
+	if !errors.Is(err, storage.ErrExists) {
+		t.Errorf("first import error = %v, want the existing file kept", err)
+	}
+	if ok, err := storedObjectMatches(t.Context(), driver, row.StorageKey, second.media[0].item.Upload); err != nil || !ok {
+		t.Errorf("the second import's file matches its media row = %v, %v, want true", ok, err)
+	}
+}
+
+func TestReusedEntryMetTwiceIsAChangedEntry(t *testing.T) {
+	pool, _ := bundleTarget(t)
+	dir := t.TempDir()
+	writeTestBundle(t, dir, `{"type":"post","slug":"one","lang":"en","title":"One","body":[],"seo":{}}`+"\n", nil, nil, nil)
+	if code, _, stderr := importBundleForTest(t, dir); code != 0 {
+		t.Fatalf("import code = %d, stderr %q", code, stderr)
+	}
+	var row existingBundleEntry
+	if err := pool.QueryRow(t.Context(), `SELECT id, version FROM entries`).Scan(&row.id, &row.version); err != nil {
+		t.Fatal(err)
+	}
+	before := row
+	before.version--
+	err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		if err := checkReusedBundleEntriesTx(t.Context(), tx, []existingBundleEntry{row}); err != nil {
+			t.Errorf("an entry that did not change: %v", err)
+		}
+		return checkReusedBundleEntriesTx(t.Context(), tx, []existingBundleEntry{before, row})
+	})
+	if err == nil || !strings.Contains(err.Error(), "changed or was deleted") {
+		t.Errorf("an entry read at two addresses: error = %v, want it reported as changed", err)
+	}
 }
 
 func TestEntriesImportBundleWaitsForAPendingFileDelete(t *testing.T) {
@@ -1481,8 +1529,8 @@ func TestEntriesImportBundleKeepsItsFilesWhenEntriesFail(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hook := &putHook{Driver: driver}
-	deletes := &deleteHook{Driver: hook}
+	hook := &putHook{Creator: driver}
+	deletes := &deleteHook{Creator: hook}
 	err = importVerifiedForTest(t, pool, verified, deletes)
 	if err == nil || !strings.Contains(err.Error(), "requires approval") {
 		t.Fatalf("import error = %v, want the published entry refused", err)
@@ -1656,7 +1704,7 @@ func TestEntriesImportBundleRefusesASiteThatChangedWhileItStoredFiles(t *testing
 			row.Alt = "A red square"
 			writeTestBundle(t, dir, parent+child, []media.BundleMedia{row}, []testBundleFile{{path: "media/" + row.StorageKey, data: data}}, nil)
 
-			hook := &putHook{Driver: driver, before: func() {
+			hook := &putHook{Creator: driver, before: func() {
 				if tc.change == "" {
 					setDefaultLanguage(t, pool, "de")
 					return
@@ -1799,7 +1847,7 @@ func TestEntriesImportBundleStopsWhenItLosesItsLock(t *testing.T) {
 	pool, driver := bundleTarget(t)
 	useEventMediaModel(t)
 	verified := verifyTestBundle(t, writeCollisionBundle(t).bundle)
-	hook := &putHook{Driver: driver, before: func() { terminateBundleImportLock(t, pool) }}
+	hook := &putHook{Creator: driver, before: func() { terminateBundleImportLock(t, pool) }}
 
 	if err := importVerifiedForTest(t, pool, verified, hook); err == nil {
 		t.Error("the import reported success although it lost its lock")

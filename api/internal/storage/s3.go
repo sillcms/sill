@@ -156,6 +156,18 @@ func (s *S3) ObjectKey(key string) (string, error) {
 }
 
 func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	return s.put(ctx, key, r, size, mime, false)
+}
+
+func (s *S3) PutNew(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	err := s.put(ctx, key, r, size, mime, true)
+	if minio.ToErrorResponse(err).StatusCode == http.StatusPreconditionFailed {
+		return ErrExists
+	}
+	return err
+}
+
+func (s *S3) put(ctx context.Context, key string, r io.Reader, size int64, mime string, onlyNew bool) error {
 	object, err := s.ObjectKey(key)
 	if err != nil {
 		return err
@@ -168,6 +180,9 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, mime 
 	// A public bucket host would otherwise render PDFs inline on its own origin.
 	if mime == "application/pdf" {
 		opts.ContentDisposition = "attachment"
+	}
+	if onlyNew {
+		opts.SetMatchETagExcept("*")
 	}
 	_, err = s.client.PutObject(ctx, s.bucket, object, r, size, opts)
 	return err

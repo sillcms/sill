@@ -42,7 +42,7 @@ type plannedMedia struct {
 	write     bool
 }
 
-func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool *pgxpool.Pool, contentStore *content.Store, mediaStore *media.Store, driver storage.Driver, stdout, stderr io.Writer) error {
+func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool *pgxpool.Pool, contentStore *content.Store, mediaStore *media.Store, driver storage.Creator, stdout, stderr io.Writer) error {
 	// One import at a time, so that two never write the same file. All the
 	// import's queries run on the lock's session: a pool of one connection has no
 	// second one to give, and an import that lost its lock cannot commit.
@@ -104,11 +104,12 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 		if err != nil {
 			return failed(err)
 		}
-		// Another import may own the key once the lock is gone.
+		// Another import may own the key once the lock is gone, so PutNew never
+		// replaces a file: the lock can also be lost while it runs.
 		if err := lock.Ping(ctx); err != nil {
 			return failed(fmt.Errorf("lost the bundle import lock: %w", err))
 		}
-		if err := driver.Put(ctx, planned.targetKey, bytes.NewReader(upload.Data), upload.Size, upload.MIME); err != nil {
+		if err := driver.PutNew(ctx, planned.targetKey, bytes.NewReader(upload.Data), upload.Size, upload.MIME); err != nil {
 			return failed(fmt.Errorf("store media %s: %w", planned.item.ID, err))
 		}
 		stored++
@@ -157,6 +158,10 @@ func checkReusedBundleEntriesTx(ctx context.Context, tx pgx.Tx, reused []existin
 	versions := map[uuid.UUID]int{}
 	ids := make([]uuid.UUID, 0, len(reused))
 	for _, row := range reused {
+		// The plan reads entry by entry, so it can meet one twice when it moves.
+		if _, repeated := versions[row.id]; repeated {
+			return entryChangedError(row.id)
+		}
 		versions[row.id] = row.version
 		ids = append(ids, row.id)
 	}
@@ -175,9 +180,13 @@ func checkReusedBundleEntriesTx(ctx context.Context, tx pgx.Tx, reused []existin
 		return err
 	}
 	for id := range versions {
-		return fmt.Errorf("entry %s changed or was deleted in the target site while the import ran; run it again", id)
+		return entryChangedError(id)
 	}
 	return nil
+}
+
+func entryChangedError(id uuid.UUID) error {
+	return fmt.Errorf("entry %s changed or was deleted in the target site while the import ran; run it again", id)
 }
 
 func checkReusedBundleMediaTx(ctx context.Context, tx pgx.Tx, plan []plannedMedia) error {
