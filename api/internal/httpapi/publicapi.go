@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -611,7 +612,8 @@ func absolutePublicURL(site *url.URL, value string) string {
 // are dropped; links and buttons whose target content.ValidLinkHref refuses
 // are dropped, keeping a link's text; and image srcs are made absolute. The
 // same applies to the blocks inside a section's columns and FAQ answers and
-// to its images; other section fields are returned as stored. A body it
+// to its images, buttons, cards and logos (a card or logo stays without its
+// link); other section fields are returned as stored. A body it
 // cannot read is served empty rather than as stored.
 func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 	var blocks []map[string]any
@@ -654,7 +656,7 @@ func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, boo
 			}
 		}
 		if t == "button" {
-			if href, _ := block["href"].(string); !content.ValidLinkHref(href) {
+			if !validPublicHref(block["href"]) {
 				changed = true
 				continue
 			}
@@ -676,19 +678,27 @@ func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, boo
 }
 
 // publicSection cleans the blocks a section holds, a column's blocks and an
-// FAQ answer's text blocks, and makes its image srcs absolute like an image
-// block's.
+// FAQ answer's text blocks, drops its link targets that a button block may not
+// have, and makes its image srcs absolute like an image block's.
 func publicSection(section map[string]any, site *url.URL) bool {
-	changed := false
+	changed := dropUnsafeButtons(section)
 	images := []any{section["image"], section["photo"]}
 	cards, _ := section["cards"].([]any)
 	for _, raw := range cards {
 		if card, ok := raw.(map[string]any); ok {
 			images = append(images, card["image"])
+			changed = dropUnsafeButtons(card) || changed
 		}
 	}
 	logos, _ := section["logos"].([]any)
 	images = append(images, logos...)
+	for _, raw := range slices.Concat(cards, logos) {
+		item, _ := raw.(map[string]any)
+		if href, has := item["href"]; has && !validPublicHref(href) {
+			delete(item, "href")
+			changed = true
+		}
+	}
 	for _, raw := range images {
 		img, _ := raw.(map[string]any)
 		if src, ok := img["src"].(string); ok && src != "" {
@@ -732,6 +742,26 @@ func publicSection(section map[string]any, site *url.URL) bool {
 		}
 	}
 	return changed
+}
+
+func validPublicHref(raw any) bool {
+	href, _ := raw.(string)
+	return content.ValidLinkHref(href)
+}
+
+// dropUnsafeButtons removes from the buttons of a section or card the ones
+// whose target content.ValidLinkHref refuses, and reports whether it did.
+func dropUnsafeButtons(holder map[string]any) bool {
+	buttons, _ := holder["buttons"].([]any)
+	kept := slices.DeleteFunc(slices.Clone(buttons), func(raw any) bool {
+		button, _ := raw.(map[string]any)
+		return !validPublicHref(button["href"])
+	})
+	if len(kept) == len(buttons) {
+		return false
+	}
+	holder["buttons"] = kept
+	return true
 }
 
 // dropUnsafeMarkDefs removes from block the mark definitions that carry an

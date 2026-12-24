@@ -37,6 +37,19 @@ func TestPublicBodySections(t *testing.T) {
 	}
 }
 
+func TestPublicBodyDropsUnsafeSectionLinks(t *testing.T) {
+	site, _ := url.Parse("https://example.test/")
+	body := `[{"_type":"sectionHero","heading":"H","buttons":[{"text":"Good","href":"/go/"},{"text":"Bad","href":"javascript:alert(1)"},{"text":"None"}]},` +
+		`{"_type":"sectionCards","buttons":[{"text":"Bad","href":"data:text/html,x"}],"cards":[{"title":"A","href":"javascript:alert(1)"},{"title":"B","href":"https://example.com/","buttons":[{"text":"Bad","href":"//evil.example"}]}]},` +
+		`{"_type":"sectionLogos","logos":[{"alt":"L","href":"javascript:alert(1)"},{"alt":"M","href":"/m/"}]}]`
+	want := `[{"_type":"sectionHero","heading":"H","buttons":[{"text":"Good","href":"/go/"}]},` +
+		`{"_type":"sectionCards","buttons":[],"cards":[{"title":"A"},{"title":"B","href":"https://example.com/","buttons":[]}]},` +
+		`{"_type":"sectionLogos","logos":[{"alt":"L"},{"alt":"M","href":"/m/"}]}]`
+	if got := publicBody(json.RawMessage(body), site); !sameJSON(t, got, []byte(want)) {
+		t.Errorf("publicBody = %s\nwant %s", got, want)
+	}
+}
+
 func TestPublicBodyDropsHiddenUnknownSection(t *testing.T) {
 	site, _ := url.Parse("https://example.test/")
 	body := `[{"_type":"sectionFuture","heading":"Secret","settings":{"hidden":true}},` +
@@ -241,6 +254,7 @@ func TestEntryPlainTextPerSectionType(t *testing.T) {
 	_, pool := testApp(t)
 	for _, tc := range []struct{ name, body, want string }{
 		{"hidden children", `[{"_type":"sectionCta","heading":"Shown","settings":{"hidden":true},"children":[{"text":"leak"}]},{"_type":"block","children":[{"text":"plain"}]}]`, "plain"},
+		{"hidden children of a type not indexed", `[{"_type":"sectionInstall","settings":{"hidden":true},"children":[{"text":"leak"}]},{"_type":"sectionFuture","children":[{"text":"leak"}]},{"_type":"block","children":[{"text":"plain"}]}]`, "plain"},
 		{"visible section ignores children", `[{"_type":"sectionCta","heading":"Shown","children":[{"text":"leak"}]}]`, "Shown"},
 		{"unknown field", `[{"_type":"sectionHero","heading":"H","text":"future","quote":"q","cards":[{"title":"t"}]}]`, "H"},
 		{"faq order", `[{"_type":"sectionFaq","items":[{"question":"Q1","answer":[{"_type":"block","children":[{"text":"A1"}]}]},{"question":"Q2","answer":[{"_type":"block","children":[{"text":"A2"}]}]}]}]`, "Q1 A1 Q2 A2"},

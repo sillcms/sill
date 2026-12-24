@@ -476,11 +476,12 @@ translation progress. Revisions, restore and translation progress cover sections
 counts each section like a paragraph. An install section's heading, intro and commands are not searched yet; its
 heading, intro and labels count for translation progress, its commands do not.
 
-Public entry responses return each section as stored, any `schemaVersion` or later field included, with three
+Public entry responses return each section as stored, any `schemaVersion` or later field included, with four
 changes: a section with `settings.hidden` true is left out, so the site, the Markdown copy and preview links never
 show it; the blocks in its columns and FAQ answers are cleaned like top-level blocks (imported HTML dropped, unsafe
-links dropped, image srcs absolute); and its own image srcs are made absolute. The bundled themes render all nine
-types; see [Page sections in themes](../guides/page-sections.md).
+links dropped, image srcs absolute); a button in the section or in one of its cards is left out, and a card or logo
+loses its link, when the `href` is one a `button` block may not have; and its own image srcs are made absolute. The
+bundled themes render all nine types; see [Page sections in themes](../guides/page-sections.md).
 
 ### Custom fields
 
