@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { type Query, useMutation, useQueryClient } from '@tanstack/react-query';
+import { type Query, type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useForm } from 'react-hook-form';
@@ -25,6 +25,10 @@ export function useSessionState() {
 // another began, also when the tab slept through all of it.
 type PageSession = { userId: string | undefined; impersonationId: string; endedAt: number };
 
+// Writes of a page that is gone never finish (see api), and those of one scope
+// wait for each other.
+const clearWrites = (queryClient: QueryClient) => queryClient.getMutationCache().clear();
+
 // Brings the page in line with whoever is signed in now. The same user keeps
 // the page and everything typed in it, with fresh data under it; another user
 // gets a new page and none of the old answers.
@@ -47,9 +51,7 @@ async function followSession(queryClient: ReturnType<typeof useQueryClient>, rou
   sessionState.userChanged(signedOutAt > was.endedAt);
   pruneDrafts(browserStorage(), user);
   closeToasts();
-  // Writes of the old page never finish (see api), and those of one scope wait
-  // for each other.
-  queryClient.getMutationCache().clear();
+  clearWrites(queryClient);
   // Reset, not remove: the shell's own observers stay on these queries.
   void queryClient.resetQueries({ predicate });
   await router.invalidate();
@@ -73,7 +75,9 @@ export function SessionWatch() {
     // error screen.
     if (user && !pageOwner.get().changing) pageOwner.open(typistOf(user));
     return () => {
-      if (!pageOwner.get().changing) pageOwner.leave();
+      if (pageOwner.get().changing) return;
+      pageOwner.leave();
+      clearWrites(queryClient);
     };
   }, [queryClient]);
   useEffect(() => {

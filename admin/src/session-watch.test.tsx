@@ -633,3 +633,17 @@ test('the same user signing in again keeps the form as typed and marks the data 
   expect(field().value).toBe('typed');
   expect(client.getQueryState(['entries'])?.isInvalidated).toBe(true);
 });
+
+test('a write left behind by an error screen does not hold up the next one of its kind', async () => {
+  const client = await mount('u1');
+  let ran = false;
+  const write = (mutationFn: () => Promise<unknown>) =>
+    void client.getMutationCache().build(client, { scope: { id: 'terms-e1' }, mutationFn }).execute(undefined);
+  write(() => new Promise(() => {}));
+  for (const c of cleanups.splice(0)) await c();
+  write(async () => {
+    ran = true;
+  });
+  await second();
+  expect(ran).toBe(true);
+});

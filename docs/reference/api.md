@@ -549,8 +549,9 @@ every value; an autosave makes no revision.
 `GET /api/v1/admin/entries?sort=-created_at` and `GET /api/v1/admin/media` in its default order also page by cursor. While
 more items follow, a page carries `next_cursor` and `remaining`, the number that follow it. Send `next_cursor` back as `cursor`, with the
 same filters and without `offset`, for the next page. Creation times never change, so a client that reads page after page
-gets each item once, also when others are edited, added or deleted meanwhile; with `offset`, such a change moves the later
-items by one place. `cursor` with another order or with an `offset` is a `422`.
+gets each item that matched when it began once, also when others are edited, added or deleted meanwhile; with `offset`, such
+a change moves the later items by one place. An item added meanwhile is newer than the first page, so it shows up when the
+client starts again. `cursor` with another order or with an `offset` is a `422`.
 
 ### Custom fields in the entry list
 

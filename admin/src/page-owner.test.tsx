@@ -99,7 +99,7 @@ async function screen(url: string, text: string) {
     createRoute({
       getParentRoute: () => app,
       path: '/panel',
-      component: () => <LanguagePanel entry={entry} readOnly={false} onBeforeTranslate={async () => {}} onMarkUpToDate={() => {}} markingUpToDate={false} />,
+      component: () => <LanguagePanel entry={entry} readOnly={false} onBeforeTranslate={() => fetch('/api/v1/admin/saved')} onMarkUpToDate={() => {}} markingUpToDate={false} />,
     }),
   ];
   const router = createRouter({ routeTree: root.addChildren([app.addChildren(children)]), history: createMemoryHistory({ initialEntries: [url] }), defaultNotFoundComponent: () => null });
@@ -131,6 +131,7 @@ const changes: [name: string, waitsFor: string, answer: 'answered' | 'failed', n
   ['a moved term', 'GET /terms', 'answered', 'POST /terms/move', () => screen('/terms?taxonomy=tag&lang=en', 'Move t1 down')],
   ['a translation from the overview', 'GET /entries/e1', 'answered', 'POST /entries', () => screen('/translations', 'Translate into Hebrew')],
   ['a translation from the editor', 'GET /entries/e1', 'answered', 'POST /entries', () => screen('/panel', 'Create Hebrew translation')],
+  ['a translation that first saves the entry', 'GET /saved', 'answered', 'POST /entries', () => screen('/panel', 'Create Hebrew translation')],
   ['an upload', `PUT ${STORAGE}`, 'answered', 'POST /media/uploads/up1/complete', async () => () => uploadMedia(file('a.png'))],
   ['the next upload after one that failed', `PUT ${STORAGE}`, 'failed', 'POST /media/uploads', async () => () => runLimited([file('a.png'), file('b.png')], 1, (one) => uploadMedia(one))],
 ];
