@@ -10,6 +10,7 @@ GET /api/public/v1 1
 GET /api/public/v1/languages 1
 GET /api/public/v1/redirects 2
 GET /api/public/v1/settings 1
+GET /api/public/v1/content-model 1
 GET /api/public/v1/entries 1
 GET /api/public/v1/search 2
 GET /api/public/v1/entries/:type/:lang/:slug 1
@@ -132,6 +133,7 @@ HEAD /api/public/v1 1
 HEAD /api/public/v1/languages 1
 HEAD /api/public/v1/redirects 2
 HEAD /api/public/v1/settings 1
+HEAD /api/public/v1/content-model 1
 HEAD /api/public/v1/entries 1
 HEAD /api/public/v1/search 2
 HEAD /api/public/v1/entries/:type/:lang/:slug 1

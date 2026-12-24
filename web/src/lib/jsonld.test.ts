@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { modelWithEvent } from "../../test/content-model";
 import type { Entry, Language } from "./cms";
 import { jsonLdGraph, jsonLdHtml } from "./jsonld";
 
@@ -68,6 +69,42 @@ test("jsonLdGraph skips an image or logo URL that does not parse", () => {
   });
   expect(result["@graph"][1]).not.toHaveProperty("logo");
   expect(result["@graph"][2]).not.toHaveProperty("image");
+});
+
+test("jsonLdGraph treats a declared custom type as a web page under its type list", () => {
+  const result = jsonLdGraph({
+    entry: { ...entry, type: "event", slug: "launch" },
+    langs,
+    model: modelWithEvent(),
+    site: "https://example.test",
+    canonical: "https://example.test/events/launch/",
+    siteName: "Example Site",
+  });
+  expect(result["@graph"][2]).toMatchObject({ "@type": "WebPage", url: "https://example.test/events/launch/" });
+  expect(result["@graph"][3]).toMatchObject({
+    itemListElement: [
+      { position: 1, name: "Home" },
+      { position: 2, name: "Events", item: "https://example.test/events/" },
+      { position: 3, name: "Hello", item: "https://example.test/events/launch/" },
+    ],
+  });
+});
+
+test("the breadcrumbs of a homepage hold only the homepage, whatever its type", () => {
+  for (const type of ["post", "event"]) {
+    const result = jsonLdGraph({
+      entry: { ...entry, type },
+      langs,
+      settings: { languages: { en: { home: { type, slug: entry.slug } } } },
+      model: modelWithEvent(),
+      site: "https://example.test",
+      canonical: "https://example.test/",
+      siteName: "Example Site",
+    });
+    expect(result["@graph"].find((node) => node["@type"] === "BreadcrumbList")).toMatchObject({
+      itemListElement: [{ position: 1, name: "Home", item: "https://example.test/" }],
+    });
+  }
 });
 
 test("jsonLdHtml prevents a title from closing the script element", () => {

@@ -25,6 +25,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
 
@@ -133,10 +134,18 @@ type Input struct {
 type Store struct {
 	pool   *pgxpool.Pool
 	notify deploy.PublicChangeNotifier
+	model  *model.Model
 }
 
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
-	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
+	return &Store{pool: pool, notify: deploy.RequireNotifier(notify), model: content.DeclaredModel()}
+}
+
+// WithModel makes public term counts and archives follow the model a test or
+// the server gave its content store.
+func (s *Store) WithModel(m *model.Model) *Store {
+	s.model = m
+	return s
 }
 
 const cols = `id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id, created_at, updated_at`

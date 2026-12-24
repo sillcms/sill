@@ -82,9 +82,9 @@ func TestEntryRefForPath(t *testing.T) {
 		{"/blog/", EntryRef{}, false},
 	}
 	for _, tt := range tests {
-		got, ok := entryRefForPath(tt.path, langs)
+		got, ok := EntryRefAtPath(tt.path, langs)
 		if ok != tt.ok || got != tt.want {
-			t.Errorf("entryRefForPath(%q) = %+v, %v; want %+v, %v", tt.path, got, ok, tt.want, tt.ok)
+			t.Errorf("EntryRefAtPath(%q) = %+v, %v; want %+v, %v", tt.path, got, ok, tt.want, tt.ok)
 		}
 	}
 }

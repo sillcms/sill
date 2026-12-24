@@ -69,6 +69,16 @@ func hasFlag(flags []seocheck.Flag, code string) bool {
 	return slices.ContainsFunc(flags, func(f seocheck.Flag) bool { return f.Code == code })
 }
 
+func TestSeoCheckLeavesOutEntriesWithoutAPage(t *testing.T) {
+	app, pool := newApp(t)
+	post := seoEntry(t, pool, "post", "post", "published", `{}`, `[]`)
+	seoEntry(t, pool, "retired-type", "ada", "published", `{}`, `[]`)
+	got := getSeoCheck(t, func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }, "")
+	if len(got.Data) != 1 || got.Data[0].ID != post {
+		t.Errorf("checked entries = %+v, want only the post: the other entry has no page to check", got.Data)
+	}
+}
+
 func TestSeoCheckFlagsPublishedEntries(t *testing.T) {
 	app, pool := newApp(t)
 	do := func(path string) (int, []byte) { return request(t, app, http.MethodGet, path, adminToken, "") }

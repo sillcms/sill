@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { builtinContentModel } from "../src/lib/cms";
 import { themes } from "../src/themes/index";
 
 // The colours a browser computes for the default section rendering, so a rule
@@ -49,6 +50,7 @@ function mockCMS(): Server {
   return createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://cms.test").pathname;
     const json = (data: unknown, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
+    if (path === `${apiPrefix}/content-model`) return json({ data: builtinContentModel });
     if (path === `${apiPrefix}/languages`) return json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
     if (path === `${apiPrefix}/settings`) return json({ data: { languages: { en: { site_name: "Fixture" } } } });
     if (path === `${apiPrefix}/entries/page/en/colors`) return json({ data: page });

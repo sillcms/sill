@@ -130,6 +130,7 @@ func TestAgentPreviewRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	inactive := seoEntryIn(t, pool, "zu", "post", "zulu", nil, "published", `{}`, `[]`).String()
+	pageless := seoEntry(t, pool, "retired-type", "ada", "published", `{}`, `[]`).String()
 
 	editor := tokenForRole(t, pool, "editor")
 	if status, body := request(t, app, http.MethodGet, "/api/v1/admin/agents/preview?kind=jsonld&entry="+published, editor, ""); status != http.StatusForbidden {
@@ -146,6 +147,7 @@ func TestAgentPreviewRefusals(t *testing.T) {
 		{"draft entry", "kind=jsonld&entry=" + draft, http.StatusUnprocessableEntity},
 		{"scheduled entry", "kind=markdown&entry=" + scheduled, http.StatusUnprocessableEntity},
 		{"entry in an inactive language", "kind=jsonld&entry=" + inactive, http.StatusUnprocessableEntity},
+		{"entry of a type without pages", "kind=jsonld&entry=" + pageless, http.StatusUnprocessableEntity},
 		{"unknown language", "kind=llms&lang=nope", http.StatusNotFound},
 		{"inactive language", "kind=llms&lang=zu", http.StatusNotFound},
 		{"language naming a path", "kind=llms&lang=../admin", http.StatusNotFound},

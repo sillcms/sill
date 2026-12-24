@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { createServer, type Server } from "node:http";
 import { join, relative, sep } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { modelWithTalk, textField } from "./content-model";
 import { getThemeKey, themes } from "../src/themes/index";
 import { startRenderer } from "./renderer-server";
 
@@ -70,6 +71,43 @@ const entries = [
     translations: [],
     terms: [],
   },
+  {
+    id: "00000000-0000-4000-8000-000000000004",
+    type: "event",
+    slug: "launch",
+    lang: "en",
+    translation_group: "00000000-0000-4000-8000-000000000014",
+    title: "Fixture launch",
+    body: [
+      {
+        _type: "block",
+        _key: "event",
+        style: "normal",
+        children: [{ _type: "span", text: "Fixture event body" }],
+        markDefs: [],
+      },
+    ],
+    fields: { venue: "Vitus", secret_note: "hidden field" },
+    seo: {},
+    published_at: "2026-01-04T00:00:00Z",
+    updated_at: "2026-01-04T00:00:00Z",
+    translations: [],
+    terms: [],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000005",
+    type: "talk",
+    slug: "keynote",
+    lang: "en",
+    translation_group: "00000000-0000-4000-8000-000000000015",
+    title: "Fixture keynote",
+    body: [],
+    seo: {},
+    published_at: "2026-01-05T00:00:00Z",
+    updated_at: "2026-01-05T00:00:00Z",
+    translations: [],
+    terms: [],
+  },
 ];
 // One of each page section, with every setting a section takes, and a hidden
 // one that must not reach the page.
@@ -124,6 +162,11 @@ function mockCMS(): Server {
       return res.end(req.method === "HEAD" ? undefined : "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"/>");
     }
     if (path === `${apiPrefix}/languages`) return json(res, { data: languages });
+    if (path === `${apiPrefix}/content-model`) {
+      const venue = { ...textField("venue", "Venue"), required: true };
+      const secret = { ...textField("secret_note", "Secret note"), admin_only: true };
+      return json(res, { data: modelWithTalk([venue, secret]) });
+    }
     if (path === `${apiPrefix}/settings`) return json(res, { data: settings });
     if (path === `${apiPrefix}/entries`) {
       const type = url.searchParams.get("type") ?? "";
@@ -415,6 +458,11 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     let serverHTML = "";
     let serverNotFoundHTML = "";
     let serverSectionsHTML = "";
+    let eventHTML = "";
+    let eventArchiveHTML = "";
+    let eventMarkdown = "";
+    let blogHTML = "";
+    const eventListings: Record<string, string> = {};
     let speculationRules: string | null = null;
     const previews: { token: string; status: number; cacheControl: string | null; html: string }[] = [];
     const sections: { path: string; status: number; cacheControl: string | null; allowOrigin: string | null; html: string }[] = [];
@@ -425,6 +473,14 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       speculationRules = response.headers.get("speculation-rules");
       serverNotFoundHTML = await (await fetch(`http://127.0.0.1:${port}/no-such-page/`)).text();
       serverSectionsHTML = await (await fetch(`http://127.0.0.1:${port}/sections/`)).text();
+      const eventResponse = await fetch(`http://127.0.0.1:${port}/events/launch/`);
+      eventHTML = await eventResponse.text();
+      eventArchiveHTML = await (await fetch(`http://127.0.0.1:${port}/events/`)).text();
+      eventMarkdown = await (await fetch(`http://127.0.0.1:${port}/events/launch.md`)).text();
+      blogHTML = await (await fetch(`http://127.0.0.1:${port}/blog/`)).text();
+      for (const path of ["sitemap-en.xml", "rss-en.xml", "llms.txt", "llms-full.txt", "sitemap.md"]) {
+        eventListings[path] = await (await fetch(`http://127.0.0.1:${port}/${path}`)).text();
+      }
       for (const token of ["pv_draft", "pv_expired", "pv_unknown", "lp_draft", "lp_signedout", "pv_sections", "lp_sections"]) {
         const preview = await fetch(`http://127.0.0.1:${port}/preview/${token}/`);
         previews.push({
@@ -523,6 +579,39 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       expect(serverSectionsHTML).toContain("Fixture hero");
       expect(previews[5]?.html).toContain("Fixture hero");
       expect(sectionsPage.match(/id="top"/g)).toHaveLength(1);
+    }
+
+    expect(eventHTML).toContain("Fixture launch");
+    expect(eventHTML).toContain("Venue");
+    expect(eventHTML).toContain("Vitus");
+    expect(eventHTML).not.toContain("hidden field");
+    expect(eventArchiveHTML).toContain("Fixture launch");
+    expect(eventArchiveHTML).toContain('href="/events/launch/"');
+    expect(eventMarkdown).toContain("- **Venue:** Vitus");
+    expect(eventMarkdown).not.toContain("hidden field");
+    const staticEvent = readFileSync(join(staticOut, "events", "launch", "index.html"), "utf8");
+    expect(staticEvent).toContain("Vitus");
+    expect(staticEvent).not.toContain("hidden field");
+    expect(readFileSync(join(staticOut, "events", "index.html"), "utf8")).toContain('href="/events/launch/"');
+    expect(readFileSync(join(staticOut, "events", "launch.md"), "utf8")).toContain("- **Venue:** Vitus");
+    expect(eventArchiveHTML).toContain("<title>Events</title>");
+    expect(eventArchiveHTML).toContain(">Events</h1>");
+    expect(blogHTML).toContain('<title lang="en">Blog</title>');
+    expect(blogHTML).toContain(">Blog</h1>");
+    // Server and static output list the event, and never the talk, which has no page, or the admin-only value.
+    for (const [path, text] of Object.entries(eventListings)) {
+      for (const output of [text, readFileSync(join(staticOut, path), "utf8")]) {
+        expect(output, path).toContain("https://inline-guard.test/events/launch");
+        expect(output, path).not.toContain("keynote");
+      }
+      expect(text, path).not.toContain("hidden field");
+    }
+    for (const suffix of [".html", ".md", ".txt", ".xml", ".json"]) {
+      for (const file of walkFiles(staticOut, suffix)) {
+        const text = readFileSync(file, "utf8");
+        expect(text, file).not.toContain("hidden field");
+        expect(text, file).not.toContain("keynote");
+      }
     }
 
     const problems = inlineHTMLProblems(serverHTML, `${theme} server /`);

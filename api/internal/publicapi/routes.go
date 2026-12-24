@@ -38,24 +38,26 @@ const (
 )
 
 var (
-	LanguagesRoute   = Route{Path: "/languages"}
-	RedirectsRoute   = Route{Path: "/redirects"}
-	SettingsRoute    = Route{Path: "/settings"}
-	EntriesRoute     = Route{Path: "/entries", Query: []string{QueryLang, QueryType, QueryLimit, QueryCursor, QueryResolveMedia}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
-	SearchRoute      = Route{Path: "/search", Query: []string{QueryLang, QueryLimit, QueryQ}, DefaultLimit: 20, MaxLimit: 50}
-	EntryRoute       = Route{Path: "/entries/:type/:lang/:slug"}
-	TermsRoute       = Route{Path: "/terms", Query: []string{QueryLang, QueryTaxonomy, QueryLimit, QueryCursor, QueryOffset}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
-	TermEntriesRoute = Route{Path: "/terms/:taxonomy/:lang/:slug/entries", Query: []string{QueryLimit, QueryCursor}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
-	TermRoute        = Route{Path: "/terms/:taxonomy/:lang/:slug"}
-	MenuRoute        = Route{Path: "/menus/:location/:lang"}
-	GlobalsRoute     = Route{Path: "/globals/:lang"}
-	OpenAPIRoute     = Route{Path: "/openapi.json"}
+	LanguagesRoute    = Route{Path: "/languages"}
+	RedirectsRoute    = Route{Path: "/redirects"}
+	SettingsRoute     = Route{Path: "/settings"}
+	ContentModelRoute = Route{Path: "/content-model"}
+	EntriesRoute      = Route{Path: "/entries", Query: []string{QueryLang, QueryType, QueryLimit, QueryCursor, QueryResolveMedia}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
+	SearchRoute       = Route{Path: "/search", Query: []string{QueryLang, QueryLimit, QueryQ}, DefaultLimit: 20, MaxLimit: 50}
+	EntryRoute        = Route{Path: "/entries/:type/:lang/:slug"}
+	TermsRoute        = Route{Path: "/terms", Query: []string{QueryLang, QueryTaxonomy, QueryLimit, QueryCursor, QueryOffset}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
+	TermEntriesRoute  = Route{Path: "/terms/:taxonomy/:lang/:slug/entries", Query: []string{QueryLimit, QueryCursor}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
+	TermRoute         = Route{Path: "/terms/:taxonomy/:lang/:slug"}
+	MenuRoute         = Route{Path: "/menus/:location/:lang"}
+	GlobalsRoute      = Route{Path: "/globals/:lang"}
+	OpenAPIRoute      = Route{Path: "/openapi.json"}
 )
 
 var allRoutes = []Route{
 	LanguagesRoute,
 	RedirectsRoute,
 	SettingsRoute,
+	ContentModelRoute,
 	EntriesRoute,
 	SearchRoute,
 	EntryRoute,
@@ -70,6 +72,7 @@ var allRoutes = []Route{
 var frontDoorRoutes = []Route{
 	LanguagesRoute,
 	SettingsRoute,
+	ContentModelRoute,
 	EntriesRoute,
 	SearchRoute,
 	EntryRoute,

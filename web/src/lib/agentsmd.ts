@@ -1,6 +1,6 @@
 import { contentSignal, type AIPolicy } from "./aipolicy";
 import { surfaceOn, type AgentSurface } from "./agentswitches";
-import type { Entry, Language, SiteSettings } from "./cms";
+import type { ContentModel, Entry, Language, SiteSettings } from "./cms";
 import { escapeMarkdownInline, escapeMarkdownLine, languageName, siteSummary } from "./llms";
 import { markdownMirrorPath } from "./markdown";
 import { entryPath, homePath } from "./paths";
@@ -8,7 +8,7 @@ import { entryPath, homePath } from "./paths";
 type MirrorExample = { htmlPath: string; markdownPath: string };
 
 const indexes: { path: string; surface?: AgentSurface; text: string }[] = [
-  { path: "/llms.txt", surface: "llms_txt", text: "a compact plain-text index of published pages and posts." },
+  { path: "/llms.txt", surface: "llms_txt", text: "a compact plain-text index of published entries." },
   { path: "/llms-full.txt", surface: "llms_full_txt", text: "every published entry as markdown, truncated when needed to stay under 5 MB." },
   { path: "/sitemap.md", surface: "sitemap_md", text: "a markdown index of entry mirror URLs." },
   { path: "/sitemap-index.xml", text: "the XML index of per-language sitemaps." },
@@ -18,12 +18,12 @@ function absolute(path: string, site: string | URL): string {
   return new URL(path, site).href;
 }
 
-function mirrorExample(entries: Entry[], langs: Language[], settings?: SiteSettings): MirrorExample | undefined {
+function mirrorExample(entries: Entry[], langs: Language[], settings?: SiteSettings, model?: ContentModel): MirrorExample | undefined {
   const active = new Set(langs.map((lang) => lang.code));
   const candidates = entries
     .filter((entry) => active.has(entry.lang))
     .map((entry) => {
-      const htmlPath = entryPath(entry, langs, settings);
+      const htmlPath = entryPath(entry, langs, settings, model);
       return { entry, htmlPath, markdownPath: markdownMirrorPath(htmlPath) };
     })
     .filter((candidate) => candidate.markdownPath !== "");
@@ -34,14 +34,14 @@ function mirrorExample(entries: Entry[], langs: Language[], settings?: SiteSetti
     .map(({ htmlPath, markdownPath }) => ({ htmlPath, markdownPath }))[0];
 }
 
-function entryMarkdownUsage(entries: Entry[], langs: Language[], site: string | URL, settings?: SiteSettings): string[] {
+function entryMarkdownUsage(entries: Entry[], langs: Language[], site: string | URL, settings?: SiteSettings, model?: ContentModel): string[] {
   const lines = [
     "",
     "### Entry markdown",
     "",
-    "Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by `.md`; the root path uses `index.md`, and language prefixes stay in the path. The one exception is a default-language page with the slug `index`: its `.md` path belongs to the home page, so it has no markdown mirror.",
+    "Every published entry with a page of its own has a markdown representation. Use the entry's HTML path with its trailing slash replaced by `.md`; the root path uses `index.md`, and language prefixes stay in the path. The one exception is a default-language page with the slug `index`: its `.md` path belongs to the home page, so it has no markdown mirror.",
   ];
-  const example = mirrorExample(entries, langs, settings);
+  const example = mirrorExample(entries, langs, settings, model);
   if (example) {
     lines.push(
       "",
@@ -53,7 +53,7 @@ function entryMarkdownUsage(entries: Entry[], langs: Language[], site: string | 
       "```",
     );
   } else {
-    lines.push("", "No published post or page is available yet, so no entry markdown example is listed.");
+    lines.push("", "No published entry is available yet, so no entry markdown example is listed.");
   }
   return lines;
 }
@@ -66,9 +66,10 @@ export function agentsMarkdown(
   configuredDescription: string,
   policy: AIPolicy,
   settings?: SiteSettings,
+  model?: ContentModel,
 ): string {
   const lines = [`# ${escapeMarkdownInline(siteName)}`];
-  const summary = siteSummary(entries, langs, configuredDescription);
+  const summary = siteSummary(entries, langs, configuredDescription, settings);
   if (summary) lines.push("", escapeMarkdownLine(summary));
 
   lines.push(
@@ -87,7 +88,7 @@ export function agentsMarkdown(
   }
 
   lines.push("", "## Usage");
-  if (surfaceOn(settings, "markdown_copies")) lines.push(...entryMarkdownUsage(entries, langs, site, settings));
+  if (surfaceOn(settings, "markdown_copies")) lines.push(...entryMarkdownUsage(entries, langs, site, settings, model));
 
   const published = indexes
     .filter((index) => !index.surface || surfaceOn(settings, index.surface))

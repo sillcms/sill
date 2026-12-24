@@ -4,7 +4,7 @@ import { experimental_AstroContainer } from "astro/container";
 import type { AstroComponentFactory } from "astro/runtime/server/index.js";
 import { createServer, type ViteDevServer } from "vite";
 import type { EntryAIUsage } from "./lib/aipolicy";
-import type { Entry } from "./lib/cms";
+import { builtinContentModel, type Entry } from "./lib/cms";
 import { markdownCopyResponse } from "./pages/[...path].md";
 import { astroDevServerReady } from "../test/astro-dev-server";
 
@@ -23,6 +23,7 @@ beforeEach(() => {
     Object.assign(
       async (input: string | URL | Request) => {
         const path = new URL(input instanceof Request ? input.url : input).pathname;
+        if (path.endsWith("/content-model")) return Response.json({ data: builtinContentModel });
         if (path.endsWith("/languages")) return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
         if (path.includes("/entries/post/en/")) return Response.json({ data: served });
         return Response.json({ data: { languages: {}, agent_settings: { ai_policy: {} } } });

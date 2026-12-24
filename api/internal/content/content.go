@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -287,6 +288,9 @@ type Store struct {
 	notify deploy.PublicChangeNotifier
 	events EntryEventNotifier
 	model  *model.Model
+	// abandonedModelReads counts the PublishModelChange calls in a row that
+	// found the published model of another server unconfirmed.
+	abandonedModelReads atomic.Int32
 }
 
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
@@ -666,7 +670,7 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := lockGroupTx(ctx, tx, group); err != nil {
 			return Entry{}, err
 		}
-		if err := checkReservedPathTx(ctx, tx, in); err != nil {
+		if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
@@ -767,7 +771,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if err := checkKept(before, in); err != nil {
 			return Entry{}, err
 		}
-		if err := checkReservedPathTx(ctx, tx, in); err != nil {
+		if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
 		if movesTo(before, in) {
@@ -823,11 +827,6 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 }
 
 var statuses = map[string]bool{"draft": true, "scheduled": true, "published": true, "private": true, "trash": true}
-
-// ValidType reports whether typ is one an entry can have.
-func ValidType(typ string) bool {
-	return typ == "post" || typ == "page"
-}
 
 // ValidStatus reports whether status is one an entry can have.
 func ValidStatus(status string) bool {
@@ -1087,7 +1086,7 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 	if entryMoved {
 		oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
 		newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
-		if err := redirects.RecordEntryMoveTx(ctx, tx, id, oldRef, newRef, manageRedirects); err != nil {
+		if err := redirects.RecordEntryMoveForModelTx(ctx, tx, id, oldRef, newRef, manageRedirects, s.model); err != nil {
 			return writeResult{}, fmt.Errorf("record entry redirect: %w", err)
 		}
 	}
@@ -1249,17 +1248,17 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 	return exists, err
 }
 
-// checkReservedPathTx rejects entries whose public path is a blog index or
+// checkReservedPathTx rejects entries whose public path is a content list or
 // language home, which the site renders itself. tx must hold
 // redirects.LockAddressesTx: a page slug can collide with a language URL
 // prefix, which languages.Store checks after taking a conflicting lock.
-func checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
+func (s *Store) checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
 	langs, err := redirects.ActiveLanguages(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if redirects.EntryPathReserved(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs) {
-		return ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
+	if redirects.EntryPathReservedForModel(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs, s.model) {
+		return ValidationError{Msg: "slug would take over a content list or a language home page", Field: "slug"}
 	}
 	return nil
 }

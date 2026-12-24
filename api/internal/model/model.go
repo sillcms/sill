@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Type declares one content type. The toggles are off unless set.
@@ -95,3 +96,68 @@ func New(types ...Type) (*Model, error) {
 
 // Manifest returns the model for API clients. Callers must not change it.
 func (m *Model) Manifest() Manifest { return m.manifest }
+
+// PublicManifest returns the manifest visitors and the public site may read:
+// the same types and model hash, without fields marked admin-only.
+func (m *Model) PublicManifest() Manifest {
+	out := Manifest{ModelHash: m.manifest.ModelHash, Types: make([]TypeDef, 0, len(m.manifest.Types))}
+	for _, t := range m.manifest.Types {
+		copyType := t
+		copyType.ListColumns = make([]string, 0, len(t.ListColumns))
+		for _, column := range t.ListColumns {
+			if f, ok := t.field(column); !ok || !f.AdminOnly {
+				copyType.ListColumns = append(copyType.ListColumns, column)
+			}
+		}
+		copyType.Fields = make([]FieldDef, 0, len(t.Fields))
+		for _, f := range t.Fields {
+			if !f.AdminOnly {
+				copyType.Fields = append(copyType.Fields, f)
+			}
+		}
+		out.Types = append(out.Types, copyType)
+	}
+	return out
+}
+
+// PageTypeKeys lists the types whose entries have a page on the public site.
+func (m *Model) PageTypeKeys() []string {
+	return m.keysOf(func(t TypeDef) bool { return t.URLPattern != "" })
+}
+
+// SearchTypeKeys lists the types whose entries public search may return. A
+// result links to a page, so a type without pages is not among them.
+func (m *Model) SearchTypeKeys() []string {
+	return m.keysOf(func(t TypeDef) bool { return t.Search && t.URLPattern != "" })
+}
+
+func (m *Model) keysOf(keep func(TypeDef) bool) []string {
+	keys := make([]string, 0, len(m.manifest.Types))
+	for _, t := range m.manifest.Types {
+		if keep(t) {
+			keys = append(keys, t.Key)
+		}
+	}
+	return keys
+}
+
+// EntryPath is the type's path pattern with slug filled in, without a language
+// prefix and with the trailing slash the site serves. It is empty when the
+// type declares no entry pages.
+func (t TypeDef) EntryPath(slug string) string {
+	if t.URLPattern == "" {
+		return ""
+	}
+	return strings.ReplaceAll(t.URLPattern, "{slug}", slug) + "/"
+}
+
+// ListPath is the path of the type's list page, without a language prefix.
+// It is the part before /{slug}; a type whose entries sit at the root, and a
+// type without entry pages, has no separate list page.
+func (t TypeDef) ListPath() string {
+	base, ok := strings.CutSuffix(t.URLPattern, "/{slug}")
+	if !ok || base == "" {
+		return ""
+	}
+	return base + "/"
+}

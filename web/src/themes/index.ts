@@ -1,4 +1,4 @@
-import type { Entry, Language, SearchResult, SiteSettings } from "../lib/cms";
+import type { ContentModel, ContentType, Entry, Language, SearchResult, SiteSettings } from "../lib/cms";
 import type { LanguageLink } from "../lib/language-links";
 import type { SectionStyles } from "../lib/sections";
 import type { ThemeTokens } from "../lib/theme";
@@ -14,10 +14,13 @@ export type LayoutProps = {
   settings: SiteSettings;
   languageLinks?: LanguageLink[];
 };
-export type EntryProps = { entry: Entry; langs: Language[]; settings: SiteSettings };
+export type EntryProps = { entry: Entry; langs: Language[]; settings: SiteSettings; model: ContentModel; typeDef?: ContentType | undefined };
 export type ListProps = {
   posts: Entry[];
   langs: Language[];
+  model: ContentModel;
+  // The type a type's own list shows; a term archive mixes types and has none.
+  typeDef?: ContentType | undefined;
   settings: SiteSettings;
   lang: string;
   eyebrow?: string;
@@ -27,7 +30,7 @@ export type ListProps = {
   prev?: string | undefined;
   next?: string | undefined;
 };
-export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; query: string; result?: SearchResult | undefined };
+export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; model: ContentModel; query: string; result?: SearchResult | undefined };
 export type NotFoundProps = { langs: Language[]; settings: SiteSettings };
 
 export interface Theme {

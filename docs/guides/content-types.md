@@ -6,8 +6,8 @@ a code change: no screen, route or table edits it.
 
 An entry of a declared type stores its custom field values and returns them as `fields` in the admin API. The admin lists
 the type in its sidebar, shows the fields in the entry editor and can show and sort them in the entry list; see
-[What editors see](#what-editors-see). The public API and the site's templates follow in
-[#774](https://github.com/sillcms/sill/issues/774).
+[What editors see](#what-editors-see). Once the entry is published, visitors can read these values on the site and in the
+public API, except those of a field marked `AdminOnly()`; see [On the public site](#on-the-public-site).
 
 ## Add a type
 
@@ -48,11 +48,14 @@ the type in its sidebar, shows the fields in the entry editor and can show and s
 
    It also asks for a new lock file; see [When the model changes](#when-the-model-changes).
 
-4. Record the new model and commit `api/internal/model/model.lock.json` with your change:
+4. Record the new model:
 
    ```sh
    go run ./cmd/sill model lock
    ```
+
+   Commit the two files it writes with your change: the snapshot `api/internal/model/model.lock.json` and the theme helpers
+   in `web/src/lib/declared-fields.ts`.
 
 5. Build and restart the API. The manifest lists the type:
 
@@ -71,11 +74,77 @@ The API runs the same check at start-up and exits when a declaration is wrong, f
 | `Label`, `Singular`, `Plural` | The name in navigation ("Events") and the words used in a sentence ("event", "events"). All three are needed |
 | `Icon` | A [Lucide](https://lucide.dev/icons/) icon name in kebab case |
 | `Drafts`, `Revisions`, `Preview`, `Search`, `SEO` | Switches, off unless set |
-| `URLPattern` | An entry's path without its language prefix: lower-case segments ending in `/{slug}`. Two types cannot share one. Leave it out for a type without pages of its own |
+| `URLPattern` | An entry's path without its language prefix: lower-case segments ending in `/{slug}`. Two types cannot share one, and one cannot be under `page/` of another type's list. Leave it out for a type without pages of its own |
 | `ListColumns` | The columns the entry list shows until someone chooses others, in order: `title`, `stage`, `author`, `note`, `by`, `updated`, `tags`, `categories`, `lang`, `published`, or the type's own field keys. At least one. The title always shows, first |
 | `Fields` | Custom fields, in form order |
 
 Every type also has the fields all entries share: title, slug, body, excerpt, cover and SEO. They are not declared.
+
+## On the public site
+
+A type's `URLPattern` decides where its entries live. `/events/{slug}` gives every published event a page such as
+`/events/meetup/` and gives the type a list page at `/events/`, the pattern without `/{slug}` (unless the pattern is just
+`/{slug}`, which has no list page). A type whose `URLPattern` is empty has no pages: its entries are in the public API
+but not on the site, so they are also left out of the sitemap, the feeds, llms.txt and the Markdown copies. When the home
+page chosen in the settings is such an entry, the site shows the page with the slug `home` instead, as it does when the
+chosen entry is not published.
+
+The model check refuses a pattern under a path the server owns, such as `/api/` or `/media/`, and two types cannot share a
+pattern. It also refuses one where another type's list has its later pages: `/events/page/{slug}` beside `/events/{slug}`,
+since `/events/page/2/` is the second page of the event list.
+
+A page cannot take the address of a type's list page, and a language cannot take the first part of a type's pattern as its
+URL prefix. Neither is checked when a new type arrives, so look for a page with that slug (`events`) or a language with
+that prefix before you deploy the type. Keep `/blog/{slug}` for posts and `/{slug}` for pages: the WordPress import
+expects them.
+
+The public site serves only published entries. A draft, scheduled, private or trashed entry is never on a page, in a
+feed, the sitemap, llms.txt, a Markdown copy or the public API, whatever its type. Changing a published entry's slug
+redirects its old address to the new one, for a custom type's pattern as for posts and pages. Changing a type's pattern
+does not: add a [redirect with a pattern](../reference/api.md#redirect-rules) from the old addresses. A CDN that purges by
+URL without `CDN_PURGE_ALL_URL` keeps its copies of the old addresses, so clear it by hand after you change or remove a
+pattern.
+
+The public API and the site show only the fields a visitor may read: a field marked `AdminOnly()` is left out of the
+public manifest, the public entry's `fields`, the rendered page, its Markdown copy, llms-full.txt and every error text.
+The public manifest is `GET /api/public/v1/content-model`, the same shape as the admin's minus the admin-only fields;
+the site reads it when it renders. When the API starts with a changed model, it publishes the whole site once: cached pages
+are purged and a static site is rebuilt, so none keeps a field that is admin-only now.
+
+Public search finds the entries of a type that has `Search` on and a `URLPattern`. A result links to a page, so a type
+without pages is not searched.
+
+### In a theme
+
+The bundled themes render every type the same way: the entry's body, then its public custom fields as a definition
+list, each with its label and a formatted value. A boolean shows as Yes or No, an option as its label, and a date in the
+entry's language. A time is shown in UTC, because every visitor gets the same cached page. A field without a value is left
+out, and so are media and reference fields: their values are ids.
+
+A theme that wants its own look for a type adds a template named `single-<type>.astro` or `archive-<type>.astro` (or
+`single-<type>-<slug>.astro` for one entry) beside its `singular.astro` and `archive.astro`. The lookup uses it for
+entries and lists of that type and falls back to the theme's default for every other, so a type works with no theme
+work. Templates receive the entry (or list), the content model and the type's own definition as `typeDef`.
+
+`sill model lock` writes `declaredFields` in `web/src/lib/declared-fields.ts`, with one function per type that has public
+fields. It returns the entry's values by field key, each with the TypeScript type of its kind, or `undefined` when the
+entry has none. This `single-event.astro` shows the venue of an event that has one:
+
+```astro
+---
+import { declaredFields } from "../../lib/declared-fields";
+import type { EntryProps } from "..";
+
+type Props = EntryProps;
+const { entry, typeDef } = Astro.props;
+const { venue } = declaredFields.event(entry, typeDef);
+---
+<h1>{entry.title}</h1>
+{venue && <p>{venue}</p>}
+```
+
+`web/src/components/EntryFields.astro` renders the default field list. Both leave out admin-only fields, which the public
+API does not send either.
 
 ## Field kinds
 
@@ -242,11 +311,12 @@ A user who may not edit an entry they can open sees the values read-only.
 `api/internal/model/model.lock.json` is a snapshot of the declared types: their keys, and each field's key, kind, rules and
 `Was` names. Labels, help, icons, switches, `Sortable`, list columns, the order of types and fields and the value of a default are
 not in it, so changing those needs no new snapshot. Commit a new one with every other model change, so the pull request shows what
-changed. Two commands work with it, from the `api` directory:
+changed. `web/src/lib/declared-fields.ts`, the theme helpers, is generated from the same declarations. Two commands
+work with them, from the `api` directory:
 
 ```sh
 go run ./cmd/sill model check   # compares the code with the snapshot
-go run ./cmd/sill model lock    # writes a new snapshot
+go run ./cmd/sill model lock    # writes a new snapshot and the theme helpers
 ```
 
 `model check` exits with an error and names the type and field when a change can hurt entries that are already stored:
@@ -265,8 +335,15 @@ go run ./cmd/sill model lock    # writes a new snapshot
 
 A new field that is optional or has a default, a wider limit and a new option pass; `model check` then names what is not in
 the snapshot yet. The Go test `TestModelMatchesItsLock`, which `scripts/check.sh` runs with the others, fails on the same
-breaks and also when the snapshot is out of date. It prints what changed and the command to run. When a break is intended,
-run `sill model lock` and commit the new snapshot in the same pull request: the reviewer sees the break in its diff.
+breaks and also when the snapshot or the theme helpers are out of date. It prints what changed and the command to run.
+When a break is intended, run `sill model lock` and commit the new snapshot in the same pull request: the reviewer sees
+the break in its diff.
+
+When an API server starts with a changed model, it publishes the whole site once, so that no cached or static page keeps a
+field that is admin-only now. With several servers, the last one to start decides which model is published, and a static
+build runs only on a server with that model. When no server with that model has run for about five minutes, one that still
+runs publishes the site with its own. While older servers run, they answer visitors and a hosting provider's build with the old
+model. Publish the site again when the last one has stopped.
 
 ### Rename a field
 

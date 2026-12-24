@@ -9,21 +9,28 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | `GET/HEAD /api/public/v1/languages` | `{"data":[...]}` with active languages |
 | `GET/HEAD /api/public/v1/entries?lang=&type=&limit=&cursor=` | Published entries, newest `published_at` first |
 | `GET/HEAD /api/public/v1/entries/:type/:lang/:slug` | One published entry |
+| `GET/HEAD /api/public/v1/content-model` | The declared content types and their public custom fields; see [Content types and custom fields](#content-types-and-custom-fields) |
 | `GET/HEAD /api/public/v1/terms?lang=&taxonomy=` | `{"data":[...]}` with categories or tags |
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug` | One term |
-| `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Published entries assigned to the term |
+| `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Published entries with pages assigned to the term |
 | `GET/HEAD /api/public/v1/menus/:location/:lang` | One public navigation menu tree |
 | `GET/HEAD /api/public/v1/globals/:lang` | `{"data":{"phone":"555 0100",...}}`: each public global's value in `lang`, or in the default language when `lang` has none. A global with no value in either is left out; an inactive language returns 404 |
 | `GET/HEAD /api/public/v1/settings` | Verification tags, SEO defaults, the default share image path, site address, maintenance mode, robots.txt override, analytics script settings (`provider` and `site_id`, or `null`) and per-language site settings (empty values omitted) |
 | `GET/HEAD /api/public/v1/search?q=&lang=&limit=` | Published entries matching `q`, best match first |
 
-Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's published-entry total. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422. An unknown `type` returns an empty list with `Cache-Control: no-store`. Draft, scheduled, private and trashed entries are never returned.
+Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's total of published entries whose type has pages. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422. Draft, scheduled, private and trashed entries are never returned. `type` on the entry list takes the key of any declared type, and an unknown one returns an empty list with `Cache-Control: no-store`; the detail route answers 404 for one.
 
 The redirect table is not part of this API. The bundled static build reads it from the private API listener, and the front door returns 404 for `/api/public/v1/redirects`.
 
 Menu locations are free lowercase slugs. The bundled site renders two: `main` in the header and `footer` in the footer, one menu per language. An unknown location returns an empty `items` list; the site then keeps its built-in Home and Blog header links and shows no footer links. Menu edits publish the `site` cache tag, which every rendered page carries.
 
-An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translation_group`, `translations`, and `terms`. URLs are absolute and derive from `SITE_URL`; image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang`, `slug` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes. A term's public `seo` object contains its optional title, description and robots overrides. Archive translations carry `robots`, the translation term's own robots value (empty when unset).
+An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translation_group`, `translations`, `terms`, and `fields`. `type` is the key of any declared content type, not only `post` or `page`. URLs are absolute and derive from `SITE_URL`; `url` is empty for an entry whose type has no pages (an empty `url_pattern`). Image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang`, `slug` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes. A term's public `seo` object contains its optional title, description and robots overrides. Archive translations carry `robots`, the translation term's own robots value (empty when unset).
+
+## Content types and custom fields
+
+`GET/HEAD /api/public/v1/content-model` returns `{"data":{"model_hash","types":[...]}}`: the content types declared in the server's code, each with `key`, `label`, `singular`, `plural`, `icon`, the switches `drafts`, `revisions`, `preview`, `search` and `seo`, `url_pattern`, `list_columns` and `fields`. It has the shape of the admin manifest without the admin-only fields. The `ETag` is the quoted `model_hash`, and a request whose `If-None-Match` matches it gets `304`. See [Define a content type](../guides/content-types.md).
+
+A published entry of a type with custom fields carries them as `fields`, an object keyed by field key, without the admin-only fields and without fields that have no value. Values are the stored JSON values: strings, numbers, booleans, arrays of strings, and ids for media and reference fields.
 
 ## Search
 
@@ -32,7 +39,7 @@ An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `tit
 - `q` is required. It is trimmed and limited to 200 characters and 12 words; an empty, longer, NUL-containing or invalid UTF-8 value returns 422, and more than 12 words returns 422 with an error on field `q`. It is parsed with `websearch_to_tsquery`, so `"quoted phrase"`, `or` and a leading `-` work and no input is a syntax error.
 - `lang` is required and must be an active language; otherwise 422.
 - `limit` defaults to 20 and is clamped to at most 50. There is no cursor.
-- Draft, scheduled, private and trashed entries are never returned, and neither are entries whose `seo.robots` contains `noindex`.
+- Draft, scheduled, private and trashed entries are never returned, and neither are entries whose `seo.robots` contains `noindex` or whose type has its `search` switch off or no pages.
 
 Each language searches with the PostgreSQL text-search configuration mapped from its code by the `entry_search_config` SQL function (migration `00017_entry_search.sql`): `en` uses `english`, `de` uses `german`, and so on for every language PostgreSQL ships a stemmer for. Languages without one, such as Hebrew, use `simple`, which matches whole lowercased words without stemming. The `entries.search` column stores the weighted vector and has a GIN index over published rows; changing the mapping for a language needs its entries rewritten (for example `UPDATE entries SET lang = lang WHERE lang = 'xx'`) to refresh their stored vectors.
 
@@ -70,7 +77,7 @@ curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&cursor=<next_c
 
 ## Caching, CORS and rate limits
 
-Anonymous `GET` responses that succeed are cached at the front door for 60 seconds, one copy for all requests that differ only in unknown parameters or in a `limit` with the same effect. The empty list for an unknown `type` is the exception: it is sent with `Cache-Control: no-store` and is not stored. Except for search (above), the cached responses carry:
+Anonymous `GET` responses that succeed are cached at the front door for 60 seconds, one copy for all requests that differ only in unknown parameters or in a `limit` with the same effect. Except for search (above), the cached responses carry:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=300

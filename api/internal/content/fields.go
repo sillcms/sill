@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -107,6 +108,14 @@ func (s *Store) projectFields(typ string, raw json.RawMessage, project func(mode
 		return json.RawMessage(`{}`)
 	}
 	return out
+}
+
+// PublicFields is the custom field projection a visitor may read: declared
+// fields, without the admin-only ones. It is computed in memory from the stored
+// value the entry query already read.
+func (s *Store) PublicFields(e Entry) json.RawMessage {
+	_, open := s.visibleFields(e.Type, e.fields)
+	return open
 }
 
 // ForReader is e as u may see it. A write answers with the entry it changed,
@@ -659,6 +668,87 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 			return s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.Change{Kind: deploy.KindPublish, Summary: "Updated search text after a content model change"})
 		}); err != nil {
 			return err
+		}
+	}
+}
+
+// modelRecordStale is how long the record of the published content model holds
+// without a server confirming it, which each one does every minute. A server
+// with another model takes it over when it has found it stale in
+// abandonedModelLimit calls in a row, so that after a database outage the
+// server that kept it has time to confirm it again.
+const (
+	modelRecordStale    = 3 * time.Minute
+	abandonedModelLimit = 3
+)
+
+// NoteModelChange makes this store's content model the one the site is published
+// under, and records that the site has to be published when it was another. A
+// server calls it once at start, so the last one to start decides.
+func (s *Store) NoteModelChange(ctx context.Context) error {
+	// A new site has nothing cached, so nothing to publish.
+	_, err := s.pool.Exec(ctx, `INSERT INTO published_content_model AS m (hash, pending)
+		VALUES ($1, EXISTS (SELECT 1 FROM purge_generations))
+		ON CONFLICT (id) DO UPDATE SET hash = EXCLUDED.hash, seen_at = now(),
+			pending = CASE WHEN m.hash = EXCLUDED.hash THEN m.pending ELSE EXCLUDED.pending END`, s.model.Manifest().ModelHash)
+	return err
+}
+
+// PublishModelChange confirms the record when it names this store's model, and
+// publishes the whole site when that is still to do. Pages and public API
+// answers cached before, or built into a static site, can hold a field that is
+// admin-only now or an address no type has any more.
+//
+// It takes over a record no server has confirmed for a while. Without that, an
+// older server that restarted during a rolling deployment and then stopped would
+// leave a model no server runs, and no static build would run.
+func (s *Store) PublishModelChange(ctx context.Context) error {
+	hash := s.model.Manifest().ModelHash
+	var stale, takeOver bool
+	// Outside the transaction, so a failed publication does not make the record
+	// of a running server stale.
+	confirmed, err := s.pool.Exec(ctx, `UPDATE published_content_model SET seen_at = now() WHERE hash = $1`, hash)
+	if err == nil && confirmed.RowsAffected() == 0 {
+		if err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM published_content_model
+			WHERE hash <> $1 AND seen_at < now() - make_interval(secs => $2))`, hash, modelRecordStale.Seconds()).Scan(&stale); stale {
+			takeOver = s.abandonedModelReads.Add(1) >= abandonedModelLimit
+		}
+	}
+	if err != nil {
+		s.abandonedModelReads.Store(0)
+		return err
+	}
+	if !stale {
+		s.abandonedModelReads.Store(0)
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The row lock makes a second server wait, and then find nothing due.
+		due, err := tx.Exec(ctx, `UPDATE published_content_model SET hash = $1, pending = false, seen_at = now()
+			WHERE (hash = $1 AND pending) OR ($3 AND hash <> $1 AND seen_at < now() - make_interval(secs => $2))`,
+			hash, modelRecordStale.Seconds(), takeOver)
+		if err != nil || due.RowsAffected() == 0 {
+			return err
+		}
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site"},
+			deploy.Change{Kind: deploy.KindPublish, Summary: "Published the site after a content model change"})
+	})
+	if err == nil && takeOver {
+		s.abandonedModelReads.Store(0)
+	}
+	return err
+}
+
+// KeepPublishingModelChange runs PublishModelChange at once and then at every
+// interval until ctx ends.
+func (s *Store) KeepPublishingModelChange(ctx context.Context, every time.Duration, failed func(error)) {
+	for {
+		if err := s.PublishModelChange(ctx); err != nil && ctx.Err() == nil {
+			failed(err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
 		}
 	}
 }

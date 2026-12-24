@@ -118,7 +118,7 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	if err != nil {
 		return err
 	}
-	ready, blockers, err := readyPinsTx(ctx, tx, pins, before, termsVersions)
+	ready, blockers, err := s.readyPinsTx(ctx, tx, pins, before, termsVersions)
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ type releasePin struct {
 
 // readyPinsTx sorts out the pins that cannot go live whatever else the release
 // holds, and says why.
-func readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) (ready []releasePin, blockers []PublishBlocker, err error) {
+func (s *Store) readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) (ready []releasePin, blockers []PublishBlocker, err error) {
 	for i, pin := range pins {
 		e := before[i]
 		block := func(reason string) {
@@ -216,7 +216,7 @@ func readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []En
 		if !approved {
 			block("needs approval")
 		}
-		reason, err := unpublishableReasonTx(ctx, tx, pin, e)
+		reason, err := s.unpublishableReasonTx(ctx, tx, pin, e)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -235,9 +235,9 @@ func readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []En
 	return ready, blockers, nil
 }
 
-func unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
+func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
 	in := pin.input()
-	if err := checkReservedPathTx(ctx, tx, in); err != nil {
+	if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 		var invalid ValidationError
 		if errors.As(err, &invalid) {
 			return invalid.Msg, nil

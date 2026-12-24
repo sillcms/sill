@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Language } from "./cms";
-import { blogPath, entryPath, homePath, searchPath, staticEntryPaths } from "./paths";
+import { modelWithEvent, pagelessTypeModel } from "../../test/content-model";
+import { blogPath, entryListPath, entryPath, homePath, searchPath, staticEntryPaths } from "./paths";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -26,6 +27,21 @@ test("entryPath puts posts under the language blog prefix", () => {
 test("entryPath uses the page slug for non-home pages", () => {
   expect(entryPath({ type: "page", slug: "about", lang: "en" }, langs, undefined)).toBe("/about/");
   expect(entryPath({ type: "page", slug: "ueber-uns", lang: "de" }, langs, undefined)).toBe("/de/ueber-uns/");
+});
+
+test("entryPath uses a declared type's URL pattern and list path", () => {
+  const model = modelWithEvent();
+  expect(entryPath({ type: "event", slug: "launch", lang: "en" }, langs, undefined, model)).toBe("/events/launch/");
+  expect(entryPath({ type: "event", slug: "launch", lang: "de" }, langs, undefined, model)).toBe("/de/events/launch/");
+  expect(entryListPath("event", "de", langs, model)).toBe("/de/events/");
+  expect(staticEntryPaths([{ type: "event", slug: "launch", lang: "en" }], langs, undefined, model).map(({ path }) => path)).toEqual(["/events/launch/"]);
+});
+
+test("an entry whose type has no pages, or is not declared, has no address", () => {
+  const talk = { type: "talk", slug: "keynote", lang: "en" };
+  expect(entryPath(talk, langs, undefined, modelWithEvent())).toBe("");
+  expect(entryPath({ ...talk, type: "event" }, langs, undefined, pagelessTypeModel())).toBe("");
+  expect(staticEntryPaths([talk, { ...talk, type: "event" }], langs, undefined, pagelessTypeModel())).toEqual([]);
 });
 
 test("searchPath prefixes only non-default languages", () => {

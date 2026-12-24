@@ -23,7 +23,23 @@ func lockModel(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeLock(content.DeclaredModel(), path, stdout)
+	if err := writeLock(content.DeclaredModel(), path, stdout); err != nil {
+		return err
+	}
+	return writeFieldAccessors(content.DeclaredModel(), path, stdout)
+}
+
+// writeFieldAccessors updates the site's typed custom fields, web/ being beside
+// the api directory the lock is in. A lock written elsewhere has no site.
+func writeFieldAccessors(m *model.Model, lock string, stdout io.Writer) error {
+	path := filepath.Join(filepath.Dir(lock), "..", "..", "..", "web", "src", "lib", "declared-fields.ts")
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		return nil
+	}
+	if err := os.WriteFile(path, m.FieldAccessors(), 0o644); err != nil { //nolint:gosec // A source file, committed and readable like the rest.
+		return fmt.Errorf("write the site's field accessors: %w", err)
+	}
+	return writef(stdout, "wrote %s\n", path)
 }
 
 func checkModel(args []string, stdout, stderr io.Writer) error {
