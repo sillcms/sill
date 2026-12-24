@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,12 +92,12 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 
 	written := []string{}
 	cleanup := func() {
-		// Without its session the lock is gone, and another import may already
-		// use these files. A file that no row names does no harm.
-		if lock.Ping(context.WithoutCancel(ctx)) != nil {
-			return
-		}
 		for _, key := range written {
+			// Without its session the lock is gone, and another import may already
+			// use the files still to delete. A file that no row names does no harm.
+			if lock.Ping(context.WithoutCancel(ctx)) != nil {
+				return
+			}
 			_ = driver.Delete(context.WithoutCancel(ctx), key)
 		}
 	}
@@ -122,6 +123,9 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 	var dropped []string
 	committing := false
 	err = pgx.BeginFunc(ctx, lock, func(tx pgx.Tx) error {
+		if err := checkReusedBundleMediaTx(ctx, tx, plan); err != nil {
+			return err
+		}
 		if len(creates) != 0 {
 			if err := mediaStore.ImportRowsTx(ctx, tx, creates); err != nil {
 				return fmt.Errorf("import media: %w", err)
@@ -149,6 +153,32 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 		return err
 	}
 	return writef(stdout, "imported %d entries and %d media files\n", len(missing), len(creates))
+}
+
+func checkReusedBundleMediaTx(ctx context.Context, tx pgx.Tx, plan []plannedMedia) error {
+	reused := make([]plannedMedia, 0, len(plan))
+	for _, planned := range plan {
+		if !planned.create {
+			reused = append(reused, planned)
+		}
+	}
+	slices.SortFunc(reused, func(a, b plannedMedia) int { return bytes.Compare(a.targetID[:], b.targetID[:]) })
+	for _, planned := range reused {
+		var key, hash, status string
+		// Delete and Replace take FOR UPDATE, which FOR KEY SHARE conflicts with.
+		err := tx.QueryRow(ctx, `SELECT storage_key,sha256,status FROM media WHERE id=$1 FOR KEY SHARE`, planned.targetID).
+			Scan(&key, &hash, &status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("media %s changed or was deleted in the target library while the import ran; run it again", planned.targetID)
+		}
+		if err != nil {
+			return err
+		}
+		if status != "live" || key != planned.targetKey || hash != planned.item.Upload.SHA256 {
+			return fmt.Errorf("media %s changed or was deleted in the target library while the import ran; run it again", planned.targetID)
+		}
+	}
+	return nil
 }
 
 func checkBundleLanguages(ctx context.Context, conn *pgxpool.Conn, verified *verifiedBundle) error {
@@ -379,7 +409,7 @@ func rewriteMediaReference(raw string, keys map[string]string, site string) stri
 	}
 	key := strings.TrimPrefix(u.Path, "/media/")
 	target, ok := keys[key]
-	if !ok || target == key {
+	if !ok {
 		return raw
 	}
 	u.Scheme, u.Host, u.User, u.Opaque = "", "", nil, ""

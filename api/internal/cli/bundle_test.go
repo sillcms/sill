@@ -842,6 +842,51 @@ func TestEntriesImportBundleReusesSameContentAndRewritesReferences(t *testing.T)
 	}
 }
 
+func TestEntriesImportBundleRechecksReusedMediaInItsWriteTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, *media.Store, collisionFixture, *auth.User) error
+	}{
+		{"deleted", func(t *testing.T, store *media.Store, fixture collisionFixture, admin *auth.User) error {
+			return store.Delete(context.Background(), fixture.posterTargetID, admin)
+		}},
+		{"replaced", func(t *testing.T, store *media.Store, fixture collisionFixture, admin *auth.User) error {
+			other := testPNG(t, color.RGBA{R: 4, G: 3, B: 2, A: 255})
+			_, err := store.Replace(context.Background(), fixture.posterTargetID, bytes.NewReader(other), 1<<20, admin)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, driver := bundleTarget(t)
+			useEventMediaModel(t)
+			fixture := writeCollisionBundle(t)
+			insertCollisionMedia(t, pool, driver, fixture.coverID, fixture.existingCoverKey, fixture.coverBytes)
+			insertCollisionMedia(t, pool, driver, fixture.posterTargetID, fixture.posterKey, fixture.posterBytes)
+			verified := verifyTestBundle(t, fixture.bundle)
+			jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
+			changing := media.NewStore(pool, driver, notifier, jobs)
+			admin := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
+			hooked := &openHook{Driver: driver, key: fixture.posterKey, afterClose: func() {
+				if err := tc.change(t, changing, fixture, admin); err != nil {
+					t.Errorf("change the reused media after its check: %v", err)
+				}
+			}}
+
+			err = importVerifiedForTest(t, pool, verified, hooked)
+			if err == nil || !strings.Contains(err.Error(), "changed or was deleted") {
+				t.Errorf("import error = %v, want the reused media change refused", err)
+			}
+			if entries, _ := countEntriesAndMedia(t, pool); entries != 0 {
+				t.Errorf("refused import left %d entries, want none", entries)
+			}
+		})
+	}
+}
+
 func countEntriesAndMedia(t *testing.T, pool *pgxpool.Pool) (int, int) {
 	t.Helper()
 	var entries, mediaRows int
@@ -937,7 +982,7 @@ func TestEntriesImportBundleRefusesUnconfiguredLanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 			data = bytes.Replace(data, []byte(`"lang":"en"`), []byte(`"lang":"zz"`), 1)
-			writeBrokenLanguageBundle(t, dir, string(data), fixture)
+			writeCollisionEntryBundle(t, dir, string(data), fixture)
 			break
 		}
 	}
@@ -957,7 +1002,7 @@ func TestEntriesImportBundleRefusesUnconfiguredLanguage(t *testing.T) {
 	}
 }
 
-func writeBrokenLanguageBundle(t *testing.T, dir, entries string, fixture collisionFixture) {
+func writeCollisionEntryBundle(t *testing.T, dir, entries string, fixture collisionFixture) {
 	t.Helper()
 	now := time.Now().UTC()
 	rows := []media.BundleMedia{
@@ -1212,6 +1257,62 @@ func (d *putHook) Put(ctx context.Context, key string, r io.Reader, size int64, 
 	return d.Driver.Put(ctx, key, r, size, mime)
 }
 
+type deleteHook struct {
+	storage.Driver
+	afterFirst func()
+}
+
+func (d *deleteHook) Delete(ctx context.Context, key string) error {
+	err := d.Driver.Delete(ctx, key)
+	if err == nil && d.afterFirst != nil {
+		after := d.afterFirst
+		d.afterFirst = nil
+		after()
+	}
+	return err
+}
+
+func terminateBundleImportLock(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	var ended bool
+	if err := pool.QueryRow(t.Context(), `SELECT pg_terminate_backend(pid, 5000) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND objsubid = 1
+			AND (classid::bigint << 32) | objid::bigint = $1
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+		bundleImportLockKey).Scan(&ended); err != nil || !ended {
+		t.Fatalf("end the session that holds the lock: ended %v, error %v", ended, err)
+	}
+}
+
+type openHook struct {
+	storage.Driver
+	key        string
+	afterClose func()
+	fired      bool
+}
+
+func (d *openHook) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	r, err := d.Driver.Open(ctx, key)
+	if err != nil || d.fired || key != d.key {
+		return r, err
+	}
+	d.fired = true
+	return closeHook{ReadCloser: r, afterClose: d.afterClose}, nil
+}
+
+type closeHook struct {
+	io.ReadCloser
+	afterClose func()
+}
+
+func (r closeHook) Close() error {
+	err := r.ReadCloser.Close()
+	if r.afterClose != nil {
+		r.afterClose()
+	}
+	return err
+}
+
 func verifyTestBundle(t *testing.T, bundle string) *verifiedBundle {
 	t.Helper()
 	source, err := openBundleSource(bundle)
@@ -1353,6 +1454,29 @@ func TestEntriesImportBundleRollsBackItsFilesWhenEntriesFail(t *testing.T) {
 	}
 	if entries, mediaRows := countEntriesAndMedia(t, pool); entries != 0 || mediaRows != 0 {
 		t.Errorf("failed import left entries/media = %d/%d, want none", entries, mediaRows)
+	}
+}
+
+func TestEntriesImportBundleCleanupStopsWhenItLosesItsLock(t *testing.T) {
+	pool, driver := bundleTarget(t)
+	useEventMediaModel(t)
+	fixture := writeCollisionBundle(t)
+	entry := `{"type":"event","slug":"launch","lang":"en","title":"Launch","status":"published","body":[],"seo":{}}` + "\n"
+	dir := t.TempDir()
+	writeCollisionEntryBundle(t, dir, entry, fixture)
+	verified := verifyTestBundle(t, dir)
+	// The site refuses the published entry only when the entries are written.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, require_approval) VALUES (true, true)`); err != nil {
+		t.Fatal(err)
+	}
+	deleting := &deleteHook{Driver: driver, afterFirst: func() { terminateBundleImportLock(t, pool) }}
+
+	err := importVerifiedForTest(t, pool, verified, deleting)
+	if err == nil || !strings.Contains(err.Error(), "requires approval") {
+		t.Fatalf("import error = %v, want the published entry refused", err)
+	}
+	if !hasObject(t, driver, fixture.posterKey) {
+		t.Errorf("cleanup deleted %s after the import lost its lock", fixture.posterKey)
 	}
 }
 
@@ -1596,16 +1720,7 @@ func TestEntriesImportBundleStopsWhenItLosesItsLock(t *testing.T) {
 	pool, driver := bundleTarget(t)
 	useEventMediaModel(t)
 	verified := verifyTestBundle(t, writeCollisionBundle(t).bundle)
-	hook := &putHook{Driver: driver, before: func() {
-		var ended bool
-		if err := pool.QueryRow(t.Context(), `SELECT pg_terminate_backend(pid, 5000) FROM pg_locks
-			WHERE locktype = 'advisory' AND granted AND objsubid = 1
-				AND (classid::bigint << 32) | objid::bigint = $1
-				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
-			bundleImportLockKey).Scan(&ended); err != nil || !ended {
-			t.Fatalf("end the session that holds the lock: ended %v, error %v", ended, err)
-		}
-	}}
+	hook := &putHook{Driver: driver, before: func() { terminateBundleImportLock(t, pool) }}
 
 	if err := importVerifiedForTest(t, pool, verified, hook); err == nil {
 		t.Error("the import reported success although it lost its lock")
@@ -1619,8 +1734,11 @@ func TestEntriesImportBundleStopsWhenItLosesItsLock(t *testing.T) {
 }
 
 func TestRewriteMediaReferenceMatchesTheExportingSiteByHostAndPort(t *testing.T) {
-	keys := map[string]string{"a.png": "b.png"}
+	keys := map[string]string{"a.png": "b.png", "same.png": "same.png"}
 	for _, test := range []struct{ site, raw, want string }{
+		{"https://source.example", "https://source.example/media/same.png", "/media/same.png"},
+		{"https://source.example", "https://partner.example/media/same.png", "https://partner.example/media/same.png"},
+		{"https://source.example", "/media/same.png", "/media/same.png"},
 		{"https://source.example", "https://source.example:443/media/a.png", "/media/b.png"},
 		{"https://source.example:443", "https://SOURCE.example/media/a.png", "/media/b.png"},
 		{"http://source.example", "http://source.example:80/media/a.png", "/media/b.png"},
