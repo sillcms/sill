@@ -15,7 +15,17 @@ const homepage = {
   lang: "en",
   translation_group: "00000000-0000-4000-8000-000000000111",
   title: "Fixture welcome",
-  body: [],
+  body: [
+    {
+      _type: "sectionColumns",
+      _key: "cols",
+      columns: [
+        { blocks: [{ _type: "block", children: [{ _type: "span", text: "One" }] }] },
+        { blocks: [{ _type: "image", src: "/media/boat.png", alt: "A boat", width: 640, height: 480 }] },
+        { blocks: [{ _type: "block", children: [{ _type: "span", text: "Three" }] }] },
+      ],
+    },
+  ],
   fields: { venue: "Vitus" },
   seo: {},
   published_at: "2026-01-01T00:00:00Z",
@@ -89,6 +99,15 @@ test("the business homepage renders public custom fields", async () => {
   const html = await page("business", "/");
   expect(html).toContain("Venue");
   expect(html).toContain("Vitus");
+}, 60_000);
+
+test("every theme shows an image in the second of three columns", async () => {
+  for (const theme of ["starter", "business", "twentytwentyfive"]) {
+    const columns = (await page(theme, "/")).split('<div class="cms-column">').slice(1);
+    expect(columns, theme).toHaveLength(3);
+    expect(columns[1], theme).toMatch(/<img[^>]* src="[^"]*boat\.png/);
+    expect(columns[1], theme).toContain('alt="A boat"');
+  }
 }, 60_000);
 
 test("every theme offers its search form as a WebMCP tool with a labelled input and a real button", async () => {

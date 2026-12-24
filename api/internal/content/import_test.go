@@ -81,6 +81,29 @@ func TestImportDoesNotTakeAReservedAddress(t *testing.T) {
 	}
 }
 
+func TestImportReservesAddressesOfASwitchedOffLanguage(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de", "fr") })
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('de', 'de', false), ('fr', 'fr', true)
+		ON CONFLICT (code) DO UPDATE SET url_prefix = EXCLUDED.url_prefix, active = EXCLUDED.active`); err != nil {
+		t.Fatal(err)
+	}
+	store := content.NewStore(pool, &testdb.Notifier{})
+	page := func(lang, slug string) error {
+		_, err := store.ImportEntries(t.Context(), []content.ImportEntry{
+			{Input: content.Input{Type: "page", Slug: slug, Lang: lang, Title: slug}, Status: "published"}})
+		return err
+	}
+	err := page("en", "de")
+	if invalid, ok := errors.AsType[content.ValidationError](err); !ok || invalid.Field != "slug" {
+		t.Errorf("import an English page at the German home = %v, want a ValidationError on slug", err)
+	}
+	// Its address is /de/fr/, not the French home.
+	if err := page("de", "fr"); err != nil {
+		t.Errorf("import a German page with the slug fr: %v", err)
+	}
+}
+
 type recordedEvents struct{ got []string }
 
 func (r *recordedEvents) EntryEventTx(_ context.Context, _ pgx.Tx, event string, e content.Entry) error {

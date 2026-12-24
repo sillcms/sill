@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -280,6 +281,32 @@ func TestBodyNodeLimit(t *testing.T) {
 	over = Input{Type: "page", Slug: "s", Lang: "en", Title: "T", Body: json.RawMessage(`[` + repeat(faq, 2) + `]`)}
 	if err := over.validate(); !errors.As(err, &ve) || ve.Path != "body[1]" || ve.BlockType != "sectionFaq" {
 		t.Fatalf("two full FAQ sections: %v (path %q), want a body ValidationError at body[1]", err, ve.Path)
+	}
+}
+
+// The admin's own test (admin/src/editor/column-blocks.test.tsx) checks that the
+// block menu of a column makes exactly these blocks.
+func TestColumnAcceptsEveryBlockTheEditorOffers(t *testing.T) {
+	raw, err := os.ReadFile("../../../admin/src/pt/fixtures/column-blocks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offered map[string]any
+	if err := json.Unmarshal(raw, &offered); err != nil {
+		t.Fatal(err)
+	}
+	if len(offered) == 0 {
+		t.Fatal("the fixture holds no blocks")
+	}
+	for name, block := range offered {
+		body := []map[string]any{{"_type": "sectionColumns", "columns": []any{
+			map[string]any{"blocks": []any{}},
+			map[string]any{"blocks": []any{block}},
+			map[string]any{"blocks": []any{}},
+		}}}
+		if err := validateBody(body); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

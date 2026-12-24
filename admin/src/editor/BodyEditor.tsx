@@ -5,24 +5,15 @@ import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
 import { type Global, type GlobalValueLanguage, globalsQuery, pickableGlobals, pickerValue } from '../globals';
-import {
-  activeBlockType,
-  applyTextType,
-  BLOCK_TYPES,
-  type BlockType,
-  type ImageAttrs,
-  insertImage,
-  matchBlockTypes,
-} from '../pt/blocks';
+import { activeBlockType } from '../pt/blocks';
 import { fromEditor, MARK, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
 import { countUnsafeLinks, safeHref } from '../pt/href';
 import type { ReviewThread, ThreadAnchor } from '../review';
 import { Button } from '../ui/Button';
-import { Checkbox } from '../ui/Choice';
 import { Dialog, Tooltip } from '../ui/Overlay';
 import { LoadError } from '../ui/Page';
-import { Select } from '../ui/Select';
+import { BlockInsertMenus, BlockTypeSelect, useBlockInsert } from './BlockInsert';
 import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor } from './comments';
 import { escapeUnused } from './focus-mode';
 import type { HistoryStep } from './liveEditProtocol';
@@ -54,8 +45,6 @@ const CommentMarks = Extension.create({
 });
 
 const isCommentKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.altKey && e.code === 'KeyM';
-
-type Slash = { query: string; from: number; to: number; index: number; top: number; left: number };
 
 const MARK_BUTTONS = [
   { mark: 'bold', label: 'Bold', shortcut: 'Mod+B' },
@@ -112,11 +101,9 @@ export function BodyEditor({
   onThumbVisible?: (() => void) | undefined;
   ref?: Ref<BodyEditorHandle>;
 }) {
-  const [slash, setSlash] = useState<Slash | null>(null);
-  const dismissedAt = useRef<string | null>(null);
+  const insert = useBlockInsert();
   const [linkOpen, setLinkOpen] = useState(false);
   const [globalOpen, setGlobalOpen] = useState(false);
-  const [imageDialog, setImageDialog] = useState<{ mode: 'insert' | 'edit'; attrs: ImageAttrs } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [unsafeLinks] = useState(() => countUnsafeLinks(initial));
@@ -128,7 +115,7 @@ export function BodyEditor({
   const [insertAt, setInsertAt] = useState<InsertPlace | null>(null);
 
   // useEditor hands each event to the options of the latest render, so these
-  // callbacks see the current props and slash state without refs.
+  // callbacks see the current props and block menu without refs.
   const editor = useEditor({
     extensions: [...ptExtensions(sectionHosts.view), CommentMarks, sectionHosts.guard],
     content: toEditor(initial),
@@ -142,10 +129,10 @@ export function BodyEditor({
           if (selectionAnchor(view.state.doc, from, to).ok) onComment();
           return true;
         }
-        return handleSlashKey(event);
+        return insert.handleKey(event);
       },
       handleDOMEvents: {
-        keydown: (_view, event) => escapeUnused(event, slash !== null),
+        keydown: (_view, event) => escapeUnused(event, insert.slash !== null),
         click: (_view, event) => {
           const id = event.target instanceof Element ? event.target.closest('[data-thread]')?.getAttribute('data-thread') : null;
           if (id) onMarkSelect(id);
@@ -160,9 +147,10 @@ export function BodyEditor({
       onChange(fromEditor(editor.getJSON() as PMNode));
       onOutlineChange?.(buildOutline(editor.state.doc));
       tellHistory(editor);
-      updateSlash(editor);
+      insert.update(editor);
     },
-    onSelectionUpdate: ({ editor }) => updateSlash(editor),
+    onSelectionUpdate: ({ editor }) => insert.update(editor),
+    onBlur: insert.closeSlash,
   });
 
   const state = useEditorState({
@@ -182,64 +170,6 @@ export function BodyEditor({
 
   function tellHistory({ state }: Editor) {
     onHistoryChange?.(undoDepth(state) > 0, redoDepth(state) > 0);
-  }
-
-  function updateSlash(ed: Editor) {
-    const { selection } = ed.state;
-    const { $from } = selection;
-    const parent = $from.parent;
-    const text = parent.textContent;
-    const match = /^\/([a-z0-9 ]{0,20})$/i.exec(text);
-    if (!selection.empty || parent.type.name !== NODE.text || !match || $from.parentOffset !== text.length) {
-      dismissedAt.current = null;
-      setSlash(null);
-      return;
-    }
-    if (dismissedAt.current === text) return;
-    const from = $from.start();
-    const coords = ed.view.coordsAtPos(from);
-    const box = wrapRef.current?.getBoundingClientRect();
-    const query = match[1] ?? '';
-    setSlash((prev) => ({
-      query,
-      from,
-      to: $from.pos,
-      index: prev && prev.query === query ? prev.index : 0,
-      top: coords.bottom - (box?.top ?? 0) + 4,
-      left: coords.left - (box?.left ?? 0),
-    }));
-  }
-
-  function chooseSlash(type: BlockType) {
-    if (!editor || !slash) return;
-    editor.chain().focus().deleteRange({ from: slash.from, to: slash.to }).run();
-    setSlash(null);
-    if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', decorative: null, width: 0, height: 0 } });
-    else applyTextType(editor, type);
-  }
-
-  function handleSlashKey(event: KeyboardEvent): boolean {
-    const current = slash;
-    if (!current) return false;
-    const options = matchBlockTypes(current.query);
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      dismissedAt.current = `/${current.query}`;
-      setSlash(null);
-      return true;
-    }
-    if (options.length === 0) return false;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      setSlash({ ...current, index: (current.index + step + options.length) % options.length });
-      return true;
-    }
-    if (event.key === 'Enter' || event.key === 'Tab') {
-      const choice = options[Math.min(current.index, options.length - 1)];
-      if (choice) chooseSlash(choice);
-      return true;
-    }
-    return false;
   }
 
   // The formatting controls are one tab stop; arrow keys move between them.
@@ -317,9 +247,6 @@ export function BodyEditor({
   );
 
   if (!editor || !state) return null;
-  const options = slash ? matchBlockTypes(slash.query) : [];
-  const slashIndex = slash ? Math.min(slash.index, options.length - 1) : 0;
-  const slashChoice = slash && options.length > 0 ? options[slashIndex] : undefined;
   const indentable = state.listItem !== null;
 
   return (
@@ -332,21 +259,7 @@ export function BodyEditor({
       }}
     >
       <div role="toolbar" aria-label="Formatting" className="toolbar" onKeyDown={toolbarKeys} hidden={!editable}>
-        <Select
-          label="Block type"
-          hideLabel
-          value={state.block?.id ?? ''}
-          options={[
-            ...(state.block ? [] : [{ value: '', label: '—' }]),
-            ...BLOCK_TYPES.map((t) => ({ value: t.id, label: t.kind === 'image' ? `Insert ${t.label.toLowerCase()}…` : t.label })),
-          ]}
-          onValueChange={(id) => {
-            const type = BLOCK_TYPES.find((t) => t.id === id);
-            if (!type) return;
-            if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', decorative: null, width: 0, height: 0 } });
-            else applyTextType(editor, type);
-          }}
-        />
+        <BlockTypeSelect editor={editor} insert={insert} label="Block type" current={state.block?.id} />
         {MARK_BUTTONS.map((b) => (
           <button
             key={b.mark}
@@ -391,10 +304,7 @@ export function BodyEditor({
           type="button"
           tabIndex={-1}
           disabled={!state.image}
-          onClick={() => {
-            const a = editor.getAttributes(NODE.image);
-            setImageDialog({ mode: 'edit', attrs: { src: a.src, alt: a.alt ?? '', decorative: a.decorative ?? null, width: a.width, height: a.height } });
-          }}
+          onClick={() => insert.editImage(editor)}
         >
           Edit image
         </button>
@@ -450,26 +360,7 @@ export function BodyEditor({
       )}
       <InsertSectionDialog editor={editor} at={editable ? insertAt : null} previewUrl={previewUrl} loadPreviewUrl={loadPreviewUrl} onClose={() => setInsertAt(null)} onAdded={setSectionFocus} />
 
-      {slash && options.length > 0 && (
-        <ul id={menuId} role="listbox" aria-label="Block types" className="slash-menu" style={{ top: slash.top, left: slash.left }}>
-          {options.map((t, i) => (
-            <li
-              key={t.id}
-              role="option"
-              aria-selected={i === slash.index}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                chooseSlash(t);
-              }}
-            >
-              {t.label}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="visually-hidden" aria-live="polite">
-        {slashChoice ? `${slashChoice.label}, ${slashIndex + 1} of ${options.length}. Enter to choose, Escape to close.` : ''}
-      </div>
+      <BlockInsertMenus editor={editor} insert={insert} />
 
       <LinkDialog
         open={linkOpen}
@@ -503,19 +394,6 @@ export function BodyEditor({
           }}
         />
       )}
-      <ImageDialog
-        state={imageDialog}
-        onClose={() => {
-          setImageDialog(null);
-          editor.commands.focus();
-        }}
-        onApply={(attrs) => {
-          const mode = imageDialog?.mode;
-          setImageDialog(null);
-          if (mode === 'edit') editor.chain().focus().updateAttributes(NODE.image, attrs).run();
-          else insertImage(editor, attrs);
-        }}
-      />
     </div>
   );
 }
@@ -632,95 +510,6 @@ function LinkForm({ initial, onApply }: { initial: string; onApply: (href: strin
         Leave empty to remove the link.
       </p>
       <p id="link-error" role="alert" className="form-error">
-        {error}
-      </p>
-    </form>
-  );
-}
-
-function ImageDialog({
-  state,
-  onClose,
-  onApply,
-}: {
-  state: { mode: 'insert' | 'edit'; attrs: ImageAttrs } | null;
-  onClose: () => void;
-  onApply: (attrs: ImageAttrs) => void;
-}) {
-  return (
-    <Dialog
-      open={state !== null}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-      size="sm"
-      title={state?.mode === 'edit' ? 'Edit image' : 'Insert image'}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" form="image-form" variant="primary">
-            {state?.mode === 'edit' ? 'Update' : 'Insert'}
-          </Button>
-        </>
-      }
-    >
-      {state && <ImageForm attrs={state.attrs} onApply={onApply} />}
-    </Dialog>
-  );
-}
-
-function ImageForm({ attrs: a, onApply }: { attrs: ImageAttrs; onApply: (attrs: ImageAttrs) => void }) {
-  const [values, setValues] = useState({
-    src: a.src,
-    alt: a.alt,
-    decorative: a.decorative,
-    width: a.width ? String(a.width) : '',
-    height: a.height ? String(a.height) : '',
-  });
-  const [error, setError] = useState('');
-  const field = (name: 'src' | 'alt' | 'width' | 'height', label: string, type = 'text') => (
-    <div className="ui-field">
-      <label className="ui-label" htmlFor={`image-${name}`}>
-        {label}
-      </label>
-      <input
-        id={`image-${name}`}
-        className="ui-inp"
-        type={type}
-        min={type === 'number' ? 1 : undefined}
-        value={values[name]}
-        disabled={name === 'alt' && values.decorative === true}
-        onChange={(e) => setValues({ ...values, [name]: e.target.value })}
-      />
-    </div>
-  );
-  return (
-    <form
-      id="image-form"
-      className="dialog-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const width = Number(values.width);
-        const height = Number(values.height);
-        if (!values.src.startsWith('/media/') || values.src === '/media/') {
-          setError('The image address must be a /media/ path from the media library.');
-        } else if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
-          setError('Width and height must be whole numbers of pixels.');
-        } else onApply({ src: values.src, alt: values.decorative === true ? '' : values.alt, decorative: values.decorative, width, height });
-      }}
-      noValidate
-    >
-      {field('src', 'Address (/media/…)')}
-      {field('alt', 'Alternative text')}
-      <Checkbox
-        checked={values.decorative === true}
-        onCheckedChange={(checked) => setValues({ ...values, decorative: checked, alt: checked ? '' : values.alt })}
-      >
-        Decorative image
-      </Checkbox>
-      {field('width', 'Width (px)', 'number')}
-      {field('height', 'Height (px)', 'number')}
-      <p role="alert" className="form-error">
         {error}
       </p>
     </form>

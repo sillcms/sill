@@ -26,14 +26,15 @@ func TermPath(t TermRef, langs []Language) string {
 }
 
 // TermPathForModel is TermPath for a model a test or store was given. A term of
-// a taxonomy that is not declared, or has no archives, has no address: "".
+// a taxonomy that is not declared, or has no archives, has no address: "". Nor
+// has a term in a language langs leaves out.
 func TermPathForModel(t TermRef, langs []Language, m *model.Model) string {
 	taxonomy, _ := m.Taxonomy(t.Taxonomy)
-	path := taxonomy.TermPath(t.Slug)
-	if path == "" {
+	path, home := taxonomy.TermPath(t.Slug), homePath(t.Lang, langs)
+	if path == "" || home == "" {
 		return ""
 	}
-	return "/" + languagePrefix(t.Lang, langs) + strings.TrimPrefix(path, "/")
+	return home + strings.TrimPrefix(path, "/")
 }
 
 // DeletedTermTarget is where the archive address of a deleted term leads: the
@@ -53,8 +54,8 @@ func DeletedTermTarget(t TermRef, langs []Language, m *model.Model) string {
 	return homePath(t.Lang, langs)
 }
 
-// AllLanguages returns every configured language, active or not. Term
-// redirects, webhooks and menus use it to derive addresses, because a term or
+// AllLanguages returns every configured language, active or not. Redirects,
+// reserved addresses, webhooks and menus are derived from it, because a term or
 // entry in an inactive language still has its own prefix and never lived at the
 // default language's address.
 func AllLanguages(ctx context.Context, q Querier) ([]Language, error) {
@@ -92,18 +93,29 @@ func RecordTermMoveTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to
 
 // RecordTermArrivalTx frees the archive address `to` for termID, which comes
 // from a taxonomy without archives and so has no old address to redirect. It
-// refuses what RecordTermMoveTx refuses, and also removes the redirects
-// termID's earlier moves left at the archive's later pages.
+// refuses what RecordTermMoveTx refuses, at the archive's first page and at
+// each later page termID's earlier moves left a redirect at, and removes those
+// redirects.
 func RecordTermArrivalTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, to string, manageRedirects bool) error {
 	patterns, err := patternTableTx(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if err := freeTermAddressTx(ctx, tx, patterns, termID, to, manageRedirects); err != nil {
+	rows, err := tx.Query(ctx, `SELECT source_path FROM redirects WHERE term_id = $1 AND starts_with(source_path, $2)
+		ORDER BY source_path`, termID, to+"page/")
+	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM redirects WHERE term_id = $1 AND starts_with(source_path, $2)`, termID, to+"page/")
-	return err
+	pages, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, address := range append([]string{to}, pages...) {
+		if err := freeTermAddressTx(ctx, tx, patterns, termID, address, manageRedirects); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // freeTermAddressTx removes the redirect at `to`, which would hide the archive

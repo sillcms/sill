@@ -144,6 +144,25 @@ func (f replaceFixture) cleanupWorker(driver storage.Driver) *CleanupWorker {
 	return NewCleanupWorker(f.pool, driver, f.notify, f.store.jobs)
 }
 
+// anHourLater makes what replaces kept as old as the next run of the cleanup job
+// finds it.
+func (f replaceFixture) anHourLater(t *testing.T) {
+	t.Helper()
+	for _, key := range storedFiles(t, f.root) {
+		if strings.HasPrefix(key, replaceKeyPrefix) {
+			f.backdate(t, key, time.Hour)
+		}
+	}
+}
+
+func (f replaceFixture) backdate(t *testing.T, key string, age time.Duration) {
+	t.Helper()
+	then := time.Now().Add(-age)
+	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(key)), then, then); err != nil {
+		t.Error(err)
+	}
+}
+
 // keep stores bytes that are not the row's under item's key and the row's file
 // where a replace keeps it, as a replace that stopped halfway does.
 func (f replaceFixture) keep(t *testing.T, item Item) string {
@@ -155,6 +174,7 @@ func (f replaceFixture) keep(t *testing.T, item Item) string {
 	if err := f.driver.Put(t.Context(), item.StorageKey, strings.NewReader("the new file"), -1, ""); err != nil {
 		t.Fatal(err)
 	}
+	f.backdate(t, kept, time.Hour)
 	return kept
 }
 
@@ -162,6 +182,7 @@ func (f replaceFixture) keep(t *testing.T, item Item) string {
 // and checks that only the file with the sha256 want is left, or none.
 func expectSettled(t *testing.T, f replaceFixture, item Item, want string) {
 	t.Helper()
+	f.anHourLater(t)
 	worker := f.cleanupWorker(f.driver)
 	if worker.Work(t.Context(), nil) != nil {
 		if err := worker.Work(t.Context(), nil); err != nil {
@@ -497,6 +518,44 @@ func TestTheCleanupJobSettlesAReplaceThatStoppedHalfway(t *testing.T) {
 	}
 }
 
+// The storage finishes the write of a replace whose database session broke, and
+// whose lock is gone, after the cleanup job ran. Then the server stops.
+func TestTheCleanupJobLeavesTheFileOfAReplaceThatMayStillRun(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		name := "it kept the old file"
+		if missing {
+			name = "it kept a marker"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
+			if missing {
+				if err := f.driver.Delete(t.Context(), item.StorageKey); err != nil {
+					t.Fatal(err)
+				}
+			}
+			flaky.onWrite = func() {
+				dropTransaction(t, f.pool)
+				if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
+					t.Errorf("the cleanup job: %v", err)
+				}
+			}
+			stopping := f
+			stopping.driver = flaky
+			stopReplace(t, stopping, item, pngOf(t, 12, 6, 200), false)
+
+			f.anHourLater(t)
+			if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
+				t.Errorf("the next run: %v", err)
+			}
+			if missing {
+				expectMissing(t, f, item)
+				return
+			}
+			expectSettled(t, f, item, item.SHA256)
+		})
+	}
+}
+
 // Neither stored file is the row's when the file was damaged before the replace.
 func TestTheCleanupJobLeavesAReplaceItCannotSettle(t *testing.T) {
 	f := newReplaceFixture(t, nil)
@@ -509,10 +568,7 @@ func TestTheCleanupJobLeavesAReplaceItCannotSettle(t *testing.T) {
 	_, err := f.store.replaceNow(t.Context(), damaged.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
 	kept := expectUnsettled(t, err)
 	allow()
-	old := time.Now().Add(-2 * signedUploadTTL)
-	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(kept)), old, old); err != nil {
-		t.Fatal(err)
-	}
+	f.backdate(t, kept, 2*signedUploadTTL)
 	if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err == nil || !strings.Contains(err.Error(), kept) {
 		t.Errorf("the cleanup job = %v, want an error that names %s", err, kept)
 	}
@@ -599,6 +655,7 @@ func TestTheCleanupJobSettlesAReplaceOfAMissingFile(t *testing.T) {
 	}
 	t.Run("stopped before the commit", func(t *testing.T) {
 		f, item := stop(t, false)
+		f.anHourLater(t)
 		if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
 			t.Errorf("the cleanup job: %v", err)
 		}
@@ -687,6 +744,99 @@ func TestARecoveryDeletesNothingWithoutAMarker(t *testing.T) {
 	}
 }
 
+// openHook calls before ahead of the first Open of key.
+type openHook struct {
+	storage.Driver
+	key    string
+	before func()
+}
+
+func (d *openHook) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if before := d.before; key == d.key && before != nil {
+		d.before = nil
+		before()
+	}
+	return d.Driver.Open(ctx, key)
+}
+
+// dropTransaction ends the one database session that is in a transaction, as when
+// its connection breaks.
+func dropTransaction(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	var ended int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE pg_terminate_backend(pid, 5000)) FROM pg_stat_activity
+		WHERE datname = current_database() AND state = 'idle in transaction'`).Scan(&ended); err != nil || ended != 1 {
+		t.Errorf("ended %d sessions, %v; want the one in a transaction", ended, err)
+	}
+}
+
+func TestARecoveryThatLostItsLockLeavesTheNextFileAlone(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		name := "before it puts the old file back"
+		if missing {
+			name = "before it deletes the new file"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newReplaceFixture(t, nil)
+			item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+			kept := f.keep(t, item)
+			if missing {
+				if err := f.driver.Put(t.Context(), kept, strings.NewReader(missingMarker), -1, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var next Item
+			hook := &openHook{Driver: f.driver, key: kept, before: func() {
+				dropTransaction(t, f.pool)
+				var err error
+				if next, err = f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 16, 6, 90)), 10<<20, f.owner); err != nil {
+					t.Errorf("the next replace: %v", err)
+				}
+			}}
+			old, _ := keptFor(kept)
+			if _, err := NewStore(f.pool, hook, f.notify, nil).settleReplace(t.Context(), old, kept, nil); err == nil {
+				t.Error("settleReplace reported no error")
+			}
+			if sum := storedSum(t, f.driver, item.StorageKey); sum != next.SHA256 {
+				t.Errorf("stored bytes hash %.8s, want the next file %.8s", sum, next.SHA256)
+			}
+		})
+	}
+}
+
+// staleDisk says that key is not there, as a shared network disk can for a while.
+type staleDisk struct {
+	storage.Driver
+	key string
+}
+
+func (d staleDisk) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if key == d.key {
+		return nil, storage.ErrNotFound
+	}
+	return d.Driver.Open(ctx, key)
+}
+
+func TestARecoveryDeletesNoFileThatTheStorageSaysIsNotThere(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+	old := PurgeDeletedArgs{ID: item.ID, Key: item.StorageKey, Version: fileVersion(item.SHA256)}
+	kept := keptKey(old, uuid.New())
+	if err := f.driver.Put(t.Context(), kept, strings.NewReader(missingMarker), -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(f.pool, staleDisk{Driver: f.driver, key: item.StorageKey}, f.notify, nil)
+	if _, err := store.settleReplace(t.Context(), old, kept, nil); err != nil {
+		t.Errorf("settleReplace: %v", err)
+	}
+	if files := storedFiles(t, f.root); !slices.Equal(files, []string{item.StorageKey}) {
+		t.Errorf("stored files = %v, want only %s", files, item.StorageKey)
+	}
+	if !purged(t, f.pool, item) {
+		t.Error("no purge of the file is committed")
+	}
+}
+
 // A delete that got the row between the failed replace and its repair has the
 // file: nothing is put back, and nothing of the replace stays, also when the
 // storage finishes the replace's write after the delete's job.
@@ -750,8 +900,8 @@ func TestTheCleanupJobRemovesWhatIsLeftAtAKeyNoRowNames(t *testing.T) {
 	}
 }
 
-// The cleanup job waits for the replace, puts the old file back before the
-// replace's own recovery has the row, and then its purge cannot be committed.
+// The cleanup job waits for a replace that runs for too long, puts the old file back
+// before the replace's own recovery has the row, and then its purge cannot be committed.
 func TestARecoveryPurgesWhatAnotherOnePutBack(t *testing.T) {
 	f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
 	refuseWrites(t, f.pool, "media", false)
@@ -762,6 +912,7 @@ func TestARecoveryPurgesWhatAnotherOnePutBack(t *testing.T) {
 	var once sync.Once
 	flaky.onWrite = func() {
 		once.Do(func() {
+			f.anHourLater(t)
 			go func() {
 				cleaned <- NewCleanupWorker(f.pool, f.driver, noPurge, f.store.jobs).Work(context.Background(), nil)
 			}()
@@ -807,6 +958,83 @@ func TestTheCleanupJobReachesReplacesPastTheFirstPage(t *testing.T) {
 	}
 }
 
+// twoPages lists the kept file first on a full page and second on the next one,
+// which fails or does not answer until broken is reset. It records the files it opens.
+type twoPages struct {
+	storage.Driver
+	first, second string
+	broken        func(context.Context) error
+	opened        []string
+}
+
+func (d *twoPages) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	d.opened = append(d.opened, key)
+	return d.Driver.Open(ctx, key)
+}
+
+func (d *twoPages) List(ctx context.Context, prefix, startAfter string, max int) ([]storage.ObjectInfo, error) {
+	if prefix != replaceKeyPrefix {
+		return nil, nil
+	}
+	if startAfter != "" {
+		if d.broken != nil {
+			return nil, d.broken(ctx)
+		}
+		return []storage.ObjectInfo{{Key: d.second}}, nil
+	}
+	page := make([]storage.ObjectInfo, max)
+	for i := range page {
+		page[i].Key = replaceKeyPrefix + "not-a-kept-file"
+	}
+	page[0].Key = d.first
+	return page, nil
+}
+
+func TestTheCleanupJobSettlesWhatItListedWhenALaterPageFails(t *testing.T) {
+	errPage := errors.New("the storage refused the list")
+	for _, tc := range []struct {
+		name   string
+		broken func(context.Context) error
+		want   error
+	}{
+		{"the page fails", func(context.Context) error { return errPage }, errPage},
+		{"the page does not answer", func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setStorageWorkLimit(t, 2*time.Second, time.Second)
+			f := newReplaceFixture(t, nil)
+			first, damaged, second := f.upload(t, "a.png", pngOf(t, 8, 6, 10)), f.upload(t, "b.png", pngOf(t, 8, 6, 20)), f.upload(t, "c.png", pngOf(t, 8, 6, 30))
+			pages := &twoPages{Driver: f.driver, first: f.keep(t, first), second: f.keep(t, second), broken: tc.broken}
+			worker := f.cleanupWorker(pages)
+			if err := worker.Work(t.Context(), nil); !errors.Is(err, tc.want) {
+				t.Errorf("the cleanup job = %v, want %v", err, tc.want)
+			}
+			if sum := storedSum(t, f.driver, first.StorageKey); sum != first.SHA256 {
+				t.Errorf("stored bytes hash %.8s, want the old file %.8s back", sum, first.SHA256)
+			}
+
+			// A file that can't be settled stays on the first page.
+			if err := f.driver.Put(t.Context(), damaged.StorageKey, strings.NewReader("damaged"), -1, ""); err != nil {
+				t.Fatal(err)
+			}
+			pages.first = f.keep(t, damaged)
+			if err := worker.Work(t.Context(), nil); !errors.Is(err, tc.want) {
+				t.Errorf("the second run = %v, want %v", err, tc.want)
+			}
+			pages.broken, pages.opened = nil, nil
+			if err := worker.Work(t.Context(), nil); err == nil {
+				t.Error("the third run reported no error for the damaged file")
+			}
+			if len(pages.opened) == 0 || pages.opened[0] != second.StorageKey {
+				t.Errorf("the third run opened %v, want it to go on with %s", pages.opened, second.StorageKey)
+			}
+			if sum := storedSum(t, f.driver, second.StorageKey); sum != second.SHA256 {
+				t.Errorf("stored bytes hash %.8s, want the old file %.8s back", sum, second.SHA256)
+			}
+		})
+	}
+}
+
 // slowDriver takes wait to open a file, or gives up with the caller.
 type slowDriver struct {
 	storage.Driver
@@ -840,10 +1068,7 @@ func TestTheCleanupJobGivesEveryReplaceItsTurn(t *testing.T) {
 	if err := f.driver.Put(t.Context(), orphan, strings.NewReader("orphan"), -1, ""); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-2 * signedUploadTTL)
-	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(orphan)), old, old); err != nil {
-		t.Fatal(err)
-	}
+	f.backdate(t, orphan, 2*signedUploadTTL)
 
 	worker := f.cleanupWorker(slow)
 	for run := range stalled + 1 {

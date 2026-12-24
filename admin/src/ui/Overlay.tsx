@@ -25,8 +25,8 @@ export function Dialog({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   trigger?: ReactElement;
-  // Where focus goes when it closes; false leaves it to the caller.
-  finalFocus?: () => boolean;
+  // Where focus goes when it closes: true for where it was, or an element. False leaves it to the caller.
+  finalFocus?: () => HTMLElement | boolean;
   size?: DialogSize;
   placement?: 'center' | 'end';
   // alertdialog for a question that needs an answer before the editor goes on.

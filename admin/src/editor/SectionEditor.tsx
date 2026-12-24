@@ -18,8 +18,8 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { type DragEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { activeBlockType, activeItemKind, itemKindChoices, applyItemKind, applyTextType, BLOCK_TYPES } from '../pt/blocks';
-import { fromEditor, type PMNode, type PTObject, toEditor } from '../pt/convert';
+import { activeBlockType, activeItemKind, itemKindChoices, applyItemKind } from '../pt/blocks';
+import { fromEditor, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
 import { closeToast, showToast } from '../toast';
 import { Badge } from '../ui/Badge';
@@ -28,6 +28,8 @@ import { Switch } from '../ui/Choice';
 import { Field, Input, Textarea } from '../ui/Field';
 import { Dialog } from '../ui/Overlay';
 import { Select } from '../ui/Select';
+import { BlockInsertMenus, BlockTypeSelect, useBlockInsert } from './BlockInsert';
+import { escapeUnused } from './focus-mode';
 import { knownField, type FrameMessage } from './liveEditProtocol';
 import { MediaPicker } from './MediaPicker';
 import { SampleFrame, SectionPicker } from './SectionPicker';
@@ -1504,11 +1506,10 @@ function toPM(j: JSONContent): PMNode {
   };
 }
 
-const TEXT_TYPES = BLOCK_TYPES.filter((t) => t.kind === 'text');
-
 // A small editor of its own over the same block schema as the body. It keeps
 // what it last sent, so an outside change (undo in the body) replaces its
-// content while its own typing does not.
+// content while its own typing does not. textOnly is for an FAQ answer, where
+// the API takes no other block.
 function BlocksField({
   label,
   blocks,
@@ -1524,18 +1525,35 @@ function BlocksField({
 }) {
   const id = useId();
   const sent = useRef(JSON.stringify(blocks));
+  const insert = useBlockInsert();
   const editor = useEditor({
     extensions: ptExtensions(),
     content: toEditor(blocks),
     editable,
-    editorProps: { attributes: { 'aria-labelledby': `${id}-label`, 'aria-multiline': 'true', role: 'textbox', class: 'pt-editor sec-blocks-editor' } },
+    editorProps: {
+      attributes: {
+        'aria-labelledby': `${id}-label`,
+        ...(!textOnly && { 'aria-describedby': `${id}-hint` }),
+        'aria-multiline': 'true',
+        role: 'textbox',
+        class: 'pt-editor sec-blocks-editor',
+      },
+      handleKeyDown: (_view, event) => insert.handleKey(event),
+      handleDOMEvents: { keydown: (_view, event) => escapeUnused(event, insert.slash !== null) },
+    },
     onUpdate: ({ editor: e }) => {
       const next = fromEditor(toPM(e.getJSON()));
       sent.current = JSON.stringify(next);
       onChange(next);
+      if (!textOnly) insert.update(e);
     },
+    onSelectionUpdate: ({ editor: e }) => {
+      if (!textOnly) insert.update(e);
+    },
+    onBlur: insert.closeSlash,
   });
-  const current = useEditorState({ editor, selector: ({ editor: e }) => (e ? (activeBlockType(e)?.id ?? '') : '') });
+  const current = useEditorState({ editor, selector: ({ editor: e }) => (e ? activeBlockType(e)?.id : undefined) });
+  const onImage = useEditorState({ editor, selector: ({ editor: e }) => e?.isActive(NODE.image) ?? false });
   const itemKind = useEditorState({ editor, selector: ({ editor: e }) => (e ? activeItemKind(e) : null) });
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -1552,18 +1570,7 @@ function BlocksField({
       <span id={`${id}-label`} className="ui-label">
         {label}
       </span>
-      {editable && editor && !textOnly && (
-        <Select
-          label={`${label} block type`}
-          hideLabel
-          value={current ?? ''}
-          options={[...(current ? [] : [{ value: '', label: '—' }]), ...TEXT_TYPES.map((t) => ({ value: t.id, label: t.label }))]}
-          onValueChange={(v) => {
-            const type = TEXT_TYPES.find((t) => t.id === v);
-            if (type) applyTextType(editor, type);
-          }}
-        />
-      )}
+      {editable && editor && !textOnly && <BlockTypeSelect editor={editor} insert={insert} label={`${label} block type`} current={current} />}
       {editable && editor && !textOnly && itemKind !== null && (
         <Select
           label={`${label} item kind`}
@@ -1573,7 +1580,20 @@ function BlocksField({
           onValueChange={(v) => applyItemKind(editor, v)}
         />
       )}
+      {editable && editor && !textOnly && onImage && (
+        <Button size="sm" aria-label={`Edit image, ${label}`} aria-haspopup="dialog" onClick={() => insert.editImage(editor)}>
+          Edit image
+        </Button>
+      )}
       <EditorContent editor={editor} />
+      {editable && editor && !textOnly && (
+        <>
+          <p id={`${id}-hint`} hidden>
+            Type / at the start of an empty block for block types.
+          </p>
+          <BlockInsertMenus editor={editor} insert={insert} />
+        </>
+      )}
     </div>
   );
 }

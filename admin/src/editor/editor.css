@@ -1646,6 +1646,11 @@ button.ed-seo-check:focus-visible {
   opacity: 0.7;
 }
 
+/* A column's open block list may reach past its card, over the next one. */
+.sec-card:has(.slash-menu) {
+  z-index: 5;
+}
+
 /* The drop line between two cards while one is dragged with the mouse. */
 .sec-card[data-drop]::before {
   content: '';
@@ -1815,6 +1820,11 @@ button.ed-seo-check:focus-visible {
   gap: 6px;
   align-content: start;
   min-width: 0;
+}
+
+/* A column that starts with an image has it selected before anyone goes there. */
+.sec-blocks:not(:focus-within) .pt-image.ProseMirror-selectednode {
+  outline: 0;
 }
 
 .ed .sec-blocks .pt-editor {
@@ -2211,7 +2221,7 @@ button.ed-seo-check:focus-visible {
 
 .ed[data-view='visual'] .ed-doc > :not(.ed-visual-head, .body-editor, .ed-kept, .ed-error, .visually-hidden),
 .ed[data-view='visual'] .body-editor :is(.toolbar, .hint, .sec-inserter),
-.ed[data-view='visual'] .pt-editor > :not(.sec-host[data-selected]),
+.ed[data-view='visual'] .pt-editor:not(.sec-blocks-editor) > :not(.sec-host[data-selected]),
 .ed[data-view='visual'] .ed-side {
   display: none;
 }

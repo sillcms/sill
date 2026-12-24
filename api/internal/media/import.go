@@ -244,6 +244,21 @@ func (s *Store) ImportCandidatesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UU
 	return byID, byKey, nil
 }
 
+// ImportDeletes returns the ids of the jobs, finished ones included, with which
+// PurgeWorker deletes a file at one of the keys. The cleanup job of a failed replace
+// can queue one at any time (settleReplace), and it deletes a file that is stored
+// while its row is not committed. An import therefore asks before ImportCandidatesTx
+// and again as the last step of its transaction, and fails when there is a new one.
+func (s *Store) ImportDeletes(ctx context.Context, q interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, keys []string) ([]int64, error) {
+	rows, err := q.Query(ctx, `SELECT id FROM river_job WHERE kind = $1 AND args->>'key' = ANY($2)`, PurgeDeletedArgs{}.Kind(), keys)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
 // ImportRowsTx inserts validated files and their translations inside the
 // caller's transaction. It writes no storage objects; the caller stores their
 // bytes first and removes them again when the transaction fails.

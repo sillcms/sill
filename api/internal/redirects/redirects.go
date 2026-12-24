@@ -127,18 +127,6 @@ var declaredPathModel = sync.OnceValue(func() *model.Model {
 	return m
 })
 
-func languagePrefix(langCode string, langs []Language) string {
-	for _, lang := range langs {
-		if lang.Code == langCode {
-			if !lang.IsDefault && lang.URLPrefix != "" {
-				return lang.URLPrefix + "/"
-			}
-			break
-		}
-	}
-	return ""
-}
-
 // EntryPath is the Go equivalent of web/src/lib/paths.ts entryPath for the
 // content model compiled into this server.
 func EntryPath(e EntryRef, langs []Language) string {
@@ -146,11 +134,12 @@ func EntryPath(e EntryRef, langs []Language) string {
 }
 
 // EntryPathForModel is EntryPath for a model a test or store was given. An entry
-// of a type that is not declared, or has no URL pattern, has no address: "".
+// of a type that is not declared, or has no URL pattern, has no address: "". Nor
+// has an entry in a language langs leaves out.
 func EntryPathForModel(e EntryRef, langs []Language, m *model.Model) string {
-	prefix := languagePrefix(e.Lang, langs)
-	if e.Type == "page" && e.Slug == "home" {
-		return "/" + prefix
+	home := homePath(e.Lang, langs)
+	if home == "" || e.Type == "page" && e.Slug == "home" {
+		return home
 	}
 	t, _ := m.Type(e.Type)
 	path := t.EntryPath(e.Slug)
@@ -158,13 +147,13 @@ func EntryPathForModel(e EntryRef, langs []Language, m *model.Model) string {
 		return ""
 	}
 	if e.Homepage {
-		return "/" + prefix
+		return home
 	}
-	return "/" + prefix + strings.TrimPrefix(path, "/")
+	return home + strings.TrimPrefix(path, "/")
 }
 
 // EntryListPath is the address of a type's list page in one language, or ""
-// when the type has no separate list page.
+// when the type has no separate list page or langs leaves the language out.
 func EntryListPath(typ, lang string, langs []Language) string {
 	return EntryListPathForModel(typ, lang, langs, declaredPathModel())
 }
@@ -172,11 +161,11 @@ func EntryListPath(typ, lang string, langs []Language) string {
 // EntryListPathForModel is EntryListPath for a model a test or store was given.
 func EntryListPathForModel(typ, lang string, langs []Language, m *model.Model) string {
 	t, _ := m.Type(typ)
-	base := t.ListPath()
-	if base == "" {
+	base, home := t.ListPath(), homePath(lang, langs)
+	if base == "" || home == "" {
 		return ""
 	}
-	return "/" + languagePrefix(lang, langs) + strings.TrimPrefix(base, "/")
+	return home + strings.TrimPrefix(base, "/")
 }
 
 // entryListPaths are the list pages of every declared type in one language.
@@ -466,7 +455,9 @@ type Querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// ActiveLanguages returns the languages that shape public URLs.
+// ActiveLanguages returns the languages visitors can open. An entry or term in
+// another language has no address among them. Code that writes or removes a
+// redirect, or reserves an address, takes AllLanguages.
 func ActiveLanguages(ctx context.Context, q Querier) ([]Language, error) {
 	rows, err := q.Query(ctx, `SELECT code, url_prefix, is_default FROM languages WHERE active`)
 	if err != nil {
@@ -507,7 +498,8 @@ func EntryPathReservedForModel(e EntryRef, langs []Language, m *model.Model) boo
 // RecordEntryMoveTx records a permanent redirect when a published entry moves.
 // It only changes redirects earlier moves of the same entry created, unless
 // manageRedirects is set; a redirect anyone else owns at the new path fails the
-// move with a ValidationError.
+// move with a ValidationError. The redirect stays under the URL prefix of the
+// entry's language while that language is switched off.
 func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, before, after EntryRef, manageRedirects bool) error {
 	return RecordEntryMoveForModelTx(ctx, tx, entryID, before, after, manageRedirects, declaredPathModel())
 }
@@ -517,7 +509,7 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 	if before == after {
 		return nil
 	}
-	langs, err := ActiveLanguages(ctx, tx)
+	langs, err := AllLanguages(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -527,6 +519,21 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 	// An entry whose type has no pages has no address to send anyone to.
 	if from == to || to == "" {
 		return nil
+	}
+	if before.Type == "page" && before.Slug == "home" {
+		// The language root serves the homepage chosen in the settings, whatever
+		// its slug, so it is not the old address of this page. The root of a
+		// switched-off language can be the address of a page in the default one.
+		var keepRoot bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries
+			WHERE lang = $1 AND status = 'published' AND type = ANY($2) AND `+IsHomepage+`)
+			OR EXISTS (SELECT 1 FROM languages WHERE code = $1 AND NOT active)`,
+			before.Lang, m.PageTypeKeys()).Scan(&keepRoot); err != nil {
+			return err
+		}
+		if keepRoot {
+			from = ""
+		}
 	}
 	var owner *uuid.UUID
 	err = tx.QueryRow(ctx, `SELECT entry_id FROM redirects WHERE source_path = $1 FOR UPDATE`, to).Scan(&owner)

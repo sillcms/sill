@@ -5,14 +5,20 @@ import (
 	"strings"
 )
 
-// HomePath is the Go equivalent of web/src/lib/paths.ts homePath.
+// HomePath is the Go equivalent of web/src/lib/paths.ts homePath, except that a
+// language langs leaves out has no home: "".
 func HomePath(lang string, langs []Language) string {
 	return homePath(lang, langs)
 }
 
-// BlogPath is the Go equivalent of web/src/lib/paths.ts blogPath.
+// BlogPath is the Go equivalent of web/src/lib/paths.ts blogPath, or "" for a
+// language langs leaves out.
 func BlogPath(lang string, langs []Language) string {
-	return homePath(lang, langs) + "blog/"
+	home := homePath(lang, langs)
+	if home == "" {
+		return ""
+	}
+	return home + "blog/"
 }
 
 const archivePageSegment = "page/"

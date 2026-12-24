@@ -1,0 +1,10 @@
+{
+  "paragraph": {"_type": "block", "style": "normal", "markDefs": [], "children": [{"_type": "span", "text": "Text", "marks": []}]},
+  "h2": {"_type": "block", "style": "h2", "markDefs": [], "children": [{"_type": "span", "text": "Text", "marks": []}]},
+  "h3": {"_type": "block", "style": "h3", "markDefs": [], "children": [{"_type": "span", "text": "Text", "marks": []}]},
+  "h4": {"_type": "block", "style": "h4", "markDefs": [], "children": [{"_type": "span", "text": "Text", "marks": []}]},
+  "quote": {"_type": "block", "style": "blockquote", "markDefs": [], "children": [{"_type": "span", "text": "Text", "marks": []}]},
+  "bullet": {"_type": "block", "style": "normal", "listItem": "bullet", "level": 1, "markDefs": [], "children": [{"_type": "span", "text": "Text", "marks": []}]},
+  "number": {"_type": "block", "style": "normal", "listItem": "number", "level": 1, "markDefs": [], "children": [{"_type": "span", "text": "Text", "marks": []}]},
+  "image": {"_type": "image", "src": "/media/a.png", "alt": "A boat", "width": 640, "height": 480}
+}
