@@ -43,7 +43,9 @@ Use both in production:
 - **Self-hosted PostgreSQL:** archive WAL to storage off the database host with a tool made for it, such as pgBackRest or WAL-G. The compose file does not set this up: `archive_mode` is off. A `pg_dump` file can't serve as the base backup.
 - **Logical dumps:** keep taking them, and copy them off the database host. They restore into another server or PostgreSQL version, and Sill can drill them.
 
-Recover into a new database server rather than over the old one. Stop the API first: an upload that it accepts during the recovery would be lost. Recover the database, and `MEDIA_DIR` or the bucket to the same moment, because uploaded media are not in the WAL. Then run the command below, point `DATABASE_URL` at the recovered server and start the API.
+Recover into a new database server rather than over the old one. Stop the API first: an upload that it accepts during the recovery would be lost. Recover the database, and `MEDIA_DIR` or the bucket to the same moment, because uploaded media are not in the WAL. That needs versioned media storage or backups, because replacing a file overwrites it. A file that was being replaced at that very moment can still differ from its record, so compare every recovered file with the `sha256` of its row in the `media` table, and bring back the matching version where they differ. Then run the command below, point `DATABASE_URL` at the recovered server and start the API.
+
+In static mode visitors still get the files of the last build, which can hold content from after that moment. Publish the site again from Publishing in the admin, or with `POST /api/v1/admin/deploys`, and check it before you reopen it.
 
 The recovered database also holds the sessions, API tokens and share links of that moment, including any that ended since. If a backup was running at that moment, it still says so. Run this command from a checkout of Sill, with `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` set for the recovered server:
 
