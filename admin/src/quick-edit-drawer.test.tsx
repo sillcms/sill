@@ -150,3 +150,209 @@ test('an author found by search stays shown after the picker closes', async () =
     await act(async () => mounted.unmount());
   }
 });
+
+test('quick edit reads the stored tags before replacing them after a lost answer', async () => {
+  const oldTag = { id: 't1', taxonomy: 'tag', name: 'Old' };
+  let stored = [oldTag];
+  let dropped = false;
+  let entryVersion = 2;
+  let readsAfterWrite = 0;
+  const termPuts: string[][] = [];
+  const entryPuts: number[] = [];
+  const version = () => stored.map((t) => t.id).join(',');
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      const method = init?.method ?? 'GET';
+      if (method === 'PUT' && url.pathname.endsWith('/entries/e1/terms')) {
+        const body: { term_ids: string[]; version: string } = JSON.parse(String(init?.body));
+        if (body.version !== version()) return Response.json({ detail: 'Changed elsewhere.' }, { status: 409 });
+        termPuts.push(body.term_ids);
+        stored = body.term_ids.map((id) => ({ id, taxonomy: 'tag', name: id === 't1' ? 'Old' : id }));
+        if (!dropped) {
+          dropped = true;
+          throw new TypeError('network connection lost');
+        }
+        return Response.json({ data: stored, version: version() });
+      }
+      if (method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
+        entryVersion += 1;
+        entryPuts.push(entryVersion);
+        return Response.json({ data: { ...entry, version: entryVersion } });
+      }
+      if (url.pathname.endsWith('/entries/e1/terms')) {
+        if (dropped) {
+          readsAfterWrite += 1;
+          // The write's own reread and the query refresh fail, so the form keeps the stale cached tags.
+          if (readsAfterWrite <= 2) return Response.json({ detail: 'Could not read the terms.' }, { status: 500 });
+        }
+        return Response.json({ data: stored, version: version() });
+      }
+      if (url.pathname.endsWith('/entries/e1')) return Response.json({ data: { ...entry, version: entryVersion } });
+      if (url.pathname.endsWith('/terms')) return Response.json({ data: [oldTag], total: 1 });
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { mounted } = await renderDrawer();
+  try {
+    const form = () => document.querySelector<HTMLFormElement>('#quick-edit');
+    const remove = () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove Old"]');
+    await settle(() => form() !== null && remove() !== null);
+    await act(async () => remove()?.click());
+    await act(async () => form()?.requestSubmit());
+    await settle(() => document.querySelector('[role="alert"]')?.textContent?.includes('tags were not') ?? false);
+    expect(termPuts).toEqual([[]]);
+
+    const picker = () => document.querySelector<HTMLElement>('.ui-cbx');
+    await act(async () => picker()?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    const old = () => [...document.querySelectorAll<HTMLElement>('.ui-mi')].find((row) => row.textContent === 'Old');
+    await settle(() => old() !== undefined);
+    await act(async () => old()?.click());
+    await act(async () => form()?.requestSubmit());
+    await settle(() => entryPuts.length === 2);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(termPuts.length).toBe(2);
+    expect(termPuts[1]).toEqual(['t1']);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
+test('a tag taken off and put back does not remove a tag someone else added', async () => {
+  const oldTag = { id: 't1', taxonomy: 'tag', name: 'Old' };
+  const puts: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (init?.method === 'PUT') {
+        puts.push(pathname);
+        return Response.json({ data: pathname.endsWith('/terms') ? [oldTag] : { ...entry, version: 3 }, version: 'v2' });
+      }
+      if (pathname.endsWith('/entries/e1')) return Response.json({ data: entry });
+      if (pathname.endsWith('/terms')) {
+        const added = puts.length > 0 ? [{ id: 't9', taxonomy: 'tag', name: 'Added elsewhere' }] : [];
+        return Response.json({ data: [oldTag, ...added], total: 1, version: 'v1' });
+      }
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { mounted } = await renderDrawer();
+  try {
+    const remove = () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove Old"]');
+    await settle(() => remove() !== null);
+    await act(async () => remove()?.click());
+    await act(async () => document.querySelector('.ui-cbx')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    const old = () => [...document.querySelectorAll<HTMLElement>('.ui-mi')].find((row) => row.textContent === 'Old');
+    await settle(() => old() !== undefined);
+    await act(async () => old()?.click());
+    await settle(() => remove() !== null);
+    await act(async () => document.querySelector<HTMLFormElement>('#quick-edit')?.requestSubmit());
+    await settle(() => puts.length > 0);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(puts).toEqual(['/api/v1/admin/entries/e1']);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
+test('after a refused tag save, a tag put on and taken off again is not saved', async () => {
+  const tags = ['Old', 'New'].map((name) => ({ id: name.toLowerCase(), taxonomy: 'tag', name }));
+  const [oldTag, newTag] = tags;
+  const termPuts: string[][] = [];
+  let refused = false;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname.endsWith('/entries/e1/terms')) {
+        if (init?.method === 'PUT') {
+          if (!refused) {
+            refused = true;
+            return Response.json({ detail: 'Not now.' }, { status: 403 });
+          }
+          const body: { term_ids: string[] } = JSON.parse(String(init.body));
+          termPuts.push(body.term_ids);
+          return Response.json({ data: [], version: 'v3' });
+        }
+        // Someone else adds New after this form's second save has started.
+        return Response.json({ data: entrySaves > 1 ? [oldTag, newTag] : [oldTag], version: 'v1' });
+      }
+      if (pathname.endsWith('/entries/e1')) {
+        if (init?.method === 'PUT') entrySaves += 1;
+        return Response.json({ data: { ...entry, version: 2 + entrySaves } });
+      }
+      if (pathname.endsWith('/terms')) return Response.json({ data: tags, total: 2 });
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  let entrySaves = 0;
+  const { mounted } = await renderDrawer();
+  try {
+    const remove = (name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${name}"]`);
+    const submit = () => act(async () => document.querySelector<HTMLFormElement>('#quick-edit')?.requestSubmit());
+    await settle(() => remove('Old') !== null);
+    await act(async () => remove('Old')?.click());
+    await submit();
+    await settle(() => document.querySelector('[role="alert"]')?.textContent?.includes('tags were not') ?? false);
+
+    await act(async () => document.querySelector('.ui-cbx')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    const option = () => [...document.querySelectorAll<HTMLElement>('.ui-mi')].find((row) => row.textContent === 'New');
+    await settle(() => option() !== undefined);
+    await act(async () => option()?.click());
+    await settle(() => remove('New') !== null);
+    await act(async () => remove('New')?.click());
+    await submit();
+    await settle(() => termPuts.length === 1);
+    expect(termPuts).toEqual([['new']]);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
+test('quick edit names its typist on the terms save, and says the entry was saved when that is refused', async () => {
+  const tag = { id: 't1', taxonomy: 'tag', name: 'Old' };
+  const typedBy: [string, string | null][] = [];
+  const ifMatch: (string | null)[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'PUT') {
+        const headers = new Headers(init.headers);
+        const terms = url.endsWith('/terms');
+        typedBy.push([terms ? 'terms' : 'entry', headers.get('X-CMS-User')]);
+        if (terms) return Response.json({ detail: 'Typed by someone else.', code: 'user_changed' }, { status: 409 });
+        ifMatch.push(headers.get('If-Match'));
+        return Response.json({ data: { ...entry, version: 3 } });
+      }
+      if (url.endsWith('/entries/e1/terms')) return Response.json({ data: [tag], version: 'v1' });
+      if (url.endsWith('/entries/e1')) return Response.json({ data: entry });
+      if (url.includes('/terms?')) return Response.json({ data: [tag], total: 1 });
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { mounted } = await renderDrawer();
+  try {
+    const form = () => document.querySelector<HTMLFormElement>('#quick-edit');
+    const remove = () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove Old"]');
+    await settle(() => form() !== null && remove() !== null);
+    await act(async () => remove()?.click());
+    await act(async () => form()?.requestSubmit());
+    await settle(() => document.querySelector('[role="alert"]') !== null);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      'The entry was saved, but its tags were not. Typed by someone else.',
+    );
+    expect(typedBy).toEqual([
+      ['entry', 'u1'],
+      ['terms', 'u1'],
+    ]);
+    // Saving again is on top of what this form just saved, not a stale copy.
+    await act(async () => form()?.requestSubmit());
+    await settle(() => ifMatch.length === 2);
+    expect(ifMatch).toEqual(['"2"', '"3"']);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});

@@ -111,6 +111,10 @@ func mapError(err error) errorMapping {
 	if gone, ok := errors.AsType[auth.InviteGoneError](err); ok {
 		return errorMapping{status: fiber.StatusGone, detail: gone.Error(), code: "gone", state: gone.State}
 	}
+	if errors.Is(err, errUserChanged) {
+		return errorMapping{status: fiber.StatusConflict, code: "user_changed",
+			detail: "This was typed as another user, so it was not saved. Sign in as that user to save it."}
+	}
 	if stale, ok := errors.AsType[content.StaleVersionError](err); ok {
 		return errorMapping{status: fiber.StatusConflict, detail: stale.Error(), code: "stale_version", version: &stale.Current}
 	}

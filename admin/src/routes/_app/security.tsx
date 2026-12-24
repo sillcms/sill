@@ -179,7 +179,7 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
       >
         <Field
           label="Allowed email domains"
-          description="One per line, such as example.com. Leave empty to allow any domain."
+          description="One per line, such as example.com. Leave empty to allow any domain. For Google Workspace, enter every domain your people's email addresses use."
           error={errors.allowed_domains?.message}
         >
           <Textarea rows={3} spellCheck={false} autoComplete="off" {...register('allowed_domains')} />
@@ -217,7 +217,8 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
           render={({ field }) => (
             <Switch checked={field.value} onCheckedChange={field.onChange}>
               Connect existing accounts by verified email. Turn on only when the provider owns your domain's
-              mailboxes, as Google does for a Google Workspace domain. Administrators are never connected this way.
+              mailboxes, as Google does for a Google Workspace domain. With Google, only Workspace accounts and Gmail
+              addresses are connected. Administrators are never connected this way.
             </Switch>
           )}
         />

@@ -78,12 +78,17 @@ let puts: string[] = [];
 let liveBodies: unknown[] = [];
 // The bodies of the saves sent to the entry itself.
 let saves: unknown[] = [];
+// Who each of those saves says typed it, and whom the browser's session belongs to.
+let typists: (string | null)[] = [];
+let signedInAs = 'u1';
 let next = 0;
 beforeEach(() => {
   next = 0;
   puts = [];
   liveBodies = [];
   saves = [];
+  typists = [];
+  signedInAs = 'u1';
   told = [];
   localStorage.clear();
   setSectionKeySource(() => `k${++next}`);
@@ -97,6 +102,11 @@ beforeEach(() => {
       }
       if (init?.method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
         const sent: { body: Entry['body'] } = JSON.parse(String(init.body));
+        const typist = new Headers(init.headers).get('X-CMS-User');
+        typists.push(typist);
+        if (typist !== null && typist !== signedInAs) {
+          return Response.json({ status: 409, code: 'user_changed', detail: 'This was typed as another user, so it was not saved.' }, { status: 409 });
+        }
         saves.push(sent.body);
         return Response.json({ data: { ...entry, body: sent.body, version: 2 } });
       }
@@ -163,7 +173,7 @@ async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who
   );
   await settle();
   await settle();
-  return { host, unmount: () => act(async () => mounted.unmount()) };
+  return { client, host, unmount: () => act(async () => mounted.unmount()) };
 }
 
 const q = <T extends HTMLElement>(sel: string): T => {
@@ -1241,6 +1251,21 @@ test('unsaved text is kept while signed out, and goes on saving once the same us
   expect(readDrafts(localStorage, me.id, entry.id)).toEqual([]);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 2200)));
   expect(saves).toHaveLength(1);
+  await unmount();
+});
+
+test('a save before the tab notices another user names this one, so it is refused and the text stays', async () => {
+  phone(false);
+  const { client, unmount } = await mount();
+  await setTitle('Mine');
+  // Another tab changed the session; the session answer is new here too, but the watcher has not run.
+  signedInAs = 'u2';
+  await act(async () => client.setQueryData(sessionQuery.queryKey, { ...me, id: 'u2' }));
+  await pressSave();
+  expect(typists).toEqual(['u1']);
+  expect(saves).toHaveLength(0);
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Mine');
+  expect(document.body.textContent).toContain('This was typed as another user, so it was not saved.');
   await unmount();
 });
 
