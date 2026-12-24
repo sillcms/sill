@@ -385,6 +385,51 @@ func TestDeliveryOfAHomepageHasTheLanguageRootAsURL(t *testing.T) {
 	}
 }
 
+func TestDeliveryInASwitchedOffLanguageNeverNamesTheSiteHomepage(t *testing.T) {
+	pool := testdb.Open(t)
+	createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", Events...)
+	testdb.RemoveLanguages(t, pool, "de")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('de', 'de', false)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de") })
+	entries := content.NewStore(pool, noopPublic{}).WithEntryEvents(NewNotifier(insertOnlyClient(t, pool), "https://site.example.test/"))
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	for _, tc := range []struct{ name, slug, want string }{
+		{"chosen in the settings", "ueber", "https://site.example.test/de/ueber/"},
+		{"with slug home", "home", "https://site.example.test/de/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := pool.Exec(t.Context(), `DELETE FROM river_job`); err != nil {
+				t.Fatal(err)
+			}
+			entry, err := entries.Create(t.Context(), content.Input{Type: "page", Slug: tc.slug, Lang: "de", Title: "Start"}, editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(t.Context(), `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ('de', $1)
+				ON CONFLICT (lang) DO UPDATE SET home_entry_id = EXCLUDED.home_entry_id`, entry.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := entries.SetStatus(t.Context(), entry.ID, "published"); err != nil {
+				t.Fatal(err)
+			}
+			if err := entries.Delete(t.Context(), entry.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			got := deliveries(t, pool)
+			if len(got) != 2 {
+				t.Fatalf("deliveries = %d, want one for the publish and one for the delete", len(got))
+			}
+			for _, d := range got {
+				if d.Payload["url"] != tc.want {
+					t.Errorf("%s url = %v, want %s", d.Args.Event, d.Payload["url"], tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestDeliverySignsLikeTheDeployHook(t *testing.T) {
 	pool := testdb.Open(t)
 	recv := newReceiver(t, http.StatusNoContent)

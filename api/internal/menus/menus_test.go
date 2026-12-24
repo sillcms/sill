@@ -272,6 +272,37 @@ func TestMenuLinksAHomepageToTheLanguageRoot(t *testing.T) {
 	}
 }
 
+func TestMenuNeverLinksASwitchedOffLanguageToTheSiteHomepage(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	testdb.RemoveLanguages(t, pool, "de")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('de', 'de', false)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de") })
+	chosen := insertEntry(t, pool, "page", "ueber", "de", "published")
+	slugHome := insertEntry(t, pool, "page", "home", "de", "published")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ('de', $1)`, chosen); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Put(t.Context(), "header", "en", Input{Name: "Header", Items: []Item{
+		{Label: "Chosen in the settings", EntryID: entryPtr(chosen)},
+		{Label: "With slug home", EntryID: entryPtr(slugHome)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := store.Public(t.Context(), "header", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, items := range map[string][]Item{"admin": saved.Items, "public": public.Items} {
+		if len(items) != 2 || items[0].Href != "/de/ueber/" || items[1].Href != "/de/" {
+			t.Errorf("%s items = %+v, want both under the language's own prefix", name, items)
+		}
+	}
+}
+
 func TestPublicTreeHidesUnpublishedEntriesAndResolvesHrefs(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}

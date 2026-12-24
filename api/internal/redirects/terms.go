@@ -54,9 +54,9 @@ func DeletedTermTarget(t TermRef, langs []Language, m *model.Model) string {
 }
 
 // AllLanguages returns every configured language, active or not. Term
-// redirects use it to derive archive addresses, because a term in an inactive
-// language still has its own prefix and never lived at the default language's
-// address.
+// redirects, webhooks and menus use it to derive addresses, because a term or
+// entry in an inactive language still has its own prefix and never lived at the
+// default language's address.
 func AllLanguages(ctx context.Context, q Querier) ([]Language, error) {
 	rows, err := q.Query(ctx, `SELECT code, url_prefix, is_default FROM languages`)
 	if err != nil {
