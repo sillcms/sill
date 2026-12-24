@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
@@ -255,6 +256,42 @@ func TestEntriesImportDryRunRefusesARepeatedUniqueValue(t *testing.T) {
 	free := line("free", "de", `{"code":"B2"}`, uuid.New())
 	if code, stdout, stderr := run(translation + source + free); code != 0 || !strings.Contains(stdout, "validated 3 entries") {
 		t.Errorf("dry run with distinct unique values = %d, %s %s, want the file to pass", code, stdout, stderr)
+	}
+}
+
+// An export names its admin-only values, so a site that would show one to
+// everyone refuses the file.
+func TestEntriesImportKeepsAdminOnlyValuesOutOfPublicFields(t *testing.T) {
+	pool := testdb.Open(t)
+	hidden := eventModel(t, model.Text("budget").AdminOnly(), model.Text("place"))
+	open := eventModel(t, model.Text("budget"), model.Text("place"))
+	source := content.NewStore(pool, &testdb.Notifier{}).WithModel(hidden)
+	if _, err := source.Create(t.Context(), content.Input{Type: "event", Slug: "launch", Lang: "en", Title: "Launch",
+		Fields: json.RawMessage(`{"budget":"9000","place":"Haifa"}`)}, &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}); err != nil {
+		t.Fatal(err)
+	}
+	var export bytes.Buffer
+	if err := writeEntriesExport(t.Context(), source, "", &export); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(export.String(), `"admin_only_fields":["budget"]`) {
+		t.Errorf("export = %s, want it to name budget as admin-only", export.String())
+	}
+	declared := content.DeclaredModel
+	t.Cleanup(func() { content.DeclaredModel = declared })
+	for _, tc := range []struct {
+		name, file, want string
+		target           *model.Model
+	}{
+		{"public here", export.String(), "line 1: fields.budget is admin-only on the site that made the export", open},
+		{"admin-only here too", export.String(), "", hidden},
+		{"value taken out", strings.Replace(export.String(), `"budget":"9000",`, "", 1), "", open},
+	} {
+		content.DeclaredModel = func() *model.Model { return tc.target }
+		_, err := parseImportEntries(strings.NewReader(tc.file))
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: import = %v, want %q", tc.name, err, tc.want)
+		}
 	}
 }
 
