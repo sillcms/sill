@@ -911,6 +911,60 @@ func TestTypeChangeThatDropsAdminOnlyFieldNeedsReadAccess(t *testing.T) {
 	}
 }
 
+// The values of a public field would become those of an admin-only one, so such
+// a caller could set it, or try a guess against a shared or unique value.
+func TestTypeChangeThatMakesAFieldAdminOnlyNeedsReadAccess(t *testing.T) {
+	f := newFieldsFixture(t).hidingModel(t)
+	writer := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesEditAny: true}}
+	for _, fields := range []string{`{"tier":"guess"}`, `{}`} {
+		in := event("talk-"+uuid.NewString()[:8], "en", fields)
+		in.Type = "talk"
+		e := f.create(t, in)
+		in.Type, in.Fields = "event", nil
+		_, err := f.Save(t.Context(), e.ID, in, writer, content.SaveOptions{})
+		wantRefused(t, "change with "+fields, err, "type", "entries:read")
+		if got := f.save(t, e.ID, in); got.Type != "event" {
+			t.Errorf("change by an editor who may read = %s, want an event", got.Type)
+		}
+	}
+}
+
+// A new source shares its values with the entry in the trash. A caller who may
+// not read entries cannot clear the trashed one's admin-only value that way.
+func TestNewSourceKeepsTrashedAdminOnlyValues(t *testing.T) {
+	f := newFieldsFixture(t).declaring(t, model.Text("budget").NotTranslatable().AdminOnly(), model.Text("room").NotTranslatable())
+	f.german(t)
+	writer := &auth.User{ID: f.editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesCreate: true, auth.CapEntriesEditAny: true}}
+	for name, join := range map[string]func(in content.Input) (content.Entry, error){
+		"new entry": func(in content.Input) (content.Entry, error) { return f.Create(t.Context(), in, writer) },
+		"new type": func(in content.Input) (content.Entry, error) {
+			in.Type, in.Fields = "person", nil
+			e := f.create(t, in)
+			in.Type, in.Fields = "event", json.RawMessage(`{"room":"B"}`)
+			return f.Save(t.Context(), e.ID, in, writer, content.SaveOptions{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			slug := "trashed-" + uuid.NewString()[:8]
+			trashed := f.create(t, event(slug, "en", `{"budget":"secret","room":"A"}`))
+			if _, err := f.SetStatusAs(t.Context(), trashed.ID, "trash", nil, f.editor); err != nil {
+				t.Fatal(err)
+			}
+			e, err := join(withGroup(event(slug, "de", `{"room":"B"}`), trashed))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []uuid.UUID{trashed.ID, e.ID} {
+				got, err := f.Get(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantFields(t, got.Lang+" fields", got.Fields, `{"budget":"secret","room":"B"}`)
+			}
+		})
+	}
+}
+
 func TestMediaUsageCountsMediaFieldsOnly(t *testing.T) {
 	f := newFieldsFixture(t)
 	file := f.media(t, "image/png")

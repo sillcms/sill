@@ -41,6 +41,9 @@ type ValidationError struct {
 	Field     string
 	Path      string
 	BlockType string
+	// because is the entry of the same release whose pin is the reason, the nil
+	// id when the refusal does not depend on another pin.
+	because uuid.UUID
 }
 
 func (e ValidationError) Error() string { return e.Msg }
@@ -661,7 +664,7 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
-		if err := s.resolveFieldsTx(ctx, tx, &in, fieldsBase{group: group}); err != nil {
+		if err := s.resolveFieldsTx(ctx, tx, &in, fieldsBase{group: group, editor: author}); err != nil {
 			return Entry{}, err
 		}
 		text, adminText := s.fieldsText(in.Type, in.fields)

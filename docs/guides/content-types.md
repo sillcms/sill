@@ -135,7 +135,8 @@ The API refuses a value its field does not take with `422` and names the field, 
 - **Changing an entry's type** keeps the values of fields both types declare under the same key and drops the others. A value
   that was admin-only stays behind too, unless the field is admin-only in the new type. To get dropped values back, change
   the type back and restore the earlier revision. An autosave makes none, so change a type with a normal save. An API token
-  without `entries:read` cannot change to a type that drops an admin-only field.
+  without `entries:read` cannot change to a type that drops an admin-only field
+  or makes a public one admin-only.
 - **Defaults** apply when an entry is saved or read without a value. An editor can clear a default; the cleared state is
   stored as `null`.
 - **Reading never checks.** After a declaration changes, an entry still loads with the values it has. The next save that

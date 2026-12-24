@@ -220,7 +220,13 @@ func fieldError(err error) error {
 }
 
 func refuseField(f model.FieldDef, problem string) error {
-	return ValidationError{Msg: f.Label + " " + problem, Field: "fields." + f.Key}
+	return refuseFieldBecause(uuid.Nil, f, problem)
+}
+
+// refuseFieldBecause is refuseField for a problem that would not be there
+// without the pin of entry because, in a release.
+func refuseFieldBecause(because uuid.UUID, f model.FieldDef, problem string) error {
+	return ValidationError{Msg: f.Label + " " + problem, Field: "fields." + f.Key, because: because}
 }
 
 // fieldsBase is what a save's custom fields start from: the values stored
@@ -300,8 +306,36 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 		}
 		merged = t.WithShared(merged, source)
 	}
+	if (base.id == uuid.Nil || base.typ != t.Key) && base.editor != nil && !base.editor.Has(auth.CapEntriesRead) {
+		if merged, err = keepTrashedAdminOnly(t, merged, group, base); err != nil {
+			return err
+		}
+	}
 	in.fields, err = s.checkValuesTx(ctx, tx, t, merged, in.Lang, base.id, group)
 	return err
+}
+
+// keepTrashedAdminOnly gives values the admin-only shared fields of the entry
+// in the trash that they are about to be shared with, when only the trash has an
+// entry of type t in the group. The caller may not read entries, so it can
+// neither clear such a field directly nor be told that it has a value.
+func keepTrashedAdminOnly(t model.TypeDef, values model.Values, group groupState, base fieldsBase) (model.Values, error) {
+	group.members = slices.DeleteFunc(slices.Clone(group.members), func(m *member) bool { return m.id == base.id })
+	trashed := group.source(base.group, t.Key, nil)
+	if trashed == nil || trashed.status != "trash" {
+		return values, nil
+	}
+	source, err := model.ParseValues(trashed.fields)
+	if err != nil {
+		return nil, err
+	}
+	kept, shown := model.Values{}, t.Visible(source)
+	for _, f := range t.Shared() {
+		if raw, ok := shown[f.Key]; ok && f.AdminOnly {
+			kept[f.Key] = raw
+		}
+	}
+	return t.Merge(values, kept), nil
 }
 
 // checkValuesTx refuses custom fields that entry id, of type t in lang, may not
@@ -326,10 +360,10 @@ func (s *Store) checkValuesTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, m
 	return fields, err
 }
 
-// checkTypeChange refuses a new type that drops an admin-only field, from a
-// caller who may not read entries: they cannot clear such a field directly
-// either. It looks at the types only, so the answer does not tell whether the
-// entry has a value.
+// checkTypeChange refuses a new type that drops an admin-only field, or makes a
+// public one admin-only, from a caller who may not read entries: they cannot
+// clear or set such a field directly either. It looks at the types only, so the
+// answer does not tell whether the entry has a value.
 func (s *Store) checkTypeChange(base fieldsBase, to model.TypeDef) error {
 	if base.typ == to.Key || base.editor == nil || base.editor.Has(auth.CapEntriesRead) {
 		return nil
@@ -338,6 +372,11 @@ func (s *Store) checkTypeChange(base fieldsBase, to model.TypeDef) error {
 	for _, f := range from.Fields {
 		if f.AdminOnly && !slices.ContainsFunc(to.Fields, func(k model.FieldDef) bool { return k.Key == f.Key && k.AdminOnly }) {
 			return ValidationError{Msg: "the new type drops " + f.Label + ", which is admin-only: changing the type needs the right to read entries (entries:read)", Field: "type"}
+		}
+	}
+	for _, f := range to.Fields {
+		if f.AdminOnly && slices.ContainsFunc(from.Fields, func(k model.FieldDef) bool { return k.Key == f.Key && !k.AdminOnly }) {
+			return ValidationError{Msg: "the new type makes " + f.Label + " admin-only: changing the type needs the right to read entries (entries:read)", Field: "type"}
 		}
 	}
 	return nil
@@ -425,17 +464,27 @@ func (s *Store) checkLinksTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, va
 					types[id] = m.typ
 				}
 			}
-			if slices.ContainsFunc(ids, func(id uuid.UUID) bool { return types[id] != f.TargetType }) {
-				return s.refuseTarget(f)
+			var because uuid.UUID
+			for _, id := range ids {
+				if types[id] == f.TargetType {
+					continue
+				}
+				if m := state.member(id); m == nil || !m.pinned || m.was.typ != f.TargetType {
+					return s.refuseTarget(uuid.Nil, f)
+				}
+				because = id
+			}
+			if because != uuid.Nil {
+				return s.refuseTarget(because, f)
 			}
 		}
 	}
 	return nil
 }
 
-func (s *Store) refuseTarget(f model.FieldDef) error {
+func (s *Store) refuseTarget(because uuid.UUID, f model.FieldDef) error {
 	target, _ := s.model.Type(f.TargetType)
-	return refuseField(f, "must link to an existing "+target.Singular)
+	return refuseFieldBecause(because, f, "must link to an existing "+target.Singular)
 }
 
 func liveMediaTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
@@ -492,9 +541,14 @@ func checkUniqueTx(ctx context.Context, tx pgx.Tx, t model.TypeDef, f model.Fiel
 			if err != nil {
 				return err
 			}
-			if sameValue(t.Visible(other)[f.Key], values[f.Key]) {
-				return refuseField(f, usedProblem)
+			if !sameValue(t.Visible(other)[f.Key], values[f.Key]) {
+				continue
 			}
+			var because uuid.UUID
+			if v == &m.version && !m.had(t, f, values[f.Key], lang) {
+				because = state.changedBy(m)
+			}
+			return refuseFieldBecause(because, f, usedProblem)
 		}
 	}
 	// An entry not saved since the field was renamed has its value under a key
@@ -821,7 +875,7 @@ func (s *Store) importLinksTx(ctx context.Context, tx pgx.Tx, in *Input, importe
 					typ, exists = e.typ, true
 				}
 				if exists && typ != f.TargetType {
-					return nil, s.refuseTarget(f)
+					return nil, s.refuseTarget(uuid.Nil, f)
 				}
 			}
 			known = func(id uuid.UUID) (uuid.UUID, bool) {

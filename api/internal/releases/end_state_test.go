@@ -193,35 +193,40 @@ func TestSkipFailedKeepsTranslationsThatAgree(t *testing.T) {
 	}
 }
 
-// Two events swap their unique codes, so they can only go together. A pin that
-// is wrong for both, in itself or for what it links to, does not hold them back.
+// Two events swap their unique codes, so they can only go together. Two pins
+// that are wrong for both, in themselves or for what they link to, do not hold
+// them back.
 func TestSkipFailedKeepsEntriesThatSwapAUniqueValue(t *testing.T) {
-	for name, wrong := range map[string]string{
-		"a missing value": `{}`,
-		"a wrong link":    `{"role":"Host","partner":"%s"}`,
+	for name, wrong := range map[string][2]string{
+		"a missing value and a wrong link": {`{}`, `{"role":"Host","partner":"FIRST"}`},
+		"two wrong links":                  {`{"role":"Host","partner":"FIRST"}`, `{"role":"Host","partner":"FIRST"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newReleaseFixture(t)
 			f.declare(t, model.Type{Key: "post"}, model.Type{Key: "person"},
-				model.Type{Key: "event", Fields: []model.Field{model.Text("code").Unique(), model.Reference("speaker", "person")}},
+				model.Type{Key: "event", Fields: []model.Field{model.Text("code").Unique(), model.References("speakers", "person")}},
 				model.Type{Key: "talk", Fields: []model.Field{model.Text("role").Required(), model.Reference("partner", "person")}})
-			ada := f.live(t, content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"})
-			first := content.Input{Type: "event", Slug: "first", Lang: "en", Title: "First", Fields: json.RawMessage(`{"code":"X"}`)}
-			second := content.Input{Type: "event", Slug: "second", Lang: "en", Title: "Second", Fields: json.RawMessage(`{"code":"Y"}`)}
-			x, y := f.live(t, first), f.live(t, second)
-			first.Title, second.Title = "First again", "Second again"
-			f.save(t, x.ID, first)
-			f.save(t, y.ID, second)
-			f.save(t, ada.ID, content.Input{Type: "talk", Slug: "ada", Lang: "en", Title: "Ada", Fields: json.RawMessage(`{"role":"Host"}`)})
-			r := f.releaseOf(t, x.ID, y.ID, ada.ID)
-			if strings.Contains(wrong, "%s") {
-				wrong = fmt.Sprintf(wrong, x.ID)
+			pinned := func(in content.Input) content.Entry {
+				e := f.live(t, in)
+				in.Title += " again"
+				f.save(t, e.ID, in)
+				return e
 			}
-			for id, fields := range map[uuid.UUID]string{
-				x.ID: `{"code":"Y","speaker":"` + ada.ID.String() + `"}`, y.ID: `{"code":"X","speaker":"` + ada.ID.String() + `"}`, ada.ID: wrong,
-			} {
-				for _, table := range []string{"release_entries", "entry_drafts"} {
-					if _, err := f.pool.Exec(t.Context(), `UPDATE `+table+` SET fields = $2 WHERE entry_id = $1`, id, fields); err != nil {
+			first := pinned(content.Input{Type: "event", Slug: "first", Lang: "en", Title: "First", Fields: json.RawMessage(`{"code":"X"}`)})
+			second := pinned(content.Input{Type: "event", Slug: "second", Lang: "en", Title: "Second", Fields: json.RawMessage(`{"code":"Y"}`)})
+			ada := pinned(content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"})
+			ben := pinned(content.Input{Type: "person", Slug: "ben", Lang: "en", Title: "Ben"})
+			r := f.releaseOf(t, first.ID, second.ID, ada.ID, ben.ID)
+			ids := strings.NewReplacer("FIRST", first.ID.String(), "ADA", ada.ID.String(), "BEN", ben.ID.String())
+			for _, table := range []string{"release_entries", "entry_drafts"} {
+				for _, pin := range []struct {
+					id          uuid.UUID
+					typ, fields string
+				}{
+					{first.ID, "event", `{"code":"Y","speakers":["ADA","BEN"]}`}, {second.ID, "event", `{"code":"X","speakers":["ADA","BEN"]}`},
+					{ada.ID, "talk", wrong[0]}, {ben.ID, "talk", wrong[1]},
+				} {
+					if _, err := f.pool.Exec(t.Context(), `UPDATE `+table+` SET type = $2, fields = $3 WHERE entry_id = $1`, pin.id, pin.typ, ids.Replace(pin.fields)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -233,15 +238,35 @@ func TestSkipFailedKeepsEntriesThatSwapAUniqueValue(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(skipped) != 1 || skipped[0].EntryID != ada.ID {
-				t.Errorf("skipped = %+v, want only the person who became a talk", skipped)
+			if len(skipped) != 2 || slices.ContainsFunc(skipped, func(s releases.Skipped) bool { return s.EntryID != ada.ID && s.EntryID != ben.ID }) {
+				t.Errorf("skipped = %+v, want the two who became talks", skipped)
 			}
-			for id, want := range map[uuid.UUID]string{x.ID: `"Y"`, y.ID: `"X"`} {
+			for id, want := range map[uuid.UUID]string{first.ID: `"Y"`, second.ID: `"X"`} {
 				if got, err := f.content.Get(t.Context(), id); err != nil || !strings.Contains(string(got.Fields), want) {
 					t.Errorf("%s has %s (%v), want code %s", got.Slug, got.Fields, err, want)
 				}
 			}
 		})
+	}
+}
+
+// Two persons who become talks each link to the other as a person, so only one
+// of them can go.
+func TestSkipFailedLetsOneOfACircleGo(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.declare(t, model.Type{Key: "post"}, model.Type{Key: "person"},
+		model.Type{Key: "talk", Fields: []model.Field{model.Reference("partner", "person")}})
+	ada := f.live(t, content.Input{Type: "person", Slug: "ada", Lang: "en", Title: "Ada"})
+	ben := f.live(t, content.Input{Type: "person", Slug: "ben", Lang: "en", Title: "Ben"})
+	f.save(t, ada.ID, content.Input{Type: "talk", Slug: "ada", Lang: "en", Title: "Ada", Fields: json.RawMessage(`{"partner":"` + ben.ID.String() + `"}`)})
+	f.save(t, ben.ID, content.Input{Type: "talk", Slug: "ben", Lang: "en", Title: "Ben", Fields: json.RawMessage(`{"partner":"` + ada.ID.String() + `"}`)})
+	r := f.releaseOf(t, ada.ID, ben.ID)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE releases SET status = 'failed' WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, skipped, err := f.store.PublishAvailable(t.Context(), r.ID, nil, f.editor)
+	if err != nil || len(skipped) != 1 {
+		t.Errorf("skipped = %+v (%v), want one of the two", skipped, err)
 	}
 }
 

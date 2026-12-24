@@ -106,6 +106,28 @@ func (g groupState) member(id uuid.UUID) *member {
 	return g.members[i]
 }
 
+// changedBy returns the entry whose pin gives m the fields it has in g: m
+// itself or the source it follows. It is the nil id when no pin does.
+func (g groupState) changedBy(m *member) uuid.UUID {
+	if !m.pinned {
+		m = g.source(m.group, m.typ, nil)
+	}
+	if m == nil || !m.pinned {
+		return uuid.Nil
+	}
+	return m.id
+}
+
+// had is whether m already had value in field f before the write, as an entry
+// of type t in lang.
+func (m *member) had(t model.TypeDef, f model.FieldDef, value json.RawMessage, lang string) bool {
+	if m.was.typ != t.Key || m.was.lang != lang {
+		return false
+	}
+	was, err := model.ParseValues(m.was.fields)
+	return err == nil && sameValue(t.Visible(was)[f.Key], value)
+}
+
 // source returns the entry of type typ in group whose shared fields the others
 // have, or nil: the one in the default language, or the oldest when there is
 // none. Ahead of that, an entry in the trash comes after one that is not, an

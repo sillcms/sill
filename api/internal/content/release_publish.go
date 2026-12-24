@@ -281,29 +281,23 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 	if err != nil {
 		return end, nil, err
 	}
-	reasons, err := s.pinRefusalsTx(ctx, tx, end, pins)
-	if err != nil || len(reasons) == 0 {
-		return end, nil, err
-	}
-	// A pin can be refused only because of another refused one, so the culprits
-	// are taken out first and what they stood in the way of goes together.
-	refused, going := slices.Clone(pins), slices.Clone(pins)
-	for {
-		refused = slices.DeleteFunc(refused, func(p releasePin) bool { return reasons[p.EntryID] == "" })
-		culprit, left, err := s.culpritTx(ctx, tx, now, going, refused)
+	going := slices.Clone(pins)
+	for state := end; ; {
+		refusals, err := s.pinRefusalsTx(ctx, tx, state, going)
 		if err != nil {
 			return end, nil, err
 		}
-		if culprit == nil {
+		if len(refusals) == 0 {
 			break
 		}
-		going, reasons = without(going, culprit.EntryID), left
+		wrong := culprits(going, refusals)
+		going = slices.DeleteFunc(going, func(p releasePin) bool { return slices.Contains(wrong, p.EntryID) })
+		if state, err = s.endState(now, going); err != nil {
+			return end, nil, err
+		}
 	}
-	for _, p := range refused {
-		going = without(going, p.EntryID)
-	}
-	// Each pin left out is tried again beside the ones that can go, until a
-	// round lets no further one go. The ones that still cannot are named.
+	// A pin left out can go after all when the one it stood against is out too.
+	// The ones that still cannot are named.
 	for {
 		var blockers []PublishBlocker
 		added := false
@@ -316,15 +310,21 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 			if err != nil {
 				return end, nil, err
 			}
-			reason, err := s.pinRefusalTx(ctx, tx, state, p)
+			refusals, err := s.pinRefusalsTx(ctx, tx, state, with)
 			if err != nil {
 				return end, nil, err
 			}
-			if reason == "" {
+			if len(refusals) == 0 {
 				going, added = with, true
 				continue
 			}
-			blockers = append(blockers, PublishBlocker{EntryID: p.EntryID, Title: p.before.Title, Reason: reason})
+			reason := refusals[p.EntryID].problem
+			for _, g := range going {
+				if other := refusals[g.EntryID]; reason == "" && other.problem != "" {
+					reason = fmt.Sprintf("together with %q: %s", g.before.Title, other.problem)
+				}
+			}
+			blockers = append(blockers, PublishBlocker{EntryID: p.EntryID, Title: p.before.Title, Reason: "cannot go live: " + reason})
 		}
 		if !added {
 			return end, blockers, nil
@@ -332,67 +332,50 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 	}
 }
 
-func without(pins []releasePin, id uuid.UUID) []releasePin {
-	return slices.DeleteFunc(slices.Clone(pins), func(p releasePin) bool { return p.EntryID == id })
-}
-
-// culpritTx returns the first of refused that cannot go whatever else the
-// release of going holds, or else the first without which another refused one
-// can go, and why the others are then still refused. It is nil without one.
-func (s *Store) culpritTx(ctx context.Context, tx pgx.Tx, now groupState, going, refused []releasePin) (*releasePin, map[uuid.UUID]string, error) {
-	leaveOut := func(p releasePin) (map[uuid.UUID]string, error) {
-		state, err := s.endState(now, without(going, p.EntryID))
-		if err != nil {
-			return nil, err
-		}
-		return s.pinRefusalsTx(ctx, tx, state, without(refused, p.EntryID))
-	}
-	for _, p := range refused {
-		if s.wrongAlone(p) {
-			left, err := leaveOut(p)
-			return &p, left, err
-		}
-	}
-	for _, p := range refused {
-		left, err := leaveOut(p)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(left) < len(refused)-1 {
-			return &p, left, nil
-		}
-	}
-	return nil, nil, nil
-}
-
-// wrongAlone is whether p's custom fields do not fit its type, whatever the
-// other entries have.
-func (s *Store) wrongAlone(p releasePin) bool {
-	t, err := checkType(s.model, p.Type)
-	if err != nil {
-		return true
-	}
-	values, err := model.ParseValues(p.Fields)
-	if err != nil {
-		return true
-	}
-	_, err = t.Resolve(t.Merge(values, nil))
-	return err != nil
-}
-
-// pinRefusalsTx is pinRefusalTx for each of pins, without those that may go.
-func (s *Store) pinRefusalsTx(ctx context.Context, tx pgx.Tx, end groupState, pins []releasePin) (map[uuid.UUID]string, error) {
-	reasons := map[uuid.UUID]string{}
+// pinRefusalsTx is why each of pins that may not go live in end may not.
+func (s *Store) pinRefusalsTx(ctx context.Context, tx pgx.Tx, end groupState, pins []releasePin) (map[uuid.UUID]pinRefusal, error) {
+	refusals := map[uuid.UUID]pinRefusal{}
 	for _, p := range pins {
-		reason, err := s.pinRefusalTx(ctx, tx, end, p)
+		refusal, err := s.pinRefusalTx(ctx, tx, end, p)
 		if err != nil {
 			return nil, err
 		}
-		if reason != "" {
-			reasons[p.EntryID] = reason
+		if refusal.problem != "" {
+			refusals[p.EntryID] = refusal
 		}
 	}
-	return reasons, nil
+	return refusals, nil
+}
+
+// pinRefusal is why a pin may not go live, empty when it may, and the entry of
+// the release whose pin is the cause, if one is.
+type pinRefusal struct {
+	problem string
+	because uuid.UUID
+}
+
+// culprits returns the refused pins that are refused for no other refused pin.
+// When every one is refused for another, they stand in each other's way in a
+// circle, and it returns one of that circle.
+func culprits(pins []releasePin, refusals map[uuid.UUID]pinRefusal) (out []uuid.UUID) {
+	var next uuid.UUID
+	for _, p := range pins {
+		refusal, refused := refusals[p.EntryID]
+		if !refused {
+			continue
+		}
+		next = p.EntryID
+		if _, ok := refusals[refusal.because]; !ok || refusal.because == p.EntryID {
+			out = append(out, p.EntryID)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for range refusals {
+		next = refusals[next].because
+	}
+	return []uuid.UUID{next}
 }
 
 // endState is now with pins live and every entry that follows one of them, or
@@ -433,7 +416,7 @@ func (s *Store) endState(now groupState, pins []releasePin) (groupState, error) 
 // pinRefusalTx says why p, or a translation that follows it, may not have the
 // custom fields it has in end, and is empty when they may. It leaves p's fields
 // in end as they are stored.
-func (s *Store) pinRefusalTx(ctx context.Context, tx pgx.Tx, end groupState, p releasePin) (string, error) {
+func (s *Store) pinRefusalTx(ctx context.Context, tx pgx.Tx, end groupState, p releasePin) (pinRefusal, error) {
 	m := end.member(p.EntryID)
 	check := func() error {
 		t, err := checkType(s.model, m.typ)
@@ -441,23 +424,25 @@ func (s *Store) pinRefusalTx(ctx context.Context, tx pgx.Tx, end groupState, p r
 			return err
 		}
 		if len(m.changed) > 0 {
-			return refuseField(m.changed[0], "is pinned with a value that would not go live, because every language has the one of the entry this one translates: "+
+			return refuseFieldBecause(end.changedBy(end.source(m.group, m.typ, nil)), m.changed[0], "is pinned with a value that would not go live, because every language has the one of the entry this one translates: "+
 				"publish or change that entry first, then pin this one again")
 		}
 		values, err := model.ParseValues(m.fields)
 		if err != nil {
 			return err
 		}
-		if m.fields, err = s.checkValuesTx(ctx, tx, t, t.Merge(values, nil), m.lang, m.id, end); err != nil {
+		fields, err := s.checkValuesTx(ctx, tx, t, t.Merge(values, nil), m.lang, m.id, end)
+		if err != nil {
 			return err
 		}
+		m.fields = fields
 		return s.checkFollowersTx(ctx, tx, t, m.followers, end)
 	}
 	err := check()
 	if invalid, ok := errors.AsType[ValidationError](err); ok {
-		return "cannot go live: " + invalid.Msg, nil
+		return pinRefusal{invalid.Msg, invalid.because}, nil
 	}
-	return "", err
+	return pinRefusal{}, err
 }
 
 // publishPinnedEntryTx puts p on the site with the custom fields of m, the
