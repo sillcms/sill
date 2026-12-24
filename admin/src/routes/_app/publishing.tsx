@@ -122,13 +122,11 @@ function PublishingPage() {
           )
         }
       />
-      {access.history ? (
+      {access.history && (
         <>
           <LiveStatusCard />
           <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
-      ) : (
-        <p className="pg-note">The publishing history and the live site status are shown to administrators.</p>
       )}
       {(access.purge || access.clearAll) && <ClearCacheCard purge={access.purge} clearAll={access.clearAll} onQueued={watch} />}
       {access.hooks && <HooksCard onQueued={watch} />}
@@ -240,7 +238,7 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
     lastFinished.current = newestFinished;
   }, [runs, newestFinished, eventsLive, queryClient]);
   return (
-    <Card title="History" description="Every publish, republish, cache clear and hook run, newest first.">
+    <Card title="History" description="Every publish, republish, cleared address, cache clear and hook run, newest first.">
       {query.isError && !runs ? (
         <LoadError what="the publishing history" onRetry={() => void query.refetch()} />
       ) : runs && runs.length === 0 && page === 1 ? (

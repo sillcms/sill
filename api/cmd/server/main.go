@@ -394,6 +394,8 @@ func main() {
 			fatal("single sign-on configuration", err)
 		}
 	}
+	previewStore := previews.NewStore(pool)
+	previewStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	app := httpapi.New(httpapi.Deps{
 		Pool:               pool,
 		Store:              contentStore,
@@ -415,7 +417,7 @@ func main() {
 		Globals:            globals.NewStore(pool, notifier),
 		Terms:              termStore,
 		Webhooks:           webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
-		Previews:           previews.NewStore(pool),
+		Previews:           previewStore,
 		TrustedProxies:     trustedProxies,
 		PublicSearchRate:   cfg.PublicSearchRate,
 		SiteKey:            siteKey,

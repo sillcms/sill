@@ -31,4 +31,16 @@ func registerPreferenceRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, p)
 	})
+	adm.Patch("/me/preferences", auth.Require(auth.CapPreferencesManageOwn), func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		in, err := auth.DecodePreferencesPatch(bytes.NewReader(c.Body()))
+		if err != nil {
+			return err
+		}
+		p, err := d.Auth.PatchPreferences(c.Context(), u.ID, in)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, p)
+	})
 }

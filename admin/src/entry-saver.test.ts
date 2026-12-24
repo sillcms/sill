@@ -6,7 +6,7 @@ import { StaleVersionError } from './entry-save';
 import { sessionState } from './session-expiry';
 import { mustAt } from './test-utils';
 
-type Pending = { url: string; ifMatch: string | undefined; title: string; respond: (status: number, body: unknown) => void };
+type Pending = { url: string; ifMatch: string | null; typist: string | null; title: string; respond: (status: number, body: unknown) => void };
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -19,20 +19,23 @@ function manualFetch() {
   const requests: Pending[] = [];
   let open = 0;
   let maxOpen = 0;
-  globalThis.fetch = ((url: string, init: RequestInit) =>
+  const answer = (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
     new Promise<Response>((resolve) => {
       open++;
       maxOpen = Math.max(maxOpen, open);
+      const headers = new Headers(init?.headers);
       requests.push({
-        url,
-        ifMatch: (init.headers as Record<string, string>)['If-Match'],
-        title: JSON.parse(String(init.body)).title,
+        url: String(input),
+        ifMatch: headers.get('If-Match'),
+        typist: headers.get('X-CMS-User'),
+        title: JSON.parse(String(init?.body)).title,
         respond: (status, body) => {
           open--;
           resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
         },
       });
-    })) as typeof fetch;
+    });
+  globalThis.fetch = Object.assign(answer, { preconnect: realFetch.preconnect });
   return { requests, maxOpen: () => maxOpen };
 }
 
@@ -48,6 +51,7 @@ function setup() {
   const saver = createEntrySaver<string>({
     id: 'e1',
     version: 1,
+    typist: 'u1',
     read: () => ({ input: input(title), sent: title }),
     onSaved: (s, autosave, sent) => saved.push({ title: s.title, autosave, sent }),
     onError: (err) => errors.push(err),
@@ -152,6 +156,26 @@ describe('createEntrySaver', () => {
     await saver.save(true);
     expect(net.requests).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(StaleVersionError);
+  });
+
+  test('every save names the user who opened the editor, and one refused as another user can go again', async () => {
+    const net = manualFetch();
+    const { saver, errors, saved } = setup();
+
+    const refused = saver.save(true);
+    await tick();
+    expect(mustAt(net.requests, 0).typist).toBe('u1');
+    mustAt(net.requests, 0).respond(409, { status: 409, code: 'user_changed', detail: 'This was typed as another user, so it was not saved.' });
+    expect((await refused).ok).toBe(false);
+    expect(errors).toHaveLength(1);
+
+    // The same user is back: the text is still there and saves under their name.
+    const again = saver.save(false);
+    await tick();
+    expect(mustAt(net.requests, 1).typist).toBe('u1');
+    mustAt(net.requests, 1).respond(200, entry('one', 2));
+    expect((await again).ok).toBe(true);
+    expect(saved).toHaveLength(1);
   });
 
   test('a failed save does not block the next one', async () => {

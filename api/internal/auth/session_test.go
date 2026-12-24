@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/bcrypt"
@@ -262,6 +263,66 @@ func TestDeviceLabel(t *testing.T) {
 		if got := auth.DeviceLabel(ua); got != want {
 			t.Errorf("DeviceLabel(%q) = %q, want %q", ua, got, want)
 		}
+	}
+}
+
+func TestActiveSessionUserFollowsTheSession(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	open := func() uuid.UUID {
+		t.Helper()
+		token, _, err := login(store, ctx, u.Email, testPassword)
+		if err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		_, sess, err := store.ResolveSession(ctx, token)
+		if err != nil {
+			t.Fatalf("resolve session: %v", err)
+		}
+		return sess.ID
+	}
+
+	id := open()
+	expire(t, ctx, pool, `UPDATE admin_sessions SET last_seen_at = now() - interval '5 minutes'`)
+	var before, after time.Time
+	read := func(at *time.Time) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT last_seen_at FROM admin_sessions WHERE id = $1`, id).Scan(at); err != nil {
+			t.Fatalf("read last_seen_at: %v", err)
+		}
+	}
+	read(&before)
+	got, err := store.ActiveSessionUser(ctx, id)
+	if err != nil || got.ID != u.ID || got.Role != u.Role {
+		t.Fatalf("ActiveSessionUser = %+v, %v, want the signed-in user", got, err)
+	}
+	if read(&after); !after.Equal(before) {
+		t.Fatalf("last_seen_at moved from %v to %v; a stream check is not activity", before, after)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET role = 'author' WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.ActiveSessionUser(ctx, id); err != nil || got.Role != auth.RoleAuthor {
+		t.Fatalf("after a role change = %+v, %v, want the new role", got, err)
+	}
+
+	for name, query := range map[string]string{
+		"expired":                 `UPDATE admin_sessions SET expires_at = now() - interval '1 second'`,
+		"idle":                    `UPDATE admin_sessions SET last_seen_at = now() - interval '400 days'`,
+		"waiting for second step": `UPDATE admin_sessions SET second_factor_state = 'pending_verification'`,
+		"revoked":                 `DELETE FROM admin_sessions`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := open()
+			if _, err := store.ActiveSessionUser(ctx, id); err != nil {
+				t.Fatalf("open session: %v", err)
+			}
+			expire(t, ctx, pool, query)
+			if u, err := store.ActiveSessionUser(ctx, id); !errors.Is(err, auth.ErrInvalidToken) {
+				t.Fatalf("ActiveSessionUser = %+v, %v, want ErrInvalidToken", u, err)
+			}
+		})
 	}
 }
 

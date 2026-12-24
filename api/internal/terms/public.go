@@ -18,7 +18,7 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit i
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
-	out, err := content.CollectEntries(s.pool.Query(ctx, `SELECT `+content.EntryCols+`
+	out, err := content.CollectPublicEntries(s.pool.Query(ctx, `SELECT `+content.PublicEntryCols+`
 		FROM entries e
 		WHERE e.status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et
 			JOIN terms t ON t.id = et.term_id AND t.lang = e.lang

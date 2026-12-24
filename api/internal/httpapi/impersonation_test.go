@@ -94,12 +94,39 @@ func TestImpersonationFlow(t *testing.T) {
 		{http.MethodPost, start, `{"reason":"nested"}`},
 		{http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{}`},
 		{http.MethodPut, "/api/v1/admin/me/preferences", `{}`},
+		{http.MethodPatch, "/api/v1/admin/me/preferences", `{}`},
 		{http.MethodPut, "/api/v1/admin/me/notification-preferences", `{}`},
 		{http.MethodPatch, "/api/v1/admin/notifications", `{}`},
+		{http.MethodPost, "/api/v1/admin/entry-views", `{"name":"Mine","filters":{}}`},
+		{http.MethodPut, "/api/v1/admin/entry-views/default", `{}`},
+		{http.MethodPut, "/api/v1/admin/entry-views/columns", `{}`},
+		{http.MethodPut, "/api/v1/admin/entry-views/" + uuid.NewString(), `{}`},
+		{http.MethodDelete, "/API/v1/admin/Entry-Views/" + uuid.NewString() + "/", ""},
 	}
 	for _, tc := range refused {
 		if r := cookieRequest(t, app, tc.method, tc.path, adminCookie, true, tc.body); r.StatusCode != http.StatusForbidden {
 			t.Errorf("%s %s while viewing as = %d, want 403", tc.method, tc.path, r.StatusCode)
+		}
+	}
+
+	// The entries list is told so, and offers no control to save a view.
+	var views struct {
+		Data struct {
+			CanSave  bool `json:"can_save"`
+			CanShare bool `json:"can_share"`
+		} `json:"data"`
+	}
+	for _, tc := range []struct {
+		who     string
+		cookie  string
+		canSave bool
+	}{{"the editor", editorCookie, true}, {"an administrator viewing as the editor", adminCookie, false}} {
+		r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/entry-views", tc.cookie, false, "")
+		if err := json.NewDecoder(r.Body).Decode(&views); err != nil {
+			t.Fatal(err)
+		}
+		if views.Data.CanSave != tc.canSave || views.Data.CanShare {
+			t.Errorf("saved views for %s: can_save %v, can_share %v, want %v and false", tc.who, views.Data.CanSave, views.Data.CanShare, tc.canSave)
 		}
 	}
 

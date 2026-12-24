@@ -41,6 +41,28 @@ func (f Fallback) appliesTo(lang string) bool {
 const untranslatedIn = `NOT EXISTS (SELECT 1 FROM entries t
 	WHERE t.translation_group = entries.translation_group AND t.lang = $1 AND t.status = 'published')`
 
+// shareImageVersion selects the Entry.ShareImageVersion of the entries row in
+// scope, whose seo column is the only one of that name.
+const shareImageVersion = `COALESCE((SELECT left(m.sha256, 8) FROM media m
+	WHERE m.status = 'live' AND m.storage_key = ANY (media_reference_keys(seo->>'og_image')) LIMIT 1), '')`
+
+// PublicEntryCols are the columns CollectPublicEntries reads. The share
+// image's version is one of them so that a public list needs no query for it.
+const PublicEntryCols = EntryCols + `, ` + shareImageVersion
+
+// CollectPublicEntries reads every row of a query selecting PublicEntryCols.
+func CollectPublicEntries(rows pgx.Rows, err error) ([]Entry, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+		var version string
+		e, err := scanEntry(row, &version)
+		e.ShareImageVersion = version
+		return e, err
+	})
+}
+
 // ListPublishedKeyset returns one page of published entries in one language,
 // newest first, and whether another page follows it. Empty typ includes posts
 // and pages; a nil cursor starts at the newest entry. With fb, the page also
@@ -63,7 +85,7 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 		langFilter = `(lang = $1 OR (lang = $6 AND type = ANY($7::text[]) AND ` + untranslatedIn + `))`
 		args = append(args, fb.Lang, fb.Types)
 	}
-	entries, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
+	entries, err := CollectPublicEntries(s.pool.Query(ctx, `SELECT `+PublicEntryCols+` FROM entries
 		WHERE status = 'published' AND `+langFilter+` AND ($2 = '' OR type = $2)
 		AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
 		ORDER BY published_at DESC, id DESC

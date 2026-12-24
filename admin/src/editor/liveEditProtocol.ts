@@ -159,9 +159,9 @@ export function frameSrc(url: string, adminOrigin: string, token: string): strin
 const FIELDS: Record<string, RegExp> = {
   sectionHero: /^(subheading|buttons\.\d+\.text|image\.alt)$/,
   sectionColumns: /^$/,
-  sectionCards: /^cards\.\d+\.(title|text|image\.alt)$/,
+  sectionCards: /^(intro|buttons\.\d+\.text|cards\.\d+\.(title|text|badge|linkLabel|image\.alt))$/,
   sectionCta: /^(text|button\.text)$/,
-  sectionFaq: /^items\.\d+\.question$/,
+  sectionFaq: /^(intro|buttons\.\d+\.text|items\.\d+\.(question|badge))$/,
   sectionQuote: /^(quote|name|role|photo\.alt)$/,
   sectionLogos: /^logos\.\d+\.alt$/,
   sectionInstall: /^intro$/,

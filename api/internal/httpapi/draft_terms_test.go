@@ -23,6 +23,9 @@ type draftTermsCase struct {
 
 func (f gateFixture) draftTermsCase(t *testing.T) draftTermsCase {
 	t.Helper()
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
 	c := draftTermsCase{entry: f.livePost(t), t1: f.tag(t), t2: f.tag(t)}
 	f.setTerms(t, c.entry.ID, f.author, c.t1.ID)
 	return c

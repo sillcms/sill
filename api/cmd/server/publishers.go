@@ -71,6 +71,8 @@ func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(conte
 					slog.InfoContext(ctx, "cdn purge skipped", "event", "deploy.cdn_purge_skipped")
 					return nil
 				}
+				// A page over the tag header's limit shows the fallback tag alone.
+				event.Tags = append(event.Tags, sitecache.CDNFallbackTag)
 				return cdn.Publish(ctx, event)
 			}
 		}

@@ -78,12 +78,17 @@ let puts: string[] = [];
 let liveBodies: unknown[] = [];
 // The bodies of the saves sent to the entry itself.
 let saves: unknown[] = [];
+// Who each of those saves says typed it, and whom the browser's session belongs to.
+let typists: (string | null)[] = [];
+let signedInAs = 'u1';
 let next = 0;
 beforeEach(() => {
   next = 0;
   puts = [];
   liveBodies = [];
   saves = [];
+  typists = [];
+  signedInAs = 'u1';
   told = [];
   localStorage.clear();
   setSectionKeySource(() => `k${++next}`);
@@ -97,6 +102,11 @@ beforeEach(() => {
       }
       if (init?.method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
         const sent: { body: Entry['body'] } = JSON.parse(String(init.body));
+        const typist = new Headers(init.headers).get('X-CMS-User');
+        typists.push(typist);
+        if (typist !== null && typist !== signedInAs) {
+          return Response.json({ status: 409, code: 'user_changed', detail: 'This was typed as another user, so it was not saved.' }, { status: 409 });
+        }
         saves.push(sent.body);
         return Response.json({ data: { ...entry, body: sent.body, version: 2 } });
       }
@@ -163,7 +173,7 @@ async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who
   );
   await settle();
   await settle();
-  return { host, unmount: () => act(async () => mounted.unmount()) };
+  return { client, host, unmount: () => act(async () => mounted.unmount()) };
 }
 
 const q = <T extends HTMLElement>(sel: string): T => {
@@ -1095,6 +1105,7 @@ const withdrawn: Profile = { ...me, role: 'author', can_publish: false, ...witho
 const off = (sel: string) => q(sel).matches(':disabled, textarea[readonly]') || q(sel).closest('fieldset[disabled]') !== null;
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith(name));
+const menuItem = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === name);
 const need = (name: string) => {
   const found = button(name);
   if (!found) throw new Error(`no button ${name}`);
@@ -1134,10 +1145,12 @@ test('a scheduled entry the user may not publish is read-only as a whole', async
 
     await click(need('More actions'));
     expect(button('Save a revision')).toBeUndefined();
-    for (const name of ['Preview', 'Comments', 'History', 'Move to trash']) {
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent?.trim().startsWith(name));
+    for (const name of ['Preview', 'Comments', 'History']) {
+      const item = menuItem(name);
       expect([name, item !== undefined && !item.matches(':disabled, [aria-disabled="true"]')]).toEqual([name, true]);
     }
+    // Trashing takes the publish right, so the API would answer 403.
+    expect(menuItem('Move to trash')).toBeUndefined();
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 
     await openRevision();
@@ -1198,6 +1211,7 @@ test('a publisher edits a scheduled entry as before', async () => {
 
     await click(need('More actions'));
     expect(button('Save a revision')).toBeDefined();
+    expect(menuItem('Move to trash')).toBeDefined();
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await openRevision();
     expect(button('Restore this revision')).toBeDefined();
@@ -1241,6 +1255,21 @@ test('unsaved text is kept while signed out, and goes on saving once the same us
   expect(readDrafts(localStorage, me.id, entry.id)).toEqual([]);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 2200)));
   expect(saves).toHaveLength(1);
+  await unmount();
+});
+
+test('a save before the tab notices another user names this one, so it is refused and the text stays', async () => {
+  phone(false);
+  const { client, unmount } = await mount();
+  await setTitle('Mine');
+  // Another tab changed the session; the session answer is new here too, but the watcher has not run.
+  signedInAs = 'u2';
+  await act(async () => client.setQueryData(sessionQuery.queryKey, { ...me, id: 'u2' }));
+  await pressSave();
+  expect(typists).toEqual(['u1']);
+  expect(saves).toHaveLength(0);
+  expect(q<HTMLInputElement>('.ed-title').value).toBe('Mine');
+  expect(document.body.textContent).toContain('This was typed as another user, so it was not saved.');
   await unmount();
 });
 

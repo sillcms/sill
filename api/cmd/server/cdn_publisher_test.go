@@ -388,6 +388,29 @@ func TestCDNPublisherTagModeIgnoresMediaFileTags(t *testing.T) {
 	}
 }
 
+func TestCDNPublisherPurgesDeletedImageAndFallbackTagWhenPurgingIsOff(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	tags := deletedMediaTags(t, pool, id, "2026/12/"+id.String()+".png")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, cdn_purge_enabled) VALUES (true, false)
+		ON CONFLICT (id) DO UPDATE SET cdn_purge_enabled = false`); err != nil {
+		t.Fatal(err)
+	}
+
+	server, got := purgeRecorder(t, "tags")
+	list := newPublishers(config.Config{
+		Publishers:  []string{"cache", "cdn"},
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags",
+	}, pool, nil, nil)
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: append(tags, "entry:1")}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	slices.Sort(*got)
+	if want := []string{"every-publish", "media:" + id.String()}; !slices.Equal(*got, want) {
+		t.Fatalf("purged tags = %v, want %v", *got, want)
+	}
+}
+
 func TestCDNPublisherPurgesVersionedImageURLsWhenPurgingIsOff(t *testing.T) {
 	pool := testdb.Open(t)
 	id := uuid.New()

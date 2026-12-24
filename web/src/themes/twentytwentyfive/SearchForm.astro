@@ -1,12 +1,14 @@
 ---
+import { searchFormTool, searchQueryParam } from "../../lib/agent-forms";
+
 interface Props {
   action: string;
   query?: string;
 }
 const { action, query = "" } = Astro.props;
 ---
-<form class="tt5-search" method="get" action={action} role="search">
+<form class="tt5-search" method="get" action={action} role="search" {...searchFormTool}>
   <label class="visually-hidden" for="tt5-search-input">Words to look for</label>
-  <input id="tt5-search-input" type="search" name="q" value={query} placeholder="For example, gardens" autocomplete="off" />
+  <input id="tt5-search-input" type="search" name="q" value={query} placeholder="For example, gardens" autocomplete="off" {...searchQueryParam} />
   <button class="tt5-button" type="submit">Find</button>
 </form>
