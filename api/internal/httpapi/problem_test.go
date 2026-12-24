@@ -44,6 +44,8 @@ func TestErrorHandlerProblemDetails(t *testing.T) {
 		{"forbidden", content.ErrForbidden, fiber.StatusForbidden, "forbidden", "forbidden", ""},
 		{"conflict", content.ErrConflict, fiber.StatusConflict, "an entry with this type, language and slug already exists", "conflict", ""},
 		{"unauthorized", auth.ErrInvalidToken, fiber.StatusUnauthorized, "unauthorized", "unauthorized", ""},
+		{"unsettled media replace", &media.UnsettledReplaceError{Kept: "pending/replace/old/secret.png", Err: errors.New("secret sqlstate failure")}, fiber.StatusInternalServerError,
+			"The file may or may not have been replaced: the server could not check. The old file was kept. Look at which file is shown, and replace it again if it is the wrong one.", "internal", ""},
 		{"unknown error", errors.New("secret sqlstate failure"), fiber.StatusInternalServerError, "internal error", "internal", ""},
 	}
 

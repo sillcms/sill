@@ -242,11 +242,11 @@ func pendingUpload(t *testing.T, store *Store, pool *pgxpool.Pool, objects map[s
 	return grant.ID, key
 }
 
-func TestCompleteSignedUploadKeepsTheFileWhenTheCommitAnswerIsLost(t *testing.T) {
-	setStorageWorkLimit(t, 2*time.Second, 3*time.Second)
-	pool := testdb.Open(t)
-	// The commit takes longer than the limit and works all the same: pgx asks
-	// PostgreSQL to cancel it, and the trigger ignores that.
+// loseCommitAnswers makes a commit that changed media take longer than a work
+// limit of 2 seconds and work all the same: pgx asks PostgreSQL to cancel it,
+// and the trigger ignores that.
+func loseCommitAnswers(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
 	if _, err := pool.Exec(t.Context(), `
 		CREATE OR REPLACE FUNCTION test_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
@@ -266,6 +266,12 @@ func TestCompleteSignedUploadKeepsTheFileWhenTheCommitAnswerIsLost(t *testing.T)
 			t.Error(err)
 		}
 	})
+}
+
+func TestCompleteSignedUploadKeepsTheFileWhenTheCommitAnswerIsLost(t *testing.T) {
+	setStorageWorkLimit(t, 2*time.Second, 3*time.Second)
+	pool := testdb.Open(t)
+	loseCommitAnswers(t, pool)
 	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
 	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}

@@ -118,6 +118,11 @@ func mapError(err error) errorMapping {
 	if stale, ok := errors.AsType[content.StaleVersionError](err); ok {
 		return errorMapping{status: fiber.StatusConflict, detail: stale.Error(), code: "stale_version", version: &stale.Current}
 	}
+	if _, ok := errors.AsType[*media.UnsettledReplaceError](err); ok {
+		mapping.detail = "The file may or may not have been replaced: the server could not check. The old file was kept. " +
+			"Look at which file is shown, and replace it again if it is the wrong one."
+		return mapping
+	}
 	switch {
 	case errors.Is(err, content.ErrForbidden), errors.Is(err, media.ErrForbidden):
 		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden"}

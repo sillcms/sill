@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -87,7 +88,8 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArg
 
 // sweepPendingObjects removes pending/ objects that no pending row owns. A signed
 // URL stays writable until it expires, so a completed upload's pending key can
-// be written again after completion deleted it.
+// be written again after completion deleted it. The files of a replace are not
+// uploads and stay (see replaceKeyPrefix).
 func (w *CleanupWorker) sweepPendingObjects(ctx context.Context) error {
 	lister, ok := w.driver.(storage.Lister)
 	if !ok {
@@ -115,7 +117,7 @@ const sweepPageSize = 1000
 func (w *CleanupWorker) sweepPage(ctx context.Context, objects []storage.ObjectInfo, cutoff time.Time) error {
 	var keys []string
 	for _, object := range objects {
-		if object.LastModified.Before(cutoff) {
+		if object.LastModified.Before(cutoff) && !strings.HasPrefix(object.Key, replaceKeyPrefix) {
 			keys = append(keys, object.Key)
 		}
 	}

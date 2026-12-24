@@ -139,10 +139,11 @@ func TestCleanupSweepsPendingObjectsNotOwnedByAPendingRow(t *testing.T) {
 		cleanupMemoryDriver: cleanupMemoryDriver{objects: map[string]bool{
 			"pending/2026/12/reput.png": true, "pending/2026/12/orphan.png": true,
 			"pending/2026/12/fresh.png": true, "pending/2026/12/waiting.png": true,
-			"2026/12/reput.png": true,
+			"pending/replace/old/2026/12/kept.png": true, "2026/12/reput.png": true,
 		}},
 		modified: map[string]time.Time{
-			"pending/2026/12/reput.png": old, "pending/2026/12/orphan.png": old,
+			"pending/replace/old/2026/12/kept.png": old,
+			"pending/2026/12/reput.png":            old, "pending/2026/12/orphan.png": old,
 			"pending/2026/12/fresh.png": time.Now(), "pending/2026/12/waiting.png": old,
 		},
 	}
@@ -165,6 +166,8 @@ func TestCleanupSweepsPendingObjectsNotOwnedByAPendingRow(t *testing.T) {
 		"pending/2026/12/fresh.png":   true, // its grant may still be in use
 		"pending/2026/12/waiting.png": true, // its pending row has not expired
 		"2026/12/reput.png":           true,
+		// a replace that could not check its end left it
+		"pending/replace/old/2026/12/kept.png": true,
 	} {
 		if driver.objects[key] != want {
 			t.Errorf("object %s exists = %v, want %v", key, driver.objects[key], want)
