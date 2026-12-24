@@ -70,7 +70,7 @@ curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&cursor=<next_c
 
 ## Caching, CORS and rate limits
 
-Anonymous `GET` responses that succeed are cached at the front door for 60 seconds, one copy for all requests that differ only in unknown parameters or in a `limit` with the same effect, and, except for search (above), carry:
+Anonymous `GET` responses that succeed are cached at the front door for 60 seconds, one copy for all requests that differ only in unknown parameters or in a `limit` with the same effect. The empty list for an unknown `type` is the exception: it is sent with `Cache-Control: no-store` and is not stored. Except for search (above), the cached responses carry:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=300

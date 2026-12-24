@@ -16629,12 +16629,14 @@
           "source": {
             "type": "string",
             "enum": [
-              "wxr"
-            ]
+              "wxr",
+              "database"
+            ],
+            "description": "wxr for an uploaded export file, database for a snapshot the sill wordpress scan command read from the WordPress database"
           },
           "source_ref": {
             "type": "string",
-            "description": "Stable key the scanned object identities are stored under: the export's site URL, or its content hash when it carries none"
+            "description": "Stable key the scanned object identities are stored under: the site's canonical URL, or the artifact's content hash when it carries none"
           },
           "filename": {
             "type": "string"

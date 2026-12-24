@@ -902,6 +902,10 @@ textarea.ui-inp {
   transition: opacity var(--dur-dialog-in) var(--ease-emph);
 }
 
+.ui-scrim-opaque {
+  background: var(--bg);
+}
+
 .ui-scrim[data-starting-style],
 .ui-scrim[data-ending-style] {
   opacity: 0;

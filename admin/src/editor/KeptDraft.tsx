@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
+import type { Profile } from '../api';
 import type { Entry } from '../entries';
 import { sessionState } from '../session-expiry';
 import { Button } from '../ui/Button';
@@ -13,10 +14,10 @@ export type Unsaved = { base: EntryFormValues; baseVersion: number | undefined; 
 // session is over, so a reload or a closed tab does not lose them. The page
 // itself stays, so the copy goes once the same user is signed in again.
 // onLeave stops the editor from sending anything as the next user.
-export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: string, unsaved: () => Unsaved, onLeave: () => void) {
+export function useKeepDraftOnSessionEnd(user: Pick<Profile, 'id' | 'impersonation'> | undefined, entryId: string, unsaved: () => Unsaved, onLeave: () => void) {
   // Whoever opened the editor typed the text, also once the session query
   // already answers for the next user.
-  const [author] = useState(userId);
+  const [author] = useState(user);
   const [page] = useState(() => sessionState.get().page);
   const [copyId] = useState(newCopyId);
   // Runs on the change itself, not after a render: another user's sign-in ends
@@ -25,13 +26,16 @@ export function useKeepDraftOnSessionEnd(userId: string | undefined, entryId: st
     const now = sessionState.get();
     if (now.page !== page) return onLeave();
     if (!author) return;
-    if (!now.ended) return removeDraft(browserStorage(), draftKey(author, entryId, copyId));
+    // Nothing typed while viewing as someone else stays in the browser: the
+    // administrator is not that user, and the copy would wait for them.
+    if (author.impersonation) return removeDraft(browserStorage(), draftKey(author.id, entryId, copyId));
+    if (!now.ended) return removeDraft(browserStorage(), draftKey(author.id, entryId, copyId));
     if (now.signedOut) return;
     const { base, baseVersion, values } = unsaved();
     const comments = commentDrafts.snapshot(entryId);
     if (!values && !comments) return;
     const kept = values && { ...values, translation_status: values.translation_status || base.translation_status };
-    saveDraft(browserStorage(), author, entryId, copyId, { base, values: kept ?? base, ...(baseVersion !== undefined && { baseVersion }), ...(comments && { comments }) });
+    saveDraft(browserStorage(), author.id, entryId, copyId, { base, values: kept ?? base, ...(baseVersion !== undefined && { baseVersion }), ...(comments && { comments }) });
   });
   useEffect(() => sessionState.subscribe(() => follow()), []);
 }

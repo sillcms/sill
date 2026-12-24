@@ -550,6 +550,7 @@ function UsersPage() {
                 autoComplete="current-password"
                 required
                 value={proofPassword}
+                readOnly={userAction.isPending}
                 onChange={(event) => {
                   setProofPassword(event.target.value);
                   setProofError(undefined);

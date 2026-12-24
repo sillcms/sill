@@ -106,7 +106,7 @@ docker compose exec postgres psql -U cms -d postgres -c "
   FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20"
 ```
 
-A query with a high mean is slow by itself; one with many calls and a low mean is worth caching or batching. `SELECT pg_stat_statements_reset()` starts the counts again. On another PostgreSQL server, set `shared_preload_libraries` and `log_min_duration_statement` yourself, or check whether your provider already does.
+A query with a high mean is slow by itself; one with many calls and a low mean is worth caching or batching. `SELECT pg_stat_statements_reset()` starts the counts again. On another PostgreSQL server, set `shared_preload_libraries`, `log_min_duration_statement` and `log_parameter_max_length=0` yourself, or check whether your provider already does.
 
 ## Recipes
 

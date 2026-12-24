@@ -19,6 +19,7 @@ export function Dialog({
   actions,
   footer,
   finalFocus,
+  opaqueBackdrop = false,
   children,
 }: {
   open?: boolean;
@@ -30,6 +31,8 @@ export function Dialog({
   placement?: 'center' | 'end';
   // alertdialog for a question that needs an answer before the editor goes on.
   role?: 'dialog' | 'alertdialog';
+  // True when what is under the dialog must not be visible at all.
+  opaqueBackdrop?: boolean;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -43,7 +46,7 @@ export function Dialog({
     >
       {trigger && <BaseDialog.Trigger render={trigger} />}
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="ui-scrim" />
+        <BaseDialog.Backdrop className={cx('ui-scrim', opaqueBackdrop && 'ui-scrim-opaque')} />
         {/* The popup leaves the page's DOM but not its React tree, so without the stop a
             submit in a dialog form would also reach an enclosing form, such as the entry editor's save. */}
         <BaseDialog.Popup
