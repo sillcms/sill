@@ -163,7 +163,7 @@ func TestHitRateLeavesOutWhatIsNeverCached(t *testing.T) {
 			w.Header().Set("X-Cache-Tags", "entry:one")
 		}
 	}), hits, NewMemoryStore(1<<20))
-	visit(t, app, "/hello/", "/hello/", "/_astro/site.css", "/_astro/site.css", "/wp-login.php", "/hello")
+	visit(t, app, "/hello/", "/hello/?utm_source=news", "/_astro/site.css", "/_astro/site.css", "/wp-login.php", "/hello")
 	flushHits(t, hits)
 	wantHits(t, hits, 24, HitPeriod{1, 1, rate(0.5)}, HitPeriod{})
 
