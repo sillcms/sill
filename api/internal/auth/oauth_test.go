@@ -194,15 +194,21 @@ func TestOAuthGrantRevokedOnRoleDemotion(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_refresh_tokens (token_hash, family_id, user_id, client_id, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')`, refresh[:], family, userID, clientID, []string{string(auth.CapEntriesRead)}); err != nil {
 		t.Fatal(err)
 	}
+	code := sha256.Sum256([]byte("code" + clientID))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_authorization_codes (code_hash, client_id, user_id, redirect_uri, scopes, code_challenge, expires_at)
+		VALUES ($1, $2, $3, 'https://agent.example/callback', $4, 'challenge', now() + interval '5 minutes')`, code[:], clientID, userID, []string{string(auth.CapEntriesRead)}); err != nil {
+		t.Fatal(err)
+	}
 	store := auth.NewStore(pool)
 	if _, err := store.UpdateUserRole(t.Context(), userID, auth.RoleEditor); err != nil {
 		t.Fatal(err)
 	}
 	var count int
-	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM oauth_access_tokens WHERE user_id = $1) + (SELECT count(*) FROM oauth_refresh_tokens WHERE user_id = $1)`, userID).Scan(&count); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM oauth_access_tokens WHERE user_id = $1) + (SELECT count(*) FROM oauth_refresh_tokens WHERE user_id = $1)
+		+ (SELECT count(*) FROM oauth_authorization_codes WHERE user_id = $1)`, userID).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 0 {
-		t.Fatalf("OAuth tokens after demotion = %d, want 0", count)
+		t.Fatalf("OAuth tokens and codes after demotion = %d, want 0", count)
 	}
 }

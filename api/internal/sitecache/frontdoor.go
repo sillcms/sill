@@ -650,7 +650,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		}
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound, missing)
 	}
-	if otherImagePath(string(c.Request().URI().PathOriginal())) {
+	if otherImagePath(string(c.Request().URI().PathOriginal()), c.Path()) {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 	}
@@ -779,23 +779,36 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
-// otherImagePath reports a raw path the renderer could route to its image
-// endpoint although the front door does not see /_image/: Astro decodes a
-// path until it stops changing, so an escaped percent sign can hide the name.
-// Site paths never need one.
-func otherImagePath(raw string) bool {
-	if strings.Contains(raw, "%25") {
-		return true
-	}
-	decoded := raw
-	for range 10 {
-		next, err := url.PathUnescape(decoded)
-		if err != nil || next == decoded {
-			break
+// urlParserPath changes a path as a browser-style URL parser does.
+var urlParserPath = strings.NewReplacer(`\`, "/", "\t", "", "\n", "", "\r", "")
+
+// otherImagePath reports a path the renderer could route to its image endpoint
+// although the front door does not see /_image/. raw is the path as it was sent,
+// and path is how the front door reads it and passes it on; the two differ when
+// an escape is malformed. Astro decodes a path until it stops changing and reads
+// repeated slashes as one, so an escaped percent sign can hide the name. Site
+// paths never need one.
+func otherImagePath(raw, path string) bool {
+	for _, p := range []string{raw, path} {
+		if strings.Contains(p, "%25") {
+			return true
 		}
-		decoded = next
+		for range 10 {
+			next, err := url.PathUnescape(p)
+			if err != nil || next == p {
+				break
+			}
+			p = next
+		}
+		if strings.HasPrefix(p, "/_image") && p != "/_image/" {
+			return true
+		}
+		clean := pathpkg.Clean("/" + urlParserPath.Replace(p))
+		if strings.HasPrefix(clean, "/_image") && path != "/_image/" {
+			return true
+		}
 	}
-	return strings.HasPrefix(decoded, "/_image") && decoded != "/_image/"
+	return false
 }
 
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
@@ -1314,11 +1327,26 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 // search that the door's own limiter allowed sets it.
 type siteKeyLocal struct{}
 
+// escapePathBytes escapes the bytes net/url refuses in an encoded path. With one
+// of them left in, URL.String encodes the decoded path again, and an escaped
+// slash reaches the renderer as a real one.
+func escapePathBytes(path string) string {
+	var b strings.Builder
+	for i := range len(path) {
+		if c := path[i]; c <= ' ' || c >= 0x7f || strings.IndexByte("\"#<>?\\^`{|}", c) >= 0 {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
 func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestPath string, preserveCredentials bool) (*originResponse, error) {
 	target := *origin
 	// requestPath is still percent-encoded; setting it as Path alone would
 	// encode it a second time (%D7 would reach the renderer as %25D7).
-	target.RawPath = joinPaths(origin.EscapedPath(), requestPath)
+	target.RawPath = joinPaths(origin.EscapedPath(), escapePathBytes(requestPath))
 	if unescaped, err := url.PathUnescape(target.RawPath); err == nil {
 		target.Path = unescaped
 	} else {

@@ -55,8 +55,17 @@ func (s *Store) ListOAuthGrants(ctx context.Context, userID uuid.UUID) ([]OAuthC
 	return grants, rows.Err()
 }
 
+// RevokeOAuthGrant ends an app's access, an unused sign-in code included. It
+// locks the user's row first, as revokeSignIns does and for the same reason.
 func (s *Store) RevokeOAuthGrant(ctx context.Context, userID uuid.UUID, clientID string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+			return err
+		}
+		codes, err := tx.Exec(ctx, `DELETE FROM oauth_authorization_codes WHERE user_id = $1 AND client_id = $2`, userID, clientID)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1 AND client_id = $2`, userID, clientID); err != nil {
 			return err
 		}
@@ -64,7 +73,7 @@ func (s *Store) RevokeOAuthGrant(ctx context.Context, userID uuid.UUID, clientID
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
+		if tag.RowsAffected()+codes.RowsAffected() == 0 {
 			return ErrNotFound
 		}
 		return nil
