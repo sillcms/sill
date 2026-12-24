@@ -3,7 +3,8 @@ import { passwordReminderId } from './password-reminder';
 
 export const toastManager = Toast.createToastManager();
 
-const open = new Set<string>();
+// The messages on screen by id, and whether each has an action.
+const open = new Map<string, boolean>();
 
 // The message is its own id unless one is given, so ten failed rows of a bulk
 // action show one toast. onClose runs however the toast is closed.
@@ -13,7 +14,7 @@ export function showToast(
   opts?: { id?: string; onClose?: () => void },
 ) {
   const id = opts?.id ?? message;
-  open.add(id);
+  open.set(id, action !== undefined);
   toastManager.add({
     id,
     description: message,
@@ -34,5 +35,12 @@ export function closeToast(id: string) {
 // of this tab may not see. The password reminder stays: the shell shows and
 // closes it for its own user, and closing it here would count as Later.
 export function closeToasts() {
-  for (const id of [...open]) if (id !== passwordReminderId) toastManager.close(id);
+  for (const id of [...open.keys()]) if (id !== passwordReminderId) toastManager.close(id);
+}
+
+// Closes the messages that only say what happened, for a dialog that opens: on
+// a phone they would cover its buttons. One with an action stays, since closing
+// it would take away the Undo or the Open it offers.
+export function closePlainToasts() {
+  for (const [id, hasAction] of [...open]) if (!hasAction) toastManager.close(id);
 }

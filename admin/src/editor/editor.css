@@ -253,6 +253,11 @@
   box-sizing: border-box;
 }
 
+/* Keeps the pills off the border once they take several lines; one line stays 36 px. */
+.ed-fgrid dd:has(.ui-chip) {
+  padding-block: 5px;
+}
+
 .ed-fgrid dd:focus-within {
   border-color: var(--line3);
 }

@@ -7,6 +7,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { navGroups } from '../nav';
 import { holder } from '../test-capabilities';
+import { showToast } from '../toast';
+import { Toasts } from '../Toasts';
 import { CommandPalette } from './CommandPalette';
 import { registerShellCommand } from './commands';
 
@@ -31,6 +33,7 @@ async function mountPalette() {
     mounted.render(
       <QueryClientProvider client={client}>
         <RouterProvider router={router} />
+        <Toasts />
       </QueryClientProvider>,
     ),
   );
@@ -65,6 +68,19 @@ test('the palette follows shell commands as screens register and remove them', a
     await act(async () => unregister());
     await settle();
     expect(commandControl('Focus mode')).toBeUndefined();
+  } finally {
+    await unmount();
+  }
+});
+
+test('the shortcut opens the palette while a message shows', async () => {
+  const unmount = await mountPalette();
+  try {
+    await act(async () => showToast('Entry saved.'));
+    expect(document.querySelector('.ui-toast')).not.toBeNull();
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })));
+    await settle();
+    expect(document.querySelector('.shell-command-input input')).not.toBeNull();
   } finally {
     await unmount();
   }
