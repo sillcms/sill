@@ -75,7 +75,7 @@ go run ./cmd/sill entries import --dry-run --bundle /path/to/export.zip
 go run ./cmd/sill entries import --bundle /path/to/export.zip
 ```
 
-The import verifies the bundle before writing, including every file's size and SHA-256 from `manifest.json`, and applies the normal upload checks to each media file. Media already in the target library with the same content are used rather than duplicated; a different file under the same media ID or storage key stops the import. Running the same import again writes nothing. This does not replace database dumps and media storage backups, which the rest of this guide covers.
+The import verifies the bundle before writing, including every file's size and SHA-256 from `manifest.json`, and applies the normal upload checks to each media file. Media already in the target library with the same content are used rather than duplicated; a different file under the same media ID or storage key stops the import. When the media have alt text or captions, both sites need the same default language. Running the same import again writes nothing. This does not replace database dumps and media storage backups, which the rest of this guide covers.
 
 ## Run the restore drill
 

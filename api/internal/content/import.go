@@ -137,6 +137,26 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 	return entries, dropped, nil
 }
 
+// ImportedLinksTx returns in with the cover, files and entry references an
+// import would store: one this site lacks is left out, as ImportEntries does.
+// files and entries name what the caller's import still creates; entries maps
+// an entry's SourceID to its type.
+func (s *Store) ImportedLinksTx(ctx context.Context, tx pgx.Tx, in Input, files map[uuid.UUID]bool, entries map[uuid.UUID]string) (Input, error) {
+	if id := in.CoverMediaID.ID; id != nil && !files[*id] {
+		if err := checkCover(ctx, tx, id); errors.Is(err, errUnknownCover) {
+			in.CoverMediaID.ID = nil
+		} else if err != nil {
+			return Input{}, err
+		}
+	}
+	imported := make(map[uuid.UUID]importedEntry, len(entries))
+	for id, typ := range entries {
+		imported[id] = importedEntry{id: id, typ: typ}
+	}
+	_, err := s.importLinksTx(ctx, tx, &in, imported, files)
+	return in, err
+}
+
 // importEntryTx creates item with this id, its custom fields still to pass
 // finishImportTx, and names what it left out because this site lacks it: ""
 // for the cover and " fields.key" for a custom field. gated is whether the site
@@ -185,7 +205,7 @@ func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.
 	if in.TranslationGroup != nil {
 		group = *in.TranslationGroup
 	}
-	lost, err := s.importLinksTx(ctx, tx, &in, imported)
+	lost, err := s.importLinksTx(ctx, tx, &in, imported, nil)
 	if err != nil {
 		return Entry{}, nil, err
 	}

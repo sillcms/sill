@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
 )
 
@@ -154,6 +155,8 @@ func ValidateImportItem(item ImportItem) error {
 	return nil
 }
 
+var errKeyBeingDeleted = db.Conflict("a deleted file with the same storage key is still being removed; run the import again when the site has removed it")
+
 // ExistingImportFile is a media row an import can collide with.
 type ExistingImportFile struct {
 	Item   Item
@@ -162,7 +165,8 @@ type ExistingImportFile struct {
 
 // ImportCandidates returns the rows whose ids or storage keys an import names,
 // indexed both ways. Pending rows are included because their keys and ids are
-// not free.
+// not free. It is a conflict when PurgeWorker still has to delete one of the
+// keys: it would remove a file imported there.
 func (s *Store) ImportCandidates(ctx context.Context, ids []uuid.UUID, keys []string) (map[uuid.UUID]ExistingImportFile, map[string]ExistingImportFile, error) {
 	byID := map[uuid.UUID]ExistingImportFile{}
 	byKey := map[string]ExistingImportFile{}
@@ -186,7 +190,19 @@ func (s *Store) ImportCandidates(ctx context.Context, ids []uuid.UUID, keys []st
 		byID[found.Item.ID] = found
 		byKey[found.Item.StorageKey] = found
 	}
-	return byID, byKey, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	// Read after the rows: a delete that took one away has queued its job.
+	var deleting bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job WHERE kind = $1 AND args->>'key' = ANY($2)
+		AND state NOT IN ('completed', 'cancelled'))`, PurgeDeletedArgs{}.Kind(), keys).Scan(&deleting); err != nil {
+		return nil, nil, err
+	}
+	if deleting {
+		return nil, nil, errKeyBeingDeleted
+	}
+	return byID, byKey, nil
 }
 
 // ImportRowsTx inserts validated files and their translations inside the

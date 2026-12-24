@@ -216,13 +216,16 @@ func bundlePathAllowed(name string) bool {
 
 type verifiedMedia struct {
 	item media.ImportItem
+	file exports.ManifestFile
 }
 
 type verifiedBundle struct {
-	source    bundleSource
-	entries   []content.ImportEntry
-	media     []verifiedMedia
-	maxUpload int64
+	source      bundleSource
+	entries     []content.ImportEntry
+	media       []verifiedMedia
+	maxUpload   int64
+	siteURL     string
+	defaultLang string
 }
 
 func verifyBundle(source bundleSource, maxUpload int64) (*verifiedBundle, error) {
@@ -288,49 +291,47 @@ func verifyBundle(source bundleSource, maxUpload int64) (*verifiedBundle, error)
 	if len(listed) != len(actual)-1 {
 		return nil, errors.New("manifest does not list every bundle file")
 	}
-	for name, file := range listed {
+	for name := range listed {
 		if _, ok := actual[name]; !ok {
 			return nil, fmt.Errorf("manifest file %q is not in the bundle", name)
 		}
-		if err := checkBundleFile(source, file); err != nil {
-			return nil, err
-		}
-		delete(actual, name)
 	}
 
-	entriesReader, err := source.Open("entries.jsonl")
-	if err != nil {
+	entriesFile, ok := listed["entries.jsonl"]
+	if !ok {
 		return nil, errors.New("bundle has no entries.jsonl")
 	}
-	entries, err := parseImportEntries(entriesReader)
-	closeErr := entriesReader.Close()
+	data, err := readBundleFile(source, entriesFile)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := parseImportEntries(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("entries.jsonl: %w", err)
-	}
-	if closeErr != nil {
-		return nil, fmt.Errorf("read entries.jsonl: %w", closeErr)
 	}
 	if len(entries) != manifest.Entries {
 		return nil, fmt.Errorf("manifest says %d entries, entries.jsonl holds %d", manifest.Entries, len(entries))
 	}
 
-	mediaReader, err := source.Open("media.jsonl")
-	if err != nil {
+	mediaFile, ok := listed["media.jsonl"]
+	if !ok {
 		return nil, errors.New("bundle has no media.jsonl")
 	}
-	rows, err := parseBundleMedia(mediaReader)
-	closeErr = mediaReader.Close()
+	if data, err = readBundleFile(source, mediaFile); err != nil {
+		return nil, err
+	}
+	rows, err := parseBundleMedia(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("media.jsonl: %w", err)
-	}
-	if closeErr != nil {
-		return nil, fmt.Errorf("read media.jsonl: %w", closeErr)
 	}
 	mediaFiles, err := prepareBundleMedia(source, rows, listed, maxUpload)
 	if err != nil {
 		return nil, err
 	}
-	return &verifiedBundle{source: source, entries: entries, media: mediaFiles, maxUpload: maxUpload}, nil
+	return &verifiedBundle{
+		source: source, entries: entries, media: mediaFiles, maxUpload: maxUpload,
+		siteURL: manifest.SiteURL, defaultLang: manifest.DefaultLang,
+	}, nil
 }
 
 func readBundleManifest(source bundleSource) (exports.Manifest, error) {
@@ -352,24 +353,41 @@ func readBundleManifest(source bundleSource) (exports.Manifest, error) {
 	return manifest, nil
 }
 
-func checkBundleFile(source bundleSource, file exports.ManifestFile) error {
+// readBundleFile returns the bytes of file once they match the manifest. A
+// file in a directory can change between two reads, so callers use these bytes
+// and never open the file again without checking it again.
+func readBundleFile(source bundleSource, file exports.ManifestFile) ([]byte, error) {
 	r, err := source.Open(file.Path)
 	if err != nil {
-		return fmt.Errorf("open %s: %w", file.Path, err)
+		return nil, fmt.Errorf("open %s: %w", file.Path, err)
 	}
 	defer func() { _ = r.Close() }()
-	sum := sha256.New()
-	size, err := io.Copy(sum, io.LimitReader(r, file.Size+1))
+	data, err := io.ReadAll(io.LimitReader(r, file.Size+1))
 	if err != nil {
-		return fmt.Errorf("read %s: %w", file.Path, err)
+		return nil, fmt.Errorf("read %s: %w", file.Path, err)
 	}
-	if size != file.Size {
-		return fmt.Errorf("%s is %d bytes, manifest says %d", file.Path, size, file.Size)
+	if size := int64(len(data)); size != file.Size {
+		return nil, fmt.Errorf("%s is %d bytes, manifest says %d", file.Path, size, file.Size)
 	}
-	if got := hex.EncodeToString(sum.Sum(nil)); got != file.SHA256 {
-		return fmt.Errorf("%s does not match the SHA-256 in the manifest", file.Path)
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != file.SHA256 {
+		return nil, fmt.Errorf("%s does not match the SHA-256 in the manifest", file.Path)
 	}
-	return nil
+	return data, nil
+}
+
+func readBundleMedia(source bundleSource, id uuid.UUID, file exports.ManifestFile, maxUpload int64) (media.PreparedUpload, error) {
+	if file.Size > maxUpload {
+		return media.PreparedUpload{}, fmt.Errorf("media %s: file is too large", id)
+	}
+	data, err := readBundleFile(source, file)
+	if err != nil {
+		return media.PreparedUpload{}, err
+	}
+	upload, err := media.PrepareUpload(bytes.NewReader(data), maxUpload)
+	if err != nil {
+		return media.PreparedUpload{}, fmt.Errorf("media %s: %w", id, err)
+	}
+	return upload, nil
 }
 
 func parseBundleMedia(input io.Reader) ([]media.BundleMedia, error) {
@@ -439,17 +457,9 @@ func prepareBundleMedia(source bundleSource, rows []media.BundleMedia, listed ma
 		keys[key] = true
 		mediaPaths[mediaPath] = true
 
-		r, err := source.Open(mediaPath)
+		upload, err := readBundleMedia(source, row.ID, file, maxUpload)
 		if err != nil {
 			return nil, err
-		}
-		upload, err := media.PrepareUpload(r, maxUpload)
-		closeErr := r.Close()
-		if err != nil {
-			return nil, fmt.Errorf("media %s: %w", row.ID, err)
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("read media %s: %w", row.ID, closeErr)
 		}
 		item := media.ImportItem{
 			ID: row.ID, StorageKey: key, Filename: row.Filename, Alt: strings.TrimSpace(row.Alt), Caption: strings.TrimSpace(row.Caption),
@@ -459,7 +469,7 @@ func prepareBundleMedia(source bundleSource, rows []media.BundleMedia, listed ma
 		if err := media.ValidateImportItem(item); err != nil {
 			return nil, fmt.Errorf("media %s: %w", row.ID, err)
 		}
-		out = append(out, verifiedMedia{item: item})
+		out = append(out, verifiedMedia{item: item, file: file})
 	}
 	for name := range listed {
 		if strings.HasPrefix(name, "media/") && !mediaPaths[name] {

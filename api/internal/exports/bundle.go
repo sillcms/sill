@@ -27,10 +27,16 @@ import (
 // other file with its size and SHA-256, so an importer can check the zip
 // without this site.
 type Manifest struct {
-	Format    string         `json:"format"`
-	CreatedAt time.Time      `json:"created_at"`
-	Entries   int            `json:"entries"`
-	Files     []ManifestFile `json:"files"`
+	Format    string    `json:"format"`
+	CreatedAt time.Time `json:"created_at"`
+	// SiteURL is the exporting site's address: an absolute link to its host is
+	// a link to its own media.
+	SiteURL string `json:"site_url"`
+	// DefaultLang is the language of the alt text and captions that
+	// media.jsonl holds outside translations.
+	DefaultLang string         `json:"default_lang"`
+	Entries     int            `json:"entries"`
+	Files       []ManifestFile `json:"files"`
 }
 
 type ManifestFile struct {
@@ -60,7 +66,10 @@ func (w *Worker) writeBundle(ctx context.Context, out io.Writer, format string, 
 		return 0, err
 	}
 	zw := zip.NewWriter(out)
-	manifest := Manifest{Format: format, CreatedAt: time.Now().UTC(), Files: []ManifestFile{}}
+	manifest := Manifest{Format: format, CreatedAt: time.Now().UTC(), SiteURL: w.siteURL, Files: []ManifestFile{}}
+	if err := w.pool.QueryRow(ctx, `SELECT code FROM languages WHERE is_default`).Scan(&manifest.DefaultLang); err != nil {
+		return 0, fmt.Errorf("read the default language: %w", err)
+	}
 	add := func(name string, method uint16, mediaID *uuid.UUID, write func(io.Writer) error) error {
 		fw, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: method, Modified: manifest.CreatedAt})
 		if err != nil {

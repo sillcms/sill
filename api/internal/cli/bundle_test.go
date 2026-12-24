@@ -3,6 +3,7 @@ package cli
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -107,6 +108,18 @@ func TestEntriesImportBundleExportRoundTripAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create poster: %v", err)
 	}
+	// Only a nested section shows these two, so the export finds them there or
+	// not at all.
+	cardImage, err := mediaStore.Create(ctx, "card.png", "Default card alt", "", nil,
+		bytes.NewReader(testPNG(t, color.RGBA{R: 20, G: 180, B: 20, A: 255})), 1<<20, nil)
+	if err != nil {
+		t.Fatalf("create card image: %v", err)
+	}
+	logo, err := mediaStore.Create(ctx, "logo.png", "Default logo alt", "", nil,
+		bytes.NewReader(testPNG(t, color.RGBA{R: 180, G: 180, B: 20, A: 255})), 1<<20, nil)
+	if err != nil {
+		t.Fatalf("create logo: %v", err)
+	}
 	for _, row := range []struct {
 		id           uuid.UUID
 		alt, caption string
@@ -130,8 +143,8 @@ func TestEntriesImportBundleExportRoundTripAndRerun(t *testing.T) {
 	body := json.RawMessage(`[
 		{"_type":"image","src":"` + mediaURL(cover.StorageKey) + `","alt":"Embedded cover alt","caption":"Embedded cover caption","width":3,"height":2},
 		{"_type":"sectionHero","heading":"Welcome","image":` + image(cover.StorageKey, "Hero alt") + `},
-		{"_type":"sectionCards","cards":[` + card(cover.StorageKey, "One") + `,` + card(poster.StorageKey, "Two") + `]},
-		{"_type":"sectionLogos","logos":[{"src":"` + mediaURL(poster.StorageKey) + `","alt":"Logo alt","width":3,"height":2}]}
+		{"_type":"sectionCards","cards":[` + card(cardImage.StorageKey, "One") + `,` + card(poster.StorageKey, "Two") + `]},
+		{"_type":"sectionLogos","logos":[{"src":"` + mediaURL(logo.StorageKey) + `","alt":"Logo alt","width":3,"height":2}]}
 	]`)
 	excerpt := "Bundle excerpt"
 	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
@@ -151,6 +164,9 @@ func TestEntriesImportBundleExportRoundTripAndRerun(t *testing.T) {
 	bundle := writeExportBundle(t, pool, contentStore, sourceDriver)
 	wantEntries := snapshotBundleEntries(t, pool)
 	wantMedia := snapshotBundleMedia(t, pool)
+	if manifest := readTestManifest(t, bundle); manifest.SiteURL != "https://source.example" || manifest.DefaultLang != "en" {
+		t.Errorf("manifest names site %q and default language %q, want those of the exporting site", manifest.SiteURL, manifest.DefaultLang)
+	}
 
 	testdb.Reset(t, pool)
 	targetDir := t.TempDir()
@@ -162,7 +178,7 @@ func TestEntriesImportBundleExportRoundTripAndRerun(t *testing.T) {
 	if code := Run([]string{"entries", "import", "--bundle", bundle}, &stdout, &stderr); code != 0 {
 		t.Fatalf("bundle import code = %d, stderr %q", code, stderr.String())
 	}
-	if strings.TrimSpace(stdout.String()) != "imported 1 entries and 2 media files" {
+	if strings.TrimSpace(stdout.String()) != "imported 1 entries and 4 media files" {
 		t.Fatalf("bundle import stdout = %q", stdout.String())
 	}
 	gotEntries := snapshotBundleEntries(t, pool)
@@ -259,6 +275,25 @@ func writeExportBundle(t *testing.T, pool *pgxpool.Pool, contentStore *content.S
 		t.Fatal(err)
 	}
 	return path
+}
+
+func readTestManifest(t *testing.T, bundle string) exports.Manifest {
+	t.Helper()
+	zr, err := zip.OpenReader(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = zr.Close() }()
+	r, err := zr.Open("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	var manifest exports.Manifest
+	if err := json.NewDecoder(r).Decode(&manifest); err != nil {
+		t.Fatal(err)
+	}
+	return manifest
 }
 
 func snapshotBundleEntries(t *testing.T, pool *pgxpool.Pool) map[string]bundleEntrySnapshot {
@@ -370,7 +405,7 @@ type testBundleFile struct {
 
 func writeTestBundle(t *testing.T, dir string, entries string, rows []media.BundleMedia, files []testBundleFile, extra map[string][]byte) {
 	t.Helper()
-	manifest := exports.Manifest{Format: "json", CreatedAt: time.Now().UTC(), Entries: len(bytes.Split(bytes.TrimSpace([]byte(entries)), []byte("\n")))}
+	manifest := exports.Manifest{Format: "json", CreatedAt: time.Now().UTC(), SiteURL: "https://source.example", DefaultLang: "en", Entries: len(bytes.Split(bytes.TrimSpace([]byte(entries)), []byte("\n")))}
 	if strings.TrimSpace(entries) == "" {
 		manifest.Entries = 0
 	}
@@ -672,13 +707,13 @@ func writeCollisionBundle(t *testing.T) collisionFixture {
 	image := func(key, alt string) string {
 		return `{"src":"` + mediaURL(key) + `","alt":"` + alt + `","width":3,"height":2}`
 	}
-	card := func(key, title string) string {
-		return `{"title":"` + title + `","text":"Card text","image":` + image(key, title+" image") + `,"href":"/card/"}`
+	card := func(key, title, site string) string {
+		return `{"title":"` + title + `","text":"Card text","image":` + image(key, title+" image") + `,"href":"` + site + mediaURL(f.coverKey) + `"}`
 	}
 	body := `[
 		{"_type":"image","src":"` + mediaURL(f.coverKey) + `","alt":"Embedded","width":3,"height":2},
 		{"_type":"sectionHero","heading":"Welcome","image":` + image(f.coverKey, "Hero") + `},
-		{"_type":"sectionCards","cards":[` + card(f.coverKey, "One") + `,` + card(f.posterKey, "Two") + `]},
+		{"_type":"sectionCards","cards":[` + card(f.coverKey, "One", "https://partner.example") + `,` + card(f.posterKey, "Two", "https://source.example") + `]},
 		{"_type":"sectionLogos","logos":[{"src":"` + mediaURL(f.coverKey) + `","alt":"Logo","width":3,"height":2}]}
 	]`
 	var compact bytes.Buffer
@@ -774,6 +809,11 @@ func TestEntriesImportBundleReusesSameContentAndRewritesReferences(t *testing.T)
 		t.Errorf("poster field = %q, want rewritten target id %s", fieldValues["poster"], fixture.posterTargetID)
 	}
 	text := string(body) + string(seo)
+	partner := "https://partner.example/media/" + fixture.coverKey
+	if !strings.Contains(text, partner) {
+		t.Errorf("body lost the link to another site's file %s: %s", partner, body)
+	}
+	text = strings.ReplaceAll(text, partner, "")
 	if strings.Contains(text, fixture.coverKey) {
 		t.Errorf("body or SEO still references source cover key %s: body %s seo %s", fixture.coverKey, body, seo)
 	}
@@ -863,7 +903,7 @@ func TestEntriesImportBundleStopsOnDifferentContentAtIDOrKey(t *testing.T) {
 	}
 }
 
-func TestEntriesImportBundleCleansStoredFilesWhenEntriesFail(t *testing.T) {
+func TestEntriesImportBundleRefusesUnconfiguredLanguage(t *testing.T) {
 	pool := testdb.Open(t)
 	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
 	useEventMediaModel(t)
@@ -1151,4 +1191,358 @@ func TestEntriesImportBundleStopsWhenAnEntryDiffers(t *testing.T) {
 	if title != "Changed" {
 		t.Errorf("entry title = %q, want the target row left unchanged", title)
 	}
+}
+
+// putHook records the keys written to it and runs before ahead of the first
+// write, between an import's plan and its storage writes.
+type putHook struct {
+	storage.Driver
+	before func()
+	puts   []string
+}
+
+func (d *putHook) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	if before := d.before; before != nil {
+		d.before = nil
+		before()
+	}
+	d.puts = append(d.puts, key)
+	return d.Driver.Put(ctx, key, r, size, mime)
+}
+
+func verifyTestBundle(t *testing.T, bundle string) *verifiedBundle {
+	t.Helper()
+	source, err := openBundleSource(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	verified, err := verifyBundle(source, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verified
+}
+
+func importVerifiedForTest(t *testing.T, pool *pgxpool.Pool, verified *verifiedBundle, driver storage.Driver) error {
+	t.Helper()
+	notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
+	return runVerifiedBundleImport(t.Context(), verified, pool, content.NewStore(pool, notifier),
+		media.NewStore(pool, driver, notifier, nil), driver, io.Discard, io.Discard)
+}
+
+func bundleTarget(t *testing.T) (*pgxpool.Pool, storage.Driver) {
+	t.Helper()
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	dir := t.TempDir()
+	t.Setenv("MEDIA_DRIVER", "local")
+	t.Setenv("MEDIA_DIR", dir)
+	driver, err := storage.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pool, driver
+}
+
+func hasObject(t *testing.T, driver storage.Driver, key string) bool {
+	t.Helper()
+	r, err := driver.Open(t.Context(), key)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	return true
+}
+
+func expectRerunWritesNothing(t *testing.T, bundle string) {
+	t.Helper()
+	code, stdout, stderr := importBundleForTest(t, bundle)
+	if code != 0 || strings.TrimSpace(stdout) != "imported 0 entries and 0 media files" {
+		t.Errorf("rerun of the same bundle: code %d, stdout %q, stderr %q; want nothing imported", code, stdout, stderr)
+	}
+}
+
+func TestEntriesImportBundleKeepsTheFilesOfAConcurrentImport(t *testing.T) {
+	pool, driver := bundleTarget(t)
+	useEventMediaModel(t)
+	fixture := writeCollisionBundle(t)
+	verified := verifyTestBundle(t, fixture.bundle)
+
+	var second error
+	first := importVerifiedForTest(t, pool, verified, &putHook{Driver: driver, before: func() {
+		second = importVerifiedForTest(t, pool, verified, driver)
+	}})
+	for _, key := range []string{fixture.coverKey, fixture.posterKey} {
+		if !hasObject(t, driver, key) {
+			t.Errorf("the media row of %s has no file after two imports at once", key)
+		}
+	}
+	if first != nil || second == nil || !strings.Contains(second.Error(), "another bundle import is running") {
+		t.Errorf("first import error %v, second %v; want the second refused while the first runs", first, second)
+	}
+	if entries, mediaRows := countEntriesAndMedia(t, pool); entries != 1 || mediaRows != 2 {
+		t.Errorf("entries/media = %d/%d, want 1/2", entries, mediaRows)
+	}
+	expectRerunWritesNothing(t, fixture.bundle)
+}
+
+func TestEntriesImportBundleWaitsForAPendingFileDelete(t *testing.T) {
+	pool, _ := bundleTarget(t)
+	useEventMediaModel(t)
+	fixture := writeCollisionBundle(t)
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.Insert(t.Context(), media.PurgeDeletedArgs{ID: fixture.coverID, Key: fixture.coverKey}, nil); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := importBundleForTest(t, fixture.bundle)
+	if code == 0 || !strings.Contains(stderr, "still being removed") {
+		t.Fatalf("import code = %d, stderr %q; want a refusal, because the queued delete would remove the imported file", code, stderr)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'purge_deleted_media'`); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := importBundleForTest(t, fixture.bundle); code != 0 {
+		t.Fatalf("import after the delete ran: code = %d, stderr %q", code, stderr)
+	}
+}
+
+func TestEntriesImportBundleRollsBackItsFilesWhenEntriesFail(t *testing.T) {
+	pool, driver := bundleTarget(t)
+	fixtureDir, row, data := validTestBundle(t)
+	entry := `{"type":"post","slug":"one","lang":"en","title":"One","status":"published","body":[],"seo":{}}` + "\n"
+	kept := media.BundleMedia{ID: uuid.New(), StorageKey: "2026/01/kept.png", Filename: "kept.png", CreatedAt: row.CreatedAt}
+	keptData := testPNG(t, color.RGBA{G: 77, A: 255})
+	writeTestBundle(t, fixtureDir, entry, []media.BundleMedia{kept, row}, []testBundleFile{
+		{path: "media/" + kept.StorageKey, data: keptData}, {path: "media/" + row.StorageKey, data: data},
+	}, nil)
+	verified := verifyTestBundle(t, fixtureDir)
+	upload, err := media.PrepareUpload(bytes.NewReader(keptData), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Put(t.Context(), kept.StorageKey, bytes.NewReader(upload.Data), upload.Size, upload.MIME); err != nil {
+		t.Fatal(err)
+	}
+	// The site refuses the published entry only when the entries are written.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, require_approval) VALUES (true, true)`); err != nil {
+		t.Fatal(err)
+	}
+
+	hook := &putHook{Driver: driver}
+	err = importVerifiedForTest(t, pool, verified, hook)
+	if err == nil || !strings.Contains(err.Error(), "requires approval") {
+		t.Fatalf("import error = %v, want the published entry refused", err)
+	}
+	if !slices.Equal(hook.puts, []string{row.StorageKey}) {
+		t.Fatalf("files written before the failure = %v, want only %s", hook.puts, row.StorageKey)
+	}
+	if hasObject(t, driver, row.StorageKey) {
+		t.Errorf("the failed import left its file %s in storage", row.StorageKey)
+	}
+	if !hasObject(t, driver, kept.StorageKey) {
+		t.Errorf("the failed import deleted %s, which was there before it", kept.StorageKey)
+	}
+	if entries, mediaRows := countEntriesAndMedia(t, pool); entries != 0 || mediaRows != 0 {
+		t.Errorf("failed import left entries/media = %d/%d, want none", entries, mediaRows)
+	}
+}
+
+func TestEntriesImportBundleKeepsItsFilesWhenTheCommitFails(t *testing.T) {
+	pool, driver := bundleTarget(t)
+	bundle, row, _ := validTestBundle(t)
+	if _, err := pool.Exec(t.Context(), `
+		CREATE OR REPLACE FUNCTION test_failed_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'commit refused'; END $$;
+		DROP TRIGGER IF EXISTS test_failed_commit ON media;
+		CREATE CONSTRAINT TRIGGER test_failed_commit AFTER INSERT ON media DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW EXECUTE FUNCTION test_failed_commit()`); err != nil {
+		t.Fatal(err)
+	}
+	drop := func() {
+		if _, err := pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_failed_commit() CASCADE`); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(drop)
+	if code, _, stderr := importBundleForTest(t, bundle); code == 0 || !strings.Contains(stderr, "commit refused") {
+		t.Fatalf("import code = %d, stderr %q; want the commit to fail", code, stderr)
+	}
+	if !hasObject(t, driver, row.StorageKey) {
+		t.Error("the file is gone, although a failed commit can be one whose answer was lost")
+	}
+	drop()
+	if code, stdout, stderr := importBundleForTest(t, bundle); code != 0 || strings.TrimSpace(stdout) != "imported 1 entries and 1 media files" {
+		t.Errorf("second import: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// changingSource serves the files in later from their second read on, as a
+// directory does when someone replaces a file while the import reads it.
+type changingSource struct {
+	bundleSource
+	later map[string][]byte
+	reads map[string]int
+}
+
+func (s *changingSource) Open(name string) (io.ReadCloser, error) {
+	s.reads[name]++
+	if data, ok := s.later[name]; ok && s.reads[name] > 1 {
+		return io.NopCloser(bytes.NewReader(data)), nil
+	}
+	return s.bundleSource.Open(name)
+}
+
+func TestVerifyBundleUsesTheBytesItChecked(t *testing.T) {
+	dir, row, data := validTestBundle(t)
+	source, err := openBundleSource(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	other := testPNG(t, color.RGBA{R: 200, A: 255})
+	verified, err := verifyBundle(&changingSource{bundleSource: source, reads: map[string]int{}, later: map[string][]byte{
+		"entries.jsonl":           []byte(`{"type":"post","slug":"one","lang":"en","title":"Replaced","body":[],"seo":{}}` + "\n"),
+		"media.jsonl":             []byte(`{"id":"` + row.ID.String() + `","storage_key":"` + row.StorageKey + `","filename":"replaced.png","created_at":"2026-01-01T00:00:00Z"}` + "\n"),
+		"media/" + row.StorageKey: other,
+	}}, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := verified.entries[0].Input.Title; got != "One" {
+		t.Errorf("entry title = %q, want the one whose hash was checked", got)
+	}
+	if got := verified.media[0].item.Filename; got != row.Filename {
+		t.Errorf("media filename = %q, want the one whose hash was checked", got)
+	}
+	want, err := media.PrepareUpload(bytes.NewReader(data), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := verified.media[0].item.Upload.SHA256; got != want.SHA256 {
+		t.Errorf("media sha256 = %s, want %s from the bytes whose hash was checked", got, want.SHA256)
+	}
+}
+
+func TestEntriesImportBundleRefusesAMediaFileReplacedAfterTheCheck(t *testing.T) {
+	pool, driver := bundleTarget(t)
+	dir, row, data := validTestBundle(t)
+	verified := verifyTestBundle(t, dir)
+	other := testPNG(t, color.RGBA{R: 3, G: 2, B: 1, A: 255})
+	if len(other) != len(data) {
+		t.Fatalf("replacement is %d bytes, want %d so that only the hash tells them apart", len(other), len(data))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "media", filepath.FromSlash(row.StorageKey)), other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := importVerifiedForTest(t, pool, verified, driver); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("import error = %v, want the replaced file refused", err)
+	}
+	entries, mediaRows := countEntriesAndMedia(t, pool)
+	if entries != 0 || mediaRows != 0 || hasObject(t, driver, row.StorageKey) {
+		t.Errorf("refused import left entries/media = %d/%d and file %v, want nothing", entries, mediaRows, hasObject(t, driver, row.StorageKey))
+	}
+}
+
+func TestEntriesImportBundleRerunAllowsLinksTheFirstImportLeftOut(t *testing.T) {
+	bundleTarget(t)
+	m := eventModel(t, model.Reference("parent", "event"), model.Media("poster"))
+	declared := content.DeclaredModel
+	content.DeclaredModel = func() *model.Model { return m }
+	t.Cleanup(func() { content.DeclaredModel = declared })
+
+	parent := uuid.NewString()
+	child := `{"id":"` + uuid.NewString() + `","type":"event","slug":"child","lang":"en","title":"Child","body":[],"seo":{},"cover_media_id":"` +
+		uuid.NewString() + `","fields":{"parent":"` + parent + `","poster":"` + uuid.NewString() + `"}}` + "\n"
+	dir := t.TempDir()
+	writeTestBundle(t, dir, child, nil, nil, nil)
+	code, _, stderr := importBundleForTest(t, dir)
+	if code != 0 || !strings.Contains(stderr, "fields.parent") || !strings.Contains(stderr, "fields.poster") || !strings.Contains(stderr, "without their cover") {
+		t.Fatalf("import code = %d, stderr %q; want the cover and both links left out with a warning", code, stderr)
+	}
+	expectRerunWritesNothing(t, dir)
+
+	// With the parent in the bundle the child has a link that the stored entry
+	// lacks.
+	withParent := t.TempDir()
+	writeTestBundle(t, withParent, `{"id":"`+parent+`","type":"event","slug":"parent","lang":"en","title":"Parent","body":[],"seo":{}}`+"\n"+child, nil, nil, nil)
+	code, _, stderr = importBundleForTest(t, withParent)
+	if code == 0 || !strings.Contains(stderr, "event/en/child already exists in the target with different content") {
+		t.Errorf("import with the parent: code = %d, stderr %q; want the child's missing link reported", code, stderr)
+	}
+}
+
+func TestEntriesImportBundleComparesNumbersExactly(t *testing.T) {
+	pool, _ := bundleTarget(t)
+	dir := t.TempDir()
+	writeTestBundle(t, dir, `{"type":"post","slug":"one","lang":"en","title":"One","seo":{},"body":[`+
+		`{"_type":"block","children":[{"_type":"span","text":"x"}],"ref":9007199254740993,"ratio":1.50,"size":1e3}]}`+"\n", nil, nil, nil)
+	if code, _, stderr := importBundleForTest(t, dir); code != 0 {
+		t.Fatalf("import code = %d, stderr %q", code, stderr)
+	}
+	expectRerunWritesNothing(t, dir)
+	tag, err := pool.Exec(t.Context(), `UPDATE entries SET body = replace(body::text, '9007199254740993', '9007199254740992')::jsonb WHERE body::text LIKE '%9007199254740993%'`)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("change the stored number: %d rows, %v", tag.RowsAffected(), err)
+	}
+	code, stdout, stderr := importBundleForTest(t, dir)
+	if code == 0 || !strings.Contains(stderr, "different content") {
+		t.Errorf("import over 9007199254740992 instead of 9007199254740993: code = %d, stdout %q, stderr %q; want a conflict", code, stdout, stderr)
+	}
+}
+
+func TestEntriesImportBundleRefusesMediaTextInAnotherDefaultLanguage(t *testing.T) {
+	pool, _ := bundleTarget(t)
+	entry := `{"type":"post","slug":"one","lang":"en","title":"One","body":[],"seo":{}}` + "\n"
+	bundle := func(alt string) string {
+		dir, row, data := validTestBundle(t)
+		row.Alt = alt
+		writeTestBundle(t, dir, entry, []media.BundleMedia{row}, []testBundleFile{{path: "media/" + row.StorageKey, data: data}}, nil)
+		return dir
+	}
+	withoutLanguage := bundle("A red square")
+	path := filepath.Join(withoutLanguage, "manifest.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Replace(raw, []byte(`"default_lang":"en",`), nil, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setDefault := func(lang string) {
+		if _, err := pool.Exec(context.Background(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+			t.Fatal(err)
+		}
+		for _, on := range []bool{false, true} {
+			if _, err := pool.Exec(context.Background(), `UPDATE languages SET is_default = $2 WHERE (code = $1) = $2`, lang, on); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	setDefault("de")
+	t.Cleanup(func() { setDefault("en") })
+
+	for _, tc := range []struct{ name, bundle, want string }{
+		{"English text on a German site", bundle("A red square"), `the bundle's default language is "en" and this site's is "de"`},
+		{"text in an unnamed language", withoutLanguage, "does not name the language"},
+	} {
+		code, _, stderr := importBundleForTest(t, tc.bundle)
+		if code == 0 || !strings.Contains(stderr, tc.want) {
+			t.Errorf("%s: code = %d, stderr %q; want %q", tc.name, code, stderr, tc.want)
+		}
+	}
+	if entries, mediaRows := countEntriesAndMedia(t, pool); entries != 0 || mediaRows != 0 {
+		t.Fatalf("refused imports left entries/media = %d/%d, want none", entries, mediaRows)
+	}
+	withoutText := bundle("")
+	if code, _, stderr := importBundleForTest(t, withoutText); code != 0 {
+		t.Fatalf("media without text: code = %d, stderr %q; want it imported whatever the default language", code, stderr)
+	}
+	expectRerunWritesNothing(t, withoutText)
 }

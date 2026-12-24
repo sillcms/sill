@@ -19,13 +19,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
+	"gocms/api/internal/exports"
 	"gocms/api/internal/media"
 	"gocms/api/internal/model"
 	"gocms/api/internal/storage"
 )
 
+// bundleImportLockKey names the session advisory lock a bundle import holds.
+const bundleImportLockKey int64 = 0x73696c6c62756e // "sillbun"
+
+var errBundleImportRunning = errors.New("another bundle import is running on this site; run this one again when it is done")
+
 type plannedMedia struct {
 	item      media.ImportItem
+	file      exports.ManifestFile
 	targetID  uuid.UUID
 	targetKey string
 	create    bool
@@ -33,7 +41,21 @@ type plannedMedia struct {
 }
 
 func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool *pgxpool.Pool, contentStore *content.Store, mediaStore *media.Store, driver storage.Driver, stdout, stderr io.Writer) error {
-	if err := checkBundleLanguages(ctx, pool, verified.entries, verified.media); err != nil {
+	// The lock covers the plan, the storage writes and their cleanup, so that no
+	// other import relies on or writes a file this one may still delete.
+	lock, err := pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.CloseSession(lock)
+	var locked bool
+	if err := lock.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, bundleImportLockKey).Scan(&locked); err != nil {
+		return err
+	}
+	if !locked {
+		return errBundleImportRunning
+	}
+	if err := checkBundleLanguages(ctx, pool, verified); err != nil {
 		return err
 	}
 	plan, err := planBundleMedia(ctx, mediaStore, driver, verified.media)
@@ -41,23 +63,25 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 		return err
 	}
 	entries := append([]content.ImportEntry(nil), verified.entries...)
-	if err := rewriteBundleEntryMedia(entries, plan); err != nil {
-		return err
-	}
-	missing, err := entriesMissingFromTarget(ctx, pool, entries)
-	if err != nil {
+	if err := rewriteBundleEntryMedia(entries, plan, verified.siteURL); err != nil {
 		return err
 	}
 
 	creates := []media.ImportItem{}
+	created := map[uuid.UUID]bool{}
 	writes := []plannedMedia{}
 	for _, planned := range plan {
 		if planned.create {
 			creates = append(creates, planned.item)
+			created[planned.targetID] = true
 			if planned.write {
 				writes = append(writes, planned)
 			}
 		}
+	}
+	missing, err := entriesMissingFromTarget(ctx, pool, contentStore, entries, created)
+	if err != nil {
+		return err
 	}
 	if len(creates) == 0 && len(missing) == 0 {
 		return writef(stdout, "imported 0 entries and 0 media files\n")
@@ -65,28 +89,31 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 
 	written := []string{}
 	cleanup := func() {
+		// Without its session the lock is gone, and another import may already
+		// use these files. A file that no row names does no harm.
+		if lock.Ping(context.WithoutCancel(ctx)) != nil {
+			return
+		}
 		for _, key := range written {
 			_ = driver.Delete(context.WithoutCancel(ctx), key)
 		}
 	}
 	for _, planned := range writes {
-		upload, err := readVerifiedMediaUpload(verified.source, planned.item, verified.maxUpload)
+		upload, err := readBundleMedia(verified.source, planned.item.ID, planned.file, verified.maxUpload)
 		if err != nil {
 			cleanup()
 			return err
 		}
-		if upload.SHA256 != planned.item.Upload.SHA256 || upload.Size != planned.item.Upload.Size || upload.MIME != planned.item.Upload.MIME {
-			cleanup()
-			return fmt.Errorf("media %s changed while it was being imported", planned.item.ID)
-		}
+		// A write that failed can still have stored the file.
+		written = append(written, planned.targetKey)
 		if err := driver.Put(ctx, planned.targetKey, bytes.NewReader(upload.Data), upload.Size, upload.MIME); err != nil {
 			cleanup()
 			return fmt.Errorf("store media %s: %w", planned.item.ID, err)
 		}
-		written = append(written, planned.targetKey)
 	}
 
 	var dropped []string
+	committing := false
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if len(creates) != 0 {
 			if err := mediaStore.ImportRowsTx(ctx, tx, creates); err != nil {
@@ -100,10 +127,15 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 				return fmt.Errorf("import entries: %w", err)
 			}
 		}
+		committing = true
 		return nil
 	})
 	if err != nil {
-		cleanup()
+		// A commit whose answer was lost may have worked, so its files stay. The
+		// next run uses the ones it finds.
+		if !committing {
+			cleanup()
+		}
 		return err
 	}
 	if err := reportImportWarnings(missing, dropped, stderr); err != nil {
@@ -112,23 +144,7 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 	return writef(stdout, "imported %d entries and %d media files\n", len(missing), len(creates))
 }
 
-func readVerifiedMediaUpload(source bundleSource, item media.ImportItem, maxUpload int64) (media.PreparedUpload, error) {
-	r, err := source.Open("media/" + item.StorageKey)
-	if err != nil {
-		return media.PreparedUpload{}, err
-	}
-	upload, err := media.PrepareUpload(r, maxUpload)
-	closeErr := r.Close()
-	if err != nil {
-		return media.PreparedUpload{}, fmt.Errorf("media %s: %w", item.ID, err)
-	}
-	if closeErr != nil {
-		return media.PreparedUpload{}, fmt.Errorf("read media %s: %w", item.ID, closeErr)
-	}
-	return upload, nil
-}
-
-func checkBundleLanguages(ctx context.Context, pool *pgxpool.Pool, entries []content.ImportEntry, files []verifiedMedia) error {
+func checkBundleLanguages(ctx context.Context, pool *pgxpool.Pool, verified *verifiedBundle) error {
 	langs := map[string]bool{}
 	defaultLang := ""
 	rows, err := pool.Query(ctx, `SELECT code, is_default FROM languages`)
@@ -150,13 +166,21 @@ func checkBundleLanguages(ctx context.Context, pool *pgxpool.Pool, entries []con
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, entry := range entries {
+	for _, entry := range verified.entries {
 		in := entry.Input
 		if !langs[in.Lang] {
 			return fmt.Errorf("entry %s/%s/%s language %q is not configured", in.Type, in.Lang, in.Slug, in.Lang)
 		}
 	}
-	for _, file := range files {
+	for _, file := range verified.media {
+		hasText := file.item.Alt != "" || file.item.Caption != "" || len(file.item.Texts) > 0
+		if hasText && verified.defaultLang == "" {
+			return fmt.Errorf("manifest.json does not name the language of the alt text and caption of media %s; export the bundle again", file.item.ID)
+		}
+		if hasText && verified.defaultLang != defaultLang {
+			return fmt.Errorf("the bundle's default language is %q and this site's is %q, so the alt text and captions of its media would be stored in the wrong language; import it into a site with the same default language",
+				verified.defaultLang, defaultLang)
+		}
 		for _, text := range file.item.Texts {
 			if !langs[text.Lang] {
 				return fmt.Errorf("media %s translation language %q is not configured", file.item.ID, text.Lang)
@@ -185,7 +209,7 @@ func planBundleMedia(ctx context.Context, store *media.Store, driver storage.Dri
 		item := file.item
 		idHit, hasID := byID[item.ID]
 		keyHit, hasKey := byKey[item.StorageKey]
-		planned := plannedMedia{item: item, targetID: item.ID, targetKey: item.StorageKey}
+		planned := plannedMedia{item: item, file: file.file, targetID: item.ID, targetKey: item.StorageKey}
 		switch {
 		case hasID && hasKey && idHit.Item.ID != keyHit.Item.ID:
 			return nil, fmt.Errorf("media %s and storage key %q belong to different files in the target library", item.ID, item.StorageKey)
@@ -254,7 +278,7 @@ func storageObjectExistsAndMatches(ctx context.Context, driver storage.Driver, k
 	return true, matches, nil
 }
 
-func rewriteBundleEntryMedia(entries []content.ImportEntry, plan []plannedMedia) error {
+func rewriteBundleEntryMedia(entries []content.ImportEntry, plan []plannedMedia, site string) error {
 	ids := map[uuid.UUID]uuid.UUID{}
 	keys := map[string]string{}
 	for _, planned := range plan {
@@ -269,8 +293,8 @@ func rewriteBundleEntryMedia(entries []content.ImportEntry, plan []plannedMedia)
 				in.CoverMediaID.ID = &id
 			}
 		}
-		in.Body = rewriteJSONMediaKeys(in.Body, keys)
-		in.SEO = rewriteJSONMediaKeys(in.SEO, keys)
+		in.Body = rewriteJSONMediaKeys(in.Body, keys, site)
+		in.SEO = rewriteJSONMediaKeys(in.SEO, keys, site)
 		if err := rewriteCustomFieldIDs(in, ids, model.KindMedia); err != nil {
 			return fmt.Errorf("entry %s/%s/%s: %w", in.Type, in.Lang, in.Slug, err)
 		}
@@ -278,7 +302,7 @@ func rewriteBundleEntryMedia(entries []content.ImportEntry, plan []plannedMedia)
 	return nil
 }
 
-func rewriteJSONMediaKeys(raw json.RawMessage, keys map[string]string) json.RawMessage {
+func rewriteJSONMediaKeys(raw json.RawMessage, keys map[string]string, site string) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
 	}
@@ -288,7 +312,7 @@ func rewriteJSONMediaKeys(raw json.RawMessage, keys map[string]string) json.RawM
 	if err := decoder.Decode(&value); err != nil {
 		return raw
 	}
-	value, changed := rewriteJSONValueMediaKeys(value, keys)
+	value, changed := rewriteJSONValueMediaKeys(value, keys, site)
 	if !changed {
 		return raw
 	}
@@ -299,12 +323,12 @@ func rewriteJSONMediaKeys(raw json.RawMessage, keys map[string]string) json.RawM
 	return out
 }
 
-func rewriteJSONValueMediaKeys(value any, keys map[string]string) (any, bool) {
+func rewriteJSONValueMediaKeys(value any, keys map[string]string, site string) (any, bool) {
 	changed := false
 	switch value := value.(type) {
 	case []any:
 		for i := range value {
-			rewritten, itemChanged := rewriteJSONValueMediaKeys(value[i], keys)
+			rewritten, itemChanged := rewriteJSONValueMediaKeys(value[i], keys, site)
 			value[i] = rewritten
 			changed = changed || itemChanged
 		}
@@ -312,14 +336,14 @@ func rewriteJSONValueMediaKeys(value any, keys map[string]string) (any, bool) {
 		for key, item := range value {
 			if key == "src" || key == "href" || key == "url" || key == "og_image" {
 				if raw, ok := item.(string); ok {
-					if rewritten := rewriteMediaReference(raw, keys); rewritten != raw {
+					if rewritten := rewriteMediaReference(raw, keys, site); rewritten != raw {
 						value[key] = rewritten
 						changed = true
 					}
 					continue
 				}
 			}
-			rewritten, itemChanged := rewriteJSONValueMediaKeys(item, keys)
+			rewritten, itemChanged := rewriteJSONValueMediaKeys(item, keys, site)
 			value[key] = rewritten
 			changed = changed || itemChanged
 		}
@@ -327,13 +351,18 @@ func rewriteJSONValueMediaKeys(value any, keys map[string]string) (any, bool) {
 	return value, changed
 }
 
-func rewriteMediaReference(raw string, keys map[string]string) string {
+// rewriteMediaReference points a link to media of site, the exporting site, at
+// the key the file has here. The same path on another host is another file.
+func rewriteMediaReference(raw string, keys map[string]string, site string) string {
 	u, err := url.Parse(raw)
 	if err != nil || !strings.HasPrefix(u.Path, "/media/") {
 		return raw
 	}
-	if u.Host != "" && !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
-		return raw
+	if u.Host != "" {
+		base, err := url.Parse(site)
+		if err != nil || !strings.EqualFold(u.Host, base.Host) || !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+			return raw
+		}
 	}
 	key := strings.TrimPrefix(u.Path, "/media/")
 	target, ok := keys[key]
@@ -420,7 +449,10 @@ type existingBundleEntry struct {
 	fields      json.RawMessage
 }
 
-func entriesMissingFromTarget(ctx context.Context, pool *pgxpool.Pool, items []content.ImportEntry) ([]content.ImportEntry, error) {
+// entriesMissingFromTarget returns the items the target does not have yet. An
+// item it holds with other content is an error. created names the media files
+// this import still adds.
+func entriesMissingFromTarget(ctx context.Context, pool *pgxpool.Pool, store *content.Store, items []content.ImportEntry, created map[uuid.UUID]bool) ([]content.ImportEntry, error) {
 	existing := make(map[int]existingBundleEntry, len(items))
 	targets := map[uuid.UUID]uuid.UUID{}
 	for i, item := range items {
@@ -449,14 +481,29 @@ func entriesMissingFromTarget(ctx context.Context, pool *pgxpool.Pool, items []c
 	}
 
 	missing := make([]content.ImportEntry, 0, len(items)-len(existing))
+	missingTypes := map[uuid.UUID]string{}
+	for i, item := range items {
+		if _, ok := existing[i]; !ok {
+			missing = append(missing, item)
+			missingTypes[item.SourceID] = item.Input.Type
+		}
+	}
 	for i, item := range items {
 		row, ok := existing[i]
-		if !ok {
-			missing = append(missing, item)
+		if !ok || sameBundleEntry(item, row) {
 			continue
 		}
+		// The import that created the entry may have left out links to what this
+		// site lacks.
+		in := item.Input
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
+			item.Input, err = store.ImportedLinksTx(ctx, tx, in, created, missingTypes)
+			return err
+		})
+		if err != nil {
+			return nil, fmt.Errorf("entry %s/%s/%s: %w", in.Type, in.Lang, in.Slug, err)
+		}
 		if !sameBundleEntry(item, row) {
-			in := item.Input
 			return nil, fmt.Errorf("entry %s/%s/%s already exists in the target with different content", in.Type, in.Lang, in.Slug)
 		}
 	}
@@ -529,9 +576,38 @@ func sameBundleFields(in content.Input, storedRaw json.RawMessage) bool {
 	return true
 }
 
+// equalJSON compares numbers by their exact value, as PostgreSQL does: 1000
+// equals 1e3, and integers above 2^53 stay distinct.
 func equalJSON(a, b json.RawMessage) bool {
-	var av, bv any
-	return json.Unmarshal(a, &av) == nil && json.Unmarshal(b, &bv) == nil && reflect.DeepEqual(av, bv)
+	av, aErr := exactJSON(a)
+	bv, bErr := exactJSON(b)
+	return aErr == nil && bErr == nil && reflect.DeepEqual(av, bv)
+}
+
+func exactJSON(raw json.RawMessage) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	var exact func(any) any
+	exact = func(value any) any {
+		switch value := value.(type) {
+		case json.Number:
+			return json.Number(jsonbForm(json.RawMessage(value)))
+		case []any:
+			for i := range value {
+				value[i] = exact(value[i])
+			}
+		case map[string]any:
+			for key := range value {
+				value[key] = exact(value[key])
+			}
+		}
+		return value
+	}
+	return exact(value), nil
 }
 
 func sameUUIDValue(a, b *uuid.UUID) bool {
