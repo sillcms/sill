@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gocms/api/internal/model"
+	"gocms/api/internal/testdb"
 )
 
 type pathCase struct {
@@ -34,6 +37,7 @@ func TestSitePathsMatchWebCases(t *testing.T) {
 			URLPrefix string `json:"url_prefix"`
 			IsDefault bool   `json:"is_default"`
 		} `json:"languages"`
+		Taxonomies                                          []model.TaxonomyDef
 		Entries, Terms, Homes, Blogs, Paged, Feeds, Mirrors []pathCase
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
@@ -55,8 +59,13 @@ func TestSitePathsMatchWebCases(t *testing.T) {
 	for _, c := range cases.Entries {
 		check("EntryPath", c, EntryPath(EntryRef{Type: c.Type, Slug: c.Slug, Lang: c.Lang, Homepage: c.Homepage}, langs), c.Path)
 	}
+	var taxonomies []model.Taxonomy
+	for _, def := range cases.Taxonomies {
+		taxonomies = append(taxonomies, model.Taxonomy(def))
+	}
+	m := testdb.TaxonomyModel(t, taxonomies...)
 	for _, c := range cases.Terms {
-		check("TermPath", c, TermPath(TermRef{Taxonomy: c.Taxonomy, Slug: c.Slug, Lang: c.Lang}, langs), c.Path)
+		check("TermPath", c, TermPathForModel(TermRef{Taxonomy: c.Taxonomy, Slug: c.Slug, Lang: c.Lang}, langs, m), c.Path)
 	}
 	for _, c := range cases.Homes {
 		check("HomePath", c, HomePath(c.Lang, langs), c.Path)

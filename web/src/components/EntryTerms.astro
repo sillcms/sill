@@ -1,0 +1,22 @@
+---
+import type { ContentModel, Entry, Language } from "../lib/cms";
+import { entryTermGroups } from "../lib/terms";
+
+interface Props {
+  entry: Pick<Entry, "lang" | "terms">;
+  langs: Language[];
+  model: ContentModel;
+}
+const { entry, langs, model } = Astro.props;
+const groups = entryTermGroups(entry, langs, model);
+---
+{groups.length > 0 && (
+  <dl class="entry-terms">
+    {groups.map((group) => (
+      <>
+        <dt>{group.label}</dt>
+        {group.terms.map((term) => <dd>{term.href ? <a href={term.href} rel="tag">{term.name}</a> : term.name}</dd>)}
+      </>
+    ))}
+  </dl>
+)}

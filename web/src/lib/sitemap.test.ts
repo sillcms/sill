@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { modelWithEvent, pagelessTypeModel } from "../../test/content-model";
+import { modelWithEvent, modelWithTopic, pagelessTypeModel } from "../../test/content-model";
 import type { Entry, Language, Term } from "./cms";
 import { blogIndexAlternates, languageSitemapCacheTags, languageSitemapXml, sitemapIndexXml, urlSetXml } from "./sitemap";
 
@@ -219,4 +219,31 @@ test("languageSitemapXml leaves out entries of a type without pages of its own",
   const xml = languageSitemapXml([event], langs, "https://example.test", "en", { model: pagelessTypeModel() });
   expect(xml).not.toContain("meetup");
   expect(xml).not.toContain("<loc>https://example.test/</loc>");
+});
+
+test("languageSitemapXml lists a declared taxonomy's archives under the rules for categories", () => {
+  const en = makeTerm({ id: "climate-en", taxonomy: "topic", slug: "climate" });
+  const de = makeTerm({ id: "climate-de", taxonomy: "topic", slug: "klima", lang: "de" });
+  const other = { taxonomy: "topic", translation_group: "term-group-2" };
+  const terms = [
+    en,
+    de,
+    makeTerm({ ...other, id: "empty", slug: "empty", count: 0 }),
+    makeTerm({ ...other, id: "hidden", slug: "hidden", seo: { robots: "noindex" } }),
+    makeTerm({ ...other, id: "part-one", taxonomy: "series", slug: "part-one" }),
+  ];
+  // "topic" is not a key of the settings' templates; a value stored under it is not a term default.
+  const settings = { languages: {}, seo_templates: { tag: { noindex: true }, topic: { noindex: true } } };
+  const model = modelWithTopic();
+  const xml = languageSitemapXml([], langs, "https://example.test", "en", { terms, settings, model });
+  expect([...xml.matchAll(/<loc>(.*)<\/loc>/g)].map((match) => match[1])).toEqual([
+    "https://example.test/blog/",
+    "https://example.test/events/",
+    "https://example.test/topics/climate/",
+  ]);
+  expect(xml).toContain('hreflang="de" href="https://example.test/de/topics/klima/"');
+  expect(xml).toContain('hreflang="x-default" href="https://example.test/topics/climate/"');
+  const tags = languageSitemapCacheTags([], langs, "en", terms, model);
+  expect(tags).toContain("term:climate-de");
+  expect(tags).not.toContain("term:part-one");
 });

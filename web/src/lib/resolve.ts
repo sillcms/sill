@@ -1,16 +1,16 @@
 // Resolve a public request path to the CMS resource it represents. The URL
 // scheme is the one in paths.ts: the default language has no prefix, each
-// declared type follows its URL pattern, and the home page is the entry chosen
-// in the site settings or else the page whose slug is "home". A configured
+// declared type and taxonomy follows its URL pattern, and the home page is the
+// entry chosen in the site settings or else the page whose slug is "home". A configured
 // home's own address redirects to the language root, and a list's page/1/
 // redirects to the list.
 import { builtinContentModel, type ContentModel, type ContentType, type Language, type SiteSettings } from "./cms";
-import { entryListPath, homePath, isConfiguredHome, termPath } from "./paths";
+import { entryListPath, homePath, isBuiltinTaxonomy, isConfiguredHome, termPath } from "./paths";
 import { homeFor } from "./site";
 
 export type EntryResolution = { kind: "entry"; type: string; lang: string; slug: string };
 export type ArchiveResolution = { kind: "archive"; type: string; lang: string; page: number };
-export type TermResolution = { kind: "term"; taxonomy: "category" | "tag"; lang: string; slug: string; page: number };
+export type TermResolution = { kind: "term"; taxonomy: string; lang: string; slug: string; page: number };
 export type SearchResolution = { kind: "search"; lang: string };
 export type RedirectResolution = { kind: "redirect"; location: string };
 export type NotFoundResolution = { kind: "not-found" };
@@ -81,6 +81,12 @@ function entrySlug(type: ContentType, rest: string[]): string | undefined {
   return slug !== undefined && slugPattern.test(slug) ? slug : undefined;
 }
 
+// The key of the taxonomy whose archives are under /<segment>/.
+function taxonomyAt(segment: string, model: ContentModel): string | undefined {
+  if (isBuiltinTaxonomy(segment)) return segment;
+  return model.taxonomies?.find((taxonomy) => taxonomy.url_pattern === `/${segment}/{slug}`)?.key;
+}
+
 export function resolveRequestPath(pathname: string, langs: Language[], settings?: SiteSettings, model: ContentModel = builtinContentModel): PathResolution {
   const fallback = defaultLanguage(langs);
   if (!fallback) return { kind: "not-found" };
@@ -95,13 +101,13 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
   if (rest.length === 0) return { kind: "entry", lang: activeLang.code, ...homeFor(settings, activeLang.code) };
   if (rest.length === 1 && rest[0] === "search") return { kind: "search", lang: activeLang.code };
 
-  const taxonomy = rest[0];
-  if ((taxonomy === "category" || taxonomy === "tag") && (rest.length === 2 || rest.length === 4)) {
+  const taxonomy = taxonomyAt(rest[0] ?? "", model);
+  if (taxonomy && (rest.length === 2 || rest.length === 4)) {
     const slug = rest[1];
     if (slug === undefined || !slugPattern.test(slug)) return { kind: "not-found" };
     if (rest.length === 2) return { kind: "term", taxonomy, lang: activeLang.code, slug, page: 1 };
     const page = pageNumber(rest.slice(2));
-    if (page === 1) return { kind: "redirect", location: termPath({ taxonomy, slug, lang: activeLang.code }, langs) };
+    if (page === 1) return { kind: "redirect", location: termPath({ taxonomy, slug, lang: activeLang.code }, langs, model) };
     if (page > 1) return { kind: "term", taxonomy, lang: activeLang.code, slug, page };
     return { kind: "not-found" };
   }

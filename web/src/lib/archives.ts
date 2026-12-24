@@ -19,8 +19,8 @@ export function staticTypeArchivePages(all: ListedEntry[], langs: Language[], se
   );
 }
 
-export function staticTermPages<T extends ListedTerm>(terms: T[], langs: Language[]) {
+export function staticTermPages<T extends ListedTerm>(terms: T[], langs: Language[], model?: ContentModel) {
   return terms
-    .filter((term) => langs.some((lang) => lang.code === term.lang))
-    .flatMap((term) => listPages(termPath(term, langs), term.count ?? 0).map((item) => ({ ...item, term })));
+    .filter((term) => langs.some((lang) => lang.code === term.lang) && termPath(term, langs, model) !== "")
+    .flatMap((term) => listPages(termPath(term, langs, model), term.count ?? 0).map((item) => ({ ...item, term })));
 }

@@ -2,9 +2,10 @@
 //   page "home" -> /            page "about" -> /about/
 //   post "hello" -> /blog/hello/   other languages -> /de/...
 // Declared types use the URL pattern of the public content model; a pattern
-// like /events/{slug} also gives the type the list page /events/.
+// like /events/{slug} also gives the type the list page /events/. Declared
+// taxonomies use theirs for their terms' archives.
 // The entry a language's settings choose as home lives only at that language root.
-import { builtinContentModel, type ContentModel, type ContentType, type Entry, type Language, type SiteSettings } from "./cms";
+import { builtinContentModel, type ContentModel, type ContentTaxonomy, type ContentType, type Entry, type Language, type SiteSettings } from "./cms";
 
 export type PathEntry = Pick<Entry, "type" | "slug" | "lang">;
 
@@ -57,8 +58,17 @@ export function homePath(lang: string, langs: Language[]): string {
   return `/${prefixFor(lang, langs)}`;
 }
 
-export function termPath(term: { taxonomy: string; slug: string; lang: string }, langs: Language[]): string {
-  return `/${prefixFor(term.lang, langs)}${term.taxonomy}/${term.slug}/`;
+export const isBuiltinTaxonomy = (key: string): key is "category" | "tag" => key === "category" || key === "tag";
+
+export function declaredTaxonomy(model: ContentModel | undefined, key: string): ContentTaxonomy | undefined {
+  return model?.taxonomies?.find((taxonomy) => taxonomy.key === key);
+}
+
+// Empty for a taxonomy without archives and for one the model does not declare.
+export function termPath(term: { taxonomy: string; slug: string; lang: string }, langs: Language[], model?: ContentModel): string {
+  const pattern = isBuiltinTaxonomy(term.taxonomy) ? `/${term.taxonomy}/{slug}` : (declaredTaxonomy(model, term.taxonomy)?.url_pattern ?? "");
+  if (!pattern) return "";
+  return `/${prefixFor(term.lang, langs)}${pattern.replace(/^\/+/, "").replaceAll("{slug}", term.slug)}/`;
 }
 
 export function blogPath(lang: string, langs: Language[], model?: ContentModel): string {
