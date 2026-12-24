@@ -281,24 +281,36 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 	if err != nil {
 		return end, nil, err
 	}
-	var going, refused []releasePin
-	for _, p := range pins {
-		switch reason, err := s.pinRefusalTx(ctx, tx, end, p); {
-		case err != nil:
-			return end, nil, err
-		case reason != "":
-			refused = append(refused, p)
-		default:
-			going = append(going, p)
-		}
+	reasons, err := s.pinRefusalsTx(ctx, tx, end, pins)
+	if err != nil || len(reasons) == 0 {
+		return end, nil, err
 	}
-	// A pin can be refused only because of another refused one. So each is tried
-	// again beside the ones that can go, until a round lets no further one go,
-	// and the ones that still cannot are named.
+	// A pin can be refused only because of another refused one, so the culprits
+	// are taken out first and what they stood in the way of goes together.
+	refused, going := slices.Clone(pins), slices.Clone(pins)
+	for {
+		refused = slices.DeleteFunc(refused, func(p releasePin) bool { return reasons[p.EntryID] == "" })
+		culprit, left, err := s.culpritTx(ctx, tx, now, going, refused)
+		if err != nil {
+			return end, nil, err
+		}
+		if culprit == nil {
+			break
+		}
+		going, reasons = without(going, culprit.EntryID), left
+	}
+	for _, p := range refused {
+		going = without(going, p.EntryID)
+	}
+	// Each pin left out is tried again beside the ones that can go, until a
+	// round lets no further one go. The ones that still cannot are named.
 	for {
 		var blockers []PublishBlocker
-		var still []releasePin
-		for _, p := range refused {
+		added := false
+		for _, p := range pins {
+			if slices.ContainsFunc(going, func(g releasePin) bool { return g.EntryID == p.EntryID }) {
+				continue
+			}
 			with := append(slices.Clone(going), p)
 			state, err := s.endState(now, with)
 			if err != nil {
@@ -309,17 +321,78 @@ func (s *Store) releaseEndTx(ctx context.Context, tx pgx.Tx, pins []releasePin) 
 				return end, nil, err
 			}
 			if reason == "" {
-				going = with
+				going, added = with, true
 				continue
 			}
-			still = append(still, p)
 			blockers = append(blockers, PublishBlocker{EntryID: p.EntryID, Title: p.before.Title, Reason: reason})
 		}
-		if len(still) == len(refused) {
+		if !added {
 			return end, blockers, nil
 		}
-		refused = still
 	}
+}
+
+func without(pins []releasePin, id uuid.UUID) []releasePin {
+	return slices.DeleteFunc(slices.Clone(pins), func(p releasePin) bool { return p.EntryID == id })
+}
+
+// culpritTx returns the first of refused that cannot go whatever else the
+// release of going holds, or else the first without which another refused one
+// can go, and why the others are then still refused. It is nil without one.
+func (s *Store) culpritTx(ctx context.Context, tx pgx.Tx, now groupState, going, refused []releasePin) (*releasePin, map[uuid.UUID]string, error) {
+	leaveOut := func(p releasePin) (map[uuid.UUID]string, error) {
+		state, err := s.endState(now, without(going, p.EntryID))
+		if err != nil {
+			return nil, err
+		}
+		return s.pinRefusalsTx(ctx, tx, state, without(refused, p.EntryID))
+	}
+	for _, p := range refused {
+		if s.wrongAlone(p) {
+			left, err := leaveOut(p)
+			return &p, left, err
+		}
+	}
+	for _, p := range refused {
+		left, err := leaveOut(p)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(left) < len(refused)-1 {
+			return &p, left, nil
+		}
+	}
+	return nil, nil, nil
+}
+
+// wrongAlone is whether p's custom fields do not fit its type, whatever the
+// other entries have.
+func (s *Store) wrongAlone(p releasePin) bool {
+	t, err := checkType(s.model, p.Type)
+	if err != nil {
+		return true
+	}
+	values, err := model.ParseValues(p.Fields)
+	if err != nil {
+		return true
+	}
+	_, err = t.Resolve(t.Merge(values, nil))
+	return err != nil
+}
+
+// pinRefusalsTx is pinRefusalTx for each of pins, without those that may go.
+func (s *Store) pinRefusalsTx(ctx context.Context, tx pgx.Tx, end groupState, pins []releasePin) (map[uuid.UUID]string, error) {
+	reasons := map[uuid.UUID]string{}
+	for _, p := range pins {
+		reason, err := s.pinRefusalTx(ctx, tx, end, p)
+		if err != nil {
+			return nil, err
+		}
+		if reason != "" {
+			reasons[p.EntryID] = reason
+		}
+	}
+	return reasons, nil
 }
 
 // endState is now with pins live and every entry that follows one of them, or
