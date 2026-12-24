@@ -99,7 +99,7 @@ func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
 		{"/media/2026/12/" + id + ".png", "media:" + id},
 		{"/robots.txt", "site"},
 		{"/old/", "redirects"},
-		{"/about/?page=2", "entry:1,site"},
+		{"/about/?page=2", "entry:1,site," + deploy.PathTag("/about") + "," + deploy.PathTag("/about.md")},
 	}
 	for _, tc := range cases {
 		// The second request is a front-door cache hit where the path is cached.

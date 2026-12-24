@@ -24,7 +24,18 @@ there. For each HTML request the front door:
 7. never caches error responses, and serves the last expired, unpurged copy when the renderer
    errors or times out (otherwise a plain `502`).
 
-Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in
+A link to a page with a query string, such as `/blog/hello/?utm_source=newsletter`, uses the copy cached
+for `/blog/hello/`. The front door drops the query before it asks the renderer, so a page looks the same
+with any query. A redirect that only adds the trailing slash keeps the query, and scripts in the browser,
+analytics included, still read it from the address bar. Three addresses use their query: the search page,
+which gets only its `q`, `/_image/` (below) and the [public API](../reference/public-api.md).
+
+A custom theme therefore can't read the query on the server: `Astro.url.searchParams` is empty on every
+page but the search page. Give each version of a page its own path, or read `location.search` in a script
+under `web/src/scripts/`. A component with Astro's `server:defer` does not work, because Astro sends its
+props in the query.
+
+Astro's `/_image/` endpoint is the exception to these storage rules: the front door stores successful transformed images in
 the page store by their full URL, including the query string that identifies the transformation, and
 serves them with `Cache-Control: public, max-age=31536000`. It keeps each one fresh for that same
 year. Replacing a media file's bytes, deleting the item or changing its text purges its images at once. It passes on only the URLs the site's
@@ -348,6 +359,9 @@ another host is outside the CDN that purges the site, so its objects are not pur
 The site links an image copy with the file's version (`v`), and the purge lists the versions the file had. The CDN
 stores a request with any other version too, so in this mode it may keep a copy that has a version for one hour
 (`s-maxage=3600`), and then asks the front door again. Browsers keep their year.
+
+A purge lists a page's address without a query, so in this mode a page asked for with one is sent with
+`Cache-Control: public, max-age=0, must-revalidate`: the CDN asks the front door before it serves that copy again.
 
 Public API, redirect and `every-publish` tags have no URL form. Public API and redirect
 responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address

@@ -173,7 +173,7 @@ Cached-page load used ApacheBench against one page after warming it:
 ab -n 10000 -c 10 http://localhost:8083/blog/bench-post-001/
 ```
 
-Uncached-page load used distinct post URLs with a query string, because the front door never caches a page request that carries a query. One `ab -c 1` process per distinct URL ran at once; the commands had this shape:
+Uncached-page load used distinct post URLs with a query string. The front door did not cache a page request with a query when this was measured; it does today, so set `PAGE_CACHE=off` to repeat the test. One `ab -c 1` process per distinct URL ran at once; the commands had this shape:
 
 ```sh
 for i in 1 2 3 4 5 6 7 8 9 10; do

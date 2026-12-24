@@ -52,6 +52,11 @@ const imageCacheControl = "public, max-age=31536000"
 // had, so a copy the CDN stored under another one has to expire there.
 const unlistedImageCacheControl = imageCacheControl + ", s-maxage=3600, stale-if-error=86400"
 
+// unlistedPageCacheControl is for a page asked for with a query while the CDN
+// purges by URL. A purge lists the address without a query, so the CDN has to
+// ask before it serves its copy.
+const unlistedPageCacheControl = "public, max-age=0, must-revalidate"
+
 const noindexRobotsTxt = "User-agent: *\nDisallow: /\n"
 
 // mediaCacheControl makes browsers and CDNs revalidate an original, because a
@@ -674,7 +679,8 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if found && !rule.OnlyWhenMissing {
 		return d.serveRedirect(c, rule)
 	}
-	if isSearchPagePath(path) && len(c.Request().URI().QueryString()) > 0 {
+	visitorQuery := string(c.Request().URI().QueryString())
+	if isSearchPagePath(path) && visitorQuery != "" {
 		// The renderer gets the normalised query too, so the page always matches
 		// the key it is cached under; without a q it is the plain search form.
 		query := normalSearchPageQuery(c)
@@ -682,6 +688,11 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		if query != "" {
 			return d.handleSearchPage(c, method)
 		}
+	}
+	if !isDevModulePath(path) {
+		// The cache key has no query, so a page that depended on one would be
+		// stored for everyone.
+		c.Request().URI().SetQueryString("")
 	}
 
 	// HEAD has the same representation headers as GET. Render it as GET so a
@@ -697,8 +708,8 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		groupKey = http.MethodGet + " " + path + " as markdown"
 	}
 
-	// A request with a query string is never cached: it could otherwise store a
-	// query-specific page for everyone. Concurrent identical ones still render once.
+	// Only a dev server module still has its query here. It is never cached;
+	// concurrent identical requests render once.
 	if query := c.Request().URI().QueryString(); len(query) > 0 {
 		resp, err := d.group.Do(groupKey+"?"+string(query), func() (*originResponse, error) {
 			return d.fetchNegotiated(c, upstreamMethod, path, upstreamPath)
@@ -784,7 +795,30 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		logging.SetCacheStatus(c, "bypass")
 	}
 	d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
-	return writeOriginResponse(c, resp, method == http.MethodHead)
+	if err := writeOriginResponse(c, resp, method == http.MethodHead); err != nil {
+		return err
+	}
+	if location := resp.header.Get(fiber.HeaderLocation); visitorQuery != "" && isSlashRedirect(escapePathBytes(path), location) {
+		c.Set(fiber.HeaderLocation, location+"?"+visitorQuery)
+	}
+	return nil
+}
+
+// isDevModulePath reports an address that only `astro dev` serves. Vite reads
+// the query there: it names the part of an .astro file that a script comes
+// from. A page address ends in a slash, so none of them match.
+func isDevModulePath(path string) bool {
+	if strings.HasSuffix(path, "/") {
+		return false
+	}
+	return strings.HasPrefix(path, "/@") || strings.HasPrefix(path, "/src/") || strings.HasPrefix(path, "/node_modules/")
+}
+
+// isSlashRedirect reports whether location is path with only its trailing
+// slashes changed: Astro's own redirect, which keeps the query it was sent.
+func isSlashRedirect(path, location string) bool {
+	return location != path && strings.HasPrefix(location, "/") &&
+		strings.TrimRight(location, "/") == strings.TrimRight(path, "/")
 }
 
 // urlParserPath changes a path as a browser-style URL parser does.
@@ -1103,9 +1137,12 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
-	if slices.ContainsFunc(entry.Tags, isEntryTag) {
+	switch {
+	case d.cdnPurgesByURL && strings.Contains(c.OriginalURL(), "?"):
+		c.Set(fiber.HeaderCacheControl, unlistedPageCacheControl)
+	case slices.ContainsFunc(entry.Tags, isEntryTag):
 		c.Set(fiber.HeaderCacheControl, d.entryControl)
-	} else {
+	default:
 		c.Set(fiber.HeaderCacheControl, d.cacheControl)
 	}
 	d.setCDNTags(c, entry.Tags)
