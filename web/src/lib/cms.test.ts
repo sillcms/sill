@@ -95,6 +95,26 @@ describe("keyset-backed site reads", () => {
     expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("10");
   });
 
+  test("a request that is given up stops reading the list", async () => {
+    const visitor = new AbortController();
+    let calls = 0;
+    const fetcher = Object.assign(
+      async (_input: URL | Request | string, init?: RequestInit) => {
+        init?.signal?.throwIfAborted();
+        calls += 1;
+        if (calls === 2) visitor.abort();
+        return Response.json({ data: [entry(calls)], next_cursor: calls < 50 ? `page-${calls + 1}` : null, counts: { en: 50 } });
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    );
+
+    await withFetch(fetcher, async () => {
+      const read = withRequestSettings(() => entries("en", "post"), visitor.signal);
+      await expect(read).rejects.toThrow("aborted");
+    });
+    expect(calls).toBe(2);
+  });
+
   test("entries lists a default-language entry another language borrows once", async () => {
     const english = entry(1);
     const german = { ...entry(2), lang: "de" };
