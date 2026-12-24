@@ -682,65 +682,59 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 	}
 }
 
-// NoteModelChange records that the site has to be published when the content
-// model differs from the one it was last published under. A server calls it once
-// at start, so the last one to start decides: an older server that still tries
-// to publish its model finds its record gone.
+// modelRecordStale is how long the record of the published content model holds
+// without a server confirming it, which each one does every minute.
+const modelRecordStale = 3 * time.Minute
+
+// NoteModelChange makes this store's content model the one the site is published
+// under, and records that the site has to be published when it was another. A
+// server calls it once at start, so the last one to start decides.
 func (s *Store) NoteModelChange(ctx context.Context) error {
-	hash := s.model.Manifest().ModelHash
-	return s.modelRecordTx(ctx, func(tx pgx.Tx) error {
-		var known, published bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag IN ($1, $2)),
-			EXISTS (SELECT 1 FROM purge_generations)`, deploy.ModelTag+hash, deploy.PendingModelTag+hash).Scan(&known, &published); err != nil || known {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE starts_with(tag, $1)`, deploy.ModelTag); err != nil {
-			return err
-		}
-		tag := deploy.PendingModelTag + hash
-		if !published { // A new site has nothing cached.
-			tag = deploy.ModelTag + hash
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO purge_generations (tag, generation)
-			SELECT $1, generation FROM purge_generation_state ON CONFLICT (tag) DO NOTHING`, tag)
-		return err
-	})
+	// A new site has nothing cached, so nothing to publish.
+	_, err := s.pool.Exec(ctx, `INSERT INTO published_content_model AS m (hash, pending)
+		VALUES ($1, EXISTS (SELECT 1 FROM purge_generations))
+		ON CONFLICT (id) DO UPDATE SET hash = EXCLUDED.hash, seen_at = now(),
+			pending = CASE WHEN m.hash = EXCLUDED.hash THEN m.pending ELSE EXCLUDED.pending END`, s.model.Manifest().ModelHash)
+	return err
 }
 
-// PublishModelChange publishes the whole site when NoteModelChange recorded
-// this store's model. Pages and public API answers cached before, or built into
-// a static site, can hold a field that is admin-only now or an address no type
-// has any more.
+// PublishModelChange confirms the record when it names this store's model, and
+// publishes the whole site when that is still to do. Pages and public API
+// answers cached before, or built into a static site, can hold a field that is
+// admin-only now or an address no type has any more.
+//
+// It takes over a record no server has confirmed for modelRecordStale. Without
+// that, an older server that restarted during a rolling deployment and then
+// stopped would leave a model no server runs, and no static build would run.
 func (s *Store) PublishModelChange(ctx context.Context) error {
 	hash := s.model.Manifest().ModelHash
-	return s.modelRecordTx(ctx, func(tx pgx.Tx) error {
-		noted, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE tag = $1`, deploy.PendingModelTag+hash)
-		if err != nil || noted.RowsAffected() == 0 {
-			return err
-		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site", deploy.ModelTag + hash},
-			deploy.Change{Kind: deploy.KindPublish, Summary: "Published the site after a content model change"})
-	})
-}
-
-func (s *Store) modelRecordTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	// Outside the transaction, so a failed publication does not make the record
+	// of a running server stale.
+	if _, err := s.pool.Exec(ctx, `UPDATE published_content_model SET seen_at = now() WHERE hash = $1`, hash); err != nil {
+		return err
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('content.publish_model_change'))`); err != nil {
 			return err
 		}
-		return fn(tx)
+		due, err := tx.Exec(ctx, `UPDATE published_content_model SET hash = $1, pending = false, seen_at = now()
+			WHERE (hash = $1 AND pending) OR (hash <> $1 AND seen_at < now() - make_interval(secs => $2))`,
+			hash, modelRecordStale.Seconds())
+		if err != nil || due.RowsAffected() == 0 {
+			return err
+		}
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site"},
+			deploy.Change{Kind: deploy.KindPublish, Summary: "Published the site after a content model change"})
 	})
 }
 
-// KeepPublishingModelChange runs PublishModelChange until it succeeds or ctx
-// ends.
+// KeepPublishingModelChange runs PublishModelChange at once and then at every
+// interval until ctx ends.
 func (s *Store) KeepPublishingModelChange(ctx context.Context, every time.Duration, failed func(error)) {
 	for {
-		err := s.PublishModelChange(ctx)
-		if err == nil || ctx.Err() != nil {
-			return
+		if err := s.PublishModelChange(ctx); err != nil && ctx.Err() == nil {
+			failed(err)
 		}
-		failed(err)
 		select {
 		case <-ctx.Done():
 			return

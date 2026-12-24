@@ -449,14 +449,6 @@ func NewWorker(pool *pgxpool.Pool, s Settings, publishers ...Publisher) *Worker 
 	return &Worker{pool: pool, settings: s, publishers: publishers}
 }
 
-// ModelTag names the content model the site was last published under, and
-// PendingModelTag the one that still has to be. No page carries either; the one
-// row in purge_generations is the record.
-const (
-	ModelTag        = "model:"
-	PendingModelTag = ModelTag + "pending:"
-)
-
 // WithModel names the content model this server runs. A static build reads this
 // server's API, so during a rolling deployment an older server leaves the build
 // to one that runs the recorded model.
@@ -465,11 +457,24 @@ func (w *Worker) WithModel(hash string) *Worker {
 	return w
 }
 
-func (w *Worker) runsAnotherModel(ctx context.Context) (another bool, err error) {
-	err = w.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE starts_with(tag, $1))
-		AND NOT EXISTS (SELECT 1 FROM purge_generations WHERE tag IN ($2, $3))`,
-		ModelTag, ModelTag+w.modelHash, PendingModelTag+w.modelHash).Scan(&another)
-	return another, err
+var errOtherModel = errors.New("the site is published under another content model")
+
+// checkModelTx returns errOtherModel when a static build is due and the site is
+// published under a model this server does not run. startRun calls it with the
+// pending work locked, so a newer server's publication is either seen here or
+// stays pending for the next run.
+func (w *Worker) checkModelTx(ctx context.Context, tx pgx.Tx, buildsStatic bool) error {
+	if !buildsStatic || w.modelHash == "" {
+		return nil
+	}
+	var other bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM published_content_model WHERE hash <> $1)`, w.modelHash).Scan(&other); err != nil {
+		return err
+	}
+	if other {
+		return errOtherModel
+	}
+	return nil
 }
 
 // Timeout overrides River's one-minute job default when a static build runs:
@@ -495,18 +500,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 			return fmt.Errorf("static build lock: %w", err)
 		}
 		defer db.CloseSession(lock)
-		if w.modelHash != "" {
-			// Read under the lock: a newer server can publish its model while
-			// this one waits for the lock.
-			if another, err := w.runsAnotherModel(ctx); err != nil {
-				return err
-			} else if another {
-				slog.InfoContext(ctx, "deploy left to a server with the published content model", "event", "deploy.other_model")
-				return river.JobSnooze(max(w.settings.Debounce, 10*time.Second))
-			}
-		}
 	}
 	run, err := w.startRun(ctx, job, buildsStatic)
+	if errors.Is(err, errOtherModel) {
+		slog.InfoContext(ctx, "deploy left to a server with the published content model", "event", "deploy.other_model")
+		return river.JobSnooze(max(w.settings.Debounce, 10*time.Second))
+	}
 	if err != nil {
 		return err
 	}
@@ -699,6 +698,9 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 		if err := lockPendingTx(ctx, tx); err != nil {
 			return err
 		}
+		if err := w.checkModelTx(ctx, tx, buildsStatic); err != nil {
+			return err
+		}
 		recovered, ids, err := recoverInterruptedTx(ctx, tx, jobID)
 		if err != nil {
 			return err
@@ -780,6 +782,9 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 	}
 	var interrupted []int64
 	err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		if err := w.checkModelTx(ctx, tx, buildsStatic); err != nil {
+			return err
+		}
 		// The caller is written with the row, after locking the user the way
 		// creditRunActor does, so no stop can leave the row without it. The user
 		// is locked before any deploy row, the order DeleteUser takes them in.

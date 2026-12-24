@@ -42,20 +42,78 @@ func TestModelPublicationIsTriedUntilItSucceeds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	failures := 0
-	store.KeepPublishingModelChange(ctx, time.Millisecond, func(error) {
-		if failures++; failures == 2 {
-			notifier.fail.Store(false)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		store.KeepPublishingModelChange(ctx, time.Millisecond, func(error) {
+			if failures++; failures == 2 {
+				notifier.fail.Store(false)
+			}
+		})
+	}()
+	pending := true
+	for pending && ctx.Err() == nil {
+		if err := pool.QueryRow(t.Context(), `SELECT pending FROM published_content_model`).Scan(&pending); err != nil {
+			t.Fatal(err)
 		}
-	})
-	if ctx.Err() != nil || failures != 2 {
-		t.Fatalf("ended after %d failures, %v, want a success after 2", failures, ctx.Err())
 	}
-	var published bool
-	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag = $1)`, "model:"+siteModel(t).Manifest().ModelHash).Scan(&published); err != nil {
+	cancel()
+	<-ended
+	if pending || failures != 2 {
+		t.Fatalf("still to publish = %v after %d failures, want a success after 2", pending, failures)
+	}
+}
+
+// An older server that restarts during a rolling deployment makes its model the
+// published one again. When it stops, the newer server has to take over, or it
+// would leave every static build to a server that is gone.
+func TestARunningServerTakesOverFromOneThatStopped(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO purge_generations (tag, generation) VALUES ('site', 1)`); err != nil {
 		t.Fatal(err)
 	}
-	if !published {
-		t.Error("the model publication is not recorded")
+	notify := &testdb.Notifier{}
+	older := content.NewStore(pool, &testdb.Notifier{}).WithModel(siteModel(t, model.Text("cost_center")))
+	newModel := siteModel(t, model.Text("cost_center").AdminOnly())
+	newer := content.NewStore(pool, notify).WithModel(newModel)
+	step := func(name string, run func(context.Context) error) {
+		t.Helper()
+		if err := run(t.Context()); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	quietFor := func(d time.Duration) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `UPDATE published_content_model SET seen_at = seen_at - make_interval(secs => $1)`, d.Seconds()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step("the newer server starts", newer.NoteModelChange)
+	step("the newer server publishes", newer.PublishModelChange)
+	step("the older server restarts", older.NoteModelChange)
+	step("the older server publishes", older.PublishModelChange)
+	notify.Reset()
+
+	for range 3 { // Six minutes in which the older server still confirms its model.
+		quietFor(2 * time.Minute)
+		step("the older server runs", older.PublishModelChange)
+		step("the newer server runs", newer.PublishModelChange)
+	}
+	if calls := notify.Calls(); len(calls) != 0 {
+		t.Errorf("the newer server published %v while the older one still runs", calls)
+	}
+	quietFor(4 * time.Minute)
+	step("the newer server runs on", newer.PublishModelChange)
+	step("the newer server runs on", newer.PublishModelChange)
+	if calls := notify.Calls(); len(calls) != 1 {
+		t.Errorf("the newer server published %v after the older one stopped, want the site once", calls)
+	}
+	var hash string
+	if err := pool.QueryRow(t.Context(), `SELECT hash FROM published_content_model`).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if want := newModel.Manifest().ModelHash; hash != want {
+		t.Errorf("published model = %s, want the newer one %s", hash, want)
 	}
 }
 
@@ -88,12 +146,12 @@ func TestAnOlderServerCannotPublishOverANewerModel(t *testing.T) {
 	if err := older.PublishModelChange(t.Context()); err != nil {
 		t.Errorf("the older server tried to publish again: %v", err)
 	}
-	var tag string
-	if err := pool.QueryRow(t.Context(), `SELECT string_agg(tag, ',') FROM purge_generations WHERE tag LIKE 'model:%'`).Scan(&tag); err != nil {
+	var hash string
+	if err := pool.QueryRow(t.Context(), `SELECT hash FROM published_content_model`).Scan(&hash); err != nil {
 		t.Fatal(err)
 	}
-	if want := "model:" + newModel.Manifest().ModelHash; tag != want {
-		t.Errorf("recorded model = %s, want the newer one %s", tag, want)
+	if want := newModel.Manifest().ModelHash; hash != want {
+		t.Errorf("published model = %s, want the newer one %s", hash, want)
 	}
 	if n := len(newNotify.Calls()); n != 1 {
 		t.Errorf("the newer model was published %d times, want 1", n)

@@ -134,13 +134,6 @@ func TestPublishModelChangePublishesTheSiteOnce(t *testing.T) {
 	if calls := start(public); len(calls) != 1 {
 		t.Errorf("the change back published %v, want the whole site again", calls)
 	}
-	var tags []string
-	if err := f.pool.QueryRow(t.Context(), `SELECT array_agg(tag) FROM purge_generations WHERE tag LIKE 'model:%'`).Scan(&tags); err != nil {
-		t.Fatal(err)
-	}
-	if len(tags) != 1 || tags[0] != "model:"+public.Manifest().ModelHash {
-		t.Errorf("recorded models = %v, want only the current one", tags)
-	}
 }
 
 func TestPublishModelChangeOnAnUpgradedSite(t *testing.T) {

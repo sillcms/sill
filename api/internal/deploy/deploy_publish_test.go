@@ -604,7 +604,7 @@ func TestStaticBuildWaitsForAServerWithThePublishedModel(t *testing.T) {
 	pool := testPool(t)
 	ctx := t.Context()
 	forget := func() {
-		if _, err := pool.Exec(context.WithoutCancel(ctx), `DELETE FROM purge_generations WHERE starts_with(tag, 'model:')`); err != nil {
+		if _, err := pool.Exec(context.WithoutCancel(ctx), `DELETE FROM published_content_model`); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -622,16 +622,14 @@ func TestStaticBuildWaitsForAServerWithThePublishedModel(t *testing.T) {
 		static, builds     bool
 	}{
 		{"no record", "", "old", true, true},
-		{"the published model", "model:new", "new", true, true},
-		{"the model to publish", "model:pending:new", "new", true, true},
-		{"an older server", "model:new", "old", true, false},
-		{"an older server before the publication", "model:pending:new", "old", true, false},
-		{"an older server without static builds", "model:new", "old", false, true},
+		{"the published model", "new", "new", true, true},
+		{"an older server", "new", "old", true, false},
+		{"an older server without static builds", "new", "old", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			forget()
 			if tc.record != "" {
-				if _, err := pool.Exec(ctx, `INSERT INTO purge_generations (tag, generation) VALUES ($1, 1)`, tc.record); err != nil {
+				if _, err := pool.Exec(ctx, `INSERT INTO published_content_model (hash, pending) VALUES ($1, false)`, tc.record); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -660,13 +658,18 @@ func TestStaticBuildWaitsForAServerWithThePublishedModel(t *testing.T) {
 		older := make(chan error, 1)
 		go func() { older <- work("old", true) }()
 		deadline := time.Now().Add(10 * time.Second)
-		for waiting := false; !waiting && len(older) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+			// A session lock on a bigint key shows its halves as classid and objid.
 			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-				AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+				AND classid::bigint = ($1::bigint >> 32) & 4294967295 AND objid::bigint = $1::bigint & 4294967295
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`, staticBuildLockKey).Scan(&waiting); err != nil {
 				t.Fatal(err)
 			}
+			if !waiting && time.Now().After(deadline) {
+				t.Fatal("the older server never waited for the build lock")
+			}
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO purge_generations (tag, generation) VALUES ('model:new', 1)`); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO published_content_model (hash, pending) VALUES ('new', false)`); err != nil {
 			t.Fatal(err)
 		}
 		release()

@@ -299,8 +299,9 @@ the break in its diff.
 
 When an API server starts with a changed model, it publishes the whole site once, so that no cached or static page keeps a
 field that is admin-only now. With several servers, the last one to start decides which model is published, and a static
-build runs only on a server with that model. While older servers still run, they answer visitors and a hosting provider's
-build with the old model. Publish the site again when the last one has stopped.
+build runs only on a server with that model. When no server with that model has run for three minutes, one that still runs
+publishes the site with its own. While older servers run, they answer visitors and a hosting provider's build with the old
+model. Publish the site again when the last one has stopped.
 
 ### Rename a field
 
