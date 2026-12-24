@@ -7,8 +7,10 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
+import { contentModelQuery } from './content-model';
 import { type Entry, entryKeys } from './entries';
 import { QuickEditDrawer } from './QuickEdit';
+import { EVENT_MODEL } from './test-content-model';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -65,6 +67,7 @@ async function settle(done: () => boolean) {
 async function renderDrawer() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(entryKeys.detail('e1'), entry);
+  client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
   const root = createRootRoute();
   const page = createRoute({
     getParentRoute: () => root,

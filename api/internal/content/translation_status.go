@@ -46,10 +46,12 @@ func translationStatusOrDefault(status string) string {
 // a published entry's unpublished working draft. AuthorID is not serialized;
 // callers use it to apply entry authorization.
 type TranslationProgress struct {
-	Lang              string     `json:"lang"`
-	Name              string     `json:"name"`
-	EntryID           *uuid.UUID `json:"entry_id,omitempty"`
-	AuthorID          *uuid.UUID `json:"-"`
+	Lang     string     `json:"lang"`
+	Name     string     `json:"name"`
+	EntryID  *uuid.UUID `json:"entry_id,omitempty"`
+	AuthorID *uuid.UUID `json:"-"`
+	// Type is the entry's stored type; a working draft can hold another one.
+	Type              string     `json:"type,omitempty"`
 	Title             string     `json:"title,omitempty"`
 	Status            string     `json:"status,omitempty"`
 	TranslationStatus string     `json:"translation_status"`
@@ -86,7 +88,7 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 			tu.id, CASE WHEN tu.display_name <> '' THEN tu.display_name ELSE tu.name END,
 			CASE WHEN e.source_changed THEN e.source_changed_at END,
 			su.id, CASE WHEN su.display_name <> '' THEN su.display_name ELSE su.name END,
-			l.is_default, COALESCE(d.type, e.type, ''), COALESCE(d.fields, e.fields)
+			l.is_default, COALESCE(e.type, ''), COALESCE(d.type, e.type, ''), COALESCE(d.fields, e.fields)
 		FROM unnest($1::uuid[]) AS g(grp)
 		CROSS JOIN languages l
 		LEFT JOIN entries e ON e.translation_group = g.grp AND e.lang = l.code
@@ -116,7 +118,7 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 		var translatorID, changerID *uuid.UUID
 		if err := rows.Scan(&group, &item.Lang, &item.Name, &item.EntryID, &item.AuthorID, &title, &status,
 			&translationStatus, &item.SourceChanged, &item.UpdatedAt, &translatorID, &translatorName,
-			&item.SourceChangedAt, &changerID, &changerName, &isDefault, &typ, &fields); err != nil {
+			&item.SourceChangedAt, &changerID, &changerName, &isDefault, &item.Type, &typ, &fields); err != nil {
 			return nil, err
 		}
 		if translationStatus == nil {

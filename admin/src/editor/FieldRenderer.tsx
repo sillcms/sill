@@ -1,12 +1,12 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
-import { Image as ImageIcon, X } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { FileText, Image as ImageIcon, X } from 'lucide-react';
 import { useState } from 'react';
-import { ApiError, sessionQuery } from '../api';
+import { sessionQuery } from '../api';
 import { scheduleTimeZone } from '../calendar';
 import { can } from '../capabilities';
-import { type ContentField, contentModelQuery, contentType } from '../content-model';
-import { entryListQuery, entryQuery } from '../entries';
+import type { ContentField } from '../content-model';
 import { mediaDetailQuery } from '../media';
+import { isImage } from '../media-library';
 import { siteQuery } from '../nav';
 import { IconButton } from '../ui/Button';
 import { Switch } from '../ui/Choice';
@@ -17,6 +17,7 @@ import { Input, Textarea } from '../ui/Field';
 import { Select } from '../ui/Select';
 import { type FieldValue, isList } from './custom-fields';
 import { MediaPicker } from './MediaPicker';
+import { ReferenceField } from './ReferenceField';
 
 export type ControlProps = {
   field: ContentField;
@@ -91,7 +92,15 @@ export function FieldRenderer(props: ControlProps) {
     case 'media':
       return <MediaControl {...props} />;
     case 'reference':
-      return <ReferenceControl {...props} />;
+      return (
+        <ReferenceField
+          field={field}
+          id={id}
+          ids={isList(field) ? list(value) : [text(value)].filter(Boolean)}
+          onChange={(ids) => onChange(isList(field) ? ids : (ids[0] ?? ''))}
+          disabled={disabled}
+        />
+      );
   }
 }
 
@@ -139,8 +148,6 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
   const mayRead = can(session, 'media:upload');
   const file = useQuery({ ...mediaDetailQuery(mediaId), enabled: mayRead && mediaId !== '' });
   const [picking, setPicking] = useState(false);
-  // The picker lists images only.
-  const takesImages = !field.allowed_mime_types || field.allowed_mime_types.some((t) => t.startsWith('image/'));
   const name = file.data?.filename ?? (mayRead && file.isPending ? 'Loading…' : file.isError ? 'File not found' : 'File chosen');
   const locked = disabled || !mayRead;
   const choose = () => setPicking(true);
@@ -149,17 +156,19 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
       <div className="ed-cf-box">
         {mediaId ? (
           <>
-            {file.data?.mime.startsWith('image/') ? <img className="ed-cover-thumb" src={file.data.url} alt="" /> : <ImageIcon size={16} aria-hidden />}
-            {takesImages ? (
-              <button id={id} type="button" className="ed-dd-button ed-grow" onClick={choose} disabled={locked} aria-label={`${field.label}: ${name}, change`}>
-                {name}
-              </button>
+            {!file.data ? (
+              <ImageIcon size={16} aria-hidden />
+            ) : isImage(file.data) ? (
+              <img className="ed-cover-thumb" src={file.data.url} alt="" />
             ) : (
-              <span className="ed-grow">{name}</span>
+              <FileText size={16} aria-hidden />
             )}
-            {!locked && takesImages && <Remove label={`Remove ${name}`} onClick={() => onChange('')} />}
+            <button id={id} type="button" className="ed-dd-button ed-grow" onClick={choose} disabled={locked} aria-label={`${field.label}: ${name}, change`}>
+              {name}
+            </button>
+            {!locked && <Remove label={`Remove ${name}`} onClick={() => onChange('')} />}
           </>
-        ) : takesImages && !locked ? (
+        ) : !locked ? (
           <button id={id} type="button" className="ed-dd-button ed-muted" onClick={choose} aria-label={`${field.label}: choose from media`}>
             Choose from media
           </button>
@@ -168,57 +177,13 @@ function MediaControl({ field, id, value, onChange, disabled }: ControlProps) {
         )}
       </div>
       {!mayRead && !disabled && <p className="ui-help">You can't choose files. Ask an editor or administrator to change this one.</p>}
-      {mayRead && !disabled && !takesImages && <p className="ui-help">Only images can be chosen here for now.</p>}
-      <MediaPicker open={picking} onOpenChange={setPicking} title={field.label} onPick={(m) => onChange(m.id)} />
-    </>
-  );
-}
-
-// Entries offered to link to. Search over all of them comes with #773.
-const REFERENCE_CHOICES = 100;
-
-// Linked entries as chips, chosen by title. A single reference holds one chip,
-// and choosing another entry replaces it.
-function ReferenceControl({ field, id, value, onChange, disabled }: ControlProps) {
-  const ids = isList(field) ? list(value) : [text(value)].filter(Boolean);
-  const { data: model } = useQuery(contentModelQuery);
-  const target = contentType(model, field.target_type);
-  const choices = useQuery({
-    ...entryListQuery({ page: 1, perPage: REFERENCE_CHOICES, type: field.target_type }),
-    enabled: !disabled,
-  });
-  const offered = (choices.data?.data ?? []).filter((e) => e.status !== 'trash');
-  const listed = offered.map((e) => ({ value: e.id, label: e.title || 'Untitled', meta: e.lang.toUpperCase() }));
-  const others = ids.filter((linked) => !listed.some((item) => item.value === linked));
-  // Until the list is in, each linked entry is read on its own.
-  const linked = useQueries({ queries: others.map((other) => ({ ...entryQuery(other), enabled: disabled || !choices.isPending })) });
-  const items = [
-    ...listed,
-    ...others.map((other, i) => {
-      const entry = linked[i];
-      const gone = entry?.error instanceof ApiError && entry.error.status === 404;
-      return { value: other, label: entry?.data ? entry.data.title || 'Untitled' : gone ? 'Missing entry' : entry?.isError ? "Entry you can't open" : 'Loading…' };
-    }),
-  ];
-  const plural = target?.plural ?? 'entries';
-  return (
-    <div id={id} className="ed-cf-stack">
-      <Combobox
-        label={field.label}
-        hideLabel
-        items={items}
-        value={ids}
-        onValueChange={(next) => onChange(isList(field) ? next : (next.at(-1) ?? ''))}
-        closeOnPick={!isList(field)}
-        disabled={disabled}
-        placeholder={disabled ? 'None' : isList(field) ? `Choose ${plural}` : `Choose a ${target?.singular ?? 'entry'}`}
-        emptyText={choices.isPending ? 'Loading…' : choices.isError ? `Could not load ${plural}.` : offered.length === 0 ? `No ${plural} yet.` : 'No matches.'}
+      <MediaPicker
+        open={picking}
+        onOpenChange={setPicking}
+        title={field.label}
+        accept={field.allowed_mime_types ?? []}
+        onPick={(m) => onChange(m.id)}
       />
-      {!disabled && (choices.data?.total ?? 0) > REFERENCE_CHOICES && (
-        <p className="ui-help">
-          Lists the {REFERENCE_CHOICES} {plural} updated last.
-        </p>
-      )}
-    </div>
+    </>
   );
 }

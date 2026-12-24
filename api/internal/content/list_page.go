@@ -27,7 +27,8 @@ const listWhere = `($1::uuid IS NULL OR author_id = $1)
 	AND ($16 = '' OR ` + reviewStateSQL + ` = $16)
 	AND ($17::timestamptz IS NULL OR (status = 'scheduled' AND publish_at BETWEEN $17 AND $18)
 		OR (status IN ('published', 'private') AND EXISTS (SELECT 1 FROM entry_drafts d
-			WHERE d.entry_id = entries.id AND d.publish_at BETWEEN $17 AND $18)))`
+			WHERE d.entry_id = entries.id AND d.publish_at BETWEEN $17 AND $18)))
+	AND ($20::boolean IS NULL OR (status = 'trash') = $20)`
 
 // listTagged is the tag filter ($10).
 const listTagged = `($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
@@ -42,7 +43,7 @@ const listCategorized = `($19::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms
 // maxTagCounts caps EntryPage.TagCounts: a site can have thousands of tags.
 const maxTagCounts = 100
 
-// ListSorts are the sort values an admin entry list accepts; a leading - sorts
+// ListSorts are the sort values every admin entry list accepts; a leading - sorts
 // newest or last first. publish_date is the published date, or the scheduled
 // one for an entry not yet published. scheduled_at is the instant an entry
 // will next go live: a live entry's scheduled change, else its own schedule.
@@ -80,7 +81,7 @@ func (f ListFilter) args() []any {
 	}
 	return []any{f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Assignee,
 		f.Author, f.Tag, f.UpdatedFrom, f.UpdatedTo, f.PublishMonth, monthEnd, f.ImportedHTML, f.ReviewState,
-		f.PublishFrom, f.PublishTo, f.Category}
+		f.PublishFrom, f.PublishTo, f.Category, f.InTrash}
 }
 
 // AuthorCount is how many listed entries one author has. ID is nil for
@@ -130,10 +131,15 @@ type EntryPage struct {
 	TagCounts    []TagCount       `json:"tag_counts"`
 	// CategoryCounts is TagCounts for categories; it ignores the category filter.
 	CategoryCounts []TagCount `json:"category_counts"`
+	// Links holds the entries that reference fields of Data link to, the first
+	// few of each field, and Files the files in its media fields. An id that is
+	// missing here no longer exists.
+	Links map[uuid.UUID]LinkedEntry `json:"links,omitempty"`
+	Files map[uuid.UUID]LinkedFile  `json:"files,omitempty"`
 }
 
-// ListPage is ListAll with the total, the status, author and tag counts, and
-// each entry's tags, revision note and last editor.
+// ListPage is ListAll with the total, the status, author and tag counts, the
+// titles behind links, and each entry's tags, revision note and last editor.
 func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 	list, err := s.ListAll(ctx, f)
 	if err != nil {
@@ -191,6 +197,9 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 		return EntryPage{}, err
 	}
 	if err := s.entryTags(ctx, page.Data); err != nil {
+		return EntryPage{}, err
+	}
+	if err := s.addLinks(ctx, f, &page); err != nil {
 		return EntryPage{}, err
 	}
 	return page, s.lastChanges(ctx, page.Data)

@@ -5,9 +5,9 @@ the declarations when it starts and serves them, read-only, at `GET /api/v1/admi
 a code change: no screen, route or table edits it.
 
 An entry of a declared type stores its custom field values and returns them as `fields` in the admin API. The admin lists
-the type in its sidebar and shows the fields in the entry editor; see [What editors see](#what-editors-see). Pickers with
-search for files and entries follow in [#773](https://github.com/sillcms/sill/issues/773), the public API and the site's
-templates in [#774](https://github.com/sillcms/sill/issues/774).
+the type in its sidebar, shows the fields in the entry editor and can show and sort them in the entry list; see
+[What editors see](#what-editors-see). The public API and the site's templates follow in
+[#774](https://github.com/sillcms/sill/issues/774).
 
 ## Add a type
 
@@ -25,7 +25,7 @@ templates in [#774](https://github.com/sillcms/sill/issues/774).
    	ListColumns: []string{"title", "venue", "starts_on"},
    	Fields: []model.Field{
    		model.Text("venue").Required().MaxLength(120),
-   		model.Date("starts_on").Required(),
+   		model.Date("starts_on").Required().Sortable(),
    		model.Select("format",
    			model.Option{Value: "in_person", Label: "In person"},
    			model.Option{Value: "online", Label: "Online"},
@@ -72,7 +72,7 @@ The API runs the same check at start-up and exits when a declaration is wrong, f
 | `Icon` | A [Lucide](https://lucide.dev/icons/) icon name in kebab case |
 | `Drafts`, `Revisions`, `Preview`, `Search`, `SEO` | Switches, off unless set |
 | `URLPattern` | An entry's path without its language prefix: lower-case segments ending in `/{slug}`. Two types cannot share one. Leave it out for a type without pages of its own |
-| `ListColumns` | The entry list's columns, in order: `title`, `stage`, `author`, `note`, `by`, `updated`, `tags`, `categories`, `lang`, `published`, or the type's own field keys. At least one |
+| `ListColumns` | The columns the entry list shows until someone chooses others, in order: `title`, `stage`, `author`, `note`, `by`, `updated`, `tags`, `categories`, `lang`, `published`, or the type's own field keys. At least one. The title always shows, first |
 | `Fields` | Custom fields, in form order |
 
 Every type also has the fields all entries share: title, slug, body, excerpt, cover and SEO. They are not declared.
@@ -110,6 +110,12 @@ Every kind also takes these:
 | `Unique()` | No two entries of the type in one language share a value. Cannot go with `Default` |
 | `Was(oldKeys...)` | The keys the field had before it was renamed. See [When the model changes](#when-the-model-changes) |
 | `AdminOnly()` | The field stays out of everything the public can read. An API token without `entries:read` can neither read nor set it |
+
+`Sortable()` lets the entry list sort by the field. Every kind takes it except multiselects, media and references. A number
+sorts by size, a select in the order of its options, a date and time by the moment it stands for, and text by the database's
+collation. Entries without a value come last in both directions.
+
+Sorting needs no index: on a list of 20,000 entries, each kind took under 40 ms on a laptop.
 
 An option on a kind that does not take it, such as `MaxLength` on a number, does not compile.
 
@@ -214,19 +220,28 @@ to the admin. An editor who had the admin open reloads the page to see it.
   mark on required ones. A value the API refuses shows its message under the field. Autosave waits while a required field is
   empty.
 - **Fields shared by all languages** are read-only on a translation, with a link to the default-language entry.
-- **Media fields** open the image picker. A field that takes no images, such as one for PDF files, shows its file but cannot
-  be changed there yet; set it through the API. A user without the `media:upload` permission cannot change a media field.
-- **Reference fields** offer the 100 entries of the target type that were updated last.
+- **Media fields** open a picker that lists only files of the types in `AllowedMIMETypes`, images and documents alike. A user
+  without the `media:upload` permission sees whether a file is chosen and cannot change it.
+- **Reference fields** search the target type by title or slug, without the entries in the trash, and show each match with its
+  stage and language. The chosen entries are listed in their stored order. In a field that takes several, buttons on each one
+  move it up or down.
+- **A link to a deleted entry** shows as "Missing" and stays until the editor removes it. The API refuses every save of an entry
+  with such a link, so the editor asks for it to be removed. An entry in the trash is still there: its title shows, with the
+  stage Trash.
 - **Admin-only fields** show to everyone who can open the entry in the admin.
+- **Entry list.** The columns are those of `ListColumns`. Under **View**, an editor can show, hide and move all built-in columns and
+  the type's fields, and sort by a field with `Sortable()`. A reference column names the first three entries it links to. The
+  choice of columns for a declared type stays in the browser; to keep it on the account, or share it, save a view.
+- **Everywhere else.** Bulk actions, the trash, saved views, the review screen, search and the translations overview work for
+  every type and use its `Label` and `Singular`.
 
-A user who may not edit an entry they can open sees the values read-only. Saved views, custom columns in the entry list and
-sorting by a custom field are not there yet for declared types ([#773](https://github.com/sillcms/sill/issues/773)).
+A user who may not edit an entry they can open sees the values read-only.
 
 ## When the model changes
 
 `api/internal/model/model.lock.json` is a snapshot of the declared types: their keys, and each field's key, kind, rules and
-`Was` names. Labels, help, icons, switches, the order of types and fields and the value of a default are not in it, so
-changing those needs no new snapshot. Commit a new one with every other model change, so the pull request shows what
+`Was` names. Labels, help, icons, switches, `Sortable`, list columns, the order of types and fields and the value of a default are
+not in it, so changing those needs no new snapshot. Commit a new one with every other model change, so the pull request shows what
 changed. Two commands work with it, from the `api` directory:
 
 ```sh

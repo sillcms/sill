@@ -460,7 +460,12 @@ type ListFilter struct {
 	ImportedHTML *bool
 	// ReviewState is one of ReviewStates.
 	ReviewState string
-	// Sort is one of ListSorts; empty means newest edit first.
+	// InTrash true lists only entries in the trash; false leaves them out.
+	InTrash *bool
+	// FileNames asks ListPage for EntryPage.Files, for a caller who may read
+	// the media library.
+	FileNames bool
+	// Sort is one of ListSortsFor's; empty means newest edit first.
 	Sort   string
 	Limit  int
 	Offset int
@@ -551,8 +556,6 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 		return ValidationError{Msg: "q must be valid text", Field: "q"}
 	case f.ReviewState != "" && !slices.Contains(ReviewStates, f.ReviewState):
 		return ValidationError{Msg: "review_state must be one of " + strings.Join(ReviewStates, ", "), Field: "review_state"}
-	case listOrders[f.Sort] == "":
-		return ValidationError{Msg: "sort must be one of " + strings.Join(ListSorts, ", "), Field: "sort"}
 	case (f.PublishFrom == nil) != (f.PublishTo == nil):
 		return ValidationError{Msg: "publish_from and publish_to go together", Field: "publish_to"}
 	case f.PublishFrom != nil && f.PublishFrom.After(*f.PublishTo):
@@ -584,10 +587,15 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	}
 	f.Limit = min(f.Limit, 100)
 	f.Offset = max(f.Offset, 0)
+	args := append(f.args(), f.Limit, f.Offset)
+	order, orderArgs, err := s.listOrder(f, len(args)+1)
+	if err != nil {
+		return nil, err
+	}
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+` AND `+listCategorized+`
-		ORDER BY `+listOrders[f.Sort]+` LIMIT $20 OFFSET $21`,
-		append(f.args(), f.Limit, f.Offset)...))
+		ORDER BY `+order+` LIMIT $21 OFFSET $22`,
+		append(args, orderArgs...)...))
 	if err != nil {
 		return nil, err
 	}

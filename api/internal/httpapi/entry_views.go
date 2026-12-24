@@ -15,7 +15,7 @@ import (
 // and a shared view also settings:manage, which the handler checks because
 // the same route serves both kinds.
 func registerEntryViewRoutes(adm fiber.Router, d Deps) {
-	views := entryviews.NewStore(d.Pool)
+	views := entryviews.NewStore(d.Pool, d.ContentModel)
 	actor := func(c fiber.Ctx) entryviews.Actor {
 		u, _ := auth.UserFromContext(c)
 		// Has narrows a role's capabilities by the token's scopes, so a scoped

@@ -3,12 +3,12 @@ import { useEffect } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { Profile } from './api';
 import { can } from './capabilities';
+import { contentModelQuery, typeLabel } from './content-model';
 import {
   entriesToFix,
   flagCount,
   SEO_CHECK_PAGE_SIZE,
   type SeoCheckCode,
-  type SeoCheckEntry,
   type SeoCheckFilter,
   type SeoCheckReport,
   seoCheckCodes,
@@ -22,8 +22,6 @@ import { Pagination, Table } from './ui/Table';
 // The router sets aria-current="page" on a link it finds active, replacing
 // ours; exact search matching keeps "All problems" from matching a filter.
 const EXACT = { exact: true, includeSearch: true } as const;
-
-const TYPE_LABELS: Record<SeoCheckEntry['type'], string> = { post: 'Post', page: 'Page' };
 
 // The site check follows entries:read, not settings:manage: the API scopes the
 // list to the caller's own entries when they may not edit every entry.
@@ -54,6 +52,7 @@ export const lastPage = (total: number) => Math.max(1, Math.ceil(total / SEO_CHE
 
 function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; page: number; ownOnly: boolean }) {
   const navigate = useNavigate();
+  const { data: model } = useQuery(contentModelQuery);
   const { data, isPending, isError, isPlaceholderData, refetch } = useQuery({
     ...seoCheckQuery({ flag, page }),
     placeholderData: keepWithinFilter(flag),
@@ -90,7 +89,7 @@ function SiteCheck({ flag, page, ownOnly }: { flag: SeoCheckCode | undefined; pa
                   </Link>
                 </td>
                 <td data-label="Language">{row.lang.toUpperCase()}</td>
-                <td data-label="Type">{TYPE_LABELS[row.type]}</td>
+                <td data-label="Type">{typeLabel(model, row.type)}</td>
                 <td data-label="Problems">
                   <ul className="sc-row-flags">
                     {row.flags.map((f) => (

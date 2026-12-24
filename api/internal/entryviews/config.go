@@ -7,19 +7,31 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/model"
 )
 
 const maxQueryRunes = 200
 
 var langRe = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$`)
 
-// ColumnIDs are the columns of the entries list, besides the title.
+// ColumnIDs are the columns every entries list has, besides the title.
 var ColumnIDs = []string{"stage", "author", "note", "by", "updated", "tags", "categories", "lang", "published"}
+
+// columnIDsFor is ColumnIDs plus the custom fields of type typ, by key.
+func columnIDsFor(m *model.Model, typ string) []string {
+	ids := slices.Clone(ColumnIDs)
+	t, _ := m.Type(typ)
+	for _, f := range t.Fields {
+		ids = append(ids, f.Key)
+	}
+	return ids
+}
 
 // Column is one list column: which it is and whether it shows.
 type Column struct {
@@ -71,11 +83,13 @@ func invalid(field, format string, args ...any) error {
 	return ValidationError{Msg: fmt.Sprintf(format, args...), Field: field}
 }
 
-// ValidateColumns checks a column list: known ids, each at most once.
-func ValidateColumns(cols []Column, field string) error {
+// validateColumns checks a column list of type typ: known ids, each at most
+// once.
+func validateColumns(m *model.Model, typ string, cols []Column, field string) error {
+	known := columnIDsFor(m, typ)
 	seen := make(map[string]bool, len(cols))
 	for _, c := range cols {
-		if !slices.Contains(ColumnIDs, c.ID) {
+		if !slices.Contains(known, c.ID) {
 			return invalid(field, "unknown column %q", c.ID)
 		}
 		if seen[c.ID] {
@@ -88,9 +102,10 @@ func ValidateColumns(cols []Column, field string) error {
 
 var configKeys = []string{"type", "lang", "status", "author", "tag", "category", "q", "sort", "columns"}
 
-// ParseConfig decodes a config strictly and checks every value, so a stored
-// view always holds a configuration the list can open as written.
-func ParseConfig(raw json.RawMessage) (Config, error) {
+// ParseConfig decodes a config strictly and checks every value against the
+// content model, so a view is stored only with a configuration the list can
+// open as written.
+func ParseConfig(raw json.RawMessage, m *model.Model) (Config, error) {
 	var c Config
 	if len(raw) > maxConfigBytes {
 		return c, invalid("config", "config must be at most %d bytes", maxConfigBytes)
@@ -119,8 +134,8 @@ func ParseConfig(raw json.RawMessage) (Config, error) {
 	if err := dec.Decode(&c); err != nil || dec.More() {
 		return Config{}, invalid("config", "config must be a JSON object of known filters: type, lang, status, author, tag, category, q, sort and columns")
 	}
-	if c.Type != "" && c.Type != "post" && c.Type != "page" {
-		return Config{}, invalid("config.type", "type must be post or page")
+	if _, ok := m.Type(c.Type); c.Type != "" && !ok {
+		return Config{}, invalid("config.type", "type must be one of %s", strings.Join(m.TypeKeys(), ", "))
 	}
 	if c.Lang != "" && (len(c.Lang) > 35 || !langRe.MatchString(c.Lang)) {
 		return Config{}, invalid("config.lang", "lang must be a language code such as en or he")
@@ -128,13 +143,13 @@ func ParseConfig(raw json.RawMessage) (Config, error) {
 	if c.Status != "" && !content.ValidStatus(c.Status) {
 		return Config{}, invalid("config.status", "status must be draft, scheduled, published, private or trash")
 	}
-	if c.Sort != "" && !slices.Contains(content.ListSorts, c.Sort) {
-		return Config{}, invalid("config.sort", "sort must be one of %v", content.ListSorts)
+	if sorts := content.ListSortsFor(m, c.Type); c.Sort != "" && !slices.Contains(sorts, c.Sort) {
+		return Config{}, invalid("config.sort", "sort must be one of %v", sorts)
 	}
 	if utf8.RuneCountInString(c.Q) > maxQueryRunes || !utf8.ValidString(c.Q) {
 		return Config{}, invalid("config.q", "q must be at most %d characters", maxQueryRunes)
 	}
-	if err := ValidateColumns(c.Columns, "config.columns"); err != nil {
+	if err := validateColumns(m, c.Type, c.Columns, "config.columns"); err != nil {
 		return Config{}, err
 	}
 	return c, nil

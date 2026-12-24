@@ -68,6 +68,66 @@
   max-width: 200px;
 }
 
+.ed-ref-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--fill);
+  list-style: none;
+}
+
+.ed-ref {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 4px 4px 10px;
+  font-size: var(--text-base);
+}
+
+.ed-ref + .ed-ref {
+  border-top: 1px solid var(--line);
+}
+
+/* The stage and language drop under the title when the row has no room for
+   them beside it. */
+.ed-ref-about {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.ed-ref-title {
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
+}
+
+.ed-ref[data-missing] .ed-ref-title {
+  color: var(--err);
+}
+
+.ed-ref-facts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-xs);
+}
+
+.ed-ref-acts {
+  display: flex;
+}
+
+.ed-ref-acts > [aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
 @media (max-width: 767px) {
   .ed-details > .ed-lock > .ed-cfs {
     display: none;

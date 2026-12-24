@@ -1,8 +1,8 @@
 import { queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api, type Fetcher } from './api';
-import { type Column, COLUMN_IDS, completeColumns } from './entry-list';
-import { EntryTypeKey, SORTS, STATUSES } from './entries';
+import { Column } from './entry-list';
+import { EntrySort, EntryTypeKey, STATUSES } from './entries';
 
 // What a view remembers about the entries list. Every field is optional, so a
 // view saved before a filter existed still opens.
@@ -14,11 +14,9 @@ export const ViewConfig = z.object({
   tag: z.uuid().optional().catch(undefined),
   category: z.uuid().optional().catch(undefined),
   q: z.string().min(1).optional().catch(undefined),
-  sort: z.enum(SORTS).optional().catch(undefined),
-  columns: z
-    .array(z.object({ id: z.enum(COLUMN_IDS), shown: z.boolean() }))
-    .optional()
-    .catch(undefined),
+  sort: EntrySort.optional().catch(undefined),
+  // Which columns exist depends on the type, so completeColumns drops one it does not have.
+  columns: z.array(Column).optional().catch(undefined),
 });
 
 export type ViewConfig = z.infer<typeof ViewConfig>;
@@ -143,17 +141,21 @@ export async function setDefaultEntryView(id: string | null): Promise<void> {
 // null when they never chose any.
 export type ColumnScope = 'all' | 'post' | 'page';
 
-// The API keeps choices for posts, pages and all entries; another type shares the last.
-export const columnScope = (type: string | undefined): ColumnScope => (type === 'post' || type === 'page' ? type : 'all');
+// Undefined for another declared type: the API keeps choices for posts, pages
+// and all entries only.
+export function columnScope(type: string | undefined): ColumnScope | undefined {
+  if (type === undefined) return 'all';
+  return type === 'post' || type === 'page' ? type : undefined;
+}
 
 export const entryColumnsQuery = (scope: ColumnScope) =>
   queryOptions({
     queryKey: [...entryViewKeys.columns, scope],
     queryFn: async ({ signal }): Promise<Column[] | null> => {
       const body = z
-        .object({ data: z.object({ columns: z.array(z.object({ id: z.string(), shown: z.boolean() })) }) })
+        .object({ data: z.object({ columns: z.array(Column) }) })
         .parse(await api<unknown>(`/entry-views/columns?type=${scope}`, { signal }));
-      return body.data.columns.length === 0 ? null : completeColumns(body.data.columns);
+      return body.data.columns.length === 0 ? null : body.data.columns;
     },
   });
 

@@ -8,7 +8,7 @@ import { act } from 'react';
 import { z } from 'zod';
 import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
-import type { Entry, EntryInput } from './entries';
+import type { Entry, EntryInput, EntryPage } from './entries';
 import { Route as EntriesRoute } from './routes/_app/entries';
 import { ContentLanguage, SlotContext } from './shell/Shell';
 import { EVENT_MODEL, EVENT_TYPE, field } from './test-content-model';
@@ -76,9 +76,10 @@ function backend(
     model?: typeof EVENT_MODEL;
     modelReady?: Promise<void>;
     viewsReady?: Promise<void>;
-    rows?: Entry[];
+    rows?: Partial<Entry>[];
     createReady?: Promise<void>;
     firstColumnWrite?: Promise<void>;
+    links?: EntryPage['links'];
   } = {},
 ) {
   const state = {
@@ -118,6 +119,7 @@ function backend(
         return json({
           data: over.rows ?? [],
           total: over.rows?.length ?? 0,
+          links: over.links,
           status_counts: { draft: 0, scheduled: 0, published: 0, private: 0, trash: 0 },
           author_counts: [],
           tag_counts: [],
@@ -484,13 +486,101 @@ test('a declared type has its own list, whose New asks for the required fields f
   const page = await mount('/entries?type=event');
   await settle(() => lastList(server)?.get('type') === 'event');
   await settle(() => page.host.querySelector('h1')?.textContent === 'Events');
-  // The API stores no saved view of a declared type.
-  expect(page.host.querySelector('.el-views-btn')).toBeNull();
   const action = () => document.querySelector<HTMLButtonElement>('.el-new-full');
   await settle(() => action()?.textContent === 'New event' && !action()?.disabled);
   await act(async () => action()?.click());
   await settle(() => page.router.state.location.pathname === '/entries/new');
   expect(page.router.state.location.search).toMatchObject({ type: 'event' });
+  await page.unmount();
+});
+
+const talk = { id: 'e1', type: 'event', slug: 'talk', lang: 'en', status: 'draft', title: 'Talk', updated_at: '2026-12-01T10:00:00Z' } as const;
+
+test('a declared type lists the columns its code declares and sorts by the ones it may', async () => {
+  const server = backend({ rows: [{ ...talk, fields: { venue: 'Town hall', starts_on: '2027-01-31' } }] });
+  const page = await mount('/entries?type=event');
+  await settle(() => page.host.querySelector('tbody .el-title') !== null);
+  expect(headers(page.host)).toEqual(['Name', 'Venue', 'Starts on']);
+  expect([...page.host.querySelectorAll('tbody .el-field')].map((el) => el.textContent)).toEqual(['Town hall', 'Jan 31, 2027']);
+  expect(page.host.querySelector('.el-ph p')?.textContent).toBe('1 event');
+  const sorts = () => [...page.host.querySelectorAll<HTMLButtonElement>('thead .ui-sort')];
+  expect(sorts().map((el) => el.textContent?.trim())).toEqual(['Name', 'Starts on']);
+  await act(async () => sorts()[1]?.click());
+  await settle(() => lastList(server)?.get('sort') === 'fields.starts_on');
+  await act(async () => sorts()[1]?.click());
+  await settle(() => lastList(server)?.get('sort') === '-fields.starts_on');
+  await page.unmount();
+});
+
+test('a sort the content model does not offer is dropped from the address, not sent', async () => {
+  const server = backend();
+  const page = await mount('/entries?type=event&sort=fields.venue');
+  await settle(() => page.host.querySelector('.el-state') !== null);
+  expect(server.lists.map((l) => l.get('sort'))).toEqual([null]);
+  await page.unmount();
+});
+
+test('a reference column shows titles, and a deleted one as missing', async () => {
+  localStorage.setItem('sill.entries.columns', JSON.stringify({ event: [{ id: 'speakers', shown: true }] }));
+  backend({
+    rows: [{ ...talk, fields: { speakers: ['p1', 'gone', 'shut', 'p4'] } }],
+    links: { p1: { title: 'Ada', status: 'draft', lang: 'en' }, shut: { restricted: true } },
+  });
+  const page = await mount('/entries?type=event');
+  await settle(() => page.host.querySelector('tbody .el-field') !== null);
+  expect(page.host.querySelector('tbody .el-field')?.textContent).toBe("Ada, Missing, Entry you can't open +1");
+  await page.unmount();
+});
+
+test('columns chosen for a declared type come back after a reload', async () => {
+  const server = backend({ rows: [talk] });
+  const first = await mount('/entries?type=event');
+  await settle(() => first.host.querySelector('.el-view-btn') !== null && headers(first.host).includes('Venue'));
+  await act(async () => first.host.querySelector<HTMLButtonElement>('.el-view-btn')?.click());
+  const seats = () => [...document.querySelectorAll<HTMLElement>('.el-col')].find((el) => el.querySelector('.el-grow')?.textContent === 'Seats');
+  await settle(() => seats() !== undefined);
+  await act(async () => seats()?.querySelector<HTMLElement>('input')?.click());
+  await settle(() => headers(first.host).includes('Seats'));
+  await first.unmount();
+  document.body.innerHTML = '';
+  const second = await mount('/entries?type=event');
+  await settle(() => headers(second.host).includes('Seats'));
+  expect(headers(second.host)).toEqual(['Name', 'Venue', 'Starts on', 'Seats']);
+  // The API keeps column choices for posts, pages and all entries only.
+  expect(server.columnWrites).toEqual([]);
+  await second.unmount();
+});
+
+test('an admin-only field is no column or sort for someone who may not read entries', async () => {
+  const note = field('budget_note', 'text', { admin_only: true, sortable: true });
+  const secret = { ...EVENT_TYPE, fields: [note], list_columns: ['title', 'budget_note'] };
+  const server = backend({ model: { ...EVENT_MODEL, types: [secret] }, capabilities: ['entries:create'] });
+  const page = await mount('/entries?type=event&sort=fields.budget_note');
+  await settle(() => page.host.querySelector('.el-state') !== null);
+  expect(headers(page.host)).toEqual(['Name']);
+  expect(server.lists.map((l) => l.get('sort'))).toEqual([null]);
+  await page.unmount();
+});
+
+test('a view of a declared type is saved with its type, sort and columns', async () => {
+  const server = backend({ rows: [talk], views: [] });
+  const page = await mount('/entries?type=event&sort=fields.starts_on');
+  await settle(() => headers(page.host).includes('Venue') && page.host.querySelector('.el-views-btn') !== null);
+  await press(page.host, 'All entries');
+  await choose('Save view…');
+  await settle(() => document.querySelector('form.el-views-form input') !== null);
+  await act(async () => {
+    const name = document.querySelector<HTMLInputElement>('form.el-views-form input');
+    if (!name) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'Next events');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLFormElement>('form.el-views-form')?.requestSubmit());
+  await settle(() => server.viewWrites.length === 1);
+  const Written = z.object({ config: z.object({ type: z.string(), sort: z.string(), columns: z.array(z.object({ id: z.string(), shown: z.boolean() })) }) });
+  const { config } = Written.parse(server.viewWrites[0]?.body);
+  expect([config.type, config.sort]).toEqual(['event', 'fields.starts_on']);
+  expect(config.columns.filter((c) => c.shown).map((c) => c.id)).toEqual(['venue', 'starts_on']);
   await page.unmount();
 });
 

@@ -1,8 +1,9 @@
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { CircleCheck } from 'lucide-react';
 import { useState } from 'react';
 import { ApiError, errorText } from '../../../api';
+import { contentModelQuery, typeLabel } from '../../../content-model';
 import { type Entry, entryKeys, entryQuery } from '../../../entries';
 import { RequestChangesDialog } from '../../../editor/ReviewDialog';
 import { fileName, reviewBadge } from '../../../editor/view';
@@ -27,6 +28,7 @@ function ReviewPage() {
 
 function ReviewScreen({ entry }: { entry: Entry }) {
   const queryClient = useQueryClient();
+  const { data: model } = useQuery(contentModelQuery);
   const [requesting, setRequesting] = useState(false);
   const [stale, setStale] = useState(false);
   const review = reviewBadge(entry.review_state);
@@ -80,7 +82,7 @@ function ReviewScreen({ entry }: { entry: Entry }) {
     <Page label={`Review ${entry.title || 'Untitled'}`}>
       <PageHeader
         title={<span className="rv-title">Review: {entry.title || 'Untitled'}</span>}
-        sub={`${entry.type === 'page' ? 'Page' : 'Post'} · /${entry.slug}`}
+        sub={`${typeLabel(model, entry.type)} · /${entry.slug}`}
         actions={
           <div className="rv-actions">
             <Link to="/entries/$id" params={{ id: entry.id }} className="ui-btn rv-edit">

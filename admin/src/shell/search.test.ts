@@ -2,6 +2,7 @@ import { holder } from '../test-capabilities';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { navGroups } from '../nav';
+import { EVENT_MODEL } from '../test-content-model';
 import { type ShellSearch, searchItems, searchKeys, shellSearchQuery } from './search';
 
 const data: ShellSearch = {
@@ -19,6 +20,12 @@ test('search results preserve entry language, group order and safe destinations'
   expect(items[0]).toMatchObject({ label: 'תפריט חורף', lang: 'he', status: 'draft', href: '/entries/entry%2Fone' });
   expect(items[1]?.href).toBe('/media?file=file%2Fone');
   expect(items[2]?.href).toBe('/settings');
+});
+
+test('an entry is named by its type, declared ones included', () => {
+  const hit = (type: string) => ({ id: type, type, lang: 'en', title: 'Winter', slug: 'winter', status: 'draft' as const, updated_at: '2026-12-15T10:00:00Z' });
+  const found = searchItems({ ...data, entries: [hit('post'), hit('page'), hit('event')], media: [], settings: [] }, [], 'winter', EVENT_MODEL);
+  expect(found.map((item) => item.detail)).toEqual(['Post · /winter', 'Page · /winter', 'Event · /winter']);
 });
 
 test('navigation results reuse role permissions and preserve page/post filters', () => {

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/entryviews"
 	"gocms/api/internal/testdb"
@@ -34,7 +35,7 @@ func TestListReportsDefaultLookupFailure(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	a := entryviews.Actor{ID: testdb.User(t, pool, "editor"), ManageOwn: true}
-	store := entryviews.NewStore(pool)
+	store := entryviews.NewStore(pool, content.DeclaredModel())
 	v, err := store.Create(ctx, a, entryviews.Input{Name: "Mine", Config: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +51,7 @@ func TestListReportsDefaultLookupFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(failing.Close)
-	if _, err := entryviews.NewStore(failing).List(ctx, a, 0, 0); !errors.Is(err, context.Canceled) {
+	if _, err := entryviews.NewStore(failing, content.DeclaredModel()).List(ctx, a, 0, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("List with a failing default lookup = %v, want the error", err)
 	}
 
@@ -68,7 +69,7 @@ func TestSetDefaultOnAViewDeletedMeanwhileIsNotFound(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	a := entryviews.Actor{ID: testdb.User(t, pool, "editor"), ManageOwn: true}
-	store := entryviews.NewStore(pool)
+	store := entryviews.NewStore(pool, content.DeclaredModel())
 	v, err := store.Create(ctx, a, entryviews.Input{Name: "Mine", Config: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)

@@ -27,7 +27,11 @@ export const SORTS = [
   'publish_date',
   'scheduled_at',
 ] as const;
-export type EntrySort = (typeof SORTS)[number];
+// A custom field as the API names it in `sort`: fields.starts_on.
+const FieldSort = z.templateLiteral([z.enum(['', '-']), 'fields.', z.string().regex(/^[a-z][a-z0-9_]*$/)]);
+// The form of a sort. Whether a type has the field, and sorts by it, is for the content model to say.
+export const EntrySort = z.union([z.enum(SORTS), FieldSort]);
+export type EntrySort = z.infer<typeof EntrySort>;
 
 export type EntryReviewState = NonNullable<Entry['review_state']>;
 
@@ -43,6 +47,7 @@ export type EntryListFilters = {
   q?: string | undefined;
   sort?: EntrySort | undefined;
   reviewState?: EntryReviewState | undefined;
+  inTrash?: boolean | undefined;
 };
 
 export type EntryPage =
@@ -67,6 +72,7 @@ export function entryListParams(f: EntryListFilters): URLSearchParams {
     if (value) q.set(key, value);
   }
   if (f.reviewState) q.set('review_state', f.reviewState);
+  if (f.inTrash !== undefined) q.set('in_trash', String(f.inTrash));
   return q;
 }
 

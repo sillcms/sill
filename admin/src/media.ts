@@ -24,6 +24,8 @@ export type MediaFilters = {
   page: number;
   q?: string | undefined;
   type?: MediaKind | undefined;
+  // Full types or families, as in a media field's allowed_mime_types.
+  mime?: readonly string[] | undefined;
   missingAlt?: boolean | undefined;
   unused?: boolean | undefined;
   sort?: MediaSort | undefined;
@@ -46,6 +48,7 @@ export function mediaListPath(filters: MediaFilters): string {
   const q = new URLSearchParams({ limit: String(MEDIA_PAGE_SIZE), offset: String((filters.page - 1) * MEDIA_PAGE_SIZE) });
   if (filters.q) q.set('q', filters.q);
   if (filters.type) q.set('type', filters.type);
+  if (filters.mime?.length) q.set('mime', filters.mime.join(','));
   if (filters.missingAlt) q.set('missing_alt', 'true');
   if (filters.unused) q.set('unused', 'true');
   if (filters.sort) q.set('sort', filters.sort);

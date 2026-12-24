@@ -25,6 +25,9 @@ export function Combobox({
   disabled = false,
   hideLabel = false,
   closeOnPick = false,
+  hideChips = false,
+  onSearch,
+  moreText,
 }: {
   label: string;
   items: ComboItem[];
@@ -39,10 +42,21 @@ export function Combobox({
   hideLabel?: boolean;
   // For a field that takes one value, where a pick is the end of the choice.
   closeOnPick?: boolean;
+  // For a field that lists the chosen items itself.
+  hideChips?: boolean;
+  // For items the server searches: it gets what is typed, and `items` holds the
+  // matches, shown as they are. A value outside them is not in onValueChange.
+  onSearch?: (query: string) => void;
+  // Said under the list when it does not hold every match.
+  moreText?: string | undefined;
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  const search = (next: string) => {
+    setQuery(next);
+    onSearch?.(next);
+  };
   const rows: Row[] = onCreate ? withCreateRow(items, query, (item) => item.label) : items;
   const selected = value.flatMap((one) => {
     const item = items.find((choice) => choice.value === one);
@@ -57,15 +71,22 @@ export function Combobox({
       onOpenChange={setOpen}
       disabled={disabled}
       value={selected}
-      onValueChange={(next) => {
+      onValueChange={(next, details) => {
+        // Base UI empties the field when Escape is pressed with the list closed.
+        // The key goes on to close the dialog around it instead.
+        if (details.reason === 'escape-key') {
+          details.allowPropagation();
+          return;
+        }
         const created = next.find(isCreateRow);
         if (created && onCreate) onCreate(created.create);
         else onValueChange(next.flatMap((row) => (isCreateRow(row) ? [] : [row.value])));
-        setQuery('');
+        search('');
         if (closeOnPick) setOpen(false);
       }}
       inputValue={query}
-      onInputValueChange={setQuery}
+      onInputValueChange={search}
+      {...(onSearch && { filter: null })}
       itemToStringLabel={rowLabel}
       itemToStringValue={rowKey}
       isItemEqualToValue={(a, b) => rowKey(a) === rowKey(b)}
@@ -75,26 +96,28 @@ export function Combobox({
           {label}
         </label>
         <BaseCombobox.InputGroup className="ui-inp ui-cbx">
-          <BaseCombobox.Chips className="ui-cbx-chips">
-            <BaseCombobox.Value>
-              {(chosen: Row[]) =>
-                chosen.map((row) => (
-                  <BaseCombobox.Chip key={rowKey(row)} className="ui-chip" aria-label={rowLabel(row)}>
-                    {rowLabel(row)}
-                    {!disabled && (
-                      <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
-                        <X size={12} className="ui-icon" aria-hidden />
-                      </BaseCombobox.ChipRemove>
-                    )}
-                  </BaseCombobox.Chip>
-                ))
-              }
-            </BaseCombobox.Value>
-          </BaseCombobox.Chips>
+          {!hideChips && (
+            <BaseCombobox.Chips className="ui-cbx-chips">
+              <BaseCombobox.Value>
+                {(chosen: Row[]) =>
+                  chosen.map((row) => (
+                    <BaseCombobox.Chip key={rowKey(row)} className="ui-chip" aria-label={rowLabel(row)}>
+                      {rowLabel(row)}
+                      {!disabled && (
+                        <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
+                          <X size={12} className="ui-icon" aria-hidden />
+                        </BaseCombobox.ChipRemove>
+                      )}
+                    </BaseCombobox.Chip>
+                  ))
+                }
+              </BaseCombobox.Value>
+            </BaseCombobox.Chips>
+          )}
           <BaseCombobox.Input
             id={id}
             className="ui-cbx-input"
-            {...(placeholder !== undefined && selected.length === 0 && { placeholder })}
+            {...(placeholder !== undefined && (hideChips || selected.length === 0) && { placeholder })}
           />
         </BaseCombobox.InputGroup>
       </div>
@@ -126,6 +149,7 @@ export function Combobox({
                 )
               }
             </BaseCombobox.List>
+            {moreText && <p className="ui-empty-row ui-cbx-more">{moreText}</p>}
           </BaseCombobox.Popup>
         </BaseCombobox.Positioner>
       </BaseCombobox.Portal>

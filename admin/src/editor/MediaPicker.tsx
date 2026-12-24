@@ -1,23 +1,30 @@
 import { useQuery } from '@tanstack/react-query';
+import { FileText } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type Media, type MediaFolder, type MediaFolderPage, mediaFoldersQuery, mediaListQuery } from '../media';
+import { isImage, typeLabel } from '../media-library';
 import { Button } from '../ui/Button';
-import { Input } from '../ui/Field';
 import { Dialog, DialogClose } from '../ui/Overlay';
 import { focusCurrentCrumb } from './picker-focus';
 
 type Crumb = Pick<MediaFolder, 'id' | 'name'>;
 
-// Picks one uploaded image. Uploading stays on the Media screen.
+const IMAGES = ['image/*'];
+
+// Picks one uploaded file, an image unless `accept` names other types.
+// Uploading stays on the Media screen.
 export function MediaPicker({
   open,
   onOpenChange,
   title,
+  accept = IMAGES,
   onPick,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  // Full types or families, as in a media field's allowed_mime_types; empty takes any file.
+  accept?: readonly string[];
   onPick: (media: Media) => void;
 }) {
   const [q, setQ] = useState('');
@@ -26,11 +33,13 @@ export function MediaPicker({
   const [path, setPath] = useState<Crumb[]>([]);
   const current = path.at(-1);
   const list = useQuery({
-    ...mediaListQuery({ page: 1, q: q.trim() || undefined, folderId: current?.id }),
+    ...mediaListQuery({ page: 1, q: q.trim() || undefined, folderId: current?.id, mime: accept }),
     enabled: open,
   });
   const folders = useQuery({ ...mediaFoldersQuery(current?.id ?? null), enabled: open });
-  const images = (list.data?.data ?? []).filter((m) => m.mime.startsWith('image/'));
+  const files = list.data?.data ?? [];
+  const more = (list.data?.total ?? 0) - files.length;
+  const noun = accept.length > 0 && accept.every((mime) => mime.startsWith('image/')) ? 'images' : 'files';
 
   return (
     <Dialog
@@ -38,7 +47,7 @@ export function MediaPicker({
       onOpenChange={onOpenChange}
       size="lg"
       title={title}
-      description="Images uploaded on the Media screen."
+      description={`${noun === 'images' ? 'Images' : 'Files'} uploaded on the Media screen.`}
       footer={
         <DialogClose>
           <Button>Cancel</Button>
@@ -46,7 +55,9 @@ export function MediaPicker({
       }
     >
       <FolderNav path={path} folders={folders} onOpen={setPath} />
-      <Input
+      {/* Not the kit's Input: inside a form row that one takes the row's label and error. */}
+      <input
+        className="ui-inp"
         aria-label={current ? `Search ${current.name}` : 'Search media'}
         placeholder="Search file name"
         value={q}
@@ -58,28 +69,38 @@ export function MediaPicker({
         <p role="alert" className="ed-muted">
           Could not load media.
         </p>
-      ) : images.length === 0 ? (
+      ) : files.length === 0 ? (
         <p className="ed-muted">
-          {q ? 'No images match.' : current ? 'No images in this folder.' : 'No images yet. Upload them on the Media screen.'}
+          {q ? `No ${noun} match.` : current ? `No ${noun} in this folder.` : `No ${noun} yet. Upload them on the Media screen.`}
         </p>
       ) : (
-        <ul className="ed-media-grid">
-          {images.map((m) => (
-            <li key={m.id}>
-              <button
-                type="button"
-                className="ed-media-item"
-                onClick={() => {
-                  onPick(m);
-                  onOpenChange(false);
-                }}
-              >
-                <img src={m.url} alt="" loading="lazy" />
-                <span>{m.filename}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="ed-media-grid">
+            {files.map((m) => (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  className="ed-media-item"
+                  onClick={() => {
+                    onPick(m);
+                    onOpenChange(false);
+                  }}
+                >
+                  {isImage(m) ? (
+                    <img src={m.url} alt="" loading="lazy" />
+                  ) : (
+                    <span className="ed-media-file">
+                      <FileText size={24} aria-hidden />
+                      {typeLabel(m)}
+                    </span>
+                  )}
+                  <span>{m.filename}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {more > 0 && <p className="ed-muted">{more} more. Search for a file name to find them.</p>}
+        </>
       )}
     </Dialog>
   );

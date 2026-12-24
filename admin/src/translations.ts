@@ -12,7 +12,7 @@ export type TranslationAlignment = components['schemas']['TranslationAlignment']
 export type TranslationState = TranslationStatus | 'missing' | 'restricted' | 'source_changed' | 'draft';
 export type TranslationFilters = {
   page: number;
-  type?: 'post' | 'page' | undefined;
+  type?: Entry['type'] | undefined;
   missing?: string | undefined;
   source_changed?: boolean | undefined;
 };
@@ -114,10 +114,11 @@ export function sourceOf(entry: Pick<Entry, 'lang'>, translations: readonly Tran
 
 // The entry that an entry's shared custom fields follow: the default-language
 // member of the group, which the list starts with. One in the trash follows
-// any translation outside it instead. Undefined for the entry the others
-// follow, and for a group without a default-language one: the API then decides.
-export function sharedSource(entry: Pick<Entry, 'lang' | 'status'>, translations: readonly TranslationProgress[] = []): TranslationProgress | undefined {
-  const others = translations.filter((t) => t.entry_exists && t.lang !== entry.lang);
+// any translation outside it instead. A translation of another type has other
+// fields, so it is never the one. Undefined for the entry the others follow,
+// and for a group without a default-language one of the type: the API then decides.
+export function sharedSource(entry: Pick<Entry, 'lang' | 'status' | 'type'>, translations: readonly TranslationProgress[] = []): TranslationProgress | undefined {
+  const others = translations.filter((t) => t.entry_exists && t.type === entry.type && t.lang !== entry.lang);
   const live = others.filter((t) => t.status !== 'trash');
   if (entry.status === 'trash' && live.length > 0) return live[0];
   return (entry.status === 'trash' ? others : live).find((t) => t === translations[0]);

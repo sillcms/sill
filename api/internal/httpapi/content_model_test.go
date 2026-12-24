@@ -130,7 +130,7 @@ func TestContentModelServesTheModelItWasGiven(t *testing.T) {
 	}
 	app, _ := newApp(t, func(d *httpapi.Deps) { d.ContentModel = custom })
 	status, raw := request(t, app, http.MethodGet, contentModelPath, adminToken, "")
-	want := `"fields":[{"key":"venue","kind":"text","label":"Venue","required":true,"translatable":true,"searchable":false,"unique":false,"admin_only":false,"max_length":120}]`
+	want := `"fields":[{"key":"venue","kind":"text","label":"Venue","required":true,"translatable":true,"searchable":false,"unique":false,"admin_only":false,"sortable":false,"max_length":120}]`
 	if status != http.StatusOK || !strings.Contains(string(raw), want) {
 		t.Fatalf("GET = %d %s, want 200 with %s", status, raw, want)
 	}

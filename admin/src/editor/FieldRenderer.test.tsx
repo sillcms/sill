@@ -17,7 +17,8 @@ import { CustomFields } from './CustomFields';
 import { changedFields, type FieldValues, fieldsSchema, fieldValues } from './custom-fields';
 
 const realFetch = globalThis.fetch;
-const person = (id: string, title: string) => ({ id, type: 'person', title, slug: id, lang: 'en', status: 'draft' });
+const person = (id: string, title: string, over = {}) => ({ id, type: 'person', title, slug: id, lang: 'en', status: 'draft', ...over });
+const PEOPLE = [person('p1', 'Ada'), person('p2', 'Grace', { lang: 'de', status: 'published' }), person('p3', 'Linus'), person('zed', 'Zed'), person('old', 'Old friend')];
 const image = (id: string) => ({ id, filename: `${id}.png`, mime: 'image/png', url: `/${id}.png` });
 let requested: string[] = [];
 beforeEach(() => {
@@ -26,13 +27,23 @@ beforeEach(() => {
     async (input: Parameters<typeof fetch>[0]) => {
       const url = new URL(String(input), 'http://localhost');
       requested.push(`${url.pathname}${url.search}`);
-      if (url.pathname.endsWith('/entries')) return Response.json({ data: [person('p1', 'Ada'), person('p2', 'Grace'), person('p3', 'Linus')], total: 3 });
-      if (url.pathname.endsWith('/entries/gone')) return Response.json({ detail: 'not found' }, { status: 404 });
-      if (url.pathname.endsWith('/entries/old')) return Response.json({ data: person('old', 'Old friend') });
+      // The first page of many people: the others are found by searching.
+      if (url.pathname.endsWith('/entries')) {
+        const term = url.searchParams.get('q')?.toLowerCase();
+        const found = PEOPLE.filter((p) => p.title.toLowerCase().includes(term ?? ''));
+        return Response.json(term ? { data: found, total: found.length } : { data: PEOPLE.slice(0, 3), total: 1000 });
+      }
+      const one = /\/entries\/(\w+)$/.exec(url.pathname)?.[1];
+      if (one === 'gone') return Response.json({ detail: 'not found' }, { status: 404 });
+      if (one === 'shut') return Response.json({ detail: 'forbidden' }, { status: 403 });
+      if (one) return Response.json({ data: PEOPLE.find((p) => p.id === one) });
       const file = /\/media\/(m\d)$/.exec(url.pathname)?.[1];
       if (file === 'm9') return Response.json({ data: { id: file, filename: 'handout.pdf', mime: 'application/pdf', url: '/handout.pdf' } });
       if (file) return Response.json({ data: image(file) });
-      if (url.pathname.endsWith('/media')) return Response.json({ data: [image('m2')], total: 1 });
+      if (url.pathname.endsWith('/media')) {
+        const pdf = { id: 'm8', filename: 'menu.pdf', mime: 'application/pdf', url: '/menu.pdf' };
+        return Response.json({ data: [url.searchParams.get('mime') === 'application/pdf' ? pdf : image('m2')], total: 1 });
+      }
       return Response.json({ data: [], total: 0 });
     },
     { preconnect: realFetch.preconnect },
@@ -274,6 +285,7 @@ test('a media field shows the file, changes it from the media picker and removes
   try {
     expect(row('poster').textContent).toContain('m1.png');
     await click(q('#field-poster'));
+    expect(requested.some((path) => path.includes('/media?') && path.includes('mime=image%2F*'))).toBe(true);
     await click(q('.ed-media-item'));
     expect(page.changed()).toEqual({ poster: 'm2' });
     await click(q('.ed-cf [aria-label^="Remove"]'));
@@ -295,44 +307,125 @@ test('a media field is read-only without access to the media library', async () 
   }
 });
 
-test('reference fields list the entries of their type by title and never show an id', async () => {
-  const page = await mount({ host: 'old', speakers: ['p2', 'gone'] });
+const linkRows = (key: string) => [...row(key).querySelectorAll('.ed-ref')].map((el) => el.textContent);
+// The search waits for a pause in typing, then asks.
+async function searched() {
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 220)));
+  await settle();
+}
+
+test('a reference shows each linked entry by title, status and language, and never an id', async () => {
+  const page = await mount({ host: 'old', speakers: ['p2', 'gone', 'shut'] });
   try {
-    expect(requested.some((path) => path.includes('type=person'))).toBe(true);
-    expect(row('host').textContent).toContain('Old friend');
-    expect(row('speakers').textContent).toContain('Grace');
-    expect(row('speakers').textContent).toContain('Missing entry');
+    expect(linkRows('host')).toEqual(['Old friendDraftEN']);
+    expect(linkRows('speakers')).toEqual(['GracePublishedDE', 'Missing', "Entry you can't open"]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a link to a deleted entry stays until it is removed', async () => {
+  const page = await mount({ speakers: ['p2', 'gone'] });
+  try {
+    expect(row('speakers').textContent).toContain('Remove the missing link');
+    await press(q('#field-speakers input'));
+    await press(option('Linus'));
+    expect(page.changed()).toEqual({ speakers: ['p2', 'gone', 'p3'] });
+    await click(q('#field-speakers [aria-label="Remove Missing"]'));
+    expect(page.changed()).toEqual({ speakers: ['p2', 'p3'] });
+    expect(row('speakers').textContent).not.toContain('Remove the missing link');
+    expect(q('#field-speakers [role="status"].visually-hidden').textContent).toBe('Missing removed');
+    expect(document.activeElement).toBe(q('#field-speakers input'));
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('the reference search asks the server for entries of the type outside the trash', async () => {
+  const page = await mount({ speakers: ['p2'] }, { fields: EVENT_FIELDS.filter((f) => f.key === 'speakers') });
+  try {
+    const lists = () => requested.flatMap((path) => (path.includes('/entries?') ? [new URLSearchParams(path.split('?')[1])] : []));
+    expect(lists().map((l) => [l.get('type'), l.get('in_trash'), l.get('q')])).toEqual([['person', 'false', null]]);
+    await press(q('#field-speakers input'));
+    expect([...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)).toEqual(['AdaDraft · EN', 'GracePublished · DE', 'LinusDraft · EN']);
+    expect(document.body.textContent).toContain('997 more. Type to narrow them down.');
+    await type('#field-speakers input', 'zed');
+    await searched();
+    expect(lists().at(-1)?.get('q')).toBe('zed');
+    expect([...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)).toEqual(['ZedDraft · EN']);
+    await press(option('Zed'));
+    // The entry already linked is not among the matches and stays.
+    expect(page.changed()).toEqual({ speakers: ['p2', 'zed'] });
+    expect(linkRows('speakers')).toEqual(['GracePublishedDE', 'ZedDraftEN']);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a field that takes one entry replaces it with the next choice', async () => {
+  const page = await mount({ host: 'old' });
+  try {
     await press(q('#field-host input'));
     await press(option('Ada'));
     expect(page.changed()).toEqual({ host: 'p1' });
     expect(document.querySelector('[role="option"]')).toBeNull();
-    await click(q('#field-speakers [aria-label="Remove Missing entry"]'));
-    expect(page.changed()).toEqual({ host: 'p1', speakers: ['p2'] });
+    expect(row('host').querySelector('[aria-label^="Move"]')).toBeNull();
+    await click(q('#field-host [aria-label="Remove Ada"]'));
+    expect(page.changed()).toEqual({ host: null });
   } finally {
     await page.unmount();
   }
 });
 
-test('a multiple reference keeps the stored order and appends a new choice', async () => {
-  const page = await mount({ speakers: ['p2', 'p1'] });
+test('several links keep their stored order and move with the buttons, which keep focus', async () => {
+  const page = await mount({ speakers: ['p2', 'p1', 'p3'] });
   try {
-    const chips = () => [...row('speakers').querySelectorAll('.ui-chip')].map((chip) => chip.firstChild?.textContent);
-    expect(chips()).toEqual(['Grace', 'Ada']);
-    await press(q('#field-speakers input'));
-    await press(option('Linus'));
-    expect(page.changed()).toEqual({ speakers: ['p2', 'p1', 'p3'] });
+    const titles = () => [...row('speakers').querySelectorAll('.ed-ref-title')].map((el) => el.textContent);
+    expect(titles()).toEqual(['Grace', 'Ada', 'Linus']);
+    const up = q('#field-speakers [aria-label="Move Linus up"]');
+    up.focus();
+    await click(up);
+    await click(up);
+    expect(titles()).toEqual(['Linus', 'Grace', 'Ada']);
+    expect(document.activeElement).toBe(up);
+    expect(up.getAttribute('aria-disabled')).toBe('true');
+    expect(q('#field-speakers [role="status"].visually-hidden').textContent).toBe('Linus, 1 of 3');
+    await click(up);
+    expect(page.changed()).toEqual({ speakers: ['p3', 'p2', 'p1'] });
   } finally {
     await page.unmount();
   }
 });
 
-test('a file field with no replacement in the admin has no Remove', async () => {
+test('Escape in a closed picker keeps what is chosen', async () => {
+  const page = await mount({ topics: ['go'], speakers: ['p2', 'p1'] });
+  try {
+    for (const key of ['topics', 'speakers']) {
+      const input = q(`#field-${key} input`);
+      input.focus();
+      await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    }
+    expect(page.changed()).toEqual({});
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a media field offers the files of its own types, documents included', async () => {
   const handout = field('handout', 'media', { allowed_mime_types: ['application/pdf'] });
   const page = await mount({ handout: 'm9' }, { fields: [handout] });
   try {
-    const handoutRow = q('.ed-cf');
-    expect(handoutRow.textContent).toContain('handout.pdf');
-    expect(handoutRow.querySelector('[aria-label^="Remove"]')).toBeNull();
+    expect(q('.ed-cf').textContent).toContain('handout.pdf');
+    await click(q('#field-handout'));
+    expect(requested.filter((path) => path.includes('/media?')).map((path) => new URLSearchParams(path.split('?')[1]).get('mime'))).toEqual(['application/pdf']);
+    expect(q('[role="dialog"]').textContent).toContain('Files uploaded on the Media screen.');
+    const search = q('[role="dialog"] input');
+    expect([search.getAttribute('aria-label'), search.getAttribute('aria-labelledby')]).toEqual(['Search media', null]);
+    expect(q('.ed-media-item').textContent).toBe('PDFmenu.pdf');
+    await click(q('.ed-media-item'));
+    expect(page.changed()).toEqual({ handout: 'm8' });
+    await click(q('.ed-cf [aria-label^="Remove"]'));
+    expect(page.changed()).toEqual({ handout: null });
   } finally {
     await page.unmount();
   }
