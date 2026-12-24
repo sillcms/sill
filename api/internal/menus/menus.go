@@ -422,7 +422,7 @@ func (s *Store) Public(ctx context.Context, location, lang string) (PublicMenu, 
 	if err != nil {
 		return PublicMenu{}, err
 	}
-	langs, err := redirects.ActiveLanguages(ctx, s.pool)
+	langs, err := redirects.AllLanguages(ctx, s.pool)
 	if err != nil {
 		return PublicMenu{}, err
 	}
@@ -637,7 +637,7 @@ func (s *Store) resolve(ctx context.Context, items []Item) error {
 	if err != nil {
 		return err
 	}
-	langs, err := redirects.ActiveLanguages(ctx, s.pool)
+	langs, err := redirects.AllLanguages(ctx, s.pool)
 	if err != nil {
 		return err
 	}

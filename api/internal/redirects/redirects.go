@@ -107,8 +107,10 @@ type EntryRef struct {
 }
 
 // IsHomepage is an SQL condition on the entries row in scope that gives
-// EntryRef.Homepage.
-const IsHomepage = `EXISTS (SELECT 1 FROM site_language_settings WHERE home_entry_id = entries.id)`
+// EntryRef.Homepage. Like settings.Public it leaves out inactive languages,
+// which have no homepage.
+const IsHomepage = `EXISTS (SELECT 1 FROM site_language_settings s
+	JOIN languages l ON l.code = s.lang AND l.active WHERE s.home_entry_id = entries.id)`
 
 // Language is the part of a language that determines its public URL prefix.
 type Language struct {

@@ -154,7 +154,8 @@ func lockTaggedEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error 
 
 // recordMoveTx records redirects from from's archive address to to's, owned by
 // owner: one for the first page, one for its page/1/ alias, and one for each
-// later page from's published entries fill now. It returns the first-page redirect, or nil when none was
+// later page from's published entries fill now. When from has no archive it only
+// frees to's address. It returns the first-page redirect, or nil when none was
 // recorded, as when either term has no archive. The target has at least as many
 // pages: a rename keeps the entries and a merge adds them to the kept term.
 func (s *Store) recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term, manageRedirects bool) (*Redirect, error) {
@@ -164,7 +165,13 @@ func (s *Store) recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, fr
 	}
 	source := redirects.TermPathForModel(redirects.TermRef{Taxonomy: from.Taxonomy, Slug: from.Slug, Lang: from.Lang}, langs, s.model)
 	target := redirects.TermPathForModel(redirects.TermRef{Taxonomy: to.Taxonomy, Slug: to.Slug, Lang: to.Lang}, langs, s.model)
-	if source == "" || target == "" {
+	if target == "" {
+		return nil, nil
+	}
+	if source == "" {
+		if err := redirects.RecordTermArrivalTx(ctx, tx, owner, target, manageRedirects); err != nil {
+			return nil, fmt.Errorf("free term address: %w", err)
+		}
 		return nil, nil
 	}
 	pages, err := s.archivePagesTx(ctx, tx, from)

@@ -53,8 +53,10 @@ The body never contains the entry's content: fetch the entry from the public API
 `url` is the entry's public URL built from `SITE_URL`; for `entry.unpublished` and `entry.deleted` it
 is where the entry used to be. It is the language root for the entry chosen as its language's homepage
 in Settings, and empty for an entry whose content type has no pages. Choosing another homepage changes
-the address of both entries but sends no event. `timestamp` is when the change was made.
-`X-CMS-Delivery` is the same on every retry of one delivery, so receivers can ignore duplicates.
+the address of both entries but sends no event. An entry in a language that is switched off has its
+own address under that language's URL prefix, also when it is chosen as homepage. `timestamp` is when
+the change was made. `X-CMS-Delivery` is the same on every retry of one delivery, so receivers can
+ignore duplicates.
 
 ## Verifying a delivery
 
