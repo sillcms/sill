@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"slices"
 	"strings"
@@ -205,16 +206,6 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 	items := []content.ImportEntry{}
 	lines := map[uuid.UUID]int{}
 	itemLines := []int{}
-	shared := map[string]json.RawMessage{}
-	repeatedUnique := func() error {
-		seen := map[string]int{}
-		for i, item := range items {
-			if err := checkUniqueInFile(seen, shared, item.Input, itemLines[i]); err != nil {
-				return fmt.Errorf("line %d: %w", itemLines[i], err)
-			}
-		}
-		return nil
-	}
 	for lineNumber := 1; ; lineNumber++ {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) != 0 {
@@ -225,12 +216,9 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			if first, repeated := lines[item.SourceID]; err == nil && repeated && item.SourceID != uuid.Nil {
 				err = fmt.Errorf("the id is already used on line %d", first)
 			}
-			if err == nil {
-				err = noteSharedUniqueInFile(shared, item.Input)
-			}
 			if err != nil {
 				// The first invalid line is the one to name.
-				if earlier := repeatedUnique(); earlier != nil {
+				if earlier := checkFile(items, itemLines); earlier != nil {
 					return items, nil, earlier
 				}
 				return items, nil, fmt.Errorf("line %d: %w", lineNumber, err)
@@ -240,7 +228,7 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 			lines[item.SourceID] = lineNumber
 		}
 		if errors.Is(readErr, io.EOF) {
-			if err := repeatedUnique(); err != nil {
+			if err := checkFile(items, itemLines); err != nil {
 				return items, nil, err
 			}
 			if dryRun {
@@ -258,64 +246,104 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 	}
 }
 
-// noteSharedUniqueInFile records the shared unique values a translation group
-// shows in the file. A valid import has one value for each, so the first one
-// is the value its entries that leave the field out inherit.
-func noteSharedUniqueInFile(shared map[string]json.RawMessage, in content.Input) error {
-	if in.TranslationGroup == nil {
-		return nil
+// checkFile refuses what an import of items would refuse on any site and only
+// the lines together show: a link to an entry of another type, two values for a
+// shared field in one translation group, and a unique value used twice in one
+// type and language.
+func checkFile(items []content.ImportEntry, lines []int) error {
+	type fileValue struct {
+		raw  json.RawMessage
+		line int
 	}
-	t, _ := content.DeclaredModel().Type(in.Type)
-	values, err := model.ParseValues(in.Fields)
-	if err == nil {
-		values, err = t.Check(values)
-	}
-	if err != nil {
-		return err
-	}
-	for _, f := range t.Fields {
-		if !f.Unique || f.Translatable || !values.Has(f.Key) {
-			continue
+	inFile := map[uuid.UUID]int{}
+	for i, item := range items {
+		if item.SourceID != uuid.Nil {
+			inFile[item.SourceID] = i
 		}
-		key := strings.Join([]string{in.Type, in.TranslationGroup.String(), f.Key}, "\x00")
-		if _, ok := shared[key]; !ok {
-			shared[key] = values[f.Key]
+	}
+	// sure is what every site keeps of a value, in one form for equal values. An
+	// import leaves an optional link out where the site lacks its target.
+	sure := func(f model.FieldDef, raw json.RawMessage) string {
+		if (f.Kind != model.KindMedia && f.Kind != model.KindReference) || f.Required {
+			return jsonbForm(raw)
+		}
+		var kept []string
+		for _, id := range f.IDs(model.Values{f.Key: raw}) {
+			if _, ok := inFile[id]; ok && f.Kind == model.KindReference {
+				kept = append(kept, id.String())
+			}
+		}
+		return strings.Join(kept, " ")
+	}
+	// An entry in the trash is no source for the others, and whether it follows
+	// one depends on the site's default language, so it takes no part.
+	sharedKey := func(item content.ImportEntry, f model.FieldDef) string {
+		if f.Translatable || item.Input.TranslationGroup == nil || item.Status == "trash" {
+			return ""
+		}
+		return strings.Join([]string{item.Input.Type, item.Input.TranslationGroup.String(), f.Key}, "\x00")
+	}
+	values := make([]model.Values, len(items))
+	shared := map[string]fileValue{}
+	for i, item := range items {
+		t, _ := content.DeclaredModel().Type(item.Input.Type)
+		sent, err := model.ParseValues(item.Input.Fields)
+		if err == nil {
+			values[i], err = t.Check(sent)
+		}
+		if err != nil {
+			return fmt.Errorf("line %d: %w", lines[i], err)
+		}
+		for _, f := range t.Fields {
+			key := sharedKey(item, f)
+			if raw, ok := values[i][f.Key]; ok && key != "" && shared[key].line == 0 {
+				shared[key] = fileValue{raw, lines[i]}
+			}
+		}
+	}
+	unique := map[string]int{}
+	for i, item := range items {
+		t, _ := content.DeclaredModel().Type(item.Input.Type)
+		for _, f := range t.Fields {
+			raw, sent := values[i][f.Key]
+			if f.Kind == model.KindReference {
+				for _, id := range f.IDs(values[i]) {
+					if target, ok := inFile[id]; ok && items[target].Input.Type != f.TargetType {
+						return fmt.Errorf("line %d: %s must link to an existing %s, but line %d is of type %s",
+							lines[i], f.Label, f.TargetType, lines[target], items[target].Input.Type)
+					}
+				}
+			}
+			if first, ok := shared[sharedKey(item, f)]; ok {
+				if !sent {
+					raw = first.raw
+				} else if sure(f, raw) != sure(f, first.raw) {
+					return fmt.Errorf("line %d: %s is the same in every language, but line %d has another value", lines[i], f.Label, first.line)
+				}
+			}
+			if !f.Unique || sure(f, raw) == "" {
+				continue
+			}
+			key := strings.Join([]string{item.Input.Type, item.Input.Lang, f.Key, jsonbForm(raw)}, "\x00")
+			if first, ok := unique[key]; ok {
+				return fmt.Errorf("line %d: %s is already used on line %d", lines[i], f.Label, first)
+			}
+			unique[key] = lines[i]
 		}
 	}
 	return nil
 }
 
-// checkUniqueInFile refuses a unique field's value that another line of the
-// same type and language has: the import would refuse it on any site.
-func checkUniqueInFile(seen map[string]int, shared map[string]json.RawMessage, in content.Input, line int) error {
-	t, _ := content.DeclaredModel().Type(in.Type)
-	values, err := model.ParseValues(in.Fields)
-	if err != nil {
-		return err
+// jsonbForm is a checked field value in a form that is the same for values
+// PostgreSQL holds equal, as 1000 and 1e3 are, and empty for none.
+func jsonbForm(raw json.RawMessage) string {
+	if string(raw) == "null" {
+		return ""
 	}
-	if values, err = t.Check(values); err != nil {
-		return err
+	if n, ok := new(big.Rat).SetString(string(raw)); ok {
+		return n.RatString()
 	}
-	for _, f := range t.Fields {
-		if !f.Unique {
-			continue
-		}
-		if _, sent := values[f.Key]; !sent && !f.Translatable && in.TranslationGroup != nil {
-			key := strings.Join([]string{in.Type, in.TranslationGroup.String(), f.Key}, "\x00")
-			if raw, ok := shared[key]; ok {
-				values[f.Key] = raw
-			}
-		}
-		if !values.Has(f.Key) {
-			continue
-		}
-		key := strings.Join([]string{in.Type, in.Lang, f.Key, string(values[f.Key])}, "\x00")
-		if first, ok := seen[key]; ok {
-			return fmt.Errorf("%s is already used on line %d", f.Label, first)
-		}
-		seen[key] = line
-	}
-	return nil
+	return string(raw)
 }
 
 func readImportEntry(line []byte) (content.ImportEntry, error) {

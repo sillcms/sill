@@ -1056,7 +1056,12 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 	}
 	var shared []Entry
 	if !deleted && !fieldsEqual(before.fields, e.fields) {
-		if shared, err = s.shareFieldsTx(ctx, tx, e, editor); err != nil {
+		if before.Status == "published" && e.Status != "published" {
+			e, shared, err = s.shareFoldedTx(ctx, tx, before, e, editor)
+		} else {
+			shared, err = s.shareFieldsTx(ctx, tx, e, editor)
+		}
+		if err != nil {
 			return writeResult{}, err
 		}
 	}

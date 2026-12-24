@@ -148,6 +148,8 @@ The API refuses a value its field does not take with `422` and names the field, 
   shared values of its source, admin-only ones included, even when they may not open the source entry. A working draft can
   change a shared field and then become a translation, as when the first default-language entry is written afterwards.
   Saving or publishing that draft is refused until it sends the source's value, or the source is given the draft's.
+  Unpublishing an entry is never refused for a shared field: when its draft holds a value that the other languages cannot
+  take at that moment, the entry keeps the value they have, and a revision with a note keeps the draft's.
 - **Numbers** are stored as they were sent. One whose value would change when a JSON client reads it as a 64-bit float,
   such as `9007199254740993` or `1e-400`, is refused. Up to 15 digits written without an exponent always fit; use a text
   field for longer ones.
