@@ -48,7 +48,7 @@ export function Menu({ trigger, label, children }: { trigger: ReactElement; labe
     <BaseMenu.Root>
       <BaseMenu.Trigger render={trigger} />
       <BaseMenu.Portal>
-        <BaseMenu.Positioner sideOffset={6} align="start">
+        <BaseMenu.Positioner className="ui-menu-positioner" sideOffset={6} align="start">
           <BaseMenu.Popup className="ui-menu" aria-label={label}>
             {children}
           </BaseMenu.Popup>
